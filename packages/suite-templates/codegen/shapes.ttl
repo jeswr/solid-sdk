@@ -1,0 +1,68 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/templates 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/templates/shapes#TemplateShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/templates#Template>;
+    sh:property [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/created>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "author";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/creator>;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path <http://purl.org/dc/terms/modified>;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "app";
+  sh:datatype xsd:string;
+  sh:in ("docs" "sheets" "notes" "tasks");
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path schema:about
+], [
+  sh:name "description";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:description
+], [
+  sh:name "category";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path schema:genre;
+  sh:pattern "\\S"
+], [
+  sh:name "previewImage";
+  sh:maxCount 1;
+  sh:path schema:image;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "name";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path schema:name;
+  sh:pattern "\\S"
+], [
+  sh:name "previewText";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:text
+], [
+  sh:name "content";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path schema:url;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+].

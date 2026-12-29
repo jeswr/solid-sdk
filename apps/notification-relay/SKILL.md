@@ -4,6 +4,9 @@ description: Maintain relay ID-token and Solid-OIDC authentication, route polici
 ---
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 Read the repository charter and SDK core ADR-005 before changing protocol behavior.
 The app has no runtime pod-package dependencies. `jose` verifies JWTs; `fetch-rdf`
@@ -17,7 +20,7 @@ discover the issuer, require matching metadata, verify a Solid-audience access t
 check its WebID's RDF `solid:oidcIssuer` assertions, then enforce every DPoP binding.
 Never bypass the profile assertion or use token claims to choose a route policy.
 `mobileClientPolicy` checks the configured Client ID Document; `webhookSenderPolicy`
-checks the stored sender without a client rule. P6 wiring is still pending.
+checks the stored sender without a client rule; push-inbox.ts applies it to P6 deliveries.
 
 Push mutations require DPoP plus `RELAY_MOBILE_CLIENT_ID`; installation mutations and
 registration attachment also require `Installation-Proof` (ES256 compact JWS, strict
@@ -31,18 +34,44 @@ with `WWW-Authenticate: DPoP`; validation/size failures return 400/413.
 
 `RelayStore.insertIfAbsent` atomically reserves DPoP replay keys for five minutes and device
 proofs for 120 seconds plus the inclusive-boundary millisecond. Share one store between
-relay instances; Redis replay storage must use SET NX PX. `transaction` callbacks are pure,
-synchronous and rerunnable, using isolated snapshots; exceptions roll back. Redis can use
-WATCH/version + MULTI/EXEC retry or equivalent Lua. Deletion, moves, expiry and last-registration
+relay instances. `transaction` callbacks are pure, synchronous and rerunnable, using isolated
+snapshots; exceptions roll back. `RedisRelayStore` (redis-store.ts) reserves with one
+SET NX PX. Push state is sharded (one JSON record per installation/registration, two hashes
+plus a versions hash under the `{push}` hash tag): the callback runs on lazily loaded maps that
+throw an internal signal on an unloaded id (point read) or whole-map use (whole read), and is
+rerun after each load; the Lua commit checks every record read and every whole-read version,
+then writes only changed records. Never add a get-then-set path, and keep every Redis failure
+a rejection. Callbacks must not replace `state.installations`/`registrations` (the draft is
+frozen) and must not depend on catching errors thrown by map operations.
+`RELAY_REDIS_URL` selects it (store-config.ts) and must never fall back to memory; both
+shipped entry points pass `ioredisConnector()` (redis-client.ts: options built field by field
+from the URL, no query options, TLS for rediss, outage logs carry a fixed message and at most
+an error code, never the URL or error text). `RELAY_REDIS_PREFIX` separates deployments.
+The store enforces a per-command deadline (5 s default,
+`RELAY_REDIS_COMMAND_TIMEOUT_MS`); keep it a rejection. A rejected SET or commit may still have
+been applied (lost reply), so every transaction callback must stay correct on a state that
+already holds its own write. Keep the webhook path (push-inbox.ts) to point reads: it treats
+an expired registration as absent and never sweeps. Push routes and the minute sweep still
+read both collections whole (about 180 ms at 10,000 installations); see README before
+raising limits.
+Any store change must pass test/store-contract.ts for both backends; keep
+test/fake-redis.ts step-for-step with the Lua script, and run `test:redis-routes`. Deletion, moves, expiry and last-registration
 installation cleanup are atomic. Limits: four registrations/installation, sixteen topics,
 thirty days from last PUT. A minute sweep and request-time pruning handle expiry.
 
-Inject `PushSink` through createRelay/configuredRelay. Only challenge payloads are sent here,
-with plaintext nonce passed to the sink; P2b supplies RFC 8291 encryption and FCM/APNs.
+Inject `PushSink` through createRelay/configuredRelay. The relay passes plaintext challenge and
+activity payloads to the sink; the delivery sink (push-delivery.ts, configured from provider
+variables in push-config.ts) applies RFC 8291 encryption and sends through FCM/APNs.
 Keep installations inactive until the latest 128-bit nonce and both proofs succeed; token/key
 changes reset activation. Challenges are capped at three attempts/hour. Secret inbox URLs
-have 256 random bits, returned only on create/rotate and stored only as hashes. P6 secret-inbox
-POST binding/delivery is deferred. Never route these URLs through legacy SSE inbox handling.
+have 256 random bits, returned only on create/rotate and stored only as hashes. The P6
+secret-inbox POST binding and delivery live in push-inbox.ts. Never route these URLs through
+legacy SSE inbox handling. In push-inbox.ts a failed verification is 202 and dropped, but a
+store error (reservation or transaction) must surface as 503 so the sender retries; never
+catch it into a 202. CSS 7.2.0 names a `sender` whose token the relay rejects (issuer trailing
+slash, no DPoP `ath`), so CSS topics are registered secret-only for now; do not loosen the
+sender verification without the maintainer's decision. Secret-only topics have no replay
+dedup by design.
 The memory store does not persist across processes/restarts. JSON bodies are strict UTF-8,
 bounded to 64 KiB with unknown fields refused; signing JWKs are public P-256 keys only.
 
@@ -75,5 +104,10 @@ The in-memory deployment requires a single instance/sticky routing; Vercel cold 
 multiple instances lose registrations. See README for deployment constraints.
 
 Run dependency-first build, lint, typecheck, and tests. Retain 100% coverage and adversarial
-vectors. The integration test uses Node's native experimental EventSource over loopback HTTP
+vectors. `test` runs `test:unit` (src/**/*.test.ts, coverage enforced).
+Run both live jobs separately, as in gate.yml. `test:redis-live` requires redis-server
+on PATH and a writable Unix socket. Run `test:e2e` for the push host stage
+(test/e2e: a real in-process CSS 7.2.0, the relay's Node entry over loopback, fake FCM/APNs;
+needs `openssl` on PATH and Node.js 24.5+). `typecheck` also covers test/** through
+tsconfig.test.json. The integration test uses Node's native experimental EventSource over loopback HTTP
 and the memory LWS target; the test runner enables its Node flag.

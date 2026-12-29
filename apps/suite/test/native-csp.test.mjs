@@ -1,8 +1,10 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, it } from "vitest";
 import { checkNative } from "../scripts/check-native.mjs";
 import { addCsp, assertCspHashes, writeCsp } from "../scripts/csp-hashes.mjs";
@@ -19,6 +21,9 @@ it("hashes every inline bootstrap and Flight script, ahead of all scripts", () =
   expect(result).toContain("img-src https://localhost capacitor://localhost");
   expect(result).not.toContain("'self'");
   expect(result).not.toContain("script-src 'unsafe-inline'");
+  // WebAssembly compiles, for the codes on Wallet's cards; JavaScript eval stays refused.
+  expect(/script-src ([^;]+)/.exec(result)?.[1]).toContain("'wasm-unsafe-eval'");
+  expect(result).not.toContain("'unsafe-eval'");
   // Runtime-inserted <style> bodies cannot be hashed, so style elements are inline-allowed and
   // no style hash may appear (a hash would silently disable 'unsafe-inline').
   const styleSrc = /style-src ([^;]+)/.exec(result)?.[1] ?? "";
@@ -84,6 +89,18 @@ it("checks all exported pages, fixture markers and the actual byte budget", asyn
     await writeFile(join(root, "index.html"), html);
     await writeFile(join(root, "404.html"), "<html><head></head><body>404</body></html>");
     await writeFile(join(root, "chunk.js"), "safe");
+    // The policy allows WebAssembly for Wallet's code modules only, and only while they are there.
+    await expect(writeCsp(root)).rejects.toThrow("drop 'wasm-unsafe-eval'");
+    // Named like one of them, but something else.
+    const wasm = join(root, "_next/static/media/zxing_reader.0a1b2c3d.wasm");
+    await mkdir(join(root, "_next/static/media"), { recursive: true });
+    await writeFile(wasm, "wasm");
+    await copyFile(
+      fileURLToPath(import.meta.resolve("zxing-wasm/writer/zxing_writer.wasm")),
+      join(root, "_next/static/media/zxing_writer.0a1b2c3d.wasm"),
+    );
+    await expect(writeCsp(root)).rejects.toThrow("Unexpected WebAssembly");
+    await rm(wasm);
     await writeCsp(root);
     const output = await readFile(join(root, "index.html"), "utf8");
     expect(output).toContain("Content-Security-Policy");
@@ -104,9 +121,12 @@ it("checks all exported pages, fixture markers and the actual byte budget", asyn
 it("bakes native target, local app origin, public URL and an https Client ID URL", () => {
   expect(nativeSettings({})).toEqual({
     target: "native",
+    without: "chat",
+    predecessorOrigins: ["https://solid-suite.vercel.app"],
     appBaseUrl: "https://localhost",
     publicSuiteUrl: "https://solid-suite.vercel.app",
     clientIdUrl: "https://solid-suite.vercel.app/.well-known/solid-client-id-mobile.jsonld",
+    pushRelayUrl: null,
   });
   expect(
     nativeSettings({
@@ -126,4 +146,43 @@ it("bakes native target, local app origin, public URL and an https Client ID URL
     { APP_BASE_URL: "https://evil.example" },
   ])
     expect(() => nativeSettings(env)).toThrow();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("hashes the suite's pre-hydration language script like any other inline script", async () => {
+  const { LOCALE_BOOT_SCRIPT: body } = await import("../src/shell/lib/locale-boot.ts");
+  const result = addCsp(`<html><head><script>${body}</script></head><body></body></html>`);
+  expect(result).toContain(`'sha256-${createHash("sha256").update(body).digest("base64")}'`);
+  expect(() => assertCspHashes(result)).not.toThrow();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it.each([
+  ["script-src", "'unsafe-eval'"],
+  ["script-src", "'UNSAFE-INLINE'"],
+  ["script-src", "'unsafe-hashes'"],
+  ["script-src-elem", "'unsafe-inline'"],
+  ["Script-Src-Attr", "'Unsafe-Eval'"],
+])("rejects a policy whose %s allows %s, whatever the hashes say", (directive, keyword) => {
+  const result = addCsp(html);
+  const policy = /content="([^"]*)"/.exec(result)?.[1] ?? "";
+  const unsafe = result.replace(policy, `${policy}; ${directive} ${keyword}`);
+  expect(() => assertCspHashes(unsafe)).toThrow("Unsafe script keyword");
+  expect(() => assertCspHashes(result)).not.toThrow();
+});
+
+it("checks default-src for unsafe keywords and requires exactly one script-src", () => {
+  const result = addCsp(html);
+  expect(() => assertCspHashes(result)).not.toThrow();
+  expect(() =>
+    assertCspHashes(result.replace("default-src 'none'", "Default-Src 'Unsafe-Inline'")),
+  ).toThrow("Unsafe script keyword in default-src");
+  const script = /script-src [^;]+; /.exec(result)?.[0] ?? "";
+  expect(script).not.toBe("");
+  expect(() => assertCspHashes(result.replace(script, ""))).toThrow("exactly one script-src");
+  expect(() => assertCspHashes(result.replace(script, `${script}${script}`))).toThrow(
+    "exactly one script-src",
+  );
+  // script-src-elem and script-src-attr are separate directives, not a second script-src.
+  expect(result).toContain("script-src-attr 'none'");
 });

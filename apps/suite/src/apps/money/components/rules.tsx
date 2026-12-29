@@ -1,6 +1,8 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { Button, EmptyState, IconButton, Input } from "@jeswr/suite-ui";
+import { Button, EmptyState, ErrorState, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
@@ -16,7 +18,8 @@ import {
   saveRules,
 } from "../lib/data/rules";
 import { useMoney } from "../state/money-context";
-import { CategorySelect, Modal, MoneySelect } from "./money-forms";
+import { CategorySelect, FormActions, Modal, MoneySelect, useCategoryDrafts } from "./money-forms";
+import { focusMoneyHeading } from "./money-states";
 
 const MATCH_LABELS: Record<RuleMatch, string> = {
   contains: "contains",
@@ -40,7 +43,8 @@ export function RulesScreen() {
   const money = useMoney();
   const valueId = useId();
   const [draft, setDraft] = useState<Draft>();
-  const [deleting, setDeleting] = useState<SavedRule>();
+  const drafts = useCategoryDrafts();
+  const [asOpened, setAsOpened] = useState("");
   const [error, setError] = useState<{ field: "value" | "category"; text: string }>();
   const [announcement, setAnnouncement] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -71,6 +75,21 @@ export function RulesScreen() {
         }
       },
     );
+  /** Transactions the rule already filed keep their category, so putting it back undoes it all. */
+  const remove = async (rule: SavedRule) => {
+    const at = money.rules.findIndex((value) => value.id === rule.id);
+    if (!(await change((rules) => rules.filter((value) => value.id !== rule.id)))) return;
+    toast.success("Deleted the rule", {
+      duration: 8000,
+      action: {
+        label: "Undo",
+        onClick: () =>
+          void change((rules) =>
+            rules.some((value) => value.id === rule.id) ? rules : rules.toSpliced(at, 0, rule),
+          ),
+      },
+    });
+  };
   const move = (rule: SavedRule, by: -1 | 1) => {
     const from = money.rules.findIndex((value) => value.id === rule.id);
     const to = from + by;
@@ -90,14 +109,25 @@ export function RulesScreen() {
   };
   const apply = () =>
     void money.mutate(async () => {
-      const filed = await categoriseByRules(money.session, money.rules, money.categories);
-      setAnnouncement(`Categorised ${count(filed, "transaction")}`);
+      const { filed, skipped } = await categoriseByRules(
+        money.session,
+        money.rules,
+        money.categories,
+      );
+      // Rows holding links Money can't read, or older transfer records, are never filed.
+      const left = skipped
+        ? `Skipped ${count(skipped, "matching transaction")} that Money can't change; repair in the pod first.`
+        : "";
+      setAnnouncement(`Categorised ${count(filed, "transaction")}. ${left}`.trim());
+      if (skipped) toast.warning(left);
     });
   const openDraft = (value: Draft) => {
     setError(undefined);
     // A rule whose category was deleted must pick a new one before saving.
     const known = money.categories.some((category) => category.id === value.category);
-    setDraft({ ...value, category: known ? value.category : undefined });
+    const next = { ...value, category: known ? value.category : undefined };
+    setAsOpened(JSON.stringify(next));
+    setDraft(next);
   };
   const newDraft = () =>
     openDraft({ id: crypto.randomUUID(), isNew: true, match: "contains", value: "" });
@@ -106,13 +136,12 @@ export function RulesScreen() {
     <>
       <header className="mon-heading">
         <div>
-          <p className="mon-eyebrow">Make it your own</p>
           <h1>Rules</h1>
           <p className="mon-subtitle">
             File imported transactions automatically. The first rule that matches wins.
           </p>
         </div>
-        <Button disabled={!money.categories.length} onClick={newDraft}>
+        <Button disabled={!money.categories.length || !!money.rulesProblem} onClick={newDraft}>
           <Plus size={16} aria-hidden="true" />
           Add rule
         </Button>
@@ -124,19 +153,41 @@ export function RulesScreen() {
         <div className="mon-rules-warning" role="status">
           {money.rulesProblem === "invalid" ? (
             <>
-              <p>
-                Your saved rules couldn&apos;t be read, so imports use category names instead. Start
-                again with no rules to add new ones.
-              </p>
-              <Button variant="outline" disabled={money.saving} onClick={() => setResetting(true)}>
-                Start again with no rules
-              </Button>
+              {!money.rules.length && <h2>Couldn't read your rules</h2>}
+              <ErrorState error="unknown">
+                <p>
+                  Your saved rules couldn&apos;t be read, so imports use category names instead.
+                  Start again with no rules to add new ones.
+                </p>
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    await money.refresh();
+                    focusMoneyHeading();
+                  }}
+                >
+                  Retry
+                </Button>
+                <Button
+                  variant="outline"
+                  disabled={money.saving}
+                  onClick={() => setResetting(true)}
+                >
+                  Start again with no rules
+                </Button>
+              </ErrorState>
             </>
           ) : (
             <>
               <p>Your rules couldn&apos;t be loaded. Imports use category names until they are.</p>
-              <Button variant="outline" onClick={() => void money.refresh()}>
-                Try again
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  await money.refresh();
+                  focusMoneyHeading();
+                }}
+              >
+                Retry
               </Button>
             </>
           )}
@@ -154,7 +205,7 @@ export function RulesScreen() {
               </Button>
             }
           />
-        ) : money.rulesProblem ? null : !money.rules.length ? (
+        ) : money.rulesProblem && !money.rules.length ? null : !money.rules.length ? (
           <EmptyState
             title="Sort transactions automatically"
             body="For example: when the description contains “Tesco”, file it under Groceries. Without rules, imports look for category names in descriptions."
@@ -165,8 +216,10 @@ export function RulesScreen() {
             {money.rules.map((rule, index) => (
               <li key={rule.id} className="mon-rule">
                 <span className="mon-rule-text">
-                  {describe(rule)}
-                  <span aria-hidden="true"> → </span>
+                  {describe(rule)}{" "}
+                  <span className="suite-rtl-mirror" aria-hidden="true">
+                    →
+                  </span>{" "}
                   <span className="sr-only">, file under </span>
                   <strong>{label(rule.category) ?? "Deleted category (rule is skipped)"}</strong>
                 </span>
@@ -199,7 +252,7 @@ export function RulesScreen() {
                   <IconButton
                     label={`Delete: ${describe(rule)}`}
                     variant="ghost"
-                    onClick={() => setDeleting(rule)}
+                    onClick={() => void remove(rule)}
                   >
                     <Trash2 size={16} aria-hidden="true" />
                   </IconButton>
@@ -226,6 +279,8 @@ export function RulesScreen() {
         onOpenChange={(open) => {
           if (!open) setDraft(undefined);
         }}
+        unsaved={drafts.editing || (Boolean(draft) && JSON.stringify(draft) !== asOpened)}
+        discard={draft?.isNew ? "Discard this rule?" : "Discard your changes?"}
         title={draft?.isNew === false ? "Edit rule" : "Add rule"}
         description="Rules apply to new imports. Existing transactions can be categorised from this page."
       >
@@ -234,6 +289,7 @@ export function RulesScreen() {
             className="mon-form"
             onSubmit={async (event) => {
               event.preventDefault();
+              if (drafts.editing || money.saving || money.rulesProblem) return;
               setError(undefined);
               let rule: SavedRule;
               try {
@@ -256,6 +312,7 @@ export function RulesScreen() {
           >
             <MoneySelect
               label="When the description"
+              disabled={money.saving}
               value={draft.match}
               onChange={(match) => setDraft({ ...draft, match: match as RuleMatch })}
               options={Object.entries(MATCH_LABELS).map(([value, text]) => ({
@@ -267,6 +324,7 @@ export function RulesScreen() {
               Text
               <Input
                 id={valueId}
+                readOnly={money.saving}
                 value={draft.value}
                 maxLength={200}
                 onChange={(event) => setDraft({ ...draft, value: event.target.value })}
@@ -280,7 +338,9 @@ export function RulesScreen() {
               </p>
             )}
             <CategorySelect
+              drafts={drafts}
               label="File under"
+              disabled={money.saving}
               value={draft.category}
               onChange={(category) => setDraft({ ...draft, category })}
             />
@@ -289,35 +349,32 @@ export function RulesScreen() {
                 {error.text}
               </p>
             )}
-            <Button type="submit" disabled={money.saving}>
-              Save rule
-            </Button>
+            {money.rulesProblem && (
+              <p role="status" className="mon-rules-warning">
+                Couldn't read your rules. Your changes are still here.{" "}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    await money.refresh();
+                    document.getElementById(valueId)?.focus();
+                  }}
+                >
+                  Retry rules
+                </Button>
+              </p>
+            )}
+            <FormActions>
+              <Button
+                type="submit"
+                disabled={drafts.editing || money.saving || !!money.rulesProblem}
+              >
+                Save rule
+              </Button>
+            </FormActions>
           </form>
         )}
-      </Modal>
-      <Modal
-        open={Boolean(deleting)}
-        onOpenChange={(open) => {
-          if (!open) setDeleting(undefined);
-        }}
-        title="Delete rule?"
-        description={deleting ? describe(deleting) : ""}
-      >
-        <div className="mon-form">
-          <p>Transactions already filed by this rule keep their category.</p>
-          <Button
-            variant="destructive"
-            disabled={money.saving}
-            onClick={async () => {
-              const rule = deleting;
-              if (!rule) return;
-              if (await change((rules) => rules.filter((value) => value.id !== rule.id)))
-                setDeleting(undefined);
-            }}
-          >
-            Delete rule
-          </Button>
-        </div>
       </Modal>
       <Modal
         open={resetting}

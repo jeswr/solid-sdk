@@ -109,7 +109,14 @@ function extractTrackPoints(fragment: string): GpxTrackPoint[] {
     const body = match[2] ?? "";
     const lat = toNumber(attr(attrs, "lat"));
     const long = toNumber(attr(attrs, "lon"));
-    if (lat !== undefined && long !== undefined) {
+    // GPX uses -180 for the antimeridian (the upper bound is exclusive).
+    if (
+      lat !== undefined &&
+      Math.abs(lat) <= 90 &&
+      long !== undefined &&
+      long >= -180 &&
+      long < 180
+    ) {
       const point: GpxTrackPoint = { lat, long };
       const ele = toNumber(childText(body, "ele"));
       if (ele !== undefined) point.elevation = ele;
@@ -132,7 +139,14 @@ function extractTrackPoints(fragment: string): GpxTrackPoint[] {
  * skipped. A GPX with track points but no explicit `<trkseg>` is returned as a
  * single segment.
  */
-export function parseGpxSegments(gpx: string): GpxTrackPoint[][] {
+export function parseGpxSegments(xml: string): GpxTrackPoint[][] {
+  // Comments have no text content. CDATA carries literal text, including
+  // examples of track markup that must not participate in the scan.
+  const gpx = xml.replace(
+    /<!--[\s\S]*?-->|<!\[CDATA\[([\s\S]*?)\]\]>/g,
+    (_, text: string | undefined) =>
+      text === undefined ? "" : text.replaceAll("&", "&amp;").replaceAll("<", "&lt;"),
+  );
   if (!/<gpx\b/i.test(gpx)) {
     throw new Error("Not a GPX document: missing root <gpx> element.");
   }

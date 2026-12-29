@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex
 import { Fragment } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   createSolidDriveClient,
   type DriveClient,
@@ -70,6 +70,19 @@ function tree(items: DriveItem[], folder = PRIVATE) {
     ),
   );
 }
+beforeEach(() => {
+  // The shared share dialog reads the viewport and uses Radix form controls by global name.
+  vi.stubGlobal("matchMedia", (query: string) => window.matchMedia(query));
+  for (const name of [
+    "HTMLFormElement",
+    "HTMLSelectElement",
+    "HTMLButtonElement",
+    "SVGElement",
+    "DocumentFragment",
+  ] as const)
+    vi.stubGlobal(name, window[name]);
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+});
 afterEach(() => vi.restoreAllMocks());
 
 it.each([
@@ -186,13 +199,11 @@ it.each(
   }
   expect(ui.dialog?.kind).toBe("share");
   await vi.waitFor(() =>
-    expect(document.querySelector(".drv-share-dialog")?.textContent).toContain(
-      "People with access",
-    ),
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("People with access"),
   );
-  const dialog = document.querySelector<HTMLElement>(".drv-share-dialog");
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
   if (!dialog) throw new Error("Missing share dialog");
-  expect(dialog.textContent).toContain("Share “secret”");
+  expect(dialog.textContent).toContain("Share secret");
   await key(dialog, "Escape");
   expect(ui.dialog).toBeUndefined();
 });
@@ -214,11 +225,9 @@ it("returns Share menu focus to its originating row on Done and continues ArrowD
   await act(async () => share?.());
   trigger.remove();
   await vi.waitFor(() =>
-    expect(document.querySelector(".drv-share-dialog")?.textContent).toContain(
-      "People with access",
-    ),
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain("People with access"),
   );
-  const done = [...document.querySelectorAll<HTMLButtonElement>(".drv-share-dialog button")].find(
+  const done = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
     (button) => button.textContent === "Done",
   );
   if (!done) throw new Error("Missing Done button");

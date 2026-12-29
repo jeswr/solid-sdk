@@ -15,7 +15,10 @@ import {
   type OwnAccess,
   ownAccessGuards,
   privateAcl,
+  readingAhead,
   requireAccess,
+  samePolicy,
+  type VerifyAccess,
 } from "./access";
 import { discardVersion, ownsEmptyContainer } from "./cleanup";
 import {
@@ -24,17 +27,24 @@ import {
   Compensation,
   checkIdentity,
   commitIrreversible,
+  settleTogether,
 } from "./commit";
 import { rethrowPendingDeletion } from "./deletion";
 import { type ProtectionRequirement, protectionLedger } from "./protection-ledger";
-import { sameGraph } from "./rdf";
+import { holdsBytes } from "./read-back";
+import { isCheckedTag } from "./server-gaps";
 
 // Shared by all clients in this tab, including the fresh client used by undo.
-const provisioning = new Map<string, Promise<void>>();
+const provisioning = new Map<string, { pending: Promise<void>; reader: symbol | undefined }>();
 
-function singleFlight(url: string, work: () => Promise<void>, join = true): Promise<void> {
+function singleFlight(url: string, work: () => Promise<void>, reader?: symbol): Promise<void> {
   const current = provisioning.get(url);
-  if (current) return join ? current : current.then(() => singleFlight(url, work, false));
+  // A sibling in the same client can use an identical read-only check. A
+  // different account, repair, or creation plan must verify its own conditions.
+  if (current)
+    return reader && reader === current.reader
+      ? current.pending
+      : current.pending.then(() => singleFlight(url, work, reader));
   // Publish before the first request, and retain failures through empty-resource cleanup.
   const pending = Promise.resolve()
     .then(async () => {
@@ -43,7 +53,7 @@ function singleFlight(url: string, work: () => Promise<void>, join = true): Prom
       else await work();
     })
     .finally(() => provisioning.delete(url));
-  provisioning.set(url, pending);
+  provisioning.set(url, { pending, reader });
   return pending;
 }
 
@@ -91,10 +101,13 @@ export function ancestorGuard(options: {
     etag: string,
     checks: CommitChecks & { readonly verifyHeaders: NonNullable<CommitChecks["verifyHeaders"]> },
   ) => Promise<void>;
+  /** Installing its access document gave this folder a new version. */
+  onVersion: (url: string, from: string, etag: string) => void;
   onPrivateFolder?: (url: string) => void;
   onProtectionChange?: (url: string) => void;
 }) {
   const { http, storageUrl, access } = options;
+  const reader = Symbol();
   const ledger = protectionLedger(http);
   const requirementFor = async (
     policy: OwnAccess,
@@ -115,16 +128,22 @@ export function ancestorGuard(options: {
     etag: string,
     verifyResourceHeaders: NonNullable<CommitChecks["verifyHeaders"]>,
   ) => {
-    await access.checkOwn({ url: policy.url, policy });
     const { verifyResourceTransition: _transition, ...original } = policy;
     let checked: OwnAccess = original;
-    await checkIdentity(http, url, etag, options.error, false, (headers) => {
-      access.verifyEndpoint(url, headers, {
-        url: policy.url,
-        verifyResourceHeaders,
-      });
-      checked = { ...original, verifyResourceHeaders: access.captureEndpoint(url, headers) };
-    });
+    await settleTogether(
+      [
+        () => access.checkOwn({ url: policy.url, policy }),
+        () =>
+          checkIdentity(http, url, etag, options.error, false, (headers) => {
+            access.verifyEndpoint(url, headers, {
+              url: policy.url,
+              verifyResourceHeaders,
+            });
+            checked = { ...original, verifyResourceHeaders: access.captureEndpoint(url, headers) };
+          }),
+      ],
+      (check) => check(),
+    );
     return checked;
   };
   const retireProtection = async (
@@ -175,7 +194,7 @@ export function ancestorGuard(options: {
     }
     if (
       own.status !== "known" ||
-      !sameGraph(
+      !samePolicy(
         access.retarget(policy, required.from, url, own.policy.url).dataset,
         own.policy.dataset,
       )
@@ -193,14 +212,20 @@ export function ancestorGuard(options: {
     );
   };
   const install = async (url: string, policy: OwnAccess, from: string, guard: AccessWriteGuard) => {
-    const saved = await access.install(policy, from, url, guard, async (written) => {
+    let { etag } = guard.identity;
+    const saved = await access.install(policy, from, url, guard, async (written, changed) => {
+      // Some servers count a folder's access document as part of the folder.
+      if (changed) {
+        options.onVersion(url, etag, changed);
+        etag = changed;
+      }
       await ledger.set(url, {
         ...(await requirementFor(written, url)),
-        etag: guard.identity.etag,
+        etag,
         ownAcl: { url: written.url, etag: written.etag },
       });
     });
-    return retireProtection(url, saved, guard.identity.etag, saved.verifyResourceTransition);
+    return retireProtection(url, saved, etag, saved.verifyResourceTransition);
   };
   const cleanup = async (url: string, response: Response, installed?: OwnAccess) => {
     const etag = response.headers.get("etag");
@@ -249,7 +274,7 @@ export function ancestorGuard(options: {
     decision: Exclude<ContainerPolicy, { kind: "owner-only" }>,
     onCreated?: (response: Response) => void,
     put = () => options.putFolder(url),
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     effects: CommitEffects = {},
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
     const binding = await bindAccess(access, url, url, true);
@@ -274,8 +299,11 @@ export function ancestorGuard(options: {
         arm: [compensation, ...(effects.arm ?? [])],
         rechecks: [
           async () => {
-            await verifyAccess?.();
-            await binding.recheck();
+            const look = access.looks.fresh();
+            await readingAhead([binding], look, async () => {
+              await verifyAccess?.(look);
+              await binding.recheck(look);
+            });
           },
         ],
         step: put,
@@ -291,14 +319,20 @@ export function ancestorGuard(options: {
             ...(endpoint ? { ownAcl: { url: endpoint, etag: null } } : {}),
           });
         }
-        await verifyAccess?.();
-        await binding.recheck();
+        const look = access.looks.recent();
+        await readingAhead([binding], look, async () => {
+          await verifyAccess?.(look);
+          await binding.recheck(look);
+        });
+        // Without the new item's version nothing says that the access goes to what was made here.
+        if (decision.kind === "archived" && !response.headers.get("etag"))
+          throw new DriveAccessError("Creation receipt unavailable");
         const policy =
           decision.kind === "archived"
             ? await install(url, decision.acl, decision.from, {
                 identity: {
                   url,
-                  etag: response.headers.get("etag") ?? "",
+                  etag: response.headers.get("etag") as string,
                   verifyHeaders: (headers) => {
                     binding.verifyEndpoint(url, headers);
                     return undefined;
@@ -312,8 +346,8 @@ export function ancestorGuard(options: {
         if (policy) {
           installed = policy;
           binding.installed(policy);
+          await binding.recheck(access.looks.recent());
         }
-        await binding.recheck();
         compensation.disarm();
         return { response, ...(policy ? { policy } : {}) };
       } catch (error) {
@@ -328,9 +362,16 @@ export function ancestorGuard(options: {
   const archived = async (url: string): Promise<OwnAccess | undefined> => {
     // Unreadable/malformed historical metadata is unknown access, never permission to inherit.
     try {
-      let root = parent(url);
-      while (root.startsWith(storageUrl)) {
-        const saved = await options.readRdf(`${root}.trash/index.ttl`);
+      const roots: string[] = [];
+      for (let root = parent(url); root.startsWith(storageUrl); root = parent(root)) {
+        roots.push(root);
+        if (root === storageUrl) break;
+      }
+      const indexes = roots.map((root) => options.readRdf(`${root}.trash/index.ttl`));
+      await Promise.allSettled(indexes);
+      // The nearest folder's record counts, whichever was read first.
+      for (const [at, root] of roots.entries()) {
+        const saved = await indexes[at];
         if (saved) {
           const index = trashIndexFrom(saved.dataset);
           for (const entry of trashEntries(index)) {
@@ -358,8 +399,6 @@ export function ancestorGuard(options: {
             };
           }
         }
-        if (root === storageUrl) break;
-        root = parent(root);
       }
     } catch {
       // The owner-only fallback is also verified before any children are written.
@@ -376,15 +415,17 @@ export function ancestorGuard(options: {
     let url = parent(destination);
     const missing: string[] = [];
     const containers: string[] = [];
-    let existing = false;
+    // A successful real-pod look saves only the preliminary existence probe.
+    // The locked checks below still run. Never infer the demo exception this way.
+    let existing = url !== storageUrl && (await access.sawFolder(url));
     let demo = false;
     while (url.startsWith(storageUrl)) {
       // HEAD 200 may describe an empty container whose ACL is still being installed.
       // Check every ancestor, even above an existing immediate parent.
-      if (existing) await provisioning.get(url);
+      if (existing) await provisioning.get(url)?.pending;
       else {
         const response = await http(url, { method: "HEAD" });
-        await provisioning.get(url);
+        await provisioning.get(url)?.pending;
         demo = response.headers.get("x-solid-demo-access-control") === "none";
         if (response.ok) existing = true;
         else {
@@ -415,50 +456,63 @@ export function ancestorGuard(options: {
         private: !original,
       });
     }
-    for (const container of containers) {
+    const readOnly = !plans.length && !(await settleTogether(containers, ledger.get)).some(Boolean);
+    const settle = async (container: string) => {
       const plan = plans.find((candidate) => candidate.url === container);
       // Recheck existing ancestors too: a delayed HEAD can outlive failed provisioning.
-      await singleFlight(container, async () => {
-        const required = await ledger.get(container);
-        // The demo explicitly has no inherited ACLs. Avoid serial HEAD rounds
-        // for its ancestors, while still waiting on flights and verifying any
-        // durable requirement left by an earlier protected operation.
-        if (!required && (container === storageUrl || demo)) return;
-        // A different tab may have created (or removed) this ancestor while we waited.
-        const current = await http(container, { method: "HEAD" });
-        if (current.ok) {
-          if (required) await verify(container, current.headers, required);
-          else if (plan) {
-            const own = await access.snapshot(container, current.headers);
-            if (
-              own.status !== "known" ||
-              !sameGraph(
-                access.retarget(plan.policy, container, container, own.policy.url).dataset,
-                own.policy.dataset,
+      await singleFlight(
+        container,
+        async () => {
+          const required = await ledger.get(container);
+          // Another tab may have begun provisioning while this pass was waiting for the lock.
+          // Repair may write, so it cannot run alongside checks of its own ancestors.
+          if (readOnly && required) throw new DriveAccessError("Ancestor protection changed");
+          // The demo explicitly has no inherited ACLs. Avoid serial HEAD rounds
+          // for its ancestors, while still waiting on flights and verifying any
+          // durable requirement left by an earlier protected operation.
+          if (!required && (container === storageUrl || demo)) return;
+          // A different tab may have created (or removed) this ancestor while we waited.
+          const current = await http(container, { method: "HEAD" });
+          if (current.ok) {
+            if (required) await verify(container, current.headers, required);
+            else if (plan) {
+              const own = await access.snapshot(container, current.headers);
+              if (
+                own.status !== "known" ||
+                !samePolicy(
+                  access.retarget(plan.policy, container, container, own.policy.url).dataset,
+                  own.policy.dataset,
+                )
               )
-            )
-              throw new DriveAccessError("Concurrent ancestor policy could not be verified");
+                throw new DriveAccessError("Concurrent ancestor policy could not be verified");
+            }
+            return;
           }
-          return;
-        }
-        if (current.status !== 404 || (!plan && !required))
-          throw new DriveAccessError("Ancestor changed before provisioning");
-        const policy = required
-          ? await policyFor(required)
-          : (plan as (typeof plans)[number]).policy;
-        const from = required?.from ?? container;
-        // Conditional creation refuses uncoordinated races; never replace their ACLs.
-        await create(container, { kind: "archived", acl: policy, from });
-        if (plan?.private && !container.includes("/.trash/")) options.onPrivateFolder?.(container);
-      });
-    }
+          if (current.status !== 404 || (!plan && !required))
+            throw new DriveAccessError("Ancestor changed before provisioning");
+          const policy = required
+            ? await policyFor(required)
+            : (plan as (typeof plans)[number]).policy;
+          const from = required?.from ?? container;
+          // Conditional creation refuses uncoordinated races; never replace their ACLs.
+          await create(container, { kind: "archived", acl: policy, from });
+          if (plan?.private && !container.includes("/.trash/"))
+            options.onPrivateFolder?.(container);
+        },
+        readOnly && !demo ? reader : undefined,
+      );
+    };
+    // Folders are made, and their protection repaired, from the top down. When all of them are
+    // there and none has anything to repair, they are only read, which can be done together.
+    if (readOnly) await settleTogether(containers, settle);
+    else for (const container of containers) await settle(container);
     // Only the provisioner holding this resource's flight may skip its own requirement.
     if (!creating) await check(destination, allowAbsent);
     return demo;
   };
   const check = async (url: string, allowAbsent = false, repair = true): Promise<void> => {
     try {
-      await provisioning.get(url);
+      await provisioning.get(url)?.pending;
       await singleFlight(url, async () => {
         const required = await ledger.get(url);
         if (required) {
@@ -491,7 +545,7 @@ export function ancestorGuard(options: {
     decision: ContainerPolicy,
     onCreated?: (response: Response) => void,
     put?: () => Promise<Response>,
-    verifyAccess?: () => Promise<void>,
+    verifyAccess?: VerifyAccess,
     effects?: CommitEffects,
   ): Promise<{ response: Response; policy?: OwnAccess }> => {
     requirePolicy(decision, ["inherit-verified", "archived", "owner-only"]);
@@ -505,61 +559,64 @@ export function ancestorGuard(options: {
       original = decision.original ?? (await archived(url));
     else if (decision.kind === "archived" && url.endsWith("/")) original = await archived(url);
     let result: { response: Response; policy?: OwnAccess } | undefined;
-    await singleFlight(
-      url,
-      async () => {
-        const current = await http(url, { method: "HEAD" });
-        const required = await ledger.get(url);
-        if (required && current.ok) await verify(url, current.headers, required);
-        // A conflict on an already-existing resource is not a failed provisioning
-        // flight: concurrent writers may still use its verified protection.
-        if (current.ok) return;
-        if (current.status !== 404) throw options.error(current.status, url);
-        // The old requirement belongs to a removed resource. This flight will
-        // commit its own policy before its conditional placeholder PUT.
-        if (required) await ledger.clear(url);
-        let policy: OwnAccess | undefined;
-        if (decision.kind === "archived") policy = decision.acl;
-        else if (decision.kind === "owner-only") {
-          const webId = decision.webId ?? options.owner();
-          if (!webId) throw new DriveAccessError("Owner WebID unavailable");
-          policy = { url: `${url}.acl`, etag: "", dataset: privateAcl(url, webId) };
-        } else if (current.headers.get("x-solid-demo-access-control") !== "none") {
-          // A reappearing historical folder has an original audience. Only omit
-          // its ledger when current inheritance is verified to be no wider.
-          const inherited = requireAccess(await access.effective(url, true), url);
-          if (original && accessGains(access.forResource(original, url), inherited).length)
-            policy = original;
-        }
-        if (decision.kind === "archived" && url.endsWith("/")) {
-          // Clearing a completed flight does not discard the historical folder
-          // audience recorded in Trash. A different copy may not widen it.
-          if (
-            original &&
-            accessGains(access.forResource(original, url), access.forResource(decision.acl, from))
-              .length
-          )
-            throw new DriveAccessError("Historical folder grants narrower access");
-        }
-        // Do not record a new policy for a pre-existing resource: the conditional PUT
-        // must conflict without changing the protection requirement of another writer.
-        result = await create(
+    await singleFlight(url, async () => {
+      const current = await http(url, { method: "HEAD" });
+      const required = await ledger.get(url);
+      if (required && current.ok) await verify(url, current.headers, required);
+      // A conflict on an already-existing resource is not a failed provisioning
+      // flight: concurrent writers may still use its verified protection.
+      if (current.ok) return;
+      if (current.status !== 404) throw options.error(current.status, url);
+      // The old requirement belongs to a removed resource. This flight will
+      // commit its own policy before its conditional placeholder PUT.
+      if (required) await ledger.clear(url);
+      let policy: OwnAccess | undefined;
+      if (decision.kind === "archived") policy = decision.acl;
+      else if (decision.kind === "owner-only") {
+        const webId = decision.webId ?? options.owner();
+        if (!webId) throw new DriveAccessError("Owner WebID unavailable");
+        policy = { url: `${url}.acl`, etag: "", dataset: privateAcl(url, webId) };
+      } else if (current.headers.get("x-solid-demo-access-control") !== "none") {
+        // A reappearing historical folder has an original audience. Only omit
+        // its ledger when current inheritance is verified to be no wider.
+        const inherited = requireAccess(
+          await access.effective(url, true, false, access.looks.recent()),
           url,
-          policy ? { kind: "archived", acl: policy, from } : { kind: "inherit-verified" },
-          onCreated,
-          put,
-          verifyAccess,
-          effects,
         );
-      },
-      false,
-    );
+        if (original && accessGains(access.forResource(original, url), inherited).length)
+          policy = original;
+      }
+      if (decision.kind === "archived" && url.endsWith("/")) {
+        // Clearing a completed flight does not discard the historical folder
+        // audience recorded in Trash. A different copy may not widen it.
+        if (
+          original &&
+          accessGains(access.forResource(original, url), access.forResource(decision.acl, from))
+            .length
+        )
+          throw new DriveAccessError("Historical folder grants narrower access");
+      }
+      // Do not record a new policy for a pre-existing resource: the conditional PUT
+      // must conflict without changing the protection requirement of another writer.
+      result = await create(
+        url,
+        policy ? { kind: "archived", acl: policy, from } : { kind: "inherit-verified" },
+        onCreated,
+        put,
+        verifyAccess,
+        effects,
+      );
+    });
     if (!result) throw options.error(412, url);
     return result;
   };
   return {
     guard,
     check,
+    /** Take away an empty item made here that was never filled, while it is still just that. */
+    discard: async (url: string, made: { response: Response; policy?: OwnAccess }) => {
+      if (await holdsBytes(http, url, new Blob([]))) await cleanup(url, made.response, made.policy);
+    },
     folder: resource,
     file: (
       url: string,
@@ -567,7 +624,7 @@ export function ancestorGuard(options: {
       from: string,
       put: () => Promise<Response>,
       onCreated: (response: Response) => void,
-      verifyAccess?: () => Promise<void>,
+      verifyAccess?: VerifyAccess,
       effects?: CommitEffects,
     ) =>
       resource(
@@ -582,7 +639,11 @@ export function ancestorGuard(options: {
       url: string,
       policy: OwnAccess,
       from: string,
-      protectionGuard: AccessWriteGuard & { readonly expectedAcl: OwnAccess | null },
+      protectionGuard: AccessWriteGuard & {
+        readonly expectedAcl: OwnAccess | null;
+        /** Only for the owner-only Trash folder and its index, never for rollback or repair. */
+        readonly keepPrivate?: boolean;
+      },
     ): Promise<OwnAccess> {
       // Callers hydrate the complete receipt before entering this flight. A
       // missing receipt cannot authorize discovering a new compensation target.
@@ -592,22 +653,36 @@ export function ancestorGuard(options: {
         throw new DriveAccessError("Own ACL receipt unavailable");
       await guard(url, true);
       let saved = policy;
-      await singleFlight(
-        url,
-        async () => {
-          await ledger.set(url, {
-            ...(await requirementFor(policy, from)),
-            etag: protectionGuard.identity.etag,
-            ownAcl: { url: endpoint, etag: protectionGuard.expectedAcl?.etag ?? null },
-          });
-          saved = await install(url, policy, from, {
-            ...protectionGuard,
-            knownAcl: endpoint,
-            expectedAcl: protectionGuard.expectedAcl,
-          });
-        },
-        false,
-      );
+      await singleFlight(url, async () => {
+        const { expectedAcl, identity } = protectionGuard;
+        if (protectionGuard.keepPrivate) {
+          // A previous failed installation owns this location. Never replace its receipt
+          // or clear it because a later operation happens to want the same permissions.
+          if (await ledger.get(url)) throw new DriveAccessError("Protection repair pending");
+          if (
+            expectedAcl?.url === endpoint &&
+            identity.verifyHeaders &&
+            !isCheckedTag(identity.etag) &&
+            !isCheckedTag(expectedAcl.etag) &&
+            samePolicy(policy.dataset, expectedAcl.dataset)
+          ) {
+            // Both captures are checked again under the lock. No mutation, so there is
+            // no new requirement to persist, retire or reconstruct on failure.
+            saved = await checkProtection(url, expectedAcl, identity.etag, identity.verifyHeaders);
+            return;
+          }
+        }
+        await ledger.set(url, {
+          ...(await requirementFor(policy, from)),
+          etag: protectionGuard.identity.etag,
+          ownAcl: { url: endpoint, etag: protectionGuard.expectedAcl?.etag ?? null },
+        });
+        saved = await install(url, policy, from, {
+          ...protectionGuard,
+          knownAcl: endpoint,
+          expectedAcl: protectionGuard.expectedAcl,
+        });
+      });
       return saved;
     },
   };

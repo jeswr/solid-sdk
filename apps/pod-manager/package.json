@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "next build",
-    "build:prod": "NEXT_PUBLIC_APP_ORIGIN=https://app.solid-test.jeswr.org next build",
+    "build:prod": "NEXT_PUBLIC_APP_ORIGIN=https://jeswr.github.io NEXT_PUBLIC_BASE_PATH=/solid-sdk/pod-manager next build",
     "start": "node scripts/serve-static.mjs out 3200",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
@@ -15,10 +15,12 @@
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
+    "@jeswr/pod-access": "workspace:*",
     "@jeswr/pod-auth": "workspace:*",
     "@jeswr/pod-connectors": "workspace:*",
     "@jeswr/pod-notifications": "workspace:*",
     "@jeswr/reactive-authentication": "workspace:*",
+    "@jeswr/solid-task-model": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
     "@jeswr/suite-ui": "workspace:*",
     "@rdfjs/wrapper": "^0.34.0",
@@ -27,19 +29,18 @@
     "clsx": "^2.1.1",
     "lucide-react": "^1.17.0",
     "n3": "^2.0.3",
-    "next": "15.5.19",
+    "next": "15.5.29",
     "next-themes": "^0.4.6",
     "radix-ui": "^1.5.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "shadcn": "^4.11.0",
-    "sonner": "^2.0.7",
     "tailwind-merge": "^3.6.0",
     "tw-animate-css": "^1.4.0"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.3.1",
-    "@jeswr/solid-task-model": "workspace:*",
+    "@jeswr/app-session": "workspace:*",
     "@playwright/test": "^1.60.0",
     "@rdfjs/types": "^2.0.1",
     "@tailwindcss/postcss": "^4",
@@ -49,12 +50,12 @@
     "@types/react-dom": "19.2.3",
     "dpop": "^2.1.1",
     "eslint": "^9",
-    "eslint-config-next": "15.5.19",
+    "eslint-config-next": "15.5.29",
     "jose": "^6.2.3",
     "jsdom": "^26.1.0",
     "oauth4webapi": "^3.8.6",
     "tailwindcss": "^4",
     "typescript": "^5",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   }
 }

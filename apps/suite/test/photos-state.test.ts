@@ -2,7 +2,6 @@
 
 import { toast } from "@jeswr/suite-ui";
 import { expect, it, vi } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { browserEncoder } from "../src/apps/photos/lib/browser/encoder";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { uploadFiles } from "../src/apps/photos/lib/data/upload";
@@ -11,14 +10,19 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, deferred, h, mount } from "./drive-ui-dom";
 import { animatedPng } from "./photos/animated-png";
+import { scenes } from "./photos-scenes";
 
-const messages = vi.hoisted(() => ({ error: vi.fn() }));
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
+
+const messages = vi.hoisted(() => ({ error: vi.fn(), dismiss: vi.fn() }));
 vi.mock("@jeswr/suite-ui", () => ({ toast: Object.assign(vi.fn(), messages) }));
 const ROOT = "https://state.demo.pod/";
 const NOW = "2026-11-01T12:00:00Z";
 async function setup(count = 1) {
   vi.mocked(toast).mockClear();
   messages.error.mockReset();
+  messages.dismiss.mockReset();
   const pod = createDemoPod({ root: ROOT });
   let intercept: ((url: string, method: string) => Promise<Response | undefined>) | undefined;
   const omitEtags = new Set<string>();
@@ -28,7 +32,7 @@ async function setup(count = 1) {
     if (init?.method === "PUT" && omitEtags.has(String(input))) response.headers.delete("etag");
     return response;
   };
-  const io = photoDataStorage(fetch, ROOT);
+  const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
   let id = 0;
   await uploadFiles(
     io,
@@ -39,6 +43,8 @@ async function setup(count = 1) {
       }),
     })),
     {
+      verifyDestination: async () => true,
+      confirmWrite: async () => true,
       encoder: {
         dimensions: async () => ({ width: 160, height: 100 }),
         stripLocation: async (v) => v,
@@ -89,20 +95,20 @@ async function setup(count = 1) {
 }
 it("explains how to keep animation when an animated PNG cannot be stripped", async () => {
   const s = await setup();
-  const reported = deferred<void>();
-  messages.error.mockImplementation(() => reported.resolve());
   const dimensions = vi
     .spyOn(browserEncoder, "dimensions")
     .mockResolvedValue({ width: 1, height: 1 });
   try {
     await act(async () => {
       s.state.upload([new File([animatedPng()], "animation.png", { type: "image/png" })], true);
-      await reported.promise;
+      await vi.waitFor(() => expect(s.state.uploads.items[0]?.status).toBe("failed"));
     });
-    expect(messages.error).toHaveBeenCalledWith(
-      expect.stringContaining("Turn off Remove location from uploads to keep all frames"),
-    );
-    expect(s.state.uploads).toMatchObject([{ name: "animation.png", status: "failed" }]);
+    expect(s.state.uploads.items).toMatchObject([
+      {
+        name: "animation.png",
+        reason: expect.stringContaining("Turn off Remove location from uploads to keep all frames"),
+      },
+    ]);
     expect(s.state.photos).toHaveLength(1);
     expect(await s.io.list(`${s.io.root}originals/`)).toHaveLength(1);
   } finally {
@@ -129,16 +135,19 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   });
   expect(s.state.photos.map((photo) => photo.ref)).toEqual([second.ref]);
   expect(s.state.trash).toHaveLength(2);
-  expect(messages.error).toHaveBeenCalledWith(
-    "1 photo couldn't be moved to trash. Please try again.",
-  );
-  expect(toast).toHaveBeenCalledWith(
-    "Moved 2 of 3 photos to trash",
+  expect(messages.error).toHaveBeenCalledWith("1 photo couldn't be deleted. Please try again.");
+  // Said when they left the screen, and corrected once one of them turned out to be there still.
+  expect(vi.mocked(toast).mock.calls.map(([message]) => message)).toEqual([
+    "Deleted 3 photos",
+    "Deleted 2 of 3 photos",
+  ]);
+  expect(toast).toHaveBeenLastCalledWith(
+    "Deleted 2 of 3 photos",
     expect.objectContaining({ action: expect.objectContaining({ label: "Undo" }) }),
   );
   const options = vi
     .mocked(toast)
-    .mock.calls.find(([message]) => message === "Moved 2 of 3 photos to trash")?.[1];
+    .mock.calls.find(([message]) => message === "Deleted 2 of 3 photos")?.[1];
   const undo = options?.action;
   if (!undo || typeof undo !== "object" || !("onClick" in undo)) throw new Error("Missing Undo");
   await act(async () => {
@@ -148,6 +157,65 @@ it("reports a failure on the second bulk trash photo and offers Undo for every s
   expect(s.state.trash).toHaveLength(0);
   await s.remount();
   expect(s.state.photos).toHaveLength(3);
+});
+it("no longer says that photos were deleted when none could be", async () => {
+  const s = await setup(2);
+  vi.mocked(toast).mockReturnValue("deleted");
+  s.intercept(async (url, method) =>
+    method === "PUT" && url.startsWith(`${s.io.root}.trash/`)
+      ? new Response(null, { status: 500 })
+      : undefined,
+  );
+  await act(async () => {
+    expect(await s.state.moveToTrash([...s.state.photos])).toBe(false);
+  });
+  expect(s.state.photos).toHaveLength(2);
+  expect(messages.dismiss).toHaveBeenCalledExactlyOnceWith("deleted");
+  expect(messages.error).toHaveBeenCalledWith("2 photos couldn't be deleted. Please try again.");
+});
+// Ctrl+Z used to bring back the photo that was deleted before it.
+it("offers to undo a deletion while it is on its way, and puts back only what was moved", async () => {
+  const s = await setup();
+  const [photo] = s.state.photos;
+  if (!photo) throw new Error("Missing fixture");
+  const undoLast = async () => {
+    const action = vi.mocked(toast).mock.lastCall?.[1]?.action;
+    if (!action || typeof action !== "object" || !("onClick" in action))
+      throw new Error("Missing Undo");
+    return action.onClick(new MouseEvent("click") as never) as unknown;
+  };
+  const left = deferred<void>();
+  let deleting: Promise<boolean> | undefined;
+  await act(async () => {
+    deleting = s.state.moveToTrash([photo], left.promise);
+  });
+  // The viewer still shows it, and it can be undone already.
+  expect(s.state.photos).toHaveLength(1);
+  expect(toast).toHaveBeenCalledExactlyOnceWith("Deleted “1.png”", expect.anything());
+  await act(async () => {
+    const undoing = undoLast();
+    left.resolve();
+    expect(await deleting).toBe(true);
+    expect(await undoing).toBe(true);
+  });
+  expect(s.state.photos).toHaveLength(1);
+  expect(s.state.trash).toHaveLength(0);
+
+  s.intercept(async (_url, method) =>
+    method === "PUT" ? new Response(null, { status: 500 }) : undefined,
+  );
+  const [again] = s.state.photos;
+  if (!again) throw new Error("Missing photo");
+  await act(async () => {
+    expect(await s.state.moveToTrash([again])).toBe(false);
+  });
+  messages.error.mockClear();
+  // Nothing was moved, so there is nothing to put back and nothing went wrong.
+  await act(async () => {
+    expect(await undoLast()).toBe(true);
+  });
+  expect(messages.error).not.toHaveBeenCalled();
+  expect(s.state.photos).toHaveLength(1);
 });
 it("persists two keyword changes queued before the first save settles", async () => {
   const s = await setup();
@@ -166,8 +234,8 @@ it("persists two keyword changes queued before the first save settles", async ()
   let first!: Promise<boolean>;
   let second!: Promise<boolean>;
   await act(async () => {
-    first = s.state.keywords(original, ["garden"]);
-    second = s.state.keywords(original, ["garden", "roses"]);
+    first = s.state.editPhoto(original, { keywords: ["garden"] });
+    second = s.state.editPhoto(original, { keywords: ["garden", "roses"] });
     await started.promise;
   });
   expect(s.state.photos[0]?.keywords).toEqual(["garden", "roses"]);
@@ -218,7 +286,11 @@ it("keeps recovery copies when emptying trash and can still retry from the live 
   const recoveryUrl = s.state.trash.find((item) => item.status === "needs-recovery")?.url;
   expect(recoveryUrl).toBeDefined();
   await act(async () => {
-    expect(await s.state.purge()).toBe(true);
+    expect(
+      await s.state.purge(
+        s.state.trash.filter((item) => item.url !== recoveryUrl).map((item) => item.url),
+      ),
+    ).toBe(true);
   });
   expect(s.state.trash.map((item) => item.url)).toEqual([recoveryUrl]);
   s.intercept(undefined);
@@ -232,8 +304,8 @@ it("keeps recovery copies when emptying trash and can still retry from the live 
 it("retains album-specific document failures and clears them after Retry", async () => {
   const s = await setup();
   await act(async () => {
-    expect(await s.state.newAlbum("Garden")).toBe(true);
-    expect(await s.state.newAlbum("Trip")).toBe(true);
+    expect(await s.state.newAlbum("Garden")).toMatch(/^https:.*\.ttl$/);
+    expect(await s.state.newAlbum("Trip")).toMatch(/^https:.*\.ttl$/);
   });
   const broken = `${s.io.root}albums/garden.ttl`;
   s.intercept(async (url) => (url === broken ? new Response(null, { status: 500 }) : undefined));
@@ -245,12 +317,58 @@ it("retains album-specific document failures and clears them after Retry", async
   expect(s.state.albumFailures).toEqual([]);
   expect(s.state.albums).toHaveLength(2);
 });
+it.each([
+  [403, "You don't have access to save here."],
+  [401, "Sign in again to save your changes."],
+  [500, "Please try again."],
+] as const)("reports a refused album write once, in the open dialog (HTTP %i)", async (status, reason) => {
+  const s = await setup();
+  const refs = s.state.photos.map((photo) => photo.ref);
+  const target = `${s.io.root}albums/garden.ttl`;
+  const failed = vi.fn();
+  let writes = 0;
+  const refuse = async (url: string, method: string) => {
+    if (url !== target || method !== "PUT") return;
+    writes++;
+    return new Response(null, { status });
+  };
+  s.intercept(refuse);
+  await act(async () => {
+    expect(await s.state.newAlbum("Garden", refs, failed)).toBeUndefined();
+  });
+  expect(writes).toBe(1);
+  expect(failed).toHaveBeenCalledExactlyOnceWith(reason);
+  expect(messages.error).not.toHaveBeenCalled();
+  expect(s.state.albums).toHaveLength(0);
+  s.intercept(undefined);
+  await act(async () => {
+    expect(await s.state.newAlbum("Garden", refs, failed)).toBe(target);
+  });
+  expect(s.state.albums[0]).toMatchObject({ name: "Garden", members: refs });
+  failed.mockClear();
+  s.intercept(refuse);
+  await act(async () => {
+    expect(
+      await s.state.editAlbum(
+        target,
+        (album) => ({ ...album, name: "Evening" }),
+        "Album saved",
+        failed,
+      ),
+    ).toBe(false);
+  });
+  expect(writes).toBe(2);
+  expect(failed).toHaveBeenCalledExactlyOnceWith(reason);
+  expect(messages.error).not.toHaveBeenCalled();
+  expect(s.state.albums[0]).toMatchObject({ name: "Garden", members: refs });
+});
+
 it("creates an album populated with the selection when PUT supplies no ETag", async () => {
   const s = await setup();
   const refs = s.state.photos.map((photo) => photo.ref);
   s.omitEtags.add(`${s.io.root}albums/selected.ttl`);
   await act(async () => {
-    expect(await s.state.newAlbum("Selected", refs)).toBe(true);
+    expect(await s.state.newAlbum("Selected", refs)).toMatch(/^https:.*\.ttl$/);
   });
   expect(s.state.albums).toHaveLength(1);
   expect(s.state.albums[0]?.members).toEqual(refs);

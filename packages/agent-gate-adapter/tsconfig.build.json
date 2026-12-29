@@ -1,0 +1,6 @@
+{
+  // AUTHORED-BY Codex GPT-6.2 Sol
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "rootDir": "src" },
+  "include": ["src/**/*.ts"]
+}

@@ -1,7 +1,9 @@
 # AUTHORED-BY Claude Opus 5.5
+# AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 # Browser extension end-to-end suite (apps/extension), carried over from the standalone
 # jeswr/solid-suite-extension CI. Lint, typecheck, unit tests and build run in gate.yml.
-# The e2e suite starts a LOCAL Community Solid Server and two static test sites.
+# The e2e suite starts a LOCAL Community Solid Server and two static test sites, and the
+# suite-on-extension proof also starts the suite's production build.
 name: extension
 
 on:
@@ -9,15 +11,13 @@ on:
     paths:
       - "apps/extension/**"
       - "packages/solid-elements/**"
+      # The extension's shape tests cover what Home writes.
+      - "apps/suite/src/apps/home/lib/**"
       - ".github/workflows/extension.yml"
-      - "pnpm-lock.yaml"
-  push:
-    branches: [main]
-    paths:
-      - "apps/extension/**"
-      - "packages/solid-elements/**"
-      - ".github/workflows/extension.yml"
-      - "pnpm-lock.yaml"
+  # Every night, for what other changes break.
+  schedule:
+    - cron: "23 5 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,7 +29,7 @@ concurrency:
 jobs:
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -39,6 +39,14 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm turbo run build --filter=@jeswr/app-extension^...
+      # This Vitest file imports Home writers by relative path. Turbo cannot see that
+      # edge on Suite-only changes. The full extension shard retains its coverage gate.
+      - name: Verify shipped class shapes against Home writers
+        run: pnpm --filter @jeswr/app-extension exec vitest run --coverage.enabled=false test/class-shapes-writers.test.ts
+      # suite-drive.spec.ts runs the suite's production build beside the extension (bwc.2-f).
+      # One build, no retry: a failure here is a real one.
+      - name: Build the suite for the Drive proof
+        run: pnpm turbo run build --filter=@jeswr/app-suite
       - name: Install Playwright Chromium
         working-directory: apps/extension
         run: |
@@ -46,8 +54,27 @@ jobs:
           # apt mirrors are unreachable, fall back to the browser download alone.
           timeout 600 pnpm exec playwright install --with-deps chromium \
             || { echo "::warning::playwright --with-deps failed; installing Chromium without system deps"; pnpm exec playwright install chromium; }
-      - name: Run e2e
-        run: pnpm --filter @jeswr/app-extension run test:e2e
+      # The other build, with "Share this sign-in with my agent" (scripts/agent-build.cjs).
+      - name: Build the extension with agent sign-in
+        run: pnpm --filter @jeswr/app-extension run build:agent
+      # Builds, checks and packs what the stores get, then tests the unpacked zip itself.
+      - name: Pack the store zips
+        working-directory: apps/extension
+        run: |
+          pnpm run package:store
+          mkdir "$RUNNER_TEMP/packed"
+          unzip -q store/solid-extension-chrome-*.zip -d "$RUNNER_TEMP/packed"
+      - name: Run e2e on the packed extension
+        working-directory: apps/extension
+        env:
+          EXTENSION_DIR: ${{ runner.temp }}/packed
+        run: pnpm exec playwright test --config e2e/playwright.config.ts
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: extension-store-zips
+          path: apps/extension/store/
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         if: success()
         with:

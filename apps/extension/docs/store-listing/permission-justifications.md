@@ -1,19 +1,17 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-# Solid — draft permission justifications and data declarations
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# Permission justifications and data declarations
 
-**DRAFT — pending Jesse Wright's review. Proposed form answers only; do not submit.**
-
-These answers cover every permission in [`src/manifest.json`](../../src/manifest.json)
-and follow the repository's [permission rationale](../manifest-permissions.md). The
-[Chrome Web Store privacy form](https://developer.chrome.com/docs/webstore/cws-dashboard-privacy)
-asks for a single purpose, a justification for each permission, a remote-code declaration,
-and data-use disclosures and certifications. Jesse must confirm the final package matches
-these drafts before entering them in the dashboard.
+Answers for the privacy forms of the Chrome Web Store and Microsoft Edge Add-ons. They cover every
+permission in [`src/manifest.json`](../../src/manifest.json); `pnpm run package:store` fails when
+one is missing here or named here without being asked for. The reasoning behind them is in the
+[permission rationale](../manifest-permissions.md). Only the publisher can make the certifications.
 
 ## Single purpose
 
-Let people sign in to their Solid accounts in the browser and control which account and
-data each supported website can access.
+Connect your browser to your own Solid pod: save what you find on the web to it, and choose what
+each site can use from it.
 
 ## Permission: `storage`
 
@@ -21,19 +19,21 @@ Remember account display details, recent accounts, preferences, application iden
 temporary sign-in setup, and the user's site-access decisions. Each access decision binds
 one exact site to one account and the approved data, actions, and expiry. Sign-in tokens and
 non-exportable private security keys are kept separately in the worker's account IndexedDB,
-outside web pages. This permission supports the local settings and grants stored through
-Chrome's storage API; it does not send those records to a developer service.
+outside web pages. Browser session storage also keeps unfinished save forms and undo copies.
+Local storage keeps pages the user asked to save while their pod was unreachable, along with
+the account they chose. Only that account can send them. Signing out or removing the account
+clears its unfinished saves. No records go to a developer service.
 
 ## Permission: `identity`
 
-Open the user's chosen Solid identity provider in Chrome's sign-in flow and receive the
+Open the user's chosen Solid identity provider in the browser's sign-in window and receive the
 redirect back to the extension using `chrome.identity.launchWebAuthFlow`. This completes
 sign-in and lets the worker obtain the selected account's tokens. It does not request the
-user's Google account or read the password entered at the Solid provider.
+user's browser account or read the password entered at the Solid provider.
 
 ## Permission: `sidePanel`
 
-Provide the account controls and “Sites with access” manager in a persistent Chrome side
+Provide the account controls and “Sites with access” manager in a persistent side
 panel. Users can manage profiles, inspect site access, shorten expiry, change a site's
 account, and revoke access while keeping their current page open.
 
@@ -41,9 +41,10 @@ account, and revoke access while keeping their current page open.
 
 Add the “Open Solid side panel” item to the extension toolbar icon's context menu. This
 opens the persistent account and access manager. The ordinary toolbar click opens the
-quick account popup. It also adds “Fill from pod” to the context menu of editable form
-fields; the click is routed only to that tab and frame, and opens the form-fill review
-window.
+quick account popup. While someone is signed in it also adds “Fill from pod” to the context menu
+of editable fields on https pages; the click is routed only to that tab and frame, and opens the form-fill review
+window. On web pages it adds “Save page to your pod”, “Save link to your pod” and “Save selection
+to your pod”, which open a form the user checks before anything is saved.
 
 ## Permission: `scripting`
 
@@ -52,6 +53,14 @@ approved. Each dynamic registration matches one exact scheme, hostname, and port
 top frame. The worker updates these registrations when access changes, expires, or the
 worker starts. It removes registrations when access ends. The worker independently checks
 the current grant on every request, including calls saved by an already-open page.
+
+While someone is signed in, register the packaged form-fill script on http and https pages, and
+add it to pages already open at sign-in. It offers a button on contact and address fields. Signing
+out removes it, so pages are not inspected for people who are not using the extension.
+
+Also read the current page once when the user opens the save form for it: its description,
+selected text, and any recipe or event details it publishes for search engines. The reader is
+packaged code, runs in the isolated world of the top frame, and changes nothing in the page.
 
 ## Permission: `alarms`
 
@@ -70,108 +79,62 @@ The manifest also loads a small packaged consent interface and its message bridg
 pages so a new site can ask for access. Before approval it exposes only sign-in and access
 request functions, without an account address or authenticated fetch, and leaves the page's
 native fetch unchanged. Approval binds that exact site to one account and data scope. The
-worker checks Chrome's verified sending origin, the live grant, and the allowed destination
+worker checks the browser-verified sending origin, the live grant, and the allowed destination
 before accessing cached data or sending a request. Unrelated pages cannot use the host
 permission to obtain another account's data or credentials.
 
-The isolated message bridge also runs in subframes so a "Fill from pod" click on a
-form field inside one can be routed to that frame. Form filling works only on HTTPS pages
-(loopback HTTP for development) and frames with the top page's origin; cross-origin frames
-are refused. The bridge never sends profile values unless the user approves them in the
-extension's review window.
+Both of those run in the top frame only, and on a site without access they send nothing to the
+worker. The separate form-fill script runs only while someone is signed in. It also runs in
+subframes, so that a field inside one can be filled, but only on HTTPS pages (and on this
+computer's own addresses) and in frames with the top page's origin; cross-origin frames are
+refused. It receives no profile values until the user approves them in the extension's review window.
 
 No `tabs` permission is requested. Existing host access supports the tab-origin checks
-needed to send access updates only to the relevant pages.
-
-## Optional permission: `cookies`; `nativeMessaging` and existing host access
-
-Every popup load first checks optional cookie access before validating the page or site.
-A pre-existing or uncheckable grant blocks review, permission requests and native messages;
-the warning also remains visible on invalid pages and withheld sites. Its **Remove cookie
-access** button removes only `cookies`, then verifies absence with `permissions.contains`
-before enabling sharing. Failure keeps sharing blocked and directs the person to Chrome's
-extension settings. Review checks absence again: every capture starts without cookie access.
-The optional agent sign-in feature also checks existing Chrome site access before any
-native message, and checks again on the explicit popup review click. If the site's access
-is withheld, capture refuses without requesting permission or contacting the native host,
-and tells the person to allow the extension on this site from Chrome's extension menu first,
-then try again. Capture never requests or removes a host origin. Required `<all_urls>`
-access remains unchanged, and capture does not use the declared optional host patterns.
-One worker-owned capture lease serializes review, confirmation, sending and cleanup across
-all popups. A second popup cannot start, request cookies or contact the native host while
-another lease or unresolved permission prompt exists. Review checks the CURRENT active tab,
-its origin and existing host access before arming **Allow cookies and review**. That separate
-popup click requests only optional `cookies`, synchronously inside its user gesture.
-After the prompt the worker rechecks tab/origin and host access before `beginLogin`.
-Cookie access is absent at installation; while held it combines with existing host access
-and is extension-wide. The worker reads cookies matching that page URL, checks exact-host
-or explicitly vetted parent-domain scope (never public suffixes or sibling host-only
-cookies), and shows site/count/persona. Confirmation rechecks this lease's cookie grant,
-tab/origin and host access before reading a fresh snapshot and sending it, and refuses a
-changed cookie count. Capture goes only to the person's local encrypted agent vault through
-a Chrome native host registered for this extension ID. It does not send cookies to a developer
-service or page, store them in extension storage, export passkey keys, or run automatically.
-Only the actual extension popup can invoke the worker port. The native connection allows
-the vault's configured keep-alive jobs to continue while Chrome is open.
-
-Cookie access belongs only to this exclusive lease and expires after two minutes. Success,
-failure, permission denial, Cancel, timeout and popup disconnect enter worker-owned cleanup:
-remove only `cookies`, then verify absence with `permissions.contains` before releasing the
-lease. The host grants remain unchanged. Cancel is final even when async steps complete
-later. Unresolved prompts fence new captures until their result or late grant is cleaned;
-no late grant can become another lease's authority. If Chrome never reports a closed
-prompt's outcome, sharing remains blocked for that worker lifetime. Removal rejection or a
-failed absence check displays a warning alongside the actual outcome and blocks further
-sharing until removal is verified; worker cleanup failure displays a toolbar `!` badge.
-A surviving grant blocks sharing on every popup load, including withheld or invalid sites.
+needed to send access updates only to the relevant pages. There are no optional permissions
+in the current manifest.
 
 ## Remote code
 
-**Proposed answer: No, I am not using remote code.**
+**No, I am not using remote code.**
 
 All executable extension code and bundled dependencies ship in the extension package.
 Remote account documents, sign-in metadata, application identity documents, pod resources,
 and profile images are treated as data. They are not downloaded scripts or evaluated code.
-The extension has no remote script loader or remote code updates outside Chrome's normal
+The extension has no remote script loader or remote code updates outside the browser's normal
 extension update mechanism.
 
 ## Data-usage disclosures
 
-Use these disclosures alongside the [draft privacy policy](privacy-policy.md). The fact
+Use these disclosures alongside the [privacy policy](privacy-policy.md). The fact
 that data stays local or travels directly to user-chosen services must not be presented as
 “no user data handled.”
 
-| Form data type | Draft disclosure and use |
+| Form data type | Disclosure and use |
 |---|---|
-| Personally identifiable information | Account addresses, display names, profile photo addresses, and user-chosen account labels support account selection. An approved site sees only the account bound to its grant. When the user asks to fill a form, the extension reads their name, email address, phone number, organisation and postal addresses from their own profile and address book, shows them for review, and writes only approved values into that page. Choosing Fill shares those values with the website. The values are not stored or sent to the developer; remembered per-site choices (which kinds of detail were allowed, not the values) are kept until sign-out or profile removal. |
-| Authentication information | Solid account tokens and non-exportable security keys stay in worker storage. Sign-in exchanges go to the chosen provider; authenticated data requests go to approved pod destinations. Explicitly reviewed site cookies may be handed to the person's local agent vault through native messaging. Websites never receive tokens or private keys through this channel. The extension does not store passwords. |
-| Web history | Limited site origins and resource addresses are retained in access decisions, application mappings, and cache metadata. The extension does not record general browsing history. Disclose this limited URL handling conservatively for Jesse's review. |
-| Website content | The extension handles the pod data requested by approved apps, may cache it locally, and returns permitted results to those apps. To offer form filling, it automatically inspects form fields on visited pages, locally in the browser: labels, autocomplete hints, accessible names, field names, IDs and placeholders. It does not read typed values or send this to anyone, and profile data is only fetched when the user asks to fill. It does not scrape arbitrary page contents. |
-| Personal communications / location | Not collected. Form-fill contact details are disclosed under personally identifiable information. Jesse should review whether postal-address filling also needs the location category. |
+| Personally identifiable information | Account addresses, display names, profile photo addresses, and user-chosen account labels support account selection. An approved site sees only the account bound to its grant. When the user asks to fill a form, the extension reads their name, email address, phone number, organisation and postal addresses from their own profile and address book (where their pod has a personal knowledge store, it reads every fact in that store inside the extension to decide which postal address is current, uses only that address, and discards the rest), shows them for review, and writes only approved values into that page. Choosing Fill shares those values with the website. The values are not stored or sent to the developer; remembered per-site choices (which kinds of detail were allowed, not the values) are kept until sign-out or profile removal. |
+| Authentication information | Account tokens and non-exportable security keys stay in worker storage. Sign-in exchanges go to the chosen provider; authenticated data requests go to approved pod destinations. Websites never receive tokens or private keys. The extension does not store passwords. |
+| Web history | The extension keeps site origins and resource addresses in access decisions, application mappings and cache metadata. During a browser session it keeps draft addresses, bookmark undo copies, and addresses and tags used for duplicate checks and suggestions. Addresses of pages the user asks to save offline can remain locally across browser sessions until saved, removed or signed out. The extension does not record general browsing history. |
+| Website content | The extension handles pod data requested by approved apps, may cache it locally, and returns permitted results to those apps. To offer form filling, it inspects labels, autocomplete hints, accessible names, field names, IDs and placeholders locally while someone is signed in. It does not read values typed on websites. It fetches profile data for filling only on request. The save form reads a chosen page's address, title, description, selected text and published recipe or event details. It keeps drafts and edits in memory for the browser session. On Save, the extension writes only to the chosen pod. If offline, it can keep the content on the device until it is saved or removed, or the user signs out. |
+| Location | Leave unticked. The extension never works out where anyone is. A postal address the user keeps in their own profile is disclosed under personally identifiable information. |
+| Personal communications | Leave unticked. Not read or collected. |
 
 The extension has no dedicated collection of health, financial, payment, location, personal
 communication, or general interaction/activity data. A user-selected pod resource can
-itself contain sensitive information in these categories. Jesse must review the supported
-data and applicable form categories before certification; this draft does not claim that
-arbitrary pod content is free of sensitive information.
+itself contain sensitive information in these categories; the extension passes it between the pod
+and the site the user approved, and does not look for it.
 
 There is no analytics, advertising, or developer collection endpoint. Recent-account
 metadata can remain after logout or profile removal; uninstalling removes all local
 extension data. Profile removal deletes that account's credentials, access, and cached
 pod data. Revoking a site's access deletes the cached data for that access; an item the
 browser fails to delete stays indexed and is deleted at the profile's next sign-out or
-removal. These retention details match the draft privacy policy.
+removal. These retention details match the privacy policy.
 
-## Proposed data-usage certifications
+## Certifications
 
-Jesse should certify the following only after reviewing the final release:
+The publisher makes these. The code supports each of them as of 24 December 2026:
 
 - User information is not sold or passed to third parties beyond the exchanges needed to
   provide the connections and sharing the user chooses.
 - Information is used and shared only to deliver this extension's stated single purpose.
 - Information is never used or shared to assess creditworthiness or make lending decisions.
-
-The proposed declarations comply with the Chrome Web Store's Limited Use restrictions.
-Final review must confirm that the published privacy policy, dashboard selections, and
-packaged behavior agree. Public privacy-policy URL and monitored support contact:
-**[Jesse: fill in before publication]**.

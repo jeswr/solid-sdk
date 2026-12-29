@@ -41,7 +41,7 @@ final class SecureStorePersistenceTests: XCTestCase {
         let done = expectation(description: "real ungated read")
         var result: Result<SecureStoreRead, Error>?
         queue.sync { store.get(key: key) { result = $0; done.fulfill() } }
-        wait(for: [done], timeout: 2)
+        wait(for: [done], timeout: 10)
         return try XCTUnwrap(result).get()
     }
 

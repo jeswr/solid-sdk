@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { type ReactNode, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -41,10 +42,9 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   Toaster: () => null,
   toast: { success: vi.fn(), error: vi.fn() },
 }));
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
   TasksProvider: ({ children }: { children: ReactNode }) => children,
-  useTasks: () => ({
-    ...useSyncExternalStore(cache.subscribe, cache.getSnapshot),
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
     cache,
     webId,
     storageUrl: storage,
@@ -52,7 +52,7 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     createTask: cache.createTask.bind(cache),
     updateTask: cache.updateTask.bind(cache),
     updateProject: cache.updateProject.bind(cache),
-  }),
+  })),
 }));
 
 import { TaskDetail } from "../../src/apps/tasks/components/detail/task-detail";
@@ -121,6 +121,8 @@ async function type(value: string) {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
+/** Under a loaded CI runner a pod write or focus frame can take over vi.waitFor's 1 s default. */
+const waitFor = <T>(check: () => T) => vi.waitFor(check, { timeout: 10_000, interval: 20 });
 async function submit() {
   await key(field(), "Enter");
   // jsdom does not perform the browser's implicit Enter submission.
@@ -128,7 +130,7 @@ async function submit() {
     field().form?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 }
-const settle = () => act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+const settle = () => act(() => waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
 async function setup(attachments: string[] = []) {
   const result = await frameCache();
   cache = result.cache;
@@ -139,6 +141,26 @@ async function setup(attachments: string[] = []) {
 }
 
 describe("attachment detail and row", () => {
+  it("removes a link at once and puts it back on Undo", async () => {
+    const { toast } = await import("@jeswr/suite-ui");
+    const link = "https://example.org/brief.pdf";
+    await setup([link]);
+    const attachments = () =>
+      Object.values(cache.getSnapshot().tasks)[0]?.items[0]?.task.attachments;
+    await click(button("Remove attachment brief.pdf"));
+    await settle();
+    expect(attachments()).toEqual([]);
+    const [message, options] = vi.mocked(toast.success).mock.calls.at(-1) as unknown as [
+      string,
+      { action: { onClick: () => void } },
+    ];
+    expect(message).toBe("Removed 'brief.pdf'");
+    for (let press = 0; press < 2; press++) {
+      await act(() => options.action.onClick());
+      await settle();
+      expect(attachments()).toEqual([link]);
+    }
+  });
   it("renders decoded names, full URLs, safe new-tab links and a paperclip count", async () => {
     const podLink = `${storage}drive/Project%20brief.pdf`;
     const external = "https://example.org/%E2%9C%93.txt?download=1#part";
@@ -175,14 +197,14 @@ describe("attachment detail and row", () => {
     await key(add, "Enter");
     // Native button activation is a browser default, simulated explicitly in jsdom.
     await click(add);
-    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
     await type("  https://example.org/Project%20brief.pdf  ");
     await submit();
     await settle();
     expect((await store.readTask(item.url)).task.attachments).toEqual([
       "https://example.org/Project%20brief.pdf",
     ]);
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
     expect(host.querySelector('[aria-label="1 attachments"]')).not.toBeNull();
     const remove = button("Remove attachment Project brief.pdf");
     await act(() => remove.focus());
@@ -191,7 +213,28 @@ describe("attachment detail and row", () => {
     await settle();
     expect((await store.readTask(item.url)).task.attachments).toEqual([]);
     expect(host.querySelector(".tsk-attachment-count")).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+  });
+
+  // Focus used to wait for an animation frame. One that came before the render found neither the
+  // field nor the button, and a keyboard user was sent back to the top of the page.
+  it("keeps focus when an animation frame comes before the render", async () => {
+    vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation((frame) => {
+      frame(0);
+      return 0;
+    });
+    await setup();
+    await click(button("Add attachment"));
+    expect(document.activeElement).toBe(field());
+    await type("https://example.org/brief.pdf");
+    await submit();
+    await settle();
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    const remove = button("Remove attachment brief.pdf");
+    await act(() => remove.focus());
+    await click(remove);
+    await settle();
+    expect(document.activeElement).toBe(button("Add attachment"));
   });
 
   it.each([
@@ -229,7 +272,7 @@ describe("attachment detail and row", () => {
     expect(host.querySelector(".tsk-attachments form")).toBeNull();
     expect(host.querySelector(".tsk-detail")).not.toBeNull();
     expect(pod.mutations()).toHaveLength(before);
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
   });
 
   it("keeps details open when the Sheet handles Escape before the URL form", async () => {
@@ -239,7 +282,7 @@ describe("attachment detail and row", () => {
     const replace = vi.spyOn(window.history, "replaceState").mockImplementation(() => undefined);
     await mount(h(TasksApp, null, "List"));
     await click(button("Add attachment"));
-    await vi.waitFor(() => expect(document.activeElement).toBe(field()));
+    await waitFor(() => expect(document.activeElement).toBe(field()));
     const capture = (event: KeyboardEvent) => {
       if (event.key === "Escape") dismissDetails?.();
     };
@@ -251,7 +294,7 @@ describe("attachment detail and row", () => {
     }
     expect(replace).not.toHaveBeenCalled();
     expect(document.querySelector(".tsk-attachments form")).toBeNull();
-    await vi.waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
+    await waitFor(() => expect(document.activeElement).toBe(button("Add attachment")));
   });
 
   it("keeps a failed draft and rolls the row count back, then retries against refreshed links", async () => {

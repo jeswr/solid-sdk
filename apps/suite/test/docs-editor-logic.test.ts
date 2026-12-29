@@ -16,6 +16,7 @@ import {
   validLink,
   wordCount,
 } from "../src/apps/docs/lib/editor/logic";
+import { formatDay } from "../src/lib/dates";
 
 const paragraph = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
 describe("Docs editor decisions", () => {
@@ -25,18 +26,21 @@ describe("Docs editor decisions", () => {
     expect(relativeTime(0, 86400000)).toBe("1 day ago");
     expect(relativeTime(0, 172800000)).toBe("2 days ago");
     expect(relativeTime(1000, 0)).toBe("just now");
+    const then = new Date(2026, 10, 3, 23, 30).getTime();
+    expect(relativeTime(then, then + 7 * 86400000)).toBe("7 days ago");
+    expect(relativeTime(then, then + 8 * 86400000)).toBe(formatDay("2026-11-03"));
   });
   it("reports durable facts for every pod, device, connectivity and read-only state combination", () => {
     const local: Record<SaveState, string> = {
       saving: "Saving on this device…",
       saved: "Saved on this device",
-      retrying: "Not saved — retrying on this device",
+      retrying: "Not saved. Trying again on this device",
       failed: "Couldn't save on this device",
     };
     const remote: Record<SaveState, string> = {
       saving: "Saving…",
       saved: "Saved to your pod · just now",
-      retrying: "Couldn't save — retrying",
+      retrying: "Couldn't save. Trying again",
       failed: "Couldn't save",
     };
     const states: SaveState[] = ["saving", "saved", "retrying", "failed"];
@@ -47,8 +51,8 @@ describe("Docs editor decisions", () => {
           expect(saveStatus(state, localState, online, 0, 0, true)).toBe("View only");
           expect(saveStatus(state, localState, online, 0, 0)).toBe(
             !online
-              ? `Offline — ${local[localState]}`
-              : localState === "saved"
+              ? `Offline. ${local[localState]}`
+              : localState === "saved" || (state === "saving" && localState === "saving")
                 ? remote[state]
                 : local[localState],
           );
@@ -56,8 +60,17 @@ describe("Docs editor decisions", () => {
       }
     }
   });
+  it("says that a refused change is kept here, and still says so when the device is offline", () => {
+    expect(saveStatus("failed", "saved", true, 0, 0, false, true)).toBe(
+      "Not saved. Kept on this device",
+    );
+    expect(saveStatus("failed", "saving", true, 0, 0, false, true)).toBe("Saving on this device…");
+    expect(saveStatus("failed", "saved", false, 0, 0, false, true)).toBe(
+      "Offline. Saved on this device",
+    );
+  });
   it("filters slash commands and requires a valid boundary", () => {
-    expect(filterSlash(" TAB ")).toEqual(["Table"]);
+    expect(filterSlash(" TAB ")).toEqual(["Table", "Table of contents"]);
     expect(filterSlash("")).toEqual(slashItems);
     expect(filterSlash("unknown")).toEqual([]);
     expect(slashQuery("/head")).toEqual({ query: "head", length: 5 });
@@ -75,6 +88,7 @@ describe("Docs editor decisions", () => {
       "https://user:pass@example.org",
       "mailto:bad",
       "https://example.org/a b",
+      "https://[",
     ])
       expect(validLink(url)).toBeNull();
     expect(validLink(" https://example.org ")).toBe("https://example.org/");
@@ -94,6 +108,10 @@ describe("Docs editor decisions", () => {
       }),
     ).toBe("Title");
     expect(deriveTitle({ type: "doc" })).toBe("Untitled document");
+    const cell = { type: "tableHeader", content: [paragraph("Column 1")] };
+    const table = { type: "table", content: [{ type: "tableRow", content: [cell] }] };
+    expect(deriveTitle({ type: "doc", content: [table] })).toBe("Untitled document");
+    expect(deriveTitle({ type: "doc", content: [table, paragraph("Prices")] })).toBe("Prices");
     expect(
       deriveTitle({
         type: "doc",

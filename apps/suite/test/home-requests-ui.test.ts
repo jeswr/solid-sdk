@@ -1,13 +1,17 @@
+// AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { act, click, h, key, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
   session: undefined as unknown as PodSession,
   list: vi.fn(),
   decide: vi.fn(),
+  preview: vi.fn(),
+  denyUnreadable: vi.fn(),
+  search: new URLSearchParams(),
   caps: {} as Record<string, boolean>,
   accounts: [] as { id: string; name: string; webId: string }[],
   switchTo: vi.fn(),
@@ -17,7 +21,17 @@ vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => m
 vi.mock("@jeswr/pod-access/requests-solid", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   listRequests: mocks.list,
+  // The listing resolves the inbox once and passes it on (504-F12).
+  requestsInbox: async () => "https://pod.test/inbox/",
   decide: mocks.decide,
+  // Denying is a call of its own, which takes no decision.
+  deny: (entry: unknown, options: unknown) => mocks.decide(entry, { approve: false }, options),
+  previewDecision: mocks.preview,
+  denyUnreadable: mocks.denyUnreadable,
+}));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useSearchParams: () => mocks.search,
 }));
 vi.mock("../src/shell/environment", () => ({
   useSuiteEnvironment: () => ({ SUITE_TEST_CAPS: mocks.caps }),
@@ -58,26 +72,44 @@ vi.mock("next/link", () => ({
 
 import {
   type AccessRequestEntry,
+  type DecisionPreview,
+  DecisionPreviewConflictError,
+  type RecordedChoices,
   RequestConflictError,
+  type RequestDecision,
   UnsupportedAccessModelError,
 } from "@jeswr/pod-access/requests-solid";
 import { PermissionsPage } from "../src/apps/home/components/permissions/permissions-page";
 import {
+  PREVIEW_FOLDER_SCOPE,
+  PREVIEW_LOADING,
+} from "../src/apps/home/components/requests/decision-preview";
+import {
   EXPIRY_UNAVAILABLE,
+  FINISH_PREVIEW_TITLE,
   FINISHING_ONLY_TEXT,
   FINISHING_TEXT,
   FROZEN_NOTE,
   RECORDED_ONLY_TEXT,
   RECORDED_TEXT,
   RequestReview,
+  SHARE_PREVIEW_TITLE,
 } from "../src/apps/home/components/requests/request-review";
 import {
+  DENY_UNREADABLE_UNAVAILABLE,
   EMPTY_DECIDED,
   EMPTY_PENDING,
   RequestsPage,
+  UNREADABLE_TITLE,
+  UnreadableRow,
   unreadableText,
 } from "../src/apps/home/components/requests/requests-page";
-import { EXPIRY_NOT_ENFORCED, NOT_SAVED } from "../src/apps/home/lib/requests/model";
+import {
+  EXPIRY_NOT_ENFORCED,
+  messageText,
+  NOT_SAVED,
+  PREVIEW_CHANGED,
+} from "../src/apps/home/lib/requests/model";
 import { ACTIVITY_CLASS } from "../src/lib/demo-pod/seed-requests";
 
 vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
@@ -99,8 +131,35 @@ const request: Readable = {
   created: new Date().toISOString(),
 };
 
+/** A preview naming one folder per approved data type, as the SDK resolves them. */
+async function previewFor(
+  entry: Readable,
+  decision: { approve: boolean; dataTypes?: string[]; expiresAt?: Date },
+): Promise<DecisionPreview> {
+  const dataTypes = decision.dataTypes ?? entry.dataTypes;
+  return {
+    requestId: entry.id,
+    webId: `${ROOT}profile#me`,
+    storage: ROOT,
+    requester: entry.requester,
+    approve: decision.approve,
+    model: "wac",
+    dataTypes,
+    targets: decision.approve
+      ? dataTypes.map((type) => ({
+          url: `${ROOT}${type === SLEEP ? "health/sleep/" : "activity/"}`,
+          role: "viewer" as const,
+          modes: ["read" as const],
+          dataTypes: [type],
+        }))
+      : [],
+    ...(decision.expiresAt && { expiresAt: decision.expiresAt.toISOString() }),
+  };
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.search = new URLSearchParams();
   mocks.caps = { accessRequests: true };
   mocks.accounts = [];
   mocks.session = {
@@ -114,6 +173,7 @@ beforeEach(() => {
     reset: async () => {},
   };
   mocks.list.mockResolvedValue([request]);
+  mocks.preview.mockImplementation(previewFor);
   mocks.decide.mockResolvedValue({
     status: "approved",
     receiptUrl: `${ROOT}r`,
@@ -152,11 +212,11 @@ it("lists pending requests with requester, data types, purpose, duration and Rev
   const view = await mount(h(RequestsPage));
   const row = view.host.querySelector('[aria-label="Request from MaraCoach"]');
   expect(row?.querySelector("h3")?.textContent).toBe("MaraCoach");
-  expect(row?.textContent).toContain("maracoach.example");
+  // The account that would get access, in full: many people can share one host.
+  expect(row?.textContent).toContain("https://maracoach.example/profile/card#me");
   expect(row?.querySelector(".hm-request-types")?.textContent).toBe("Activity, Vitals");
   expect(row?.textContent).toContain("Build your training plan");
   expect(row?.textContent).toContain("For 1 month");
-  expect(row?.textContent).not.toContain("https://");
   // The unreadable notification can't be answered: it is neither a row nor counted as waiting.
   expect(view.host.querySelectorAll(".hm-request-row")).toHaveLength(1);
   expect(view.host.querySelector(".hm-permission-count")?.textContent).toBe("1 waiting");
@@ -311,6 +371,35 @@ it("without expiring access, disables the chips with a note and sends no expiry"
   );
 });
 
+it("words the toast from the applied choices when another tab approved first", async () => {
+  mocks.caps = { accessRequests: true, grantExpiry: true };
+  // This sheet sends Activity and Vitals until revoked; the other tab recorded Activity with an
+  // end date, and that is what was applied.
+  mocks.decide.mockResolvedValueOnce({
+    status: "approved",
+    receiptUrl: `${ROOT}r`,
+    notified: true,
+    expiryEnforced: false,
+    choices: {
+      dataTypes: [ACTIVITY_CLASS],
+      role: "editor",
+      targetRoles: {},
+      expiresAt: new Date("2027-01-01T00:00:00Z"),
+    },
+  });
+  await review();
+  await click(
+    [...dialog().querySelectorAll<HTMLElement>('[role="radio"]')].find(
+      (item) => item.textContent === "Until revoked",
+    ) as HTMLElement,
+  );
+  await click(button(dialog(), "Share"));
+  expect(mocks.decide.mock.calls[0]?.[1]).not.toHaveProperty("expiresAt");
+  expect(mocks.toast.success).toHaveBeenCalledWith(
+    `MaraCoach can now see your Activity. ${EXPIRY_NOT_ENFORCED}`,
+  );
+});
+
 it("asks before denying: Keep reviewing returns, Deny decides once", async () => {
   mocks.decide.mockResolvedValue({
     status: "denied",
@@ -335,16 +424,19 @@ it("asks before denying: Keep reviewing returns, Deny decides once", async () =>
   expect(onDone).toHaveBeenCalledWith("denied");
 });
 
+const NOT_APPROVABLE =
+  "Requests can't be approved on this storage yet. You can still deny this one.";
+
 it("keeps the sheet open with plain copy, and closes on a lost race", async () => {
   mocks.decide.mockRejectedValueOnce(new UnsupportedAccessModelError("acp"));
   const first = await review();
   await click(button(dialog(), "Share"));
   const alert = dialog().querySelector('[role="alert"]');
-  expect(alert?.textContent).toContain("Not available on this storage");
-  expect(alert?.textContent).toContain("Approving requests isn't available on this storage yet");
+  expect(alert?.textContent).toContain(NOT_APPROVABLE);
   expect(first.onDone).not.toHaveBeenCalled();
-  // Trying the same approval again can't help here.
-  expect(button(dialog(), "Try again").disabled).toBe(true);
+  // Trying the same approval again can't help here: only denying is left.
+  expect(() => button(dialog(), "Try again")).toThrow();
+  expect(button(dialog(), "Deny").disabled).toBe(false);
   await first.view.unmount();
   const second = await review();
   mocks.decide.mockRejectedValueOnce(new RequestConflictError(request.id, "approved"));
@@ -429,7 +521,7 @@ it("freezes the choices after any failed approval: no editing, only Try again or
   logged.mockRestore();
 });
 
-it("offers Finish approving (no choices) when an earlier approval is still finishing", async () => {
+it("offers Finish approving when an earlier approval has no listed choices", async () => {
   mocks.decide.mockRejectedValueOnce(
     new Error(
       "An earlier approval of this request is still finishing with different choices; finish it first",
@@ -457,6 +549,64 @@ it("offers Finish approving (no choices) when an earlier approval is still finis
     `You finished approving MaraCoach's request. We couldn't tell MaraCoach; they'll see it next time they check. ${EXPIRY_NOT_ENFORCED}`,
   );
   expect(onDone).toHaveBeenCalledWith("approved");
+});
+
+it.each([
+  "pending",
+  "approving",
+] as const)("uses the owner's listed choices to finish an approval (status %s) and names only granted types", async (status) => {
+  const expiresAt = new Date("2028-05-09T12:34:56.789Z");
+  const recorded: RecordedChoices = {
+    dataTypes: status === "pending" ? [ACTIVITY_CLASS, SLEEP].sort() : [SLEEP],
+    grantedTypes: [SLEEP],
+    ...(status === "pending" && { role: "viewer" }),
+    expiresAt,
+  };
+  const entry = {
+    ...request,
+    status,
+    modesByType: { ...request.modesByType, [ACTIVITY_CLASS]: ["write"] },
+  } satisfies Readable;
+  // A concurrent approval can first appear in the refresh after Share is refused.
+  if (status === "pending") mocks.list.mockResolvedValueOnce([entry]);
+  mocks.list.mockResolvedValue([{ ...entry, recorded }]);
+  mocks.decide.mockImplementation(async (_entry: Readable, decision: RequestDecision) => {
+    // New pins compare role and expiry including omission. Omitted types keep the pinned set.
+    if (
+      decision.role !== recorded.role ||
+      decision.expiresAt?.toISOString() !== expiresAt.toISOString() ||
+      (decision.dataTypes &&
+        [...new Set(decision.dataTypes)].sort().join("\n") !== recorded.dataTypes.join("\n"))
+    )
+      throw new Error(
+        "An earlier approval of this request is still finishing with different choices; finish it first",
+      );
+    return {
+      status: "approved",
+      receiptUrl: `${ROOT}r`,
+      notified: true,
+      expiryEnforced: false,
+      choices: {
+        dataTypes: recorded.grantedTypes,
+        role: "viewer",
+        targetRoles: { [`${ROOT}sleep/1`]: "viewer" },
+        expiresAt,
+      },
+    };
+  });
+  const view = await mount(h(RequestsPage));
+  await click(button(view.host, status === "pending" ? "Review" : "Finish approving"));
+  if (status === "pending") await click(button(dialog(), "Share"));
+  await click(button(dialog(), "Finish approving"));
+  expect(mocks.toast.success).toHaveBeenCalledWith(
+    `MaraCoach can now see your Vitals. ${EXPIRY_NOT_ENFORCED}`,
+  );
+  expect(mocks.decide.mock.lastCall?.[1]).toStrictEqual({
+    approve: true,
+    dataTypes: recorded.dataTypes,
+    ...(recorded.role && { role: recorded.role }),
+    expiresAt,
+  });
 });
 
 it("after closing and reopening, a pin from the first sheet's choices hides the new ones", async () => {
@@ -872,7 +1022,7 @@ it("disables Select all and Share when nothing in the request can be shared", as
   expect(button(sheet, "Share").disabled).toBe(true);
 });
 
-it("notes unreadable inbox items in one quiet line, uncounted, with no Deny, dismissable", async () => {
+it("notes unreadable inbox items, uncounted, each deniable, dismissable", async () => {
   const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
   const worse: AccessRequestEntry = { id: `${ROOT}inbox/worse`, status: "unreadable" };
   mocks.list.mockResolvedValue([bad, worse]);
@@ -886,14 +1036,119 @@ it("notes unreadable inbox items in one quiet line, uncounted, with no Deny, dis
   expect(unreadableText(1)).toBe(
     "1 item in your inbox isn't an access request or couldn't be read.",
   );
-  expect(() => button(view.host, "Deny")).toThrow();
-  await click(button(note, "Dismiss"));
+  // §5.4: each unreadable item is a row with Deny only; nothing from the item itself is shown.
+  const rows = view.host.querySelectorAll(".hm-request-unreadable");
+  expect(rows).toHaveLength(2);
+  expect(rows[0]?.querySelector("h3")?.textContent).toBe(UNREADABLE_TITLE);
+  expect(rows[0]?.textContent).not.toContain("inbox/bad");
+  expect(button(rows[0] as Element, "Deny").disabled).toBe(false);
+  expect(rows[0]?.querySelector(`[aria-label="${DENY_UNREADABLE_UNAVAILABLE}"]`)).toBeNull();
+  await click(note.querySelector("button") as HTMLButtonElement);
   expect(view.host.querySelector(".hm-request-note")).toBeNull();
+  // Dismissing hides the note only; each item can still be denied.
+  expect(view.host.querySelectorAll(".hm-request-unreadable")).toHaveLength(2);
   expect(mocks.decide).not.toHaveBeenCalled();
   // Dismissed for the session: coming back to the page doesn't bring it back.
   await view.unmount();
   const again = await mount(h(RequestsPage));
   expect(again.host.querySelector(".hm-request-note")).toBeNull();
+  expect(again.host.querySelectorAll(".hm-request-unreadable")).toHaveLength(2);
+});
+
+it("denies an unreadable item through pod-access and drops it from the list", async () => {
+  const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
+  mocks.list.mockResolvedValue([bad]);
+  mocks.denyUnreadable.mockResolvedValue({ status: "denied", recordUrl: `${ROOT}r` });
+  const view = await mount(h(RequestsPage));
+  await click(button(view.host.querySelector(".hm-request-unreadable") as Element, "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as Element, "Deny"));
+  expect(mocks.denyUnreadable).toHaveBeenCalledWith(
+    bad,
+    expect.objectContaining({ webId: mocks.session.webId, storage: ROOT }),
+  );
+  expect(mocks.toast.success).toHaveBeenCalledWith("Request denied");
+  await vi.waitFor(() => expect(view.host.querySelector(".hm-request-unreadable")).toBeNull());
+  expect(mocks.list).toHaveBeenCalledTimes(2);
+});
+
+// It used to be deleted for good, and it can be an invitation or a message.
+it("only hides an item that isn't a request, where the storage can't keep a record", async () => {
+  const bad: AccessRequestEntry = { id: `${ROOT}inbox/kept`, status: "unreadable" };
+  mocks.list.mockResolvedValue([bad]);
+  mocks.denyUnreadable.mockRejectedValue(new UnsupportedAccessModelError("unknown"));
+  const view = await mount(h(RequestsPage));
+  await click(button(view.host.querySelector(".hm-request-unreadable") as Element, "Deny"));
+  const confirm = document.querySelector('[role="alertdialog"]') as Element;
+  expect(confirm.textContent).toContain("The item itself isn't deleted.");
+  await click(button(confirm, "Deny"));
+  expect(mocks.denyUnreadable.mock.calls[0]?.[1]).not.toHaveProperty("orDelete");
+  await vi.waitFor(() => expect(view.host.querySelector(".hm-request-unreadable")).toBeNull());
+  await view.unmount();
+  // Hidden the next time as well: a new session starts with a list of its own.
+  mocks.session = { ...mocks.session, fetch: vi.fn() } as typeof mocks.session;
+  const again = await mount(h(RequestsPage));
+  await vi.waitFor(() => expect(again.host.textContent).toContain("No requests waiting"));
+  expect(again.host.querySelector(".hm-request-unreadable")).toBeNull();
+});
+
+it("keeps an unreadable item when its denial fails", async () => {
+  const bad: AccessRequestEntry = { id: `${ROOT}inbox/bad`, status: "unreadable" };
+  mocks.list.mockResolvedValue([bad]);
+  mocks.denyUnreadable.mockRejectedValue(new Error("not in your inbox"));
+  const view = await mount(h(RequestsPage));
+  await click(button(view.host.querySelector(".hm-request-unreadable") as Element, "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as Element, "Deny"));
+  expect(mocks.toast.error).toHaveBeenCalled();
+  await vi.waitFor(() => expect(mocks.list).toHaveBeenCalledTimes(2));
+  expect(view.host.querySelector(".hm-request-unreadable")).not.toBeNull();
+});
+
+it("opens the ConsentSheet a tray link names, and shows the requester's message", async () => {
+  const noted: Readable = { ...request, message: "Hi!\u202e  I coach your\nrunning club." };
+  mocks.search = new URLSearchParams({ request: noted.id });
+  mocks.list.mockResolvedValue([noted]);
+  const view = await mount(h(RequestsPage));
+  await vi.waitFor(() => expect(document.querySelector(".hm-request-sheet")).not.toBeNull());
+  const sheet = dialog();
+  expect(sheet.textContent).toContain("MaraCoach wrote: “Hi! I coach your running club.”");
+  const row = view.host.querySelector('[aria-label="Request from MaraCoach"]');
+  expect(row?.querySelector(".hm-request-message")?.textContent).toBe(
+    "“Hi! I coach your running club.”",
+  );
+  expect(messageText("   ")).toBeUndefined();
+  expect(messageText(undefined)).toBeUndefined();
+  expect(Array.from(messageText("x".repeat(400)) as string)).toHaveLength(300);
+  await view.unmount();
+});
+
+it("opens a tray-linked request that arrives in a later listing", async () => {
+  const late: Readable = { ...request, id: `${ROOT}inbox/late.ttl` };
+  mocks.search = new URLSearchParams({ request: late.id });
+  mocks.list.mockResolvedValue([request]);
+  const view = await mount(h(RequestsPage));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('[aria-label="Request from MaraCoach"]')).not.toBeNull(),
+  );
+  expect(document.querySelector(".hm-request-sheet")).toBeNull();
+  mocks.list.mockResolvedValue([request, late]);
+  const later = Date.now() + 61_000;
+  const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+  await vi.waitFor(() => expect(document.querySelector(".hm-request-sheet")).not.toBeNull());
+  clock.mockRestore();
+  await view.unmount();
+});
+
+it("ignores a tray link to a request that isn't waiting", async () => {
+  mocks.search = new URLSearchParams({ request: `${ROOT}inbox/elsewhere.ttl` });
+  mocks.list.mockResolvedValue([request]);
+  const view = await mount(h(RequestsPage));
+  await vi.waitFor(() =>
+    expect(view.host.querySelector('[aria-label="Request from MaraCoach"]')).not.toBeNull(),
+  );
+  expect(document.querySelector(".hm-request-sheet")).toBeNull();
 });
 
 it("leaves unreadable inbox items out of the Permissions Requests badge", async () => {
@@ -920,4 +1175,202 @@ it("sends one decision for a double click", async () => {
     share.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
   expect(mocks.decide).toHaveBeenCalledTimes(1);
+});
+
+it("shows exactly what will be shared and sends that preview as the decision's pin", async () => {
+  await review();
+  const sheet = dialog();
+  const shared = sheet.querySelector<HTMLElement>(`[aria-label="${SHARE_PREVIEW_TITLE}"]`);
+  expect(shared?.textContent).toContain("activity/");
+  expect(shared?.textContent).toContain("health/sleep/");
+  expect(shared?.textContent).toContain("Can see");
+  // Unchecking a card reads a fresh preview for the new choices before Share is enabled.
+  await click(checkbox(sheet, "Vitals"));
+  expect(mocks.preview).toHaveBeenLastCalledWith(
+    request,
+    { approve: true, dataTypes: [ACTIVITY_CLASS] },
+    expect.objectContaining({ storage: ROOT }),
+  );
+  expect(sheet.querySelector(`[aria-label="${SHARE_PREVIEW_TITLE}"]`)?.textContent).not.toContain(
+    "health/sleep/",
+  );
+  await click(button(sheet, "Share"));
+  expect(mocks.decide).toHaveBeenCalledTimes(1);
+  const [, decision, options] = mocks.decide.mock.calls[0] ?? [];
+  const pinned = (await mocks.preview.mock.results.at(-1)?.value) as DecisionPreview;
+  // The decision sent is the one previewed, pinned to that preview.
+  expect(decision).toEqual({ approve: true, dataTypes: [ACTIVITY_CLASS] });
+  expect(options.expected).toEqual(pinned);
+  expect(options.expected.targets.map((target: { url: string }) => target.url)).toEqual([
+    `${ROOT}activity/`,
+  ]);
+});
+
+it("keeps Share disabled until the preview is read", async () => {
+  const pending = deferred<DecisionPreview>();
+  mocks.preview.mockReturnValueOnce(pending.promise);
+  await review();
+  expect(button(dialog(), "Share").disabled).toBe(true);
+  expect(dialog().textContent).toContain(PREVIEW_LOADING);
+  await click(button(dialog(), "Share"));
+  expect(mocks.decide).not.toHaveBeenCalled();
+  await act(async () => pending.resolve(await previewFor(request, { approve: true })));
+  expect(button(dialog(), "Share").disabled).toBe(false);
+});
+
+it("after a changed preview shows the old and new targets and asks again before sharing", async () => {
+  const { onDone } = await review();
+  const stale = (await mocks.preview.mock.results.at(-1)?.value) as DecisionPreview;
+  const fresh: DecisionPreview = {
+    ...stale,
+    targets: [
+      ...stale.targets,
+      {
+        url: `${ROOT}health/new-sleep/`,
+        role: "viewer",
+        modes: ["read"],
+        dataTypes: [SLEEP],
+      },
+    ],
+  };
+  mocks.decide.mockRejectedValueOnce(new DecisionPreviewConflictError());
+  mocks.preview.mockResolvedValueOnce(fresh);
+  const liveRegion = dialog().querySelector('.hm-request-preview > [role="status"]');
+  expect(liveRegion?.textContent).toBe("");
+  await click(button(dialog(), "Share"));
+  expect(onDone).not.toHaveBeenCalled();
+  const sheet = dialog();
+  expect(sheet.textContent).toContain(PREVIEW_CHANGED);
+  // #610b B9: the same live region that was there before is filled, and it takes focus.
+  expect(sheet.querySelector(".hm-request-changed")).toBe(liveRegion);
+  expect(document.activeElement).toBe(liveRegion);
+  expect(sheet.querySelector('[aria-label="Before"]')?.textContent).not.toContain(
+    "health/new-sleep/",
+  );
+  expect(sheet.querySelector('[aria-label="Now"]')?.textContent).toContain("health/new-sleep/");
+  // Nothing was written, so the choices are still editable and nothing is frozen.
+  expect(sheet.textContent).not.toContain(FROZEN_NOTE);
+  await click(button(sheet, "Share"));
+  expect(mocks.decide).toHaveBeenCalledTimes(2);
+  expect(mocks.decide.mock.calls[1]?.[2].expected).toEqual(fresh);
+  expect(onDone).toHaveBeenCalledWith("approved");
+});
+
+it("says approving is unavailable when the storage's access model can't be approved", async () => {
+  mocks.preview.mockRejectedValue(new UnsupportedAccessModelError("acp"));
+  mocks.decide.mockResolvedValue({
+    status: "denied",
+    receiptUrl: `${ROOT}r`,
+    notified: true,
+    expiryEnforced: false,
+  });
+  const { onDone } = await review();
+  const sheet = dialog();
+  expect(sheet.querySelector('[role="alert"]')?.textContent).toContain(NOT_APPROVABLE);
+  expect(() => button(sheet, "Share")).toThrow();
+  // Unsupported is final: there is nothing to check again.
+  expect([...sheet.querySelectorAll("button")].some((b) => b.textContent === "Check again")).toBe(
+    false,
+  );
+  expect(mocks.decide).not.toHaveBeenCalled();
+  // Denying is still offered, and needs no preview.
+  await click(button(sheet, "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as HTMLElement, "Deny"));
+  expect(mocks.decide).toHaveBeenCalledWith(request, { approve: false }, expect.anything());
+  expect(mocks.decide.mock.calls[0]?.[2]).not.toHaveProperty("expected");
+  expect(onDone).toHaveBeenCalledWith("denied");
+});
+
+it("offers Check again for a preview that failed for a passing reason", async () => {
+  mocks.preview.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await review();
+  expect(button(dialog(), "Share").disabled).toBe(true);
+  await click(button(dialog(), "Check again"));
+  expect(button(dialog(), "Share").disabled).toBe(false);
+});
+
+it("turns a preview refusal of a pinned approval into Finish approving with its recorded targets", async () => {
+  mocks.preview.mockRejectedValueOnce(
+    new Error("An earlier approval of this request is still finishing with different choices"),
+  );
+  await review();
+  const sheet = dialog();
+  expect(sheet.textContent).toContain(RECORDED_TEXT);
+  expect(mocks.preview).toHaveBeenLastCalledWith(request, { approve: true }, expect.anything());
+  expect(sheet.querySelector(`[aria-label="${FINISH_PREVIEW_TITLE}"]`)?.textContent).toContain(
+    "activity/",
+  );
+  await click(button(sheet, "Finish approving"));
+  expect(mocks.decide.mock.calls[0]?.[1]).toEqual({ approve: true });
+});
+
+it("keeps the reason visible and announced when a preview refusal leaves only Deny", async () => {
+  mocks.preview.mockRejectedValueOnce(
+    new Error("This request claims an approval that was never recorded"),
+  );
+  await review();
+  const sheet = dialog();
+  const alert = sheet.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain("your pod has no record of that");
+  expect(alert?.textContent).toContain("You can still deny it");
+  // The preview panel is gone with the actions it offered; the reason is not.
+  expect(sheet.querySelector(`[aria-label="${SHARE_PREVIEW_TITLE}"]`)).toBeNull();
+  expect(() => button(sheet, "Share")).toThrow();
+  expect(button(sheet, "Deny").disabled).toBe(false);
+});
+
+it("says a folder includes everything inside it, later items too", async () => {
+  await review();
+  const sheet = dialog();
+  expect(sheet.textContent).toContain(PREVIEW_FOLDER_SCOPE);
+  expect(sheet.textContent).toContain("including items added later");
+});
+
+it("closes when the preview finds the request was already decided", async () => {
+  mocks.preview.mockRejectedValueOnce(new RequestConflictError(request.id, "approved"));
+  const { onDone } = await review();
+  expect(mocks.toast.info).toHaveBeenCalledWith("This request was already decided");
+  expect(onDone).toHaveBeenCalledWith("already-decided");
+});
+
+it("denies an unreadable item through the injected SDK call after confirmation", async () => {
+  const entry = { id: `${ROOT}inbox/bad`, status: "unreadable" as const };
+  const onDeny = vi.fn(async () => {});
+  const view = await mount(h("ul", null, h(UnreadableRow, { entry, onDeny })));
+  await click(button(view.host, "Deny"));
+  await click(button(document.body, "Keep reviewing"));
+  expect(onDeny).not.toHaveBeenCalled();
+  await click(button(view.host, "Deny"));
+  const confirm = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  expect(confirm.textContent).toContain("Deny this request?");
+  await click(button(confirm, "Deny"));
+  expect(onDeny).toHaveBeenCalledWith(entry);
+  expect(mocks.toast.success).toHaveBeenCalledWith("Request denied");
+  expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+
+  onDeny.mockRejectedValueOnce(new Error("refused"));
+  await click(button(view.host, "Deny"));
+  await click(button(document.querySelector('[role="alertdialog"]') as HTMLElement, "Deny"));
+  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't deny this request", {
+    duration: Infinity,
+  });
+  // A failed denial keeps the confirmation open to try again.
+  expect(document.querySelector('[role="alertdialog"]')).not.toBeNull();
+});
+
+it("names the account that would get access, in full, in the list and the review", async () => {
+  // Two accounts on one host used to read the same when they used one name.
+  const ids = ["alice", "a1ice"].map((id) => `https://pods.example/${id}/profile/card#me`);
+  const entries = ids.map((requester, n) => ({
+    ...request,
+    id: `${ROOT}inbox/same-${n}.ttl`,
+    requester,
+    requesterName: "Alice Smith",
+  }));
+  mocks.list.mockResolvedValue(entries);
+  const list = await mount(h(RequestsPage));
+  const rows = [...list.host.querySelectorAll('[aria-label="Request from Alice Smith"]')];
+  expect(rows.map((row) => row.querySelector(".hm-request-id")?.textContent)).toEqual(ids);
+  await review(vi.fn(), entries[1]);
+  expect(dialog().textContent).toContain(`Request from ${ids[1]}`);
 });

@@ -16,6 +16,38 @@ import { frameCache } from "./tasks-frame-fixtures";
 const bob = "https://bob.example/profile#me";
 
 describe("sharing membership mutation queue", () => {
+  it.each([
+    new TypeError("Body connection lost"),
+    new Error("Stream reset"),
+  ])("stops member removal when reading an assigned task's response body fails: %s", async (failure) => {
+    const { cache, inbox, store, pod, failures } = await frameCache();
+    await cache.syncProjectMember(inbox, bob, true);
+    const task = await cache.createTask(inbox, { title: "Assigned", assignee: bob });
+    if (!task) throw new Error("Missing task");
+    pod.intercept = (request) => {
+      if (request.method !== "GET" || request.url !== task.url) return;
+      return new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode(pod.files.get(task.url)?.body ?? ""));
+          },
+          pull: (stream) => stream.error(failure),
+        }),
+        {
+          headers: { "content-type": "text/turtle", etag: task.etag as string },
+        },
+      );
+    };
+    expect(await cache.syncProjectMember(inbox, bob, false)).toBeUndefined();
+    expect((await store.readProject(inbox.url)).tracker.groupMembers).toContain(bob);
+    expect(failures).toHaveBeenCalledOnce();
+    expect(failures.mock.calls[0]?.[0].cause).toMatchObject({ status: 0 });
+    pod.intercept = undefined;
+    expect((await store.readTask(task.url)).task.assignee).toBe(bob);
+    expect(await cache.syncProjectMember(inbox, bob, false)).toBeDefined();
+    expect((await store.readTask(task.url)).task.assignee).toBeUndefined();
+  });
+
   it("adds once, clears freshly listed assignments on removal, and reports only the affected tasks", async () => {
     const { cache, inbox, store, failures } = await frameCache();
     await cache.syncProjectMember(inbox, bob, true);
@@ -33,6 +65,7 @@ describe("sharing membership mutation queue", () => {
     expect(listing).toHaveBeenCalledWith(inbox.tracker.stateStore, {
       strict: true,
       skipInvalid: true,
+      onInvalid: expect.any(Function),
     });
     expect((await store.readTask(first.url)).task.assignee).toBeUndefined();
     expect((await store.readTask(second.url)).task.assignee).toBe(webId);
@@ -117,6 +150,74 @@ describe("sharing membership mutation queue", () => {
     await removal;
     expect((await store.readTask(task.url)).task.assignee).toBeUndefined();
   });
+  it("skips malformed Turtle on removal but still propagates transport failures", async () => {
+    const { cache, inbox, store, pod, failures } = await frameCache();
+    await cache.syncProjectMember(inbox, bob, true);
+    const stray = `${inbox.tracker.stateStore}malformed.ttl`;
+    pod.seed(stray, "This is not Turtle");
+    expect(await cache.syncProjectMember(inbox, bob, false)).toBeDefined();
+    expect((await store.readProject(inbox.url)).tracker.groupMembers).not.toContain(bob);
+    expect(pod.files.get(stray)?.body).toBe("This is not Turtle");
+    expect(failures).not.toHaveBeenCalled();
+    await cache.syncProjectMember(inbox, bob, true);
+    pod.intercept = (request) => {
+      if (request.url === stray) throw new Error("Network unavailable");
+      return undefined;
+    };
+    expect(await cache.syncProjectMember(inbox, bob, false)).toBeUndefined();
+    expect((await store.readProject(inbox.url)).tracker.groupMembers).toContain(bob);
+    expect(failures).toHaveBeenCalledOnce();
+  });
+  it("conditionally removes only the revoked assignee from a parseable invalid task", async () => {
+    const { cache, inbox, store, pod, failures } = await frameCache();
+    await cache.syncProjectMember(inbox, bob, true);
+    const url = `${inbox.tracker.stateStore}invalid.ttl`;
+    const dataset = new Store();
+    const invalid = node(`${url}#it`, dataset);
+    invalid.types.add(`${NS.WF}Task`);
+    invalid.iris(`${NS.WF}assignee`).add(bob);
+    invalid.iris(`${NS.WF}assignee`).add(webId);
+    invalid.setText(`${NS.DCT}description`, "Keep invalid fields and foreign data");
+    pod.seed(url, await serialize(dataset));
+    expect(await cache.syncProjectMember(inbox, bob, false)).toBeDefined();
+    invalid.iris(`${NS.WF}assignee`).delete(bob);
+    expect((await pod.dataset(url)).equals(dataset)).toBe(true);
+    expect(
+      pod.requests
+        .find((request) => request.url === url && request.method === "PUT")
+        ?.headers.get("If-Match"),
+    ).toBe('"1"');
+    expect((await store.readProject(inbox.url)).tracker.groupMembers).not.toContain(bob);
+    expect(failures).not.toHaveBeenCalled();
+  });
+  it.each([
+    412,
+    503,
+    "lost",
+  ] as const)("handles invalid-task cleanup write failure %s", async (status) => {
+    const { cache, inbox, store, pod, failures } = await frameCache();
+    await cache.syncProjectMember(inbox, bob, true);
+    const url = `${inbox.tracker.stateStore}invalid.ttl`;
+    const dataset = new Store();
+    const invalid = node(`${url}#it`, dataset);
+    invalid.types.add(`${NS.WF}Task`);
+    invalid.setIri(`${NS.WF}assignee`, bob);
+    pod.seed(url, await serialize(dataset));
+    pod.intercept = async (request) => {
+      if (request.method !== "PUT" || request.url !== url) return undefined;
+      if (status !== "lost") return new Response(null, { status });
+      pod.intercept = undefined;
+      await pod.fetch(url, { method: "PUT", headers: request.headers, body: request.body });
+      throw new Error("Lost response");
+    };
+    const result = await cache.syncProjectMember(inbox, bob, false);
+    expect(result !== undefined).toBe(status === "lost");
+    expect((await store.readProject(inbox.url)).tracker.groupMembers.includes(bob)).toBe(
+      status !== "lost",
+    );
+    expect((await store.readTask(url)).task.assignee).toBe(status === "lost" ? undefined : bob);
+    expect(failures.mock.calls).toHaveLength(status === "lost" ? 0 : 1);
+  });
   it.each([412, 503])("still fails removal on a real task write error (%s)", async (status) => {
     const { cache, inbox, store, pod, failures } = await frameCache();
     await cache.syncProjectMember(inbox, bob, true);
@@ -190,8 +291,72 @@ describe("opened shared trackers", () => {
   });
 });
 
+// Every minute the page went back to loading, and what was being written to the owner was lost.
+it("keeps saying why a project can't be opened while it looks again, and opens it once shared", async () => {
+  const { cache, pod } = await frameCache();
+  const url = "https://bob.example/projects/plot.ttl";
+  const folder = "https://bob.example/projects/plot/";
+  const data = createTracker(url, "Plot 12", folder, [bob, webId], now);
+  pod.seed(url, await serialize(data.dataset));
+  await pod.emptyContainer(folder);
+  pod.intercept = (request) =>
+    request.url === url ? new Response(null, { status: 403 }) : undefined;
+  expect(await cache.openProject(url)).toBeUndefined();
+  const seen: (string | undefined)[] = [];
+  cache.subscribe(() => seen.push(cache.getSnapshot().tasks[url]?.status));
+  await cache.refreshProjects();
+  expect(cache.getSnapshot().tasks[url]).toMatchObject({ status: "error", refreshing: true });
+  expect(await cache.openProject(url)).toBeUndefined();
+  expect(cache.getSnapshot().tasks[url]?.refreshing).toBeUndefined();
+  expect(new Set(seen)).toEqual(new Set(["error"]));
+  // Asking for another try does show that it is looking.
+  await cache.retryProject(url);
+  expect(seen).toContain("loading");
+  pod.intercept = undefined;
+  await cache.refreshProjects();
+  expect((await cache.openProject(url))?.tracker.title).toBe("Plot 12");
+});
+
+// Its failure stayed for as long as Tasks was open: other views showed it, and "Delete completed
+// tasks" failed until a reload.
+it("forgets a project that couldn't be opened once its page closes", async () => {
+  const { cache, pod } = await frameCache();
+  const url = "https://bob.example/projects/plot.ttl";
+  let answer: Promise<Response> = Promise.resolve(new Response(null, { status: 403 }));
+  pod.intercept = (request) => (request.url === url ? answer : undefined);
+  await cache.openProject(url);
+  expect(cache.getSnapshot().tasks[url]?.status).toBe("error");
+  cache.leaveProject(url);
+  await cache.refreshProjects();
+  expect(cache.getSnapshot().tasks[url]).toBeUndefined();
+  await expect(cache.refreshCompletedDeletion()).resolves.toBeDefined();
+
+  // The same when the page closes before the answer comes: the first one, that of a look in the
+  // background, or that of "Try again".
+  for (const read of ["first", "again", "retry"]) {
+    cache.allowSharedProject(url);
+    answer = Promise.resolve(new Response(null, { status: 403 }));
+    if (read !== "first") await cache.openProject(url);
+    let refuse = (_: Response) => {};
+    answer = new Promise((resolve) => {
+      refuse = resolve;
+    });
+    const opening = read === "retry" ? cache.retryProject(url) : cache.openProject(url);
+    await vi.waitFor(() => expect(cache.getSnapshot().tasks[url]).toBeDefined());
+    cache.leaveProject(url);
+    refuse(new Response(null, { status: 403 }));
+    await opening;
+    expect(cache.getSnapshot().tasks[url], read).toBeUndefined();
+  }
+
+  // One that is in the list stays.
+  const own = cache.getSnapshot().projects[0]?.url as string;
+  cache.leaveProject(own);
+  expect(cache.getSnapshot().tasks[own]).toBeDefined();
+});
+
 describe("sharing regressions", () => {
-  it("rejects a tampered stateStore before membership writes and project deletion", async () => {
+  it("rejects a tampered stateStore before membership writes, and deletes only the own folder", async () => {
     const { cache, store, pod, inbox, failures } = await frameCache();
     const other = await store.createProject("Other");
     const tampered = await store.updateProject(inbox, (tracker) => {
@@ -202,11 +367,14 @@ describe("sharing regressions", () => {
     expect(failures.mock.calls.at(-1)?.[0].cause).toMatchObject({ status: 400 });
     expect(listing).not.toHaveBeenCalledWith(other.tracker.stateStore, { strict: true });
     pod.requests.length = 0;
-    await expect(store.deleteProject(tampered)).rejects.toMatchObject({ status: 400 });
+    // A stale revision is still refused before any write.
     await expect(store.deleteProject(inbox)).rejects.toMatchObject({ status: 412 });
     expect(pod.requests.filter((request) => ["PUT", "DELETE"].includes(request.method))).toEqual(
       [],
     );
+    await store.deleteProject(tampered);
+    expect(pod.files.has(inbox.url)).toBe(false);
+    expect(pod.files.has(other.tracker.stateStore as string)).toBe(true);
   });
   it("rejects an owned tracker nested below the projects container", async () => {
     const { cache, store, pod, failures } = await frameCache();

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Codex GPT-6
 //
 // Adversarial unit tests for the per-REQUESTING-origin gate — the Phase-0 browser-side
 // access boundary. These prove the load-bearing security properties as PURE functions:
@@ -394,4 +395,13 @@ describe('decideRequestingOrigin — the COMPLETE gate (the adversarial scenario
     );
     expect(d.deny).toBe('forbidden-origin');
   });
+});
+
+it('applies the foreign-origin rule when an explicit grant has no credential origins', () => {
+  const origin = 'https://app.example';
+  expect(
+    decideRequestingOrigin({ origin }, origin, 'https://pod.example/data', {
+      explicitGrants: [origin],
+    }),
+  ).toEqual({ requestingOrigin: null, deny: 'cross-origin-foreign' });
 });

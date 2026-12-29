@@ -1,11 +1,13 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { DataFactory, Store } from "../lib/model/rdf";
 import type { StoredProject, StoredTask } from "../lib/model/store";
-import { TaskItem } from "../lib/model/task";
-import { TaskTracker } from "../lib/model/tracker";
+import type { TaskItem } from "../lib/model/task";
+import type { TaskTracker } from "../lib/model/tracker";
 export function changeTask(item: StoredTask, change: (task: TaskItem) => void): StoredTask {
   const dataset = new Store([...item.dataset]);
-  const task = new TaskItem(item.task.id, dataset, DataFactory);
+  const Item = item.task.constructor as typeof TaskItem;
+  const task = new Item(item.task.id, dataset, DataFactory);
   change(task);
   return { ...item, dataset, task };
 }
@@ -14,7 +16,8 @@ export function changeProject(
   change: (tracker: TaskTracker) => void,
 ): StoredProject {
   const dataset = new Store([...item.dataset]);
-  const tracker = new TaskTracker(item.tracker.id, dataset, DataFactory);
+  const Tracker = item.tracker.constructor as typeof TaskTracker;
+  const tracker = new Tracker(item.tracker.id, dataset, DataFactory);
   change(tracker);
   return { ...item, dataset, tracker };
 }
@@ -38,7 +41,17 @@ export function moveItem<T>(items: readonly T[], index: number, direction: "up" 
   [result[index], result[next]] = [result[next] as T, result[index] as T];
   return result;
 }
-/** Recompute from a confirmed baseline, never a captured optimistic snapshot. */
+/**
+ * Recompute from a confirmed baseline, never a captured optimistic snapshot. A change that
+ * rejects its input (an unsafe assignee, sst-drnj) shows nothing: its write fails with the
+ * same error and reports it, and rendering never throws.
+ */
 export function optimisticValue<T>(baseline: T, changes: readonly ((value: T) => T)[]): T {
-  return changes.reduce((value, change) => change(value), baseline);
+  return changes.reduce((value, change) => {
+    try {
+      return change(value);
+    } catch {
+      return value;
+    }
+  }, baseline);
 }

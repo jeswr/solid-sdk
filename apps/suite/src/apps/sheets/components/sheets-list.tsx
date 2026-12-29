@@ -1,15 +1,10 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Button,
   Dialog,
   DialogContent,
@@ -25,53 +20,126 @@ import {
   Input,
   toast,
 } from "@jeswr/suite-ui";
-import { MoreHorizontal, Plus, Table2 } from "lucide-react";
+import { ArrowDown, ArrowUp, MoreHorizontal, Plus, Table2 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
+import { TemplateLauncher } from "@/components/templates/template-picker";
+import { AppFrame, AppHeading } from "@/shell/app-frame";
+import { setDocumentTitle } from "../../../shell/lib/document-title";
+import { useConnectionState } from "../../../shell/sync/connection-state";
 import { useNeedsConnection } from "../../../shell/sync/requires-online";
+import { formatAge } from "../lib/age";
 import type { WorkbookSummary } from "../lib/contract";
-import { pendingSaves } from "../lib/pending-saves";
+import { loadEngine } from "../lib/engine";
+import { shownList } from "../lib/shown-list";
+import { hasStatus } from "../lib/workbook/resources";
 import { useWorkbookService } from "../state/service";
+import { OpenedFromOthers } from "./opened-shared";
+import { copyRow, downloadRow } from "./row-actions";
 import { ShareWorkbook } from "./share-workbook";
 import { SheetsSidebar, workbookHref } from "./sheets-sidebar";
+import { SheetsAccessNotice, SheetsEmpty, SheetsLoadError } from "./sheets-states";
+import { StartSheet } from "./start-sheet";
+import { trashWithUndo } from "./trash-actions";
+import { UploadSpreadsheet } from "./upload-spreadsheet";
 
-function relativeTime(date: Date) {
-  const seconds = Math.round((date.getTime() - Date.now()) / 1000);
-  const formatter = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-  if (Math.abs(seconds) < 60) return "Just now";
-  if (Math.abs(seconds) < 3600) return formatter.format(Math.round(seconds / 60), "minute");
-  if (Math.abs(seconds) < 86400) return formatter.format(Math.round(seconds / 3600), "hour");
-  return formatter.format(Math.round(seconds / 86400), "day");
+type Sort = { by: "title" | "modified"; ascending: boolean };
+const compare: Record<Sort["by"], (a: WorkbookSummary, b: WorkbookSummary) => number> = {
+  title: (a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }),
+  modified: (a, b) => a.modified.getTime() - b.modified.getTime(),
+};
+
+/** Fetch the grid when somebody is about to open a spreadsheet, so that it is there sooner. */
+const warm = () => void loadEngine().catch(() => {});
+
+/** A column heading that sorts by its column, and turns the order round when it already does. */
+function SortHeading({
+  by,
+  sort,
+  onSort,
+  className,
+  children,
+}: {
+  by: Sort["by"];
+  sort: Sort;
+  onSort: (sort: Sort) => void;
+  className?: string;
+  children: string;
+}) {
+  const active = sort.by === by;
+  const Arrow = sort.ascending ? ArrowUp : ArrowDown;
+  return (
+    <th
+      scope="col"
+      className={className}
+      aria-sort={active ? (sort.ascending ? "ascending" : "descending") : undefined}
+    >
+      <button
+        type="button"
+        className="sht-sort"
+        // Names start from A, dates from the newest.
+        onClick={() => onSort({ by, ascending: active ? !sort.ascending : by === "title" })}
+      >
+        {children}
+        {active && <Arrow aria-hidden="true" size={14} />}
+      </button>
+    </th>
+  );
 }
 
 export function SheetsList() {
+  const service = useWorkbookService();
+  const account = `${service.webId} ${service.root}`;
+  return <AccountSheets key={account} account={account} />;
+}
+
+function AccountSheets({ account }: { account: string }) {
+  const offline = useConnectionState() === "offline";
   const sharingConnection = useNeedsConnection();
   const service = useWorkbookService();
   const router = useRouter();
-  const [rows, setRows] = useState<WorkbookSummary[]>();
-  const [failed, setFailed] = useState(false);
+  const [rows, setRows] = useState(() => shownList.get(account));
+  const [failed, setFailed] = useState<{ refused: boolean }>();
   const [attempt, setAttempt] = useState(0);
   const [dialog, setDialog] = useState<{
-    kind: "rename" | "delete" | "share";
+    kind: "rename" | "share";
     row: WorkbookSummary;
   }>();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [sort, setSort] = useState<Sort>({ by: "modified", ascending: false });
+  const visibleRows =
+    rows && [...rows].sort((a, b) => (sort.ascending ? 1 : -1) * compare[sort.by](a, b));
+  useEffect(() => {
+    setDocumentTitle("Spreadsheets · Sheets · Solid Suite");
+  }, []);
   const trigger = useRef<HTMLElement | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt refreshes after mutations or retries
   useEffect(() => {
     let live = true;
-    setFailed(false);
+    setFailed(undefined);
     void service.list().then(
-      (items) => live && setRows(items),
-      () => live && setFailed(true),
+      (items) => {
+        if (!live) return;
+        shownList.set(account, items);
+        setRows(items);
+      },
+      (error: unknown) => {
+        if (!live) return;
+        const refused = hasStatus(error, 403) || hasStatus(error, 401);
+        if (refused) {
+          shownList.forget(account);
+          setRows(undefined);
+          setDialog(undefined);
+        }
+        setFailed({ refused });
+      },
     );
     return () => {
       live = false;
     };
-  }, [service, attempt]);
+  }, [service, account, attempt]);
   const refresh = () => setAttempt((value) => value + 1);
   const restoreFocus = (event: Event) => {
     event.preventDefault();
@@ -79,6 +147,12 @@ export function SheetsList() {
       ? trigger.current
       : document.getElementById("main-content")
     )?.focus();
+  };
+  /** Change what is listed at once; reading the list again confirms it. */
+  const update = (change: (rows: readonly WorkbookSummary[]) => WorkbookSummary[]) => {
+    if (!rows) return;
+    shownList.set(account, change(rows));
+    setRows((current) => change(current ?? rows));
   };
   const mutate = async (action: () => Promise<unknown>) => {
     setBusy(true);
@@ -92,47 +166,73 @@ export function SheetsList() {
       setBusy(false);
     }
   };
+  const discard = async (row: WorkbookSummary) => {
+    setBusy(true);
+    try {
+      if (!(await trashWithUndo(service, row, refresh))) return refresh();
+      update((current) => current.filter(({ container }) => container !== row.container));
+      // The menu's button went with its row.
+      document.getElementById("main-content")?.focus();
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <SuiteFrame app="sheets" sidebar={<SheetsSidebar />} context={<span>Sheets</span>}>
+    <AppFrame app="sheets" flush sidebar={<SheetsSidebar />}>
       <section className="sht-list" aria-labelledby="sht-list-title">
-        <h1 id="sht-list-title">All spreadsheets</h1>
-        {failed ? (
-          <div className="sht-state" role="alert">
-            <h2>Couldn't load your spreadsheets</h2>
-            <Button onClick={refresh}>Retry</Button>
+        <div className="sht-list-heading">
+          <AppHeading id="sht-list-title">Spreadsheets</AppHeading>
+          <div className="sht-list-create">
+            <TemplateLauncher app="sheets" />
+            <UploadSpreadsheet />
           </div>
+        </div>
+        <SheetsAccessNotice offline={offline} readOnly={false} />
+        <StartSheet onApproach={warm} />
+        {failed && !rows ? (
+          <SheetsLoadError
+            onRetry={refresh}
+            offline={offline}
+            backLink={false}
+            {...(failed.refused
+              ? {
+                  category: "forbidden" as const,
+                  message:
+                    "Your storage says that this account can't read its spreadsheets. If you just changed who has access, try again.",
+                }
+              : {
+                  message: "Couldn't load your spreadsheets. Try again when your pod is available.",
+                })}
+          />
         ) : !rows ? (
           <div className="sht-skeleton" role="status" aria-label="Loading spreadsheets">
             <span />
             <span />
             <span />
           </div>
-        ) : rows.length === 0 ? (
-          <div className="sht-state">
-            <Table2 className="sht-icon" size={40} aria-hidden="true" />
-            <h2>No spreadsheets yet</h2>
-            <p>Make room for your next idea.</p>
-            <Button onClick={() => router.push("/sheets/new")}>New spreadsheet</Button>
-          </div>
+        ) : visibleRows?.length === 0 ? (
+          <SheetsEmpty />
         ) : (
-          <table className="sht-table">
+          <table className="sht-table" onPointerEnter={warm} onFocus={warm}>
             <caption className="sr-only">Your spreadsheets</caption>
             <thead>
               <tr>
-                <th scope="col">Name</th>
+                <SortHeading by="title" sort={sort} onSort={setSort}>
+                  Name
+                </SortHeading>
                 <th scope="col" className="sht-owner">
                   Owner
                 </th>
-                <th scope="col" className="sht-modified">
+                <SortHeading by="modified" sort={sort} onSort={setSort} className="sht-modified">
                   Last modified
-                </th>
+                </SortHeading>
                 <th scope="col">
                   <span className="sr-only">Actions</span>
                 </th>
               </tr>
             </thead>
             <tbody>
-              {rows.map((row) => (
+              {visibleRows?.map((row) => (
                 <tr key={row.container}>
                   <td>
                     <Link className="sht-name" href={workbookHref(row.container)}>
@@ -140,14 +240,14 @@ export function SheetsList() {
                       <span>
                         {row.title}
                         <time className="sht-mobile-time" dateTime={row.modified.toISOString()}>
-                          {relativeTime(row.modified)}
+                          {formatAge(row.modified)}
                         </time>
                       </span>
                     </Link>
                   </td>
-                  <td className="sht-owner">me</td>
+                  <td className="sht-owner">You</td>
                   <td className="sht-modified">
-                    <time dateTime={row.modified.toISOString()}>{relativeTime(row.modified)}</time>
+                    <time dateTime={row.modified.toISOString()}>{formatAge(row.modified)}</time>
                   </td>
                   <td>
                     <DropdownMenu>
@@ -184,16 +284,24 @@ export function SheetsList() {
                           Rename
                         </DropdownMenuItem>
                         <DropdownMenuItem
-                          onSelect={() => {
-                            void mutate(async () => {
-                              const copy = await service.copy(row.container, `${row.title} (copy)`);
-                              router.push(workbookHref(copy.container));
-                            });
-                          }}
+                          onSelect={() =>
+                            void copyRow(service, row, ({ container }) =>
+                              router.push(workbookHref(container)),
+                            ).then((copy) => copy && refresh())
+                          }
                         >
                           Make a copy
                         </DropdownMenuItem>
-                        <DropdownMenuItem onSelect={() => setDialog({ kind: "delete", row })}>
+                        <DropdownMenuItem
+                          onSelect={() =>
+                            void downloadRow(service, row, (container) =>
+                              router.push(workbookHref(container)),
+                            )
+                          }
+                        >
+                          Download as Excel (.xlsx)
+                        </DropdownMenuItem>
+                        <DropdownMenuItem disabled={busy} onSelect={() => void discard(row)}>
                           Delete
                         </DropdownMenuItem>
                       </DropdownMenuContent>
@@ -204,6 +312,7 @@ export function SheetsList() {
             </tbody>
           </table>
         )}
+        {service.webId && <OpenedFromOthers account={service.webId} own={rows} when={formatAge} />}
       </section>
       {dialog?.kind === "share" && (
         <ShareWorkbook
@@ -233,6 +342,11 @@ export function SheetsList() {
                 void mutate(async () => {
                   const opened = await service.open(dialog.row.container);
                   await service.rename(dialog.row.container, name.trim(), opened.version);
+                  update((current) =>
+                    current.map((row) =>
+                      row.container === dialog.row.container ? { ...row, title: name.trim() } : row,
+                    ),
+                  );
                 });
             }}
           >
@@ -259,47 +373,16 @@ export function SheetsList() {
           </form>
         </DialogContent>
       </Dialog>
-      <AlertDialog
-        open={dialog?.kind === "delete"}
-        onOpenChange={(open) => {
-          if (!open && !busy) setDialog(undefined);
-        }}
-      >
-        <AlertDialogContent onCloseAutoFocus={restoreFocus}>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete spreadsheet?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This removes “{dialog?.row.title}” from your pod.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              disabled={busy}
-              onClick={(event) => {
-                event.preventDefault();
-                if (dialog)
-                  void mutate(async () => {
-                    await service.remove(dialog.row.container);
-                    pendingSaves.drop(dialog.row.container);
-                  });
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
       <div className="sht-fab-slot">
-        <button
-          type="button"
+        <IconButton
           className="sht-fab"
-          aria-label="New spreadsheet"
+          size="icon"
+          label="New spreadsheet"
           onClick={() => router.push("/sheets/new")}
         >
-          <Plus aria-hidden="true" size={24} />
-        </button>
+          <Plus aria-hidden="true" />
+        </IconButton>
       </div>
-    </SuiteFrame>
+    </AppFrame>
   );
 }

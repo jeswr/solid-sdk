@@ -20,7 +20,8 @@
   height: calc(var(--row-h, 44px) - 1px);
   min-height: 0;
   /* The completion circle's 12px gap less 4px: about 19px between the two visuals. */
-  margin: 0 -4px 0 0;
+  margin-block: 0;
+  margin-inline: 0 -4px;
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -60,8 +61,10 @@
   outline-offset: -4px;
 }
 @media (hover: hover) and (pointer: fine) {
+  /* On the right, with the row's other controls: an empty column on the left would indent it. */
   .tsk-row .tsk-select-cell {
     display: block;
+    order: 1;
     opacity: 0;
   }
   .tsk-row:hover .tsk-select-cell,

@@ -6,6 +6,9 @@ import { DOCUMENT_CLASS, NS } from "../src/apps/docs/lib/model/vocab";
 import { cardTextExcerpt } from "../src/apps/notes/lib";
 import {
   buildNote,
+  carryPreferences,
+  forgetPreferences,
+  lendPreferences,
   type Note,
   NoteColour,
   NoteDoc,
@@ -15,6 +18,7 @@ import {
   prunePreferences,
   rekeyPreferences,
   selectNotes,
+  settlePreferences,
   togglePinned,
 } from "../src/apps/notes/lib/model";
 
@@ -145,13 +149,21 @@ describe("plain text", () => {
 describe("preferences", () => {
   it("validates colours and defaults, toggles pins, prunes and rekeys without mutation", () => {
     const defaults = notesPreferencesSchema.parse({});
-    expect(defaults).toEqual({ pinned: [], view: "grid", colours: {} });
+    expect(defaults).toEqual({
+      pinned: [],
+      view: "grid",
+      colours: {},
+      order: [],
+      showTicked: false,
+    });
     expect(NoteColour.options).toHaveLength(11);
     expect(notesPreferencesSchema.safeParse({ colours: { a: "invisible" } }).success).toBe(false);
     const prefs = {
       pinned: ["a", "b"],
       view: "list" as const,
       colours: { a: "red" as const, b: "teal" as const },
+      order: ["b", "a"],
+      showTicked: true,
     };
     expect(togglePinned(defaults, "a").pinned).toEqual(["a"]);
     expect(togglePinned(prefs, "a").pinned).toEqual(["b"]);
@@ -159,15 +171,55 @@ describe("preferences", () => {
       pinned: ["b"],
       view: "list",
       colours: { b: "teal" },
+      order: ["b"],
+      showTicked: true,
     });
     expect(rekeyPreferences(prefs, "a", "b")).toEqual({
       pinned: ["b"],
       view: "list",
       colours: { b: "red" },
+      order: ["b"],
+      showTicked: true,
     });
     expect(rekeyPreferences(prefs, "a", "a")).toEqual(prefs);
     expect(rekeyPreferences(prefs, "missing", "z")).toEqual(prefs);
     expect(prefs.colours).toEqual({ a: "red", b: "teal" });
+    // A move's destination takes a note's pin and colour before the move, and gives them back.
+    expect(carryPreferences(prefs, "a", "z")).toEqual({
+      pinned: ["a", "b", "z"],
+      view: "list",
+      colours: { a: "red", b: "teal", z: "red" },
+      order: ["b", "a", "z"],
+      showTicked: true,
+    });
+    expect(carryPreferences({ ...defaults, colours: { a: "red" } }, "a", "z")).toEqual({
+      ...defaults,
+      colours: { a: "red", z: "red" },
+    });
+    expect(carryPreferences(prefs, "missing", "z")).toEqual(prefs);
+    expect(carryPreferences(prefs, "a", "b")).toEqual({
+      ...prefs,
+      colours: { a: "red", b: "red" },
+    });
+    expect(forgetPreferences(carryPreferences(prefs, "a", "z"), "z")).toEqual(prefs);
+    expect(forgetPreferences(prefs, "missing")).toEqual(prefs);
+    // A free name's leftover pin and colour (from a move that never finished) are replaced.
+    const leftover = {
+      ...defaults,
+      pinned: ["z"],
+      colours: { a: "red" as const, z: "teal" as const },
+    };
+    expect(lendPreferences(leftover, "a", "z")).toEqual({
+      ...defaults,
+      pinned: [],
+      colours: { a: "red", z: "red" },
+    });
+    expect(settlePreferences(leftover, "a", "z")).toEqual({
+      ...defaults,
+      pinned: [],
+      colours: { z: "red" },
+    });
+    expect(settlePreferences(leftover, "z", "z")).toEqual(leftover);
   });
 });
 

@@ -1,0 +1,75 @@
+/* AUTHORED-BY Claude Opus 5.6 */
+/* Home shows this summary too, so nothing here depends on the Agent app's own styles. */
+.agent-permission-summary {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+.agent-permission-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-5) var(--space-6);
+}
+.agent-permission-groups section,
+.agent-permission-limits {
+  display: grid;
+  align-content: start;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.agent-permission-summary h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.agent-permission-summary h3 svg {
+  flex: none;
+  color: var(--foreground-muted);
+}
+.agent-permission-summary [data-mode="auto"] h3 svg {
+  color: var(--success);
+}
+.agent-permission-summary [data-mode="ask"] h3 svg {
+  color: var(--primary);
+}
+.agent-permission-summary [data-mode="never"] h3 svg {
+  color: var(--destructive);
+}
+.agent-permission-summary ul,
+.agent-permission-summary ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-2);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.agent-permission-summary .agent-permission-rest {
+  color: var(--foreground-muted);
+}
+.agent-permission-limits {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-4);
+}
+.agent-permission-limits ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: var(--space-2) var(--space-6);
+}
+.agent-permission-exact summary {
+  cursor: pointer;
+  font-weight: 500;
+  min-height: 24px;
+}
+.agent-permission-exact ol {
+  margin-top: var(--space-3);
+  gap: var(--space-3);
+}
+.agent-permission-exact li > ul {
+  gap: var(--space-1);
+  padding-inline-start: var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}

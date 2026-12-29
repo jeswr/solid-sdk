@@ -21,8 +21,9 @@ No I/O, clock, provider lookups, framework imports, or new dependencies.
   WHATWG/UTS 46 processing and a bounded RFC 3492 decoder. Standard IDNA case/NFC/compatibility
   mappings apply. Unicode labels containing only letters, marks, numbers and hyphens are supported;
   ASCII labels obey DNS label and total-domain length limits. Unicode-dot aliases are rejected.
-- `rankRecipients(query, contacts, recent, limit = 10)` matches prefixes of the full display name
-  or full address (both ASCII/Unicode domain forms) using Unicode 17 default full case folding
+- `rankRecipients(query, contacts, recent, limit = 10)` matches prefixes of any word of the
+  display name, of the full address (both ASCII/Unicode domain forms) and of any part of the address
+  before its `@`, using Unicode 17 default full case folding
   followed by NFC normalization for query and candidate keys. Empty query matches
   all. Results sort by descending frequency, descending epoch-millisecond `lastUsed`, then canonical
   email in code-unit order. Recent records supply positive integer `frequency` and nonnegative safe

@@ -69,6 +69,43 @@ function expectIsomorphic(actual: Quad[], expected: Quad[]) {
 }
 
 describe("expanded, context-free JSON-LD", () => {
+  it.each([
+    "urn:example:datatype--item",
+    "urn:example:datatype--RTL",
+    "https://xn--bcher-kva.example/Type",
+  ])("preserves double hyphens in typed literals with datatype %s", async (datatype) => {
+    const input = [quad(s, p, literal("hello", namedNode(datatype)))];
+    const body = await serialize(input, { format: FORMAT });
+    expectIsomorphic([...(await parseRdf(body, FORMAT))], input);
+    const explicit = rawLiteral({ datatype: namedNode(datatype), direction: "rtl" });
+    await expect(serialize([rawQuad({ object: explicit })], { format: FORMAT })).rejects.toThrow(
+      TypeError,
+    );
+  });
+
+  it("recognizes the datatype-derived direction getter across N3 copies", async () => {
+    const datatype = namedNode("urn:example:datatype--RTL");
+    const object = literal("hello", datatype);
+    // Keep N3's real getters but give the literal a separate prototype, as in a second install.
+    const prototype = Object.getPrototypeOf(object);
+    Object.setPrototypeOf(object, Object.create(null, Object.getOwnPropertyDescriptors(prototype)));
+    expect(object).not.toBeInstanceOf(prototype.constructor);
+    const input = [quad(s, p, object)];
+    const body = await serialize(input, { format: FORMAT });
+    expectIsomorphic([...(await parseRdf(body, FORMAT))], input);
+  });
+
+  it.each([
+    "APPLICATION/LD+JSON",
+    " application/ld+json ; charset=utf-8",
+  ])("selects JSON-LD by media type essence for %s", async (format) => {
+    const input = [quad(s, p, literal("value"))];
+    const json = await serialize(input, { format: FORMAT });
+    expect(await serialize(input, { format })).toBe(json);
+    expect(await legacySerialize(input, format)).toBe(json);
+    expect(await serialize([], { format })).toBe("[]");
+  });
+
   it("matches a hand-checked fixture and round-trips graphs, shared blanks and list triples", async () => {
     // Input labels deliberately collide with the writer's generated labels.
     const head = blankNode("b1");

@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex
+import { viewedTransport } from "../../../../lib/wac-view";
 import { DriveAccessError } from "./access";
 import type { PolicyIdentity } from "./commit";
+import { bridgedTransport } from "./server-gaps";
 
 export interface ProtectionRequirement {
   readonly acl: string;
@@ -119,10 +121,11 @@ export function deletionLedger(http: typeof fetch) {
 }
 
 function durableLedger<T>(http: typeof fetch, prefix: string) {
-  let fallback = memory.get(http);
+  const transport = bridgedTransport(viewedTransport(http));
+  let fallback = memory.get(transport);
   if (!fallback) {
     fallback = new Map();
-    memory.set(http, fallback);
+    memory.set(transport, fallback);
   }
   const local = () => {
     if (typeof window !== "undefined") throw new DriveAccessError("IndexedDB unavailable");

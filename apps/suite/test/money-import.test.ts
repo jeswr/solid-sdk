@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it } from "vitest";
 import {
+  AmountFormatError,
   BankImportError,
   type CategoryRule,
   type CsvOptions,
@@ -213,6 +215,31 @@ describe("CSV parsing, sniffing and mapping", () => {
         ?.amount,
     ).toBe("-1");
   });
+  it("reads the decimals from the amounts, and asks when they fit a point and a comma", () => {
+    const read = (amounts: string[], more: Partial<CsvOptions> = {}) =>
+      importCsv(["d;n;a", ...amounts.map((a) => `2026-10-24;Market;${a}`)].join("\n"), {
+        columns: { date: 0, description: 1, amount: 2 },
+        ...more,
+      }).map(({ amount }) => amount);
+    expect(read(["1.250", "3.50"])).toEqual(["1.25", "3.5"]);
+    expect(read(["1.250", "3,50"])).toEqual(["1250", "3.5"]);
+    expect(read(["12", "7"])).toEqual(["12", "7"]);
+    let asked: unknown;
+    try {
+      read(["12", "1.250"]);
+    } catch (error) {
+      asked = error;
+    }
+    expect(asked).toBeInstanceOf(AmountFormatError);
+    expect((asked as AmountFormatError).unclear).toEqual({
+      written: "1.250",
+      point: "1.25",
+      comma: "1250",
+    });
+    expect(read(["1.250"], { decimalSeparator: "," })).toEqual(["1250"]);
+    expect(read(["1.250"], { decimalSeparator: "." })).toEqual(["1.25"]);
+    expect(() => read(["1.250", "3,50", "2.75"])).toThrow("Invalid statement amount");
+  });
   it("returns empty data with an explicit delimiter or header-only file", () => {
     expect(importCsv("", { ...csvOptions, delimiter: "," })).toEqual([]);
     expect(importCsv("Date,Payee,Amount,Currency", csvOptions)).toEqual([]);
@@ -248,6 +275,19 @@ describe("CSV parsing, sniffing and mapping", () => {
     expect(() => importCsv("Date,Payee,Amount,Currency\n,,,", csvOptions)).toThrow(
       "Choose a CSV date format",
     );
+  });
+  it("asks about a date only when it could be two different days", () => {
+    const read = (...dates: string[]) =>
+      importCsv(`Date,Payee,Amount\n${dates.map((date) => `${date},Market,1`).join("\n")}`, {
+        columns: { date: 0, description: 1, amount: 2 },
+      }).map(({ date }) => date);
+    expect(read("02/02/2026", "03/03/2026")).toEqual(["2026-02-02", "2026-03-03"]);
+    expect(() => read("02/02/2026", "01/12/2026")).toThrow(
+      expect.objectContaining({
+        unclear: { written: "01/12/2026", dayFirst: "2026-12-01", monthFirst: "2026-01-12" },
+      }),
+    );
+    expect(() => read("soon")).toThrow(expect.objectContaining({ unclear: undefined }));
   });
   it.each([
     "01/02/2026,Market,1",
@@ -618,17 +658,26 @@ describe("duplicate candidates", () => {
     ])
       expect(transactionHash({ ...transaction, ...change })).not.toBe(transactionHash(transaction));
   });
-  it("detects duplicates within and across statements without changing the inputs", () => {
+  it("counts equal payments across statements without changing the inputs", () => {
     const another = { ...transaction, description: "Another market" };
-    const incoming = Object.freeze([transaction, another, { ...another, amount: "-12.50" }]);
-    expect(detectDuplicates(incoming, [transaction])).toEqual({
-      unique: [another],
-      duplicates: [transaction, { ...another, amount: "-12.50" }],
+    const equal = { ...another, amount: "-12.50" };
+    const incoming = Object.freeze([transaction, another, equal]);
+    expect(detectDuplicates(incoming, [transaction, another])).toEqual({
+      unique: [equal],
+      duplicates: [transaction, another],
     });
+    expect(detectDuplicates(incoming, [transaction, another, equal]).unique).toEqual([]);
+    // Two coffees on one day are two payments. The second used to be left out.
     expect(detectDuplicates([transaction, transaction])).toEqual({
-      unique: [transaction],
-      duplicates: [transaction],
+      unique: [transaction, transaction],
+      duplicates: [],
     });
+    // A noted payment is found by its title, but not twice, and not before its whole text.
+    const noted = { ...transaction, description: "Tea\nWith Ann", title: "Tea" };
+    const tea = { ...transaction, description: "Tea" };
+    const full = { ...transaction, description: noted.description };
+    expect(detectDuplicates([tea, full], [noted])).toEqual({ unique: [tea], duplicates: [full] });
+    expect(detectDuplicates([tea, tea], [noted, { ...tea, title: "Tea" }]).unique).toEqual([]);
     expect(detectDuplicates([])).toEqual({ unique: [], duplicates: [] });
     expect(incoming).toHaveLength(3);
   });
@@ -734,4 +783,25 @@ describe("literal categorisation rules", () => {
         ?.category,
     ).toBe("Refunds");
   });
+});
+
+it("turns money in and out round when the file has them the wrong way", () => {
+  const text =
+    "Date,Payee,Amount\n2026-10-24,Shop,12.50\n2026-10-25,Refund,-3\n2026-10-26,Note,0\n";
+  const read = (flip?: true) =>
+    importCsv(text, {
+      columns: { date: "Date", description: "Payee", amount: "Amount" },
+      ...(flip && { flip }),
+    }).map(({ amount }) => amount);
+  expect(read()).toEqual(["12.5", "-3", "0"]);
+  expect(read(true)).toEqual(["-12.5", "3", "0"]);
+});
+
+it("refuses an amount that doesn't say whether it is a debit or a credit", () => {
+  const read = (marker: string) =>
+    importCsv(`Date,Payee,Amount,Type\n2026-10-24,Shop,0,${marker}\n`, {
+      columns: { date: "Date", description: "Payee", amount: "Amount", marker: "Type" },
+    }).map(({ amount }) => amount);
+  expect(read("debit")).toEqual(["0"]);
+  expect(() => read("fee")).toThrow("Expected debit or credit beside each amount");
 });

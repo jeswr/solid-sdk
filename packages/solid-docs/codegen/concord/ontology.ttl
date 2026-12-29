@@ -1,0 +1,589 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix pd: <https://jeswr.org/ns/pod-docs#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/pod-docs> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/pod-docs/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Written documents"@en ;
+    dcterms:description "Rich text documents kept in a Solid pod, with their earlier versions and the comments people leave on them. The terms for a document’s text and folders, and for where a comment starts and ends, are its own. The others come from Dublin Core, PROV, the Web Annotation vocabulary, schema.org and RDF Schema. Its rules for terms that come from elsewhere are meant only for such files, so do not use it to reason over other data. The package that uses it also checks which comments need a place in the text, and how long quotes and positions are."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Written documents. Version 0.1.0. https://jeswr.org/ns/pod-docs" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "pd" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/pod-docs#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+skos:Concept a owl:Class .
+
+skos:ConceptScheme a owl:Class .
+
+<http://www.w3.org/ns/oa#Annotation> a owl:Class ;
+    rdfs:label "Annotation"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#motivatedBy> ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:intersectionOf (
+                            skos:Concept
+                            [ a owl:Restriction ;
+                                owl:onProperty skos:inScheme ;
+                                owl:hasValue pd:MotivatedByList ]
+                        ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:resolved ;
+            owl:allValuesFrom xsd:boolean ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:invalidatedAtTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:resolvedAt ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSelector> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSource> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasTarget> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasInvalidatedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:resolvedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:mentions ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#bodyValue> ;
+            owl:allValuesFrom pd:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:anchorEnd ;
+            owl:allValuesFrom pd:NonEmptyText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:anchorStart ;
+            owl:allValuesFrom pd:NonEmptyText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#bodyValue> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasTarget> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#motivatedBy> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSelector> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#hasSource> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:invalidatedAtTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasInvalidatedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:anchorEnd ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:anchorStart ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:resolved ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:resolvedAt ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:resolvedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+<http://www.w3.org/ns/oa#TextQuoteSelector> a owl:Class ;
+    rdfs:label "Quoted text"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#prefix> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#suffix> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#exact> ;
+            owl:allValuesFrom pd:NonEmptyText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#exact> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#prefix> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://www.w3.org/ns/oa#suffix> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
+prov:Entity a owl:Class ;
+    rdfs:label "Revision"@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:generatedAtTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:body ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:format ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasAttributedTo ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasRevisionOf ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:snapshot ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:versionKind ;
+            owl:allValuesFrom pd:VersionKindValue ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty rdfs:label ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:generatedAtTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasAttributedTo ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasRevisionOf ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:body ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:format ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:snapshot ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:versionKind ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+pd:Document a owl:Class ;
+    rdfs:label "Document"@en ;
+    skos:definition "A rich text document that a person writes and may share."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:body ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:format ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:assets ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:comments ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:currentRevision ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:updateLog ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:wordCount ;
+            owl:allValuesFrom pd:WordCountRange ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:assets ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:body ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:comments ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:currentRevision ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:format ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty pd:updateLog ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:wordCount ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+#################################################################
+### Object properties
+#################################################################
+
+dcterms:creator a owl:ObjectProperty ;
+    rdfs:label "creator"@en .
+
+skos:broader a owl:ObjectProperty .
+
+skos:inScheme a owl:ObjectProperty .
+
+skos:topConceptOf a owl:ObjectProperty .
+
+<http://www.w3.org/ns/oa#hasSelector> a owl:ObjectProperty ;
+    rdfs:label "has selector"@en .
+
+<http://www.w3.org/ns/oa#hasSource> a owl:ObjectProperty ;
+    rdfs:label "has source"@en .
+
+<http://www.w3.org/ns/oa#hasTarget> a owl:ObjectProperty ;
+    rdfs:label "has target"@en .
+
+<http://www.w3.org/ns/oa#motivatedBy> a owl:ObjectProperty ;
+    rdfs:label "motivated by"@en .
+
+prov:wasAttributedTo a owl:ObjectProperty ;
+    rdfs:label "was attributed to"@en .
+
+prov:wasDerivedFrom a owl:ObjectProperty ;
+    rdfs:label "was derived from"@en .
+
+prov:wasInvalidatedBy a owl:ObjectProperty ;
+    rdfs:label "was invalidated by"@en .
+
+prov:wasRevisionOf a owl:ObjectProperty ;
+    rdfs:label "was revision of"@en .
+
+pd:assets a owl:ObjectProperty ;
+    rdfs:label "assets folder"@en ;
+    skos:definition "The folder that holds a document’s pictures and other attached files."@en ;
+    rdfs:domain pd:Document ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:comments a owl:ObjectProperty ;
+    rdfs:label "comments folder"@en ;
+    skos:definition "The folder that holds the comments on a document."@en ;
+    rdfs:domain pd:Document ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:currentRevision a owl:ObjectProperty ;
+    rdfs:label "current revision"@en ;
+    skos:definition "The newest saved revision of a document."@en ;
+    rdfs:domain pd:Document ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:resolvedBy a owl:ObjectProperty ;
+    rdfs:label "resolved by"@en ;
+    skos:definition "The person who marked a comment as dealt with."@en ;
+    rdfs:domain <http://www.w3.org/ns/oa#Annotation> ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:snapshot a owl:ObjectProperty ;
+    rdfs:label "snapshot"@en ;
+    skos:definition "The file that holds a whole document as it was when a version was saved."@en ;
+    rdfs:domain owl:Thing ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:updateLog a owl:ObjectProperty ;
+    rdfs:label "update folder"@en ;
+    skos:definition "The folder that holds the small changes made by the people editing a document together."@en ;
+    rdfs:domain pd:Document ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+schema:mentions a owl:ObjectProperty ;
+    rdfs:label "mentions"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:identifier a owl:DatatypeProperty ;
+    rdfs:label "identifier"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+dcterms:title a owl:DatatypeProperty ;
+    rdfs:label "title"@en .
+
+skos:notation a owl:DatatypeProperty .
+
+<http://www.w3.org/ns/oa#bodyValue> a owl:DatatypeProperty ;
+    rdfs:label "comment text"@en .
+
+<http://www.w3.org/ns/oa#exact> a owl:DatatypeProperty ;
+    rdfs:label "exact text"@en .
+
+<http://www.w3.org/ns/oa#prefix> a owl:DatatypeProperty ;
+    rdfs:label "text before"@en .
+
+<http://www.w3.org/ns/oa#suffix> a owl:DatatypeProperty ;
+    rdfs:label "text after"@en .
+
+prov:generatedAtTime a owl:DatatypeProperty ;
+    rdfs:label "generated at time"@en .
+
+prov:invalidatedAtTime a owl:DatatypeProperty ;
+    rdfs:label "invalidated at time"@en .
+
+pd:anchorEnd a owl:DatatypeProperty ;
+    rdfs:label "end position"@en ;
+    skos:definition "Where the text a comment is about ends, as the editor records positions. It still points to the right place after the text around it changes."@en ;
+    rdfs:domain <http://www.w3.org/ns/oa#Annotation> ;
+    rdfs:range pd:NonEmptyText ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:anchorStart a owl:DatatypeProperty ;
+    rdfs:label "start position"@en ;
+    skos:definition "Where the text a comment is about starts, as the editor records positions. It still points to the right place after the text around it changes."@en ;
+    rdfs:domain <http://www.w3.org/ns/oa#Annotation> ;
+    rdfs:range pd:NonEmptyText ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:body a owl:DatatypeProperty ;
+    rdfs:label "body"@en ;
+    skos:definition "The full text of a document, or of one of its earlier versions, written in the format that “format” names."@en ;
+    rdfs:domain owl:Thing ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:format a owl:DatatypeProperty ;
+    rdfs:label "format"@en ;
+    skos:definition "The media type the body is written in, such as text/html or text/markdown."@en ;
+    rdfs:domain owl:Thing ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:resolved a owl:DatatypeProperty ;
+    rdfs:label "resolved"@en ;
+    skos:definition "Whether a comment has been dealt with."@en ;
+    rdfs:domain <http://www.w3.org/ns/oa#Annotation> ;
+    rdfs:range xsd:boolean ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:resolvedAt a owl:DatatypeProperty ;
+    rdfs:label "resolved at"@en ;
+    skos:definition "When a comment was marked as dealt with."@en ;
+    rdfs:domain <http://www.w3.org/ns/oa#Annotation> ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:versionKind a owl:DatatypeProperty ;
+    rdfs:label "kind of version"@en ;
+    skos:definition "Whether a person saved a version and named it, or the app saved it by itself."@en ;
+    rdfs:domain owl:Thing ;
+    rdfs:range pd:VersionKindValue ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+schema:wordCount a owl:DatatypeProperty ;
+    rdfs:label "word count"@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+skos:prefLabel a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+pd:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:NonEmptyText a rdfs:Datatype ;
+    rdfs:label "non-empty text"@en ;
+    skos:definition "Text with at least one character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:minLength "1"^^xsd:nonNegativeInteger ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:VersionKindValue a rdfs:Datatype ;
+    rdfs:label "version kind"@en ;
+    skos:definition "Named, for a version a person saved and named, or automatic, for one the app saved by itself."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "named" "automatic" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+pd:WordCountRange a rdfs:Datatype ;
+    rdfs:label "number of words"@en ;
+    skos:definition "A whole number of words, not negative."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 0 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .
+
+#################################################################
+### Individuals
+#################################################################
+
+<http://www.w3.org/ns/oa#commenting> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "commenting"@en ;
+    skos:definition "The comment says something about the document."@en ;
+    skos:inScheme pd:MotivatedByList ;
+    skos:topConceptOf pd:MotivatedByList .
+
+<http://www.w3.org/ns/oa#replying> a owl:NamedIndividual , skos:Concept ;
+    skos:prefLabel "replying"@en ;
+    skos:definition "The comment answers another comment."@en ;
+    skos:inScheme pd:MotivatedByList ;
+    skos:topConceptOf pd:MotivatedByList .
+
+pd:MotivatedByList a owl:NamedIndividual , skos:ConceptScheme ;
+    skos:prefLabel "reasons for a comment"@en ;
+    skos:definition "Why someone wrote a comment: to say something about the document, or to answer another comment."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/pod-docs> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "written-documents#1" .

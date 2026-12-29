@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2 (shared place-visit mapping, visit intervals)
+import type { DatasetCore, DataFactory as RdfDataFactory } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { parseCsv } from "../core/csv.js";
 import type { FileImportContext } from "../core/file-import.js";
@@ -24,17 +26,45 @@ function date(value: unknown): Date | undefined {
   return Number.isFinite(result.getTime()) ? result : undefined;
 }
 
+/** The one `schema:Place` visit mapping: semantic visits and stays derived from raw points. */
+export function placeVisit(
+  iri: string,
+  dataset: DatasetCore,
+  factory: RdfDataFactory,
+  visit: {
+    name?: string;
+    address?: string;
+    description?: string;
+    latitude?: number;
+    longitude?: number;
+    start: Date;
+    end: Date;
+  },
+): void {
+  const place = new PlaceVisit(iri, dataset, factory);
+  place.types.add(`${SCHEMA}Place`);
+  place.name = visit.name;
+  place.address = visit.address;
+  place.description = visit.description;
+  place.latitude = visit.latitude;
+  place.longitude = visit.longitude;
+  place.start = visit.start;
+  place.end = visit.end;
+}
+
+/** `intervals` holds the start and end (epoch ms, flat pairs) of every visit written. */
 export function locationDocument(
   raw: string,
   slug: string,
   ctx: Pick<FileImportContext, "resolve" | "maxRows">,
-): { doc: NormalisedDoc; skipped: number } {
+): { doc: NormalisedDoc; skipped: number; intervals: number[] } {
   const data = object(JSON.parse(raw));
   if (!Array.isArray(data.timelineObjects)) throw new Error("Invalid Takeout location snapshot.");
   const visits = data.timelineObjects;
   if (visits.length > ctx.maxRows) throw new Error("Takeout location row cap exceeded.");
   const dataset = new Store();
   let skipped = 0;
+  const intervals: number[] = [];
   for (const [i, rawVisit] of visits.entries()) {
     const row = object(rawVisit);
     if (!("placeVisit" in row)) {
@@ -62,16 +92,21 @@ export function locationDocument(
       skipped++;
       continue;
     }
-    const place = new PlaceVisit(`${ctx.resolve(slug)}#visit-${i}`, dataset, DataFactory);
-    place.types.add(`${SCHEMA}Place`);
-    place.name = text(location.name);
-    place.address = text(location.address);
-    if (validLatitude) place.latitude = latitude;
-    if (validLongitude) place.longitude = longitude;
-    place.start = start;
-    place.end = end;
+    placeVisit(`${ctx.resolve(slug)}#visit-${i}`, dataset, DataFactory, {
+      name: text(location.name),
+      address: text(location.address),
+      latitude: validLatitude ? latitude : undefined,
+      longitude: validLongitude ? longitude : undefined,
+      start,
+      end,
+    });
+    intervals.push(start.getTime(), end.getTime());
   }
-  return { doc: { slug, category: "mobility", forClass: `${SCHEMA}Place`, dataset }, skipped };
+  return {
+    doc: { slug, category: "mobility", forClass: `${SCHEMA}Place`, dataset },
+    skipped,
+    intervals,
+  };
 }
 
 const METRICS = [

@@ -9,6 +9,7 @@ import {
   createMemoryPod,
   demoImport,
   fixtureFetch,
+  ownerOnlyFixtureChecks,
   TEST_POD_ROOT,
   TEST_PROFILE_DOC,
   TEST_WEBID,
@@ -36,6 +37,7 @@ function setup() {
   const pod = createMemoryPod();
   let transport = pod.fetch;
   const podWriter = createFetchPodWriter({
+    ...ownerOnlyFixtureChecks,
     adapterId: "gmail",
     webId: TEST_WEBID,
     profileDocumentUrl: TEST_PROFILE_DOC,
@@ -121,11 +123,11 @@ describe("Gmail full import", () => {
       "Lunch on Friday?",
     );
 
-    expect(members(pod, folder("system:inbox"))).toEqual([`${LUNCH_1}#it`]);
-    expect(members(pod, folder("system:sent"))).toEqual([`${LUNCH_2}#it`]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([`${LUNCH_1}#it`]);
+    expect(members(pod, folder("system%3Asent"))).toEqual([`${LUNCH_2}#it`]);
     expect(members(pod, folder("Label_1"))).toEqual([`${RECEIPT}#it`]);
-    expect(members(pod, folder("system:starred"))).toEqual([`${RECEIPT}#it`]);
-    expect(members(pod, folder("system:archive"))).toEqual([`${RECEIPT}#it`]);
+    expect(members(pod, folder("system%3Astarred"))).toEqual([`${RECEIPT}#it`]);
+    expect(members(pod, folder("system%3Aarchive"))).toEqual([`${RECEIPT}#it`]);
     expect(
       new MailCollection(`${folder("Label_1")}#it`, pod.dataset(folder("Label_1")), DataFactory)
         .title,
@@ -409,8 +411,8 @@ describe("Gmail full resync", () => {
     expect(pod.urls().filter((url) => url.startsWith(`${ACCOUNT}messages/`))).toEqual([]);
     expect(pod.urls().filter((url) => url.startsWith(`${ACCOUNT}threads/`))).toEqual([]);
     expect(pod.get(folder("Label_1"))).toBeUndefined();
-    expect(members(pod, folder("system:inbox"))).toEqual([]);
-    expect(members(pod, folder("system:starred"))).toEqual([]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([]);
+    expect(members(pod, folder("system%3Astarred"))).toEqual([]);
   });
 
   it("sweeps Gmail messages while ignoring non-message members and subcontainers", async () => {
@@ -482,7 +484,7 @@ describe("Gmail full resync", () => {
     ]).result;
     expect(pod.get(LUNCH_2)).toBeUndefined();
     expect(members(pod, THREAD_1)).toEqual([`${LUNCH_1}#it`]);
-    expect(members(pod, folder("system:sent"))).toEqual([]);
+    expect(members(pod, folder("system%3Asent"))).toEqual([]);
     expect(
       new MailCollection(`${folder("Label_1")}#it`, pod.dataset(folder("Label_1")), DataFactory)
         .title,
@@ -545,7 +547,7 @@ describe("Gmail full resync", () => {
     expect(pod.get(LUNCH_1)).toBeDefined();
     expect(pod.bytes(LUNCH_1.replace(/\.ttl$/, ".eml"))).toBeDefined();
     expect(members(pod, THREAD_1)).toEqual([`${LUNCH_1}#it`]);
-    expect(members(pod, folder("system:inbox"))).toEqual([`${LUNCH_1}#it`]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([`${LUNCH_1}#it`]);
   });
 
   it("keeps two Gmail messages that share a Message-ID", async () => {
@@ -648,11 +650,11 @@ describe("Gmail history continuation", () => {
     expect(pod.bytes(LUNCH_2.replace(/\.ttl$/, ".eml"))).toBeUndefined();
     const Lunch3 = msg("gmail-m4");
     expect(members(pod, THREAD_1)).toEqual([`${LUNCH_1}#it`, `${Lunch3}#it`]);
-    expect(members(pod, folder("system:sent"))).toEqual([]);
-    expect(members(pod, folder("system:inbox"))).toEqual([`${Lunch3}#it`]);
-    expect(members(pod, folder("system:archive"))).toEqual([`${LUNCH_1}#it`, `${RECEIPT}#it`]);
+    expect(members(pod, folder("system%3Asent"))).toEqual([]);
+    expect(members(pod, folder("system%3Ainbox"))).toEqual([`${Lunch3}#it`]);
+    expect(members(pod, folder("system%3Aarchive"))).toEqual([`${LUNCH_1}#it`, `${RECEIPT}#it`]);
     expect(message(pod, LUNCH_1).dateRead?.toISOString()).toBe("2026-06-11T09:00:00.000Z");
-    expect([...message(pod, LUNCH_1).folderIris]).toEqual([`${folder("system:archive")}#it`]);
+    expect([...message(pod, LUNCH_1).folderIris]).toEqual([`${folder("system%3Aarchive")}#it`]);
   });
 
   it("removes a thread document when its last message is deleted", async () => {
@@ -673,7 +675,7 @@ describe("Gmail history continuation", () => {
     expect(pod.get(RECEIPT)).toBeUndefined();
     expect(pod.get(`${ACCOUNT}threads/gmail-t3.ttl`)).toBeUndefined();
     expect(pod.get(folder("Label_1"))).toBeUndefined();
-    expect(members(pod, folder("system:starred"))).toEqual([]);
+    expect(members(pod, folder("system%3Astarred"))).toEqual([]);
     expect(pod.urls().some((u) => u.includes("attachments"))).toBe(false);
   });
 
@@ -812,7 +814,7 @@ describe("Gmail deletion replay", () => {
       run([...history([], [relabelled, failNext]), failRoute], state).result,
     ).rejects.toMatchObject({ status: 500 });
     expect(members(pod, folder("Label_1"))).toEqual([`${RECEIPT}#it`]);
-    expect([...message(pod, RECEIPT).folderIris]).toEqual([`${folder("system:inbox")}#it`]);
+    expect([...message(pod, RECEIPT).folderIris]).toEqual([`${folder("system%3Ainbox")}#it`]);
     await run(history([receipt.id]), state).result;
     noMail(pod);
   });
@@ -851,8 +853,8 @@ describe("Gmail deletion replay", () => {
     for (const [method, target] of [
       ["DELETE", `${ACCOUNT}threads/gmail-t3.ttl`],
       ["DELETE", folder("Label_1")],
-      ["PUT", folder("system:archive")],
-      ["PUT", folder("system:starred")],
+      ["PUT", folder("system%3Aarchive")],
+      ["PUT", folder("system%3Astarred")],
       ["DELETE", attachment],
       ["DELETE", RECEIPT.replace(/\.ttl$/, ".eml")],
       ["DELETE", RECEIPT],
@@ -877,4 +879,528 @@ describe("Gmail deletion replay", () => {
     await run(history([receipt.id]), state).result;
     noMail(pod);
   });
+});
+
+describe("Gmail capped full-sync convergence", () => {
+  it.each([
+    "requests",
+    "bytes",
+  ])("makes progress on consecutive %s-capped runs and eventually completes", async (resource) => {
+    const { pod, podWriter } = setup();
+    const messages = Array.from({ length: 6 }, (_, i) => ({
+      ...(MESSAGES.m1 as GmailMessage),
+      id: `capped-${i}`,
+      threadId: `capped-${i}`,
+    }));
+    const routes: FixtureRoute[] = [
+      ...base,
+      {
+        url: `${GMAIL_API}/messages`,
+        json: { messages: messages.map(({ id, threadId }) => ({ id, threadId })) },
+      },
+      ...messages.map(fetched),
+    ];
+    const limits = resource === "requests" ? { maxRequests: 5 } : { maxBytes: 2300 };
+    let previous = 0;
+    let complete = false;
+    for (let i = 0; i < 6; i++) {
+      try {
+        const report = await runImport({
+          adapter: gmailAdapter,
+          mode: "live",
+          podWriter,
+          sourceAuth: { fetch: fixtureFetch("gmail", routes) },
+          limits,
+        });
+        expect(report.cursor).toBe("1000");
+        complete = true;
+      } catch (error) {
+        expect(error).toMatchObject({ name: "RunBudgetExceededError", resource });
+      }
+      const saved = messages.filter((m) =>
+        pod.bytes(msg(`gmail-${m.id}`).replace(/\.ttl$/, ".eml")),
+      ).length;
+      expect(saved).toBeGreaterThan(previous);
+      previous = saved;
+      if (complete) break;
+    }
+    expect(complete).toBe(true);
+    expect(previous).toBe(messages.length);
+    expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
+  });
+});
+
+it("resumes Gmail across pages under an item cap, retains the initial history id and sweeps only after completion", async () => {
+  const { pod, podWriter, run } = setup();
+  const initial = await run(GMAIL_FIXTURES).result;
+  const messages = Array.from({ length: 5 }, (_, i) => ({
+    ...(MESSAGES.m1 as GmailMessage),
+    id: `paged-${i}`,
+    threadId: `paged-${i}`,
+  }));
+  let profile = "1000";
+  const source = fixtureFetch("gmail", [...base, ...messages.map(fetched)]);
+  const fetchedIds: string[] = [];
+  const tokens: (string | null)[] = [];
+  const api: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/profile"))
+      return Response.json({ emailAddress: "alex@example.test", historyId: profile });
+    if (url.pathname.endsWith("/messages")) {
+      const pageToken = url.searchParams.get("pageToken");
+      tokens.push(pageToken);
+      const rows = pageToken ? messages.slice(3) : messages.slice(0, 3);
+      return Response.json({
+        messages: rows.map(({ id, threadId }) => ({ id, threadId })),
+        ...(!pageToken ? { nextPageToken: "second" } : {}),
+      });
+    }
+    const id = url.pathname.split("/messages/")[1];
+    if (id) fetchedIds.push(id);
+    return source(input, init);
+  };
+  for (let i = 0; i < messages.length; i++) {
+    const onState = vi.fn();
+    const pending = runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: { fetch: api },
+      state: initial.state,
+      cursor: "",
+      onState,
+      limits: { maxItems: 8 },
+    }); // profile + 6 labels + one message
+    if (i < messages.length - 1) {
+      await expect(pending).rejects.toMatchObject({ resource: "items" });
+      expect(onState).toHaveBeenCalledWith({ ...initial.state, lastOutcome: "error" });
+      expect(pod.get(RECEIPT)).toBeDefined();
+    } else {
+      expect((await pending).cursor).toBe("1000");
+      expect(pod.get(RECEIPT)).toBeUndefined();
+    }
+    expect(
+      messages.filter((m) => pod.bytes(msg(`gmail-${m.id}`).replace(/\.ttl$/, ".eml"))),
+    ).toHaveLength(i + 1);
+    profile = "2000";
+  }
+  expect(fetchedIds).toEqual(messages.map((m) => m.id));
+  expect(tokens).toContain("second");
+  expect(pod.urls().some((url) => url.endsWith("_full-sync.ttl"))).toBe(false);
+  expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
+});
+
+// Ports the delta-review duration probe, with assertions and a deterministic source clock.
+it("completes a full sync across consecutive duration-capped runs", async () => {
+  vi.useFakeTimers();
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+    return controller.signal;
+  });
+  try {
+    const { pod, podWriter } = setup();
+    const messages = Array.from({ length: 8 }, (_, i) => ({
+      ...(MESSAGES.m1 as GmailMessage),
+      id: `duration-${i}`,
+      threadId: `duration-${i}`,
+    }));
+    const source = fixtureFetch("gmail", [
+      ...base,
+      { url: `${GMAIL_API}/messages`, json: { messages } },
+      ...messages.map(fetched),
+    ]);
+    const fetchedIds: string[] = [];
+    const api: typeof fetch = async (input, init) => {
+      const id = new URL(String(input)).pathname.split("/messages/")[1];
+      if (id) {
+        fetchedIds.push(id);
+        await vi.advanceTimersByTimeAsync(40);
+      }
+      return source(input, init);
+    };
+    let complete = false;
+    for (let run = 0; run < 4; run++) {
+      try {
+        expect(
+          (
+            await runImport({
+              adapter: gmailAdapter,
+              mode: "live",
+              podWriter,
+              sourceAuth: { fetch: api },
+              limits: { maxDurationMs: 150 },
+            })
+          ).cursor,
+        ).toBe("1000");
+        complete = true;
+        break;
+      } catch (error) {
+        expect(error).toMatchObject({ resource: "duration" });
+        expect(pod.urls().some((url) => url.endsWith("_full-sync.ttl"))).toBe(true);
+      }
+    }
+    expect(complete).toBe(true);
+    expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
+    expect(fetchedIds.filter((id) => id === messages[0]?.id)).toHaveLength(1);
+    expect(pod.urls().some((url) => url.endsWith("_full-sync.ttl"))).toBe(false);
+  } finally {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  }
+});
+
+it("does not skip a message when deletion shifts a saved page's rows", async () => {
+  const { pod, podWriter } = setup();
+  const messages = ["shift-a", "shift-b", "shift-c"].map((id) => ({
+    ...(MESSAGES.m1 as GmailMessage),
+    id,
+    threadId: id,
+  }));
+  const raw = vi.fn(fixtureFetch("gmail", [...base, ...messages.map(fetched)]));
+  let rows = messages;
+  const api: typeof fetch = async (input, init) =>
+    new URL(String(input)).pathname.endsWith("/messages")
+      ? Response.json({ messages: rows })
+      : raw(input, init);
+  await expect(
+    runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: { fetch: api },
+      limits: { maxItems: 8 },
+    }),
+  ).rejects.toMatchObject({ resource: "items" });
+  rows = messages.slice(1);
+  await runImport({ adapter: gmailAdapter, mode: "live", podWriter, sourceAuth: { fetch: api } });
+  for (const row of rows) expect(pod.get(msg(`gmail-${row.id}`))).toBeDefined();
+});
+
+it("restarts an expired saved page token and reuses completed message IDs", async () => {
+  const { pod, podWriter } = setup();
+  const messages = ["token-a", "token-gone", "token-b"].map((id) => ({
+    ...(MESSAGES.m1 as GmailMessage),
+    id,
+    threadId: id,
+  }));
+  const raw = vi.fn(fixtureFetch("gmail", [...base, ...messages.map(fetched)]));
+  let expired = false;
+  const api: typeof fetch = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/messages")) {
+      if (url.searchParams.has("pageToken"))
+        return expired
+          ? Response.json({}, { status: 400 })
+          : Response.json({ messages: messages.slice(2) });
+      return Response.json({
+        messages: expired ? [messages[0], messages[2]] : messages.slice(0, 2),
+        ...(!expired ? { nextPageToken: "expired" } : {}),
+      });
+    }
+    return raw(input, init);
+  };
+  await expect(
+    runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: { fetch: api },
+      limits: { maxRequests: 5 },
+    }),
+  ).rejects.toMatchObject({ resource: "requests" });
+  expired = true;
+  await expect(
+    runImport({ adapter: gmailAdapter, mode: "live", podWriter, sourceAuth: { fetch: api } }),
+  ).resolves.toMatchObject({ cursor: "1000" });
+  expect(pod.get(msg("gmail-token-a"))).toBeDefined();
+  expect(pod.get(msg("gmail-token-gone"))).toBeUndefined();
+  expect(pod.get(msg("gmail-token-b"))).toBeDefined();
+  expect(
+    raw.mock.calls.filter(([input]) => String(input).includes("/messages/token-a")),
+  ).toHaveLength(1);
+});
+
+it("still charges duplicate completed IDs returned again within the same run", async () => {
+  const { podWriter } = setup();
+  const item = MESSAGES.m1 as GmailMessage;
+  const api = fixtureFetch("gmail", [
+    ...base,
+    fetched(item),
+    {
+      url: `${GMAIL_API}/messages`,
+      json: { messages: [{ id: item.id }, { id: item.id }] },
+    },
+  ]);
+  await expect(
+    runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: { fetch: api },
+      limits: { maxItems: 8 },
+    }),
+  ).rejects.toMatchObject({ resource: "items" });
+});
+
+describe("Gmail finalisation keeps the journal until the cursor is reported", () => {
+  const journalUrl = `${ACCOUNT}_full-sync.ttl`;
+  const many = (prefix: string, n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      ...(MESSAGES.m1 as GmailMessage),
+      id: `${prefix}-${i}`,
+      threadId: `${prefix}-${i}`,
+    }));
+  const source = (messages: GmailMessage[], onRaw: (id: string) => Promise<void> | void) => {
+    const routes = fixtureFetch("gmail", [
+      ...base,
+      { url: `${GMAIL_API}/messages`, json: { messages } },
+      ...messages.map(fetched),
+    ]);
+    const ids: string[] = [];
+    const api: typeof fetch = async (input, init) => {
+      const id = new URL(String(input)).pathname.split("/messages/")[1];
+      if (id) {
+        ids.push(id);
+        await onRaw(id);
+      }
+      return routes(input, init);
+    };
+    return { api, ids };
+  };
+
+  // Ports the round-3 delta-review probe: the deadline used to land after the sweep and the
+  // journal deletion, failing the run with neither a cursor nor a journal to resume from.
+  it("succeeds with the cursor when the deadline expires during the finish phase", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    try {
+      const { pod, podWriter, transport } = setup();
+      const messages = many("finish", 6);
+      let slowSource = true;
+      const { api, ids } = source(messages, async () => {
+        if (slowSource) await vi.advanceTimersByTimeAsync(40);
+      });
+      const run = () =>
+        runImport({
+          adapter: gmailAdapter,
+          mode: "live",
+          podWriter,
+          sourceAuth: { fetch: api },
+          limits: { maxDurationMs: 150 },
+        });
+      await expect(run()).rejects.toMatchObject({ resource: "duration" });
+      expect(pod.get(journalUrl)).toBeDefined();
+      // Second run: the source is fast, but the final folder flush outlasts the deadline.
+      slowSource = false;
+      let slowed = 0;
+      transport(async (input, init) => {
+        if (init?.method === "PUT" && String(input) === folder("system%3Ainbox")) {
+          slowed++;
+          await vi.advanceTimersByTimeAsync(400);
+        }
+        return pod.fetch(input, init);
+      });
+      const report = await run();
+      expect(slowed).toBeGreaterThan(0);
+      expect(report.cursor).toBe("1000");
+      expect(report.state?.cursor).toBe("1000");
+      expect(pod.get(journalUrl)).toBeUndefined();
+      expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
+      // Only the payload in flight when run 1's deadline fired is fetched twice.
+      expect(ids.length - new Set(ids).size).toBeLessThanOrEqual(1);
+      expect(new Set(ids).size).toBe(messages.length);
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the journal when the caller cancels during finish; the next run refetches nothing", async () => {
+    const { pod, podWriter, transport } = setup();
+    const messages = many("cancel", 4);
+    const { api, ids } = source(messages, () => undefined);
+    const controller = new AbortController();
+    // Cancel once listing is done: during the sweep that precedes the final flush.
+    transport((input, init) => {
+      if ((init?.method ?? "GET") === "GET" && String(input) === `${ACCOUNT}messages/`)
+        controller.abort(new Error("user cancelled"));
+      return pod.fetch(input, init);
+    });
+    const onState = vi.fn();
+    await expect(
+      runImport({
+        adapter: gmailAdapter,
+        mode: "live",
+        podWriter,
+        sourceAuth: { fetch: api },
+        signal: controller.signal,
+        onState,
+      }),
+    ).rejects.toThrow("user cancelled");
+    expect(onState).not.toHaveBeenCalledWith(expect.objectContaining({ lastOutcome: "success" }));
+    expect(pod.get(journalUrl)).toBeDefined();
+    expect(ids).toEqual(messages.map((m) => m.id));
+    transport(pod.fetch);
+    const report = await runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: { fetch: api },
+    });
+    expect(report.cursor).toBe("1000");
+    expect(ids).toEqual(messages.map((m) => m.id));
+    expect(pod.get(journalUrl)).toBeUndefined();
+    expect(members(pod, folder("system%3Ainbox"))).toHaveLength(messages.length);
+  });
+
+  it("reports the cursor even when clearing the journal fails afterwards", async () => {
+    const { pod, podWriter, transport } = setup();
+    const { api } = source(many("keep", 2), () => undefined);
+    const onState = vi.fn();
+    transport((input, init) =>
+      init?.method === "DELETE" && String(input) === journalUrl
+        ? Promise.resolve(new Response(null, { status: 500 }))
+        : pod.fetch(input, init),
+    );
+    const report = await runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: { fetch: api },
+      onState,
+    });
+    expect(report.cursor).toBe("1000");
+    expect(onState).toHaveBeenCalledWith(
+      expect.objectContaining({ cursor: "1000", lastOutcome: "success" }),
+    );
+    expect(pod.get(journalUrl)).toBeDefined();
+  });
+
+  it("skips and counts a raw message whose response times out, keeping its stored copy", async () => {
+    const { pod, podWriter, run } = setup();
+    await run(GMAIL_FIXTURES).result;
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    try {
+      const routes = fixtureFetch("gmail", GMAIL_FIXTURES);
+      const api: typeof fetch = async (input, init) => {
+        if (String(input).startsWith(`${GMAIL_API}/messages/m1?`)) {
+          // The header timeout fires while the transport stalls.
+          await vi.advanceTimersByTimeAsync(61_000);
+          return new Promise<Response>(() => undefined);
+        }
+        return routes(input, init);
+      };
+      const report = await runImport({
+        adapter: gmailAdapter,
+        mode: "live",
+        podWriter,
+        sourceAuth: { fetch: api },
+      });
+      expect(report.skipped).toBe(1);
+      expect(report.state?.counts.skipped).toBe(1);
+      expect(pod.get(LUNCH_1)).toBeDefined();
+      expect(pod.get(LUNCH_2)).toBeDefined();
+      expect(pod.get(RECEIPT)).toBeDefined();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+
+  it("retries a timed-out message when an interrupted full sync resumes", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+      const controller = new AbortController();
+      setTimeout(() => controller.abort(new DOMException("Timed out", "TimeoutError")), ms);
+      return controller.signal;
+    });
+    try {
+      const { pod, podWriter } = setup();
+      const messages = many("stall", 3);
+      let stall = true;
+      const { api, ids } = source(messages, async (id) => {
+        if (stall && id.startsWith("stall-0")) {
+          await vi.advanceTimersByTimeAsync(61_000);
+          await new Promise(() => undefined);
+        }
+      });
+      await expect(
+        runImport({
+          adapter: gmailAdapter,
+          mode: "live",
+          podWriter,
+          sourceAuth: { fetch: api },
+          limits: { maxItems: 9 }, // profile + 6 labels + two rows
+        }),
+      ).rejects.toMatchObject({ resource: "items" });
+      expect(pod.get(msg("gmail-stall-1"))).toBeDefined();
+      stall = false;
+      await runImport({
+        adapter: gmailAdapter,
+        mode: "live",
+        podWriter,
+        sourceAuth: { fetch: api },
+      });
+      // stall-0 timed out and is retried; stall-1 was completed and is not refetched.
+      expect(ids.filter((id) => id.startsWith("stall-0"))).toHaveLength(2);
+      expect(ids.filter((id) => id.startsWith("stall-1"))).toHaveLength(1);
+      expect(pod.get(msg("gmail-stall-0"))).toBeDefined();
+    } finally {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    }
+  });
+});
+
+it("exempts a resumed completed ID from item accounting only once per run", async () => {
+  const { podWriter } = setup();
+  const item = MESSAGES.m1 as GmailMessage;
+  const other = { ...item, id: "resume-other", threadId: "resume-other" };
+  // Run 1 completes m1, then fails on the next row: the journal records m1 as charged.
+  await expect(
+    runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: {
+        fetch: fixtureFetch("gmail", [
+          ...base,
+          fetched(item),
+          fetched(other),
+          { url: `${GMAIL_API}/messages`, json: { messages: [{ id: item.id }, { id: other.id }] } },
+        ]),
+      },
+      limits: { maxItems: 8 }, // profile + 6 labels + one row
+    }),
+  ).rejects.toMatchObject({ resource: "items" });
+  const resumed = (maxItems: number) =>
+    runImport({
+      adapter: gmailAdapter,
+      mode: "live",
+      podWriter,
+      sourceAuth: {
+        fetch: fixtureFetch("gmail", [
+          ...base,
+          fetched(item),
+          {
+            url: `${GMAIL_API}/messages`,
+            json: { messages: [{ id: item.id }, { id: item.id }, { id: item.id }] },
+          },
+        ]),
+      },
+      limits: { maxItems },
+    });
+  // Profile + labels (7), the first m1 free, the two repeats charged: 9 items.
+  await expect(resumed(8)).rejects.toMatchObject({ resource: "items" });
+  await expect(resumed(9)).resolves.toMatchObject({ cursor: "1000" });
 });

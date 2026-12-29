@@ -1,21 +1,39 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
+import {
+  forgetEntry,
+  keepEntry,
+  type PendingReading,
+  waiting,
+} from "../src/apps/health/lib/browser/pending";
 import { loadMetric, type MetricId } from "../src/apps/health/lib/data/metrics";
 import { loadRecords, saveRecord } from "../src/apps/health/lib/data/records";
 import { createHealthDataStore } from "../src/apps/health/lib/data/store";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+import { countUnsavedKeys } from "../src/lib/session/device-storage";
 import type { PodSession } from "../src/lib/session/pod-session";
-import { act, click, h, mount } from "./drive-ui-dom";
+import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
+import { control } from "./health-ui-harness";
 
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: { error: vi.fn(), success: vi.fn() },
 }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
 // Install the DOM before loading Radix's browser-dependent portal hooks.
 const { MeasurementSheet } = await import("../src/apps/health/components/measurement-sheet");
+const { toast } = await import("@jeswr/suite-ui");
 const { RecordsView } = await import("../src/apps/health/components/records-view");
+const { MedicationToday } = await import("../src/apps/health/components/medication-today");
 const { HealthProvider, useHealth } = await import("../src/apps/health/state/health-context");
+const { useDeviceLog } = await import("../src/apps/health/state/device-log");
 const ROOT = "https://form.health.test/";
 const OWNER = `${ROOT}profile#me`;
 let context: ReturnType<typeof useHealth>;
@@ -48,6 +66,7 @@ async function setup(
   fetchFor?: (pod: ReturnType<typeof createDemoPod>) => typeof globalThis.fetch,
 ) {
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const fetch = fetchFor?.(pod) ?? pod.fetch;
   const store = createHealthDataStore(fetch, ROOT, OWNER);
   await store.initialize();
@@ -78,6 +97,204 @@ async function submit() {
     form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
   );
 }
+
+it("keeps the form and its own message on a forbidden write without a covering toast", async () => {
+  const { session } = await setup(
+    (pod) => async (input, init) =>
+      init?.method === "PUT" && String(input).includes("/observations/20")
+        ? new Response(null, { status: 403 })
+        : pod.fetch(input, init),
+  );
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: [h(Probe, { key: "probe" }), h(Entry, { key: "sheet", metric: "steps" })],
+    }),
+  );
+  await eventually(() => expect(context.boot.status).toBe("ready"));
+  vi.mocked(toast.error).mockClear();
+  const scroll = vi.fn();
+  const before = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  try {
+    await fill("#hlt-value", "212");
+    await submit();
+    await eventually(() =>
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+        "Couldn't save this measurement",
+      ),
+    );
+    expect((document.querySelector("#hlt-value") as HTMLInputElement).value).toBe("212");
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(scroll).toHaveBeenCalledWith({ block: "center" });
+    expect(countUnsavedKeys([OWNER])).toEqual({});
+  } finally {
+    HTMLElement.prototype.scrollIntoView = before;
+  }
+});
+
+it("offers local storage after a failed month read while online and keeps the form if storage is full", async () => {
+  const { session } = await setup((pod) => async (input, init) => {
+    if (String(input).includes("/observations/20")) throw new TypeError("Failed to fetch");
+    return pod.fetch(input, init);
+  });
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: [h(Probe, { key: "probe" }), h(Entry, { key: "sheet", metric: "steps" })],
+    }),
+  );
+  await eventually(() => expect(context.boot.status).toBe("ready"));
+  expect(context.device.offline).toBe(false);
+  vi.mocked(toast.error).mockClear();
+  await fill("#hlt-value", "412");
+  await submit();
+  await eventually(() => control("Keep on this device"));
+  const fail = vi.spyOn(window.Storage.prototype, "setItem").mockImplementationOnce(() => {
+    throw new Error("Device full");
+  });
+  try {
+    await click(control("Keep on this device"));
+    await eventually(() =>
+      expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+        "Couldn't keep this entry here",
+      ),
+    );
+  } finally {
+    fail.mockRestore();
+  }
+  const prompt = document.querySelector('[role="alertdialog"]') as HTMLElement;
+  await click(control("Cancel", prompt));
+  expect(document.querySelector<HTMLInputElement>("#hlt-value")?.value).toBe("412");
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(countUnsavedKeys([OWNER])).toEqual({});
+});
+it("asks about an unreachable dose without also giving a failure toast over the question", async () => {
+  let unavailable = false;
+  const { store, session } = await setup((pod) => async (input, init) => {
+    if (unavailable && String(input).endsWith("/medications/example.ttl"))
+      throw new TypeError("Network request failed");
+    return pod.fetch(input, init);
+  });
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "example",
+    {
+      name: "Example",
+      dose: "",
+      note: "",
+      frequency: "daily",
+      date: "2021-01-01",
+      times: ["00:00"],
+      timeZone: "UTC",
+    },
+    { create: true },
+    new Date(),
+  );
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => control("Taken Example", view.host));
+  vi.mocked(toast.error).mockClear();
+  unavailable = true;
+  await click(control("Taken Example", view.host));
+  await eventually(() => control("Keep on this device"));
+  expect(toast.error).not.toHaveBeenCalled();
+  unavailable = false;
+  await click(control("Cancel", document.querySelector('[role="alertdialog"]') as HTMLElement));
+  expect(countUnsavedKeys([OWNER])).toEqual({});
+});
+
+it("doesn't start or loop uploads for an account that just signed out", async () => {
+  const { session, store } = await setup();
+  const entry: PendingReading = {
+    id: crypto.randomUUID(),
+    type: "reading",
+    at: new Date().toISOString(),
+    parts: [{ kind: "steps", value: 12 }],
+    note: "",
+  };
+  keepEntry(session, entry);
+  const inactive = { ...session, active: () => false };
+  const resume = deferred<void>();
+  const started = vi.fn();
+  async function write<T>(task: () => Promise<T>): Promise<T> {
+    started();
+    await resume.promise;
+    return task();
+  }
+  function OldView() {
+    const device = useDeviceLog(inactive, store, true, write);
+    return h("p", null, device.entries.length);
+  }
+  const view = await mount(h(OldView));
+  try {
+    await eventually(() => expect(view.host.textContent).toBe("0"));
+    expect(started).not.toHaveBeenCalled();
+    expect(waiting(session).entries).toHaveLength(1);
+  } finally {
+    await view.unmount();
+    resume.resolve();
+    await forgetEntry(session, entry);
+  }
+});
+
+it("asks before keeping a private reading here, survives a reload, then sends it once", async () => {
+  const { store, session } = await setup();
+  const opened = () =>
+    mount(
+      h(HealthProvider, {
+        session,
+        children: [h(Probe, { key: "probe" }), h(Entry, { key: "sheet", metric: "steps" })],
+      }),
+    );
+  const view = await opened();
+  await eventually(() => expect(context.boot.status).toBe("ready"));
+  const connection = async (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  const confirm = () => document.querySelector('[role="alertdialog"]') as HTMLElement;
+  const action = (name: string) =>
+    [...confirm().querySelectorAll("button")].find(
+      (button) => button.textContent === name,
+    ) as HTMLButtonElement;
+  const now = Date.now();
+  const steps = () =>
+    store.metric("steps", { start: new Date(now - 3600_000), end: new Date(now + 3600_000) });
+  vi.mocked(toast.success).mockClear();
+  try {
+    await connection(false);
+    await fill("#hlt-value", "325");
+    await submit();
+    await eventually(() => expect(confirm().textContent).toContain("even after you sign out"));
+    expect(countUnsavedKeys([OWNER])).toEqual({});
+    await click(action("Cancel"));
+    expect((document.querySelector("#hlt-value") as HTMLInputElement).value).toBe("325");
+    await submit();
+    await eventually(() => expect(confirm()).toBeTruthy());
+    await click(action("Keep on this device"));
+    await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    expect(countUnsavedKeys([OWNER])).toEqual({ health: 1 });
+    expect(countUnsavedKeys(["https://other.test/#me"])).toEqual({});
+    expect(await steps()).toEqual([]);
+    expect(toast.success).not.toHaveBeenCalled();
+    await view.unmount();
+    await mount(h(HealthProvider, { session, children: h(Probe) }));
+    await eventually(() => expect(context.device.entries).toHaveLength(1));
+    expect(await steps()).toEqual([]);
+    await connection(true);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(countUnsavedKeys([OWNER])).toEqual({});
+      expect(await steps()).toMatchObject([{ value: 325 }]);
+    });
+  } finally {
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
 
 it.each([
   "steps",
@@ -145,7 +362,7 @@ it("labels and preserves the actual timezone when editing an Auckland medication
       note: "",
       frequency: "daily",
       date: "2026-11-01",
-      time: "08:00",
+      times: ["08:00"],
       timeZone: "Pacific/Auckland",
     },
     { create: true },
@@ -154,25 +371,18 @@ it("labels and preserves the actual timezone when editing an Auckland medication
   const view = await mount(
     h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
   );
-  let edit: HTMLButtonElement | undefined;
-  await eventually(() => {
-    edit = [...view.host.querySelectorAll("button")].find(
-      (item) => item.textContent === "Edit Auckland prescription",
-    );
-    expect(edit).toBeDefined();
-  });
-  await click(edit as HTMLButtonElement);
-  expect(document.querySelector('label[for="hlt-time"]')?.textContent).toBe(
-    "Reminder time (Pacific/Auckland)",
-  );
-  expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
-    "Times use Pacific/Auckland.",
-  );
+  const button = (name: string, root: ParentNode) =>
+    [...root.querySelectorAll("button")].find((item) => item.textContent === name);
+  await eventually(() => expect(button("Auckland prescription", view.host)).toBeDefined());
+  await click(button("Auckland prescription", view.host) as HTMLButtonElement);
+  await click(button("Edit medicine", document) as HTMLButtonElement);
+  expect(document.querySelector('label[for="hlt-time"]')?.textContent).toBe("Dose time (Auckland)");
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("keeps Auckland time");
   await fill("#hlt-time", "09:00");
   await submit();
   await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
   const record = (await loadRecords(store, "medications"))[0];
-  expect(record).toMatchObject({ time: "09:00", timeZone: "Pacific/Auckland" });
+  expect(record).toMatchObject({ times: ["09:00"], timeZone: "Pacific/Auckland" });
   expect(record?.reminders.length).toBeGreaterThan(0);
   for (const at of record?.reminders ?? [])
     expect(

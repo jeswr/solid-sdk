@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { DataFactory as RdfDataFactory, Term } from "@rdfjs/types";
+import type { BlankNode, DataFactory as RdfDataFactory, Term } from "@rdfjs/types";
 import { DataFactory } from "n3";
 import { RdfFetchError } from "./errors.js";
 import { checkAbort } from "./operation.js";
@@ -9,6 +9,7 @@ import type { ParseRdfOptions } from "./types.js";
 export const DEFAULT_MAX_BYTES = 16 * 1024 * 1024;
 export const DEFAULT_MAX_QUADS = 1_000_000;
 export const DEFAULT_MAX_JSON_DEPTH = 128;
+export const DEFAULT_MAX_CONTEXT_TERMS = 8_000_000;
 
 export function parseLimit(name: string): RdfFetchError {
   return new RdfFetchError(`Parse budget exceeded: ${name}.`, { code: "PARSE_LIMIT" });
@@ -85,11 +86,15 @@ export function snapshotJson(document: unknown, maxDepth: number): unknown {
   return root.value;
 }
 
-/** Check expanded terms before a quad can enter any parser output buffer. */
+/**
+ * Check expanded terms before a quad can enter any parser output buffer.
+ * `ownBlankNodes` gives each label a fresh node, since a label only has meaning in its document.
+ */
 export function budgetFactory(
   options: ParseRdfOptions,
   signal: AbortSignal,
   check?: () => void,
+  ownBlankNodes = false,
 ): {
   factory: RdfDataFactory;
   start: () => void;
@@ -112,6 +117,8 @@ export function budgetFactory(
     if (allocatedCharacters > maxTotalTermLength) throw parseLimit("maxTotalTermLength");
   };
   let quads = 0;
+  const blankNodes = new Map<string, BlankNode>();
+  const baseFactory = options.factory ?? DataFactory;
   let characters = 0;
   const term = (value: Term): void => {
     if (value.termType === "Quad") {
@@ -127,33 +134,64 @@ export function budgetFactory(
       if (characters > maxTotalTermLength) throw parseLimit("maxTotalTermLength");
     }
   };
+  // A class-instance factory keeps its methods on the prototype, which a spread does not
+  // copy: call the caller's own optional methods so its terms are never mixed with N3's.
+  const own = <K extends "defaultGraph" | "variable" | "fromTerm" | "fromQuad">(
+    name: K,
+  ): RdfDataFactory[K] => {
+    const method = baseFactory[name];
+    return (
+      typeof method === "function" ? method.bind(baseFactory) : DataFactory[name]
+    ) as RdfDataFactory[K];
+  };
   const factory: RdfDataFactory = {
     ...DataFactory,
+    ...baseFactory,
+    defaultGraph: own("defaultGraph"),
+    variable: own("variable"),
+    fromTerm: own("fromTerm"),
+    fromQuad: own("fromQuad"),
     namedNode(value) {
       allocate(value);
-      return DataFactory.namedNode(value);
+      return baseFactory.namedNode(value);
     },
     blankNode(value) {
       if (value !== undefined) allocate(value);
-      return DataFactory.blankNode(value);
+      if (value === undefined || !ownBlankNodes) return baseFactory.blankNode(value);
+      let node = blankNodes.get(value);
+      if (node === undefined) {
+        node = baseFactory.blankNode();
+        blankNodes.set(value, node);
+      }
+      return node;
     },
-    // jsonld-streaming-parser passes null for an absent language/datatype.
+    // An absent language or datatype may arrive as null.
     literal(value, languageOrDatatype) {
       allocate(value);
       if (typeof languageOrDatatype === "string") allocate(languageOrDatatype);
       else if (languageOrDatatype && "termType" in languageOrDatatype)
         allocate(languageOrDatatype.value);
-      return (DataFactory.literal as RdfDataFactory["literal"])(
+      // RDF 1.2 `{ language, direction }`.
+      else if (languageOrDatatype && typeof languageOrDatatype === "object") {
+        const { language, direction } = languageOrDatatype as {
+          language?: unknown;
+          direction?: unknown;
+        };
+        if (typeof language === "string") allocate(language);
+        if (typeof direction === "string") allocate(direction);
+      }
+      return (baseFactory.literal as RdfDataFactory["literal"]).call(
+        baseFactory,
         value,
         languageOrDatatype ?? undefined,
       );
     },
-    quad(subject, predicate, object, graph = DataFactory.defaultGraph()) {
+    quad(subject, predicate, object, graph = baseFactory.defaultGraph()) {
       check?.();
       checkAbort(signal);
       if (++quads > maxQuads) throw parseLimit("maxQuads");
       for (const part of [subject, predicate, object, graph]) term(part);
-      return DataFactory.quad(subject, predicate, object, graph);
+      return baseFactory.quad(subject, predicate, object, graph);
     },
   };
   return {

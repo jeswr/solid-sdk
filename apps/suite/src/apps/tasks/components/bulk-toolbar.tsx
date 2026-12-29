@@ -1,14 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
   Button,
   Popover,
   PopoverAnchor,
@@ -18,11 +11,13 @@ import {
 } from "@jeswr/suite-ui";
 import { CalendarDays, Check, Flag, FolderInput, Tag, Trash2, X } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import { unionLabels } from "../lib/model/tracker";
+import { isIssuesProject } from "../lib/issues/model";
+import { projectLabels } from "../lib/views/label-colours";
 import type { PriorityLevel } from "../lib/views/types";
 import {
   completeTasks,
   deleteTasks,
+  editableViews,
   labelTasks,
   moveTasksToProject,
   prioritizeTasks,
@@ -33,7 +28,7 @@ import { useTasks } from "../state/tasks-context";
 import { ReschedulePopover } from "./views/reschedule-popover";
 import "./selection.css";
 
-type Panel = "due" | "priority" | "project" | "labels" | "delete";
+type Panel = "due" | "priority" | "project" | "labels";
 
 /**
  * The multi-select Toolbar (06-tasks §4.5): "{N} selected" and one bulk write
@@ -48,10 +43,14 @@ export function BulkToolbar() {
   if (!focus?.selection.size) return null;
   const urls = focus.selectedUrls();
   // Unsaved rows have no validator yet; they join once their first write lands.
-  const selected = tasks.views.filter(
-    (view) =>
-      urls.has(view.url) &&
-      tasks.tasks[view.projectUrl]?.items.some((item) => item.url === view.url && item.etag),
+  // Read-only issues are left out, like unsaved rows.
+  const selected = editableViews(
+    tasks.views.filter(
+      (view) =>
+        urls.has(view.url) &&
+        tasks.tasks[view.projectUrl]?.items.some((item) => item.url === view.url && item.etag),
+    ),
+    tasks,
   );
   if (!selected.length) return null;
   const count = selected.length;
@@ -73,9 +72,7 @@ export function BulkToolbar() {
         document.querySelector<HTMLElement>(`[data-tsk-row="${CSS.escape(focus.activeUrl ?? "")}"]`)
       )?.focus(),
     );
-  const labels = [...unionLabels(tasks.projects.map((project) => project.tracker))].sort(
-    ([a], [b]) => a.localeCompare(b),
-  );
+  const labels = [...projectLabels(tasks.projects)].sort(([a], [b]) => a.localeCompare(b));
   const hasLabel = (name: string) =>
     selected.every((view) =>
       tasks.projects
@@ -105,6 +102,11 @@ export function BulkToolbar() {
     {
       id: "project",
       label: "Move to project",
+      disabled: selected.some((view) =>
+        tasks.projects.some(
+          (project) => project.url === view.projectUrl && isIssuesProject(project),
+        ),
+      ),
       icon: <FolderInput size={16} />,
       onSelect: () => setPanel("project"),
     },
@@ -120,11 +122,9 @@ export function BulkToolbar() {
       label: "Delete",
       icon: <Trash2 size={16} />,
       onSelect: () => {
-        if (count > 1) setPanel("delete");
-        else {
-          deleteTasks(selected, tasks);
-          done();
-        }
+        // One Undo brings them all back.
+        deleteTasks(selected, tasks);
+        done();
       },
     },
     { id: "clear", label: "Clear", icon: <X size={16} />, onSelect: () => done() },
@@ -220,33 +220,12 @@ export function BulkToolbar() {
                 void labelTasks(views, name, !checked, tasks);
               }}
             >
-              {checked && <Check size={16} aria-hidden="true" />}@{name}
+              {checked && <Check size={16} aria-hidden="true" />}
+              <bdi>@{name}</bdi>
             </Button>
           );
         }),
       )}
-      <AlertDialog open={panel === "delete"} onOpenChange={(open) => !open && setPanel(undefined)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete {count} tasks? This can't be undone.</AlertDialogTitle>
-            <AlertDialogDescription>
-              The tasks are removed when the Undo notice closes.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                const views = selected;
-                done();
-                deleteTasks(views, tasks);
-              }}
-            >
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
     </section>
   );
 }

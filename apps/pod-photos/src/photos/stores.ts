@@ -7,7 +7,7 @@
  */
 import { type Album, buildAlbum, parseAlbum } from './album.js';
 import { type Photo, buildPhoto, parsePhoto } from './photograph.js';
-import { type PodStore, type StoreConfig, createStore } from './store.js';
+import { type PodStore, type StoreConfig, type StoreOptions, createStore } from './store.js';
 import {
   ALBUMS_SLUG,
   IMAGE_GALLERY_CLASS,
@@ -35,19 +35,11 @@ export const ALBUMS_CONFIG: StoreConfig<Album> = {
 };
 
 /** Build a Photos store bound to the active pod + WebID. */
-export function photosStore(opts: {
-  podRoot: string;
-  webId: string;
-  fetchImpl?: typeof fetch;
-}): PodStore<Photo> {
+export function photosStore(opts: StoreOptions): PodStore<Photo> {
   return createStore(PHOTOS_CONFIG, opts);
 }
 
 /** Build an Albums store bound to the active pod + WebID. */
-export function albumsStore(opts: {
-  podRoot: string;
-  webId: string;
-  fetchImpl?: typeof fetch;
-}): PodStore<Album> {
+export function albumsStore(opts: StoreOptions): PodStore<Album> {
   return createStore(ALBUMS_CONFIG, opts);
 }

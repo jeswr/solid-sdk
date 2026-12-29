@@ -27,6 +27,16 @@
 .hm-request-muted {
   color: var(--foreground-muted);
 }
+/* An account ID: shown in full, wrapped at any point on narrow screens. */
+.hm-request-id {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+/* The requester's own words: quoted, and never allowed to widen the layout. */
+.hm-request-message {
+  overflow-wrap: anywhere;
+}
 .hm-requests-page [data-slot="tabs-trigger"] {
   gap: var(--space-2);
 }
@@ -35,7 +45,8 @@
   gap: var(--space-3);
   margin-top: var(--space-4);
 }
-.hm-request-row {
+.hm-request-row,
+.hm-request-unreadable {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
@@ -47,6 +58,10 @@
 @media (min-width: 768px) {
   .hm-request-row {
     grid-template-columns: minmax(12rem, 1fr) minmax(0, 2fr) auto;
+    align-items: center;
+  }
+  .hm-request-unreadable {
+    grid-template-columns: minmax(0, 1fr) auto;
     align-items: center;
   }
 }
@@ -63,6 +78,9 @@
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  min-width: 0;
+}
+.hm-request-who > :last-child {
   min-width: 0;
 }
 .hm-request-name {
@@ -137,4 +155,120 @@
   .hm-request-actions[data-equal-weight]:has(> :nth-child(3)) {
     grid-auto-flow: row;
   }
+}
+/* The exact places an approval grants (previewDecision), and what changed since the review. */
+.hm-request-preview {
+  display: grid;
+  gap: var(--space-2);
+}
+.hm-request-preview h3 {
+  font-weight: 600;
+}
+.hm-request-targets {
+  display: grid;
+  gap: var(--space-1);
+}
+.hm-request-targets li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.hm-request-target {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.hm-request-changed {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+/* One file or folder, as its owner knows it, and what to allow. */
+.hm-request-asked,
+.hm-request-item {
+  display: grid;
+  gap: var(--space-3);
+}
+.hm-request-item {
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.hm-request-item-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.hm-request-warning {
+  padding: var(--space-3);
+  border: 1px solid var(--warning);
+  border-radius: var(--radius-md);
+}
+.hm-request-roles {
+  display: grid;
+  gap: var(--space-2);
+}
+.hm-request-roles legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+.hm-request-role {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  min-height: 44px;
+}
+.hm-request-role input {
+  margin-top: 4px;
+}
+.hm-request-role > span {
+  display: grid;
+}
+.hm-request-also summary {
+  min-height: 24px;
+  color: var(--foreground-muted);
+  cursor: pointer;
+}
+.hm-request-also ul {
+  margin-top: var(--space-2);
+}
+.hm-request-pictures {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+}
+.hm-request-pictures ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: var(--space-2);
+  width: 100%;
+}
+.hm-request-pictures a {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 1;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.hm-request-pictures img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.hm-request-picture-name {
+  padding: var(--space-1);
+  overflow-wrap: anywhere;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+/* Permissions History: what is still shared, then every answer. */
+.hm-history-page section {
+  margin-top: var(--space-6);
+}
+.hm-history-page h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
 }

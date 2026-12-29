@@ -51,7 +51,8 @@ describe("keyToUrl / urlToKey round-trip", () => {
     expect(url).toContain("my%20docs");
     expect(url).toContain("%231");
     expect(url).toContain("%3Fdraft");
-    expect(urlToKey(BASE, url)).toBe(key);
+    expect(urlToKey(BASE, url)).toBe("my docs:report #1%3Fdraft");
+    expect(keyToUrl(BASE, "my docs:report #1%3Fdraft")).toBe(url);
   });
   it("refuses pre-encoded path delimiters in either case", () => {
     for (const delimiter of ["%2F", "%2f", "%5C", "%5c"]) {

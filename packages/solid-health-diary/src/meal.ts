@@ -720,13 +720,16 @@ export function buildMeal(url: string, data: MealData): Store {
   // a caller-supplied `id` (or one colliding with a minted `#item-{n}`) would collapse
   // into a single `diet:hasItem` entry and overwrite each other's scalar fields on the
   // same subject, silently losing food-item data on round-trip. Fail closed.
-  const itemSubjects = new Set<string>();
+  const itemSubjects = new Set([mealSubject(url)]);
+  for (const index of (data.exposures ?? []).keys()) {
+    itemSubjects.add(exposureSubject(url, index));
+  }
   const resolved = data.items.map((item, i) => {
     const subject = item.id && isHttpIri(item.id) ? item.id : foodItemSubject(url, i);
     if (itemSubjects.has(subject)) {
       throw new Error(
         `buildMeal: duplicate FoodItem subject ${JSON.stringify(subject)} — every item must ` +
-          "have a distinct id (a collision would silently overwrite a food item on round-trip).",
+          "have an id distinct from the meal, its exposures and the other items.",
       );
     }
     itemSubjects.add(subject);

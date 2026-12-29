@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 import { createGuardedFetch, type guardedFetch } from "@jeswr/guarded-fetch";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer uses bare builtins
@@ -54,6 +55,33 @@ it("refuses a response from a transport that ignored the dispatch fence", async 
   );
   expect(fence).not.toHaveBeenCalled();
   expect(await (await scoped(origin)).text()).toBe("sent");
+});
+
+it("applies a configured response cap in the transport and the guard", async () => {
+  const origin = "https://allowed.example";
+  const dnsLookup = async () => [{ address: "1.1.1.1", family: 4 as const }];
+  const seen: unknown[] = [];
+  const scoped = (maxResponseBytes?: number) =>
+    createOriginScopedFetch(new Set([origin]), {
+      dnsLookup,
+      ...(maxResponseBytes === undefined ? {} : { maxResponseBytes }),
+      createTransport: (options) => {
+        seen.push(options.maxBytes);
+        return createGuardedFetch({
+          ...options,
+          pinningFetch: async () => new Response("x".repeat(200)),
+          requireDnsPinning: true,
+          dnsLookup,
+        });
+      },
+    });
+  expect(await (await scoped()(origin)).text()).toHaveLength(200);
+  await expect(scoped(100)(origin)).rejects.toBeInstanceOf(ResponseSizeRefusedError);
+  expect(seen).toEqual([undefined, 100]);
+  for (const cap of [0, 1.5, 2 * 1024 * 1024])
+    expect(() => createOriginScopedFetch(new Set([origin]), { maxResponseBytes: cap })).toThrow(
+      RangeError,
+    );
 });
 
 it("isolates concurrent dispatch fences after inner DNS and preserves exact refusals", async () => {

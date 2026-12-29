@@ -1,11 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
+import type { AgentRef } from "@jeswr/pod-access/roles";
 import { serializeTurtle } from "../../apps/docs/lib/model/rdf-io";
 import { verifyPrivateIndexAccess } from "../../apps/docs/lib/model/type-index-access";
 import { privateAcl } from "../../apps/drive/lib/client/access";
 import type { SharingSession } from "../../apps/drive/lib/sharing/adapter";
 import { ensurePrivateTasksAccess } from "../../apps/tasks/state/access";
+import { wacView } from "../../lib/wac-view";
+import { clearInside, type InsideOptions } from "./inside-access";
 import { ShareError } from "./types";
 import { WacSharingAdapter } from "./wac-adapter";
 
@@ -18,7 +23,10 @@ class VerifiedSharingError extends ShareError {
   }
 }
 
-/** Check every discovery/read, including the superclass's fresh ACL read. */
+/** Only a missing resource, never a missing or unreadable access document. */
+export class MissingSharedResource extends VerifiedSharingError {}
+
+/** Check every discovery and read, including readback after a conditional write. */
 export function wacOnlyFetch(transport: typeof fetch): typeof fetch {
   const http = refuseRedirects(transport);
   const endpoints = new Map<string, string>();
@@ -64,8 +72,14 @@ export function wacOnlyFetch(transport: typeof fetch): typeof fetch {
 export class VerifiedWacSharingAdapter extends WacSharingAdapter {
   private readonly http: typeof fetch;
   private readonly loaded = new Set<string>();
-  constructor(private readonly session: SharingSession & { mode: string }) {
-    const http = wacOnlyFetch(session.fetch);
+  constructor(
+    private readonly session: SharingSession & {
+      mode: string;
+      /** The folder a commenter may add to, which has its own access document already. */
+      commentsUrl?: string;
+    },
+  ) {
+    const http = wacOnlyFetch(wacView(session.fetch, session.storageUrl));
     super({ ...session, fetch: http });
     this.http = http;
   }
@@ -74,43 +88,70 @@ export class VerifiedWacSharingAdapter extends WacSharingAdapter {
     // A failed safety check also revokes any previous snapshot's write permission.
     this.loaded.delete(container);
     assertWithinPodScope(this.session.storageUrl, container);
-    const fetch = this.http;
-    const head = await fetch(container, { method: "HEAD", signal });
+    const state = await super.load(container, signal);
+    this.loaded.add(container);
+    return state;
+  }
+
+  protected override async openAccess(container: string, signal: AbortSignal) {
+    const existing = await this.prepareAccess(container, signal);
+    if (!existing) return this.readAccess(container, signal);
+    // For a standalone resource verify that discovery still points to the document we read.
+    await this.discover(container, signal);
+    return existing;
+  }
+
+  private async discover(container: string, signal: AbortSignal) {
+    const head = await this.http(container, { method: "HEAD", signal });
+    if (head.status === 404) throw new MissingSharedResource();
     // Bootstrap only the conventional own ACL, never an arbitrary auxiliary URL.
     const links = [...(head.headers.get("link") ?? "").matchAll(/<([^>]+)>\s*;\s*rel="acl"/g)];
     if (!head.ok || links.length !== 1 || links[0]?.[1] !== `${container}.acl`)
       throw new VerifiedSharingError();
-    const existing = await fetch(`${container}.acl`, { signal });
-    if (existing.status === 404) {
-      // Creating an ACL must not silently revoke inherited collaborators. Only a
-      // verified owner-only policy (or the isolated demo backend) can be narrowed here.
-      if (
-        !(await ensurePrivateTasksAccess({ ...this.session, fetch }, container, this.session.webId))
-      ) {
-        try {
-          await verifyPrivateIndexAccess(
-            container,
-            this.session.webId,
-            this.session.storageUrl,
-            fetch,
-          );
-        } catch {
-          throw new VerifiedSharingError();
-        }
-      }
-      signal.throwIfAborted();
-      const response = await fetch(`${container}.acl`, {
-        method: "PUT",
-        signal,
-        headers: { "content-type": "text/turtle", "if-none-match": "*" },
-        body: await serializeTurtle(privateAcl(container, this.session.webId)),
-      });
-      if (!response.ok && response.status !== 412)
-        throw new ShareError(response.status === 403 ? "forbidden" : "network");
-    }
-    const state = await super.load(container, signal);
-    this.loaded.add(container);
-    return state;
+    return head;
+  }
+
+  /** Returns an existing access document. After creation the caller must discover and read it. */
+  protected async prepareAccess(container: string, signal: AbortSignal) {
+    const head = await this.discover(container, signal);
+    // Interpret the same response we checked, including its validator. Nothing carries
+    // over to the next check, even between planning a change and saving it.
+    const existing = await this.readAccess(container, signal, head);
+    if (existing.response.status !== 404) return existing;
+    // Creating an ACL must not silently revoke inherited collaborators. Only a
+    // verified owner-only policy (or the isolated demo backend) can be narrowed here.
+    if (!(await this.ownerOnly(container))) throw new VerifiedSharingError();
+    signal.throwIfAborted();
+    const response = await this.http(existing.source, {
+      method: "PUT",
+      signal,
+      headers: { "content-type": "text/turtle", "if-none-match": "*" },
+      body: await serializeTurtle(privateAcl(container, this.session.webId)),
+    });
+    if (!response.ok && response.status !== 412)
+      throw new ShareError(response.status === 403 ? "forbidden" : "network");
+    return undefined;
+  }
+
+  /**
+   * Whether either check finds that only the owner is let in. Reading the rules up to the nearest
+   * that apply settles nearly every case in a third of the requests, so that goes first.
+   */
+  private async ownerOnly(url: string): Promise<boolean> {
+    const { mode, storageUrl, webId } = this.session;
+    const nearest = () =>
+      verifyPrivateIndexAccess(url, webId, storageUrl, this.http).then(
+        () => true,
+        () => false,
+      );
+    const whole = () => ensurePrivateTasksAccess({ ...this.session, fetch: this.http }, url, webId);
+    for (const check of mode === "demo" ? [whole, nearest] : [nearest, whole])
+      if (await check()) return true;
+    return false;
+  }
+
+  clearInside(container: string, agent: AgentRef, opts?: InsideOptions) {
+    return clearInside([container], agent, this.session, opts);
   }
 
   private assertLoaded(container: string) {

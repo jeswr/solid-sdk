@@ -34,11 +34,14 @@ const headless = await vi.hoisted(async () => {
     univer.registerPlugin(validation.UniverDataValidationPlugin);
     univer.registerPlugin(sheetsValidation.UniverSheetsDataValidationPlugin);
     univer.registerPlugin(formatting.UniverSheetsConditionalFormattingPlugin);
+    univer.__getInjector().add(["typed-style", { useValue: { getDefaultStyle: () => ({}) } }]);
     return { univer, univerAPI: FUniver.newAPI(univer) };
   };
   return {
     core,
+    formula,
     sheets,
+    sheetsFormula,
     sheetsValidation,
     formatting,
     create,
@@ -52,6 +55,7 @@ const headless = await vi.hoisted(async () => {
 vi.mock("@univerjs/core", () => headless.core);
 vi.mock("@univerjs/sheets", () => headless.sheets);
 vi.mock("@univerjs/presets", () => ({
+  defaultTheme: { gray: {} },
   CommandType: headless.core.CommandType,
   LocaleType: headless.core.LocaleType,
   mergeLocales: headless.core.mergeLocales,
@@ -60,9 +64,23 @@ vi.mock("@univerjs/presets", () => ({
     return headless.current;
   },
 }));
-vi.mock("@univerjs/preset-sheets-core", () => ({ UniverSheetsCorePreset: () => ({}) }));
+vi.mock("@univerjs/preset-sheets-core", () => ({
+  UniverSheetsCorePreset: () => ({}),
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
+  ILayoutService: "layout",
+  IShortcutService: "shortcuts",
+  IEditorService: "editors",
+  BaseFunction: headless.formula.BaseFunction,
+  FormulaDataModel: headless.formula.FormulaDataModel,
+  NumberValueObject: headless.formula.NumberValueObject,
+  functionDate: headless.formula.functionDate,
+  IDescriptionService: headless.formula.IDescriptionService,
+}));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: () => ({}),
+  SheetDataValidationModel: headless.sheetsValidation.SheetDataValidationModel,
 }));
 vi.mock("@univerjs/preset-sheets-conditional-formatting", () => ({
   UniverSheetsConditionalFormattingPreset: () => ({}),
@@ -80,6 +98,11 @@ vi.mock("@univerjs/preset-sheets-filter", () => ({
 vi.mock("@univerjs/preset-sheets-find-replace", () => ({
   UniverSheetsFindReplacePreset: () => ({}),
   OpenReplaceDialogOperation: { id: "ui.operation.open-replace-dialog" },
+}));
+vi.mock("@univerjs/preset-sheets-hyper-link", () => ({
+  UniverSheetsHyperLinkPreset: () => ({}),
+  InsertHyperLinkOperation: { id: "sheet.operation.insert-hyper-link" },
+  OpenHyperLinkEditPanelOperation: { id: "sheet.operation.open-hyper-link-edit-panel" },
 }));
 vi.mock("@univerjs/preset-sheets-sort/locales/en-US", () => ({ default: {} }));
 vi.mock("@univerjs/preset-sheets-filter/locales/en-US", () => ({ default: {} }));
@@ -99,18 +122,27 @@ import { CellCommentStore } from "../src/apps/sheets/lib/comments/store";
 import { mountUniver } from "../src/apps/sheets/lib/engine/univer";
 import { harness, snapshot, WEBID } from "./sheets-workbook-helpers";
 
-it.each([
-  "insert",
-  "undo-redo",
-  "delete",
-  "redo-delete",
-  "undo-delete",
-  "unrelated-insert",
-  "slow-retry",
-  "csv-import",
-  "permissions",
-  "late-list",
-] as const)("rebases unseen comments after a failed first load (%s)", async (scenario) => {
+it.each(
+  [false, true].flatMap((collaborative) =>
+    (
+      [
+        "insert",
+        "undo-redo",
+        "delete",
+        "redo-delete",
+        "undo-delete",
+        "unrelated-insert",
+        "slow-retry",
+        "csv-import",
+        "permissions",
+        "late-list",
+      ] as const
+    ).map((scenario) => ({ collaborative, scenario })),
+  ),
+)("rebases unseen comments after a failed first load ($scenario, collaboration=$collaborative)", async ({
+  scenario,
+  collaborative,
+}) => {
   const pod = await harness();
   const anchor = { sheetId: "data", cell: "B3", deleted: false };
   const book = await pod.service.create({
@@ -145,7 +177,11 @@ it.each([
   else if (scenario !== "permissions") list.mockRejectedValueOnce(new Error("Listing failed"));
   if (scenario === "permissions" || scenario === "late-list")
     vi.spyOn(store, "permissions").mockRejectedValueOnce(new Error("Permissions failed"));
+  const collaboration = collaborative
+    ? await pod.service.collaborate?.(book.container, book.snapshot, false)
+    : undefined;
   const engine = await mountUniver({} as HTMLElement, {
+    collaboration,
     snapshot: book.snapshot,
     workbookRevision: book.version.snapshotEtag,
     dark: false,
@@ -189,9 +225,12 @@ it.each([
   const host = document.createElement("div");
   document.body.append(host);
   const panel = createRoot(host);
+  /** Icon buttons stay focusable while they can't be used, so they say so with aria-disabled. */
+  const isDisabled = (element: HTMLButtonElement) =>
+    element.disabled || element.getAttribute("aria-disabled") === "true";
   const button = (name: string) => {
     const found = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
-      (button) => button.textContent === name,
+      (button) => (button.getAttribute("aria-label") ?? button.textContent) === name,
     );
     if (!found) throw new Error(`Missing ${name}`);
     return found;
@@ -214,12 +253,12 @@ it.each([
     await vi.waitFor(() => expect(loading).toHaveBeenLastCalledWith(false));
     await act(async () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")?.click());
     expect(host.querySelector('[role="alert"]')).not.toBeNull();
-    expect(button("Comment").disabled).toBe(true);
+    expect(isDisabled(button("Comment"))).toBe(true);
     if (scenario === "permissions") {
       await vi.waitFor(() => expect(host.textContent).toContain("Unseen comment"));
       expect(button("Data!B3")).toBeTruthy();
       for (const name of ["Reply", "Edit", "Delete", "Resolve"])
-        expect(button(name).disabled, name).toBe(true);
+        expect(isDisabled(button(name)), name).toBe(true);
     } else expect(engine.snapshot().commentAnchors).toBeUndefined();
     await row("insert", 0);
     if (scenario === "undo-redo") {
@@ -234,7 +273,9 @@ it.each([
     }
     if (scenario === "csv-import")
       await act(async () =>
-        expect(engine.importCsv("Imported", { mode: "new-sheet" })).toEqual({ status: "imported" }),
+        expect(engine.importCsv("Imported", { mode: "new-sheet" })).toEqual({
+          status: "imported",
+        }),
       );
     if (scenario === "slow-retry") {
       list.mockReturnValueOnce(pending.promise);
@@ -251,7 +292,7 @@ it.each([
       cell: deleted ? "B3" : scenario === "slow-retry" ? "B5" : "B4",
       deleted,
     });
-    expect(button(deleted ? "Data!B3" : `Data!${current().cell}`).disabled).toBe(deleted);
+    expect(isDisabled(button(deleted ? "Data!B3" : `Data!${current().cell}`))).toBe(deleted);
     if (deleted) {
       expect(host.textContent).toContain("Cell deleted");
       if (scenario === "unrelated-insert") {
@@ -269,7 +310,7 @@ it.each([
       );
     }
     if (scenario === "late-list") {
-      expect(button("Comment").disabled).toBe(true);
+      expect(isDisabled(button("Comment"))).toBe(true);
       expect(host.querySelector('[role="alert"]')?.textContent).toBe("Permissions failed");
     }
     await pod.service.save(book.container, engine.snapshot(), book.version);
@@ -281,6 +322,7 @@ it.each([
     await act(async () => panel.unmount());
     dom.close();
     engine.dispose();
+    await collaboration?.destroy();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   }
@@ -538,8 +580,15 @@ it.each([
     expect(host.querySelector('[role="alert"]')?.textContent).toBe("Comments unavailable");
     expect(loading).toHaveBeenLastCalledWith(false);
     const buttons = [...host.querySelectorAll<HTMLButtonElement>("button")];
+    const unusable = (name: string) => {
+      const found = buttons.find(
+        (button) => (button.getAttribute("aria-label") ?? button.textContent) === name,
+      );
+      if (!found) throw new Error(`Missing ${name}`);
+      return found.disabled || found.getAttribute("aria-disabled") === "true";
+    };
     for (const name of ["Comment", "Reply", "Edit", "Delete", "Resolve"])
-      expect(buttons.find((button) => button.textContent === name)?.disabled, name).toBe(true);
+      expect(unusable(name), name).toBe(true);
     engine.setCharts?.(withCharts({}, [chart]).charts);
     expect(readCharts(engine.snapshot()).charts).toEqual([chart]);
     const params = { unitId: "failed-comments", subUnitId: "data" };
@@ -576,12 +625,12 @@ it.each([
         status: "imported",
       });
     });
-    const retry = buttons.find((button) => button.textContent === "Retry");
+    const retry = buttons.find((button) => button.getAttribute("aria-label") === "Retry");
     if (!retry) throw new Error("Missing Retry button");
     await click(retry);
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).toBeNull());
     expect(currentCommentAnchor(engine.snapshot(), root.url, anchor).cell).toBe("B3");
-    expect(buttons.find((button) => button.textContent === "Reply")?.disabled).toBe(false);
+    expect(unusable("Reply")).toBe(false);
   } finally {
     await act(async () => {
       panel.unmount();
@@ -1868,6 +1917,21 @@ it.each([
     expect(engine.snapshot()).toEqual(saved);
   } finally {
     draft?.dispose();
+    engine.dispose();
+  }
+});
+
+it("shows a sheet's cells for printing as they are now", async () => {
+  const engine = await mountUniver({} as HTMLElement, {
+    snapshot: snapshot("Header,Value\nA,1"),
+    dark: false,
+    compact: true,
+  });
+  try {
+    expect(engine.shown?.("data")).toMatchObject({ id: "data", used: { row: 1, column: 1 } });
+    expect(engine.shown?.("data")?.cell(1, 0)?.data.v).toBe("A");
+    expect(engine.shown?.("gone")).toBeUndefined();
+  } finally {
     engine.dispose();
   }
 });

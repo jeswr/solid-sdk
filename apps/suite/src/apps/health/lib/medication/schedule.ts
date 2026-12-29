@@ -1,5 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { instantToWallClock, wallClockToInstant } from "../../../calendar/lib/tz";
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import {
+  CalendarTimeError,
+  instantToWallClock,
+  wallClockToInstant,
+} from "../../../calendar/lib/tz";
 import type { DoseWindow, DueDose, MedicationSchedule } from "./types";
 import {
   DAY,
@@ -18,6 +24,32 @@ export function wallAt(at: number, timeZone: string): string {
   }
 }
 
+const wallEpoch = (at: number, timeZone: string) => Date.parse(`${wallAt(at, timeZone)}Z`);
+
+/**
+ * The one instant a dose due at this clock time falls on. A time the clocks repeat is its first
+ * occurrence; a time they skip is the first moment after the gap. A dose is never dropped.
+ */
+function resolveDue(wall: string, timeZone: string): number {
+  try {
+    return wallClockToInstant(wall, timeZone, "earlier");
+  } catch (error) {
+    if (!(error instanceof CalendarTimeError && error.code === "nonexistent-time")) throw error;
+  }
+  // No offset is more than 14 hours, so the end of the gap lies between these two (in seconds).
+  const wanted = Date.parse(`${wall}Z`);
+  let before = wanted / 1000 - 14 * 3600;
+  let after = wanted / 1000 + 14 * 3600;
+  while (after - before > 1) {
+    const middle = Math.floor((before + after) / 2);
+    if (wallEpoch(middle * 1000, timeZone) < wanted) before = middle;
+    else after = middle;
+  }
+  return after * 1000;
+}
+
+/** The most doses worked out in one call. */
+export const MAX_DOSES = 1024;
 /** One call's conservative work allowance and reusable inverse conversions. */
 export class DoseConversions {
   private reserved = 0;
@@ -26,7 +58,7 @@ export class DoseConversions {
   constructor(private readonly timeZone: string) {}
 
   reserve(count: number): void {
-    if (this.reserved + count > 1024) throw new MedicationError("limit-exceeded");
+    if (this.reserved + count > MAX_DOSES) throw new MedicationError("limit-exceeded");
     this.reserved += count;
   }
 
@@ -35,8 +67,7 @@ export class DoseConversions {
     const cached = this.converted.get(wall);
     if (cached !== undefined) return cached;
     try {
-      // No implicit choice for a repeated time; gaps are never normalised.
-      const at = wallClockToInstant(wall, this.timeZone);
+      const at = resolveDue(wall, this.timeZone);
       this.converted.set(wall, at);
       return at;
     } catch {
@@ -63,7 +94,7 @@ function eligible(
   }
 }
 
-/** Validates a scheduled-dose reference, including DST ambiguity and seconds. */
+/** Validates a scheduled-dose reference, including clock changes and seconds. */
 export function isDue(
   schedule: MedicationSchedule,
   bounds: ScheduleBounds,
@@ -72,25 +103,36 @@ export function isDue(
   conversions: DoseConversions,
 ): boolean {
   const wall = wallAt(at, timeZone);
-  return (
-    eligible(schedule, bounds, dateDay(wall.slice(0, 10))) &&
-    schedule.times.includes(wall.slice(11, 16)) &&
-    wall.endsWith(":00") &&
-    conversions.dueAt(wall.slice(0, 10), wall.slice(11, 16)) === at
-  );
+  const day = dateDay(wall.slice(0, 10));
+  const on = (day: number, time: string) =>
+    eligible(schedule, bounds, day) &&
+    schedule.times.includes(time) &&
+    conversions.dueAt(new Date(day * DAY).toISOString().slice(0, 10), time) === at;
+  if (wall.endsWith(":00") && on(day, wall.slice(11, 16))) return true;
+  // The first moment after skipped clock time also stands for the times that were skipped.
+  const local = Date.parse(`${wall}Z`);
+  const previous = wallEpoch(at - 1000, timeZone);
+  if (schedule.kind === "as-needed" || local - previous <= 1000) return false;
+  const first = Math.floor(previous / DAY);
+  return schedule.times.some((time) => {
+    for (let skipped = first; skipped <= day; skipped++) if (on(skipped, time)) return true;
+    return false;
+  });
 }
 
 /**
  * Wall-clock recurrence in the supplied IANA zone; never adds elapsed 24h to a
- * previous dose. Check the conservative local-date envelope for all supported
- * offsets (±14h), including dates briefly visited by a midnight rollback.
+ * previous dose. Clock changes resolve as in `resolveDue`. Check the conservative local-date envelope for all supported
+ * offsets (±14h), including dates briefly visited by a midnight rollback. A caller
+ * matching old logs can keep all slots on those dates until matching is complete.
  */
 export function generateDueDoses(
   schedule: MedicationSchedule,
   window: DoseWindow,
   timeZone: string,
+  scope: "window" | "schedule-days" = "window",
 ): DueDose[] {
-  return prepareDueDoses(schedule, window, timeZone, new DoseConversions(timeZone))();
+  return prepareDueDoses(schedule, window, timeZone, new DoseConversions(timeZone))(scope);
 }
 
 /** Reserve all candidate slots before any inverse conversion in the call. */
@@ -99,7 +141,7 @@ export function prepareDueDoses(
   window: DoseWindow,
   timeZone: string,
   conversions: DoseConversions,
-): () => DueDose[] {
+): (scope?: "window" | "schedule-days") => DueDose[] {
   const bounds = validateSchedule(schedule);
   validateWindow(window);
   wallAt(window.start, timeZone);
@@ -116,14 +158,16 @@ export function prepareDueDoses(
       slots.push({ date, time });
     }
   }
-  return () => {
-    const doses: DueDose[] = [];
+  return (scope) => {
+    // Two slots inside one gap share an instant, which identifies a single dose.
+    const due = new Set<number>();
     for (const { date, time } of slots) {
       const scheduledAt = conversions.dueAt(date, time);
-      if (scheduledAt >= window.start && scheduledAt < window.end) {
-        doses.push({ scheduleId: schedule.id, scheduledAt });
-      }
+      if (scope === "schedule-days" || (scheduledAt >= window.start && scheduledAt < window.end))
+        due.add(scheduledAt);
     }
-    return doses.sort((a, b) => a.scheduledAt - b.scheduledAt);
+    return [...due]
+      .sort((a, b) => a - b)
+      .map((scheduledAt) => ({ scheduleId: schedule.id, scheduledAt }));
   };
 }

@@ -4,6 +4,8 @@ import { assertText, NotesError } from "./validation";
 export interface ChecklistItem {
   readonly text: string;
   readonly checked: boolean;
+  /** How far the item is nested under the ones before it; absent at the top level. */
+  readonly indent?: number | undefined;
 }
 export interface QuickCapture {
   readonly title: string;

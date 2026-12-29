@@ -6,17 +6,17 @@
  * @packageDocumentation
  */
 
-import type { DatasetCore, Quad } from "@rdfjs/types";
-import type { IJsonLdParserOptions } from "jsonld-streaming-parser";
+import type { DataFactory, DatasetCore, Quad } from "@rdfjs/types";
+import type { IDocumentLoader } from "jsonld-context-parser";
 import type { Store } from "n3";
 import type { SUPPORTED_RDF_MEDIA_TYPES } from "./media-types.js";
 
-/** JSON-LD context loader, compatible with the streaming parser's loader seam. */
+/** JSON-LD context loader, compatible with the context processor's loader seam. */
 export interface DocumentLoader {
   load(
     url: string,
     options?: { signal?: AbortSignal; maxBytes?: number; maxJsonDepth?: number },
-  ): ReturnType<NonNullable<IJsonLdParserOptions["documentLoader"]>["load"]>;
+  ): ReturnType<IDocumentLoader["load"]>;
 }
 
 /** RDF syntaxes accepted by the optional parser seam. */
@@ -33,6 +33,10 @@ export interface RdfParser {
 
 /** Options for {@link parseRdf}. */
 export interface ParseRdfOptions {
+  /** Default-parser term factory, wrapped by the same construction budgets. Ignored with engine. */
+  factory?: DataFactory;
+  /** Fresh empty N3 Store for default-parser output. Ignored with engine. Discard it on failure. */
+  storeFactory?: () => Store;
   /** Maximum input UTF-8 bytes, including an engine buffer. Default: 16 MiB. */
   maxBytes?: number;
   /** Maximum JSON object/array nesting in default-parser documents and contexts. Default: 128. */
@@ -47,6 +51,8 @@ export interface ParseRdfOptions {
   maxContextRequests?: number;
   /** Maximum simultaneous context loads per parse. Default: 4; must be positive. */
   maxContextConcurrency?: number;
+  /** Maximum terms copied while applying JSON-LD contexts, inherited terms included. Default: 8,000,000. */
+  maxContextTerms?: number;
   /** Cancel parsing, body reads and context loads together. Rejects with AbortError. */
   signal?: AbortSignal;
   /** Opt-in parser. Input is byte-capped; the engine applies its own parse limits and its result is checked against maxQuads. */
@@ -65,12 +71,21 @@ export interface ParseRdfOptions {
 export interface ParseRdfSyncOptions
   extends Pick<
     ParseRdfOptions,
-    "baseIRI" | "signal" | "maxBytes" | "maxQuads" | "maxTermLength" | "maxTotalTermLength"
+    | "baseIRI"
+    | "signal"
+    | "maxBytes"
+    | "maxQuads"
+    | "maxTermLength"
+    | "maxTotalTermLength"
+    | "factory"
+    | "storeFactory"
   > {
   /** Omit for n3's permissive Turtle/TriG/quad mode; specify to restrict the syntax. */
   format?: Exclude<RdfMediaType, "application/ld+json">;
   /** Throw to stop work; called before term/quad construction, each store insertion and return. */
   check?: () => void;
+  /** Apply parse budgets while lexing, without buffering an array of tokens. */
+  incremental?: boolean;
   /** Observe quads in document order, including duplicates, after syntax validation.
    * A later check/insertion failure can still reject the operation; discard observations on failure. */
   onQuad?: (quad: Quad) => void;

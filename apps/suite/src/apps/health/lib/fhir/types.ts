@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 export const MAX_FHIR_RECORDS = 100_000;
 /** R4 string and markdown primitives: 1024 * 1024 Unicode characters. */
@@ -33,6 +34,8 @@ interface ObservationBase {
   readonly unit: string;
   readonly effective: string;
   readonly source: string;
+  /** Anything else a reader needs, written after the source in the note. */
+  readonly detail?: string;
 }
 
 export type ObservationInput = ObservationBase &
@@ -43,8 +46,11 @@ export type ObservationInput = ObservationBase &
           | "height"
           | "heartRate"
           | "steps"
+          | "bloodGlucose"
           | "bodyTemperature"
-          | "oxygenSaturation";
+          | "oxygenSaturation"
+          | "sleepDuration"
+          | "exerciseDuration";
         readonly value: number;
       }
     | { readonly metric: "bloodPressure"; readonly value: BloodPressureValue }
@@ -64,10 +70,27 @@ export interface ConditionInput {
   readonly onset: string;
 }
 
+/** A vaccine that was given. */
+export interface ImmunizationInput {
+  readonly id: string;
+  readonly name: string;
+  readonly occurrence: string;
+}
+
+/** One occasion a medication was taken, or due and left out. */
+export interface AdministrationInput {
+  readonly id: string;
+  readonly name: string;
+  readonly effective: string;
+  readonly taken: boolean;
+}
+
 export interface HealthRecords {
   readonly observations: readonly ObservationInput[];
   readonly medications: readonly MedicationInput[];
   readonly conditions: readonly ConditionInput[];
+  readonly administrations?: readonly AdministrationInput[];
+  readonly immunizations?: readonly ImmunizationInput[];
 }
 
 export interface FhirExportOptions {
@@ -123,6 +146,14 @@ export interface MedicationStatementResource extends ResourceBase {
   dosage: [{ text: string }];
 }
 
+export interface MedicationAdministrationResource extends ResourceBase {
+  resourceType: "MedicationAdministration";
+  status: "completed" | "not-done";
+  medicationCodeableConcept: { text: string };
+  subject: Subject;
+  effectiveDateTime: string;
+}
+
 export interface ConditionResource extends ResourceBase {
   resourceType: "Condition";
   code: { text: string };
@@ -130,7 +161,22 @@ export interface ConditionResource extends ResourceBase {
   onsetDateTime: string;
 }
 
-export type FhirResource = ObservationResource | MedicationStatementResource | ConditionResource;
+export interface ImmunizationResource extends ResourceBase {
+  resourceType: "Immunization";
+  status: "completed";
+  vaccineCode: { text: string };
+  /** R4 names this one `patient`, where every other kind here has `subject`. */
+  patient: Subject;
+  subject?: never;
+  occurrenceDateTime: string;
+}
+
+export type FhirResource =
+  | ObservationResource
+  | MedicationStatementResource
+  | MedicationAdministrationResource
+  | ConditionResource
+  | ImmunizationResource;
 
 export interface FhirBundle {
   resourceType: "Bundle";

@@ -9,6 +9,7 @@ import {
   ChatNode,
   leaveRoom,
   loadChat,
+  memberContainer,
   NS,
   react,
   readDate,
@@ -18,7 +19,7 @@ import {
   removeJoinedRoom,
   saveChat,
 } from "../src/apps/chat/lib/model";
-import { copyMessageTask, loadProfileName, loadRoomFiles } from "../src/apps/chat/lib/model/extras";
+import { copyMessageTask, loadProfile, loadRoomFiles } from "../src/apps/chat/lib/model/extras";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const ROOT = "https://alice.demo.pod/";
@@ -40,7 +41,10 @@ afterEach(() => {
 it("creates, joins, lists and leaves rooms without touching their contents", async () => {
   expect(await client.joinedRooms()).toEqual([]);
   await client.leave(`${ROOT}chat/rooms/absent/`);
-  const room = await client.createRoom({ name: "Café & books", members: [BOB] });
+  const { invitations: _invitations, ...room } = await client.createRoom({
+    name: "Café & books",
+    members: [BOB],
+  });
   expect(room).toMatchObject({
     name: "Café & books",
     url: `${ROOT}chat/rooms/cafe-books/`,
@@ -72,7 +76,7 @@ it("uses stable IDs, UTC day shards, PATCH append, latest edits, task due dates 
   const fetch = vi.fn(pod.fetch);
   client = new ChatClient(fetch, ROOT, ME);
   const first = await client.send(room.url, "First", { id: "one", at: NOW });
-  expect(first.id).toBe(`${room.url}2026/11/01.ttl#one`);
+  expect(first.id).toBe(`${await memberContainer(room.url, ME)}2026/11/01.ttl#one`);
   const second = await client.send(room.url, "Second", {
     id: "two",
     at: new Date("2026-11-01T23:59:59Z"),
@@ -144,17 +148,22 @@ it("toggles all of my matching Likes while counting each person once and preserv
   const reactions = async (reader = client) =>
     (await reader.messages(room.url)).messages[0]?.reactions;
   expect(await reactions()).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: true },
-    { emoji: "👍", count: 2, reactedByMe: true },
+    { emoji: "❤️", count: 1, reactedByMe: true, people: [ME] },
+    { emoji: "👍", count: 2, reactedByMe: true, people: [ME, BOB] },
   ]);
   expect(await reactions(bob)).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: false },
-    { emoji: "👍", count: 2, reactedByMe: true },
+    { emoji: "❤️", count: 1, reactedByMe: false, people: [ME] },
+    { emoji: "👍", count: 2, reactedByMe: true, people: [BOB, ME] },
+  ]);
+  // Somebody blocked is neither counted nor named.
+  bob.setBlocked(new Set([ME]));
+  expect(await reactions(bob)).toEqual([
+    { emoji: "👍", count: 1, reactedByMe: true, people: [BOB] },
   ]);
   await client.react(room.url, message.id, "👍");
   expect(await reactions()).toEqual([
-    { emoji: "❤️", count: 1, reactedByMe: true },
-    { emoji: "👍", count: 1, reactedByMe: false },
+    { emoji: "❤️", count: 1, reactedByMe: true, people: [ME] },
+    { emoji: "👍", count: 1, reactedByMe: false, people: [BOB] },
   ]);
   const document = await loadChat(pod.fetch, room.url, message.id.split("#")[0] as string);
   expect(
@@ -166,7 +175,7 @@ it("toggles all of my matching Likes while counting each person once and preserv
   await client.react(room.url, message.id, "❤️");
   expect(await reactions()).toEqual([]);
   await client.react(room.url, message.id, "👍");
-  expect(await reactions()).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+  expect(await reactions()).toEqual([{ emoji: "👍", count: 1, reactedByMe: true, people: [ME] }]);
 });
 it("never lets forged triples in one day replace another day's reactions", async () => {
   const room = await client.createRoom({ name: "Two days", members: [] });
@@ -190,7 +199,7 @@ it("never lets forged triples in one day replace another day's reactions", async
   const copies = messages.filter((message) => message.id === second.id);
   expect(copies.length).toBeGreaterThan(0);
   for (const copy of copies)
-    expect(copy.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true }]);
+    expect(copy.reactions).toEqual([{ emoji: "👍", count: 1, reactedByMe: true, people: [ME] }]);
 });
 it("refuses reactions on missing, tombstoned and foreign-deleted messages, and propagates read failures", async () => {
   const room = await client.createRoom({ name: "Deleted reactions", members: [] });
@@ -255,7 +264,7 @@ it("deduplicates direct rooms regardless of member order and respects broken row
   const dm = await client.createDirect(BOB);
   expect(dm.url).toMatch(/\/dm-[a-f\d]{16}\/$/);
   expect(dm).toMatchObject({ name: "", isDirect: true, members: [ME, BOB] });
-  expect(await client.createDirect(BOB)).toEqual(dm);
+  expect(await client.createDirect(BOB)).toEqual({ ...dm, invitations: [] });
   expect((await client.joinedRooms()).length).toBe(3);
   await expect(client.createDirect(ME)).rejects.toMatchObject({ code: "invalid-input" });
   const reserved = await client.createRoom({ name: "dm-0123456789abcdef", members: [BOB] });
@@ -286,8 +295,8 @@ it("resolves slug collisions, folds to ASCII, caps the slug and propagates nonco
   });
 });
 it("counts the live newest page, excludes tombstones, and advances read markers monotonically", async () => {
-  const room = await client.createRoom({ name: "Unread", members: [] });
-  await client.send(room.url, "My own message");
+  const room = await client.createRoom({ name: "Unread", members: [BOB] });
+  await client.send(room.url, "My own message", { at: new Date(NOW.getTime() - 1) });
   expect(await client.unreadCounts([room])).toEqual({ [room.url]: 0 });
   const other = new ChatClient(pod.fetch, ROOT, BOB);
   const first = await other.send(room.url, "one");
@@ -333,7 +342,34 @@ it("reads a SolidOS LongChat day via interop and supports authorless, timeless a
   expect(page.messages.find((m) => m.id.endsWith("#deleted"))?.content).toBe("Message deleted");
   expect(await client.unreadCounts([{ url: room }])).toEqual({ [room]: 2 });
 });
-it("encodes share links and caches parsed profile names, including vcard and host/path fallback", async () => {
+// One message dated years ahead used to be taken as read up to then: nothing after it was new.
+it("takes no message to be from later than now, whatever its writer's clock says", async () => {
+  const room = `${ROOT}clocks/`;
+  const day = `${room}2026/11/01.ttl`;
+  await pod.fetch(`${room}index.ttl#it`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: "@prefix meeting: <http://www.w3.org/ns/pim/meeting#>. <#it> a meeting:LongChat.",
+  });
+  const note = (id: string, at: string) =>
+    `<#${id}> a sioc:Note; sioc:content "${id}"; dct:created "${at}"^^<http://www.w3.org/2001/XMLSchema#dateTime>; foaf:maker <${BOB}>.`;
+  await pod.fetch(day, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: `@prefix sioc: <http://rdfs.org/sioc/ns#>. @prefix dct: <http://purl.org/dc/terms/>. @prefix foaf: <http://xmlns.com/foaf/0.1/>. @prefix meeting: <http://www.w3.org/ns/pim/meeting#>. <> a meeting:LongChat; meeting:message <#early>, <#ahead>. ${note("early", "2026-11-01T10:00:00Z")} ${note("ahead", "9999-01-01T00:00:00Z")}`,
+  });
+  await client.join(room);
+  const { messages } = await client.messages(room);
+  expect(messages.map(({ content, published }) => [content, published])).toEqual([
+    ["early", "2026-11-01T10:00:00.000Z"],
+    ["ahead", NOW.toISOString()],
+  ]);
+  // And that stays its time: read again later, it would otherwise be new again.
+  vi.setSystemTime(NOW.getTime() + 1_000);
+  const [, again] = (await client.messages(room)).messages;
+  expect(again?.published).toBe(NOW.toISOString());
+});
+it("encodes share links and caches parsed profile names, including vcard and the plain fallback", async () => {
   const room = await client.createRoom({ name: "Links", members: [] });
   expect(client.inviteLink(room.url, "https://suite.example.org/some/path")).toMatch(
     /^https:\/\/suite.example.org\/chat\/r\/aHR0/,
@@ -346,23 +382,26 @@ it("encodes share links and caches parsed profile names, including vcard and hos
   expect(await cached.profile(ME)).toBe("Alice");
   expect(await cached.profile(ME)).toBe("Alice");
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(await cached.profile(BOB)).toBe("bob.example.org/profile/card#me");
+  // No name: a plain label, never the WebID.
+  expect(await cached.profile(BOB)).toBe("bob.example.org");
   const vcard = `${ROOT}profile/other#me`;
   const dataset = new Store();
   new ChatNode(vcard, dataset, DataFactory).setText(`${NS.FOAF}name`, "   ");
   new ChatNode(vcard, dataset, DataFactory).setText(`${NS.VCARD}fn`, "Other");
   await saveChat(pod.fetch, ROOT, vcard.split("#")[0] as string, dataset, { ifNoneMatch: "*" });
-  expect(await loadProfileName(pod.fetch, pod.fetch, ROOT, vcard)).toBe("Other");
-  expect(await loadProfileName(pod.fetch, pod.fetch, ROOT, `${room.url}index.ttl`)).toBe(
-    "alice.demo.pod/chat/rooms/links/index.ttl",
-  );
+  expect(await loadProfile(pod.fetch, pod.fetch, ROOT, vcard)).toEqual({
+    name: "Other",
+    storages: [],
+  });
+  expect(await cached.profile(`${room.url}index.ttl`)).toBe("chat (alice.demo.pod)");
 });
 it("lists only safe room files for Drive without fetching link previews", async () => {
   const room = await client.createRoom({ name: "Files", members: [] });
-  await pod.fetch(`${room.url}picture.png`, { method: "PUT", body: "image" });
+  const container = await memberContainer(room.url, ME);
+  await pod.fetch(`${container}picture.png`, { method: "PUT", body: "image" });
   await pod.fetch(`${room.url}subdir/`, { method: "PUT" });
   await pod.fetch(`${room.url}data.ttl`, { method: "PUT" });
-  expect(await client.files(room.url)).toEqual([`${room.url}picture.png`]);
+  expect(await client.files(room.url)).toEqual([`${container}picture.png`]);
   const malicious = new Store();
   const members = new ChatNode(room.url, malicious, DataFactory).refs(`${NS.LDP}contains`);
   for (const url of [
@@ -379,8 +418,9 @@ it("lists only safe room files for Drive without fetching link previews", async 
     await loadRoomFiles(
       async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
       room.url,
+      { reader: ME },
     ),
-  ).toEqual([`${room.url}good.png`]);
+  ).toEqual({ files: [`${room.url}good.png`], dropped: 0 });
 });
 it("allows the empty DM name while preserving invalid-name and leave validation", async () => {
   const room = `${ROOT}chat/rooms/dm/`;
@@ -452,8 +492,8 @@ it("uses anonymous credentials for foreign and same-origin sibling profiles and 
     return new Response(null, { status: 302, headers: { location: `${storage}private` } });
   });
   const guarded = new ChatClient(authenticated, storage, ME, publicFetch);
-  expect(await guarded.profile(BOB)).toBe("bob.example.org/profile/card#me");
-  expect(await guarded.profile(`${ROOT}bob/profile#me`)).toBe("alice.demo.pod/bob/profile#me");
+  expect(await guarded.profile(BOB)).toBe("bob.example.org");
+  expect(await guarded.profile(`${ROOT}bob/profile#me`)).toBe("bob (alice.demo.pod)");
   expect(authenticated).not.toHaveBeenCalled();
   expect(publicFetch).toHaveBeenCalledTimes(2);
   const foreign = new Store();
@@ -469,7 +509,8 @@ it("concurrent clients converge on one deterministic DM, even before the winning
   vi.useRealTimers();
   const second = new ChatClient(pod.fetch, ROOT, ME);
   const [a, b] = await Promise.all([client.createDirect(BOB), second.createDirect(BOB)]);
-  expect(a).toEqual(b);
+  expect({ ...a, invitations: [] }).toEqual({ ...b, invitations: [] });
+  expect([a, b].filter((room) => room.invitations.length)).toHaveLength(1);
   expect(pod.snapshot().containers.filter(([url]) => /\/dm-[a-f\d]+\/$/.test(url))).toHaveLength(1);
   expect((await client.joinedRooms()).map((room) => room.url)).toEqual([a.url]);
 });

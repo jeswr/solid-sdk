@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { createHash } from "node:crypto";
+import { parseConnectionRecord, revokeConnectionRecord } from "@jeswr/mcp-connections";
 import { createSessionVault, MemoryVaultStore, type PodSessionProvider } from "@jeswr/mcp-oauth";
 import { describe, expect, it, vi } from "vitest";
+import { connectionPod } from "../test/connection-pod.js";
 import { navigation } from "../test/navigation.js";
+import { CHANGES_VERSION } from "./consent.js";
 import { createApp } from "./handler.js";
 
 const ORIGIN = "https://mcp.example";
@@ -29,8 +33,14 @@ const post = (path: string, cookie: string, fields: Record<string, string>, orig
     body: new URLSearchParams(fields),
   });
 
-async function fixture(upstreamFetch?: typeof fetch, allowedOrigins: readonly string[] = []) {
+async function fixture(
+  upstreamFetch?: typeof fetch,
+  allowedOrigins: readonly string[] = [],
+  metadataFetch?: typeof fetch,
+  settings: { readOnly?: boolean } = {},
+) {
   let now = Math.floor(Date.now() / 1000);
+  const pod = connectionPod();
   const vault = createSessionVault({
     key: Buffer.alloc(32, 8).toString("base64"),
     store: new MemoryVaultStore(),
@@ -45,9 +55,7 @@ async function fixture(upstreamFetch?: typeof fetch, allowedOrigins: readonly st
       active.add("pod-session");
       return { id: "pod-session", webId: "https://pod.example/profile/card#me" };
     }),
-    fetchFor: vi.fn(async () => {
-      throw new Error("Unexpected pod read");
-    }),
+    fetchFor: vi.fn(async () => pod.fetch),
     revoke: vi.fn(async (id) => {
       active.delete(id);
     }),
@@ -58,8 +66,10 @@ async function fixture(upstreamFetch?: typeof fetch, allowedOrigins: readonly st
     vault,
     podSessions: sessions,
     now: () => now,
-    upstreamFetch,
+    upstreamFetch: upstreamFetch ?? pod.fetch,
+    metadataFetch,
     allowedOrigins,
+    ...settings,
   };
   const app = await createApp(options);
   const registration = await app(
@@ -94,8 +104,8 @@ async function fixture(upstreamFetch?: typeof fetch, allowedOrigins: readonly st
       response,
     };
   }
-  async function consent() {
-    const login = await start();
+  async function consent(changes: Record<string, string> = {}) {
+    const login = await start(changes);
     expect(
       (
         await app(
@@ -133,13 +143,102 @@ async function fixture(upstreamFetch?: typeof fetch, allowedOrigins: readonly st
     sessions,
     options,
     clientId,
-    advance: () => {
-      now += 601;
+    pod,
+    advance: (seconds = 601) => {
+      now += seconds;
     },
   };
 }
 
 describe("OAuth composition", () => {
+  it("preserves the browser deadline through login, consent and consumption", async () => {
+    const f = await fixture();
+    const cas = vi.spyOn(f.options.vault, "compareAndSwap");
+    const retire = vi.spyOn(f.options.vault, "delete");
+    const login = await f.start();
+    f.advance(120);
+    await f.app(
+      post("/auth/login", login.cookie, { csrf: login.csrf, webid: "https://pod.example/" }),
+    );
+    const response = await f.app(
+      request("/auth/callback?code=pod-code&state=upstream-state", {
+        headers: { cookie: login.cookie },
+      }),
+    );
+    const html = await response.text();
+    await f.app(post("/auth/consent", login.cookie, { csrf: csrf(html), decision: "deny" }));
+    const calls = cas.mock.calls.filter(([key]) => key.startsWith("browser:"));
+    expect(calls[0]?.[3]).toBe(600);
+    for (const call of calls.slice(1)) expect(call[3]).toBe(480);
+    expect(retire.mock.calls.find(([key]) => key.startsWith("browser:"))?.[1]).toBe(480);
+  });
+
+  it("marks phishing DCR names unverified and shows the exact selected redirect and host", async () => {
+    const f = await fixture();
+    const redirect = 'https://evil.example:8443/cb?x=<img>&q="quoted"';
+    const registration = await f.app(
+      request("/auth/register", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          client_name: "Claude",
+          redirect_uris: ["https://safe.example/cb", redirect],
+        }),
+      }),
+    );
+    const client = await registration.json();
+    const consent = await f.consent({ client_id: client.client_id, redirect_uri: redirect });
+    expect(consent.html).toContain("<bdi>Claude</bdi> (unverified (self-declared))");
+    expect(consent.html).toContain("Redirect host: <strong><bdi>evil.example:8443</bdi></strong>");
+    expect(consent.html).toContain(
+      "https://evil.example:8443/cb?x=&lt;img&gt;&amp;q=&quot;quoted&quot;",
+    );
+    expect(consent.html).not.toContain("safe.example");
+    expect(consent.html).not.toContain("<img>");
+  });
+
+  it("identifies a metadata-document client by its URL host and escapes its self-declared name", async () => {
+    const id = "https://identity.example:8443/client.json";
+    const f = await fixture(undefined, [], async () =>
+      Response.json({
+        client_id: id,
+        client_name: "<b>Claude</b>",
+        redirect_uris: ["http://127.0.0.1:4321/callback"],
+      }),
+    );
+    const consent = await f.consent({ client_id: id });
+    expect(consent.html).toContain("Client: <strong><bdi>identity.example:8443</bdi></strong>");
+    expect(consent.html).toContain("&lt;b&gt;Claude&lt;/b&gt;");
+    expect(consent.html).toContain("Redirect host: <strong><bdi>127.0.0.1:4321</bdi></strong>");
+    expect(consent.html).toContain(id);
+    expect(consent.html).not.toContain("<b>Claude</b>");
+  });
+
+  it("shows IDN identity and redirect hosts in punycode with isolated untrusted fields", async () => {
+    const id = "https://bücher.example/client.json";
+    const redirect = "https://éxample.example/callback";
+    const f = await fixture(undefined, [], async () =>
+      Response.json({ client_id: id, client_name: "Book app", redirect_uris: [redirect] }),
+    );
+    const consent = await f.consent({ client_id: id, redirect_uri: redirect });
+    expect(consent.html).toContain("Client: <strong><bdi>xn--bcher-kva.example</bdi></strong>");
+    expect(consent.html).toContain(
+      "Redirect host: <strong><bdi>xn--xample-9ua.example</bdi></strong>",
+    );
+    expect(consent.html).toContain(`<bdi>${redirect}</bdi>`);
+    expect(consent.html).toContain("<bdi>Book app</bdi>");
+    expect(consent.html).toContain("<bdi>https://pod.example/profile/card#me</bdi>");
+    expect(consent.html).toContain("<bdi>mcp</bdi>");
+  });
+
+  it("gives abandoned browser records a bounded TTL", async () => {
+    const f = await fixture();
+    const cas = vi.spyOn(f.options.vault, "compareAndSwap");
+    await f.start();
+    const call = cas.mock.calls.find(([id]) => id.startsWith("browser:"));
+    expect(call?.[3]).toBe(600);
+  });
+
   it.each(
     publicOAuthRoutes,
   )("allows browser preflight and responses on %s", async (path, method) => {
@@ -327,7 +426,11 @@ describe("OAuth composition", () => {
     const consent = await f.consent();
     expect(consent.html).not.toContain("<script>");
     expect(consent.html).toContain("&lt;script&gt;");
-    expect(consent.html).toContain("read only");
+    expect(consent.html).toContain("Read your calendar, tasks, contacts, notes and saved links");
+    expect(consent.html).toContain(
+      "Add, change or remove your events, tasks, contacts, notes, links or files",
+    );
+    expect(consent.html).not.toContain("Add calendar events");
     expect(consent.html).not.toContain("pod-code");
     const second = await createApp(f.options);
     const response = await second(
@@ -354,7 +457,7 @@ describe("OAuth composition", () => {
           }),
         )
       ).status,
-    ).toBe(500);
+    ).toBe(406);
     expect(f.sessions.fetchFor).toHaveBeenCalledWith("pod-session");
     expect(
       (
@@ -382,6 +485,145 @@ describe("OAuth composition", () => {
     );
     expect((await navigation(response)).searchParams.get("error")).toBe("access_denied");
     expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+  });
+
+  describe("a login address that doesn't work", () => {
+    const Wrong = "That address didn't work.";
+    async function submit(
+      f: Awaited<ReturnType<typeof fixture>>,
+      login: { cookie: string; csrf: string },
+      webid: string,
+    ) {
+      const response = await f.app(post("/auth/login", login.cookie, { csrf: login.csrf, webid }));
+      return { response, html: await response.text() };
+    }
+    const refuse = (f: Awaited<ReturnType<typeof fixture>>) =>
+      vi.mocked(f.sessions.begin).mockRejectedValueOnce(new Error("secret upstream detail"));
+
+    it("shows the form again with a plain message, then signs in with the right one", async () => {
+      const f = await fixture();
+      const login = await f.start();
+      refuse(f);
+      const { response, html } = await submit(f, login, "https://typo.example/");
+      expect(response.status).toBe(400);
+      expect(response.headers.get("content-type")).toContain("text/html");
+      expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+      expect(html).toContain("<h1>Connect your pod</h1>");
+      expect(html).toMatch(/<p id="webid-error" role="alert">That address didn't work\./);
+      expect(html).toMatch(/<input id="webid"[^>]*aria-invalid="true"/);
+      expect(html).toMatch(/<input id="webid"[^>]*aria-describedby="webid-error webid-help"/);
+      expect(html).toContain('value="https://typo.example/"');
+      expect(html).not.toMatch(/secret upstream detail|invalid_request|server_error/);
+      const retry = { cookie: login.cookie, csrf: csrf(html) };
+      const second = await submit(f, retry, "https://pod.example/");
+      expect(second.response.status).toBe(200);
+      expect(second.html).toContain("Continue to sign in");
+      const callback = await f.app(
+        request("/auth/callback?code=pod-code&state=upstream-state", {
+          headers: { cookie: login.cookie },
+        }),
+      );
+      expect(await callback.text()).toContain("Allow this assistant to use your pod?");
+    });
+
+    it.each([
+      "",
+      "not an address",
+      "javascript:alert(1)",
+      "http://pod.example/",
+    ])("asks again for %j without contacting anything", async (webid) => {
+      const upstream = vi.fn<typeof fetch>(async () => new Response(null, { status: 404 }));
+      const f = await fixture(upstream);
+      vi.mocked(f.sessions.begin).mockImplementation(async (address) => {
+        throw new Error(`refused ${address}`);
+      });
+      const { response, html } = await submit(f, await f.start(), webid);
+      expect(response.status).toBe(400);
+      expect(html).toContain(Wrong);
+      expect(html).not.toMatch(/href=/);
+      expect(upstream).not.toHaveBeenCalled();
+    });
+
+    it("gives one answer whatever went wrong, so it can't be used to probe other servers", async () => {
+      const seen = new Set<string>();
+      const answers: (() => Promise<Response>)[] = [
+        async () => new Response(null, { status: 404 }),
+        async () => new Response("internal", { status: 500 }),
+        async () => new Response("<a> <b> <c>.", { headers: { "content-type": "text/turtle" } }),
+        async () => {
+          throw new Error("ECONNREFUSED 10.0.0.1");
+        },
+      ];
+      for (const answer of answers) {
+        const f = await fixture(answer);
+        vi.mocked(f.sessions.begin).mockRejectedValue(new Error("no issuer"));
+        const login = await f.start();
+        const { response, html } = await submit(f, login, "https://target.example/card#me");
+        seen.add(`${response.status} ${html.replaceAll(login.csrf, "")}`);
+      }
+      expect(seen.size).toBe(1);
+    });
+
+    it("returns the typed address as inert text", async () => {
+      const f = await fixture();
+      refuse(f);
+      const { html } = await submit(
+        f,
+        await f.start(),
+        'https://x.example/"><script>alert(1)</script>',
+      );
+      expect(html).toContain(Wrong);
+      expect(html).not.toContain("<script");
+      expect(html).toContain("&quot;&gt;&lt;script&gt;");
+    });
+
+    it("still refuses another site, a wrong token and a missing cookie after a failed try", async () => {
+      const f = await fixture();
+      const login = await f.start();
+      refuse(f);
+      await submit(f, login, "https://typo.example/");
+      const right = { csrf: login.csrf, webid: "https://pod.example/" };
+      const refused = [
+        post("/auth/login", login.cookie, right, "https://evil.example"),
+        post("/auth/login", login.cookie, { ...right, csrf: "wrong" }),
+        post("/auth/login", "", right),
+      ];
+      for (const attempt of refused) {
+        const response = await f.app(attempt);
+        expect(response.status).toBeGreaterThanOrEqual(400);
+        expect(response.headers.get("content-type")).toContain("application/json");
+      }
+      expect(f.sessions.begin).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not extend the time allowed, and lets only one of two attempts through", async () => {
+      const f = await fixture();
+      const login = await f.start();
+      refuse(f);
+      await submit(f, login, "https://typo.example/");
+      const both = await Promise.all([
+        submit(f, login, "https://pod.example/"),
+        submit(f, login, "https://pod.example/"),
+      ]);
+      expect(both.map(({ response }) => response.status).sort()).toEqual([200, 400]);
+      const late = await f.start();
+      f.advance(590);
+      refuse(f);
+      expect((await submit(f, late, "https://typo.example/")).html).toContain(Wrong);
+      f.advance(20);
+      const expired = await submit(f, late, "https://pod.example/");
+      expect(expired.response.status).toBe(400);
+      expect(expired.html).not.toContain("Continue to sign in");
+    });
+
+    it("sends a faulty request from the assistant back to it, not to the form", async () => {
+      const f = await fixture();
+      const login = await f.start({ scope: "everything" });
+      const { html } = await submit(f, login, "https://pod.example/");
+      expect(html).not.toContain(Wrong);
+      expect(html).toContain("error=invalid_scope");
+      expect(f.sessions.begin).not.toHaveBeenCalled();
+    });
   });
 
   it("resolves fragment WebIDs before discovery and rejects a different verified owner", async () => {
@@ -552,4 +794,241 @@ describe("OAuth composition", () => {
     );
     expect(f.sessions.begin).not.toHaveBeenCalled();
   });
+});
+
+async function connectedFixture(settings: { readOnly?: boolean } = {}) {
+  const f = await fixture(undefined, [], undefined, settings);
+  const consent = await f.consent();
+  const approved = await f.app(
+    post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "allow" }),
+  );
+  const code = (await navigation(approved)).searchParams.get("code") as string;
+  const response = await f.token(code);
+  expect(response.status).toBe(200);
+  const tokens = await response.json();
+  const url = f.pod
+    .snapshot()
+    .resources.map(([url]) => url)
+    .find((url) => /\/clients\/[a-f0-9]{32}\.ttl$/.test(url));
+  if (!url) throw new Error("Missing persisted connection");
+  const mcp = () =>
+    f.app(request("/mcp", { headers: { authorization: `Bearer ${tokens.access_token}` } }));
+  return { ...f, tokens, url, mcp };
+}
+it("asks again before a server that now allows changes serves a connection approved without them", async () => {
+  const f = await connectedFixture();
+  expect((await f.mcp()).status).toBe(405);
+  const writable = await createApp({ ...f.options, readOnly: false });
+  const authorization = `Bearer ${f.tokens.access_token}`;
+  expect((await writable(request("/mcp", { headers: { authorization } }))).status).toBe(401);
+  // Without a new approval there is no new token either.
+  const refresh = await writable(
+    post("/auth/token", "", {
+      grant_type: "refresh_token",
+      client_id: f.clientId,
+      resource: `${ORIGIN}/mcp`,
+      refresh_token: f.tokens.refresh_token,
+    }),
+  );
+  expect(refresh.status).toBe(400);
+});
+it.each([undefined, 1])("asks again when changes were approved under list %s", async (version) => {
+  const f = await connectedFixture({ readOnly: false });
+  expect((await f.mcp()).status).toBe(405);
+  const get = f.options.vault.get;
+  vi.spyOn(f.options.vault, "get").mockImplementation(async (id) =>
+    id.startsWith("approval:")
+      ? version === undefined
+        ? undefined
+        : Buffer.from(String(version))
+      : get(id),
+  );
+  expect((await f.mcp()).status).toBe(401);
+});
+const approvals = (f: Awaited<ReturnType<typeof connectedFixture>>, stored: string) => {
+  const get = f.options.vault.get;
+  vi.spyOn(f.options.vault, "get").mockImplementation(async (id) =>
+    id.startsWith("approval:") ? Buffer.from(stored) : get(id),
+  );
+};
+it.each([
+  [String(CHANGES_VERSION + 1), 405],
+  [`"${CHANGES_VERSION}"`, 401],
+  ["true", 401],
+  ["null", 401],
+])("serves changes approved under this list or a later one only: %s", async (stored, status) => {
+  const f = await connectedFixture({ readOnly: false });
+  approvals(f, stored);
+  expect((await f.mcp()).status).toBe(status);
+});
+it("asks to try again later, and ends nothing, when the vault can't say what was approved", async () => {
+  const f = await connectedFixture({ readOnly: false });
+  const get = f.options.vault.get;
+  const broken = vi.spyOn(f.options.vault, "get").mockImplementation(async (id) => {
+    if (id.startsWith("approval:")) throw new Error("private vault detail");
+    return get(id);
+  });
+  const response = await f.mcp();
+  expect(response.status).toBe(503);
+  expect(response.headers.get("retry-after")).toBe("5");
+  expect(await response.text()).not.toContain("vault");
+  expect(f.sessions.revoke).not.toHaveBeenCalled();
+  broken.mockImplementation(get);
+  expect((await f.mcp()).status).toBe(405);
+});
+describe("a connection that ends because its approval is out of date", () => {
+  const record = async (f: Awaited<ReturnType<typeof connectedFixture>>) =>
+    parseConnectionRecord(await (await f.pod.fetch(f.url)).text(), "text/turtle", f.url);
+  it("is marked as ended in the person's own list", async () => {
+    const f = await connectedFixture({ readOnly: false });
+    approvals(f, "1");
+    expect((await record(f)).revokedAt).toBeUndefined();
+    expect((await f.mcp()).status).toBe(401);
+    expect((await record(f)).revokedAt).toBeInstanceOf(Date);
+    expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+  });
+  it("is marked over a newer version of the record, never over one that was not read", async () => {
+    const f = await connectedFixture({ readOnly: false });
+    approvals(f, "1");
+    const conditions: (string | null)[] = [];
+    vi.mocked(f.sessions.fetchFor).mockResolvedValue(async (input, init) => {
+      const request = new Request(input, init);
+      if (request.method === "PUT" && request.url === f.url) {
+        conditions.push(request.headers.get("if-match"));
+        if (conditions.length === 1) return new Response(null, { status: 412 });
+      }
+      return f.pod.fetch(request);
+    });
+    expect((await f.mcp()).status).toBe(401);
+    expect(conditions).toEqual([expect.stringMatching(/^"/), expect.stringMatching(/^"/)]);
+    expect((await record(f)).revokedAt).toBeInstanceOf(Date);
+  });
+  it.each([
+    ["the pod is down", async () => new Response(null, { status: 503 })],
+    [
+      "the record holds something else",
+      async () => new Response("<#a> <#b> <#c>.", { headers: { etag: '"1"' } }),
+    ],
+    [
+      "the record has no version",
+      async () => new Response("", { headers: { "content-type": "text/turtle" } }),
+    ],
+  ])("ends all the same when %s", async (_what, answer) => {
+    const f = await connectedFixture({ readOnly: false });
+    approvals(f, "1");
+    const methods: string[] = [];
+    vi.mocked(f.sessions.fetchFor).mockResolvedValue(async (input, init) => {
+      methods.push(new Request(input, init).method);
+      return answer();
+    });
+    expect((await f.mcp()).status).toBe(401);
+    expect(methods).not.toContain("PUT");
+    expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+  });
+});
+describe("a consent page approved on a server with other permissions", () => {
+  it.each([
+    [undefined, false],
+    [false, undefined],
+  ])("allows nothing (readOnly %s, then %s)", async (shown, present) => {
+    const f = await fixture(undefined, [], undefined, { readOnly: shown });
+    const consent = await f.consent();
+    const put = vi.spyOn(f.options.vault, "put");
+    const other = await createApp({ ...f.options, readOnly: present });
+    const allow = () =>
+      post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "allow" });
+    const response = await other(allow());
+    expect(response.status).toBe(400);
+    expect(response.headers.get("set-cookie")).toContain("Max-Age=0");
+    const html = await response.text();
+    expect(html).toContain("connect it again");
+    expect(html).not.toContain("href");
+    expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+    expect(put.mock.calls.filter(([key]) => key.startsWith("approval:"))).toEqual([]);
+    expect(f.pod.snapshot().resources.some(([url]) => url.includes("/clients/"))).toBe(false);
+    // The page is spent, on the server that showed it too.
+    expect((await f.app(allow())).status).toBe(400);
+  });
+  it("can still be declined", async () => {
+    const f = await fixture();
+    const consent = await f.consent();
+    const other = await createApp({ ...f.options, readOnly: false });
+    const response = await other(
+      post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "deny" }),
+    );
+    expect((await navigation(response)).searchParams.get("error")).toBe("access_denied");
+  });
+});
+it("retires a verified grant irreversibly after owner revocation even if the record is recreated", async () => {
+  const f = await connectedFixture();
+  expect((await f.mcp()).status).toBe(405);
+  const original = await (await f.pod.fetch(f.url)).text();
+  const body = await revokeConnectionRecord(original, "text/turtle", f.url, new Date());
+  await f.pod.fetch(f.url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+  expect((await f.mcp()).status).toBe(401);
+  expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+  await f.pod.fetch(f.url, { method: "DELETE" });
+  await f.pod.fetch(f.url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: original,
+  });
+  expect((await f.mcp()).status).toBe(401);
+  const refresh = await f.app(
+    post("/auth/token", "", {
+      grant_type: "refresh_token",
+      client_id: f.clientId,
+      resource: `${ORIGIN}/mcp`,
+      refresh_token: f.tokens.refresh_token,
+    }),
+  );
+  expect(refresh.status).toBe(400);
+  expect(await refresh.json()).toMatchObject({ error: "invalid_grant" });
+});
+it("returns retryable 503 without revoking the grant on pod outages", async () => {
+  const f = await connectedFixture();
+  vi.mocked(f.sessions.fetchFor).mockResolvedValue(async () => new Response(null, { status: 503 }));
+  const unavailable = await f.mcp();
+  expect(unavailable.status).toBe(503);
+  expect(unavailable.headers.get("retry-after")).toBe("5");
+  expect(f.sessions.revoke).not.toHaveBeenCalled();
+  vi.mocked(f.sessions.fetchFor).mockResolvedValue(f.pod.fetch);
+  expect((await f.mcp()).status).toBe(405);
+});
+it("denies missing records with the same generic 401 even when revocation cleanup fails", async () => {
+  const f = await connectedFixture();
+  await f.pod.fetch(f.url, { method: "DELETE" });
+  vi.mocked(f.sessions.revoke).mockRejectedValue(new Error("private cleanup failure"));
+  const response = await f.mcp();
+  expect(response.status).toBe(401);
+  expect(await response.text()).not.toContain("cleanup");
+  expect((await f.mcp()).status).toBe(401);
+});
+it.each([
+  false,
+  true,
+])("failed consent record persistence issues server_error even if cleanup fails (%s)", async (cleanupFails) => {
+  const f = await fixture();
+  const consent = await f.consent();
+  if (cleanupFails)
+    vi.mocked(f.sessions.revoke).mockRejectedValue(new Error("private cleanup failed"));
+  const failedWrites: string[] = [];
+  vi.mocked(f.sessions.fetchFor).mockResolvedValue(async (input, init) => {
+    const request = new Request(input, init);
+    if (request.method === "PUT" && /\/clients\/[a-f0-9]{32}\.ttl$/.test(request.url)) {
+      failedWrites.push(request.url);
+      return new Response(null, { status: 503 });
+    }
+    return f.pod.fetch(request);
+  });
+  const approval = await f.app(
+    post("/auth/consent", consent.cookie, { csrf: consent.csrf, decision: "allow" }),
+  );
+  const destination = await navigation(approval);
+  expect(destination.searchParams.get("error")).toBe("server_error");
+  expect(destination.searchParams.has("code")).toBe(false);
+  expect(destination.searchParams.get("state")).toBe("mcp-state");
+  expect(f.sessions.revoke).toHaveBeenCalledWith("pod-session");
+  if (!cleanupFails) expect(await f.sessions.isActive?.("pod-session")).toBe(false);
+  expect(failedWrites).toHaveLength(1);
 });

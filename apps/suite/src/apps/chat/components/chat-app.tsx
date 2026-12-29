@@ -1,36 +1,60 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
-  CountBadge,
   EmptyState,
   ErrorState,
   IconButton,
   LoadingSkeleton,
-  renderAsync,
-  Toaster,
+  toast,
 } from "@jeswr/suite-ui";
-import { MessageSquare, Plus, X } from "lucide-react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
+import { MessageSquare, X } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import {
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { useSearchFocus } from "@/apps/mail/state/search-focus";
 import { encodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
-import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
-import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
-import { classifyChatError, type Room } from "../lib/client";
+import { AppFrame, AppHeading, useAppShell } from "@/shell/app-frame";
+import { AppSession } from "@/shell/app-session";
+import type { LocalSearchItem } from "@/shell/search/local-source";
+import { useAppSearchItems } from "@/shell/search/search-context";
+import { type ChatClient, classifyChatError, type Room, roomTitle } from "../lib/client";
+import { roomSettings } from "../lib/model";
+import { personLabel } from "../lib/text";
 import {
   ChatProvider,
-  useAsync,
   useChat,
   useReadPreferences,
+  useRoom,
   useRooms,
-  useUnread,
 } from "../state/chat-context";
-import { ChatSearchField } from "./search-field";
+import { subscribeRemembered, unreachable } from "../state/remembered";
+import { searchItems } from "../state/search-items";
+import { useChatPreferences } from "../state/settings";
+import { useArrivals } from "./arrival";
+import { ChatAvatar } from "./avatar";
+import { BackgroundWatch, ConversationsNav, ConversationsPage } from "./conversation-list";
+import { canRemoveMember, RemoveMember } from "./members";
+import { PersonMenu } from "./person-menu";
+import { RemoteFailure, roomHost } from "./remote-room";
+import { RoomPageRoute } from "./room";
+import { RoomAbout } from "./room-about";
+import { openRoom, RoomLink } from "./room-link";
+import { SafetyDialogs, useHiddenRoom } from "./safety";
+import { SharedMedia } from "./shared-media";
+import { ChatShortcuts } from "./shortcuts";
 
 export function ChatFailure({ error, retry }: { error: unknown; retry: () => void }) {
   return (
@@ -49,308 +73,304 @@ export function ChatFailure({ error, retry }: { error: unknown; retry: () => voi
 }
 export function useProfile(webId: string) {
   const { client, session } = useChat();
-  const [name, setName] = useState("");
+  const own = webId === session.webId;
+  const [loaded, setLoaded] = useState({ webId: "", name: "" });
   useEffect(() => {
+    if (!webId || own) return;
     let active = true;
-    setName("");
-    if (webId === session.webId) setName(session.displayName);
-    else if (webId) void client.profile(webId).then((value) => active && setName(value));
+    void client.profile(webId).then((name) => active && setLoaded({ webId, name }));
     return () => {
       active = false;
     };
-  }, [client, session, webId]);
+  }, [client, own, webId]);
+  // A name already read shows at once, so names and initials do not flicker between rooms.
+  const name = own
+    ? session.displayName
+    : (client.knownName(webId) ?? (loaded.webId === webId ? loaded.name : ""));
   return { displayName: name, loading: !name && !!webId };
 }
-export function PersonName({ webId }: { webId: string }) {
+/** A person by name; `first` keeps the first word, for a line with little room. */
+export function PersonName({ webId, first = false }: { webId: string; first?: boolean }) {
   const { displayName } = useProfile(webId);
-  return <>{displayName || webId || "Unknown author"}</>;
+  const name = displayName || (webId ? personLabel(webId) : "Unknown author");
+  return <>{first && displayName ? name.split(/\s+/)[0] : name}</>;
+}
+/**
+ * One member in the details pane: their profile name, or a plain label while it loads or when
+ * the profile has none, never their WebID. Where the host is not already in the label, it is
+ * shown under the name so two people with the same name can be told apart.
+ */
+function MemberRow({ room, webId, actor }: { room: Room; webId: string; actor: string }) {
+  const { displayName } = useProfile(webId);
+  const name = displayName || personLabel(webId);
+  const { blocked } = useChat();
+  const host = URL.canParse(webId) ? new URL(webId).host : "";
+  return (
+    <li>
+      <div className="chat-member-row">
+        <ChatAvatar id={webId} name={name} />
+        <div className="chat-member-name">
+          <PersonMenu webId={webId} name={name} direct={room.isDirect}>
+            <strong>{name}</strong>
+          </PersonMenu>
+          {webId === actor && <span className="chat-member-host">You</span>}
+          {host && !name.includes(host) && <span className="chat-member-host">{host}</span>}
+          {blocked.ids.has(webId) && <span className="chat-member-host">Blocked</span>}
+        </div>
+      </div>
+      {canRemoveMember(room, actor, webId) && (
+        <RemoveMember room={room} webId={webId} name={name} />
+      )}
+    </li>
+  );
 }
 export function RoomName({ room }: { room: Room }) {
   const { session } = useChat();
   return room.isDirect ? (
     <PersonName webId={room.members.find((id) => id !== session.webId) ?? session.webId} />
   ) : (
-    room.name || "Untitled room"
-  );
-}
-function SidebarRow({ room, count }: { room: Room; count: number }) {
-  const path = `/chat/r/${encodeRef(room.url)}`;
-  const pathname = useRoutePathname();
-  return (
-    <li>
-      <Link
-        href={path}
-        aria-current={pathname === path ? "page" : undefined}
-        className="chat-room-link"
-      >
-        <span className="chat-avatar" aria-hidden="true">
-          {room.isDirect ? "@" : room.name.slice(0, 1).toUpperCase() || "#"}
-        </span>
-        <span className="chat-room-label">
-          <RoomName room={room} />
-        </span>
-        {count > 0 && <CountBadge count={count} />}
-      </Link>
-    </li>
+    roomTitle(room)
   );
 }
 export function ChatEmpty() {
+  const inShell = useAppShell();
   return (
     <div className="chat-state">
-      <h1>Chat</h1>
+      <AppHeading {...(inShell ? { className: "sr-only" } : {})}>Chat</AppHeading>
       <h2 className="sr-only">Conversations</h2>
       <EmptyState
         title="No conversations yet"
-        body="Make a little space for a conversation. Your messages live in your pod."
+        body="Message one person or start a room for a group. Your messages live in your pod."
         icon={<MessageSquare aria-hidden="true" />}
         primaryAction={
           <Button asChild>
-            <Link href="/chat/new">Start a room</Link>
+            <RoomLink href="/chat/new">Start a conversation</RoomLink>
           </Button>
         }
       />
     </div>
   );
 }
-function Sidebar() {
-  const rooms = useRooms();
-  const unread = useUnread();
-  return (
-    <nav className="chat-sidebar" aria-label="Conversations">
-      <ChatSearchField />
-      <Button asChild className="chat-new-room">
-        <Link href="/chat/new">
-          <Plus aria-hidden="true" size={18} />
-          New room
-        </Link>
-      </Button>
-      {renderAsync({
-        loading: !rooms.data && rooms.status === "loading" && (
-          <LoadingSkeleton preset="list" count={3} />
-        ),
-        error: rooms.status === "error" && <ChatFailure error={rooms.error} retry={rooms.retry} />,
-        children: (
-          <>
-            {[false, true].map((direct) => (
-              <section key={String(direct)}>
-                <h2>{direct ? "Direct messages" : "Rooms"}</h2>
-                <ul>
-                  {rooms.data?.map((room) =>
-                    "error" in room
-                      ? !direct && (
-                          <li key={room.url} className="chat-broken-room">
-                            <Link href={`/chat/r/${encodeRef(room.url)}`}>Unavailable room</Link>
-                          </li>
-                        )
-                      : room.isDirect === direct && (
-                          <SidebarRow
-                            key={room.url}
-                            room={room}
-                            count={unread.data?.[room.url] ?? 0}
-                          />
-                        ),
-                  )}
-                </ul>
-                {rooms.data?.length === 0 && (
-                  <p className="chat-hint">
-                    {direct ? "Start a direct message with someone." : "Create a room to begin."}
-                  </p>
-                )}
-              </section>
-            ))}
-          </>
-        ),
-      })}
-      {unread.status === "error" && rooms.data && rooms.data.length > 0 && (
-        <p className="chat-hint">
-          Unread counts unavailable.{" "}
-          <Button variant="ghost" size="sm" onClick={unread.retry}>
-            Retry unread counts
-          </Button>
-        </p>
-      )}
-    </nav>
-  );
-}
+/** On a phone the frame's button is hidden: there the conversation's name opens the details. */
+const focusDetailsToggle = () => {
+  for (const opener of document.querySelectorAll<HTMLElement>(
+    'button[aria-label="Toggle details pane"], .chat-room-name',
+  )) {
+    opener.focus();
+    if (document.activeElement === opener) return;
+  }
+};
 function Details({ url }: { url: string }) {
-  const { client, setDetails } = useChat();
-  const room = useAsync(useCallback(() => client.room(url), [client, url]));
-  const files = useAsync(useCallback(() => client.files(url), [client, url]));
+  const { client, setDetails, session } = useChat();
+  const narrow = useNarrow();
+  const pane = useRef<HTMLDivElement>(null);
+  // Closing the pane takes the keyboard back to the button that opens it.
+  useLayoutEffect(() => {
+    const node = pane.current;
+    return () => {
+      if (node?.contains(document.activeElement)) focusDetailsToggle();
+      // On a phone the pane is a dialog, which keeps the focus until it is gone.
+      if (narrow)
+        setTimeout(() => {
+          const at = document.activeElement;
+          if (!at || at === document.body || at.closest('[role="dialog"]')) focusDetailsToggle();
+        });
+    };
+  }, [narrow]);
+  const room = useRoom(url);
+  const failure = (error: unknown, retry: () => void) =>
+    client.canOpen(url) ? (
+      <ChatFailure error={error} retry={retry} />
+    ) : (
+      <RemoteFailure url={url} error={error} retry={retry} />
+    );
   return (
-    <div className="chat-details">
+    <div ref={pane} className="chat-details">
       <div className="chat-details-heading">
-        <h2>Conversation details</h2>
-        <IconButton label="Close details" variant="ghost" onClick={() => setDetails(false)}>
+        {/* On a phone the pane is a dialog, which already has this as its name and heading. */}
+        {narrow ? <p aria-hidden="true">Conversation details</p> : <h2>Conversation details</h2>}
+        <IconButton
+          label="Close details"
+          variant="ghost"
+          onClick={() => {
+            // Not every browser focuses a button that is clicked.
+            focusDetailsToggle();
+            setDetails(false);
+          }}
+        >
           <X size={18} aria-hidden="true" />
         </IconButton>
       </div>
+      {room.data && !room.data.isDirect && <RoomAbout room={room.data} />}
+      {room.data?.remote && (
+        <p className="chat-hint">
+          Kept at {roomHost(url)}. Whoever runs that pod can read and change everything in it.
+        </p>
+      )}
       <h3>Members</h3>
-      {room.status === "error" ? (
-        <ChatFailure error={room.error} retry={room.retry} />
+      {room.status === "error" && !room.data ? (
+        failure(room.error, room.retry)
       ) : (
         <ul>
           {room.data?.members.map((webId) => (
-            <li key={webId}>
-              <strong>
-                <PersonName webId={webId} />
-              </strong>
-              <a href={webId} target="_blank" rel="noopener noreferrer nofollow">
-                {webId}
-              </a>
-            </li>
+            <MemberRow key={webId} room={room.data as Room} webId={webId} actor={session.webId} />
           ))}
         </ul>
       )}
-      <h3>Files</h3>
-      {files.status === "error" ? (
-        <ChatFailure error={files.error} retry={files.retry} />
-      ) : files.status === "loading" && !files.data ? (
-        <LoadingSkeleton preset="list" count={2} />
-      ) : files.data?.length ? (
-        <ul>
-          {files.data.map((file) => (
-            <li key={file}>
-              <Link href={`/drive/p/${encodeRef(file)}`}>
-                {new URL(file).pathname.split("/").at(-1) || "File"}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p>No files in this room.</p>
-      )}
+      <SharedMedia
+        url={url}
+        room={room.data}
+        // The same pod not answering is said once, above.
+        failure={(error, retry) =>
+          !(room.status === "error" && !room.data) && failure(error, retry)
+        }
+      />
     </div>
   );
 }
-function Chrome({ children }: { children: ReactNode }) {
-  const { details, setDetails, currentRoom } = useChat();
-  const router = useRouter();
+/** The pod account whose Chat last mounted in this tab: toasts are global and outlive a remount. */
+let toastAccount: string | undefined;
+/** A toast raised for one pod account must not stay on screen under the next. */
+export function useAccountToasts(webId: string, storageUrl: string) {
   useEffect(() => {
-    const shortcut = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.altKey ||
-        (event.target instanceof Element &&
-          event.target.closest(
-            'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"]',
-          )) ||
-        !characterShortcutsEnabled()
-      )
-        return;
-      if (event.key === "/") {
-        if (
-          event.target instanceof Element &&
-          event.target.closest(
-            '[role="alertdialog"],[role="menu"],[role="listbox"],[role="dialog"]:not(.ish-drawer)',
-          )
-        )
-          return;
-        const field =
-          document.querySelector<HTMLInputElement>(
-            '[role="dialog"].ish-drawer [data-chat-search]',
-          ) ?? document.querySelector<HTMLInputElement>('[data-chat-search="page"]');
-        if (field) {
-          field.focus();
-          event.preventDefault();
-        } else if (window.matchMedia("(max-width: 1023px)").matches) {
-          router.push("/chat/search");
-          event.preventDefault();
-        } else {
-          const sidebar = document.querySelector<HTMLInputElement>(
-            ".ish-sidebar [data-chat-search]",
-          );
-          if (sidebar) {
-            sidebar.focus();
-            event.preventDefault();
-          }
-        }
-      }
-      if (event.key === "]") {
-        event.preventDefault();
-        setDetails(!details);
-      }
-    };
-    addEventListener("keydown", shortcut);
-    return () => removeEventListener("keydown", shortcut);
-  }, [details, setDetails, router]);
+    const identity = JSON.stringify([webId, storageUrl]);
+    if (toastAccount !== undefined && toastAccount !== identity) toast.dismiss();
+    toastAccount = identity;
+  }, [webId, storageUrl]);
+}
+/** Lets the header's box list matching conversations, people and messages while someone types. */
+function HeaderSearch() {
+  const { client, session, remote, blocked } = useChat();
+  const hidden = useHiddenRoom();
+  const [found, setFound] = useState<{ client: ChatClient; items: LocalSearchItem[] }>();
+  const gather = () => {
+    const items = searchItems(client, remote, hidden, blocked.ids);
+    if (items) setFound({ client, items });
+    return !!items;
+  };
+  useSearchFocus(gather);
+  const latest = useRef(gather);
+  useEffect(() => {
+    latest.current = gather;
+  });
+  // What Chat reads while someone is in the box is found too, such as a message sent just before.
+  useEffect(
+    () =>
+      subscribeRemembered(() => {
+        if (document.activeElement?.matches("input[data-global-search]")) latest.current();
+      }),
+    [],
+  );
+  useAppSearchItems(session.webId, "chat", found?.client === client ? found.items : undefined);
+  return null;
+}
+function Chrome({ children }: { children: ReactNode }) {
+  const { client, details, setDetails, currentRoom, session } = useChat();
+  // A room in another pod shows nothing beside it until it is open.
+  const shown =
+    currentRoom && (client.canOpen(currentRoom) || client.grants.isOpen(currentRoom))
+      ? currentRoom
+      : undefined;
+  const inShell = useAppShell();
+  // Below that width the list, which listens for new messages, is a page of its own.
+  const narrow = useNarrow();
+  const pathname = useRoutePathname();
+  useArrivals(pathname);
+  useAccountToasts(session.webId, session.storageUrl);
   return (
-    <SuiteFrame
+    <AppFrame
       app="chat"
-      context={<span className="chat-app-title">Chat</span>}
-      sidebar={<Sidebar />}
-      details={details && currentRoom ? <Details url={currentRoom} /> : undefined}
+      flush
+      search={{
+        placeholder: "Search messages",
+        action: "/chat/search",
+        scopeLabel: "in Chat",
+        query: useSearchParams().get("q") ?? "",
+        suggest: true,
+      }}
+      context={!inShell && <span className="chat-app-title">Chat</span>}
+      sidebar={<ConversationsNav />}
+      details={shown && details ? <Details url={shown} /> : undefined}
+      detailsTitle="Conversation details"
+      {...(shown ? { detailsOpen: details } : {})}
+      onDetailsOpenChange={setDetails}
       onDetailsClose={() => setDetails(false)}
     >
-      {children}
-    </SuiteFrame>
-  );
-}
-function SessionGate({ children }: { children: ReactNode }) {
-  const state = usePodSessionState();
-  if (state.status === "loading")
-    return (
-      <div className="chat-state" role="status">
-        Opening your Chat…
-      </div>
-    );
-  // Native builds start signed out until native sign-in lands.
-  if (state.status === "signed-out")
-    return (
-      <div className="chat-state" role="status">
-        Sign in to open your Chat
-      </div>
-    );
-  if (state.status === "error")
-    return (
-      <div className="chat-state" role="alert">
-        <h1>Can't open your Chat</h1>
-        <p>
-          {state.mode === "extension"
-            ? "This browser couldn't open your pod through the Solid extension."
-            : "This browser couldn't open the demo pod's storage."}
-        </p>
-        <Button onClick={() => location.reload()}>Retry</Button>
-      </div>
-    );
-  return (
-    <ChatProvider
-      key={JSON.stringify([state.session.mode, state.session.webId, state.session.storageUrl])}
-      session={state.session}
-    >
-      <Chrome>{children}</Chrome>
-    </ChatProvider>
+      <HeaderSearch />
+      <ChatShortcuts />
+      <SafetyDialogs />
+      {narrow && pathname !== "/chat" && <BackgroundWatch />}
+      {/* A conversation is shown by its address alone, whichever page it was opened from. */}
+      {pathname.startsWith("/chat/r/") ? <RoomPageRoute /> : children}
+    </AppFrame>
   );
 }
 export function ChatApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <SessionGate>{children}</SessionGate>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSession name="Chat" className="chat-state" retry>
+      {(session) => (
+        <ChatProvider session={session}>
+          <Chrome>{children}</Chrome>
+        </ChatProvider>
+      )}
+    </AppSession>
   );
 }
+
+const narrowQuery = "(max-width: 1023px)";
+const subscribeNarrow = (listener: () => void) => {
+  const media = window.matchMedia(narrowQuery);
+  media.addEventListener("change", listener);
+  return () => media.removeEventListener("change", listener);
+};
+/** Below the shell's docked sidebar: the conversation list is a page of its own. */
+export function useNarrow(): boolean {
+  return useSyncExternalStore(
+    subscribeNarrow,
+    () => window.matchMedia(narrowQuery).matches,
+    () => false,
+  );
+}
+
+/** `/chat`: the list where the sidebar is hidden, the latest conversation beside it otherwise. */
 export function ChatLanding() {
+  return useNarrow() ? <ConversationsPage /> : <OpenLatestRoom />;
+}
+function OpenLatestRoom() {
   const rooms = useRooms();
   const preferences = useReadPreferences();
-  const router = useRouter();
-  const ready = rooms.status === "ready" && preferences.status === "ready";
-  const joined = rooms.data ?? [];
+  const settings = useChatPreferences()?.settings;
+  const hidden = useHiddenRoom();
+  // While the pod can't be reached, what is known of the conversations is enough to open one.
+  const known = unreachable(rooms) && !!rooms.data;
+  const ready =
+    (rooms.status === "ready" || known) &&
+    (preferences.status === "ready" || unreachable(preferences));
+  const all = rooms.data ?? [];
+  // Chat opens at a conversation it can show, not at a question about another pod.
+  const readable = all.filter((room) => !("error" in room) && !hidden(room));
+  const active = readable.filter((room) => !roomSettings(settings, room.url).archived);
+  const joined = active.length
+    ? active
+    : readable.length
+      ? readable
+      : all.filter((room) => !hidden(room));
   const mostRecent = [...(preferences.data ?? [])]
     .filter((marker) => joined.some((room) => room.url === marker.roomId))
     .sort((a, b) => (b.lastRead ?? -Infinity) - (a.lastRead ?? -Infinity))[0]?.roomId;
   const target = mostRecent ?? joined[0]?.url;
   useEffect(() => {
-    if (ready && target) router.replace(`/chat/r/${encodeRef(target)}`);
-  }, [router, ready, target]);
-  if (rooms.status === "error") return <ChatFailure error={rooms.error} retry={rooms.retry} />;
-  if (preferences.status === "error")
+    if (ready && target) openRoom(`/chat/r/${encodeRef(target)}`, { replace: true });
+  }, [ready, target]);
+  if (rooms.status === "error" && !known)
+    return <ChatFailure error={rooms.error} retry={rooms.retry} />;
+  if (preferences.status === "error" && !ready)
     return <ChatFailure error={preferences.error} retry={preferences.retry} />;
   return ready && !target ? (
     <ChatEmpty />
   ) : (
-    <LoadingSkeleton preset="list" label="Loading conversations" />
+    <div className="chat-state">
+      <LoadingSkeleton preset="list" label="Loading conversations" />
+    </div>
   );
 }

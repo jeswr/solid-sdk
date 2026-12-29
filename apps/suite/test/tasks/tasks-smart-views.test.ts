@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
@@ -17,7 +18,16 @@ vi.mock("@/lib/refs", async () => import("../../src/lib/refs"));
 vi.mock("next/navigation", () => ({
   usePathname: () => "/tasks/today",
   useRouter: () => ({ push: vi.fn(), replace }),
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () =>
+    new URLSearchParams(
+      useSyncExternalStore(
+        (listener) => {
+          window.addEventListener("popstate", listener);
+          return () => window.removeEventListener("popstate", listener);
+        },
+        () => window.location.search,
+      ),
+    ),
 }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
@@ -56,6 +66,7 @@ function api(snapshot = cache.getSnapshot()): TasksContextValue {
 }
 vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
   useTasks: () => api(useSyncExternalStore(cache.subscribe, cache.getSnapshot)),
+  useTasksNow: () => () => api(cache.getSnapshot()),
 }));
 
 import { toast } from "@jeswr/suite-ui";
@@ -72,9 +83,15 @@ import {
   rescheduleTasks,
 } from "../../src/apps/tasks/state/view-actions";
 
+/** What a screen reader hears: text marked as decoration does not count. */
+function spokenText(element: Element) {
+  const copy = element.cloneNode(true) as Element;
+  for (const hidden of copy.querySelectorAll("[aria-hidden]")) hidden.remove();
+  return copy.textContent?.trim();
+}
 function button(label: string, root: ParentNode = document): HTMLButtonElement {
   const found = [...root.querySelectorAll<HTMLButtonElement>('button, [role="menuitem"]')].find(
-    (element) => element.textContent?.trim() === label,
+    (element) => spokenText(element) === label,
   );
   if (!found) throw new Error(`Missing button: ${label}`);
   return found;
@@ -88,9 +105,9 @@ function region(host: ParentNode, title: string): HTMLElement {
 }
 const titles = (root: ParentNode) =>
   [...root.querySelectorAll(".tsk-task-title")].map((element) => element.textContent);
-async function type(input: HTMLInputElement, value: string) {
+async function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   await act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set?.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
@@ -114,6 +131,12 @@ async function labels() {
 }
 beforeEach(async () => {
   localStorage.clear();
+  window.history.replaceState(null, "", "/tasks/today");
+  const replaceState = window.history.replaceState.bind(window.history);
+  vi.spyOn(window.history, "replaceState").mockImplementation((...args) => {
+    replaceState(...args);
+    window.dispatchEvent(new Event("popstate"));
+  });
   vi.stubGlobal("matchMedia", window.matchMedia);
   vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
   vi.stubGlobal("DocumentFragment", window.DocumentFragment);
@@ -216,7 +239,7 @@ describe("Today", () => {
     const { host } = await mount(h("main", null, h(TodayView)));
     expect(host.querySelectorAll("h1")).toHaveLength(1);
     expect(document.title).toBe("Today · Tasks · Solid Suite");
-    expect(host.textContent).toContain("Monday, 2 November");
+    expect(host.textContent).toContain("Monday 2 November");
     expect(host.querySelector(".tsk-heading-line .tsk-count")?.textContent).toBe("4 tasks");
     expect(region(host, "Overdue").querySelector("[data-destructive]")?.textContent).toBe(
       "2 tasks",
@@ -232,7 +255,7 @@ describe("Today", () => {
       await vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([]));
     });
     expect(updates).toHaveBeenCalledTimes(2);
-    expect(toast.success).toHaveBeenCalledWith("Rescheduled 2 tasks");
+    expect(toast.success).toHaveBeenCalledWith("Moved 2 tasks to Mon 2 Nov", expect.anything());
     expect(titles(region(host, "Today"))).toEqual([
       "All day",
       "Overdue early",
@@ -279,7 +302,8 @@ describe("Today", () => {
     expect(cache.getSnapshot().views.find((task) => task.title === "Fail")?.allDay).toBe(
       "2026-11-01",
     );
-    expect(toast.success).toHaveBeenCalledWith("Rescheduled 1 tasks");
+    expect(toast.success).toHaveBeenCalledWith("Moved to Mon 2 Nov", expect.anything());
+    expect(toast.error).toHaveBeenCalledWith("Couldn't move 'Fail'");
   });
 });
 
@@ -294,15 +318,20 @@ describe("Upcoming", () => {
       const label = cell.querySelector(".tsk-day-label")?.textContent?.trim() ?? "";
       expect(label).toMatch(/^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) \d{1,2}$/);
       expect(cell.textContent?.startsWith(label)).toBe(true);
-      expect(cell.getAttribute("aria-label")?.startsWith(label)).toBe(true);
+      // Every word shown, the count included, is in the name in the order shown (WCAG 2.5.3).
+      const count = cell.querySelector(".tsk-day-count")?.textContent ?? "";
+      expect(cell.textContent).toBe(`${label} ${count}`);
+      expect(cell.getAttribute("aria-label")?.startsWith(`${label}, ${count || 0} task`)).toBe(
+        true,
+      );
     }
     const monday = host.querySelector('[data-day-key="2026-11-02"].tsk-day-cell');
     expect(monday?.querySelector(".tsk-day-label")?.textContent).toBe("Mon 2");
     expect(monday?.querySelector(".tsk-day-count")?.textContent).toBe("1");
-    expect(monday?.getAttribute("aria-label")).toBe("Mon 2 Nov, 1 task");
+    expect(monday?.getAttribute("aria-label")).toBe("Mon 2, 1 task, November");
     expect(
       host.querySelector('.tsk-day-cell[data-day-key="2026-11-03"]')?.getAttribute("aria-label"),
-    ).toBe("Tue 3 Nov, 0 tasks");
+    ).toBe("Tue 3, 0 tasks, November");
   });
 
   it("renders default locale preferences when both week-info APIs are missing", async () => {
@@ -327,7 +356,7 @@ describe("Upcoming", () => {
     }
   });
 
-  it("honours weekStart, shifts seven days, shows overdue only from Today, and opens a day composer", async () => {
+  it("honours weekStart for This week, shifts the range seven days, and opens a day composer", async () => {
     // The composer's due chip words dates against the real clock ("Tomorrow"); pin it to `now`.
     vi.useFakeTimers({ toFake: ["Date"], now });
     onTestFinished(() => {
@@ -336,27 +365,41 @@ describe("Upcoming", () => {
     localStorage.setItem("suite.tasks.prefs", JSON.stringify({ weekStart: "sunday" }));
     const inbox = cache.getSnapshot().projects[0] as StoredProject;
     await cache.createTask(inbox, { title: "Late", allDay: "2026-10-31" });
+    await cache.createTask(inbox, { title: "Sunday task", allDay: "2026-11-01" });
     await cache.createTask(inbox, { title: "Monday task", allDay: "2026-11-02" });
     await cache.createTask(inbox, { title: "Future", allDay: "2026-11-16" });
     const { host } = await mount(h("main", null, h(UpcomingView)));
     expect(host.querySelectorAll(".tsk-day-cell")).toHaveLength(7);
+    const rangeSelect = host.querySelector("select") as HTMLSelectElement;
+    await act(() => {
+      rangeSelect.value = "week";
+      rangeSelect.dispatchEvent(new Event("change", { bubbles: true }));
+    });
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-01");
     expect(
       host.querySelector('.tsk-day-cell[data-day-key="2026-11-02"]')?.getAttribute("aria-label"),
     ).toContain("1 task");
     expect(host.querySelector(".tsk-day-cell[data-today]")).not.toBeNull();
-    expect([...host.querySelectorAll("h2")].map((heading) => heading.textContent)).not.toContain(
-      "Overdue",
-    );
-    expect(region(host, "Later").querySelector("[hidden]")).not.toBeNull();
-    await click(button("Later", host));
-    expect(titles(region(host, "Later"))).toEqual(["Future"]);
+    expect(
+      host.querySelector('.tsk-day-cell[data-day-key="2026-11-01"]')?.getAttribute("aria-label"),
+    ).toContain("0 tasks");
+    // What is late still needs a day, so the week that holds today starts with it.
+    // One late since the week began is there too, and not again under its own day.
+    expect(titles(region(host, "Overdue"))).toEqual(["Late", "Sunday task"]);
+    expect(titles(host).filter((title) => title === "Sunday task")).toHaveLength(1);
+    expect(titles(host)).not.toContain("Future");
     await click(host.querySelector('[aria-label="Next week"]') as Element);
+    expect(titles(host)).not.toContain("Late");
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-08");
     await click(host.querySelector('[aria-label="Previous week"]') as Element);
     expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-01");
     await click(button("Today", host));
-    expect(titles(region(host, "Overdue"))).toEqual(["Late"]);
+    expect(host.querySelector(".tsk-day-cell")?.getAttribute("data-day-key")).toBe("2026-11-02");
+    expect(titles(region(host, "Overdue"))).toEqual(["Late", "Sunday task"]);
+    expect(host.querySelector('h2[data-day-key="2026-11-02"]')?.textContent).toMatch(/^Today · /);
+    expect(host.querySelector('h2[data-day-key="2026-11-03"]')?.textContent).toMatch(
+      /^Tomorrow · /,
+    );
     const cell = host.querySelector('.tsk-day-cell[data-day-key="2026-11-04"]') as HTMLElement;
     cell.scrollIntoView = vi.fn();
     await click(cell);
@@ -369,7 +412,7 @@ describe("Upcoming", () => {
     expect(document.activeElement?.getAttribute("data-day-key")).toBe("2026-11-04");
     await click(button("Add task", region(host, "Wed 4 Nov")));
     expect(host.querySelector(".tsk-composer-chips")?.textContent).toContain("Due Wed");
-    const input = host.querySelector<HTMLInputElement>(".tsk-composer input[placeholder]");
+    const input = host.querySelector<HTMLTextAreaElement>(".tsk-composer textarea[placeholder]");
     if (!input) throw new Error("Missing day composer");
     await type(input, "Agenda addition");
     await act(() =>
@@ -484,10 +527,16 @@ describe("Completed", () => {
     expect(
       [...host.querySelectorAll("h2")].filter((heading) => heading.textContent === "Today"),
     ).toHaveLength(1);
-    await click(button("Home", host));
+    const projects = [...host.querySelectorAll("select")][1] as HTMLSelectElement;
+    const choose = (value: string) =>
+      act(() => {
+        projects.value = value;
+        projects.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+    await choose(home.url);
     expect(titles(host)).toEqual(["Home complete"]);
     expect(host.textContent).not.toContain("Show more");
-    await click(button("All projects", host));
+    await choose("");
     expect(titles(host)).toHaveLength(50);
   });
 

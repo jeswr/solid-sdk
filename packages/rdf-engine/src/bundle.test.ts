@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, open, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -37,11 +37,19 @@ test("the installed browser WASM meets the amended size budget and committed mea
 test("copies the installed artifact to a content-hashed public asset and resolves its URL", async () => {
   const directory = await mkdtemp(join(tmpdir(), "rdf-engine-assets-"));
   try {
-    const output = execFileSync(
-      process.execPath,
-      [fileURLToPath(new URL("../scripts/copy-wasm.mjs", import.meta.url)), directory],
-      { encoding: "utf8" },
-    ).trim();
+    // Capture the CLI result in the test's temp directory without an IPC pipe.
+    const log = join(directory, "stdout.txt");
+    const stdout = await open(log, "w");
+    try {
+      execFileSync(
+        process.execPath,
+        [fileURLToPath(new URL("../scripts/copy-wasm.mjs", import.meta.url)), directory],
+        { stdio: ["ignore", stdout.fd, "inherit"] },
+      );
+    } finally {
+      await stdout.close();
+    }
+    const output = (await readFile(log, "utf8")).trim();
     const manifest = JSON.parse(await readFile(join(directory, "manifest.json"), "utf8"));
     expect(output).toBe(manifest.fileName);
     const copy = await readFile(join(directory, manifest.fileName));

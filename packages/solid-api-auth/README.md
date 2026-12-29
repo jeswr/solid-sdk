@@ -40,6 +40,22 @@ const credentials = await verifyRequest(
 Construct one verifier per process so discovery, JWKS, and replay state are reused. Failures throw
 `ApiAuthError` with an HTTP status and `WWW-Authenticate` challenge.
 
+The WebID claim must be an `https:` URL. With `allowInsecureLoopback` (development and CI only,
+`PSS_AUTH_ALLOW_INSECURE_LOOPBACK`) an `http:` claim is accepted when its host is `localhost`,
+`127.0.0.1` or `[::1]`, so a local server's own accounts can call the API. The issuer check still
+runs, and every other `http:` claim is refused.
+
+### The app's public address
+
+A caller's proof is made for one URL, so the verifier has to know the address people reach the app at.
+By default it uses `request.url`. Behind a proxy that is an internal address; set `publicOrigin`
+(`PSS_PUBLIC_ORIGIN` for `optionsFromEnv`) to the public one, such as `https://app.example`. Proofs and
+the same-origin check are then compared with it alone, whatever `Host` and the forwarded headers say.
+
+`trustForwardedHeaders` (`PSS_TRUST_FORWARDED_HEADERS`) takes the address from `X-Forwarded-Host`
+instead, for deployments without a fixed address. Use it only behind a proxy that replaces the header a
+client sends, as Vercel does. A header with more than one host is refused with 401.
+
 For Next.js App Router, wrap handlers with `withOwnerAuth` from
 `@jeswr/solid-api-auth/next`.
 
@@ -79,8 +95,9 @@ const verified = await jwtVerify(token, jwks, {
 Construct the resolver once. Each discovery/JWKS cache lasts ten minutes, holds at most
 1,000 entries and permits at most 1,000 distinct in-flight loads (`maxEntries` overrides
 these limits). Additional loads fail closed at capacity; existing callers can still join
-their URL's load. Loads and body reads have a five-second deadline (`timeoutMs` overrides
-it); timeout aborts the transport and releases the slot even if the transport ignores abort.
+their URL's load. Loads and body reads have a five-second deadline (`timeoutMs` accepts
+positive values up to 2,147,483,647 milliseconds). A timeout aborts the transport and
+releases the slot even if the transport ignores abort.
 Late completion cannot replace a newer cached value. Expired cache entries go before the
 oldest live entry.
 

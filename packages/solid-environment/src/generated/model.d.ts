@@ -36,16 +36,16 @@ export interface RoomEntity {
 export interface ObservationData {
   "hasFeatureOfInterest": string;
   "madeBySensor": string;
-  "observedProperty": "https://jeswr.org/ns/sectors/environment#CO2Concentration" | "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration" | "https://jeswr.org/ns/sectors/environment#PM10MassConcentration" | "https://jeswr.org/ns/sectors/environment#VOCIndex" | "https://jeswr.org/ns/sectors/environment#AirQualityIndex" | "https://jeswr.org/ns/sectors/environment#AirTemperature" | "https://jeswr.org/ns/sectors/environment#RelativeHumidity" | "https://jeswr.org/ns/sectors/environment#FanSpeedLevel" | "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining";
+  "observedProperty": "https://jeswr.org/ns/sectors/environment#AirQualityIndex" | "https://jeswr.org/ns/sectors/environment#AirTemperature" | "https://jeswr.org/ns/sectors/environment#CO2Concentration" | "https://jeswr.org/ns/sectors/environment#FanSpeedLevel" | "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining" | "https://jeswr.org/ns/sectors/environment#PM10MassConcentration" | "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration" | "https://jeswr.org/ns/sectors/environment#RelativeHumidity" | "https://jeswr.org/ns/sectors/environment#VOCIndex";
   "resultTime": Date;
   "numericValue": number;
-  "unit": "http://qudt.org/vocab/unit/PPM" | "http://qudt.org/vocab/unit/MicroGM-PER-M3" | "http://qudt.org/vocab/unit/DEG_C" | "http://qudt.org/vocab/unit/PERCENT" | "http://qudt.org/vocab/unit/UNITLESS";
+  "unit": "http://qudt.org/vocab/unit/DEG_C" | "http://qudt.org/vocab/unit/MicroGM-PER-M3" | "http://qudt.org/vocab/unit/PERCENT" | "http://qudt.org/vocab/unit/PPM" | "http://qudt.org/vocab/unit/UNITLESS";
 }
 
 export interface ObservationWrapper extends EntityWrapper {
   "hasFeatureOfInterest"?: string;
   "madeBySensor"?: string;
-  "observedProperty"?: "https://jeswr.org/ns/sectors/environment#CO2Concentration" | "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration" | "https://jeswr.org/ns/sectors/environment#PM10MassConcentration" | "https://jeswr.org/ns/sectors/environment#VOCIndex" | "https://jeswr.org/ns/sectors/environment#AirQualityIndex" | "https://jeswr.org/ns/sectors/environment#AirTemperature" | "https://jeswr.org/ns/sectors/environment#RelativeHumidity" | "https://jeswr.org/ns/sectors/environment#FanSpeedLevel" | "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining";
+  "observedProperty"?: "https://jeswr.org/ns/sectors/environment#AirQualityIndex" | "https://jeswr.org/ns/sectors/environment#AirTemperature" | "https://jeswr.org/ns/sectors/environment#CO2Concentration" | "https://jeswr.org/ns/sectors/environment#FanSpeedLevel" | "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining" | "https://jeswr.org/ns/sectors/environment#PM10MassConcentration" | "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration" | "https://jeswr.org/ns/sectors/environment#RelativeHumidity" | "https://jeswr.org/ns/sectors/environment#VOCIndex";
   "resultTime"?: Date;
 }
 
@@ -119,13 +119,13 @@ export interface ObservationObservationNodeWrapper extends EntityWrapper {
   "hasFeatureOfInterest"?: string;
   "hasResult"?: string;
   "madeBySensor"?: string;
-  "observedProperty"?: "https://jeswr.org/ns/sectors/environment#CO2Concentration" | "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration" | "https://jeswr.org/ns/sectors/environment#PM10MassConcentration" | "https://jeswr.org/ns/sectors/environment#VOCIndex" | "https://jeswr.org/ns/sectors/environment#AirQualityIndex" | "https://jeswr.org/ns/sectors/environment#AirTemperature" | "https://jeswr.org/ns/sectors/environment#RelativeHumidity" | "https://jeswr.org/ns/sectors/environment#FanSpeedLevel" | "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining";
+  "observedProperty"?: "https://jeswr.org/ns/sectors/environment#AirQualityIndex" | "https://jeswr.org/ns/sectors/environment#AirTemperature" | "https://jeswr.org/ns/sectors/environment#CO2Concentration" | "https://jeswr.org/ns/sectors/environment#FanSpeedLevel" | "https://jeswr.org/ns/sectors/environment#FilterLifeRemaining" | "https://jeswr.org/ns/sectors/environment#PM10MassConcentration" | "https://jeswr.org/ns/sectors/environment#PM2_5MassConcentration" | "https://jeswr.org/ns/sectors/environment#RelativeHumidity" | "https://jeswr.org/ns/sectors/environment#VOCIndex";
   "resultTime"?: Date;
 }
 
 export interface ObservationResultNodeWrapper extends EntityWrapper {
   "numericValue"?: number;
-  "unit"?: "http://qudt.org/vocab/unit/PPM" | "http://qudt.org/vocab/unit/MicroGM-PER-M3" | "http://qudt.org/vocab/unit/DEG_C" | "http://qudt.org/vocab/unit/PERCENT" | "http://qudt.org/vocab/unit/UNITLESS";
+  "unit"?: "http://qudt.org/vocab/unit/DEG_C" | "http://qudt.org/vocab/unit/MicroGM-PER-M3" | "http://qudt.org/vocab/unit/PERCENT" | "http://qudt.org/vocab/unit/PPM" | "http://qudt.org/vocab/unit/UNITLESS";
 }
 
 export interface SensorSensorNodeWrapper extends EntityWrapper {

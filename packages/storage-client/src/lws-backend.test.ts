@@ -136,6 +136,10 @@ describe("sparq fixtures and pagination", () => {
         status: 201,
         headers: { location: container, etag: '"created"' },
       },
+      [`HEAD ${container}`]: {
+        status: 200,
+        headers: { link: `<${ROOT}>; rel="up", <https://www.w3.org/ns/lws#Container>; rel="type"` },
+      },
       [`GET ${container}`]: {
         status: 200,
         headers: {
@@ -168,10 +172,33 @@ describe("sparq fixtures and pagination", () => {
     ]);
     expect(calls.map(({ method, url }) => [method, url])).toEqual([
       ["POST", ROOT],
+      ["HEAD", container],
       ["GET", container],
       ["GET", container],
       ["GET", next],
     ]);
+  });
+
+  test("listAll rejects a cycle of distinct next links before fetching a page twice", async () => {
+    const second = `${CONTAINER}?cursor=b`;
+    const third = `${CONTAINER}?cursor=c`;
+    const exchanges = Object.fromEntries(
+      [
+        [CONTAINER, second],
+        [second, third],
+        [third, second],
+      ].map(([url, next]) => [
+        `GET ${url}`,
+        {
+          status: 200,
+          headers: { "content-type": "application/lws+json", link: `<${next}>; rel=next` },
+          body: JSON.stringify(pageBody()),
+        },
+      ]),
+    );
+    const { storage, calls } = backend(exchanges);
+    await rejects(collect(storage.listAll(CONTAINER)), "invalid-response");
+    expect(calls.map((call) => call.url)).toEqual([CONTAINER, second, third]);
   });
 
   test("listAll consumes 1500 members in exactly three 500-member pages", async () => {

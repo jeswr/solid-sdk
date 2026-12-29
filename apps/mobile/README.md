@@ -4,7 +4,8 @@
 
 Capacitor iOS and Android shells around the suite origin. Native plugins use the existing
 D3 bridge-origin guard. Run `pnpm run sync:android` / `pnpm run sync:ios` before native builds.
-See [the emulator fixture guide](e2e/README.md) for share, sign-in and bridge isolation checks.
+See [the native test guide](e2e/README.md) for fixture checks and the
+[real iOS export run](e2e/README.md#real-suite-ios-simulator) for sign-in, Drive, PDF and share intake.
 
 ## Push (MOB-P2c)
 
@@ -37,11 +38,11 @@ Chat routes contain one unreserved ID segment; percent escapes and dot segments 
 Challenges put the **installation ID in `registrationId`** and a base64url 16-byte nonce in
 `nonce`; this lets activation correlate an early challenge before any topic map exists.
 
-P3 specifies signed fields but no proof serialization. The local contract is compact ES256
-JWS: protected header `{"alg":"ES256"}`, sorted JSON payload `{bodyHash, method, timestamp, url}`,
-64-byte JOSE signature. `timestamp` is native Unix seconds; `bodyHash` is base64url SHA-256 of
-the exact UTF-8 `body` string (default empty). The caller sends `sign()`'s `{proof}` value as
-`Installation-Proof`. The relay implementation must agree on this encoding.
+Both platforms send `sign()`’s `{proof}` as `Installation-Proof`. The compact ES256 JWS uses
+`{"alg":"ES256","typ":"installation-proof+jwt"}`, sorted claims
+`{body_sha256, htm, htu, iat, jti}`, and a 64-byte JOSE signature. The claims bind the exact
+UTF-8 body (base64url SHA-256, including empty bodies), method and public URL. Each proof
+uses native Unix seconds and a fresh ID. Both signers share a fixture with the relay.
 
 `disable()` synchronously silences every registration before invalidating pending permission/token
 callbacks; late callbacks cannot finish the cancelled enable. It retains keys/maps/token for cleanup retries.
@@ -80,8 +81,8 @@ Local callbacks consume their own one-use permit and revalidate content and curr
 NSE fallback placeholders strip `p` and native presentation metadata, including on duplicate rejection
 and timeout. Foreground deliveries without NSE processing use the same dedupe and count updates.
 
-The relay (P2a/b), `@jeswr/suite-native/push` registrar and UI (P2d), end-to-end push fixtures
-(P2e), and Firebase/APNs credentials and signed provisioning (P2f/P1) remain separate work.
+The relay, `@jeswr/suite-native/push` registrar and host push fixtures live alongside the shell.
+Device delivery and signed provisioning still require separate verification.
 No production credentials are included.
 
 Test from this directory with `pnpm run lint`, `pnpm run typecheck`, `pnpm run test`.
@@ -97,3 +98,75 @@ asserts acceptance/reload only when the provider reports non-extractability; exp
 must be rejected and deleted, including on the simulator.
 Hardware key backing, APNs/FCM delivery, direct boot, OS permission prompts, extension expiry,
 and concurrent delivered-notification replacement still require native CI/device verification.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+## Icons, splash and shortcuts
+
+`pnpm run generate:brand` writes every icon, splash image and brand colour from
+`apps/suite/public/icon.svg` and the design tokens in `packages/suite-ui`. Run it when either changes;
+`test/brand.test.ts` fails until the result is committed. Don't edit the generated files. The splash,
+the window behind the page and the web view all use the page's own `--background`, light or dark, so
+nothing flashes at launch.
+
+The four icon shortcuts are listed in `android/app/src/main/res/xml/shortcuts.xml` and, for iOS, in
+`Info.plist` and `HomeShortcut.swift`. `test/shortcuts.test.ts` keeps the lists the same and checks that
+each page exists. On Android they open through `ShortcutActivity`: the system clears the task of any
+activity a static shortcut starts, which would destroy a running app.
+
+## Release builds
+
+[store/RELEASING.md](store/RELEASING.md) lists what the owner still has to do. Without signing keys,
+`./gradlew assembleRelease` makes an unsigned APK, and CI does that on every change to test the R8
+rules. The `mobile-release` workflow makes signed builds and starts only by hand.
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+## Predecessor secure-store migration (MOB-P3d)
+
+Bundled builds read `public/build-info.json` before the Capacitor bridge starts. The suite
+export's `PREDECESSOR_ORIGINS` setting is baked as `predecessorOrigins`, defaulting to the
+public deployed suite origin (`https://solid-suite.vercel.app` by default). Use a JSON array
+of at most 32 canonical https origins; duplicates are removed by the exporter. `[]` is an
+explicit empty migration plan. Paths (including `/`), userinfo, queries, fragments,
+noncanonical spellings, port zero, and `localhost` / `.localhost` hosts are rejected.
+`prepare-www` checks the list before copying, and both native implementations validate the
+entire list again before deleting anything. Sync-time environment variables do not override it.
+
+Android migrates in `MainActivity.load()` before `super.load()`; iOS migrates while preparing
+the web-view configuration, before `CapacitorBridge` construction. Only the listed namespaces'
+state files and their exact Keystore alias prefixes or Keychain service/key tags are deleted.
+The Android adapter also removes namespace-scoped interrupted-write temporary files.
+The current origin, unlisted origins and pending share batches are untouched. No token is
+read, decrypted or logged. Remote builds skip migration. Invalid metadata or storage failures
+fail closed before starting the bridge.
+
+A no-backup `securestore-migration` journal records notice intent before deletion and marks
+each predecessor complete only after its file and keys are removed. Every startup checks
+artifacts again, even with a marker, to resume interrupted deletion. `SuiteSecureStore` adds
+only `takeMigrationNotice()` → `{ signInAgain: boolean }`, which atomically consumes the
+pending notice. It accepts no origin or namespace and performs no migration. The native
+sign-in surface displays “Sign in again to continue” once; fresh installs show no notice.
+`SuiteSecureStore` also keeps the unlock preference natively (sst-72th): `unlockPreference()`
+→ `{ enabled }` and `setUnlockPreference({ enabled })`. While it is on and the device supports
+user presence, `set` gates every value even when the page asks for an ungated write. Turning it
+off asks the device owner to authenticate with biometrics or the device credential (foreground
+only). iOS keeps it in `UserDefaults`; Android as a `securestore-unlock` marker file in the
+no-backup directory. No native test exercises it yet; the source guardrail tests pin it.
+
+The JVM and XCTest migration tests cover partial artifacts, retries, malformed plans, namespace
+isolation, inbox retention and consumption failures. Android Gradle and iOS XCTest remain
+required CI checks, including the real Keychain namespace-deletion test on the simulator.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+## Links into the app
+
+`org.jeswr.suite.link://open/<suite path>` opens that page on Android and iPhone, at launch or in
+the running app. Any app can send one, so `DeepLink` (Java and Swift, same rules, both run
+`test/vectors/deep-links.json`) takes only a path from it. HTTPS links that open the app need the
+production domain.
+
+## When old sign-ins can't be cleared
+
+The first start after an update removes sign-ins kept under an earlier address of the suite, before
+any page loads. If that fails, the app shows a screen instead of the suite. On iPhone it offers to
+try again or to clear every saved sign-in (`StartFailureController.swift`); on Android it says how
+to clear the app's storage.

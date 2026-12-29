@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { LiteralFrom, OptionalAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { documentSubject } from "../src/apps/docs/lib/model/document";
+import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
 import { NS } from "../src/apps/docs/lib/model/vocab";
 import { buildNote, type Note, NoteDoc, parseNote, SCHED } from "../src/apps/notes/lib/model/note";
 import { notesPreferencesSchema } from "../src/apps/notes/lib/model/prefs";
@@ -10,6 +12,7 @@ import { selectNotes } from "../src/apps/notes/lib/model/query";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
 import {
   formatReminder,
+  reminderChoices,
   reminderInput,
   reminderPreset,
 } from "../src/apps/notes/lib/reminders/dates";
@@ -160,6 +163,7 @@ describe("local reminder dates (Europe/London)", () => {
       ["week", "2026-11-16T07:00:00Z", "2026-11-23T08:00:00.000Z"],
       ["week", "2026-11-15T20:00:00Z", "2026-11-16T08:00:00.000Z"],
       ["tomorrow", "2026-03-28T12:00:00Z", "2026-03-29T07:00:00.000Z"],
+      ["evening", "2026-11-11T20:00:00Z", "2026-11-12T18:00:00.000Z"],
       ["today", "2026-07-01T16:00:00Z", "2026-07-01T19:00:00.000Z"],
     ] as const;
     for (const [preset, current, expected] of cases) {
@@ -168,14 +172,31 @@ describe("local reminder dates (Europe/London)", () => {
       expect(now.toISOString()).toBe(new Date(current).toISOString());
     }
   });
-  it("formats stable English calendar labels and local datetime inputs", () => {
-    expect(formatReminder(ISO, new Date())).toBe("Today, 20:00");
-    expect(formatReminder("2026-11-12T08:00:00Z", NOW)).toBe("Tomorrow, 08:00");
-    expect(formatReminder("2026-11-13T08:05:00Z", NOW)).toBe("13 Nov, 08:05");
-    expect(formatReminder("2027-01-01T00:01:00Z", NOW)).toBe("1 Jan 2027, 00:01");
-    expect(formatReminder("2027-01-01T08:00:00Z", new Date("2026-12-31T20:00:00Z"))).toBe(
+  it("offers only choices that still make sense, each with its time", () => {
+    const list = (at: string) =>
+      reminderChoices(new Date(at), "en-GB").map(({ label, time }) => `${label} ${time}`);
+    expect(list("2026-11-11T12:00:00Z")).toEqual([
+      "Later today 20:00",
+      "Tomorrow morning 08:00",
+      "Tomorrow evening 18:00",
+      "Next week Mon 08:00",
+    ]);
+    expect(list("2026-11-11T19:00:00Z")).toEqual([
+      "Tomorrow morning 08:00",
+      "Tomorrow evening 18:00",
+      "Next week Mon 08:00",
+    ]);
+  });
+  it("formats dates as the reader writes them and local datetime inputs", () => {
+    expect(formatReminder(ISO, new Date(), "en-GB")).toBe("Today, 20:00");
+    expect(formatReminder("2026-11-12T08:00:00Z", NOW, "en-GB")).toBe("Tomorrow, 08:00");
+    expect(formatReminder("2026-11-13T08:05:00Z", NOW, "en-GB")).toBe("Fri 13 Nov, 08:05");
+    expect(formatReminder("2027-01-01T00:01:00Z", NOW, "en-GB")).toBe("Fri 1 Jan, 00:01");
+    expect(formatReminder("2027-07-01T08:00:00Z", NOW, "en-GB")).toBe("Thu, 1 Jul 2027, 09:00");
+    expect(formatReminder("2027-01-01T08:00:00Z", new Date("2026-12-31T20:00:00Z"), "en-GB")).toBe(
       "Tomorrow, 08:00",
     );
+    expect(formatReminder("2026-11-13T08:05:00Z", NOW, "en-US")).toMatch(/^Fri, Nov 13, 8:05\sAM$/);
     expect(reminderInput("2026-07-02T07:05:00Z")).toBe("2026-07-02T08:05");
   });
 });
@@ -264,7 +285,20 @@ describe("reminder scheduler", () => {
     });
     await store.archive(await store.create({ title: "Reminder" }));
     now = new Date(NOW.getTime() + 1);
-    const original = await store.create({ title: "Reminder", reminder: NOW.toISOString() });
+    // A note created before Notes reserved filenames across folders.
+    const address = `${store.containers.active}reminder.ttl`;
+    await writeRdf(
+      address,
+      buildNote(address, {
+        title: "Reminder",
+        reminder: NOW.toISOString(),
+        creator: "https://pod.example/#me",
+        now,
+      }),
+      { fetchImpl: pod.fetch, createOnly: true },
+    );
+    const original = await store.read(address);
+    assert(original);
     const s = fixture();
     await s.scheduler.tick([original], now.getTime());
     expect(s.notify).toHaveBeenCalledExactlyOnceWith(original);

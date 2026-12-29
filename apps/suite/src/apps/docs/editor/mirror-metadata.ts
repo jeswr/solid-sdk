@@ -3,26 +3,31 @@ import { type IndexeddbPersistence, storeState } from "y-indexeddb";
 import { encodeStateAsUpdate } from "yjs";
 import { coversUpdates } from "./update-coverage";
 
-export type MirrorMetadata = Record<"pending" | "title" | "edit" | "alternateEdits", unknown>;
+const editKeys = ["pending", "title", "edit", "alternateEdits"] as const;
+const draftKeys = ["startStorage", "startFolder", "allocatedUrl", "creating", "promoted"] as const;
+export type MirrorMetadata = Record<(typeof editKeys)[number], unknown> &
+  Partial<Record<(typeof draftKeys)[number], unknown>>;
 /** Keep the comparison and writes in one cross-tab IndexedDB transaction. */
 export async function updateMirrorMetadata(
   mirror: IndexeddbPersistence,
   update: (current: MirrorMetadata) => Record<string, string | number> | undefined,
   active: () => boolean,
   confirmed?: Uint8Array,
-  localUpdate?: Uint8Array,
+  options: { localUpdate?: Uint8Array; copiedInstead?: boolean; openingDraft?: boolean } = {},
 ): Promise<boolean> {
+  const { localUpdate, copiedInstead } = options;
   const covered = (updates: Uint8Array[]) => !confirmed || coversUpdates(confirmed, updates);
-  const keys = ["pending", "title", "edit", "alternateEdits"] as const;
+  const keys = options.openingDraft ? [...editKeys, ...draftKeys] : editKeys;
   const database = mirror.db ?? (await mirror._db);
   // In-memory mirror adapters expose the same get/set contract without a database.
   if (!database) {
-    const [pending, title, edit, alternateEdits] = await Promise.all(
-      keys.map((key) => mirror.get(key)),
-    );
+    const values = await Promise.all(keys.map((key) => mirror.get(key)));
+    const fields = Object.fromEntries(
+      keys.map((key, index) => [key, values[index]]),
+    ) as MirrorMetadata;
     const writes =
       active() && covered(confirmed ? [encodeStateAsUpdate(mirror.doc)] : [])
-        ? update({ pending, title, edit, alternateEdits })
+        ? update(fields)
         : undefined;
     for (const [key, value] of Object.entries(writes ?? {})) {
       if (!active()) return false;
@@ -51,7 +56,13 @@ export async function updateMirrorMetadata(
       if (--remaining || !active() || !covered(updates)) return;
       const writes = update(current);
       for (const [name, value] of Object.entries(writes ?? {})) store.put(value, name);
-      if (writes && confirmed) store.put(Uint8Array.from(confirmed).buffer, "confirmed");
+      if (writes && confirmed && copiedInstead && writes.pending === 0) {
+        // The copy covers every persisted update in this transaction. Never
+        // merge its private edits back into the original if Write returns.
+        transaction.objectStore("updates").clear();
+        store.delete("confirmed");
+        store.delete("stored");
+      } else if (writes && confirmed) store.put(Uint8Array.from(confirmed).buffer, "confirmed");
       if (writes && localUpdate) transaction.objectStore("updates").add(localUpdate);
       written = writes !== undefined;
     };

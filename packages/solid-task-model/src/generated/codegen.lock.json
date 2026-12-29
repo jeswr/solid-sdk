@@ -1,0 +1,13 @@
+{
+  "lockfileVersion": 1,
+  "generator": {
+    "name": "@jeswr/federation-codegen",
+    "specVersion": "1"
+  },
+  "adapter": "owl-rdfs-v1",
+  "inputs": {
+    "ontology.ttl": "d4b40e3c06e5ea431cade7adf7f22052881f8b9ff6d9fa71b4d686a6d36829e7",
+    "shapes.shacl.ttl": "3145ecbac1e643fa029510b3599b56c6c55d3aa504d031947dda3a3948f3d6b7",
+    "codegen.config.json": "3af4123c927fc872bc05e31d14ee7335fe4ae640adf24189b40dd9c7dfd866de"
+  }
+}

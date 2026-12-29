@@ -19,7 +19,8 @@ function imageReady(image: HTMLImageElement, signal: AbortSignal | undefined, ti
     const loaded = () => finish(true);
     const failed = () => finish(false);
     const check = () => {
-      if (image.dataset.docsImageState === "error") return failed();
+      // "waiting": the reader has not chosen to load an image from another site.
+      if (/^(?:error|waiting)$/.test(image.dataset.docsImageState ?? "")) return failed();
       const src = image.getAttribute("src");
       if (!src) return;
       if (typeof image.decode === "function") {

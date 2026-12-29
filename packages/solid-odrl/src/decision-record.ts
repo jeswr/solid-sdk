@@ -41,8 +41,8 @@
 
 import { escapeIri, safeIri } from "@jeswr/rdf-serialize";
 import type { Quad } from "@rdfjs/types";
-import { constraintSatisfied, evaluate } from "./evaluate.js";
-import { inferDatatype, isIriValued } from "./policy.js";
+import { constraintStatus, evaluate, type RuleSide } from "./evaluate.js";
+import { actionIri, inferDatatype, isIriValued } from "./policy.js";
 import type {
   ActiveDuty,
   DecisionRule,
@@ -214,17 +214,20 @@ function pickSourceRule(
       rule.target === descriptor.target &&
       effectiveAssignee(rule, policy) === descriptor.assignee,
   );
+  const side: RuleSide = descriptor.type === "prohibition" ? "prohibition" : "permission";
   const satisfied = shapeMatches.find((rule) =>
-    (rule.constraints ?? []).every((c) => constraintSatisfied(c, request, now, options)),
+    (rule.constraints ?? []).every(
+      (c) => constraintStatus(c, request, now, options, side) === true,
+    ),
   );
   return satisfied ?? shapeMatches[0];
 }
 
 /**
  * The purpose IRI(s) the request asserts. `attributes.purpose` may be a single
- * string OR an array (the evaluator satisfies a `purpose` constraint — e.g.
- * `isAnyOf` — from a multi-valued request attribute), so ALL asserted string
- * purposes are recorded; non-string members (a stray number) are dropped.
+ * string OR an array (a `purpose` constraint is evaluated against every member), so
+ * ALL asserted string purposes are recorded; non-string members (a stray number) are
+ * dropped.
  */
 function requestPurposes(request: RequestContext): string[] {
   const p = request.attributes?.purpose;
@@ -377,7 +380,7 @@ function writeActiveDuty(b: GraphBuilder, rec: NodeRef, duty: ActiveDuty): void 
   if (duty.id !== undefined) {
     b.addIri(node, legacyOdrlIri(ODRLD_ON_DUTY), duty.id);
   }
-  b.addIri(node, ODRL_ACTION, ACTION_IRI[duty.action]);
+  b.addIri(node, ODRL_ACTION, actionIri(duty.action));
   if (duty.target !== undefined) {
     b.addIri(node, ODRL_TARGET, duty.target);
   }
@@ -477,7 +480,7 @@ function decidingRuleJsonLd(
 function activeDutyJsonLd(duty: ActiveDuty): Record<string, unknown> {
   const node: Record<string, unknown> = {
     "@type": "odrl:Duty",
-    action: { "@id": ACTION_IRI[duty.action] },
+    action: { "@id": actionIri(duty.action) },
     fulfilled: duty.fulfilled,
   };
   if (duty.id !== undefined) {

@@ -24,7 +24,12 @@ const input = {
 } as const;
 async function setup() {
   const pod = createDemoPod({ root: "https://round2.example/", latency: 0 });
-  const client = { fetch: pod.fetch, storageUrl: pod.root };
+  const client = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo" as const,
+  };
   const account = await createAccount(client, "current", input);
   const value = {
     account: account.id,
@@ -35,16 +40,16 @@ async function setup() {
   };
   return { pod, client, account, value, store: storeOf(client) };
 }
-function intercept(
-  client: MoneyClient,
+function intercept<C extends MoneyClient>(
+  client: C,
   handler: (url: string, init?: RequestInit) => Promise<Response | undefined>,
-): MoneyClient {
+): C {
   return {
     ...client,
     fetch: async (url, init) => (await handler(String(url), init)) ?? client.fetch(url, init),
   };
 }
-function lostWrite(client: MoneyClient, suffix: string) {
+function lostWrite<C extends MoneyClient>(client: C, suffix: string) {
   return intercept(client, async (url, init) => {
     if (init?.method === "PUT" && url.endsWith(suffix)) {
       await client.fetch(url, init);
@@ -152,10 +157,7 @@ describe("Money round 2 persistence regressions", () => {
     });
     expect(pod.has(url)).toBe(false);
   });
-  it.each([
-    "read",
-    "write",
-  ])("rejects stale deletion and a race during the model's %s", async (phase) => {
+  it.each(["read", "write"])("rejects stale deletion and a race during its %s", async (phase) => {
     const { client, value } = await setup();
     const row = await addTransaction(client, "purchase", value);
     const edited = await updateTransaction(client, row, { ...row, amount: "-20" });
@@ -163,7 +165,7 @@ describe("Money round 2 persistence regressions", () => {
     let once = true;
     let reads = 0;
     const racing = intercept(client, async (url, init) => {
-      const boundary = phase === "read" ? !init?.method && ++reads === 2 : init?.method === "PUT";
+      const boundary = phase === "read" ? !init?.method && ++reads === 1 : init?.method === "PUT";
       if (once && boundary && url.endsWith("2026-11.ttl")) {
         once = false;
         await updateTransaction(client, edited, { ...edited, description: "Newer edit" });

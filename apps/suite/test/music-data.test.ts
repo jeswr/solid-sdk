@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 
+import { buildListingDataset } from "@jeswr/ldp-container";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { describe, expect, it } from "vitest";
 import {
@@ -43,14 +44,16 @@ import {
   Track,
 } from "../src/apps/music/lib/model";
 import { M, MO, S } from "../src/apps/music/lib/model/vocab";
+import { smartTracks } from "../src/apps/music/lib/smart/saved";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 
 const root = "https://music.test/alice/";
+const owner = { webId: `${root}profile#me`, mode: "demo" as const };
 const base = musicRoot(root);
 const now = new Date("2026-11-01T12:00:00Z");
 async function fixture() {
   const pod = createDemoPod({ root });
-  await provision(pod.fetch, root);
+  await provision(pod.fetch, root, owner);
   const dataset = new Store();
   const artist = new Artist(`${base}artists/a.ttl#it`, dataset).stampType();
   artist.title = "The Junipers";
@@ -96,7 +99,7 @@ describe("Music library on the demo pod", () => {
   it("provisions idempotently, reads all three types, joins, orders, searches and sorts", async () => {
     const { pod, tracks } = await fixture();
     const before = pod.snapshot();
-    await provision(pod.fetch, root);
+    await provision(pod.fetch, root, owner);
     expect(pod.snapshot()).toEqual(before);
     const library = await loadLibrary(pod.fetch, root);
     expect(library.tracks).toHaveLength(3);
@@ -120,10 +123,29 @@ describe("Music library on the demo pod", () => {
     expect(search(library, " APPLE ").map((t) => t.id)).toEqual([tracks[1]?.value]);
     expect(search(library, "unknown")).toEqual([]);
     expect(search(library, "")).toHaveLength(3);
-    for (const key of ["title", "artist", "albumTitle"] as const)
+    // The same title by two artists: listed by artist. A word inside a title comes after its start.
+    const twin = { ...(library.tracks[0] as MusicTrack), title: "Same", id: "x" };
+    const twins = [
+      { ...twin, artist: "Zed" },
+      { ...twin, artist: "Abe" },
+      { ...twin, title: "All the same", artist: "Abe" },
+    ];
+    expect(sortTracks(twins, "title").map((t) => t.artist)).toEqual(["Abe", "Abe", "Zed"]);
+    expect(
+      search({ ...library, tracks: [twins[2] as MusicTrack, ...twins] }, "same").map(
+        (t) => t.title,
+      ),
+    ).toEqual(["Same", "Same", "All the same", "All the same"]);
+    expect(sortTracks(library.tracks, "title").map((t) => t.title)).toEqual([
+      "Apple",
+      "Moon",
+      "Zebra",
+    ]);
+    // By artist or album, the songs of an album stay in its order.
+    for (const key of ["artist", "albumTitle"] as const)
       expect(sortTracks(library.tracks, key).map((t) => t.title)).toEqual([
-        "Apple",
         "Moon",
+        "Apple",
         "Zebra",
       ]);
     expect(sortTracks(library.tracks, "added").map((t) => t.title)).toEqual([
@@ -136,12 +158,12 @@ describe("Music library on the demo pod", () => {
         library.tracks.map((t) => ({ ...t, added: "" })),
         "added",
       )[0]?.title,
-    ).toBe("Apple");
+    ).toBe("Moon");
   });
   it("keeps unknown and literal metadata, reads nested documents and ignores non RDF", async () => {
     const pod = createDemoPod({ root });
     expect((await loadLibrary(pod.fetch, root)).tracks).toEqual([]);
-    await provision(pod.fetch, root);
+    await provision(pod.fetch, root, owner);
     const dataset = new Store();
     const one = new Track(`${base}tracks/nested/a.ttl#one`, dataset).stampType();
     one.title = "Unknown";
@@ -255,6 +277,7 @@ describe("Music library on the demo pod", () => {
       provision(
         failure(pod.fetch, () => true),
         root,
+        owner,
       ),
     ).rejects.toMatchObject({ status: 500 });
     await expect(
@@ -276,9 +299,60 @@ describe("Music library on the demo pod", () => {
       createDocument(pod.fetch, root, `${base}tracks/catalog.ttl`, new Store()),
     ).rejects.toMatchObject({ status: 412 });
   });
+  const listing = async (url: string, children: string[]) => {
+    const dataset = new Store(
+      buildListingDataset(
+        url,
+        children.map((url) => ({
+          url,
+          title: "Member",
+          modified: null,
+          size: null,
+          contentType: null,
+          types: [],
+        })),
+      ),
+    );
+    return new Response(await serializeMusic(dataset), {
+      headers: { "Content-Type": "text/turtle" },
+    });
+  };
+  it("visits a song only once and never reads Trash or shared copies listed below their parent", async () => {
+    const folder = `${base}tracks/`;
+    const song = `${folder}one.ttl`;
+    const seen: string[] = [];
+    const send: typeof fetch = async (input) => {
+      const url = String(input);
+      if (!url.startsWith(base)) return new Response(null, { status: 404 });
+      seen.push(url);
+      if (url === base)
+        return listing(url, [
+          folder,
+          song,
+          `${base}trash/one.ttl`,
+          `${base}shared/list/`,
+          `${base}playback/save.json`,
+          `${base}files/a.wav`,
+        ]);
+      if (url === folder) return listing(folder, [song]);
+      return listing(url, []);
+    };
+    await loadLibrary(send, root);
+    expect(seen).toEqual([base, folder, song]);
+  });
+  it("bounds runaway descendants and reports a partial library rather than authorizing a delete", async () => {
+    let reads = 0;
+    const send: typeof fetch = async (input) => {
+      const url = String(input);
+      if (!url.startsWith(base)) return new Response(null, { status: 404 });
+      return listing(url, ++reads > 50 ? [] : [`${url}nested/`]);
+    };
+    await expect(loadLibrary(send, root)).rejects.toThrow("too many");
+    expect(reads).toBeLessThan(50);
+  });
   it("does not follow poisoned listing members", async () => {
     const pod = createDemoPod({ root });
-    await provision(pod.fetch, root);
+    await provision(pod.fetch, root, owner);
     const dataset = (await loadMusic(pod.fetch, base)).dataset;
     const node = new MusicNode(base, dataset);
     const members = SetFrom.subjectPredicate(
@@ -341,6 +415,29 @@ describe("Playlists and likes", () => {
     await deletePlaylist(pod.fetch, root, playlist);
     expect(await current()).toBeUndefined();
     await expect(createPlaylist(pod.fetch, root, "bad", "  ", "")).rejects.toThrow();
+  });
+  it("is created with songs, loses several at once and gets them back in their places", async () => {
+    const { pod, tracks } = await fixture();
+    const [a, b, c] = tracks.map((t) => t.value) as [string, string, string];
+    let playlist = await createPlaylist(pod.fetch, root, "a", "Mix", "", [a, b, c, a]);
+    expect(playlist.tracks).toEqual([a, b, c, a]);
+    playlist = await editPlaylist(pod.fetch, root, playlist, { kind: "remove", position: [3, 1] });
+    expect(playlist.tracks).toEqual([a, c]);
+    playlist = await editPlaylist(pod.fetch, root, playlist, {
+      kind: "insert",
+      songs: [
+        { position: 3, track: a },
+        { position: 1, track: b },
+      ],
+    });
+    expect(playlist.tracks).toEqual([a, b, c, a]);
+    expect(listPlaylists(await loadLibrary(pod.fetch, root))[0]?.tracks).toEqual([a, b, c, a]);
+    // A place past the end of a playlist that is shorter by now is its end.
+    playlist = await editPlaylist(pod.fetch, root, playlist, {
+      kind: "insert",
+      songs: [{ position: 9, track: b }],
+    });
+    expect(playlist.tracks).toEqual([a, b, c, a, b]);
   });
   it("surfaces conflicts, read failures and delete errors without overwriting", async () => {
     const { pod } = await fixture();
@@ -693,4 +790,45 @@ describe("Music preferences and history", () => {
       ),
     ).rejects.toMatchObject({ status: 412 });
   });
+});
+
+it("applies a saved genre filter to songs without an album year or a usable genre", async () => {
+  const { pod } = await fixture();
+  const library = await loadLibrary(pod.fetch, root);
+  const tracks = library.tracks.map((track, i) => ({ ...track, genre: i ? "  " : "Folk" }));
+  const picked = smartTracks({ ...library, tracks, albums: [] }, [], {
+    match: "all",
+    conditions: [{ field: "genre", test: "is", value: "folk" }],
+    order: "year",
+  });
+  expect(picked).toEqual([tracks[0]]);
+});
+
+it("skips a document that has just gone, and reports a Spotify import that can't be read", async () => {
+  const { pod, tracks } = await fixture();
+  const song = (tracks[0] as Track).value.split("#")[0] as string;
+  const answers = (url: string, status: number): typeof fetch => {
+    return async (input, init) =>
+      String(input) === url ? new Response(null, { status }) : pod.fetch(input, init);
+  };
+  const { tracks: left } = await loadLibrary(answers(song, 404), root);
+  expect(left.map(({ id }) => id)).not.toContain(tracks[0]?.value);
+  const prior = await loadLibrary(pod.fetch, root);
+  for (const status of [404, 410]) {
+    const missing: string[] = [];
+    const after = await loadLibrary(
+      answers(song, status),
+      root,
+      ({ url }) => missing.push(url),
+      prior.documents,
+    );
+    expect(missing).toEqual([song]);
+    expect(after.documents.has(song)).toBe(false);
+  }
+  const spotify = `${root}integrations/spotify/music/`;
+  await expect(loadLibrary(answers(spotify, 500), root)).rejects.toThrow();
+  const unread: string[] = [];
+  const library = await loadLibrary(answers(spotify, 500), root, ({ url }) => unread.push(url));
+  expect(unread).toEqual([spotify]);
+  expect(library.tracks).toHaveLength(tracks.length);
 });

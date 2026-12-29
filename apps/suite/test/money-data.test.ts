@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
@@ -8,6 +9,7 @@ import * as accounts from "../src/apps/money/lib/data/accounts";
 import * as categories from "../src/apps/money/lib/data/categories";
 import {
   type MoneyClient,
+  type MoneyOwnerClient,
   moneyRoot,
   provision,
   storeOf,
@@ -25,7 +27,12 @@ const today = "2026-11-01";
 const range = { start: "2026-09-01", end: "2026-11-30T23:59:59Z" };
 function setup() {
   const pod = createDemoPod({ root: "https://money.example/", latency: 0 });
-  const client = { fetch: pod.fetch, storageUrl: pod.root };
+  const client = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo" as const,
+  };
   const session: PodSession = {
     ...client,
     mode: "demo",
@@ -36,7 +43,7 @@ function setup() {
   };
   return { pod, client, session, store: storeOf(client) };
 }
-async function account(client: MoneyClient, key = "current", currency = "GBP") {
+async function account(client: MoneyOwnerClient, key = "current", currency = "GBP") {
   return accounts.createAccount(client, key, {
     name: key,
     type: "current",
@@ -414,7 +421,9 @@ describe("Money data against the demo pod", () => {
     const preview = await imports.previewImport(client, a.id, "GBP", text, "csv", options, [
       { category: cat, description: { match: "contains", value: "Salary" } },
     ]);
-    expect(preview.map((row) => row.duplicate)).toEqual([true, false, false, true]);
+    expect(preview.map((row) => row.duplicate)).toEqual([true, false, false, false]);
+    // Two equal payments on one day are two; here the person leaves one out.
+    must(preview[3]).include = false;
     expect(must(preview[2]).category).toBe(cat);
     const progress = vi.fn();
     const result = await imports.commitImport(
@@ -595,8 +604,8 @@ describe("Money data against the demo pod", () => {
       ensureSample(session, new Date(today)),
       ensureSample(session, new Date(today)),
     ]);
-    expect(await accounts.listAccounts(client, today)).toHaveLength(2);
-    expect((await categories.loadCategories(client)).categories).toHaveLength(11);
+    expect(await accounts.listAccounts(client, today)).toHaveLength(3);
+    expect((await categories.loadCategories(client)).categories).toHaveLength(19);
     expect((await ledger.allTransactions(client)).length).toBeGreaterThan(65);
     const count = pod.snapshot().etagSeq;
     await ensureSample({ ...session });
@@ -604,7 +613,7 @@ describe("Money data against the demo pod", () => {
     const fresh = setup();
     await provision(fresh.client);
     await ensureSample(fresh.session);
-    expect(await accounts.listAccounts(fresh.client, today)).toHaveLength(2);
+    expect(await accounts.listAccounts(fresh.client, today)).toHaveLength(3);
     const non = setup();
     await ensureSample({ ...non.session, mode: "live" } as unknown as PodSession);
     expect(non.pod.has(moneyRoot(non.client))).toBe(false);

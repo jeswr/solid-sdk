@@ -8,14 +8,21 @@ import {
   Kbd,
 } from "@jeswr/suite-ui";
 import { useId } from "react";
+import { keyboardLabel } from "../lib/editor/logic";
 import { Hint } from "./common";
 
 export interface VersionMenuProps {
   showHistory: () => void;
   nameVersion: () => void;
   versionReason: string | undefined;
+  mac?: boolean;
 }
-export function VersionMenu({ showHistory, nameVersion, versionReason }: VersionMenuProps) {
+export function VersionMenu({
+  showHistory,
+  nameVersion,
+  versionReason,
+  mac = false,
+}: VersionMenuProps) {
   const reasonId = useId();
   return (
     <DropdownMenuSub>
@@ -39,7 +46,7 @@ export function VersionMenu({ showHistory, nameVersion, versionReason }: Version
           </span>
         )}
         <DropdownMenuItem onSelect={showHistory}>
-          See version history <Kbd>Ctrl/Cmd+Alt+Shift+H</Kbd>
+          See version history <Kbd>{keyboardLabel("Mod+Alt+Shift+H", mac)}</Kbd>
         </DropdownMenuItem>
       </DropdownMenuSubContent>
     </DropdownMenuSub>

@@ -102,7 +102,10 @@ describe("bundled mode (MOB-P3 E6)", () => {
       includePlugins: ["@capacitor/app"],
       limitsNavigationsToAppBoundDomains: false,
       webContentsDebuggingEnabled: false,
+      // The export adds the safe areas itself; the deployed suite in remote mode does not.
+      contentInset: "never",
     });
+    expect(mobileConfig({}).ios?.contentInset).toBe("automatic");
     expect(BUNDLED_ORIGINS).toEqual(["https://localhost", "capacitor://localhost"]);
   });
 

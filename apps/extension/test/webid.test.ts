@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 4.8
-import { describe, expect, it } from 'vitest';
+// AUTHORED-BY Codex GPT-6
+import { Agent } from '@solid/object';
+import { describe, expect, it, vi } from 'vitest';
 import { NoIssuerError, parseWebIdProfile, selectIssuer } from '../src/background/core/webid';
 
 const WEBID = 'https://alice.pod.example/profile/card#me';
@@ -109,4 +111,29 @@ describe('selectIssuer', () => {
       ),
     ).rejects.toThrow(/not advertised/);
   });
+});
+
+it('preserves an IRI-valued display name and discards an unparseable issuer IRI', () => {
+  expect(
+    parseWebIdProfile(
+      WEBID,
+      `
+    <#me> <http://xmlns.com/foaf/0.1/name> <urn:display:alice>;
+      <http://www.w3.org/ns/solid/terms#oidcIssuer> <http://[invalid>, <https://idp.example/> .
+  `,
+    ),
+  ).toEqual({ name: 'urn:display:alice', issuers: ['https://idp.example/'], photoUrl: null });
+});
+
+it('uses the RDF lexical name if the typed accessor rejects a value', () => {
+  const name = vi.spyOn(Agent.prototype, 'foafName', 'get').mockImplementation(() => {
+    throw new TypeError('Expected a literal');
+  });
+  try {
+    expect(
+      parseWebIdProfile(WEBID, '<#me> <http://xmlns.com/foaf/0.1/name> <urn:display:alice>.').name,
+    ).toBe('urn:display:alice');
+  } finally {
+    name.mockRestore();
+  }
 });

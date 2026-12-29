@@ -32,7 +32,8 @@
   "files": [
     "dist",
     "README.md",
-    "SKILL.md"
+    "SKILL.md",
+    "references"
   ],
   "engines": {
     "node": ">=24"
@@ -48,13 +49,14 @@
     "@biomejs/biome": "^2.5.1",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
+    "vitest": "^4.1.12",
     "@types/n3": "1.26.1",
-    "@vitest/coverage-v8": "^4.1.9"
+    "@vitest/coverage-v8": "^4.1.12"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/guarded-fetch": "workspace:*",
+    "@jeswr/ldp-container": "workspace:*",
     "@jeswr/rdf-serialize": "workspace:*",
     "@jeswr/solid-odrl": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",

@@ -1,5 +1,5 @@
 {
-  "$comment": "AUTHORED-BY Claude Opus 5.5",
+  "$comment": "AUTHORED-BY Claude Opus 5.5; AUTHORED-BY Codex GPT-6",
   "name": "@jeswr/suite-native",
   "version": "0.1.0",
   "private": true,
@@ -15,6 +15,10 @@
     "./capacitor": {
       "types": "./dist/capacitor.d.ts",
       "default": "./dist/capacitor.js"
+    },
+    "./push": {
+      "types": "./dist/push.d.ts",
+      "default": "./dist/push.js"
     }
   },
   "files": [
@@ -37,8 +41,8 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.12",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   }
 }

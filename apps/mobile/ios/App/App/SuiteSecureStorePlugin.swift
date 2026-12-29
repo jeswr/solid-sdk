@@ -1,8 +1,10 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import Foundation
 import Capacitor
+import LocalAuthentication
 import UIKit
 import WebKit
 
@@ -11,12 +13,15 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "SuiteSecureStorePlugin"
     public let jsName = "SuiteSecureStore"
     public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "takeMigrationNotice", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "status", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "get", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "set", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "remove", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "cancel", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "unlockPreference", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setUnlockPreference", returnType: CAPPluginReturnPromise)
     ]
     private let queue = DispatchQueue(label: "org.jeswr.suite.securestore")
     private let cancellation = SecureStoreCancellation()
@@ -83,7 +88,10 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
         queue.async { if case .success(let store)? = result { store.teardown() } }
     }
 
-    @objc private func backgrounded() { cancelReads() }
+    @objc private func backgrounded() {
+        cancellation.paused()
+        queue.async { (try? self.loaded?.get())?.cancelInvalidated() }
+    }
 
     func navigationChanged() {
         cancellation.documentChanged()
@@ -105,6 +113,20 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
     private static func reject(_ call: CAPPluginCall, _ error: Error) {
         let code = SecureStoreFailure.code(error).rawValue
         call.reject(code, code)
+    }
+
+    @objc func takeMigrationNotice(_ call: CAPPluginCall) {
+        // Capture configuration before moving to the storage queue. Remote builds do not consume it.
+        let bundled = SuiteOrigin.isBundled(serverURL: bridge?.config.serverURL, localURL: bridge?.config.localURL)
+        queue.async {
+            do {
+                guard bundled else { call.resolve(["signInAgain": false]); return }
+                let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                          appropriateFor: nil, create: true)
+                let notice = try SecureStoreMigration(support: support, keys: SecureStoreMigrationKeychain()).takeNotice()
+                call.resolve(["signInAgain": notice])
+            } catch { Self.reject(call, error) }
+        }
     }
 
     @objc func status(_ call: CAPPluginCall) {
@@ -158,7 +180,10 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
                 let value = try SecureStoreValidation.value(call.options["value"])
                 let presence = try SecureStoreValidation.boolean(call.options["userPresence"])
                 let version = try SecureStoreValidation.version(call.options["version"])
-                call.resolve(["version": try self.store().set(key: key, value: value, userPresence: presence, version: version)])
+                let store = try self.store()
+                // sst-72th: the native preference wins over a page that asks for an ungated write.
+                let gated = presence || (SecureStoreUnlockPreference.enabled && store.userPresence)
+                call.resolve(["version": try store.set(key: key, value: value, userPresence: gated, version: version)])
             } catch { Self.reject(call, error) }
         }
     }
@@ -184,6 +209,52 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
 
+    @objc func unlockPreference(_ call: CAPPluginCall) {
+        queue.async { call.resolve(["enabled": SecureStoreUnlockPreference.enabled]) }
+    }
+
+    @objc func setUnlockPreference(_ call: CAPPluginCall) {
+        let enabled: Bool
+        do { enabled = try SecureStoreValidation.boolean(call.options["enabled"]) }
+        catch { Self.reject(call, error); return }
+        queue.async {
+            let userPresence = (try? self.store())?.userPresence ?? false
+            // Turning it on, keeping it off, or a device that cannot check presence: no prompt.
+            guard !enabled, SecureStoreUnlockPreference.enabled, userPresence else {
+                SecureStoreUnlockPreference.set(enabled)
+                call.resolve(["enabled": enabled])
+                return
+            }
+            DispatchQueue.main.async {
+                self.confirmOwner { result in
+                    self.queue.async {
+                        switch result {
+                        case .success:
+                            SecureStoreUnlockPreference.set(false)
+                            call.resolve(["enabled": false])
+                        case .failure(let error): Self.reject(call, error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The device owner confirms turning unlock off: biometrics or the passcode, in the foreground only.
+    private func confirmOwner(_ completion: @escaping (Result<Void, SecureStoreFailure>) -> Void) {
+        dispatchPrecondition(condition: .onQueue(.main))
+        guard bridge?.webView?.window?.windowScene?.activationState == .foregroundActive else {
+            completion(.failure(.background))
+            return
+        }
+        let context = LAContext()
+        context.touchIDAuthenticationAllowableReuseDuration = 0
+        context.evaluatePolicy(.deviceOwnerAuthentication,
+                               localizedReason: NSLocalizedString("Turn off unlock for Solid Suite", comment: "Secure store unlock preference prompt")) { success, error in
+            completion(success ? .success(()) : .failure(SecureStoreAuthenticationSession.failure(error)))
+        }
+    }
+
     @objc func cancel(_ call: CAPPluginCall) {
         cancelReads()
         queue.async {
@@ -193,15 +264,25 @@ public class SuiteSecureStorePlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
-/// Cancels reads at every main-frame commit before forwarding to Capacitor. All other optional
-/// callbacks keep Capacitor's selector availability and Objective-C message forwarding intact.
+/// sst-72th: the unlock preference, kept natively and out of the WebView's reach. While it is on and
+/// the device supports user presence, the plugin gates every write whatever the page asks for.
+/// Turning it off needs the device owner to authenticate. Read and written on the plugin's queue.
+enum SecureStoreUnlockPreference {
+    static let key = "org.jeswr.suite.securestore.unlock"
+    static var enabled: Bool { return UserDefaults.standard.bool(forKey: key) }
+    static func set(_ enabled: Bool) { UserDefaults.standard.set(enabled, forKey: key) }
+}
+
+/// Cancels reads when a main-frame load starts and again when it commits, before forwarding to
+/// Capacitor. All other optional callbacks keep Capacitor's selector availability and Objective-C
+/// message forwarding intact.
 final class SecureStoreNavigationGuard: NSObject, WKNavigationDelegate {
     private weak var inner: (NSObject & WKNavigationDelegate)?
-    private let committed: () -> Void
+    private let replaced: () -> Void
 
-    init(inner: NSObject & WKNavigationDelegate, committed: @escaping () -> Void) {
+    init(inner: NSObject & WKNavigationDelegate, replaced: @escaping () -> Void) {
         self.inner = inner
-        self.committed = committed
+        self.replaced = replaced
     }
 
     override func responds(to selector: Selector!) -> Bool {
@@ -212,22 +293,28 @@ final class SecureStoreNavigationGuard: NSObject, WKNavigationDelegate {
         return inner?.responds(to: selector) == true ? inner : nil
     }
 
+    /// Also when the next page is only requested, and the old one, itself still loading, reads on:
+    /// `isLoading` does not change then. In-page moves never come here.
+    func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        replaced()
+        inner?.webView?(webView, didStartProvisionalNavigation: navigation)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        committed()
+        replaced()
         inner?.webView?(webView, didCommit: navigation)
     }
 }
 
-/// Adds early cancellation alongside the definitive commit hook. URL changes cover navigation,
-/// redirects and history changes; loading covers reloads whose URL stays identical.
-/// Cancellation is deliberately conservative and starts before commit. The callback invalidates
-/// tickets synchronously, then enqueues prompt cleanup without waiting for the storage queue.
+/// Adds early cancellation alongside the definitive commit hook, when a load or reload starts.
+/// It never watches the URL: a page that moves within itself (the app's router, or tidying the
+/// address after sign-in) is still the same document, and cancelling its own read of the saved
+/// sign-in showed the person an ended session (sst-5rq8). The callback invalidates tickets
+/// synchronously, then enqueues prompt cleanup without waiting for the storage queue.
 final class SecureStoreNavigationObserver {
-    private let urlObservation: NSKeyValueObservation
     private let loadingObservation: NSKeyValueObservation
 
     init(webView: WKWebView, navigated: @escaping () -> Void) {
-        urlObservation = webView.observe(\.url, options: [.new]) { _, _ in navigated() }
         loadingObservation = webView.observe(\.isLoading, options: [.new]) { _, change in
             if change.newValue == true { navigated() }
         }

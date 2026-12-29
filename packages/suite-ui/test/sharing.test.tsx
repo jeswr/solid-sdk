@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -144,6 +145,82 @@ describe("people validation", () => {
       validatePersonEntry("bram@example.com", [{ ...contact, webId: "javascript:alert(1)" }]).valid,
     ).toBe(false);
   });
+  it("asks which person is meant when several contacts have the same email", () => {
+    const other = { ...contact, webId: "https://bram.elsewhere/profile#me", displayName: "Bram T" };
+    expect(validatePersonEntry("bram@example.com", [contact, contact])).toMatchObject({
+      valid: true,
+    });
+    render(<Picker people={[contact, other]} />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bram@example.com" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toContain("Choose the person you mean");
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
+      "bram.elsewhere",
+    );
+  });
+  it("chooses the one matching name on Enter, with no arrow key or repeated press", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: " BrAM " } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter", repeat: true });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.keyDown(input, { key: "Enter" });
+    const selected = screen.getByRole("list", { name: "Selected people" });
+    expect(within(selected).getByText(`Account ID: ${contact.webId}`)).toBeDefined();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+  it.each([
+    "",
+    "bram@ex",
+    "bram.example",
+    "Bram",
+  ])("never guesses from an empty, partial address or dismissed search (%s)", (query) => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: query } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    if (query === "Bram") fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+  });
+  it("takes the sole visible name on Enter without first needing an arrow", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bram" } });
+    expect(screen.getAllByRole("option")).toHaveLength(1);
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
+      contact.webId,
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    expect((input as HTMLInputElement).value).toBe("");
+  });
+  it.each([
+    "",
+    "bram@",
+    "https://",
+    "bram",
+  ])("does not guess when a name is empty, looks like an address or the list was closed (%s)", (value) => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    if (value) fireEvent.change(input, { target: { value } });
+    if (value === "bram") fireEvent.keyDown(input, { key: "Escape" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getByRole("alert")).toBeDefined();
+  });
   it("selects a contact using keyboard and renders the supplied profile and Account ID", () => {
     render(<Picker />);
     const input = screen.getByRole("combobox");
@@ -251,6 +328,56 @@ describe("people validation", () => {
     expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain(
       "Bram from profile",
     );
+  });
+  it("matches the account ID, which is shown, and an email only from its start", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    const found = (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      return screen.queryAllByRole("option").length;
+    };
+    expect(found("bram")).toBe(1);
+    expect(found("bram@ex")).toBe(1);
+    expect(found("bram.example/")).toBe(1);
+    expect(found("example.com")).toBe(0);
+  });
+  it("finds people by name first, then by the part of an address that is theirs", () => {
+    const at = (id: string, displayName: string) => ({
+      webId: `https://${id}/profile/card#me`,
+      displayName,
+    });
+    render(
+      <Picker
+        people={[
+          at("ana.pod.example", "Ana Vale"),
+          at("pod.example/carlos", "C. Ruiz"),
+          at("oscar.pod.example", "Oscar Lind"),
+          at("cg.pod.example", "Carol Green"),
+        ]}
+        useProfile={() => ({ loading: false })}
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    const found = (query: string) => {
+      fireEvent.change(input, { target: { value: query } });
+      return screen
+        .queryAllByRole("option")
+        .map((option) => option.querySelector("strong")?.textContent);
+    };
+    // Every address here ends in "/profile/card#me".
+    expect(found("Car")).toEqual(["Carol Green", "Oscar Lind", "C. Ruiz"]);
+    expect(found("green")).toEqual(["Carol Green"]);
+    expect(found("cg")).toEqual(["Carol Green"]);
+    expect(found("profile")).toEqual([]);
+    expect(found("https://ana.pod.example/profile/card#me")).toEqual(["Ana Vale"]);
+  });
+  it("says who was chosen, not that they were added", () => {
+    render(<Picker />);
+    const input = screen.getByRole("combobox");
+    fireEvent.change(input, { target: { value: "bram" } });
+    fireEvent.click(screen.getByRole("option"));
+    expect(screen.getByRole("status").textContent).toBe("Bram Kerst chosen");
   });
   it("updates search results when a filtered contact's profile resolves or changes", () => {
     const updates = new Map<string, (profile: SharingProfile) => void>();
@@ -410,6 +537,55 @@ describe("people validation", () => {
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onOpenChange).toHaveBeenCalledWith(false);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  // AUTHORED-BY Claude Opus 5.6
+  it("floats suggestions in the top layer, inside the modal dialog they belong to", async () => {
+    // jsdom has no popovers: record what a browser would be asked to do.
+    const shown = new Set<HTMLElement>();
+    const prototype = HTMLElement.prototype;
+    prototype.showPopover = vi.fn(function (this: HTMLElement) {
+      shown.add(this);
+    });
+    prototype.hidePopover = vi.fn(function (this: HTMLElement) {
+      shown.delete(this);
+    });
+    try {
+      const onOpenChange = vi.fn();
+      render(
+        <Dialog.Root defaultOpen onOpenChange={onOpenChange}>
+          <Dialog.Portal>
+            <Dialog.Content onOpenAutoFocus={(event) => event.preventDefault()}>
+              <Dialog.Title>Share a file</Dialog.Title>
+              <Dialog.Description>Choose who can access this file.</Dialog.Description>
+              <Picker />
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>,
+      );
+      const input = screen.getByRole("combobox", { name: "Add people" });
+      act(() => input.focus());
+      const list = screen.getByRole("listbox");
+      expect(shown.has(list)).toBe(true);
+      expect((list as HTMLElement & { popover: string }).popover).toBe("manual");
+      expect(list.style.top).not.toBe("");
+      // Still the dialog's own content, so neither aria-hidden nor inert, and not "outside" it.
+      expect(screen.getByRole("dialog").contains(list)).toBe(true);
+      expect(list.closest("[aria-hidden='true'], [inert]")).toBeNull();
+      // A press on the list or its scrollbar does not take focus from the field.
+      expect(fireEvent.mouseDown(list)).toBe(false);
+
+      fireEvent.keyDown(input, { key: "Escape" });
+      expect(shown.size).toBe(0);
+      expect(onOpenChange).not.toHaveBeenCalled();
+      fireEvent.keyDown(input, { key: "ArrowDown" });
+      expect(shown.has(list)).toBe(true);
+      fireEvent.click(screen.getByRole("option", { name: /Bram/ }));
+      expect(shown.size).toBe(0);
+      expect(screen.getByRole("list", { name: "Selected people" }).textContent).toContain("Bram");
+    } finally {
+      Reflect.deleteProperty(prototype, "showPopover");
+      Reflect.deleteProperty(prototype, "hidePopover");
+    }
   });
   it("lets Tab leave empty suggestions without the dialog stealing focus on blur", async () => {
     const user = userEvent.setup();
@@ -746,6 +922,12 @@ describe("consent", () => {
 });
 
 describe("permission rows", () => {
+  it("leaves the date out when it is unknown", () => {
+    const { rerender } = render(<PermissionRow {...permission} since="3 May 2026" />);
+    expect(document.body.textContent).toContain("Access since 3 May 2026");
+    rerender(<PermissionRow {...permission} since="" />);
+    expect(document.body.textContent).not.toMatch(/Access since|unknown/i);
+  });
   it.each([
     true,
     false,
@@ -941,10 +1123,12 @@ describe("sharing button styles", () => {
         <DropZoneOverlay folderName="Documents" onFiles={vi.fn()} disabled={disabled} />
       </>,
     );
+    // Muted text can't be read on the primary colour, so an unavailable button leaves it.
+    const fill = disabled ? "rgb(211, 211, 211)" : "rgb(0, 0, 255)";
     expectStyle(screen.getByRole("button", { name: "Upload files" }), {
-      "background-color": "rgb(0, 0, 255)",
+      "background-color": fill,
       color: disabled ? "rgb(128, 128, 128)" : "rgb(255, 255, 255)",
-      "border-top-color": "rgb(0, 0, 255)",
+      "border-top-color": fill,
       "padding-top": "4px",
       "padding-bottom": "4px",
       cursor: disabled ? "default" : "pointer",
@@ -1040,5 +1224,219 @@ describe("accessibility", () => {
         ),
       ).toEqual([]);
     });
+  }
+});
+
+it("labels a group recipient picker separately from people", () => {
+  render(
+    <PeoplePicker
+      label="Add groups"
+      addLabel="Add group"
+      contacts={{ people: [], state: { kind: "ready" } }}
+      value={[]}
+      onChange={() => {}}
+      query=""
+      onQueryChange={() => {}}
+      useProfile={() => ({ loading: false })}
+    />,
+  );
+  expect(screen.getByRole("combobox", { name: "Add groups" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add group" })).toBeTruthy();
+});
+
+describe("contacts without an account", () => {
+  const amir = { displayName: "Amir Vale", emails: ["amir.vale@example.org"] };
+  function WithoutAccount({
+    people = [],
+    found = [amir],
+  }: {
+    people?: SharingPerson[];
+    found?: (typeof amir)[];
+  }) {
+    const [value, onChange] = useState<SharingPerson[]>([]);
+    const [query, onQueryChange] = useState("");
+    return (
+      <PeoplePicker
+        contacts={{ people, withoutAccount: found, state: { kind: "ready" } }}
+        {...{ value, onChange, query, onQueryChange }}
+        useProfile={() => ({ loading: false })}
+        instead={(person) => (
+          <a href={`/mail/compose?to=${person.emails?.[0]}`}>Email {person.displayName}</a>
+        )}
+      />
+    );
+  }
+  const type = (value: string) => {
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value } });
+    return input;
+  };
+  it("does not build the address book or request profiles just to open a dialog", () => {
+    const profile = vi.fn(useProfile);
+    render(
+      <PeoplePicker
+        contacts={{ people: [contact], state: { kind: "ready" } }}
+        value={[]}
+        onChange={() => {}}
+        query=""
+        onQueryChange={() => {}}
+        useProfile={profile}
+        openOnFocus={false}
+      />,
+    );
+    const input = screen.getByRole("combobox");
+    const suggestions = screen.getByRole("listbox", { hidden: true });
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(profile).not.toHaveBeenCalled();
+    expect(suggestions.childElementCount).toBe(0);
+    fireEvent.focus(input);
+    fireEvent.keyDown(input, { key: "ArrowDown" });
+    expect(profile).toHaveBeenCalledWith(contact.webId);
+    expect(screen.getByRole("option", { selected: true }).textContent).toContain(
+      "Bram from profile",
+    );
+    fireEvent.blur(input);
+    // Keep mounted options when Tab leaves the input, so the dialog won't take focus.
+    expect(suggestions.hidden).toBe(true);
+    expect(suggestions.childElementCount).toBe(1);
+  });
+  it("can wait for a click, a key or a letter before it lists anybody", () => {
+    function Waiting() {
+      const [query, onQueryChange] = useState("");
+      return (
+        <PeoplePicker
+          contacts={{ people: [], state: { kind: "ready" } }}
+          value={[]}
+          onChange={() => {}}
+          {...{ query, onQueryChange }}
+          useProfile={() => ({ loading: false })}
+          openOnFocus={false}
+        />
+      );
+    }
+    render(<Waiting />);
+    const input = screen.getByRole("combobox");
+    fireEvent.focus(input);
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(input);
+    expect(input.getAttribute("aria-expanded")).toBe("true");
+  });
+  // AUTHORED-BY Claude Opus 5.6
+  it("says how many people were found, and keeps the list out of the Tab order", () => {
+    render(
+      <WithoutAccount
+        people={[{ webId: "https://ann.example/profile/card#me", displayName: "Amira Khan" }]}
+      />,
+    );
+    const statuses = () => screen.getAllByRole("status").map((status) => status.textContent);
+    type("ami");
+    expect(statuses()).toContain("2 results");
+    type("amira");
+    expect(statuses()).toContain("1 result");
+    // Browsers put a scrolling list in the Tab order, where it has no name and nothing to do.
+    expect(screen.getByRole("listbox").tabIndex).toBe(-1);
+    expect(screen.getByRole("listbox").getAttribute("tabindex")).toBe("-1");
+  });
+  it("asks who is meant when somebody with an account has the same email", () => {
+    const ann = {
+      webId: "https://ann.example/#me",
+      displayName: "Ann Vale",
+      emails: ["amir.vale@example.org"],
+    };
+    render(<WithoutAccount people={[ann]} />);
+    const input = type("Amir.Vale@example.org");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.getByRole("alert")).toBeTruthy();
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+  });
+  it.each(["Amir", "vale", "amir.vale@"])("finds them by %s and says why", (typed) => {
+    render(<WithoutAccount />);
+    expect(screen.queryByText("Amir Vale")).toBeNull();
+    type(typed);
+    expect(screen.getByRole("option").textContent).toContain("No Solid account yet");
+    expect(screen.queryByText(/No results/)).toBeNull();
+  });
+  it.each([
+    ["a click", (_input: HTMLElement) => fireEvent.click(screen.getByRole("option"))],
+    ["Enter on what was typed", (input: HTMLElement) => fireEvent.keyDown(input, { key: "Enter" })],
+    [
+      "the arrow keys",
+      (input: HTMLElement) => {
+        fireEvent.keyDown(input, { key: "ArrowDown" });
+        fireEvent.keyDown(input, { key: "Enter" });
+      },
+    ],
+    ["the button", () => fireEvent.click(screen.getByRole("button", { name: "Add person" }))],
+  ])("offers what to do instead after %s, and never adds them", (_how, press) => {
+    render(<WithoutAccount />);
+    const input = type("amir.vale@example.org");
+    press(input);
+    expect(
+      screen.getByText("Amir Vale has no Solid account yet, so they can't be added here."),
+    ).toBeDefined();
+    expect(screen.getByRole("link", { name: "Email Amir Vale" })).toBeDefined();
+    expect(screen.queryByRole("list", { name: "Selected people" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(input.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.change(input, { target: { value: "b" } });
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+  it("speaks of names, not http addresses, when a name is typed", () => {
+    render(
+      <WithoutAccount people={[{ webId: "https://amira.example/me", displayName: "Amira" }]} />,
+    );
+    const input = type("Nobody");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toBe(
+      "No contact has this name. Enter an account ID to add someone else",
+    );
+    type("ami");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toBe("Choose the person you mean from the list");
+    expect(screen.getAllByRole("option")).toHaveLength(2);
+    type("https:nowhere");
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(screen.getByRole("alert").textContent).toContain("starting with http://");
+  });
+});
+
+it("keeps the search field in view however many people are chosen, and shows the newest", () => {
+  const style = document.createElement("style");
+  style.textContent = readFileSync("src/styles/sharing.css", "utf8");
+  document.head.append(style);
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(3000);
+  const chosen = Array.from({ length: 51 }, (_, index) => ({
+    webId: `https://person-${index}.example/me`,
+    displayName: `Person ${index}`,
+  }));
+  const picker = (value: SharingPerson[]) => (
+    <PeoplePicker
+      contacts={{ people: [], state: { kind: "ready" } }}
+      value={value}
+      onChange={() => {}}
+      query=""
+      onQueryChange={() => {}}
+      useProfile={() => ({ loading: false })}
+    />
+  );
+  try {
+    const view = render(picker(chosen.slice(0, 50)));
+    const list = screen.getByRole("list", { name: "Selected people" });
+    expect(getComputedStyle(list).overflowY).toBe("auto");
+    expect(style.textContent).toMatch(/\.su-chosen \{[^}]*max-height: min\(/);
+    expect(list.contains(screen.getByRole("combobox"))).toBe(false);
+    list.scrollTop = 0;
+    view.rerender(picker(chosen));
+    expect(list.scrollTop).toBe(3000);
+    // Taking somebody away leaves the list where the person was looking.
+    list.scrollTop = 40;
+    view.rerender(picker(chosen.slice(1)));
+    expect(list.scrollTop).toBe(40);
+  } finally {
+    height.mockRestore();
+    style.remove();
   }
 });

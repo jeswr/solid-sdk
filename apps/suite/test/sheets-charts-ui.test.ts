@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { Button } from "@jeswr/suite-ui";
@@ -403,4 +404,346 @@ it("keeps the chart when an engine closes while the editor is open", async () =>
   await ui.render(h(ChartWorkspace, { engine: missingSetter, snapshot: initial }));
   await submit();
   expect(readCharts(f.engine.snapshot()).charts).toEqual([spec]);
+});
+
+it("refuses to insert a chart of cells with no numbers, and says why", async () => {
+  const f = fixture();
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Insert chart"));
+  await fill("Data range (A1)", "A1:A3");
+  await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "Those cells have no numbers. Choose a range with numbers.",
+  );
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  await fill("Data range (A1)", "A1:B3");
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toHaveLength(1);
+  await ui.unmount();
+});
+
+it("opens as a side panel on request, and starts a chart from the menu", async () => {
+  const f = fixture();
+  const onClose = vi.fn();
+  const actions = { current: null as { start(): void } | null };
+  const props = { engine: f.engine, snapshot: source(), onClose, actions };
+  const ui = await mount(h(ChartWorkspace, { ...props, open: false }));
+  expect(document.querySelector('[aria-label="Charts"]')).toBeNull();
+  await ui.render(h(ChartWorkspace, { ...props, open: true }));
+  expect(document.body.textContent).toContain("Select the cells to plot");
+  await act(() => actions.current?.start());
+  expect(document.activeElement).toBe(field("Chart title"));
+  await fill("Chart title", "From the menu");
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toHaveLength(1);
+  await click(document.querySelector('[aria-label="Close charts"]') as HTMLButtonElement);
+  expect(onClose).toHaveBeenCalledOnce();
+  await ui.unmount();
+  const reader = await mount(
+    h(ChartWorkspace, { engine: null, snapshot: source(), readOnly: true }),
+  );
+  expect(document.body.textContent).toContain("This spreadsheet has no charts.");
+  await reader.unmount();
+});
+
+it("starts from the whole table around one cell, with its name and a look at the chart", async () => {
+  const f = fixture();
+  f.engine.selection = () => ({ sheetId: "data", range: "B2" });
+  f.engine.table = () => ({ range: "A1:B3" }) as ReturnType<NonNullable<SheetEngine["table"]>>;
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Insert chart"));
+  expect(field("Data range (A1)").value).toBe("A1:B3");
+  const title = field("Chart title") as HTMLInputElement;
+  expect(title.value).toBe("Value by Month");
+  expect(document.activeElement).toBe(title);
+  // The first letter typed takes the place of the suggestion.
+  expect([title.selectionStart, title.selectionEnd]).toEqual([0, title.value.length]);
+  const sketch = () => document.querySelectorAll(".sht-chart-sketch rect").length;
+  expect(sketch()).toBe(2);
+  const stack = () =>
+    [...document.querySelectorAll("label")]
+      .find((label) => label.textContent?.startsWith("Stack"))
+      ?.querySelector("input") as HTMLInputElement;
+  await fill("Chart type", "bar");
+  expect(stack().closest("label")?.textContent).toContain("Stack the bars");
+  await fill("Chart type", "column");
+  await click(stack());
+  expect(stack().checked).toBe(true);
+  await click(stack());
+  await click(stack());
+  await fill("Data range (A1)", "nonsense");
+  expect(sketch()).toBe(0);
+  await fill("Data range (A1)", "A1:B3");
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toMatchObject([
+    { title: "Value by Month", stacked: true, range: "A1:B3" },
+  ]);
+  delete f.engine.table;
+  await click(button("Insert chart"));
+  expect(field("Data range (A1)").value).toBe("B2");
+  await ui.unmount();
+});
+
+it.each([
+  "Insert",
+  "Apply",
+])("requires two numeric series for a combined chart on %s", async (save) => {
+  const data = withCharts(source(), save === "Insert" ? [] : [spec]);
+  const f = fixture(data);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: data }));
+  await click(button(save === "Insert" ? "Insert chart" : "Edit chart"));
+  await fill("Chart type", "combo");
+  const range = field("Data range (A1)");
+  expect(button(save).disabled).toBe(true);
+  expect(
+    document.getElementById(range.getAttribute("aria-describedby") ?? "")?.textContent,
+  ).toContain("Choose at least two columns with numbers.");
+  expect(document.querySelector(".sht-chart-sketch")).toBeNull();
+  await fill("Data range (A1)", "A1:C3");
+  expect(button(save).disabled).toBe(true);
+  await submit();
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  await fill("Series from", "rows");
+  await fill("Data range (A1)", "A1:B2");
+  expect(button(save).disabled).toBe(true);
+  expect(document.body.textContent).toContain("Choose at least two rows with numbers.");
+  await fill("Data range (A1)", "A1:B3");
+  expect(button(save).disabled).toBe(false);
+  expect(document.querySelector(".sht-chart-sketch circle")).not.toBeNull();
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toMatchObject([{ type: "combo", series: "rows" }]);
+  await ui.unmount();
+});
+
+it("rechecks both series against the current cells before saving a combined chart", async () => {
+  const f = fixture();
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Insert chart"));
+  await fill("Chart type", "combo");
+  await fill("Series from", "rows");
+  expect(button("Insert").disabled).toBe(false);
+  const data = source();
+  const { data: sheet } = data.sheets as Record<string, Snapshot>;
+  if (!sheet) throw new Error("Expected sheet");
+  sheet.cellData = { 0: { 0: { v: "Month" } }, 1: { 1: { v: 32 } } };
+  f.engine.load(data);
+  await submit();
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("two rows with numbers");
+  await fill("Chart type", "column");
+  expect(document.querySelector('[role="alert"]')).toBeNull();
+  await ui.unmount();
+});
+
+it("offers stacking, trend lines and the combined kind where they apply", async () => {
+  const f = fixture(withCharts(source(), [spec]));
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Edit chart"));
+  const box = (text: string) =>
+    [...document.querySelectorAll("label")]
+      .find((label) => label.textContent === text)
+      ?.querySelector("input") as HTMLInputElement | undefined;
+  await fill("Chart type", "area");
+  expect(box("Stack the areas")).toBeDefined();
+  expect(box("Show trend line")).toBeUndefined();
+  await fill("Chart type", "combo");
+  expect(box("Stack the columns")).toBeUndefined();
+  const type = field("Chart type");
+  expect(type.querySelector("option:checked")?.textContent).toBe("Column and line");
+  expect(document.getElementById(type.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
+    "The last series is the line.",
+  );
+  await fill("Chart type", "line");
+  expect(type.getAttribute("aria-describedby")).toBeNull();
+  await click(box("Show trend line") as Element);
+  expect(box("Show trend line")?.checked).toBe(true);
+  await click(box("Show trend line") as Element);
+  expect(box("Show trend line")?.checked).toBe(false);
+  await click(box("Show trend line") as Element);
+  await submit();
+  expect(readCharts(f.engine.snapshot()).charts).toEqual([{ ...spec, type: "line", trend: true }]);
+  expect(document.querySelector("desc")?.textContent).toContain("Trend of Value: 10 to 20.");
+  expect(document.querySelectorAll("path[stroke-dasharray]")).toHaveLength(1);
+  await ui.unmount();
+});
+
+it("draws an area without an outline of its own", async () => {
+  const values = chartValues(source(), "data", "A1:B3");
+  const ui = await mount(h(ChartSvg, { spec: { ...spec, type: "area" }, values }));
+  const area = document.querySelector("path[data-mark]") as Element;
+  expect([area.getAttribute("stroke"), area.getAttribute("fill-opacity")]).toEqual(["none", "0.3"]);
+  await ui.unmount();
+});
+
+it("says what is under the pointer", async () => {
+  const ui = await mount(h(ChartSvg, { spec, values: chartValues(source(), "data", "A1:B3") }));
+  const svg = document.querySelector("svg") as SVGSVGElement;
+  const point = (target: Element) =>
+    act(() => {
+      target.dispatchEvent(
+        new window.PointerEvent("pointermove", { bubbles: true, clientX: 10, clientY: 90 }),
+      );
+    });
+  const bar = document.querySelector("[data-mark]") as Element;
+  // Nothing is measured before it is on screen.
+  svg.getScreenCTM = () => null;
+  await point(bar);
+  expect(document.querySelector(".sht-chart-tip")).toBeNull();
+  svg.getScreenCTM = () => ({ inverse: () => ({ a: 1, d: 1, e: 0, f: 0 }) }) as DOMMatrix;
+  await point(bar);
+  expect(document.querySelector(".sht-chart-tip")?.textContent).toBe("Jan, Value: 10");
+  await point(svg);
+  expect(document.querySelector(".sht-chart-tip")).toBeNull();
+  await point(bar);
+  await act(() => {
+    svg.dispatchEvent(new window.PointerEvent("pointerout", { bubbles: true }));
+  });
+  expect(document.querySelector(".sht-chart-tip")).toBeNull();
+  await ui.unmount();
+});
+
+it("identifies each chart that needs a newer reader beside the ones it can draw", async () => {
+  const data = {
+    ...source(),
+    charts: {
+      version: 1,
+      entries: [
+        spec,
+        { ...spec, id: "a", title: "By region", type: "radar" },
+        { ...spec, id: "b", title: "Forecast", type: "line", trend: { kind: "curve" } },
+        { ...spec, id: "c", title: "Totals", series: "pivot" },
+        { ...spec, id: "d", title: "Overview", palette: ["blue"] },
+        { ...spec, id: "e", title: "", place: { anchor: "below" } },
+      ],
+    },
+  };
+  const f = fixture(data);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: data }));
+  for (const title of ["By region", "Forecast", "Totals", "Overview", "Untitled chart"]) {
+    const card = document.querySelector(`article[aria-label="${title}"]`);
+    expect(card?.textContent).toContain("This version of Sheets can’t draw this chart.");
+    expect(card?.querySelector("svg, button")).toBeNull();
+  }
+  expect(document.querySelector('article[aria-label="Revenue"] svg')).not.toBeNull();
+  await click(button("Edit chart"));
+  await fill("Chart title", "Income");
+  await submit();
+  expect(f.engine.snapshot().charts).toEqual({
+    version: 1,
+    entries: [{ ...spec, title: "Income" }, ...data.charts.entries.slice(1)],
+  });
+  await ui.unmount();
+});
+
+it("leaves a chart collection from a newer version untouched and explains it", async () => {
+  const data = { ...source(), charts: { version: 2, content: [spec] } };
+  const f = fixture(data);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: data }));
+  expect(button("Insert chart").disabled).toBe(true);
+  expect(document.body.textContent).toContain("newer version");
+  await ui.unmount();
+});
+
+it("checks the chart limit again before saving a draft", async () => {
+  const f = fixture(source());
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Insert chart"));
+  const full = withCharts(
+    source(),
+    Array.from({ length: 100 }, (_, i) => ({ ...spec, id: String(i) })),
+  );
+  f.engine.load(full);
+  await submit();
+  expect(f.engine.snapshot()).toEqual(full);
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("100");
+  await ui.unmount();
+});
+
+it("preserves newer settings received during a chart edit on apply and delete", async () => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "My draft");
+  const newer = { ...source(), charts: { version: 1, entries: [{ ...spec, axis: "log" }] } };
+  f.engine.load(newer);
+  await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("can’t draw");
+  await click(button("Delete chart"));
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  expect(f.engine.snapshot()).toEqual(newer);
+  expect(field("Chart title").value).toBe("My draft");
+  await ui.unmount();
+});
+
+it("keeps a chart draft open when its title was changed elsewhere", async () => {
+  const f = fixture(withCharts(source(), [spec]));
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: source() }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "My title");
+  const newer = withCharts(source(), [{ ...spec, title: "Their title" }]);
+  f.engine.load(newer);
+  await submit();
+  expect(f.engine.snapshot()).toEqual(newer);
+  expect(field("Chart title").value).toBe("My title");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("changed");
+  await ui.unmount();
+});
+
+it("keeps the draft available when another tab removes the chart", async () => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "My new title");
+  f.engine.load(withCharts(source(), []));
+  await submit();
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("removed");
+  expect(document.querySelector<HTMLInputElement>('input[value="My new title"]')).not.toBeNull();
+  expect(f.engine.setCharts).not.toHaveBeenCalled();
+  await ui.unmount();
+});
+
+it("checks the live chart before deleting it from the editor", async () => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "Working title");
+  const incoming = { ...spec, title: "Revised title" };
+  f.engine.load(withCharts(source(), [incoming]));
+  await click(button("Delete chart"));
+  expect(readCharts(f.engine.snapshot()).charts).toEqual([incoming]);
+  expect(field("Chart title").value).toBe("Working title");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("chart changed");
+});
+
+it("allows deletion after changing a draft that still has the same source", async () => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "Draft");
+  await click(button("Delete chart"));
+  expect(readCharts(f.engine.snapshot()).charts).toEqual([]);
+});
+
+it.each([
+  "range",
+  "sheet",
+])("keeps both chart ranges when the %s moves after typing starts", async (change) => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Data range (A1)", "A1:B");
+  const live = withCharts(source(), [
+    { ...spec, range: "A1:B7", sheetId: change === "range" ? "data" : "other" },
+  ]);
+  await f.changed(live);
+  await fill("Data range (A1)", "A1:B5");
+  await submit();
+  expect(f.engine.snapshot()).toEqual(live);
+  expect(field("Data range (A1)").value).toBe("A1:B5");
+  expect(document.querySelector('[role="alert"]')?.textContent).toContain("changed");
 });

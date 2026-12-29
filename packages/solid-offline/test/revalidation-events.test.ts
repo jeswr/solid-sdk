@@ -44,6 +44,7 @@ const outcomes = [
   { name: '200', status: 200, event: 'updated' },
   { name: '403', status: 403, event: 'updated' },
   { name: '404', status: 404, event: 'updated' },
+  { name: '410', status: 410, event: 'updated' },
   { name: '500', status: 500, event: 'revalidate-failed' },
   { name: 'network error', status: 0, event: 'revalidate-failed' },
   { name: 'offline', status: -1, event: 'revalidate-failed' },
@@ -129,7 +130,12 @@ describe.each(['start', 'terminal', 'both'] as const)('%s broadcast failure', (f
     ]);
   });
 
-  it.each(['Delete', '403', '404'] as const)('still purges revoked bytes on %s', async (path) => {
+  it.each([
+    'Delete',
+    '403',
+    '404',
+    '410',
+  ] as const)('still purges revoked bytes on %s', async (path) => {
     const deps = await setup();
     const broadcast = broadcaster();
     deps.broadcast.postMessage = broadcast.postMessage;
@@ -202,6 +208,10 @@ describe.each([
       );
     }
     await done;
+    if (outcome.status === 410) {
+      expect(await deps.meta.getByUrl(URL)).toEqual([]);
+      expect(deps.cache.size).toBe(0);
+    }
     // An unsolicited 304 to an unconditional listing request does not confirm its bytes.
     const event =
       path === 'listing' && outcome.status === 304 ? 'revalidate-failed' : outcome.event;

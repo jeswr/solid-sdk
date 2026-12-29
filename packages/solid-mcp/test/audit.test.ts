@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory as df, Parser, Store } from "n3";
 import { afterEach, expect, it, vi } from "vitest";
 import { auditSpecialRead } from "../src/audit.js";
@@ -42,6 +43,13 @@ it("does not write an audit for ordinary data", async () => {
   await auditSpecialRead(pod, true, CLIENT, "Personalisation", [`${PD}Contact`]);
   expect(write).not.toHaveBeenCalled();
   expect(purposeDenied([]).isError).toBe(true);
+});
+
+it("reports a missing category alongside denied financial data", () => {
+  expect(purposeDenied(["", `${PD}Financial`, ""])).toEqual({
+    isError: true,
+    content: [{ type: "text", text: "purpose denied: Financial, uncategorized" }],
+  });
 });
 
 it("protects missing ancestors and replaces orphan public ACLs before writing data", async () => {
@@ -179,6 +187,17 @@ it("does not treat an unreadable monthly log as absent", async () => {
   const write = vi.spyOn(pod, "write");
   await expect(audit(pod)).rejects.toThrow("HTTP 403");
   expect(write.mock.calls.some(([target]) => target === url())).toBe(false);
+});
+
+it("refuses a monthly audit ACL served with an unsupported media type", async () => {
+  const pod = fixture();
+  const acl = memoryAclUrl(ROOT, url());
+  const existing = encoder.encode("Existing ACL with unsupported media type");
+  await pod.write(acl, existing, "text/plain", {});
+  const write = vi.spyOn(pod, "write");
+  await expect(audit(pod)).rejects.toThrow("Audit protection unavailable");
+  expect(write.mock.calls.some(([target]) => target === acl || target === url())).toBe(false);
+  expect((await pod.read(acl)).body).toEqual(existing);
 });
 
 it("verifies that a successful write actually persisted the activity", async () => {

@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { type ControlStatement, fromRdf, toRdf } from "@jeswr/agent-model";
+// AUTHORED-BY Claude Opus 5.6
+import { bindingLimits, type ControlStatement, fromRdf, toRdf } from "@jeswr/agent-model";
 import { DCT } from "@jeswr/agent-model/vocab";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import {
@@ -93,7 +94,12 @@ export async function readControlVerificationMethod(
   }
 }
 
-/** Verify the owner's assertion key and complete signed graph before interpreting control claims. */
+/**
+ * Verify the owner's assertion key and complete signed graph before interpreting control claims.
+ * With `lapsedLimits`, a SetBindingState past its expiry still verifies when it limits an
+ * account, and only its limiting fields are returned. Every reader that enforces or shows
+ * account settings must set it: a limit stands until the owner permits the action again.
+ */
 export async function verifyControlStatement(
   document: string,
   options: {
@@ -101,6 +107,7 @@ export async function verifyControlStatement(
     ownerWebId: string;
     webIdKeyResolver: WebIdKeyResolver;
     now: () => Date;
+    lapsedLimits?: boolean;
   },
 ): Promise<ControlStatementResult> {
   const fail = (
@@ -144,11 +151,12 @@ export async function verifyControlStatement(
       return fail("signature");
     const statement = controlClaims(claims, options.id);
     if (statement.attributedTo !== options.ownerWebId) return fail("attribution");
-    if (
-      !validInstant(statement.expires) ||
-      !(Date.parse(statement.expires) > options.now().getTime())
-    )
-      return fail("expired");
+    const now = options.now().getTime();
+    if (!validInstant(statement.expires) || !Number.isFinite(now)) return fail("expired");
+    if (!(Date.parse(statement.expires) > now)) {
+      const limits = options.lapsedLimits ? bindingLimits(statement) : undefined;
+      return limits ? { valid: true, statement: limits } : fail("expired");
+    }
     return { valid: true, statement };
   } catch {
     return fail("malformed");

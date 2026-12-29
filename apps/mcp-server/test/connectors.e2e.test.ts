@@ -506,12 +506,13 @@ async function claudeSession(client: Client, account: Awaited<ReturnType<typeof 
     privateChildren.some((entry) => entry.url.startsWith(`${account.podRoot}private/pkg`)),
   ).toBe(false);
   expect(root.some((entry) => entry.url.startsWith(`${account.podRoot}private/pkg`))).toBe(false);
-  // sst-5ax.38 will reserve agent/context too. Pin today's exposure explicitly.
+  // sst-5ax.38: the shared context is walled off from generic tools; context_read serves it.
   expect(
-    (await json(client, "pod_list", { container: `${account.podRoot}agent/context/` })).some(
-      (entry: { url: string }) => entry.url === context,
-    ),
-  ).toBe(true);
+    await text(client, "pod_list", { container: `${account.podRoot}agent/context/` }, true),
+  ).toBe("Personal data requires a purpose-limited tool");
+  expect(await text(client, "pod_read", { url: context }, true)).toBe(
+    "Personal data requires a purpose-limited tool",
+  );
   expect(
     await text(client, "pod_read", { url: `${account.podRoot}private/pkg/mcp-policy.ttl` }, true),
   ).toBe("Personal data requires a purpose-limited tool");
@@ -554,8 +555,6 @@ for (const mode of ["Client ID Metadata Document", "RFC 7591 DCR"] as const) {
   });
 }
 
-it.todo("sst-5ax.38: agent/context wall hides agent internals from generic pod tools and listings");
-
 describe("ChatGPT developer-mode connector / app", () => {
   it("registers the exact callback, enforces public-client metadata and returns search/fetch shapes", async () => {
     const metadata = await discovery();
@@ -595,15 +594,31 @@ describe("ChatGPT developer-mode connector / app", () => {
       });
     }
     const writes = new Set([
+      "bookmarks_add",
+      "bookmarks_update",
+      "calendar_add",
+      "calendar_update",
+      "contacts_add",
+      "contacts_update",
+      "item_remove",
+      "notes_add",
+      "notes_update",
+      "tasks_add",
+      "tasks_update",
       "pod_write",
       "solid_write",
       "memory_remember",
       "memory_forget",
       "chat_save",
     ]);
-    for (const name of writes) expect(tools.some((tool) => tool.name === name)).toBe(true);
+    // Personal reads may append a private audit entry, so they are not read-only either.
+    const auditedReads = new Set(["memory_recall", "address_get", "health_query"]);
+    for (const name of [...writes, ...auditedReads])
+      expect(tools.some((tool) => tool.name === name)).toBe(true);
     for (const tool of tools)
-      expect(tool.annotations?.readOnlyHint, tool.name).toBe(!writes.has(tool.name));
+      expect(tool.annotations?.readOnlyHint, tool.name).toBe(
+        !writes.has(tool.name) && !auditedReads.has(tool.name),
+      );
     const chat = conversation("chatgpt");
     const saved = await json(client, "chat_save", chat);
     // Generic notes are deliberately outside protected PKG memory. A filename match

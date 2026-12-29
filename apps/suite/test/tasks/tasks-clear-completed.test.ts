@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { useSyncExternalStore } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { StoredProject, StoredTask } from "../../src/apps/tasks/lib/model/store";
@@ -35,12 +36,14 @@ vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
     useSyncExternalStore(cache.subscribe, cache.getSnapshot);
     return api();
   },
+  useTasksNow: () => api,
 }));
 
 import { toast } from "@jeswr/suite-ui";
 import { DeleteCompletedButton } from "../../src/apps/tasks/components/delete-completed";
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
 import { CompletedView } from "../../src/apps/tasks/components/views/completed-view";
+import { pendingDeletes } from "../../src/apps/tasks/state/actions";
 import { deleteCompletedTasks } from "../../src/apps/tasks/state/bulk-actions";
 
 const success = vi.mocked(toast.success);
@@ -128,10 +131,19 @@ it("disables the sidebar entry with a keyboard-reachable explanation, then enabl
   expect(success).not.toHaveBeenCalled();
 });
 
+/** The project select follows the date range in Completed's filters. */
+async function chooseHome(host: HTMLElement) {
+  const select = [...host.querySelectorAll("select")].at(-1) as HTMLSelectElement;
+  await act(() => {
+    select.value = project.url;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+
 it("offers deletion in Completed only when filtered to a project, and explains an empty project", async () => {
   const { host } = await mount(h("main", null, h(CompletedView)));
   expect(host.textContent).not.toContain("Delete completed tasks");
-  await click(button("Home", host));
+  await chooseHome(host);
   expect((button("Delete completed tasks", host) as HTMLButtonElement).disabled).toBe(true);
   await act(() => (button("Delete completed tasks", host).parentElement as HTMLElement).focus());
   await vi.waitFor(() =>
@@ -155,7 +167,7 @@ it("deletes completed resources beyond pagination with one Undo while retaining 
   await cache.createTask(inbox, { title: "Other project", state: "closed", endedAt: now });
   const before = cache.getSnapshot().views;
   const { host } = await mount(h("main", null, h(CompletedView)));
-  await click(button("Home", host));
+  await chooseHome(host);
   await confirm();
   expect(success).toHaveBeenCalledOnce();
   expect(success.mock.calls[0]?.[0]).toBe("Deleted 51 tasks");
@@ -340,6 +352,25 @@ it.each([
   expect(notice(error).description).toContain(
     change === "reopen" ? "Kept 1 open sub-task" : "Kept 2 changed tasks",
   );
+});
+
+it("counts a batch that deliberately kept a changed task as finished on account switch (dec16 L3)", async () => {
+  const solo = await create("Solo");
+  deleteCompletedTasks(project, api());
+  const closing = notice();
+  // Reopened elsewhere during the Undo window: the refreshed batch keeps it.
+  await cache.store.updateTask(solo, (task) => {
+    task.state = "open";
+  });
+  let settled: boolean | undefined;
+  await act(async () => {
+    closing.onAutoClose?.();
+    settled = await pendingDeletes(cache).settle();
+  });
+  expect(pod.files.has(solo.url)).toBe(true);
+  expect(notice().description).toContain("Kept 1 changed task");
+  expect(error).not.toHaveBeenCalled();
+  expect(settled).toBe(true);
 });
 
 it("deletes a completed subtree in descendant order", async () => {
@@ -586,4 +617,22 @@ it.each([
       .slice(pod.requests.findIndex((request) => request.method === "DELETE") + 1)
       .some((request) => request.method === "GET" && request.url === item.url),
   ).toBe(true);
+});
+
+// Review L5: a filtered Completed view still deletes every completed task.
+it("says it deletes all completed tasks when the view shows only some", async () => {
+  await create("Done 1");
+  await create("Done 2");
+  await mount(h(DeleteCompletedButton, { project, shown: 1 }));
+  await click(button("Delete completed tasks"));
+  const dialog = document.querySelector('[role="alertdialog"]') as Element;
+  expect(dialog.textContent).toContain(
+    "This deletes all 2 completed tasks in Home, not only the 1 shown.",
+  );
+  await click(button("Cancel", dialog));
+  await mount(h(DeleteCompletedButton, { project, shown: 2 }));
+  await click(button("Delete completed tasks", document.body.lastElementChild as Element));
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+    "They'll be removed from Home.",
+  );
 });

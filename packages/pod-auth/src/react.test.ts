@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 // Adapted from solid-auth-core/test/react.test.tsx (AUTHORED-BY Claude Fable 5).
 import { webcrypto } from "node:crypto";
 import { act, createElement, StrictMode, useEffect } from "react";
@@ -10,6 +12,7 @@ import {
   type AuthEventType,
   createPodAuth,
   type Identity,
+  InjectedFetchError,
   type PodAuth,
 } from "./index.js";
 import { PodAuthProvider, type PodAuthSession, usePodAuth } from "./react.js";
@@ -29,9 +32,15 @@ class FakeAuth implements PodAuth {
   deferred = Promise.withResolvers<Identity | null>();
   listeners = new Map<AuthEventType, Set<(event: AuthEvent) => void>>();
   fetch = vi.fn(async () => new Response("authenticated")) as typeof fetch;
+  nonInteractiveFetch = vi.fn(async () => new Response("background")) as typeof fetch;
+  fetchFor = vi.fn(() => this.fetch);
   restore = vi.fn(() => this.deferred.promise);
   identity = async () => this.current;
   remembered = async () => [];
+  retireIfOwnedBy: PodAuth["retireIfOwnedBy"] = async () => ({
+    retired: false,
+    reason: "no-grant",
+  });
   loginError: unknown;
   logoutError: unknown;
   login = vi.fn(async () => {
@@ -98,6 +107,7 @@ test("provider restores identity once in StrictMode, mirrors external lifecycle 
   expect(session.webId).toBe(identity.webId);
   const handles = { fetch: session.fetch, login: session.login, logout: session.logout };
   expect(await (await session.fetch("https://pod.example/private")).text()).toBe("authenticated");
+  expect(session.nonInteractiveFetch).toBe(auth.nonInteractiveFetch);
   await act(async () => {
     auth.emit("expired", null);
   });
@@ -303,4 +313,13 @@ test("hook outside a provider throws a targeted error", async () => {
       root!.render(createElement(Probe));
     }),
   ).rejects.toThrow("inside a <PodAuthProvider>");
+});
+
+test("a refusal by the host's transport during restore is reported without ending the page", async () => {
+  const auth = new FakeAuth();
+  await mount(auth);
+  const refusal = new InjectedFetchError(new Error("origin not approved"));
+  await act(async () => auth.deferred.reject(refusal));
+  expect(session.status).toBe("unauthenticated");
+  expect(session.error).toBe(refusal.message);
 });

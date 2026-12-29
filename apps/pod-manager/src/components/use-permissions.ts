@@ -76,7 +76,8 @@ async function loadConnectedApps(
   };
   const access = await new WacPermissionsBackend(podFetch).listApps(ctx);
   const identities = await Promise.all(
-    access.map((app) => fetchAppIdentity(app.agentId, podFetch)),
+    // Identity documents are public: read them without the session's credential.
+    access.map((app) => fetchAppIdentity(app.agentId)),
   );
   const apps: ConnectedApp[] = access
     .map((app, i) => ({

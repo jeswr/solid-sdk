@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // Independent re-read of the access documents the SDK role layer just fetched. The SDK's
@@ -156,7 +157,11 @@ function isAcp(dataset: DatasetCore): boolean {
   );
 }
 function principal(subject: Subject): string {
-  return subject.kind === "agent" ? subject.webId : subject.kind;
+  return subject.kind === "agent"
+    ? subject.webId
+    : subject.kind === "group"
+      ? `group:${subject.group}`
+      : subject.kind;
 }
 function governs(resource: string, target: string): boolean {
   return resource === target || (resource.endsWith("/") && target.startsWith(resource));
@@ -195,6 +200,37 @@ function normalized(modes: ReadonlySet<Mode> | undefined): string {
   return [...values].sort().join(" ");
 }
 
+/** Every principal with raw access is in `grants` at the role its modes map to; nobody else. */
+function assertRoles(
+  rows: ReadonlyMap<string, Set<Mode>>,
+  kind: ResourceKind,
+  grants: readonly RoleGrant[],
+  allowComments = false,
+): void {
+  const roles = new Map(
+    grants.map((grant) => [
+      grant.agent.type === "webid"
+        ? grant.agent.id
+        : grant.agent.type === "group"
+          ? `group:${grant.agent.id}`
+          : grant.agent.type,
+      grant.role,
+    ]),
+  );
+  if (
+    rows.size !== roles.size ||
+    [...rows].some(([id, modes]) => {
+      if (
+        allowComments &&
+        normalized(modes) === "append read" &&
+        grants.some(({ agent }) => agent.type === "webid" && agent.id === id)
+      )
+        return roles.get(id) !== "commenter";
+      return roles.get(id) !== (modesToRole(modes, kind) ?? null);
+    })
+  )
+    throw new SharingError(UNMAPPED);
+}
 function check(
   target: string,
   kind: ResourceKind,
@@ -202,17 +238,7 @@ function check(
   grants: readonly RoleGrant[],
 ): { contentsDiffer: boolean } {
   const own = effective(target, documents, "resource");
-  const roles = new Map(
-    grants.map((grant) => [
-      grant.agent.type === "webid" ? grant.agent.id : grant.agent.type,
-      grant.role,
-    ]),
-  );
-  if (
-    own.size !== roles.size ||
-    [...own].some(([id, modes]) => roles.get(id) !== (modesToRole(modes, kind) ?? null))
-  )
-    throw new SharingError(UNMAPPED);
+  assertRoles(own, kind, grants);
   if (kind !== "folder") return { contentsDiffer: false };
   const members = effective(target, documents, "members");
   return {
@@ -239,4 +265,59 @@ export async function verifyAccess(
   } catch (error) {
     throw error instanceof SharingError ? error : new SharingError(UNMAPPED, { cause: error });
   }
+}
+
+/**
+ * `verifyAccess` for a folder whose own and contents access differ: each scope's effective
+ * access must be exactly the roles shown for that scope (sst-uo4.4).
+ */
+export async function verifyScopedAccess(
+  target: string,
+  documents: () => Promise<readonly AccessCapture[]>,
+  folder: readonly RoleGrant[],
+  contents: readonly RoleGrant[],
+  commentFolder?: string,
+): Promise<void> {
+  try {
+    const captured = await documents();
+    assertRoles(
+      effective(target, captured, "resource"),
+      "folder",
+      folder,
+      target === commentFolder,
+    );
+    assertRoles(effective(target, captured, "members"), "folder", contents);
+  } catch (error) {
+    throw error instanceof SharingError ? error : new SharingError(UNMAPPED, { cause: error });
+  }
+}
+
+/** A named person may add to this particular folder and only read what is in
+ * it. All other rights must be the same on both scopes, and fully represented.
+ * This check is only for a comments container with its own WAC document. */
+export function verifyCommentAccess(
+  target: string,
+  document: AccessCapture,
+  contents: readonly RoleGrant[],
+) {
+  if (document.resource !== target || isAcp(document.dataset)) throw new SharingError(UNMAPPED);
+  const folder = effective(target, [document], "resource");
+  const members = effective(target, [document], "members");
+  assertRoles(members, "folder", contents);
+  const viewers = new Set(
+    contents.flatMap(({ agent, role }) =>
+      agent.type === "webid" && role === "viewer" ? [agent.id] : [],
+    ),
+  );
+  const appenders = new Set<string>();
+  for (const [id, modes] of folder) {
+    if (viewers.has(id) && normalized(modes) === "append read") {
+      appenders.add(id);
+      modes.delete("append");
+    }
+    if (normalized(modes) !== normalized(members.get(id))) throw new SharingError(UNMAPPED);
+  }
+  assertRoles(folder, "folder", contents);
+  if (!appenders.size) throw new SharingError(UNMAPPED);
+  return appenders;
 }

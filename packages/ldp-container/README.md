@@ -38,10 +38,16 @@ itself (including query/fragment and slashless aliases) are always omitted. `all
 controls the overall scope check and cannot relax strict container containment. Container
 classification uses the URL pathname's trailing slash.
 
-Supply a single-container dataset: `ContainerDataset` selects its first container subject
-(the first `ldp:contains` subject), independently of `containerUrl`. Mixed-container datasets
-are unsupported. `containerUrl` supplies relative-IRI resolution and the containment boundary;
-it does not select a subject from the dataset.
+Membership is what the dataset states of `containerUrl`; statements about any other subject are
+ignored, so an answer that also describes other things cannot replace or add to the listing.
+Servers spell addresses differently: when the dataset does not name the container exactly as
+requested, a subject that differs only in its trailing slash or percent-encoding counts. After a
+redirect within `scope`, `readContainerMembers` reads the listing of the address it ended at.
+
+`containedResources(dataset, containerUrl)` is the same selection without the URL checks. It returns
+`@solid/object` `Resource`s, for callers that need the listed metadata (name, size, dates) and
+apply their own checks. Use it rather than `ContainerDataset.container`, which returns whichever
+container the dataset yields first.
 
 Import scope guards directly from `@jeswr/guarded-fetch`. Callers retain application-specific
 filters, compatibility guards, any stricter read limits, and sorting.
@@ -56,10 +62,18 @@ drop invalid optional values, including fractional or non-finite sizes. Invalid 
 throw `RangeError`. It performs no I/O or pod-scope checks: callers validate HTTP(S) and scope
 policy and select the complete listing before replacing a cached graph.
 
-The generation inputs are `codegen/listing.ontology.ttl`, `codegen/listing.shapes.ttl`, and
-`codegen.config.json`. This is a local synthetic-listing profile over standard LDP/DCT/POSIX
-terms, with no federation-sector profile to narrow. Fields are sets so repeated entries
-retain all supplied values; text sanitization is disabled to preserve literal contents.
+The model is a release of the Folder listings ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from LDP, Dublin Core or the POSIX file status vocabulary, and the ontology
+says only which of them this package's files need, and in what form. To change the model, change it
+in Concord, pull the release, then run `pnpm run codegen --update-lock`. Never edit
+`codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
+
+`codegen.config.json` is the other generation input. There is no federation-sector profile to
+narrow. The release says each field may be absent ("at least 0"), as the hand-written shapes did.
+Fields are sets so repeated entries retain all supplied values; text sanitization is disabled to preserve literal contents.
 The facade instantiates generated wrappers without `build()` or `mark()`, so no LDP types
 are inferred. `@jeswr/model-runtime` supplies every accessor; no vocabulary wrapper is handwritten.
 

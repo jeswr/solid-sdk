@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Fable 5
+// AUTHORED-BY Claude Opus 5.5 (zod 4.6 upgrade)
 /**
  * The walkthrough document schema — the single JSON document that drives a whole
  * walkthrough site (landing, chapters, ecosystem map, launcher, compliance lens, deploy
@@ -23,6 +24,12 @@ import { brandingConfigSchema, themeSpecSchema } from "@jeswr/solid-showcase-kit
 import { z } from "zod";
 
 const LOWER_SLUG = /^[a-z0-9-]+$/;
+/**
+ * A public https URL. zod 4.6 lets the `startsWith` check's internal format name replace
+ * `uri` in the emitted JSON Schema (`"format": "starts_with"`); the explicit metadata keeps
+ * the artifact's `format: uri`. Validation is unchanged.
+ */
+const httpsUrl = () => z.url().startsWith("https://").meta({ format: "uri" });
 const ENV_VAR_NAME = /^[A-Z][A-Z0-9_]*$/;
 const ABSOLUTE_PATH = /^\//;
 
@@ -65,7 +72,7 @@ export const quantifiedAnchorSchema = z.object({
   detail: z.string(),
   source: z.object({
     name: z.string(),
-    url: z.url().startsWith("https://"),
+    url: httpsUrl(),
   }),
 });
 
@@ -91,9 +98,9 @@ export const registeredAppSchema = z.object({
     .optional(),
   /**
    * Authenticated pod API routes this app serves (app-relative paths). Declaring any
-   * makes the deploy env matrix require `{envPrefix}_TRUST_FORWARDED_HEADERS` on the
-   * app's project — behind a proxy the proof's bound URL must be computed from the
-   * public host, or every authenticated call fails.
+   * makes the deploy env matrix list `{envPrefix}_PUBLIC_ORIGIN` on the
+   * app's project — callers' proofs are made for the public address, which an app
+   * behind a proxy cannot know by itself.
    */
   podRoutes: z.array(z.string().regex(ABSOLUTE_PATH)).optional(),
 });
@@ -168,7 +175,7 @@ export const complianceCheckSchema = z.object({
   /** The public rule, plain English. */
   rule: z.string(),
   citation: z.string(),
-  citationUrl: z.url().startsWith("https://"),
+  citationUrl: httpsUrl(),
   scene: z.int(),
   /** Must resolve to a chapter whose scene equals `scene`. */
   chapterSlug: z.string(),
@@ -187,7 +194,7 @@ export const complianceLensSchema = z.object({
 export const deployConfigSchema = z.object({
   /** Use-case slug — drives cookie prefix + generated names. */
   slug: z.string().regex(LOWER_SLUG),
-  /** Env-var prefix — drives `{envPrefix}_TRUST_FORWARDED_HEADERS` etc. */
+  /** Env-var prefix — drives `{envPrefix}_PUBLIC_ORIGIN` etc. */
   envPrefix: z.string().regex(ENV_VAR_NAME),
 });
 

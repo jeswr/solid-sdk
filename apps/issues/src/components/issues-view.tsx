@@ -1,12 +1,12 @@
 "use client";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { toast } from "sonner";
 import { useSolidSession } from "@/lib/session-context";
 import { useIssues, type IssueRecord, type ActivityRecord } from "@/lib/use-issues";
 import { Repository } from "@/lib/repository";
-import { setGroupAccess } from "@/lib/sharing";
+import { assignGroupRole } from "@/lib/sharing";
 import { type TrackerLocation } from "@/lib/profile";
 import { ConflictError } from "@/lib/errors";
 import { filterAndSort, facets, DEFAULT_QUERY, type IssueQuery, type SortKey } from "@/lib/filter";
@@ -40,21 +40,19 @@ import { IssueCard, shortWebId, type IssueCardActions } from "@/components/issue
 import { IssuesTable } from "@/components/issues-table";
 import { makeInlineEditController, type EditableField } from "@/lib/inline-edit";
 import type { IssueStatusRef } from "@/lib/workflow-editor";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Input } from "@/components/ui/input";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Card, CardHeader } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { isOwnPodUrl } from "@/lib/own-pod";
 import {
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  Checkbox,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
@@ -62,8 +60,15 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Skeleton,
+  toast,
+} from "@jeswr/suite-ui";
 import {
   AlertCircle,
   ArrowDownUp,
@@ -188,14 +193,19 @@ function automationToast(a: RuleAction): string {
 }
 
 export function IssuesView() {
-  const { profile, trackerUrl, storageUrl, logout } = useSolidSession();
+  const { profile, trackerUrl, storageUrl, logout, selectSharedTracker } = useSolidSession();
   const ownTracker: TrackerLocation = { ownerWebId: profile!.webId, trackerUrl: trackerUrl! };
 
   const [tracker, setTracker] = useState<TrackerLocation>(() => {
     // Re-open the project/tracker this account had open last time.
     try {
       const saved = localStorage.getItem(`${PROJECT_KEY}:${profile!.webId}`);
-      if (saved) return JSON.parse(saved) as TrackerLocation;
+      if (saved) {
+        const last = JSON.parse(saved) as TrackerLocation;
+        if (last.ownerWebId === profile!.webId && isOwnPodUrl(last.trackerUrl, [storageUrl!])) {
+          return last;
+        }
+      }
     } catch {
       /* private mode / corrupt entry */
     }
@@ -203,16 +213,21 @@ export function IssuesView() {
   });
   const switchTracker = useCallback(
     (t: TrackerLocation) => {
+      // A person can keep trackers in several storages; only the chosen one is "own" here.
+      const own = t.ownerWebId === profile!.webId && isOwnPodUrl(t.trackerUrl, [storageUrl!]);
+      selectSharedTracker(own ? null : t.trackerUrl);
       setTracker(t);
+      if (!own) return;
       try {
         localStorage.setItem(`${PROJECT_KEY}:${profile!.webId}`, JSON.stringify(t));
       } catch {
         /* private mode */
       }
     },
-    [profile],
+    [profile, selectSharedTracker, storageUrl],
   );
-  const isOwn = tracker.ownerWebId === profile?.webId;
+  const isOwn =
+    tracker.ownerWebId === profile?.webId && isOwnPodUrl(tracker.trackerUrl, [storageUrl!]);
   // The user's own pod storage root — the live-sync SSRF allow-list. A live
   // WebSocket subscription is only opened against the user's OWN pod (a foreign
   // subscription/socket URL degrades to polling — own-pod.ts). Memoised so the
@@ -348,7 +363,7 @@ export function IssuesView() {
   // whole `issues` object, which `useIssues` rebuilds every render) so this
   // callback's identity is stable and the load effect does NOT re-run on every
   // render (which would loop fetch→setState→render).
-  const { listSavedViews, saveView } = issues;
+  const { listSavedViews, saveView, notifyAssignment } = issues;
   const canCreate = issues.canCreate;
   const loadSavedViews = useCallback(async () => {
     const url = tracker.trackerUrl;
@@ -589,7 +604,7 @@ export function IssuesView() {
   useEffect(() => {
     let live = true;
     void loadActivityLog(commentsUrl ?? "").then((log) => {
-      if (live) setActivity(commentsUrl ? log : []);
+      if (live) setActivity((shown) => (log.length > 0 || shown.length > 0 ? log : shown));
     });
     return () => {
       live = false;
@@ -664,7 +679,7 @@ export function IssuesView() {
         if (values.assignee) {
           void runAutomations({ type: "OnAssigned", url: createdUrl });
           // New issue — no previous assignee (the transition is `-> assignee`).
-          issues.notifyAssignment({ issueUrl: createdUrl, assignee: values.assignee, issueTitle: values.title });
+          notifyAssignment({ issueUrl: createdUrl, assignee: values.assignee, issueTitle: values.title });
         }
       }
     }
@@ -685,7 +700,7 @@ export function IssuesView() {
     onShare: () => setShareResource({ url: issue.url, label: "this issue" }),
     onShareTeam: () =>
       run(
-        () => setGroupAccess(issue.url, profile!.webId, group.iri!, { read: true, write: true, control: false }),
+        () => assignGroupRole(issue.url, profile!.webId, group.iri!, "editor"),
         "Shared with the team",
       ),
     onToggle: () => {
@@ -870,7 +885,7 @@ export function IssuesView() {
         // with the EXACT persisted transition passed by the controller (the new
         // `value` + the pre-edit `original.assignee`), never a racy live-list read.
         // A cleared assignee (value undefined) is a no-op in the Announcer.
-        issues.notifyAssignment({
+        notifyAssignment({
           issueUrl: url,
           assignee: typeof value === "string" && value.length > 0 ? value : undefined,
           previousAssignee: original.assignee,
@@ -878,7 +893,7 @@ export function IssuesView() {
         });
       }
     },
-    [runAutomations, issues.notifyAssignment],
+    [runAutomations, notifyAssignment],
   );
   const { edit: inlineEdit, editStatus: inlineStatusEdit } = makeInlineEditController(
     { getIssues: issues.getIssues, setIssuesLocal: issues.setIssuesLocal, persist: issues.persist, refresh: issues.refresh },
@@ -1638,6 +1653,7 @@ export function IssuesView() {
           onOpenChange={(o) => !o && setShareResource(undefined)}
           resourceUrl={shareResource.url}
           extraResourceUrls={shareResource.extraUrls}
+          memberUrls={shareResource.url === repo.containerUrl ? () => repo.memberUrls() : []}
           ownerWebId={profile.webId}
           title={`Share ${shareResource.label}`}
           description="Grant another person access by their WebID. They can open it from their own app."
@@ -1685,7 +1701,7 @@ export function IssuesView() {
       />
 
       <Dialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(undefined)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md sm:w-md!">
           <DialogHeader>
             <DialogTitle>Delete this issue?</DialogTitle>
             <DialogDescription>
@@ -1714,7 +1730,7 @@ export function IssuesView() {
           issue that still has open blockers — the user may proceed (override) or
           cancel. Never a hard block. */}
       <Dialog open={!!pendingTransition} onOpenChange={(o) => !o && setPendingTransition(undefined)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md sm:w-md!">
           <DialogHeader>
             <DialogTitle>This issue is still blocked</DialogTitle>
             <DialogDescription>
@@ -1749,7 +1765,7 @@ export function IssuesView() {
 
       {/* WIP-limit move warning (#111 P1-1) — advisory, override allowed. */}
       <Dialog open={!!pendingWipMove} onOpenChange={(o) => !o && setPendingWipMove(undefined)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md sm:w-md!">
           <DialogHeader>
             <DialogTitle>Over the WIP limit</DialogTitle>
             <DialogDescription>
@@ -1775,7 +1791,7 @@ export function IssuesView() {
       </Dialog>
 
       <Dialog open={saveViewOpen} onOpenChange={setSaveViewOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md sm:w-md!">
           <DialogHeader>
             <DialogTitle>Save current view</DialogTitle>
             <DialogDescription>Remember the current search, filters, and sort under a name.</DialogDescription>
@@ -1803,7 +1819,7 @@ export function IssuesView() {
           A select field offers its options; other types take a typed input. An
           empty value clears the field on every selected issue. */}
       <Dialog open={!!bulkFieldTarget} onOpenChange={(o) => !o && setBulkFieldTarget(undefined)}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md sm:w-md!">
           <DialogHeader>
             <DialogTitle>Set “{bulkFieldTarget?.label}”</DialogTitle>
             <DialogDescription>
@@ -1857,7 +1873,7 @@ export function IssuesView() {
       </Dialog>
 
       <Dialog open={bulkDeleteOpen} onOpenChange={setBulkDeleteOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md sm:w-md!">
           <DialogHeader>
             <DialogTitle>Delete {selectedVisible.length} issues?</DialogTitle>
             <DialogDescription>

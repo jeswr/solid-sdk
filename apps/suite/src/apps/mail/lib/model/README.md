@@ -1,14 +1,21 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 # Mail model (MAI-00)
 
-Typed RDF models ported from `apps/pod-mail/src/model`; no React or SDK facade imports.
+The RDF model comes from `@jeswr/solid-mail`. Local compatibility modules re-export its
+`Message`, `Thread`, `Folder`, `Attachment`, `MailboxDataset`, well-known folders,
+vocabulary constants and complete-document serializer; `io.ts` re-exports its `parseMailbox`.
+Existing app import paths keep working. The entity wrappers use the package's generated core.
+Reads are stricter on malformed or third-party RDF than the old hand-written model (for
+example a language-tagged subject or an `xsd:date` timestamp drops, and a blank-node message is
+skipped); see the package's [exact divergences](../../../../../../../packages/solid-mail/README.md#exact-divergences).
+Data this app writes is unaffected.
+
 `@jeswr/pod-connectors/mail` owns the shared framework-free MAI-01 path slugs, reserved
-system-folder titles, standard mail IRIs, linear HTML-to-text scanner and MIME address
-conversion. `paths.ts` resolves those relative slugs with `new URL` while preserving its
-existing URL/identifier validation; `vocab.ts` preserves the app's names as re-exports.
-Typed wrappers, MailStore I/O, operations, importer orchestration and Type Index handling
-remain local. The standalone app still uses its older layout without an account segment.
-`Message`, `Thread`, `Folder`, `Attachment` and `TypeIndexDataset` are live typed wrappers.
+system-folder titles, linear HTML-to-text scanner and MIME address conversion. `paths.ts`
+resolves those relative slugs with `new URL` while preserving its existing URL/identifier
+validation. MailStore I/O, operations, importer orchestration, drafts, helpers, paths,
+Type Index handling and HTML text helpers remain local. The standalone app still uses its
+older layout without an account segment. `TypeIndexDataset` remains a local live typed wrapper.
 Use `parseMailbox` and `serialiseToTurtle` for complete-document round trips.
 
 Construct `new MailStore(authenticatedFetch, storageRoot)`. All I/O takes this injected
@@ -18,20 +25,55 @@ Network/parser errors retain their original cause. After any conflict or partial
 Inline JSON-LD contexts are supported; remote contexts and `@import` are rejected before parsing
 because the RDF parser cannot apply the scoped transport to its context loader.
 
-`loadFolders`, `loadThreads` and `loadThread` return hook-free data. Only a missing
-folders container is treated as empty; missing referenced resources surface errors.
+`loadFolders`, `loadThreads` and `loadThread` return hook-free data. A missing folders
+container is treated as empty; referenced documents that return 404 are skipped. Thread
+metadata returning 401, 403 or 410 also degrades to orphan rows; other errors surface.
+Each folder message not covered by a loaded thread gets its own
+single-message row: `{ id: message.value, thread: undefined, messages: [message] }`.
+Real thread rows use the thread IRI as `id`. Paging sorts both kinds together by newest
+message, then `id`, and totals include both. `loadThread` accepts either kind of IRI;
+a message IRI returns exactly that message, even when its `partOfThread` is dangling.
+The client uses `id` for row links and selection, so the existing thread route, read,
+star, label and archive actions operate on the same message without synthetic RDF.
 Folder counts retain message totals/unread counts and add `unreadThreads`, counting
 conversations with any unread member, including replies outside that folder. Pure `folderCounts`,
 `pageThreads` and `threadMessages` also work on cached snapshots. Folder paging loads every
 referenced message in the candidate threads, including replies in other folders, before sorting.
 Paging is stable over the loaded snapshot; it does not imply server paging.
 `setRead`, `setLabel`, `setStarred` and
-`archive` persist conditional mutations. Stars are collection membership; read state is
+`setPlaces` persist conditional mutations. Stars are collection membership; read state is
 `schema:dateRead`. Membership is maintained as folder `schema:hasPart` and message
-`sioc:has_container`, preserving other labels. Cross-document writes are sequential.
+`sioc:has_container`, preserving other labels. They all go through `changeMessages` (`changes.ts`),
+which takes many messages and saves each document once: every message, and the list of every folder
+they join or leave. A save that finds a newer version makes the same change again on that version.
+The result names what failed and why; the rest is done.
+
+`MailStore.keep()` turns on a cache of the documents read (`kept.ts`). `changed(url)` drops one;
+`doubt()` has each compared with its folder's listing (time and size) before it is used again. A
+kept copy is only for showing and for starting a conditional save: the pod refuses an outdated one.
+
+A message is kept in at most one *place*: Inbox, Archive, Spam or Trash (`filing.ts`). `setPlaces`
+lists it in the new place before it leaves the old one, so an interrupted move shows it twice and
+never nowhere; repeating the move finishes it. Sent, Starred and labels are not places: they stay
+on a message in Trash or Spam, but paging, counts, search and suggestions show such mail only in
+Trash or Spam itself. `deleteMessages` deletes only messages kept in the place it is given, Trash
+or Spam; any other message only leaves that place's list. The message document goes first, under
+its validator, so a message put back meanwhile keeps its files. Its own `.eml` and the files stored
+under its own name follow, never another address the document lists, then its conversation and
+folder entries; one failure does not stop the rest.
+
+`createDraft` takes the form's `DraftCreation`, so repeating a failed first save finishes that draft
+instead of adding a copy. `updateDraft` returns the new version even when refiling or retitling
+fails; the next save repeats both.
 
 `importMbox(chunks, storageRoot, account, mintId)` is an async generator over mboxrd bytes,
-including extracted Gmail Takeout mbox files. It decodes MIME with postal-mime, honors
+including extracted Gmail Takeout mbox files, or over several files (`MailSource`), each a mailbox
+or one saved message (`.eml`). `import-hints.ts` holds what mail apps say outside the message: a
+date from `Received` or the separator line when `Date` can't be read (none at all leaves the
+message undated), and, without Gmail labels, the folder and read state from the person's own
+addresses, `X-Mozilla-Status`, `Status` and the name of the mailbox file. `persistImportedMail`
+never overwrites: a message stored before fails with `AlreadyImportedError`, once anything an
+interrupted import left out of its conversation and folders is added. It decodes MIME with postal-mime, honors
 References/In-Reply-To, handles Gmail labels/status, and yields one message plus raw `.eml`
 bytes and attachment binaries. RFC 822 source is preserved after mboxrd unquoting. Each message
 retains decoded HTML as inert `bodyHtml` (`schema:articleBody`); `body` prefers plain text and
@@ -43,8 +85,9 @@ Decoded From/To/Cc display names are retained as typed address metadata, and att
 metadata includes the decoded byte size.
 Generated identifiers use reversible tilde escaping, avoiding encoded path delimiters while
 retaining original Message-IDs and folder titles as metadata. System folders use reserved
-`folders/system:<id>.ttl` documents (for example `system:inbox`); custom label keys retain their
-case and escape colons, so even a custom `system:inbox` label stays distinct. Archive and star
+`folders/system%3A<id>.ttl` documents (the colon is percent-encoded because Community Solid
+Server refuses a literal one; mail stored under the older `system:` spelling still opens); custom label keys retain their
+case and escape colons, so even a custom `system:inbox` label stays distinct. Filing and star
 mutations use the same reserved system documents.
 `sendDemoDraft` conditionally turns an app draft into a Sent message, stamps its send date,
 and updates its thread and both folder memberships (creating Sent when absent), returning the
@@ -86,3 +129,6 @@ pairs. Leading comments and skipped blocks do not consume the visible-text allow
 exceeding either bound sets `truncated`. Compared with the old regex fallback, it drops unfinished markup and
 unclosed script/style/head bodies and decodes uppercase named entities. Valid mail fixtures
 retain their output; the cap and malformed-input behavior prevent hostile rescans.
+
+Search includes orphan rows, tolerating the same unavailable thread metadata as folder lists.
+Counts and paging index message/thread membership once per loaded snapshot.

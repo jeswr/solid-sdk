@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Fable 5
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildActionMetadata } from "./emit.js";
 import { SENT_AT_PATTERN_HASH, SENT_AT_PATTERN_IRI } from "./patterns.js";
@@ -105,5 +107,24 @@ describe("buildActionMetadata (Rule 2 — the outbound sent-at descriptor)", () 
     const inner = built.inlineHtml.replace(/^<script type="application\/ld\+json">\n/, "");
     expect(inner.endsWith("\n</script>")).toBe(true);
     expect(inner.slice(0, -"\n</script>".length)).not.toMatch(/[<>]/);
+  });
+});
+
+describe("buildActionMetadata wire golden (sst-ild.12 phase 1: no byte changes)", () => {
+  it("emits byte-identical JSON-LD for a fixed input", async () => {
+    const built = await buildActionMetadata({
+      sentAt: "2026-07-05T09:12:00Z",
+      sender: "https://agent.example/#me",
+      inReplyTo: "urn:agentic:raw:abc123",
+    });
+    const golden = readFileSync(
+      new URL("../fixtures/wire/action-metadata.golden.txt", import.meta.url),
+      "utf8",
+    );
+    expect(createHash("sha256").update(golden, "utf8").digest("hex")).toBe(
+      "abd27c4923be1fc3d7db9e1c2ef1bbd0dd4469737aa641e7c92cbd4cd8d0f5f1",
+    );
+    expect(built.mimePart.body).toBe(golden);
+    expect(golden).not.toContain("jeswr.org/ns/agentic");
   });
 });

@@ -11,17 +11,22 @@ import {
   writesEnabled,
 } from "./auth.js";
 import { parseBoundedRdf } from "./bounded-rdf.js";
+import { requireContainerCreationBody } from "./container-mutation.js";
 import { limitedBody, mediaType, RDF_MEDIA_TYPES } from "./content.js";
+import { requireWriteConditions } from "./generic-mutation.js";
 import { podOperationFetch, withPodReadMode } from "./pod-operation.js";
 import {
   configurePodSearchLimits,
-  createFetchPodPort,
+  createFetchPodPortWithHead,
   type PodConditions,
   type PodPort,
   registerNativePodRead,
 } from "./pod-port.js";
 
 const solidListings = new AsyncLocalStorage<boolean>();
+// storage-client projects the caller's modes, which cannot tell us what
+// everybody else can read. Keep the raw header scoped to the matching GET.
+const readEvidence = new AsyncLocalStorage<{ target: string; wacAllow?: string }>();
 
 /** Discover Solid or LWS through storage-client, retaining the MCP capability boundary. */
 export function createStoragePodPort(
@@ -29,7 +34,10 @@ export function createStoragePodPort(
   discoveryFetch?: typeof fetch,
 ): PodPort {
   const config = { ...input, podRoot: normalizePodRoot(input.podRoot) };
-  const legacy = createFetchPodPort(config);
+  const legacy = createFetchPodPortWithHead({
+    ...config,
+    ...(discoveryFetch && { publicFetch: discoveryFetch }),
+  });
   let client: Promise<StorageClient> | undefined;
   const transport: typeof fetch = async (url, init) => {
     const request = new Request(url, init);
@@ -52,6 +60,18 @@ export function createStoragePodPort(
         credentials: "omit",
       });
     }
+    // The backend uses manual redirects and attributes status and ETag to
+    // the request URL. Refuse a transport that answered for another document.
+    if (
+      response.redirected ||
+      (response.url && response.url.split("#", 1)[0] !== request.url.split("#", 1)[0])
+    ) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error("Resource redirect refused");
+    }
+    const evidence = readEvidence.getStore();
+    if (evidence && request.method === "GET" && request.url === evidence.target)
+      evidence.wacAllow = response.headers.get("wac-allow") ?? undefined;
     // Keep MCP's RDF allocation/context limits before the Solid backend parses
     // a listing. LWS JSON listings remain opaque JSON, including JSON-LD contexts.
     const type = mediaType(response.headers.get("content-type"));
@@ -104,20 +124,24 @@ export function createStoragePodPort(
       await storage();
       // storage-client rejects 404 responses before exposing their Link headers.
       // Use the same scoped fetch metadata path so absent targets remain discoverable.
-      return (await legacy.head?.(target)) ?? {};
+      return legacy.head(target);
     },
+    audience: legacy.audience,
     async read(url, options) {
       if (url === config.webId && podScopedUrlOrUndefined(config, url) === undefined)
         return legacy.read(url, options);
       const target = requirePodScopedUrl(config, url);
-      const read = await (await storage()).read(target, options);
+      const backend = await storage();
+      const evidence: { target: string; wacAllow?: string } = { target };
+      const read = await readEvidence.run(evidence, () => backend.read(target, options));
       return {
         body: await read.bytes(),
         contentType:
           read.contentType === null
             ? ""
-            : (read.contentType.split(";", 1)[0] ?? "").trim().toLowerCase(),
+            : read.contentType.replace(/;.*/su, "").trim().toLowerCase(),
         etag: read.etag ?? undefined,
+        ...(evidence.wacAllow === undefined ? {} : { wacAllow: evidence.wacAllow }),
         url: requirePodScopedUrl(config, read.url),
         isContainer: read.kind === "container",
       };
@@ -147,6 +171,7 @@ export function createStoragePodPort(
       // storage-client's '*' means unconditional; PodPort's explicit wildcard
       // requires an existing representation. Refuse rather than drop that guard.
       if (cond.ifMatch === "*") throw new Error("Unsupported wildcard update precondition");
+      requireWriteConditions(cond);
       const backend = await storage();
       let result: Awaited<ReturnType<StorageClient["write"]>>;
       if (cond.ifNoneMatch === "*") {
@@ -158,25 +183,7 @@ export function createStoragePodPort(
         if (parsed.search || parsed.hash || /[?#]/u.test(url))
           throw new Error("Invalid create target");
         const container = parsed.pathname.endsWith("/");
-        if (container && body.byteLength) {
-          const dataset = await parseBoundedRdf(
-            new TextDecoder().decode(body),
-            contentType,
-            target,
-          );
-          for (const quad of dataset) {
-            if (
-              quad.subject.value !== target ||
-              quad.predicate.value !== "http://www.w3.org/1999/02/22-rdf-syntax-ns#type" ||
-              quad.object.termType !== "NamedNode" ||
-              !["Container", "BasicContainer", "DirectContainer", "IndirectContainer"].some(
-                (type) => quad.object.value === `http://www.w3.org/ns/ldp#${type}`,
-              ) ||
-              quad.graph.termType !== "DefaultGraph"
-            )
-              throw new Error("Container creation cannot preserve user metadata");
-          }
-        }
+        await requireContainerCreationBody(target, body, contentType);
         const path = target.replace(/\/$/u, "");
         const slash = path.lastIndexOf("/");
         const name = decodeURIComponent(path.slice(slash + 1));
@@ -192,10 +199,12 @@ export function createStoragePodPort(
       } else {
         result = await backend.write(target, body, {
           contentType,
-          ifMatch: cond.ifMatch ?? "*",
+          ifMatch: cond.ifMatch,
         });
       }
-      return { etag: result.etag ?? undefined };
+      // A follow-up HEAD may have seen somebody else's edit. It must
+      // never become the receipt for a conditional cleanup or replacement.
+      return { etag: result.etag && result.etagSource === "response" ? result.etag : undefined };
     },
     async delete(url, cond = {}) {
       const target = mutation(url, cond);

@@ -24,6 +24,10 @@ export function documentUrl(root: string, iri: string): string {
   url.hash = "";
   return assertWithinPodScope(root, url.href);
 }
+function discard(response: Response): void {
+  // Best effort. Cleanup must not delay or replace the original HTTP outcome.
+  void response.body?.cancel().catch(() => {});
+}
 /** Refuse redirects even when an injected adapter followed one; never forward server errors. */
 export async function request(io: AuditFetch, url: string, init: RequestInit): Promise<Response> {
   const response = await io(url, { ...init, redirect: "manual", credentials: "omit" });
@@ -31,8 +35,11 @@ export async function request(io: AuditFetch, url: string, init: RequestInit): P
     response.redirected ||
     (response.url && response.url !== url) ||
     (response.status >= 300 && response.status < 400)
-  )
+  ) {
+    discard(response);
     throw new Error("Audit redirect refused");
+  }
+  if (init.method === "PUT") discard(response);
   return response;
 }
 export async function boundedText(response: Response): Promise<string> {
@@ -46,7 +53,7 @@ export async function boundedText(response: Response): Promise<string> {
       if (chunk.done) break;
       bytes += chunk.value.byteLength;
       if (bytes > 1024 * 1024) {
-        await reader.cancel();
+        void reader.cancel().catch(() => {});
         throw new Error("Audit resource exceeds bound");
       }
       chunks.push(chunk.value);
@@ -62,10 +69,15 @@ export async function readDocument(
   accept = "text/turtle",
 ): Promise<{ body: string; etag: string | null } | undefined> {
   const response = await request(io, url, { headers: { Accept: accept } });
-  if (response.status === 404) return undefined;
-  if (response.status !== 200)
+  if (response.status !== 200) {
+    discard(response);
+    if (response.status === 404) return undefined;
     throw new Error("Audit resource unreadable (auditor needs read access)");
+  }
   const type = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-  if (!accept.split(",").includes(type ?? "")) throw new Error("Unexpected audit media type");
+  if (!accept.split(",").includes(type ?? "")) {
+    discard(response);
+    throw new Error("Unexpected audit media type");
+  }
   return { body: await boundedText(response), etag: response.headers.get("etag") };
 }

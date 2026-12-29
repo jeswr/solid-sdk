@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { isWithinPodScope } from "@jeswr/guarded-fetch";
 import {
   type AddressBookData,
   buildAddressBook,
@@ -12,6 +13,7 @@ import {
   parseAddressBook,
   parseGroup,
 } from "@jeswr/solid-task-model/contacts";
+import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import {
   applyContact,
@@ -26,7 +28,16 @@ import {
   requireName,
   validateContact,
 } from "./data";
-import { type Change, ContactsTransport, replacement, type Snapshot } from "./transport";
+import {
+  type Change,
+  ContactsTransport,
+  ContactsWriteError,
+  INDEX_LIMITS,
+  indexReplacement,
+  PartialWriteError,
+  replacement,
+  type Snapshot,
+} from "./transport";
 
 function requireData<T>(value: T | undefined): T {
   if (value === undefined) throw new TypeError("The document is not the expected contacts type.");
@@ -36,6 +47,21 @@ function requireData<T>(value: T | undefined): T {
 function removeSubject(dataset: Store, id: string): void {
   for (const quad of dataset.match(DataFactory.namedNode(id))) dataset.delete(quad);
 }
+
+/**
+ * The book keeps an index outside its own folder. Everyone who may edit the book can change that,
+ * and an index lists every contact's name, so it is not followed. `repair` points the book back at
+ * the indexes in its folder, over the revision that was read.
+ */
+export class AddressBookIndexError extends Error {
+  constructor(readonly repair: () => Promise<void>) {
+    super("This address book keeps a list of contacts outside its own folder.");
+    this.name = "AddressBookIndexError";
+  }
+}
+
+/** How many times an entry is added to an index that others keep changing. */
+const INDEX_ATTEMPTS = 4;
 
 /**
  * Hook-free SolidOS operations. The caller provisions owner-private contacts/, people/ and
@@ -54,6 +80,11 @@ export class ContactsModel {
     return this.transport.read(doc, (dataset) => requireData(parseAddressBook(doc, dataset)));
   }
 
+  /** The address book in a document that has just been read. */
+  addressBook(document: Snapshot<unknown>): Snapshot<AddressBookData> {
+    return { ...document, data: requireData(parseAddressBook(document.url, document.dataset)) };
+  }
+
   loadContact(id: string): Promise<Snapshot<ContactData>> {
     const doc = this.transport.url(id);
     return this.transport.read(doc, (dataset) => {
@@ -64,17 +95,60 @@ export class ContactsModel {
 
   loadGroup(id: string): Promise<Snapshot<ContactGroupData>> {
     const doc = this.transport.url(id);
-    return this.transport.read(doc, (dataset) => requireData(parseGroup(doc, dataset)));
+    return this.transport.read(
+      doc,
+      (dataset) => requireData(parseGroup(doc, dataset)),
+      undefined,
+      INDEX_LIMITS,
+    );
   }
 
-  loadPeople(book: Snapshot<AddressBookData>) {
-    const url = book.data.nameEmailIndex ?? new URL("people.ttl", book.url).href;
-    return this.transport.read(url, (dataset) => readPeopleIndex(`${book.url}#this`, dataset));
+  private indexUrl(
+    book: Snapshot<AddressBookData>,
+    index: "nameEmailIndex" | "groupIndex",
+    fallback: string,
+  ): string {
+    const url = book.data[index] ?? new URL(fallback, book.url).href;
+    if (!isWithinPodScope(new URL("./", book.url).href, url))
+      throw new AddressBookIndexError(() => this.resetIndexes(book));
+    return this.transport.url(url);
   }
 
-  loadGroups(book: Snapshot<AddressBookData>) {
-    const url = book.data.groupIndex ?? new URL("groups.ttl", book.url).href;
-    return this.transport.read(url, (dataset) => readGroupsIndex(`${book.url}#this`, dataset));
+  private async resetIndexes(book: Snapshot<AddressBookData>): Promise<void> {
+    const dataset = new Store([...book.dataset]);
+    const inside = (url: string | undefined) =>
+      url !== undefined && isWithinPodScope(new URL("./", book.url).href, url) ? url : undefined;
+    new ContactBook(`${book.url}#this`, dataset, DataFactory).setIndexes(
+      inside(book.data.nameEmailIndex),
+      inside(book.data.groupIndex),
+    );
+    await this.transport.commit([replacement(book, dataset)]);
+  }
+
+  /** The documents that list the book's people and labels; throws when one is outside its folder. */
+  indexUrls(book: Snapshot<AddressBookData>) {
+    return {
+      people: this.indexUrl(book, "nameEmailIndex", "people.ttl"),
+      groups: this.indexUrl(book, "groupIndex", "groups.ttl"),
+    };
+  }
+
+  async loadPeople(book: Snapshot<AddressBookData>) {
+    return this.transport.read(
+      this.indexUrl(book, "nameEmailIndex", "people.ttl"),
+      (dataset) => readPeopleIndex(`${book.url}#this`, dataset),
+      undefined,
+      INDEX_LIMITS,
+    );
+  }
+
+  async loadGroups(book: Snapshot<AddressBookData>) {
+    return this.transport.read(
+      this.indexUrl(book, "groupIndex", "groups.ttl"),
+      (dataset) => readGroupsIndex(`${book.url}#this`, dataset),
+      undefined,
+      INDEX_LIMITS,
+    );
   }
 
   async createAddressBook(data: AddressBookData): Promise<void> {
@@ -107,20 +181,74 @@ export class ContactsModel {
     document: { url: string; dataset: Store; etag: null };
     changes: Change[];
   }> {
+    const document = this.personDocument(book, data, url);
+    const changes = [document, await this.planIndexEntry(book, document.url, data.name)];
+    await this.transport.checkSize(changes);
+    return { id: `${document.url}#this`, document, changes };
+  }
+
+  /** The document of a new contact, not yet listed in the people index. */
+  personDocument(book: Snapshot<AddressBookData>, data: ContactData, url: string) {
     validateContact(data);
     const doc = this.transport.url(url);
-    const people = await this.loadPeople(book);
     const dataset = buildPerson(doc, { ...data, inAddressBook: `${book.url}#this` });
     applyContact(new Contact(`${doc}#this`, dataset, DataFactory), data);
+    return { url: doc, dataset, etag: null };
+  }
+
+  /**
+   * List these contacts in the people index with one write. It only adds, so when the index was
+   * changed elsewhere meanwhile it is read again and the write tried again, a few times.
+   */
+  async addIndexEntries(
+    book: Snapshot<AddressBookData>,
+    people: readonly { url: string; name: string }[],
+  ): Promise<void> {
+    for (let attempt = 1; ; attempt++) {
+      const index = await this.loadPeople(book);
+      const listed = new Map(index.data.map(({ id, name }) => [id, name]));
+      const missing = people.filter(({ url, name }) => listed.get(`${url}#this`) !== name);
+      if (!missing.length) return;
+      const dataset = new Store([...index.dataset]);
+      for (const { url, name } of missing) {
+        const entry = new Contact(`${url}#this`, dataset, DataFactory);
+        entry.name = name;
+        entry.inAddressBook = `${book.url}#this`;
+      }
+      try {
+        await this.transport.commit([indexReplacement(index, dataset)]);
+        return;
+      } catch (error) {
+        const changed = error instanceof ContactsWriteError && error.status === 412;
+        if (!changed || attempt === INDEX_ATTEMPTS) throw error;
+      }
+    }
+  }
+
+  /** The people index with this contact in it under `name`. */
+  private async planIndexEntry(
+    book: Snapshot<AddressBookData>,
+    url: string,
+    name: string,
+  ): Promise<Change> {
+    const people = await this.loadPeople(book);
     const index = new Store([...people.dataset]);
-    const entry = new Contact(`${doc}#this`, index, DataFactory);
-    entry.name = data.name;
+    const entry = new Contact(`${url}#this`, index, DataFactory);
+    entry.name = name;
     entry.inAddressBook = `${book.url}#this`;
-    return {
-      id: `${doc}#this`,
-      document: { url: doc, dataset, etag: null },
-      changes: [{ url: doc, dataset, etag: null }, replacement(people, index)],
-    };
+    return indexReplacement(people, index);
+  }
+
+  /** Refuse a contact that would not fit (its own document, or its index entry) before it starts. */
+  async checkFits(
+    book: Snapshot<AddressBookData>,
+    person: { url: string; dataset: DatasetCore },
+    name: string,
+  ): Promise<void> {
+    await this.transport.checkSize([
+      { ...person, etag: null },
+      await this.planIndexEntry(book, person.url, name),
+    ]);
   }
 
   async createContact(
@@ -138,15 +266,48 @@ export class ContactsModel {
     person: Snapshot<ContactData>,
     data: ContactData,
   ): Promise<void> {
-    validateContact(data);
-    const people = await this.loadPeople(book);
+    validateContact(data, person.data);
     const dataset = new Store([...person.dataset]);
     applyContact(new Contact(`${person.url}#this`, dataset, DataFactory), data);
+    const index = await this.planIndexEntry(book, person.url, data.name);
+    try {
+      await this.transport.commit([replacement(person, dataset), index]);
+    } catch (error) {
+      if (!(await this.indexAlreadyNames(book, error, `${person.url}#this`, data.name)))
+        throw error;
+    }
+  }
+
+  /**
+   * Whether an edit whose contact document was saved, but whose index write met a newer index
+   * (412: an index name repair, or another tab, wrote it in between), fully landed anyway: the
+   * index as it is now already lists the contact under the new name.
+   */
+  private async indexAlreadyNames(
+    book: Snapshot<AddressBookData>,
+    error: unknown,
+    id: string,
+    name: string,
+  ): Promise<boolean> {
+    // Partial: the contact document (written first) was saved, the index was not.
+    const cause = error instanceof PartialWriteError ? error.cause : undefined;
+    if (!(cause instanceof ContactsWriteError && cause.status === 412)) return false;
+    const people = await this.loadPeople(book).catch(() => null);
+    return people?.data.some((entry) => entry.id === id && entry.name === name) ?? false;
+  }
+
+  /**
+   * Set the people index's names of these contacts (`id` → name), conditionally on the index as
+   * read. It repairs names an edit left stale when its contact document was saved but the index
+   * write was not (the edit's two writes are not atomic).
+   */
+  async renameIndexEntries(
+    people: Snapshot<readonly { id: string }[]>,
+    names: ReadonlyMap<string, string>,
+  ): Promise<void> {
     const index = new Store([...people.dataset]);
-    const entry = new Contact(`${person.url}#this`, index, DataFactory);
-    entry.name = data.name;
-    entry.inAddressBook = `${book.url}#this`;
-    await this.transport.commit([replacement(person, dataset), replacement(people, index)]);
+    for (const [id, name] of names) new Contact(id, index, DataFactory).name = name;
+    await this.transport.commit([indexReplacement(people, index)]);
   }
 
   async createGroup(
@@ -163,7 +324,10 @@ export class ContactsModel {
     new ContactBook(`${book.url}#this`, index, DataFactory).includesGroup.add(`${doc}#this`);
     const entry = new ContactGroup(`${doc}#this`, index, DataFactory).mark();
     entry.name = data.name;
-    await this.transport.commit([{ url: doc, dataset, etag: null }, replacement(groups, index)]);
+    await this.transport.commit([
+      { url: doc, dataset, etag: null },
+      indexReplacement(groups, index),
+    ]);
     return `${doc}#this`;
   }
 
@@ -185,7 +349,10 @@ export class ContactsModel {
     this.applyMembers(subject, data.members ?? []);
     const index = new Store([...groups.dataset]);
     new ContactGroup(`${group.url}#this`, index, DataFactory).name = data.name;
-    await this.transport.commit([replacement(group, dataset), replacement(groups, index)]);
+    await this.transport.commit([
+      indexReplacement(group, dataset),
+      indexReplacement(groups, index),
+    ]);
   }
 
   async setGroupMembers(
@@ -194,7 +361,7 @@ export class ContactsModel {
   ): Promise<void> {
     const dataset = new Store([...group.dataset]);
     this.applyMembers(new ContactGroup(`${group.url}#this`, dataset, DataFactory), members);
-    await this.transport.commit([replacement(group, dataset)]);
+    await this.transport.commit([indexReplacement(group, dataset)]);
   }
 
   async deleteGroup(
@@ -207,7 +374,7 @@ export class ContactsModel {
       `${group.url}#this`,
     );
     removeSubject(index, `${group.url}#this`);
-    await this.transport.commit([replacement(groups, index), replacement(group)]);
+    await this.transport.commit([indexReplacement(groups, index), replacement(group)]);
   }
 
   async deleteContact(
@@ -230,11 +397,11 @@ export class ContactsModel {
       const group = await this.loadGroup(entry.id);
       const dataset = new Store([...group.dataset]);
       const members = new ContactGroup(`${group.url}#this`, dataset, DataFactory).members;
-      if (members.delete(`${person.url}#this`)) changes.push(replacement(group, dataset));
+      if (members.delete(`${person.url}#this`)) changes.push(indexReplacement(group, dataset));
     }
     const index = new Store([...people.dataset]);
     removeSubject(index, `${person.url}#this`);
-    changes.push(replacement(people, index), replacement(person));
+    changes.push(indexReplacement(people, index), replacement(person));
     return changes;
   }
 

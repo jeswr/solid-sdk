@@ -11,6 +11,8 @@ const FILES = [
   "hostile.js",
   "ios-probes.js",
   "secure-store.js",
+  "early-read.html",
+  "early-read.js",
   "navigation.html",
   "navigation.js",
   "foreign.html",

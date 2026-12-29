@@ -12,6 +12,7 @@ import {
 } from "@jeswr/suite-ui";
 import type { DatasetCore } from "@rdfjs/types";
 import { useEffect, useId, useState } from "react";
+import { mayLeave } from "@/shell/lib/leave-warning";
 import { autoFormFor } from "../../lib/forms/auto-form";
 import type { DataCategory, DataType } from "../../lib/model/domains";
 import { loadTemplate } from "../../lib/templates";
@@ -138,7 +139,8 @@ export function AddManuallySheet({
     <Sheet
       open={open}
       onOpenChange={(value) => {
-        if (!busy) onOpenChange(value);
+        // Escape, the overlay and the close button are easy to hit by accident; Cancel is not.
+        if (!busy && (value || mayLeave())) onOpenChange(value);
       }}
     >
       <SheetContent
@@ -156,7 +158,9 @@ export function AddManuallySheet({
             id={labelId}
             value={type?.id ?? ""}
             disabled={busy || Boolean(saved)}
-            onChange={(event) => setSelected(event.target.value)}
+            onChange={(event) => {
+              if (mayLeave()) setSelected(event.target.value);
+            }}
           >
             {types.map((type) => (
               <option key={type.id} value={type.id}>

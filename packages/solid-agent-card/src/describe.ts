@@ -188,10 +188,11 @@ function buildAgentDescription(descriptor: AgentDescriptor): AgentDescriptionDoc
   }
 
   const quads = builder.quads();
+  const jsonLd = buildJsonLd(descriptor);
   return {
     quads,
     toTurtle: (format?: string) => serialize(quads, format),
-    toJsonLd: () => Promise.resolve(buildJsonLd(descriptor)),
+    toJsonLd: () => Promise.resolve(structuredClone(jsonLd)),
   };
 }
 

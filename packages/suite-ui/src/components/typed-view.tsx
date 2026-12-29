@@ -38,9 +38,7 @@ function Properties({ data, keys }: TypedRendererProps & { keys?: readonly strin
         </div>
       ))}
     </dl>
-  ) : (
-    <p className="suite-muted">No additional details</p>
-  );
+  ) : null;
 }
 function safeImage(value: string): string | undefined {
   if (value.startsWith("/") && !value.startsWith("//")) return value;
@@ -51,6 +49,10 @@ function safeImage(value: string): string | undefined {
     return undefined;
   }
   return safeLink(value);
+}
+/** `imageBlobUrl` hands an SVG over as a data: URL. Only a resolver may supply one, not stored data. */
+function resolvedImage(value: string): string | undefined {
+  return value.startsWith("data:image/svg+xml;base64,") ? value : safeImage(value);
 }
 function Picture({
   data,
@@ -78,7 +80,7 @@ function Picture({
       let src: string | undefined;
       try {
         const result = await resolve(input, controller.signal);
-        src = result ? safeImage(result) : undefined;
+        src = result ? resolvedImage(result) : undefined;
       } catch {
         // Authentication and transport errors keep the same local placeholder.
       }

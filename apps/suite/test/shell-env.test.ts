@@ -8,6 +8,48 @@ afterEach(() => {
   vi.resetModules();
 });
 describe("shell environment", () => {
+  it("accepts only the configured canonical HTTPS /mcp endpoint", () => {
+    expect(
+      parseSuiteEnv({ NEXT_PUBLIC_SUITE_MCP_URL: "https://mcp.example/mcp" })
+        .NEXT_PUBLIC_SUITE_MCP_URL,
+    ).toBe("https://mcp.example/mcp");
+    expect(parseSuiteEnv({}).NEXT_PUBLIC_SUITE_MCP_URL).toBeUndefined();
+  });
+  it.each([
+    "http://mcp.example/mcp",
+    "https://mcp.example/mcp?x=1",
+    "https://mcp.example/mcp?",
+    "https://mcp.example/mcp#x",
+    "https://mcp.example/mcp#",
+    "https://user:secret@mcp.example/mcp",
+    "https://mcp.example/mcp/",
+    "https://mcp.example/other",
+    "https://mcp.example/a/../mcp",
+    "https://mcp.example/%6dcp",
+    "",
+    "/mcp",
+    "javascript:alert(1)",
+  ])("rejects an unsafe assistant server without exposing it: %s", (url) => {
+    try {
+      parseSuiteEnv({ NEXT_PUBLIC_SUITE_MCP_URL: url });
+      expect.fail("Expected invalid assistant URL to fail");
+    } catch (error) {
+      expect(error).toBeInstanceOf(SuiteEnvError);
+      expect((error as SuiteEnvError).fields).toEqual(["NEXT_PUBLIC_SUITE_MCP_URL"]);
+      expect((error as Error).message).toBe("Invalid suite environment: NEXT_PUBLIC_SUITE_MCP_URL");
+    }
+  });
+  it("passes the literal public assistant URL and defaults invalid values independently", async () => {
+    vi.stubEnv("NEXT_PUBLIC_SUITE_MCP_URL", "https://mcp.example/mcp");
+    const first = await import("../src/shell/lib/env");
+    expect(first.suiteEnv().NEXT_PUBLIC_SUITE_MCP_URL).toBe("https://mcp.example/mcp");
+    vi.resetModules();
+    vi.stubEnv("NEXT_PUBLIC_SUITE_MCP_URL", "https://secret:password@mcp.example/mcp");
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const second = await import("../src/shell/lib/env");
+    expect(second.suiteEnv().NEXT_PUBLIC_SUITE_MCP_URL).toBeUndefined();
+    expect(warning.mock.calls.flat().join(" ")).not.toMatch(/secret|password/);
+  });
   it("has conservative capability defaults and the community providers", () => {
     const env = parseSuiteEnv({});
     expect(env).toMatchObject({
@@ -72,6 +114,38 @@ describe("shell environment", () => {
     } catch (error) {
       expect((error as SuiteEnvError).fields).toEqual(Object.keys(record));
     }
+  });
+  it("allows a loopback plain-HTTP identity provider in development only (sst-6d96)", () => {
+    for (const idp of [
+      "http://localhost:3000/",
+      "http://127.0.0.1:3000/",
+      "http://[::1]:3000/",
+      "http://css.localhost/",
+    ]) {
+      expect(
+        parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: idp }, { development: true }).NEXT_PUBLIC_SUITE_IDP,
+      ).toBe(idp);
+      expect(() => parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: idp })).toThrow(SuiteEnvError);
+    }
+    expect(
+      parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: "https://id.example.org/" }, { development: true })
+        .NEXT_PUBLIC_SUITE_IDP,
+    ).toBe("https://id.example.org/");
+    for (const idp of ["http://example.org/", "http://localhost.example.org/", "ftp://localhost/"])
+      expect(() => parseSuiteEnv({ NEXT_PUBLIC_SUITE_IDP: idp }, { development: true })).toThrow(
+        SuiteEnvError,
+      );
+  });
+  it("reads the development flag from NODE_ENV", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("NEXT_PUBLIC_SUITE_IDP", "http://localhost:3000/");
+    const dev = await import("../src/shell/lib/env");
+    expect(dev.suiteEnv().NEXT_PUBLIC_SUITE_IDP).toBe("http://localhost:3000/");
+    vi.resetModules();
+    vi.stubEnv("NODE_ENV", "production");
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const prod = await import("../src/shell/lib/env");
+    expect(prod.suiteEnv().NEXT_PUBLIC_SUITE_IDP).toBeUndefined();
   });
   it("reads literal environment variables once", async () => {
     vi.stubEnv("NEXT_PUBLIC_SUITE_IDP", "https://id.example.org/");

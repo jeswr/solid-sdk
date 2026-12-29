@@ -1,0 +1,29 @@
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix shapes: <https://jeswr.org/ns/pod-type-index/shapes#>.
+
+shapes:0acc31f6ea9e00f0189922f047e5ae00eca01e1302cf2412e588859c1ebca136-TypeRegistration-instance sh:name "instance";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/solid/terms#instance>.
+shapes:219b2868171ee05f657f77577ba056b894a18695eaebbd2641e6a3b212389814-Agent-publicTypeIndex sh:name "publicTypeIndex";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/solid/terms#publicTypeIndex>.
+shapes:37fed821306a3e72dfa84bdb7c6e820c9af0b247eefca93c4fe1052bd03b2e51-Agent-privateTypeIndex sh:name "privateTypeIndex";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/solid/terms#privateTypeIndex>.
+shapes:6e7124356c8c60d14855f4d09946a23319e59f682d0dfe3e2e175543e1c16526-TypeRegistration-forClass sh:name "forClass";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/solid/terms#forClass>.
+shapes:9574437baea862633723eae4716aa2ce37b4c21803e321331d8d0c7a7d59c59c-TypeRegistration-instanceContainer sh:name "instanceContainer";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/solid/terms#instanceContainer>.
+shapes:dd08b7c37eaa067c6cb3b7f6d109d9860d54807a6c2e71e50d2bb12aba399220-Agent-preferencesFile sh:name "preferencesFile";
+    sh:nodeKind sh:IRI;
+    sh:path <http://www.w3.org/ns/pim/space#preferencesFile>.
+<https://jeswr.org/ns/profiles/type-index/shapes#AgentShape> a sh:NodeShape;
+    sh:property shapes:219b2868171ee05f657f77577ba056b894a18695eaebbd2641e6a3b212389814-Agent-publicTypeIndex, shapes:37fed821306a3e72dfa84bdb7c6e820c9af0b247eefca93c4fe1052bd03b2e51-Agent-privateTypeIndex, shapes:dd08b7c37eaa067c6cb3b7f6d109d9860d54807a6c2e71e50d2bb12aba399220-Agent-preferencesFile;
+    sh:targetClass <http://xmlns.com/foaf/0.1/Agent>.
+<https://jeswr.org/ns/profiles/type-index/shapes#TypeIndexShape> a sh:NodeShape;
+    sh:targetClass <http://www.w3.org/ns/solid/terms#TypeIndex>.
+<https://jeswr.org/ns/profiles/type-index/shapes#TypeRegistrationShape> a sh:NodeShape;
+    sh:property shapes:0acc31f6ea9e00f0189922f047e5ae00eca01e1302cf2412e588859c1ebca136-TypeRegistration-instance, shapes:6e7124356c8c60d14855f4d09946a23319e59f682d0dfe3e2e175543e1c16526-TypeRegistration-forClass, shapes:9574437baea862633723eae4716aa2ce37b4c21803e321331d8d0c7a7d59c59c-TypeRegistration-instanceContainer;
+    sh:targetClass <http://www.w3.org/ns/solid/terms#TypeRegistration>.

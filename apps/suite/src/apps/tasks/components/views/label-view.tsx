@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import {
   AlertDialog,
@@ -17,15 +18,19 @@ import { Tag } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useId, useRef, useState } from "react";
 import { labelUnion, labelViewGroups } from "../../lib/views/labels";
+import { failureMessage } from "../../state/offline";
 import { useTasks } from "../../state/tasks-context";
 import { deleteLabel, labelTargets, renameLabel } from "../../state/view-actions";
+import { useSearchedViews } from "../../state/view-search";
 import { LabelColourPicker } from "../label-colour-picker";
 import { CrossProjectView } from "./cross-project-view";
+import { GroupedTasks } from "./grouped-tasks";
 import { ViewGroup } from "./view-group";
 
 export function LabelView({ label }: { label: string }) {
   const tasks = useTasks();
   const router = useRouter();
+  const searched = useSearchedViews();
   const projects = tasks.projects.map((project) => ({
     url: project.url,
     title: project.tracker.title ?? "Project",
@@ -35,7 +40,7 @@ export function LabelView({ label }: { label: string }) {
     (entry) => entry.key === label.toLowerCase(),
   );
   const name = union?.name ?? label;
-  const groups = labelViewGroups(label, tasks.views, projects);
+  const groups = labelViewGroups(label, searched, projects);
   const rows = groups.flatMap((group) => group.tasks);
   const targets = labelTargets(label, tasks.projects);
   const [action, setAction] = useState<"rename" | "delete">();
@@ -57,7 +62,7 @@ export function LabelView({ label }: { label: string }) {
       setFailures(
         result.failed.map(
           ({ item, error }) =>
-            `${item.project.tracker.title ?? "Project"}: ${error instanceof Error ? error.message : "Couldn't save your changes"}`,
+            `${item.project.tracker.title ?? "Project"}: ${failureMessage(error)}`,
         ),
       );
       if (result.done.length)
@@ -115,14 +120,16 @@ export function LabelView({ label }: { label: string }) {
         </div>
       }
     >
-      {groups.map((group) => (
-        <ViewGroup
-          key={group.projectUrl}
-          title={group.projectTitle}
-          rows={group.tasks}
-          collapsible
-        />
-      ))}
+      <GroupedTasks rows={rows}>
+        {groups.map((group) => (
+          <ViewGroup
+            key={group.projectUrl}
+            title={group.projectTitle}
+            rows={group.tasks}
+            collapsible
+          />
+        ))}
+      </GroupedTasks>
       <AlertDialog
         open={Boolean(action)}
         onOpenChange={(open) => {
@@ -149,13 +156,16 @@ export function LabelView({ label }: { label: string }) {
           </AlertDialogHeader>
           <ul className="tsk-label-projects">
             {targets.map(({ project }) => (
-              <li key={project.url}>{project.tracker.title ?? "Project"}</li>
+              <li dir="auto" key={project.url}>
+                {project.tracker.title ?? "Project"}
+              </li>
             ))}
           </ul>
           {action === "rename" && (
             <label className="tsk-label-name" htmlFor={nameId}>
               Label name
               <Input
+                dir="auto"
                 id={nameId}
                 value={nextName}
                 disabled={busy}

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: Explicit fixtures and cardinality assertions establish these entries.
@@ -18,9 +19,11 @@ import {
   RestoreConflictError,
   type RevokeChange,
   type RevokePlan,
+  UncheckedAccessError,
   UnsupportedAccessError,
 } from "../src/apps/home/lib/permissions";
 import { recordsFrom } from "../src/apps/home/lib/permissions/records";
+import { AccessNode } from "../src/apps/home/lib/permissions/vocab";
 import { readWacPolicy } from "../src/apps/home/lib/permissions/walk";
 
 const ROOT = "https://pod.test/alice/";
@@ -235,13 +238,13 @@ describe("pure revoke planning", () => {
     expect(plan.changes).toEqual([expect.objectContaining(change())]);
     expect(planRevoke(row, "all")).toEqual(plan);
     expect(planRevoke({ ...row, lines: [line, line] }, "all")).toEqual(plan);
-    expect(planRevoke(state, "make-private").changes.map((c) => c.subject.kind)).toEqual([
+    expect(planRevoke(state, "make-private", ROOT).changes.map((c) => c.subject.kind)).toEqual([
       "public",
       "authenticated",
     ]);
-    expect(planRevoke(row, "make-private").changes).toEqual([]);
+    expect(planRevoke(row, "make-private", ROOT).changes).toEqual([]);
     const pod = fixture(data);
-    const { undo } = await pod.apply(planRevoke(state, "make-private"));
+    const { undo } = await pod.apply(planRevoke(state, "make-private", ROOT));
     await same(await pod.graph(), body());
     await pod.apply(undo);
     await same(await pod.graph(), data);
@@ -263,6 +266,89 @@ describe("pure revoke planning", () => {
   });
 });
 describe("WAC revocation and inverse plans", () => {
+  it.each([
+    "revoke",
+    "undo",
+  ])("only confirms a WAC %s after reading the changed document", async (operation) => {
+    const pod = fixture();
+    const plan = { changes: [change()] };
+    const attempt = operation === "undo" ? (await pod.apply(plan)).undo : plan;
+    await expect(
+      applyRevoke(attempt, {
+        storage: ROOT,
+        webId: OWNER,
+        fetch: async (input, init) =>
+          init?.method === "PUT" ? new Response(null, { status: 205 }) : pod.fetch(input, init),
+      }),
+    ).rejects.toBeInstanceOf(AclConflictError);
+  });
+  it.each([
+    "combined",
+    "separate",
+    "blank",
+  ])("revokes both equal folder scopes from a merged %s line and Undo restores both", async (kind) => {
+    const graph = new Store([...(await parseRdf(body(""), "text/turtle", { baseIRI: DOC }))]);
+    const rule = (id: string) => {
+      const node = new AccessNode(
+        kind === "blank" ? DataFactory.blankNode(id) : DataFactory.namedNode(`${DOC}#${id}`),
+        graph,
+        DataFactory,
+      );
+      node.values(`${NS.RDF}type`).add(`${ACL}Authorization`);
+      node.values(`${ACL}agent`).add(BOB);
+      node.values(`${ACL}mode`).add(`${ACL}Read`);
+      return node;
+    };
+    const own = rule("bob");
+    own.values(`${ACL}accessTo`).add(ROOT);
+    (kind === "separate" ? rule("members") : own).values(`${ACL}default`).add(ROOT);
+    const data = await serializeTurtle(graph);
+    const state = await snapshot(data);
+    expect(state.rows[0]!.lines).toHaveLength(1);
+    const line = state.rows[0]!.lines[0]!;
+    expect(line.inherited).toBe(false);
+    expect(line.resources.map((r) => r.scope)).toEqual(["resource", "members"]);
+    const plan = planRevoke(line, "line");
+    expect(plan.changes).toHaveLength(2);
+    const pod = fixture(data);
+    const { undo } = await pod.apply(plan);
+    await same(await pod.graph(), body(""));
+    expect(pod.puts()).toHaveLength(1);
+    await pod.apply(undo);
+    await same(await pod.graph(), data);
+  });
+  it.each([
+    "resource",
+    "members",
+  ] as const)("revokes only the selected unequal %s scope and restores it", async (scope) => {
+    const graph = new Store([...(await parseRdf(body(""), "text/turtle", { baseIRI: DOC }))]);
+    for (const [id, predicate, mode] of [
+      ["own", "accessTo", "Read"],
+      ["members", "default", "Write"],
+    ]) {
+      const node = new AccessNode(DataFactory.namedNode(`${DOC}#${id}`), graph, DataFactory);
+      for (const [p, value] of [
+        [`${NS.RDF}type`, `${ACL}Authorization`],
+        [`${ACL}agent`, BOB],
+        [`${ACL}${predicate}`, ROOT],
+        [`${ACL}mode`, `${ACL}${mode}`],
+      ])
+        node.values(p!).add(value!);
+    }
+    const data = await serializeTurtle(graph);
+    const state = await snapshot(data);
+    expect(state.rows[0]!.lines).toHaveLength(2);
+    const line = state.rows[0]!.lines.find((line) => line.folderScope === scope)!;
+    const pod = fixture(data);
+    const { undo } = await pod.apply(planRevoke(line, "line"));
+    const remaining = readWacPolicy(await pod.graph(), ROOT, DOC).grants.filter((g) =>
+      g.who.some((clause) => clause.some((s) => s.kind === "agent" && s.webId === BOB)),
+    );
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]!.appliesTo).toBe(scope === "resource" ? "members" : "resource");
+    await pod.apply(undo);
+    await same(await pod.graph(), data);
+  });
   it("removes a line with If-Match, retains owner control, and undo restores an isomorphic graph", async () => {
     const pod = fixture();
     const before = await pod.graph();
@@ -274,6 +360,17 @@ describe("WAC revocation and inverse plans", () => {
     expect(isomorphic([...before], [...(await pod.graph())])).toBe(true);
     await pod.apply(redo);
     await same(await pod.graph(), body(""));
+  });
+  it("removes a group's line and undo restores it", async () => {
+    const group = `${ROOT}groups/family#us`;
+    const shared = `<#bob> a acl:Authorization; acl:agentGroup <${group}>; acl:accessTo <${ROOT}>; acl:mode acl:Read.`;
+    const pod = fixture(body(shared));
+    const { undo } = await pod.apply({
+      changes: [change({ subject: { kind: "group", group } })],
+    });
+    await same(await pod.graph(), body(""));
+    await pod.apply(undo);
+    await same(await pod.graph(), body(shared));
   });
   it("keeps unrelated principals and all foreign annotations on a shared authorization", async () => {
     const shared = `<#bob> a acl:Authorization; acl:agent <${BOB}>, <${CAROL}>; acl:accessTo <${ROOT}>; acl:mode acl:Read; <urn:purpose> "shared".`;
@@ -390,17 +487,17 @@ describe("WAC revocation and inverse plans", () => {
             !line.inherited && JSON.stringify(line.conditions) === JSON.stringify([condition]),
         )!;
       const plan = planRevoke(line, "line");
-      expect(plan.changes).toHaveLength(1);
+      expect(plan.changes).toHaveLength(2);
       expect(plan.changes[0]!.clause).toEqual([
         { kind: "agent", webId: BOB },
         { kind: "origin", origin: a },
       ]);
       const { undo } = await pod.apply(plan);
       expect(await combinations(pod, ROOT)).toEqual(remaining);
-      expect(await combinations(pod, ROOT, true)).toEqual(full);
+      expect(await combinations(pod, ROOT, true)).toEqual(remaining);
       expect(await combinations(pod, other)).toEqual(full);
       const graph = await pod.graph();
-      expect([...graph.match(null, DataFactory.namedNode("urn:purpose"))]).toHaveLength(3);
+      expect([...graph.match(null, DataFactory.namedNode("urn:purpose"))]).toHaveLength(5);
       expect(
         [...graph.match(null, DataFactory.namedNode("urn:purpose"))].every(
           (quad) => quad.object.value === "retain",
@@ -747,6 +844,10 @@ describe("WAC revocation and inverse plans", () => {
     await expect(pod.apply({ changes: [change({ system: "acp" })] })).rejects.toBeInstanceOf(
       UnsupportedAccessError,
     );
+    // An LWS grant is a record in the grants service, never a rule in a document (sst-65b3).
+    await expect(pod.apply({ changes: [change({ system: "lws" })] })).rejects.toBeInstanceOf(
+      UnsupportedAccessError,
+    );
     for (const subject of [
       { kind: "client", clientId: "urn:client" },
       { kind: "group", group: "urn:group" },
@@ -1074,10 +1175,10 @@ describe("WAC revocation and inverse plans", () => {
     });
     expect(() => planRevoke(row.lines[0]!, "line")).toThrow(UnsupportedAccessError);
     row.kind = "public";
-    expect(planRevoke(row, "make-private").changes[0]!.subject).toEqual({ kind: "public" });
+    expect(planRevoke(row, "make-private", ROOT).changes[0]!.subject).toEqual({ kind: "public" });
     row.kind = "authenticated";
     row.lines[0]!.resources[0]!.inherited = true;
-    expect(planRevoke(row, "make-private").changes[0]).toMatchObject({
+    expect(planRevoke(row, "make-private", ROOT).changes[0]).toMatchObject({
       subject: { kind: "authenticated" },
       scope: "members",
     });
@@ -1108,7 +1209,7 @@ describe("WAC revocation and inverse plans", () => {
     for (const data of FIXTURES) {
       const original = access(await parseRdf(data, "text/turtle", { baseIRI: DOC }));
       const state = await snapshot(data);
-      const plans: RevokePlan[] = [planRevoke(state, "make-private")];
+      const plans: RevokePlan[] = [planRevoke(state, "make-private", ROOT)];
       for (const row of state.rows) {
         plans.push(planRevoke(row, "all"));
         for (const line of row.lines)
@@ -1205,6 +1306,28 @@ describe("WAC revocation and inverse plans", () => {
       ],
     });
     await same(await pod.graph(), body(`${shared} ${foreign}`));
+  });
+  it("keeps the way back when a saved change can't be read back", async () => {
+    const pod = fixture();
+    let saved = false;
+    const error = await applyRevoke(
+      { changes: [change()] },
+      {
+        storage: ROOT,
+        webId: OWNER,
+        fetch: async (input, init) => {
+          if (saved) throw new TypeError("offline");
+          const response = await pod.fetch(input, init);
+          if (init?.method === "PUT") saved = response.ok;
+          return response;
+        },
+      },
+    ).catch((caught: unknown) => caught);
+    expect(saved).toBe(true);
+    expect(error).toBeInstanceOf(PartialRevokeError);
+    expect((error as PartialRevokeError).cause).toBeInstanceOf(UncheckedAccessError);
+    await pod.apply((error as PartialRevokeError).undo);
+    await same(await pod.graph(), body());
   });
   it("returns undo for completed documents if a later document fails", async () => {
     const pod = fixture();

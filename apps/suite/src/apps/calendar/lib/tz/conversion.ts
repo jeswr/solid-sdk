@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { assertInstant, CalendarTimeError, wallEpoch } from "./validation";
 
 export type OverlapChoice = "earlier" | "later";
@@ -45,9 +46,28 @@ export function instantToWallClock(instant: number, zone: string): ZonedTime {
   return { wallTime, offsetMinutes };
 }
 
+const HOUR = 3_600_000;
+const MAX_OFFSET = 14;
+
 /**
- * Exhaustively match modern IANA minute offsets (±14h), rather than normalising a
- * gap or assuming all DST changes are one hour. No overlap choice is implicit.
+ * Every whole-minute offset (±14h) that the zone uses near this wall time, largest first. The
+ * instant sought is within 14 hours of the wall time read as UTC, and no zone keeps an offset
+ * for less than an hour, so one look per hour misses none.
+ */
+function offsetsNear(local: number, format: Intl.DateTimeFormat): number[] {
+  const offsets = new Set<number>();
+  for (let hour = -MAX_OFFSET; hour <= MAX_OFFSET; hour++) {
+    const instant = local + hour * HOUR;
+    offsets.add((Date.parse(`${wallAt(instant, format)}Z`) - instant) / 60_000);
+  }
+  return [...offsets]
+    .filter((offset) => Number.isInteger(offset) && Math.abs(offset) <= MAX_OFFSET * 60)
+    .sort((a, b) => b - a);
+}
+
+/**
+ * Match every offset in force around the wall time, rather than normalising a gap or
+ * assuming all DST changes are one hour. No overlap choice is implicit.
  */
 export function wallClockToInstant(
   wallTime: string,
@@ -60,13 +80,13 @@ export function wallClockToInstant(
     throw new CalendarTimeError("invalid-option");
   }
   const matches: number[] = [];
-  for (let offset = 840; offset >= -840; offset--) {
+  for (const offset of offsetsNear(local, format)) {
     const candidate = local - offset * 60_000;
     if (wallAt(candidate, format) === wallTime) matches.push(candidate);
   }
   if (matches.length === 0) throw new CalendarTimeError("nonexistent-time");
   if (matches.length > 1 && overlap === undefined) throw new CalendarTimeError("ambiguous-time");
-  // The exhaustive search orders candidates from earliest to latest.
+  // Largest offset first orders candidates from earliest to latest.
   const result = matches[overlap === "later" ? matches.length - 1 : 0] as number;
   assertInstant(result);
   return result;

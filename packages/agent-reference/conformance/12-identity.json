@@ -1,0 +1,114 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Claude Opus 5.5 (Brief 60-38); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Codex GPT-6 (Brief 60-38f); AUTHORED-BY Claude Fable 5.2 (Brief 70d)",
+  "schema": "agent-conformance/0.1",
+  "document": "12-identity.md",
+  "requirements": [
+    {
+      "id": "ID-1",
+      "status": "document-only",
+      "code": ["src/engine/identity-names.ts", "src/wire/did.ts"],
+      "tests": ["test/did.test.ts", "test/webid.test.ts"],
+      "traces": ["mortgage-main--identity-did.json", "mortgage-main--identity-webid.json"],
+      "reasons": [],
+      "note": "Each identity profile specifies its name form for agents, principals and operators."
+    },
+    {
+      "id": "ID-2",
+      "status": "document-only",
+      "code": ["src/gates/common.ts", "src/standins/did.ts", "src/standins/webid.ts"],
+      "tests": ["test/did.test.ts", "test/webid.test.ts"],
+      "traces": ["mortgage-main--identity-did.json", "mortgage-main--identity-webid.json"],
+      "reasons": [],
+      "note": "The profile specifies the key discovery endpoint and the independently established trust basis."
+    },
+    {
+      "id": "ID-3",
+      "status": "document-only",
+      "code": ["src/gates/common.ts", "src/standins/webid.ts", "src/standins/did.ts"],
+      "tests": ["test/webid.test.ts", "test/did.test.ts"],
+      "traces": ["mortgage-main--profile-key-swapped--identity-webid.json"],
+      "reasons": [],
+      "note": "The profile defines the evidence of name control and keeps it separate from source and mandate decisions."
+    },
+    {
+      "id": "ID-4",
+      "status": "partly",
+      "code": [
+        "src/mechanisms/trust.ts",
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/standins/webid.ts",
+        "src/standins/did.ts",
+        "src/runtime/agent.ts"
+      ],
+      "tests": [
+        "test/key-rotation.test.ts",
+        "test/trust-rdf.test.ts",
+        "test/capabilities.test.ts",
+        "test/webid.test.ts",
+        "test/did.test.ts",
+        "test/example-runs.test.ts"
+      ],
+      "traces": [
+        "mortgage-main--identity-webid.json",
+        "mortgage-main--identity-did.json",
+        "mortgage-key-rotation--baseline.json",
+        "mortgage-key-rotation--old-key-stolen--baseline.json"
+      ],
+      "reasons": ["unknown-key"],
+      "note": "The WebID and DID stand-ins bind keys to signed validity periods and refuse expired keys. Pinned keys use start-inclusive, end-exclusive windows and block entries. A fetched key approved for a held message is scoped to the sender, purpose and expiry. Compact and native retries try the saved key before discovery, preserve the hold and approval on rejection and consume both on admission. An approval pin gives no authority to verify a record anchor. The mortgage-key-rotation traces show a source's change of key and a stolen key refused. The engine also accepts a pinned key with no stated lifetime, so the row stays partly."
+    },
+    {
+      "id": "ID-5",
+      "status": "met",
+      "code": [
+        "src/mechanisms/trust.ts",
+        "src/mechanisms/statements.ts",
+        "src/wire/recorded-message.ts",
+        "src/gates/common.ts",
+        "src/setup.ts"
+      ],
+      "tests": [
+        "test/key-rotation.test.ts",
+        "test/trust-rdf.test.ts",
+        "test/capabilities.test.ts",
+        "test/authenticity-origin-proofs.test.ts",
+        "test/example-runs.test.ts"
+      ],
+      "traces": [
+        "mortgage-key-rotation--baseline.json",
+        "mortgage-key-rotation--first-received-after-change--baseline.json",
+        "mortgage-key-rotation--old-key-stolen--baseline.json"
+      ],
+      "reasons": ["unknown-key"],
+      "note": "Statements and recorded messages use the first local receipt or recording time. Record-key delegations retain local provisioning time across restart, including after signer retirement. Legacy undated Turtle and JSON delegations use load time and emit a setup warning. New writes include a timestamp. The traces show a statement received before its source changed keys still used afterwards, and the same statement refused with unknown-key when it is first received after the change or when the old key is blocked."
+    },
+    {
+      "id": "ID-6",
+      "status": "document-only",
+      "code": [],
+      "tests": [],
+      "traces": [],
+      "reasons": [],
+      "note": "The profile states whether identifiers are linkable across relationships and whether scoped names can be used."
+    },
+    {
+      "id": "ID-7",
+      "status": "document-only",
+      "code": ["src/suites/public-read.ts", "src/gates/inbound.ts"],
+      "tests": ["test/anonymous.test.ts", "test/anonymous-alternative.test.ts"],
+      "traces": ["mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The profile describes when an unnamed requester is acceptable and which operations remain public."
+    },
+    {
+      "id": "ID-8",
+      "status": "partly",
+      "code": ["src/suites/public-read.ts", "src/gates/inbound.ts"],
+      "tests": ["test/anonymous.test.ts"],
+      "traces": ["mortgage-main--identity-anonymous.json"],
+      "reasons": [],
+      "note": "The anonymous profile states what an unnamed request may carry and what a receiver may conclude; the engine refuses an unsigned request that names a requester, and no test covers the prohibition on taking a requester's identity from the carriage."
+    }
+  ]
+}

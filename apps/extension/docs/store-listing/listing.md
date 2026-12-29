@@ -1,77 +1,114 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-# Solid — store listing draft
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# Store listing
 
-**DRAFT — pending Jesse Wright's review. Preparation only; do not submit or publish.**
+The text to paste into the Chrome Web Store and Microsoft Edge Add-ons. It names no browser, so
+the same words suit both. [submit.md](submit.md) is the order to do things in.
 
 ## Name
 
 Solid
 
+The stores read this from the package (`name` in `src/manifest.json`; the limit is 75 characters).
+See the first choice in [submit.md](submit.md) before sending it.
+
 ## Short description
 
-Sign in to your Solid accounts, choose which sites can use each account, and manage access from one browser panel.
+Save bookmarks, recipes and events from any page to your own Solid pod, and sign in to Solid apps with one account.
+
+(Also read from the package; Chrome's limit is 132 characters.)
 
 ## Detailed description
 
-Keep your Solid accounts together in your browser and choose what you share with each site.
-Solid lets you keep your account and data with providers you choose. This extension connects
-supported websites to those accounts after you approve access.
+Save what you find on the web to a place you own. This extension keeps your bookmarks, recipes
+and events in your own Solid pod: a place for your things online that you control, where any app
+you choose can use them.
 
-- Add up to eight accounts, give them useful names, and choose a default account.
-- Choose which account a site can use. Your work and personal sites can use different accounts
-  at the same time.
-- Review a site's request before sharing. The approval window shows the account, the data
-  requested, the actions allowed, and when access ends.
-- Open the side panel to see sites with access, review their permissions, shorten access,
-  change the connected account, or revoke access. Changing an account requires fresh approval
-  before the site can read that account's data.
-- Fill contact and address forms from your profile. Click the small button on a form field,
-  or right-click it, review the exact values in an extension window, and choose what to fill.
-  Nothing is filled or submitted without your choice, and password and payment fields are
-  never touched.
-- Use the toolbar menu for quick account controls, or keep the side panel open while browsing.
-- With a local agent vault installed, explicitly review and confirm sharing this site's
-  sign-in with your agent. Cookie access is temporary and removed after the snapshot.
-  If access is left behind, sharing is blocked; **Remove cookie access** verifies removal
-  before you can retry. The warning remains visible even on unavailable sites. Failed removal
-  directs you to Chrome's extension settings. Unexpected cookie access at confirmation
-  refuses sharing and triggers cleanup.
-- Remove an account from the extension when you no longer want to use it here.
+Save
+- Save the page you are on from the toolbar, the side panel, the right-click menu or Alt+Shift+S.
+  Check the title, add a note and tags, then save.
+- Save a recipe with its ingredients and steps, or an event to your calendar, when the page
+  describes one.
+- Save a link without opening it, or keep the words you selected as a note.
+- See when a page is already saved, change or remove its bookmark there and then, and undo straight away.
 
-Signing in does not automatically share your account with every website. A site receives
-your account address and approved data only after you give it access. Sign-in tokens and
-private security keys stay inside the extension's background storage.
+Choose what sites can use
+- Apps made for Solid can ask to use your pod. You see who is asking, for what and until when,
+  and nothing is shared until you agree.
+- Give each site the account you want it to know. Work and personal accounts can be used side by
+  side, up to eight of them.
+- See every site with access in one place. Shorten it, change the account or take it away.
+- Fill contact and address forms from your profile. Pick a field, check the exact values, then
+  choose Fill. Nothing is filled or sent on its own, and password, payment and one-time-code
+  fields are never touched.
 
-You need an existing Solid account and a supported website. This extension does not create
-an account or host your data. Removing an account from the extension leaves the account and
-its files with your provider.
+What you need
+A Solid account. Several providers offer one free, and the extension links to one of them. The
+extension does not create an account or store your pod: your provider does.
 
-There are no analytics, advertisements, or sales of your data.
+Your privacy
+There are no analytics, no advertising and no sale of your data. Your pod's contents go between
+your browser and the provider you chose. The extension reads a page only when you open the save
+form for it, and looks for fields it could fill only while you are signed in.
+
+An independent open-source project. It is not run by a Solid provider or by the Solid project.
 
 ## Category
 
-Productivity
+Chrome: **Tools** (under Productivity). Edge: **Productivity**.
 
-## Single purpose statement
+## Search terms (Edge only; at most 7 terms, 30 characters each, 21 words together)
 
-Let people sign in to their Solid accounts in the browser and control which account and
-data each supported website can access.
+solid pod, bookmarks, save recipe, save page, personal data, form filling, read later
 
-## Planned screenshots
+## Single purpose
 
-These are capture plans, not supplied images. Capture each as a **1280 × 800 PNG**, showing
-the named surface in a browser window. Use demonstration accounts and data; keep all visible
-text readable. Jesse must review the final captures and captions before submission.
+Connect your browser to your own Solid pod: save what you find on the web to it, and choose what
+each site can use from it.
 
-| Planned file | Surface and state | Caption |
-|---|---|---|
-| `01-sign-in.png` | Toolbar popup with the account sign-in form and pin reminder | Add your Solid account to your browser. |
-| `02-accounts.png` | Toolbar popup with two signed-in accounts, their names, and the default-account control | Keep work and personal accounts together. |
-| `03-approve-access.png` | Access approval window with the account picker, requesting site, selected data, allowed actions, and expiry | Choose what to share and which account to use. |
-| `04-sites-with-access.png` | Side panel with two sites bound to different accounts; expand one site's access details | Review each site's access in one place. |
-| `05-revoke-access.png` | Side panel with the “Revoke site access?” confirmation open | Stop a site's access whenever you choose. |
+## Pictures
 
-## Review before use
+`e2e/tests/screenshots.spec.ts` makes all of them, and the toolbar icons, from the running
+extension and `src/icons/mark.svg`:
 
-Jesse must approve the wording, category, and screenshots, and supply the final public
-privacy-policy URL and support contact. This folder does not submit a store listing.
+```sh
+pnpm run build
+CAPTURE_STORE_SCREENSHOTS=1 pnpm exec playwright test --config e2e/playwright.config.ts screenshots.spec.ts
+```
+
+Each screenshot (1280 by 800) shows a real page of the extension beside a caption. The accounts
+are invented. The captures run against servers on this computer, so their `localhost` addresses
+are replaced with example ones before the picture is taken.
+
+| File | Caption in the picture |
+|---|---|
+| `screenshots/01-save-page.png` | Save it somewhere that’s yours |
+| `screenshots/02-approve-access.png` | You decide what a site sees |
+| `screenshots/03-sites-with-access.png` | Every site, in one place |
+| `screenshots/04-revoke-access.png` | Change your mind any time |
+| `screenshots/05-sign-in.png` | Bring your own pod |
+
+| File | Where it goes |
+|---|---|
+| `images/promo-small-440x280.png` | Small promotional tile, both stores. Optional, but Chrome ranks items without one lower. |
+| `images/promo-large-1400x560.png` | Marquee tile (Chrome), large tile (Edge). Optional. |
+| `images/edge-logo-300.png` | Edge's store logo. Chrome takes its icon from the package. |
+
+## Notes for the reviewer
+
+Chrome: the **Test instructions** tab. Edge: **Notes for certification**. Fill in the account.
+
+> The extension needs a Solid account. Use this one: provider **https://solidcommunity.net**,
+> user name **[test user]**, password **[test password]**.
+>
+> 1. Click the toolbar icon, choose solidcommunity.net and sign in. A window from the provider
+>    opens; approve it.
+> 2. Open any article, click the icon and choose Save bookmark. "Saved to your bookmarks"
+>    appears, with Undo.
+> 3. Open https://solid-suite.vercel.app/signin and choose "Use the Solid extension". A window
+>    shows what the site asks for. Tick it and choose Share.
+> 4. Right-click the toolbar icon and choose "Open Solid side panel". "Sites with access" lists
+>    that site. Choose Revoke: the site loses access.
+>
+> The extension asks for access to all sites because a person's pod and sign-in provider can be
+> at any address, and because any page can be saved. It loads no remote code.

@@ -1,0 +1,57 @@
+{
+  "kind": "image",
+  "asset": {
+    "name": "Sunset fox",
+    "description": "A red fox at sunset.",
+    "contentUrl": "https://pod.example/creative/files/sunset.png",
+    "encodingFormat": "image/png",
+    "width": 1024,
+    "height": 768,
+    "contentSize": "1.2 MB",
+    "dateCreated": "2026-06-15T09:41:07.000Z",
+    "keywords": [
+      "ai",
+      "sunset"
+    ],
+    "creator": "https://alice.example/profile/card#me",
+    "wasDerivedFrom": [
+      "https://pod.example/creative/assets/sketch#it"
+    ],
+    "isBasedOn": [
+      "https://pod.example/creative/assets/sketch#it"
+    ]
+  },
+  "thumbnail": {
+    "contentUrl": "https://pod.example/creative/files/sunset-thumb.webp",
+    "width": 128,
+    "height": 96,
+    "encodingFormat": "image/webp"
+  },
+  "generation": {
+    "startedAtTime": "2026-06-15T09:40:00.000Z",
+    "endedAtTime": "2026-06-15T09:41:00.000Z",
+    "prompt": "a red fox at sunset, oil painting",
+    "model": {
+      "name": "Flux Pro",
+      "identifier": "flux-pro-1.1",
+      "softwareVersion": "1.1",
+      "provider": "https://bfl.ai/"
+    },
+    "settings": [
+      {
+        "propertyID": "seed",
+        "value": "18446744073709551615"
+      },
+      {
+        "propertyID": "steps",
+        "value": "30"
+      }
+    ],
+    "usedAssets": [
+      "https://pod.example/creative/assets/sketch#it"
+    ],
+    "associatedWith": [
+      "https://alice.example/profile/card#me"
+    ]
+  }
+}

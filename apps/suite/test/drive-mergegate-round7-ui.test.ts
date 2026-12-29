@@ -1,13 +1,26 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+
+import { sharedAccountKey } from "@jeswr/suite-sdk/shared";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DRIVE_ROOT_CLASS } from "../src/apps/drive/lib/constants";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
+import { hideSharedForAccount } from "../src/lib/shared/hidden";
 import { act, click, h, key, mount } from "./drive-ui-dom";
 import { OWNER, PUBLIC, ROOT, wacPod } from "./drive-wac-pod";
 
-const route = vi.hoisted(() => ({ ref: "", params: new URLSearchParams() }));
+// Next reads both native history changes and router updates from the same URL.
+const route = vi.hoisted(() => ({
+  ref: "",
+  get params() {
+    return new URLSearchParams(window.location.search);
+  },
+  set params(search: URLSearchParams) {
+    window.history.replaceState(null, "", search.size ? `/drive/my?${search}` : "/drive/my");
+  },
+}));
 vi.mock("../src/apps/docs/lib/model/type-index", () => ({
   // Metadata/view fixtures have a registered root. Hidden read discovery must
   // not force an unrelated root-creation mutation during these read-only tests.
@@ -48,6 +61,8 @@ beforeEach(() => {
 
 async function setup(hiddenLink: boolean, own = false) {
   const pod = await wacPod();
+  // Resources outside the signed-in storage are read credential-free over the global fetch.
+  vi.stubGlobal("fetch", pod.fetch);
   if (hiddenLink)
     pod.after(async (_url, _method, response) => {
       const headers = new Headers(response.headers);
@@ -132,7 +147,10 @@ it.each([
     env.drive().updatePrefs((current) => ({ ...current, sort: { key: "size", dir: "asc" } })),
   );
   expect(urls(view.host)).toEqual([csv, url]);
+  const entries = window.history.length;
   await selectDocuments(view);
+  expect(window.history.length).toBe(entries + 1);
+  expect(new URLSearchParams(window.location.search).get("type")).toBe("documents");
   await view.render(env.tree(h(SharedView)));
   expect(urls(view.host)).toEqual([url]);
   expect(row(view.host, url).querySelector(".suite-file-icon")?.getAttribute("data-type")).toBe(
@@ -351,4 +369,21 @@ it("does not overlay a hydrated URL onto a newer versioned listing or another UR
   expect(withHydratedMetadata(env.drive().client, newer)).toBe(newer);
   const unversioned = { url: `${PUBLIC}other`, name: "other", kind: "file" as const };
   expect(withHydratedMetadata(env.drive().client, unversioned)).toBe(unversioned);
+});
+
+it("hides a shared Drive item and reopening its link clears the hide and restores Shared", async () => {
+  const env = await setup(false);
+  const url = `${PUBLIC}placeholder`;
+  route.ref = encodeRef(url);
+  const view = await mount(env.tree(h(PreviewRouteView)));
+  await view.render(env.tree(h(SharedView)));
+  expect(urls(view.host)).toContain(url);
+  const owner = env.drive().session.webId;
+  await act(async () => hideSharedForAccount(owner, url));
+  expect(urls(view.host)).not.toContain(url);
+  await view.render(env.tree(h(PreviewRouteView)));
+  expect(JSON.parse(localStorage.getItem(sharedAccountKey(owner)) ?? "[]")).toEqual([]);
+  await view.render(env.tree(h(SharedView)));
+  expect(urls(view.host)).toContain(url);
+  await view.unmount();
 });

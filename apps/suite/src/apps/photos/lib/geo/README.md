@@ -33,3 +33,10 @@ All invalid input throws `GeoError` with a static message and machine-readable `
 `INVALID_COORDINATE`, `INVALID_POINTS`, `INVALID_ZOOM`, or `TOO_MANY_POINTS`. The length error
 takes precedence over invalid zoom or invalid members. Coordinates outside ±90/±180 are
 rejected everywhere, including clustering; no coordinate wrapping or geographic clamping occurs.
+
+## City names
+
+`cities.json` names the 8,786 towns and cities with at least 50,000 people, with their
+coordinates to two decimals, so that Photos can name a place without asking a map service where
+someone was. It is derived from [GeoNames](https://www.geonames.org/) (CC BY 4.0) and is only
+downloaded when places are shown.

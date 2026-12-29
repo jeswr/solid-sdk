@@ -39,6 +39,7 @@ import {
   type MatrixContext,
   type MatrixEventResult,
   matrixEventToCanonical,
+  type RedactionResult,
   type SkipResult,
 } from "./transform.js";
 
@@ -119,7 +120,11 @@ const MAX_PAGE_SIZE = 1000;
  * `opaqueredirect` response (`type === "opaqueredirect"`, `status === 0`) or a raw
  * 3xx; either is refused here. Call BEFORE inspecting `res.ok`.
  */
-function assertNoRedirect(res: Response, method: string, url: string): void {
+function checkResponse(res: Response, method: "GET" | "PUT", url: string): void {
+  // Only successful page reads consume the body. A cloned response can keep
+  // cancellation pending indefinitely, so never block the next item on it.
+  if (res.type !== "opaqueredirect" && (method === "PUT" || !res.ok))
+    void res.body?.cancel().catch(() => {});
   if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
     // `url` is a caller/config value; make it injection-safe for the message so a
     // hostile URL cannot inject control chars into logs (`safeHttpIri` percent-encodes
@@ -182,7 +187,7 @@ async function putLongChat(
     body: turtle,
     redirect: "manual",
   });
-  assertNoRedirect(res, "PUT", url);
+  checkResponse(res, "PUT", url);
   if (!res.ok) {
     throw new Error(`pod write failed: PUT ${url} -> ${res.status} ${res.statusText}`);
   }
@@ -210,7 +215,7 @@ async function writeOwnerOnlyAcl(
     body: turtle,
     redirect: "manual",
   });
-  assertNoRedirect(res, "PUT", aclUrl);
+  checkResponse(res, "PUT", aclUrl);
   if (!res.ok) {
     throw new Error(
       `owner-only ACL write failed: PUT ${aclUrl} -> ${res.status} ${res.statusText}`,
@@ -339,7 +344,7 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
   const guardedFetch = options.guardedFetch ?? createNodeGuardedFetch(options.guardOptions ?? {});
 
   const ctx: MatrixContext = {
-    messageIriFor: messageUrlFor,
+    messageIriFor: (id) => longChatMessageSubject(messageUrlFor(id)),
     ...(webIdFor ? { webIdFor } : {}),
     // The room maps to the container; expose it as the in-pod room IRI.
     roomIriFor: () => container,
@@ -356,6 +361,7 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
   let skipped = 0;
   let pages = 0;
   let from: string | undefined;
+  const cursors = new Set<string>();
 
   // ORDER-INDEPENDENT FOLD. The Matrix `/messages?dir=b` API returns events
   // NEWEST-FIRST, so an edit or redaction can be seen BEFORE the original message
@@ -380,7 +386,7 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
       // leak the Bearer token or read from a redirected host.
       redirect: "manual",
     });
-    assertNoRedirect(res, "GET", url.toString());
+    checkResponse(res, "GET", url.toString());
     if (!res.ok) {
       throw new Error(
         `Matrix /messages failed: ${res.status} ${res.statusText} (room ${roomId}, page ${pages}).`,
@@ -388,9 +394,9 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
     }
     pages++;
     const body = (await res.json()) as MatrixMessagesResponse;
-    const chunk = Array.isArray(body.chunk) ? body.chunk : [];
+    if (!Array.isArray(body?.chunk)) throw new Error("Matrix /messages returned an invalid chunk");
 
-    for (const event of chunk) {
+    for (const event of body.chunk) {
       const result = matrixEventToCanonical(event as MatrixEvent, ctx);
       if (result.kind === "skip") {
         skipped++;
@@ -400,9 +406,9 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
     }
 
     const end = typeof body.end === "string" ? body.end : undefined;
-    // Stop when the server signals no more events: no `end`, an empty chunk, or an
-    // unchanged token (some servers echo `from` at the timeline edge).
-    if (end === undefined || chunk.length === 0 || end === from) break;
+    // A filtered page can be empty even when there is older history.
+    if (end === undefined || cursors.has(end)) break;
+    cursors.add(end);
     from = end;
   }
 
@@ -420,9 +426,9 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
     // container (where the owner-only ACL does not apply).
     const targetUrl = assertWritableUrl(messageUrlFor(eventId), container);
 
-    if (state.redactedAt !== undefined) {
+    if (state.redaction !== undefined) {
       // A redaction is terminal: tombstone the resource, clearing any body.
-      await applyRedaction(writeFetch, targetUrl, state.redactedAt);
+      await applyRedaction(writeFetch, targetUrl, state.redaction.deletedAt);
       redacted++;
       continue;
     }
@@ -430,13 +436,17 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
     // The effective message is the latest edit's content (if any) over the base
     // message; an orphan edit (target not in range) still gets written so data is
     // not lost. A base message with no edit writes as-is.
-    const base = state.edit?.message ?? state.message;
+    const base = state.message ?? state.edit?.message;
     if (base === undefined) continue; // nothing to write (shouldn't happen)
     const subject = longChatMessageSubject(targetUrl);
     const out: CanonicalMessage = { ...base, id: subject };
     if (state.edit !== undefined) {
-      // Preserve the original message's timestamps/author where the edit lacked
-      // them, but the edit's CONTENT wins; set the dct:isReplacedBy edit pointer —
+      // A correction replaces the body, preserving the original reply and publication.
+      out.content = state.edit.message.content;
+      out.mediaType = state.edit.message.mediaType;
+      if (out.published === undefined && state.edit.message.published !== undefined)
+        out.published = state.edit.message.published;
+      // Set the dct:isReplacedBy edit pointer
       // only when the edit's own resource is a safe, in-container IRI (else drop the
       // metadata pointer rather than lose the message content or inject an IRI).
       const editSubject = safeHttpIri(
@@ -444,12 +454,6 @@ export async function importRoom(options: ImportRoomOptions): Promise<ImportRoom
       );
       if (editSubject !== undefined && isWithinBase(editSubject, container)) {
         out.replacedBy = editSubject;
-      }
-      if (state.message?.published !== undefined && out.published === undefined) {
-        out.published = state.message.published;
-      }
-      if (state.message?.author !== undefined && out.author === undefined) {
-        out.author = state.message.author;
       }
     }
     await putLongChat(writeFetch, targetUrl, out);
@@ -465,8 +469,8 @@ interface EventState {
   message?: CanonicalMessage;
   /** The latest edit (by timestamp) applied to this target, if any. */
   edit?: { message: CanonicalMessage; editEventId: string; ts: number };
-  /** The redaction timestamp (ISO) — terminal; set ⇒ the resource is a tombstone. */
-  redactedAt?: string;
+  /** A redaction is terminal even if it has no time. */
+  redaction?: RedactionResult;
 }
 
 /** Parse an ISO timestamp to ms for edit-recency comparison; missing → -Infinity. */
@@ -496,7 +500,11 @@ function foldResult(
     case "replace": {
       const s = states.get(result.targetEventId) ?? {};
       const ts = tsMs(result.message.published);
-      if (s.edit === undefined || ts >= s.edit.ts) {
+      if (
+        s.edit === undefined ||
+        ts > s.edit.ts ||
+        (ts === s.edit.ts && result.eventId > s.edit.editEventId)
+      ) {
         s.edit = { message: result.message, editEventId: result.eventId, ts };
       }
       states.set(result.targetEventId, s);
@@ -504,10 +512,12 @@ function foldResult(
     }
     case "redaction": {
       const s = states.get(result.targetEventId) ?? {};
-      // Terminal + idempotent: keep the first redaction stamp we see.
-      if (s.redactedAt === undefined) {
-        s.redactedAt = result.deletedAt ?? new Date().toISOString();
-      }
+      // Use the first known deletion in time, independent of page order.
+      if (
+        s.redaction?.deletedAt === undefined ||
+        (result.deletedAt !== undefined && tsMs(result.deletedAt) < tsMs(s.redaction.deletedAt))
+      )
+        s.redaction = result;
       states.set(result.targetEventId, s);
       break;
     }

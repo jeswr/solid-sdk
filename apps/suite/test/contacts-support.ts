@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
 import type { DatasetCore } from "@rdfjs/types";
+import { DataFactory } from "n3";
 import { expect } from "vitest";
 import { ContactsModel } from "../src/apps/contacts/lib/model";
 
@@ -107,4 +108,29 @@ export async function setup() {
   );
   const model = new ContactsModel(pod.fetch, ROOT);
   return { pod, model, book: await model.loadAddressBook() };
+}
+
+/** Serve LDP containment for container GETs, as a Solid server would. */
+export function listContainers(pod: MemoryPod) {
+  const { namedNode, quad } = DataFactory;
+  const files = pod.fetch;
+  pod.fetch = async (input, init) => {
+    const url = String(input);
+    if ((init?.method ?? "GET") === "GET" && url.endsWith("/") && !pod.fail?.(url, "GET")) {
+      const members = new Set<string>();
+      for (const file of pod.files.keys()) {
+        if (!file.startsWith(url) || file === url) continue;
+        const rest = file.slice(url.length);
+        members.add(url + (rest.includes("/") ? rest.slice(0, rest.indexOf("/") + 1) : rest));
+      }
+      if (!members.size) return files(input, init);
+      const body = await serialize(
+        [...members].map((member) =>
+          quad(namedNode(url), namedNode("http://www.w3.org/ns/ldp#contains"), namedNode(member)),
+        ),
+      );
+      return new Response(body, { headers: { "content-type": "text/turtle", etag: '"c"' } });
+    }
+    return files(input, init);
+  };
 }

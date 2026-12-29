@@ -5,9 +5,15 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { keyRequest } from '../src/cache-policy.js';
-import { DEFAULT_DB_NAME, dbNameForWebId, MetadataStore } from '../src/metadata-store.js';
+import {
+  DEFAULT_DB_NAME,
+  dbNameForWebId,
+  MetadataStore,
+  responseBytes,
+} from '../src/metadata-store.js';
 import { DB_PREFIX } from '../src/scope.js';
 import type { CacheMetadata } from '../src/types.js';
+import { failedBody } from './mocks.js';
 
 function record(over: Partial<CacheMetadata> = {}): CacheMetadata {
   return {
@@ -116,4 +122,65 @@ describe('MetadataStore CRUD', () => {
     await s.clear();
     expect(await s.get('https://pod/a accept=text/turtle')).toBeUndefined();
   });
+});
+
+describe('MetadataStore request failures', () => {
+  it('rejects a read whose transaction aborts before the request completes', async () => {
+    const s = await freshStore();
+    await s.put(record());
+    const proto = IDBObjectStore.prototype;
+    const original = proto.getAll;
+    // Abort the transaction right after the request is issued, as the browser does on
+    // quota exhaustion or a closing connection: the pending request fires `error`.
+    proto.getAll = function (this: IDBObjectStore, ...args: Parameters<typeof original>) {
+      const request = original.apply(this, args);
+      this.transaction.abort();
+      return request;
+    };
+    try {
+      await expect(s.getAll()).rejects.toMatchObject({ name: 'AbortError' });
+    } finally {
+      proto.getAll = original;
+    }
+    expect(await s.getAll()).toHaveLength(1);
+  });
+});
+
+describe('responseBytes with a body that has failed', () => {
+  it('reports the budget, not the cancel failure, for an oversized declared body', async () => {
+    const response = new Response(failedBody(), {
+      headers: { 'content-length': String(26 * 1024 * 1024) },
+    });
+    await expect(responseBytes(response)).rejects.toThrow('Offline cache body budget exceeded');
+  });
+
+  it('reports the read failure when the reader cannot be cancelled either', async () => {
+    await expect(responseBytes(new Response(failedBody()))).rejects.toThrow('connection reset');
+  });
+});
+
+it.each([
+  false,
+  true,
+])('upgrades an older database without recreating the stores it already has (reads: %s)', async (reads) => {
+  const name = `solid-offline:upgrade-${Math.random().toString(36).slice(2)}`;
+  await new Promise<void>((resolve, reject) => {
+    const request = indexedDB.open(name, 1);
+    request.onupgradeneeded = () => {
+      const metadata = request.result.createObjectStore('metadata', { keyPath: 'key' });
+      metadata.createIndex('byUrl', 'url', { unique: false });
+      metadata.put(record());
+      request.result.createObjectStore('responses');
+      if (reads)
+        request.result.createObjectStore('reads', { keyPath: 'key' }).createIndex('byUrl', 'url');
+    };
+    request.onsuccess = () => {
+      request.result.close();
+      resolve();
+    };
+    request.onerror = () => reject(request.error);
+  });
+  const store = await MetadataStore.openNamed(name);
+  stores.push(store);
+  expect(await store.getByUrl(record().url)).toEqual([record()]);
 });

@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 // AUTHORED-BY Codex GPT-6
@@ -5,20 +6,13 @@
  * StorageClient-driven invalidation in the credential-free worker. The page
  * forwards normalized pod-notifications changes; this pipeline revalidates or
  * purges cached data and broadcasts correlated, metadata-free lifecycle events.
- * Matching notification state/ETag is a no-op, with no network or broadcast.
+ * Matching state on Create or Update is a no-op. Delete always invalidates.
  */
 
 import type { StorageClient } from '@jeswr/storage-client';
 import { StorageError } from '@jeswr/storage-client';
-import {
-  deleteVariantBytes,
-  evictListingPages,
-  IGNORE_VARY,
-  metadataFromResponse,
-  putCanonicalBytes,
-  resLike,
-} from './cache-coherence.js';
-import { classifyResponse, computeVaryKey, keyRequest, type RequestLike } from './cache-policy.js';
+import { dropCopies, metadataFromResponse, replaceCopies, resLike } from './cache-coherence.js';
+import { classifyResponse, type RequestLike } from './cache-policy.js';
 import type { MetadataStore } from './metadata-store.js';
 import { reportRevalidation } from './revalidation-events.js';
 import { policyResponse } from './storage.js';
@@ -43,7 +37,7 @@ export type InvalidateOutcome =
   | { kind: 'not-cached' } // we hold nothing for this resource → nothing to do
   | { kind: '304-confirmed' } // revalidation confirmed the bytes are still fresh
   | { kind: 'updated'; etag?: string } // bytes replaced + broadcast
-  | { kind: 'deleted' } // resource gone (Delete, or 403/404 on revalidate) → purged + broadcast
+  | { kind: 'deleted' } // resource gone (Delete, or 403/404/410 on revalidate) → purged + broadcast
   | { kind: 'listing-refreshed' } // Add/Remove → container listing re-fetched + broadcast
   | { kind: 'skipped' } // nothing actionable (e.g. no ETag to revalidate against)
   | { kind: 'error'; error: unknown };
@@ -56,7 +50,8 @@ function rdfRequest(url: string): Request {
  * Handle one change notification frame. The single entry point the SW message
  * handler calls; tests call it directly with mocked deps.
  *
- *  - `Create`/`Update`/`Delete` → look up the `object`; ETag short-circuit, else
+ *  - `Delete` → invalidate the object even if its last ETag matches.
+ *  - `Create`/`Update` → look up the `object`, skip matching ETags, otherwise
  *    revalidate (`If-None-Match`) and update Cache+metadata, then broadcast.
  *  - `Add`/`Remove` → re-fetch the `target` *container listing* (membership
  *    changed; a bare ETag can't tell us the new member set), then broadcast.
@@ -98,7 +93,7 @@ export async function handleNotification(
 /**
  * Invalidate a single (Create/Update/Delete) resource.
  *
- * ETag short-circuit FIRST: if the frame's `state` equals an ETag we already
+ * For Create and Update, if the frame's `state` equals an ETag we already
  * hold for this URL, the change is already reflected in our cache (we caused it)
  * — record `lastState` and return without any network or broadcast.
  */
@@ -108,9 +103,11 @@ async function invalidateResource(
   deps: InvalidateDeps,
   opts: { deleted: boolean },
 ): Promise<InvalidateOutcome> {
+  // Before the copies are looked up: a first one may be about to be written.
+  if (opts.deleted) await deps.meta.dropping(url);
   const records = await deps.meta.getByUrl(url);
   // THE ETAG SHORT-CIRCUIT: a self-caused change is free.
-  if (state !== undefined && records.some((r) => r.etag === state)) {
+  if (!opts.deleted && state !== undefined && records.some((r) => r.etag === state)) {
     // Remember the state so a later identical frame is still recognized as a no-op.
     await deps.meta.setLastState(url, state);
     return { kind: 'short-circuit' };
@@ -122,62 +119,48 @@ async function invalidateResource(
 
   if (opts.deleted) {
     // Balance the purge's terminal event so it cannot settle an unrelated fetch.
-    return reportInvalidation(url, deps, () => purge(url, records, deps));
+    return reportInvalidation(url, deps, () => purge(url, deps));
   }
 
   return revalidateResource(url, records, state, deps);
 }
 
 /** Drop bytes + metadata for a deleted/forbidden resource; the caller broadcasts. */
-async function purge(
+export async function purge(
   url: string,
-  records: CacheMetadata[],
-  deps: InvalidateDeps,
+  deps: Pick<InvalidateDeps, 'cache' | 'meta'> & {
+    storage: Pick<StorageClient, 'isWithinStorage'>;
+  },
+  which?: (record: CacheMetadata) => boolean,
 ): Promise<InvalidateOutcome> {
-  // Retain the old pagination links until every associated cursor is evicted.
-  await evictListingPages(url, records, deps, (next) => deps.storage.isWithinStorage(next));
-  // Delete EVERY cached variant's bytes for this URL (the #3 fix) + the defensive
-  // canonical-Turtle orphan sweep — the shared coherence primitive (deleting only
-  // a single synthetic key would leave other variants' bytes behind with no
-  // metadata, a no-leak hole). Then drop the metadata rows + broadcast.
-  await deleteVariantBytes(
-    deps.cache,
-    url,
-    records.map((record) => record.varyKey),
-  );
-  for (const record of records) {
-    await deps.meta.delete(record.key);
-  }
+  // Every variant's bytes and metadata, and every associated cursor page.
+  await dropCopies(url, deps, (next) => deps.storage.isWithinStorage(next), which);
   return { kind: 'deleted' };
 }
 
 /**
- * A cacheable update REPLACES the whole resource: drop every existing variant
- * (byte entry + metadata row) for the URL EXCEPT the canonical one we're about to
- * (re)write, so `lookupRecord` can't keep matching a stale `Vary` row or a legacy
- * pre-canonical row after the update (the re-review corrective).
+ * A cacheable update REPLACES the whole resource: every other variant (byte entry + metadata
+ * row) goes in the step that writes the canonical one, so `lookupRecord` can't keep matching a
+ * stale `Vary` row or a legacy pre-canonical row after the update (the re-review corrective).
  */
-async function purgeStaleVariants(
-  url: string,
-  records: CacheMetadata[],
-  keepVaryKey: string,
+async function replaceResource(
+  rl: RequestLike,
+  fresh: Response,
+  lastState: string | undefined,
+  asked: number,
   deps: InvalidateDeps,
 ): Promise<void> {
-  await evictListingPages(url, records, deps, (next) => deps.storage.isWithinStorage(next));
-  for (const record of records) {
-    // Keep the variant we're about to (re)write; it is overwritten by the
-    // subsequent canonical put + meta.put.
-    if (record.varyKey === keepVaryKey) continue;
-    await deps.cache.delete(keyRequest(url, record.varyKey), IGNORE_VARY).catch(() => false);
-    await deps.meta.delete(record.key);
-  }
+  const record = metadataFromResponse(rl, resLike(fresh), deps.now(), false, lastState);
+  await replaceCopies(rl, fresh, record, deps, { asked, variants: true }, (next) =>
+    deps.storage.isWithinStorage(next),
+  );
 }
 
 /**
  * Revalidate a changed resource with a conditional GET (`If-None-Match`).
  *  - 304 → confirm (touch fetchedAt + record the new state).
  *  - 2xx → replace bytes + metadata, broadcast an update without response metadata.
- *  - 403/404 → resource gone/forbidden: purge + broadcast (no-leak parity).
+ *  - 403/404/410 → resource gone/forbidden: purge + broadcast (no-leak parity).
  */
 async function revalidateResource(
   url: string,
@@ -199,6 +182,7 @@ async function readResource(
   const req = rdfRequest(url);
   const rl: RequestLike = { url: req.url, method: req.method, headers: req.headers };
 
+  const asked = await deps.meta.asking();
   let fresh: Response;
   try {
     const result = await deps.storage.read(url, {
@@ -212,15 +196,17 @@ async function readResource(
       // a cacheable response from the reduced StorageClient result.
       if (!observed) {
         await result.body?.cancel();
-        return purge(url, records, deps);
+        return purge(url, deps);
       }
       fresh = new Response(result.body, { status: result.status, headers: observed.headers });
-      if (observed.type === 'opaque' || observed.type === 'opaqueredirect')
-        return purge(url, records, deps);
+      if (observed.type === 'opaque' || observed.type === 'opaqueredirect') return purge(url, deps);
     }
   } catch (error) {
-    if (error instanceof StorageError && (error.status === 403 || error.status === 404))
-      return purge(url, records, deps);
+    if (
+      error instanceof StorageError &&
+      (error.status === 403 || error.status === 404 || error.status === 410)
+    )
+      return purge(url, deps);
     if (error instanceof StorageError && error.status !== null) return { kind: 'skipped' };
     throw error;
   }
@@ -228,47 +214,26 @@ async function readResource(
   if (fresh.status === 304) {
     // Unchanged after all (the notification ETag differed from ours but the
     // server says our copy is current — e.g. a racing intermediate state).
-    const now = deps.now();
-    for (const record of records) {
-      record.fetchedAt = now;
-      if (state !== undefined) record.lastState = state;
-      await deps.meta.put(record);
-    }
+    await deps.meta.confirm(records, {
+      fetchedAt: deps.now(),
+      ...(state !== undefined && { lastState: state }),
+    });
     return { kind: '304-confirmed' };
   }
 
-  if (fresh.status >= 200 && fresh.status < 300) {
-    const decision = classifyResponse(rl, resLike(fresh));
-    const newEtag = fresh.headers.get('etag') ?? undefined;
-    if (decision.cacheable) {
-      // Replace the whole resource: drop stale OTHER variants before writing the
-      // new canonical one (so lookup can't keep matching an old Vary row).
-      await purgeStaleVariants(url, records, computeVaryKey(rl, resLike(fresh)), deps);
-      await putCanonicalBytes(deps.cache, rl, fresh, {
-        store: deps.meta,
-        record: metadataFromResponse(
-          rl,
-          resLike(fresh),
-          deps.now(),
-          decision.negative,
-          state ?? newEtag,
-        ),
-      });
-      return { kind: 'updated', etag: newEtag };
-    }
-    // 2xx but NOT cacheable (Cache-Control: no-store / private). The resource is
-    // now uncacheable, so leaving the OLD bytes + metadata in place would keep
-    // serving a stale entry (the re-review corrective). Purge everything for this
-    // URL and broadcast so views re-read live.
-    return purge(url, records, deps);
+  // ReadResult.status is 200 | 206 | 304, and 304 is handled above, so this is a 2xx.
+  // A 403/404/410 (or any other failure) arrives as a StorageError, handled in the catch.
+  const decision = classifyResponse(rl, resLike(fresh));
+  const newEtag = fresh.headers.get('etag') ?? undefined;
+  if (decision.cacheable) {
+    await replaceResource(rl, fresh, state ?? newEtag, asked, deps);
+    return { kind: 'updated', etag: newEtag };
   }
-
-  if (fresh.status === 403 || fresh.status === 404) {
-    return purge(url, records, deps);
-  }
-
-  // Anything else (5xx, etc.): leave the provisional entry alone; report failure.
-  return { kind: 'skipped' };
+  // 2xx but NOT cacheable (Cache-Control: no-store / private). The resource is
+  // now uncacheable, so leaving the OLD bytes + metadata in place would keep
+  // serving a stale entry (the re-review corrective). Purge everything for this
+  // URL and broadcast so views re-read live.
+  return purge(url, deps);
 }
 
 /**
@@ -290,12 +255,9 @@ async function refreshListing(
   }
 
   return reportInvalidation(container, deps, async () => {
-    // Follow the OLD listing's cached pagination links before replacing page one.
-    // Cursors are opaque URLs, so path/prefix matching cannot identify its pages.
-    await evictListingPages(container, records, deps, (next) => deps.storage.isWithinStorage(next));
-
     const req = rdfRequest(container);
     const rl: RequestLike = { url: req.url, method: req.method, headers: req.headers };
+    const asked = await deps.meta.asking();
     let fresh: Response;
     try {
       const result = await deps.storage.read(container, {
@@ -304,14 +266,17 @@ async function refreshListing(
       const observed = policyResponse(result);
       if (!observed) {
         await result.body?.cancel();
-        return purge(container, records, deps);
+        return purge(container, deps);
       }
       if (observed.type === 'opaque' || observed.type === 'opaqueredirect')
-        return purge(container, records, deps);
+        return purge(container, deps);
       fresh = new Response(result.body, { status: result.status, headers: observed.headers });
     } catch (error) {
-      if (error instanceof StorageError && (error.status === 403 || error.status === 404))
-        return purge(container, records, deps);
+      if (
+        error instanceof StorageError &&
+        (error.status === 403 || error.status === 404 || error.status === 410)
+      )
+        return purge(container, deps);
       if (error instanceof StorageError && error.status !== null) return { kind: 'skipped' };
       throw error;
     }
@@ -321,29 +286,17 @@ async function refreshListing(
       if (!decision.cacheable) {
         // 2xx but uncacheable (no-store/private): purge the stale listing rather
         // than leaving the old bytes/metadata in place (re-review corrective).
-        return purge(container, records, deps);
+        return purge(container, deps);
       }
-      // Replace the whole listing: drop stale OTHER variants before writing the new
-      // canonical one.
-      await purgeStaleVariants(container, records, computeVaryKey(rl, resLike(fresh)), deps);
-      await putCanonicalBytes(deps.cache, rl, fresh, {
-        store: deps.meta,
-        record: metadataFromResponse(
-          rl,
-          resLike(fresh),
-          deps.now(),
-          decision.negative,
-          fresh.headers.get('etag') ?? undefined,
-        ),
-      });
+      // The OLD listing's cached pagination links lead to the pages that go with it: cursors
+      // are opaque URLs, so path/prefix matching cannot identify them.
+      await replaceResource(rl, fresh, fresh.headers.get('etag') ?? undefined, asked, deps);
       // (The newly-added member is fetched lazily on first read — P1 caches it then.
       // We don't eagerly pull it: the warm budget owns proactive byte-warming.)
       return { kind: 'listing-refreshed' };
     }
-
-    if (fresh.status === 403 || fresh.status === 404) {
-      return purge(container, records, deps);
-    }
+    // ReadResult.status is 200 | 206 | 304 (403/404/410 throw StorageError, handled above):
+    // an unrequested 304 carries no listing to store.
     return { kind: 'skipped' };
   });
 }
@@ -375,13 +328,16 @@ export interface SweepResult {
   confirmed: number;
   /** Entries whose bytes were replaced (200). */
   replaced: number;
-  /** Entries purged (403/404). */
+  /** Entries purged (403/404/410). */
   purged: number;
   /** Entries that could not be reconciled (scope, transport or server failure). */
   skipped: number;
 }
 
-export async function resyncSweep(deps: InvalidateDeps): Promise<SweepResult> {
+export async function resyncSweep(
+  deps: InvalidateDeps,
+  only?: ReadonlySet<string>,
+): Promise<SweepResult> {
   const result: SweepResult = { checked: 0, confirmed: 0, replaced: 0, purged: 0, skipped: 0 };
   const all = await deps.meta.getAll();
   // Dedup by URL (multiple varyKeys share an origin resource; one GET suffices).
@@ -393,6 +349,7 @@ export async function resyncSweep(deps: InvalidateDeps): Promise<SweepResult> {
   }
 
   for (const [url, records] of byUrl) {
+    if (only && !only.has(url)) continue;
     // Skip negatively-cached entries: they have no body to confirm, and a fresh
     // read of them is the page's job (read-on-demand re-checks visibility).
     if (records.every((r) => r.status === 403 || r.status === 404)) continue;
@@ -409,10 +366,7 @@ export async function resyncSweep(deps: InvalidateDeps): Promise<SweepResult> {
         // about whether GET remains readable, so let the conditional read decide.
         const head = await deps.storage.head(url, { revalidate: true }).catch(() => null);
         if (etag && head?.etag === etag) {
-          for (const record of records) {
-            record.fetchedAt = deps.now();
-            await deps.meta.put(record);
-          }
+          await deps.meta.confirm(records, { fetchedAt: deps.now() });
           return { kind: '304-confirmed' };
         }
         deps.beforeChange?.(url);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { Buffer } from "node:buffer";
 import type { SolidPod } from "@sparq-org/solid-server";
 import { expect, test, vi } from "vitest";
@@ -13,6 +14,7 @@ test("selection expands both memory protocols, deduplicates and refuses typos", 
     "memory-solid-acp",
     "memory-lws",
     "sparq-solid",
+    "sparq-lws",
   ]);
   expect(selectTargets("memory,memory-lws,memory-solid,memory-solid-acp,sparq-solid")).toHaveLength(
     4,

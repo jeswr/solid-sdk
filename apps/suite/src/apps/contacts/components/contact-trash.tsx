@@ -16,6 +16,7 @@ import {
 import { RotateCcw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
 import type { Snapshot } from "../lib/model";
 import { TRASH_RETENTION_DAYS, type TrashData } from "../lib/model/trash";
 import { useAddressBook, useContactMutations, useGroups } from "../state/contacts-context";
@@ -23,8 +24,7 @@ import { projectContact } from "../state/data";
 import { ContactAvatar } from "./contacts-list";
 
 type Item = Snapshot<TrashData>;
-type Confirm = { kind: "one"; item: Item } | { kind: "all"; count: number };
-const dateFormat = new Intl.DateTimeFormat("en", { dateStyle: "medium" });
+type Confirm = { kind: "one"; item: Item } | { kind: "all"; count: number; urls: string[] };
 
 function displayName(item: Item) {
   return projectContact({ ...item, url: item.data.original, data: item.data.contact }).displayName;
@@ -102,25 +102,27 @@ export function ContactTrash() {
     queued.current = `${name(item)} deleted for ever.`;
     void mutations.purge([item.url]).catch(failed(index));
   };
-  const empty = () => {
+  const empty = (urls: string[]) => {
     pendingFocus.current = 0;
     closing.current = true;
     queued.current = "Trash emptied.";
-    void mutations.emptyTrash().catch(failed(0));
+    void mutations.emptyTrash(urls).catch(failed(0));
   };
   const count = items.length;
   return (
     <section className="con-trash" aria-labelledby="con-trash-heading">
       <div className="con-list-heading">
         <h1 id="con-trash-heading">Trash</h1>
-        {state.status === "ready" && state.book && (
+        {state.status === "ready" && (
           <span className="con-trash-count">{count === 1 ? "1 contact" : `${count} contacts`}</span>
         )}
         {state.status === "ready" && count > 0 && (
           <Button
             className="con-trash-empty-action"
             variant="destructive"
-            onClick={(event) => ask({ kind: "all", count }, event.currentTarget)}
+            onClick={(event) =>
+              ask({ kind: "all", count, urls: items.map(({ url }) => url) }, event.currentTarget)
+            }
           >
             <Trash2 size={16} aria-hidden="true" />
             Empty trash
@@ -184,7 +186,7 @@ export function ContactTrash() {
                     <p className="con-trash-meta">
                       Deleted{" "}
                       <time dateTime={item.data.deletedAt.toISOString()}>
-                        {dateFormat.format(item.data.deletedAt)}
+                        {formatDay(item.data.deletedAt)}
                       </time>
                       {labels.length ? ` · ${labels.join(", ")}` : ""}
                     </p>
@@ -248,7 +250,7 @@ export function ContactTrash() {
               variant="destructive"
               onClick={() => {
                 if (confirm?.kind === "one") deleteForever(confirm.item);
-                else empty();
+                else if (confirm) empty(confirm.urls);
               }}
             >
               {dialog?.kind === "one" ? "Delete for ever" : "Empty trash"}

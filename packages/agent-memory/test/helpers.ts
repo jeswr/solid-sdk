@@ -73,6 +73,7 @@ export async function harness(overrides: Partial<AgentMemoryOptions> = {}) {
     loadMandate: async () => mandate,
     queueApproval: queue.queueApproval,
     webIdKeyResolver,
+    loadRefused: async () => new Set(),
     shapes: SHAPES,
     now: () => NOW,
     ...overrides,

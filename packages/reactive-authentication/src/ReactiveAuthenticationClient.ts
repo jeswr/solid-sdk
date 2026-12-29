@@ -1,9 +1,12 @@
+// AUTHORED-BY Claude Opus 5.5
 import type { Boundary } from "./CredentialBoundary.js";
 import { type ChallengeContext, challengeContext } from "./challenge.js";
+import { InteractionRequiredError } from "./oauth/AccessTokenSource.js";
 import { ReactiveAuthenticationError } from "./ReactiveAuthenticationError.js";
+import { ReplayBodyTooLargeError } from "./ReplayBodyTooLargeError.js";
 import type { SessionFence } from "./SessionFence.js";
 import { SessionSupersededError } from "./SessionSupersededError.js";
-import type { TokenProvider } from "./TokenProvider.js";
+import type { TokenProvider, UpgradeOptions } from "./TokenProvider.js";
 import { type FetchFunction, nonReactiveFetch } from "./transport.js";
 
 export interface ReactiveAuthenticationOptions {
@@ -26,13 +29,25 @@ export interface ReactiveAuthenticationOptions {
   readonly maxRedirects?: number;
 
   /**
-   * Largest request body buffered for replay. Larger bodies reject with {@link ReactiveAuthenticationError}.
+   * Largest request body buffered for replay. Larger bodies reject with {@link ReplayBodyTooLargeError} (a
+   * {@link ReactiveAuthenticationError}) before anything is sent; a stream is cancelled once it passes the limit.
    * Bodies are buffered for URLs the boundary allows and for discovery candidates it may still authorize;
    * excluded URLs (neither) are never buffered. A `Blob` or `File` given as `init.body` is replayed as it is,
    * without buffering, so this limit does not apply to it.
    * @defaultValue 16 MiB
    */
   readonly maxReplayBodyBytes?: number;
+}
+
+/** Options for one {@link ReactiveAuthenticationClient.fetch} call. */
+export interface ReactiveFetchOptions {
+  /**
+   * `false` forbids user interaction for this request: providers receive `{ interactive: false }` and may use
+   * only cached credentials and refresh grants. When a provider would need the user (it throws
+   * {@link InteractionRequiredError}), the challenged 401 response is returned instead.
+   * @defaultValue true
+   */
+  readonly interactive?: boolean;
 }
 
 const redirectStatuses = new Set([301, 302, 303, 307, 308]);
@@ -53,6 +68,8 @@ const bodyHeaders = [
 interface Session {
   readonly generation: number | undefined;
   readonly signal: AbortSignal;
+  /** `false` for a non-interactive fetch. */
+  readonly interactive: boolean;
 }
 
 /**
@@ -62,6 +79,11 @@ interface Session {
  * 2. On 401 from a URL inside the credential boundary, let the first matching provider upgrade it.
  * 3. On a further 401, retry once for a DPoP nonce challenge and once after {@link TokenProvider.invalidate};
  *    otherwise return that 401.
+ *
+ * A provider may ask to skip step 1 for the user's own resources ({@link TokenProvider.preempts}). Such an
+ * attempt uses cached credentials and refresh grants only. If it cannot be made, is answered with 401, or
+ * redirects a GET or HEAD, the algorithm above runs from step 1, so a public resource stays readable and
+ * never starts a sign-in.
  *
  * Request bodies are buffered once (bounded) so every attempt can replay them. Credentialed attempts do not
  * follow redirects automatically: each hop restarts the algorithm for the new URL, so credentials are only
@@ -78,6 +100,10 @@ export class ReactiveAuthenticationClient {
   readonly #fence: SessionFence | undefined;
   readonly #maxRedirects: number;
   readonly #maxReplayBodyBytes: number;
+  /** Origins whose challenges another provider answered: pre-emptive credentials are not for them. */
+  readonly #declined = new Set<string>();
+  /** Origins that refused a new token too: another is not fetched for each request to them. */
+  readonly #refused = new Set<string>();
 
   constructor(options: ReactiveAuthenticationOptions) {
     this.#providers = [...options.providers];
@@ -96,7 +122,11 @@ export class ReactiveAuthenticationClient {
     return this.#providers;
   }
 
-  async fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  async fetch(
+    input: RequestInfo | URL,
+    init?: RequestInit,
+    options?: ReactiveFetchOptions,
+  ): Promise<Response> {
     // Captured before any await: a caller may reuse one init object and swap its body for the next call.
     const supplied = init?.body;
     const request = new Request(input, init);
@@ -113,7 +143,11 @@ export class ReactiveAuthenticationClient {
       supplied instanceof Blob
         ? withContentType([supplied], request)
         : await bufferBody(request, session.signal, this.#maxReplayBodyBytes);
-    return await this.#run(new Attempt(request, body), { generation, signal: session.signal }, 0);
+    return await this.#run(
+      new Attempt(request, body),
+      { generation, signal: session.signal, interactive: options?.interactive !== false },
+      0,
+    );
   }
 
   #session(signal: AbortSignal, generation = 0): { signal: AbortSignal } {
@@ -126,6 +160,9 @@ export class ReactiveAuthenticationClient {
   }
 
   async #run(attempt: Attempt, session: Session, hops: number): Promise<Response> {
+    const early = await this.#preempt(attempt, session, hops);
+    if (early !== undefined) return early;
+
     const response = await this.#send(attempt.request(session.signal), session);
     if (response.status !== 401) return response;
 
@@ -138,6 +175,66 @@ export class ReactiveAuthenticationClient {
     }
 
     return await this.#authenticate(attempt, response, session, hops);
+  }
+
+  /** The answer to an attempt sent with credentials straight away, or nothing to start unauthenticated. */
+  async #preempt(attempt: Attempt, session: Session, hops: number): Promise<Response | undefined> {
+    const plain = attempt.request(session.signal);
+    if (plain.headers.has("authorization") || !this.#boundary.allows(attempt.url)) return undefined;
+    const provider = this.#providers.find((candidate) => candidate.preempts?.(plain) === true);
+    if (provider === undefined || this.#declined.has(new URL(attempt.url).origin)) return undefined;
+
+    const { origin } = new URL(attempt.url);
+    const providerGeneration = await provider.fence?.generation();
+    let challenge: ChallengeContext | undefined;
+    let nonceRetries = 0;
+    let renewals = 0;
+    let refused: ChallengeContext | undefined;
+    while (true) {
+      await this.#assertCurrent(session);
+      let upgraded: Request;
+      try {
+        if (refused?.request !== undefined) await provider.invalidate?.(refused.request, refused);
+        refused = undefined;
+        upgraded = await provider.upgrade(attempt.request(session.signal), challenge, {
+          interactive: false,
+        });
+      } catch {
+        // No usable session, or it could not be refreshed: the server's own answer decides what
+        // happens next. A logout or abort meanwhile still ends the request here.
+        await this.#assertCurrent(session);
+        return undefined;
+      }
+      const result = await this.#send(
+        withRedirect(upgraded, "manual"),
+        session,
+        provider,
+        providerGeneration,
+      );
+      if (redirectStatuses.has(result.status) || result.type === "opaqueredirect") {
+        if (!attempt.isSafeMethod)
+          return await this.#followRedirect(attempt, result, session, hops);
+        // Browsers hide a redirect's target; repeating a GET or HEAD without credentials follows it.
+        await discard(result);
+        return undefined;
+      }
+      if (result.status !== 401) {
+        this.#refused.delete(origin);
+        return result;
+      }
+      challenge = { ...challengeContext(result), request: upgraded };
+      await discard(result);
+      if (isNonceChallenge(challenge) && nonceRetries++ < 1) continue;
+      // Public data is readable without a token, so nothing later would replace one that the server
+      // says it no longer accepts.
+      if (provider.renewsEarly !== true || !isInvalidToken(challenge) || this.#refused.has(origin))
+        return undefined;
+      if (renewals++ > 0) {
+        this.#refused.add(origin);
+        return undefined;
+      }
+      refused = challenge;
+    }
   }
 
   #eligible(url: string): boolean {
@@ -172,13 +269,27 @@ export class ReactiveAuthenticationClient {
     let challenge = challengeContext(response);
     const provider = await this.#findProvider(attempt.request(session.signal), challenge);
     if (provider === undefined) return response;
+    if (provider.preempts === undefined) this.#declined.add(new URL(attempt.url).origin);
 
     const providerGeneration = await provider.fence?.generation();
     let nonceRetries = 0;
     let renewals = 0;
     while (true) {
       await this.#assertCurrent(session);
-      const upgraded = await provider.upgrade(attempt.request(session.signal), challenge);
+      let upgraded: Request;
+      try {
+        upgraded = await this.#upgrade(
+          provider,
+          attempt.request(session.signal),
+          challenge,
+          session,
+        );
+      } catch (error) {
+        // Without interaction there is nothing better than the challenge itself: answer with that 401.
+        if (!session.interactive && error instanceof InteractionRequiredError)
+          return challenge.response;
+        throw error;
+      }
       await discard(challenge.response);
 
       const result = await this.#send(
@@ -200,6 +311,18 @@ export class ReactiveAuthenticationClient {
       }
       return result;
     }
+  }
+
+  /** Providers written for earlier versions receive exactly the two arguments they always did. */
+  async #upgrade(
+    provider: TokenProvider,
+    request: Request,
+    challenge: ChallengeContext,
+    session: Session,
+  ): Promise<Request> {
+    if (session.interactive) return await provider.upgrade(request, challenge);
+    const options: UpgradeOptions = { interactive: false };
+    return await provider.upgrade(request, challenge, options);
   }
 
   /**
@@ -457,10 +580,8 @@ function withContentType(parts: BlobPart[], request: Request): Blob {
   return new Blob(parts, type === null ? {} : { type });
 }
 
-function bodyTooLarge(maxBytes: number): ReactiveAuthenticationError {
-  return new ReactiveAuthenticationError(
-    `Request body exceeds ${maxBytes} bytes and cannot be buffered for replay; authenticate first with a smaller request or raise maxReplayBodyBytes`,
-  );
+function bodyTooLarge(maxBytes: number): ReplayBodyTooLargeError {
+  return new ReplayBodyTooLargeError(maxBytes);
 }
 
 function withRedirect(request: Request, redirect: RequestRedirect): Request {
@@ -471,6 +592,13 @@ function isNonceChallenge(challenge: ChallengeContext): boolean {
   return (
     challenge.response.headers.has("DPoP-Nonce") &&
     challenge.challenges.some((c) => c.scheme === "dpop" && c.params["error"] === "use_dpop_nonce")
+  );
+}
+
+/** The server says that the token itself was not accepted (RFC 6750, section 3.1; RFC 9449, section 7.1). */
+function isInvalidToken(challenge: ChallengeContext): boolean {
+  return challenge.challenges.some(
+    (c) => (c.scheme === "dpop" || c.scheme === "bearer") && c.params["error"] === "invalid_token",
   );
 }
 

@@ -1,13 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import {
   CellValueType,
-  getPlainText,
   type ICellData,
   type IWorkbookData,
   LocaleType,
+  numfmt,
 } from "@univerjs/core";
 import { getCellValue } from "@univerjs/sheets";
+import { csvPlainText } from "@/lib/csv-formula";
+import { linkedCellCsvText, linkPlainText } from "../hyperlinks";
 import { parseCsv, serializeCsv } from "./csv";
 
 export interface CsvSheet {
@@ -20,6 +23,13 @@ export interface CsvSheet {
 export interface ColumnProjection {
   name: string;
   type: "string" | "number" | "date" | "boolean";
+}
+
+/** A loop, not `Math.max(...rows)`: spreading one argument per row overflows the stack. */
+function width(grid: readonly (readonly string[])[]): number {
+  let columns = 1;
+  for (const row of grid) if (row.length > columns) columns = row.length;
+  return columns;
 }
 
 /** Preserve lexical text, including leading zeroes, dates and formula-looking text. */
@@ -61,7 +71,7 @@ export function csvToWorkbook(
         id: sheet.id,
         name: sheet.name,
         rowCount: Math.max(1, grid.length),
-        columnCount: Math.max(1, ...grid.map((row) => row.length)),
+        columnCount: width(grid),
         cellData,
       },
     });
@@ -69,8 +79,47 @@ export function csvToWorkbook(
   return data;
 }
 
+export interface CsvExportOptions {
+  /**
+   * For a file the user downloads (not the pod's projection, which must round-trip): prefix
+   * text cells that start like a formula with `'` (see `csvPlainText`), linked cells included,
+   * so Excel or LibreOffice shows them as text instead of running them.
+   * Dates and times are written as the cell shows them, not as the days the engine counts.
+   * Other numbers and boolean cells are written unchanged, so negative numbers stay numbers.
+   */
+  readonly download?: boolean;
+}
+
+/**
+ * A date or time in its cell's own format; undefined for any other cell. The pod's projection takes
+ * only days written year first, which it reads back as dates.
+ */
+function shownDate(
+  { v, s }: ICellData,
+  styles: IWorkbookData["styles"] | undefined,
+  download: boolean,
+): string | undefined {
+  const pattern = (typeof s === "string" ? styles?.[s] : s)?.n?.pattern;
+  if (typeof v !== "number" || !pattern || !numfmt.isDateFormat(pattern)) return undefined;
+  const written = (value: number) => {
+    const shown = numfmt.format(pattern, value, { locale: "en", throws: false });
+    // A day or time that the format can't show.
+    return shown.includes("######") ? undefined : shown;
+  };
+  if (!download)
+    return pattern === "yyyy-mm-dd" && Number.isInteger(v) && v >= 61 ? written(v) : undefined;
+  const shown = written(Math.abs(v));
+  if (v >= 0 || !shown) return shown;
+  return /[dy]/i.test(pattern.replace(/"[^"]*"|\\.|\[[^\]]*\]/g, "")) ? undefined : `-${shown}`;
+}
+
 /** CSV is a value projection: cached formulas, plain rich text, no style metadata. */
-export function workbookToCsv(snapshot: IWorkbookData, sheetId: string): string {
+export function workbookToCsv(
+  snapshot: IWorkbookData,
+  sheetId: string,
+  { download = false }: CsvExportOptions = {},
+): string {
+  const text = (value: string) => (download ? csvPlainText(value) : value);
   if (!Object.hasOwn(snapshot.sheets, sheetId)) throw new RangeError("Unknown sheet ID");
   const sheet = snapshot.sheets[sheetId];
   if (!sheet) throw new TypeError("Missing sheet data");
@@ -92,13 +141,22 @@ export function workbookToCsv(snapshot: IWorkbookData, sheetId: string): string 
     Array.from({ length: height }, (_, r) =>
       Array.from({ length: width }, (_, c) => {
         const cell = cells[r]?.[c];
+        const linked = cell ? linkedCellCsvText(cell) : undefined;
+        if (linked !== undefined) return text(linked);
         const richText = cell?.p?.body?.dataStream;
-        if (richText) return getPlainText(richText);
+        if (richText) return text(linkPlainText(richText));
         if (cell?.v != null) {
           if (cell.t === CellValueType.BOOLEAN) {
             return getCellValue(CellValueType.BOOLEAN, cell) ? "true" : "false";
           }
-          return String(cell.v);
+          const date = shownDate(cell, snapshot.styles, download);
+          // A time below 0 is a value, like any number below 0.
+          if (date) return /^-[\d:.]+$/.test(date) ? date : text(date);
+          // A cell marked as a number may still hold other text; only a real number is exempt.
+          return typeof cell.v === "string" &&
+            (cell.t !== CellValueType.NUMBER || !Number.isFinite(Number(cell.v)))
+            ? text(cell.v)
+            : String(cell.v);
         }
         return "";
       }),

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
 import {
@@ -309,6 +310,31 @@ describe("federation (wf:) fields are hardened on parse", () => {
         wf:assignee "bob" .`;
     const out = await parseSchedulingTaskTtl(RES, ttl, "text/turtle");
     expect(out?.summary).toBe("Survivor");
+    expect(out?.assignee).toBeUndefined();
+  });
+
+  it("keeps the federation fields when only the wf:Task title does not conform (int6 pr502 F4)", async () => {
+    for (const title of ['dct:title "T"@en ;', 'dct:title "A", "B" ;', ""]) {
+      const ttl = `${Prefixes}
+        <${RES}#it> a sched:Task, wf:Task, wf:Open ;
+          sched:summary "Ship" ; ${title}
+          wf:assignee <${BOB}> ;
+          dct:requires <https://alice.pod.example/tasks/a#it> .`;
+      const dataset = await parseRdf(ttl, "text/turtle", { baseIRI: RES });
+      const size = dataset.size;
+      const out = parseSchedulingTask(RES, dataset);
+      expect(out?.summary).toBe("Ship");
+      expect(out?.assignee).toBe(BOB);
+      expect(out?.blockedBy).toEqual(["https://alice.pod.example/tasks/a#it"]);
+      expect(dataset.size).toBe(size); // the pod dataset is never rewritten
+    }
+  });
+
+  it("does not invent wf:Task fields for a subject that is only a sched:Task", async () => {
+    const ttl = `${Prefixes}
+      <${RES}#it> a sched:Task ; sched:summary "Ship" ; wf:assignee <${BOB}> .`;
+    const out = await parseSchedulingTaskTtl(RES, ttl, "text/turtle");
+    expect(out?.summary).toBe("Ship");
     expect(out?.assignee).toBeUndefined();
   });
 

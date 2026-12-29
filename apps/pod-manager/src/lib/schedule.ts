@@ -1,4 +1,6 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Scheduling / RSVP (Feature 3) — propose an event poll with several time
  * OPTIONS, invite agents (cross-pod, via the SSRF-hardened `sendNotification`),
@@ -41,19 +43,19 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { freshRdf } from "./rdf-read.js";
-import { assertValidTargetUrl, isValidTargetUrl, noFollowFetch } from "./agent-target.js";
+import { noFollowFetch } from "./agent-target.js";
 import { sendNotification } from "./notify-send.js";
 import { writeResource } from "./pod-data.js";
-import { readProfile } from "./profile.js";
-import { profileDocUrl } from "./profile-edit.js";
-import { isInOwnPods } from "./pod-scope.js";
+import { isInOwnPods, isWithinPod } from "./pod-scope.js";
 import {
   createStore,
   type ProductivityStore,
-  type StoredItem,
   type StoreConfig,
+  type StoredItem,
 } from "./productivity-store.js";
+import { readProfile } from "./profile.js";
+import { profileDocUrl } from "./profile-edit.js";
+import { freshRdf } from "./rdf-read.js";
 
 const SCHEMA = "https://schema.org/";
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
@@ -133,11 +135,21 @@ class PollDoc extends TermWrapper {
   }
   /** Proposed start-time options as date literals. */
   get startDates(): Set<Date> {
-    return SetFrom.subjectPredicate(this, `${SCHEMA}startDate`, LiteralAs.date, LiteralFrom.dateTime);
+    return SetFrom.subjectPredicate(
+      this,
+      `${SCHEMA}startDate`,
+      LiteralAs.date,
+      LiteralFrom.dateTime,
+    );
   }
   /** Invited attendee WebIDs. */
   get invitees(): Set<string> {
-    return SetFrom.subjectPredicate(this, `${SCHEMA}invitee`, NamedNodeAs.string, NamedNodeFrom.string);
+    return SetFrom.subjectPredicate(
+      this,
+      `${SCHEMA}invitee`,
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
   }
 }
 
@@ -221,12 +233,7 @@ class RsvpDoc extends TermWrapper {
  * own-pod response). `TermWrapper`'s `object` getter is reserved, so the doc
  * exposes the poll link as `object` setter (mapped to `schema:object`).
  */
-function writeRsvpAction(
-  store: Store,
-  subject: string,
-  pollSubject: string,
-  rsvp: Rsvp,
-): void {
+function writeRsvpAction(store: Store, subject: string, pollSubject: string, rsvp: Rsvp): void {
   const optDate = new Date(rsvp.option);
   const doc = new RsvpDoc(subject, store, DataFactory).mark();
   doc.forPoll = pollSubject;
@@ -241,7 +248,11 @@ function writeRsvpAction(
  */
 function readRsvps(dataset: import("@rdfjs/types").DatasetCore): Rsvp[] {
   const byKey = new Map<string, Rsvp>();
-  for (const q of dataset.match(null, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(RSVP_ACTION))) {
+  for (const q of dataset.match(
+    null,
+    DataFactory.namedNode(RDF_TYPE),
+    DataFactory.namedNode(RSVP_ACTION),
+  )) {
     const doc = new RsvpDoc(q.subject.value, dataset, DataFactory);
     const attendee = doc.attendee;
     const option = doc.option;
@@ -360,17 +371,16 @@ export const RESPONSES_SLUG = "schedule-responses/";
  * SECURITY: the poll URL arrives via an Invite notification's `as:object`, so it
  * is attacker-influenceable. Before fetching it with the auth-patched global
  * `fetch` we run it through the SAME strict validator the POST path uses
- * (`assertValidTargetUrl`: https-only, no userinfo, no loopback/private/metadata
+ * (`noFollowFetch`: SDK public HTTPS, no userinfo, no loopback/private/metadata
  * host) and force `redirect: "manual"` (via `noFollowFetch`) so a 401/redirect
  * can't steer our token to a private host. Returns the parsed {@link Poll}.
  *
- * @throws InvalidTargetError when the poll URL is not a safe target.
+ * @throws Error when the poll URL is not a safe target.
  */
 export async function readPollAt(
   pollUrl: string,
   fetchImpl?: typeof fetch,
 ): Promise<Poll | undefined> {
-  assertValidTargetUrl(pollUrl); // fail closed before any authenticated GET
   const guarded = noFollowFetch(fetchImpl);
   const { dataset } = await freshRdf(pollUrl, guarded);
   return parsePoll(pollUrl, dataset);
@@ -391,13 +401,19 @@ export async function respondToPoll(
     pollUrl: string;
     organizerWebId: string;
     attendeeWebId: string;
+    /** WebID from the authenticated session; must match the attendee. */
+    sessionWebId: string;
     podRoot: string;
+    /** Every storage of the session user; `podRoot` alone when omitted. */
+    ownStorageRoots?: readonly string[];
     option: string; // ISO start-time of the chosen option
     response: RsvpResponse;
     pollName?: string;
   },
   fetchImpl?: typeof fetch,
 ): Promise<{ responseUrl: string }> {
+  if (args.attendeeWebId !== args.sessionWebId)
+    throw new Error("RSVP attendee must be the session user");
   // 1. Same-pod write: one RsvpAction resource per (poll, attendee) in the
   //    attendee's own pod. The name is DETERMINISTIC in the poll URL so a
   //    re-vote OVERWRITES in place (no orphan response files accumulate).
@@ -424,7 +440,8 @@ export async function respondToPoll(
   await sendNotification(
     {
       recipientWebId: args.organizerWebId,
-      actorWebId: args.attendeeWebId,
+      actorWebId: args.sessionWebId,
+      ownStorageRoots: args.ownStorageRoots ?? [args.podRoot],
       type: "Offer",
       object: args.pollUrl,
       summary: `RSVP ${args.response} for ${optionIso}`,
@@ -469,7 +486,7 @@ function sameOrigin(a: string, b: string): boolean {
  * in the actor's declared storage even on a different origin from the WebID).
  *
  * The actor WebID is attacker-influenceable (it is the self-asserted `as:actor`
- * of an inbox Offer). We validate the host (`isValidTargetUrl`) and fetch with
+ * of an inbox Offer). We validate the host through the SDK guarded transport and fetch with
  * `redirect: "manual"` (`noFollowFetch`) so the auth-patched fetch is NEVER
  * steered to a private host on a malicious 303 — fail closed.
  *
@@ -478,8 +495,8 @@ function sameOrigin(a: string, b: string): boolean {
  * safely follow it client-side without DNS-pinning (unavailable in `fetch`).
  * Therefore an actor whose WebID document 303-redirects, OR who advertises
  * storage only in an extended profile doc, will not have storage resolved here —
- * such a response is then accepted ONLY if it is same-origin with the actor's
- * WebID (see {@link contentBelongsToActor}). This can drop a legitimate
+ * such a response is then accepted ONLY if it is in the pod the actor's WebID
+ * lives in (see {@link contentBelongsToActor}). This can drop a legitimate
  * split-origin+redirecting vote, which we accept as the safe tradeoff over the
  * SSRF that hop-following on an attacker-influenced URL would introduce. Returns
  * `[]` on any non-200 / failure.
@@ -491,7 +508,6 @@ async function actorStorages(webId: string, fetchImpl?: typeof fetch): Promise<s
   } catch {
     return [];
   }
-  if (!isValidTargetUrl(docUrl)) return [];
   try {
     const { dataset } = await freshRdf(docUrl, noFollowFetch(fetchImpl));
     return readProfile(webId, dataset).storages;
@@ -501,14 +517,37 @@ async function actorStorages(webId: string, fetchImpl?: typeof fetch): Promise<s
 }
 
 /**
- * True iff `content` legitimately belongs to `actor`: it is same-origin with the
- * actor's WebID OR within one of the actor's advertised `pim:storage` roots.
- * Covers both the WebID==pod-origin case and the common Solid case where the
- * WebID host differs from the pod host.
+ * True iff `content` legitimately belongs to `actor`. When the actor advertises
+ * `pim:storage`, the content must be within one of those roots (this covers the
+ * split-origin case). Without readable storage, the only pod we infer is the one the
+ * conventional Solid profile layout names: a WebID document at `<pod>/profile/card`
+ * lives in `<pod>/`, so the content must be under that exact container. This holds for
+ * an origin-per-pod server (`/profile/card`), a path-based one (`/alice/profile/card`)
+ * and a nested one (`/pods/alice/profile/card`), so a co-tenant under the same prefix
+ * cannot vote as the actor. Any other WebID layout fails closed (int10 615-F9).
+ *
+ * Known residual: a root-level WebID (`https://host/profile/card#me`) infers the whole
+ * origin as its pod. On a server that hosts a root pod and path pods together, a path
+ * tenant's content is then accepted as the root owner's vote. Without a readable
+ * `pim:storage` this layout cannot be told apart from an origin-per-pod server, where the
+ * inference is right, so it is accepted rather than refusing every origin-per-pod attendee.
  */
-function contentBelongsToActor(content: string, actor: string, storages: readonly string[]): boolean {
-  if (sameOrigin(content, actor)) return true;
-  return isInOwnPods(content, storages);
+function contentBelongsToActor(
+  content: string,
+  actor: string,
+  storages: readonly string[],
+): boolean {
+  if (storages.length > 0) return isInOwnPods(content, storages);
+  if (!sameOrigin(content, actor)) return false;
+  const actorUrl = new URL(actor);
+  const segments = actorUrl.pathname.split("/");
+  // ["", ...podPath, "profile", "card"]: the WebID document must be exactly <pod>/profile/card.
+  if (segments.length < 3 || segments.at(-2) !== "profile" || segments.at(-1) !== "card") {
+    return false;
+  }
+  const pod = segments.slice(0, -2).join("/");
+  if (segments.slice(1, -2).some((segment) => segment === "")) return false;
+  return isWithinPod(content, `${actorUrl.origin}${pod}/`);
 }
 
 /** An inbox Offer relevant to aggregation: its sender (actor), object, content. */
@@ -533,10 +572,12 @@ export interface PollOffer {
  * response resource it links (attacker-hosted bytes) are untrusted. We bind on
  * BOTH ends so a forged vote is impossible unless the attacker actually controls
  * the victim's pod:
- *   1. The response resource's ORIGIN must equal the Offer actor's ORIGIN — the
- *      response must live in the actor's OWN pod. This stops an attacker POSTing
+ *   1. The response resource must live in the actor's OWN pod: within one of the
+ *      storage roots the actor advertises or, when none is readable, in the pod the
+ *      WebID itself lives in (see {@link contentBelongsToActor}; a shared origin alone
+ *      is not enough on a path-based server). This stops an attacker POSTing
  *      `actor=<victim>, content=<attacker-pod>` (the actor is forgeable, but the
- *      attacker cannot host a resource on the victim's origin).
+ *      attacker cannot host a resource in the victim's pod).
  *   2. Each kept RSVP must have `schema:attendee === actor` and
  *      `schema:object === pollUrl` (re-read from the resource).
  * Duplicate `(attendee, option)` pairs collapse last-wins; the caller passes
@@ -571,8 +612,8 @@ export async function aggregatePollRsvps(
 
   const fetched = await Promise.all(
     [...byPair.values()].map(async (o) => {
-      // The response must belong to the actor (same WebID origin OR within one of
-      // the actor's advertised pim:storage roots) — else it is a forgery attempt.
+      // The response must belong to the actor (within one of the actor's advertised
+      // pim:storage roots, else in the WebID's own pod) — else it is a forgery attempt.
       if (!contentBelongsToActor(o.content, o.actor, storagesByActor.get(o.actor) ?? [])) {
         return [] as Rsvp[];
       }
@@ -594,7 +635,7 @@ export async function aggregatePollRsvps(
 
 /**
  * Read an RSVP response resource that lives in ANOTHER agent's pod, read-only.
- * Same SSRF guard as {@link readPollAt}: validate the URL + redirect:manual.
+ * Same SSRF guard as {@link readPollAt}: use the SDK guarded transport + redirect:manual.
  *
  * INTEGRITY: returns ONLY the RSVPs whose `schema:object` equals `expectedPoll`
  * AND whose `schema:attendee` equals `expectedAttendee` (the Offer's sender), so
@@ -607,10 +648,13 @@ export async function readRsvpResourceAt(
   expectedAttendee: string,
   fetchImpl?: typeof fetch,
 ): Promise<Rsvp[]> {
-  assertValidTargetUrl(url);
   const { dataset } = await freshRdf(url, noFollowFetch(fetchImpl));
   const out: Rsvp[] = [];
-  for (const q of dataset.match(null, DataFactory.namedNode(RDF_TYPE), DataFactory.namedNode(RSVP_ACTION))) {
+  for (const q of dataset.match(
+    null,
+    DataFactory.namedNode(RDF_TYPE),
+    DataFactory.namedNode(RSVP_ACTION),
+  )) {
     const doc = new RsvpDoc(q.subject.value, dataset, DataFactory);
     const attendee = doc.attendee;
     const option = doc.option;

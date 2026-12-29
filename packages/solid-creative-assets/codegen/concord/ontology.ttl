@@ -1,0 +1,649 @@
+@prefix creativeassets: <https://jeswr.org/ns/creative-assets#> .
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix schema: <https://schema.org/> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/creative-assets> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/creative-assets/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "AI-generated creative assets"@en ;
+    dcterms:description "Images, video, audio, 3D models and projects made with AI tools and kept in a person’s Solid pod, with a record of how each was generated. The terms come from schema.org and PROV-O. This says which of them a file that follows this profile has, and in what form. Its rules are meant only for such files, so do not load it to reason over other schema.org or PROV-O data."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "AI-generated creative assets. Version 0.1.0. https://jeswr.org/ns/creative-assets" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "creativeassets" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/creative-assets#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+prov:Activity a owl:Class ;
+    rdfs:label "Activity"@en ;
+    rdfs:comment "In this profile: one run of an AI model."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty prov:endedAtTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:startedAtTime ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:used ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasAssociatedWith ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:endedAtTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:startedAtTime ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:3DModel a owl:Class ;
+    rdfs:label "3D model"@en ;
+    rdfs:comment "In this profile: a mesh or a Gaussian splat, told apart by the encoding format."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:isBasedOn ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:AudioObject a owl:Class ;
+    rdfs:label "Audio object"@en ;
+    rdfs:comment "In this profile: generated music, speech or a sound effect."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:isBasedOn ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:Collection a owl:Class ;
+    rdfs:label "Collection"@en ;
+    rdfs:comment "In this profile: a group of assets, such as a folder."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:CreativeWork a owl:Class ;
+    rdfs:label "Creative work"@en ;
+    rdfs:comment "In this profile: a project document, such as a scene, timeline or board, or the prompt text of a run."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateModified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:additionalType ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:schemaVersion ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:text ;
+            owl:allValuesFrom creativeassets:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:additionalType ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateModified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:schemaVersion ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:text ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:ImageObject a owl:Class ;
+    rdfs:label "Image object"@en ;
+    rdfs:comment "In this profile: a generated image, or the thumbnail of any asset."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:isBasedOn ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:allValuesFrom creativeassets:PixelCount ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:allValuesFrom creativeassets:PixelCount ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:PropertyValue a owl:Class ;
+    rdfs:label "Property value"@en ;
+    rdfs:comment "In this profile: one setting of a run, such as a seed."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:propertyID ;
+            owl:allValuesFrom creativeassets:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:value ;
+            owl:allValuesFrom creativeassets:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:propertyID ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:value ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:SoftwareApplication a owl:Class ;
+    rdfs:label "Software application"@en ;
+    rdfs:comment "In this profile: the AI model that produced an asset."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:softwareVersion ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:provider ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:provider ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:softwareVersion ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+schema:VideoObject a owl:Class ;
+    rdfs:label "Video object"@en ;
+    rdfs:comment "In this profile: a generated video."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:allValuesFrom xsd:duration ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:keywords ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasDerivedFrom ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:isBasedOn ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:allValuesFrom creativeassets:PixelCount ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:allValuesFrom creativeassets:PixelCount ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentUrl ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty prov:wasGeneratedBy ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:contentSize ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:creator ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:dateCreated ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:description ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:duration ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:encodingFormat ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:height ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:thumbnail ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:width ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] .
+
+#################################################################
+### Object properties
+#################################################################
+
+prov:used a owl:ObjectProperty ;
+    rdfs:label "used"@en ;
+    rdfs:comment "In this profile: an input of the run: the prompt, a source asset or a setting."@en .
+
+prov:wasAssociatedWith a owl:ObjectProperty ;
+    rdfs:label "was associated with"@en ;
+    rdfs:comment "In this profile: the model or the person responsible for the run."@en .
+
+prov:wasDerivedFrom a owl:ObjectProperty ;
+    rdfs:label "was derived from"@en ;
+    rdfs:comment "In this profile: an asset it was made from."@en .
+
+prov:wasGeneratedBy a owl:ObjectProperty ;
+    rdfs:label "was generated by"@en .
+
+schema:contentUrl a owl:ObjectProperty ;
+    rdfs:label "content URL"@en ;
+    rdfs:comment "In this profile: the address of the file itself."@en .
+
+schema:creator a owl:ObjectProperty ;
+    rdfs:label "creator"@en ;
+    rdfs:comment "In this profile: the WebID of the person who made it."@en .
+
+schema:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en .
+
+schema:isBasedOn a owl:ObjectProperty ;
+    rdfs:label "is based on"@en ;
+    rdfs:comment "In this profile: something it was made from."@en .
+
+schema:provider a owl:ObjectProperty ;
+    rdfs:label "provider"@en ;
+    rdfs:comment "In this profile: the address of the organisation that offers the model."@en .
+
+schema:thumbnail a owl:ObjectProperty ;
+    rdfs:label "thumbnail"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+prov:endedAtTime a owl:DatatypeProperty ;
+    rdfs:label "ended at time"@en .
+
+prov:startedAtTime a owl:DatatypeProperty ;
+    rdfs:label "started at time"@en .
+
+schema:additionalType a owl:DatatypeProperty ;
+    rdfs:label "additional type"@en ;
+    rdfs:comment "In this profile: the kind of project, such as scene_3d."@en .
+
+schema:contentSize a owl:DatatypeProperty ;
+    rdfs:label "content size"@en ;
+    rdfs:comment "In this profile: the size as text, such as 1.2 MB."@en .
+
+schema:dateCreated a owl:DatatypeProperty ;
+    rdfs:label "date created"@en .
+
+schema:dateModified a owl:DatatypeProperty ;
+    rdfs:label "date modified"@en .
+
+schema:description a owl:DatatypeProperty ;
+    rdfs:label "description"@en .
+
+schema:duration a owl:DatatypeProperty ;
+    rdfs:label "duration"@en ;
+    rdfs:comment "In this profile: the length, such as PT5.5S."@en .
+
+schema:encodingFormat a owl:DatatypeProperty ;
+    rdfs:label "encoding format"@en ;
+    rdfs:comment "In this profile: the media type, such as image/png."@en .
+
+schema:height a owl:DatatypeProperty ;
+    rdfs:label "height"@en ;
+    rdfs:comment "In this profile: the height in pixels."@en .
+
+schema:identifier a owl:DatatypeProperty ;
+    rdfs:label "identifier"@en ;
+    rdfs:comment "In this profile: the provider’s own id for the model."@en .
+
+schema:keywords a owl:DatatypeProperty ;
+    rdfs:label "keywords"@en ;
+    rdfs:comment "In this profile: one tag per value."@en .
+
+schema:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+schema:propertyID a owl:DatatypeProperty ;
+    rdfs:label "property ID"@en ;
+    rdfs:comment "In this profile: the name of the setting, such as seed."@en .
+
+schema:schemaVersion a owl:DatatypeProperty ;
+    rdfs:label "schema version"@en ;
+    rdfs:comment "In this profile: the version of the project document’s format."@en .
+
+schema:softwareVersion a owl:DatatypeProperty ;
+    rdfs:label "software version"@en .
+
+schema:text a owl:DatatypeProperty ;
+    rdfs:label "text"@en ;
+    rdfs:comment "In this profile: the prompt."@en .
+
+schema:value a owl:DatatypeProperty ;
+    rdfs:label "value"@en ;
+    rdfs:comment "In this profile: the setting’s value, always as text because a 64-bit seed is too big for some number types."@en .
+
+schema:width a owl:DatatypeProperty ;
+    rdfs:label "width"@en ;
+    rdfs:comment "In this profile: the width in pixels."@en .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+creativeassets:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions (
+                    [ xsd:minLength "1"^^xsd:nonNegativeInteger ]
+                    [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ]
+                ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/creative-assets> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "ai-generated-creative-assets#1" .
+
+creativeassets:PixelCount a rdfs:Datatype ;
+    rdfs:label "size in pixels"@en ;
+    skos:definition "A width or height in pixels: a whole number of at least 1."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:integer ;
+            owl:withRestrictions ( [ xsd:minInclusive 1 ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/creative-assets> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "ai-generated-creative-assets#1" .

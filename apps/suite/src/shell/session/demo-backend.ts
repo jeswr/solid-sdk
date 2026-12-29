@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { getDemoPod } from "../../lib/demo-pod/browser";
-import { DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../../lib/demo-pod/seed";
+
+import { DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../../lib/demo-pod/constants";
+import { getDemoPod } from "../../lib/demo-pod/open";
 import { ACCOUNTS_KEY, parseAccounts } from "../lib/accounts-store";
 import type { SessionBackend, SuiteAccount } from "./types";
 
@@ -8,6 +9,7 @@ export const demoAccount: SuiteAccount = {
   id: "demo",
   webId: DEMO_WEBID,
   name: DEMO_NAME,
+  issuer: "https://id.demo.pod/",
   storageUrl: DEMO_ROOT,
   kind: "demo",
 };

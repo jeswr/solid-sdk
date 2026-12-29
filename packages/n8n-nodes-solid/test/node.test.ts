@@ -72,7 +72,6 @@ function fakeExecute(params: NodeParams[], opts?: { continueOnFail?: boolean }) 
 
 describe("Solid.execute — resource lifecycle", () => {
   it("creates then reads a resource through the node", async () => {
-    // Create
     const create = fakeExecute([
       {
         resource: "resource",
@@ -81,13 +80,18 @@ describe("Solid.execute — resource lifecycle", () => {
         content: "hi",
         contentType: "text/plain",
       },
+      { resource: "resource", operation: "read", target: "n/a.ttl" },
     ]);
     const createOut = await create.run();
     expect(createOut[0][0].json).toMatchObject({ created: true });
     expect(createOut[0][0].pairedItem).toEqual({ item: 0 });
-    // The store now has it (same fake pod across the read below would be a new
-    // pod, so assert on the create's own store).
-    expect(create.store.get("https://alice.pod.example/data/n/a.ttl")?.body).toBe("hi");
+    expect(createOut[0][0].json.etag).toBeTypeOf("string");
+    expect(createOut[0][1].json).toMatchObject({
+      body: "hi",
+      contentType: "text/plain",
+      etag: createOut[0][0].json.etag,
+    });
+    expect(createOut[0][1].pairedItem).toEqual({ item: 1 });
   });
 
   it("passes the credential TYPE NAME (not the token) to the auth helper", async () => {
@@ -136,6 +140,15 @@ describe("Solid.execute — resource lifecycle", () => {
 });
 
 describe("Solid.execute — container list emits one item per member", () => {
+  it("emits no placeholder for an empty folder and preserves the next input index", async () => {
+    const list = fakeExecute([
+      { resource: "container", operation: "list", target: "empty/" },
+      { resource: "container", operation: "list", target: "full/" },
+    ]);
+    const url = `${BASE}full/a.ttl`;
+    list.store.set(url, { body: "a", contentType: "text/plain", etag: '"x"' });
+    expect((await list.run())[0]).toMatchObject([{ json: { url }, pairedItem: { item: 1 } }]);
+  });
   it("lists members as separate output items with pairedItem linkage", async () => {
     const e = fakeExecute([
       {

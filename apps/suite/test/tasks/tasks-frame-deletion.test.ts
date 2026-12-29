@@ -307,7 +307,7 @@ describe("project deletion boundaries and recovery", () => {
     expect(pod.files.has(home.url)).toBe(false);
   });
 
-  it("refuses recovery when a pending tracker's stateStore has changed", async () => {
+  it("finishes a pending delete in the project's own folder when its stateStore has changed", async () => {
     const pod = new Pod();
     const store = frameStore(pod);
     const home = await store.createProject("Home");
@@ -325,9 +325,13 @@ describe("project deletion boundaries and recovery", () => {
     stateStores.add(work.tracker.stateStore as string);
     pod.seed(home.url, await serialize(dataset));
     pod.requests.length = 0;
-    await expect(frameStore(pod).deleteProject(home)).rejects.toMatchObject({ status: 412 });
-    expect(pod.requests.some((request) => request.method === "DELETE")).toBe(false);
-    expect(pod.files.has(task.url)).toBe(true);
+    // The owner can still delete it; the folder its tracker names is never touched.
+    await frameStore(pod).deleteProject(home);
+    const other = work.tracker.stateStore as string;
+    expect(pod.requests.some((request) => request.url.startsWith(other))).toBe(false);
+    expect(pod.files.has(task.url)).toBe(false);
+    expect(pod.files.has(home.url)).toBe(false);
     expect(pod.files.has(work.url)).toBe(true);
+    expect(pod.files.has(other)).toBe(true);
   });
 });

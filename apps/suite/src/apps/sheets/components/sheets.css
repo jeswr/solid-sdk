@@ -1,4 +1,6 @@
+/* AUTHORED-BY GPT-6.3 Astra */
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* AUTHORED-BY Claude Opus 5.6 */
 .sht-state {
   display: grid;
   place-content: center;
@@ -13,6 +15,11 @@
 .sht-state h2 {
   color: var(--foreground);
 }
+.sht-source {
+  max-width: 60ch;
+  overflow-wrap: anywhere;
+  color: var(--foreground);
+}
 .sht-sidebar {
   display: flex;
   flex-direction: column;
@@ -22,20 +29,68 @@
 .sht-nav {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
-  border-radius: var(--radius-full);
+  color: var(--foreground);
+  text-decoration: none;
+}
+.sht-nav:hover {
+  background: var(--surface-2);
+}
+.sht-nav[aria-current="page"] {
   background: var(--app-sheets-soft);
   color: var(--app-sheets);
-  text-decoration: none;
 }
 .sht-list {
   padding: var(--space-6);
 }
+.sht-list-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
 .sht-list h1 {
-  margin: 0 0 var(--space-6);
-  font-size: var(--text-2xl);
+  margin: 0;
+  font-size: 22px;
   font-weight: 600;
+}
+.sht-list-create {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.sht-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.sht-sort:hover {
+  color: var(--foreground);
+}
+.sht-access-notice {
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+.sht-access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
 }
 .sht-icon {
   color: var(--app-sheets);
@@ -44,22 +99,25 @@
 .sht-table {
   width: 100%;
   border-collapse: collapse;
-  text-align: left;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  text-align: start;
   font-size: var(--text-sm);
 }
 .sht-table th {
+  background: var(--surface-2);
   font-weight: 500;
   color: var(--foreground-muted);
 }
 .sht-table th,
 .sht-table td {
-  padding: var(--space-3);
+  padding: var(--space-2) var(--space-3);
   border-bottom: 1px solid var(--border);
 }
 .sht-table th:last-child,
 .sht-table td:last-child {
   width: 48px;
-  text-align: right;
+  text-align: end;
 }
 .sht-table tr:hover td {
   background: var(--surface-2);
@@ -95,6 +153,7 @@
 }
 .sht-context {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
@@ -111,8 +170,16 @@
 .sht-back:hover {
   background: var(--surface-2);
 }
+.sht-title-icon {
+  display: inline-flex;
+  flex: none;
+}
+.sht-star[aria-pressed="true"] {
+  color: var(--app-sheets);
+}
 .sht-title {
-  flex: 1;
+  flex: 0 1 auto;
+  max-width: 35rem;
   min-width: 0;
 }
 .sht-title .suite-label,
@@ -133,7 +200,18 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  width: fit-content;
+  min-height: 0;
+  height: 26px;
+  padding: 0 var(--space-2);
+  border-color: transparent;
+  background: transparent;
+  text-align: start;
+  font-size: var(--text-base);
   font-weight: 600;
+}
+.sht-title .suite-editable:not(:disabled):hover {
+  border-color: var(--border-strong);
 }
 .sht-title .suite-input {
   max-width: 100%;
@@ -152,11 +230,105 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.sht-save-age {
+  margin-inline-end: var(--space-2);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
 .sht-actions {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: var(--space-1);
+}
+.sht-menubar,
+.sht-comment-slot,
+.sht-comment-buttons {
+  display: flex;
+  align-items: center;
+}
+/* The total of the selected cells: Univer's grey is too faint to read. */
+.sht-editor [data-u-comp="status-bar-statistic-picker"] {
+  color: var(--foreground);
+}
+.sht-editor > nav[aria-label="Spreadsheet menus"] {
+  flex: none;
+  padding-inline: var(--space-2);
+  background: var(--surface);
+}
+.sht-menubar button {
+  font-weight: 400;
+  min-height: 32px;
+  padding-inline: var(--space-2);
+}
+@media (min-width: 640px) {
+  /* Align the name with the icon without reducing the button's measured width. */
+  .sht-title {
+    margin-inline-start: calc(-1 * var(--space-2));
+  }
+  .sht-title .suite-editable,
+  .sht-title .suite-input {
+    height: 36px;
+  }
+  .sht-save {
+    max-width: min(26vw, 26rem);
+    font-size: var(--text-sm);
+  }
+}
+.sht-comment-buttons button {
+  position: relative;
+}
+.sht-comment-buttons button[data-count]::after {
+  /* The empty alternative: the button's name already says how many. */
+  content: attr(data-count) / "";
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 0;
+  min-width: 16px;
+  padding-inline: 4px;
+  border-radius: var(--radius-full);
+  background: var(--app-sheets);
+  color: var(--surface);
+  font: 600 10px / 16px var(--font-ui);
+}
+.sht-menu {
+  min-width: 15rem;
+}
+.sht-menu [data-keys]::after {
+  /* The empty alternative: screen readers have aria-keyshortcuts. */
+  content: attr(data-keys) / "";
+  margin-inline-start: auto;
+  padding-inline-start: var(--space-4);
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+/* On a line of its own, below the name and the keys. */
+:has(> .sht-menu-reason) {
+  flex-wrap: wrap;
+}
+.sht-menu-reason {
+  flex-basis: 100%;
+  order: 1;
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.sht-menu-section svg {
+  margin-inline-start: auto;
+}
+/* Only the box itself could be pressed in a filter's list of values, not the words beside it. */
+[data-u-comp="sheets-filter-panel-values-item-inner"] {
+  position: relative;
+}
+[data-u-comp="sheets-filter-panel"]
+  label[data-u-comp="checkbox"]:first-child:not(:only-child)::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+[data-u-comp="sheets-filter-panel"] label[data-u-comp="checkbox"] ~ div a {
+  position: relative;
+  z-index: 1;
 }
 .sht-editor {
   min-width: 0;
@@ -173,9 +345,51 @@
   overflow: hidden;
 }
 .sht-univer {
+  /* The engine measures its grid from the left. */
+  direction: ltr;
   position: absolute;
   inset: 0;
+  /* The engine's own layers stay below the covers that say it is loading. */
+  isolation: isolate;
   overflow: hidden;
+}
+/* Reached with the keyboard. */
+.sht-univer[data-keyboard] canvas[id^="univer-sheet-main-canvas"] {
+  /* biome-ignore lint/complexity/noImportantStyles: the engine turns the outline off in the style attribute */
+  outline: 2px solid var(--ring) !important;
+  outline-offset: -2px;
+}
+/* A closed menu of the engine's is only see-through, and Tab went through its items unseen. */
+.univer-popup.univer-opacity-0 {
+  visibility: hidden;
+}
+/* The same words are spoken, so this has none for a screen reader. */
+.sht-univer[data-leaving]::after {
+  content: "Press Tab to leave the grid" / "";
+  position: absolute;
+  inset-block-end: var(--space-8);
+  inset-inline-start: 50%;
+  z-index: 100;
+  translate: -50% 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--foreground);
+  color: var(--surface);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* The suite's minimum control height is for its own controls. The engine draws its toolbar, name
+   box and pop-ups to fixed smaller sizes, and clipped or misplaced them otherwise. No specificity,
+   so the engine's own classes still win. */
+:where(
+  button[class*="univer-"],
+  input[class*="univer-"],
+  select[class*="univer-"],
+  textarea[class*="univer-"]
+) {
+  min-height: 0;
+  padding: 0;
 }
 .sht-grid-loading {
   position: absolute;
@@ -184,6 +398,22 @@
   display: grid;
   place-content: center;
   background: var(--surface);
+}
+.sht-grid-preparing {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  /* The cells stay readable; the words appear only if this takes a moment. */
+  background: color-mix(in srgb, var(--surface) 60%, transparent);
+  touch-action: none;
+  animation: sht-preparing 200ms 400ms both;
+}
+@keyframes sht-preparing {
+  from {
+    opacity: 0;
+  }
 }
 .sht-import-options {
   display: grid;
@@ -197,19 +427,38 @@
 .sht-import-options legend {
   padding-bottom: var(--space-3);
 }
-.ish-frame[data-app="sheets"] .ish-main:has(.sht-editor) {
+:is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main):has(.sht-editor) {
   overflow: hidden;
 }
+/* On a touch screen everything pressed is made 44px high, which cut off the name box and stretched
+   the engine's zoom slider. The bars have sizes of their own. */
+.sht-univer :is(a, button, input) {
+  min-height: 0;
+}
 @media (max-width: 639px) {
-  .ish-frame[data-app="sheets"],
-  .ish-frame[data-app="sheets"] .ish-main {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"],
+  :is(.ish-frame, .suite-shell)[data-app="sheets"] :is(.ish-main, .suite-main) {
     min-width: 0;
     max-width: 100%;
+  }
+  /* The header keeps the menu, Comments and Share, so the spreadsheet's name can be read. The
+     toolbar and Insert, Comment do what the hidden button does; the bell is on every other page. */
+  .sht-comment-buttons > :not(:last-child),
+  .suite-shell[data-app="sheets"]:has(.sht-editor)
+    .suite-topbar-actions
+    ~ span:has(> .suite-shell-icon-button) {
+    display: none;
   }
   .sht-list {
     padding: var(--space-4);
   }
-  .sht-table th,
+  .sht-table {
+    border: 0;
+    background: none;
+  }
+  .sht-table thead {
+    display: none;
+  }
   .sht-table td {
     padding-inline: var(--space-1);
   }
@@ -225,7 +474,13 @@
     display: none;
   }
   .sht-context {
-    gap: var(--space-1);
+    gap: 0;
+  }
+  .sht-title {
+    flex: 1;
+  }
+  .sht-title .suite-editable {
+    padding-inline: 0;
   }
   .sht-back {
     width: 24px;
@@ -233,26 +488,71 @@
   .sht-actions {
     gap: 0;
   }
-  .sht-actions button {
-    padding-inline: var(--space-2);
+  .sht-actions .sht-share {
+    width: 36px;
+    padding: 0;
+    border-color: transparent;
   }
-  /* Univer's compact preset hides the ribbon; File is the single overflow menu. */
+  .sht-share span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  /* Room for a finger: the engine's bar is made for a mouse. */
   .sht-univer [data-u-comp="formula-bar"] {
-    height: 28px;
+    /* The bottom divider sits outside the 44px input and action buttons. */
+    height: 45px;
     min-width: 0;
     overflow: hidden;
     flex-wrap: nowrap;
   }
   .sht-univer [data-u-comp="formula-bar"] > :first-child {
-    width: 56px;
-    flex: 0 0 56px;
+    width: 72px;
+    height: 100%;
+    flex: 0 0 72px;
+  }
+  /* Its own size is for a wider bar: the name was cut off, and its arrow lay over the next tool. */
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] {
+    width: 100%;
+    padding-block: 0;
+  }
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > * {
+    height: 100%;
+    min-height: 0;
+  }
+  .sht-univer [data-u-comp="formula-bar"] [data-u-comp="defined-name"] > :first-child {
+    min-height: 0;
+    padding-inline-end: 22px;
+    line-height: 44px;
   }
   .sht-univer [data-u-comp="formula-bar"] > :nth-child(2) {
     min-width: 0;
     flex: 1;
   }
+  /* The engine draws the text at the top of a bar made for a mouse. */
+  .sht-univer [data-u-comp="formula-bar"] :has(> * > * > [data-u-comp="formula-editor"]) {
+    box-sizing: border-box;
+    padding-block-start: 9px;
+  }
+  .sht-univer [data-u-comp="status-bar-statistic-picker"] {
+    min-height: 40px;
+  }
+  /* A line between the totals and the zoom, which a phone doesn't show. */
+  .sht-univer :has(> [data-u-comp="status-bar-statistic-picker"])::after {
+    display: none;
+  }
+  /* Its own width is that of a wider phone: the button that applies it was cut off. */
+  [data-u-comp="sheets-filter-panel"] {
+    max-width: calc(100vw - 16px);
+  }
   .sht-univer [data-u-comp="formula-bar-actions"] {
-    width: 64px;
+    width: 116px;
+  }
+  .sht-univer [data-u-comp="formula-bar-actions"] > span {
+    width: 38px;
+    height: 44px;
   }
   .sht-univer [data-u-comp="slide-tab-bar"] {
     overflow-x: auto;
@@ -266,42 +566,57 @@
   .sht-save {
     line-height: 1.2;
   }
-  .ish-frame[data-app="sheets"] .ish-topbar {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-topbar, .suite-topbar) {
     gap: var(--space-1);
     padding-inline: var(--space-2);
   }
-  .ish-frame[data-app="sheets"] .ish-spacer {
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-spacer, .suite-topbar-search) {
     display: none;
   }
-  .ish-frame[data-app="sheets"] .ish-context {
-    flex: 1;
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-context, .suite-topbar-context) {
+    flex: 1 1 6rem;
+    min-width: 0;
+  }
+  :is(.ish-frame, .suite-shell)[data-app="sheets"]:has(.sht-editor)
+    :is(.ish-actions, .suite-topbar-actions) {
+    flex: none;
   }
 }
 
-/* Below the sidebar breakpoint the "New spreadsheet" button lives in the drawer, so offer a FAB. */
-.sht-fab-slot {
-  display: none;
+.sht-opened {
+  margin-block-start: var(--space-6);
 }
-.sht-fab {
-  display: grid;
-  place-content: center;
-  width: 56px;
-  height: 56px;
-  border: 0;
-  border-radius: var(--radius-lg);
-  background: var(--primary);
-  color: var(--primary-foreground);
-  box-shadow: var(--shadow-3);
-  cursor: pointer;
+.sht-opened h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
 }
-@media (max-width: 767px) {
-  .sht-fab-slot {
-    display: block;
-    position: fixed;
-    right: var(--space-4);
-    bottom: calc(64px + var(--space-4));
-    z-index: 30;
-  }
+.sht-opened p,
+.sht-opened small {
+  color: var(--foreground-muted);
+}
+.sht-opened p {
+  margin-block: var(--space-1) var(--space-3);
+}
+.sht-opened small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.sht-opened ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sht-opened li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-block-end: 1px solid var(--border);
 }
 
 .sht-editor {
@@ -309,53 +624,106 @@
   display: flex;
   flex-direction: column;
 }
+.sht-editor-content {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+/* Comments and charts share one place beside the grid. */
+.sht-panel {
+  order: 1;
+  display: flex;
+  flex: 0 0 340px;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 var(--space-4) var(--space-4);
+  border-inline-start: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+}
+.sht-panel-heading {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: 48px;
+  margin-inline-end: calc(-1 * var(--space-2));
+  background: var(--surface);
+}
+.sht-panel-heading h2 {
+  flex: 1;
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+}
+.sht-panel-empty {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-2);
+  color: var(--foreground-muted);
+  text-align: center;
+}
 .sht-comment-tools {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
 }
-.sht-editor > .sht-grid-region {
+.sht-editor-content > .sht-grid-region {
   flex: 1;
-}
-.sht-editor:has(.sht-comments) > .sht-grid-region {
-  width: calc(100% - min(360px, 85%));
-}
-.sht-comments {
-  position: absolute;
-  inset-block: 40px 0;
-  inset-inline-end: 0;
-  width: min(360px, 85%);
-  overflow: auto;
-  padding: var(--space-3);
-  border-inline-start: 1px solid var(--border);
-  background: var(--surface);
-  color: var(--foreground);
-  font-size: var(--text-sm);
+  min-width: 0;
 }
 .sht-comments ul {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
   list-style: none;
   padding: 0;
 }
-.sht-comments li {
-  padding: var(--space-2);
+.sht-thread {
+  padding: var(--space-3);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  margin-block: var(--space-2);
+  border-radius: var(--radius-lg);
 }
-.sht-comments .sht-comment-active {
-  border-color: var(--primary);
-  background: var(--surface-2);
+.sht-thread li {
+  margin-block-start: var(--space-3);
+  padding-inline-start: var(--space-3);
+  border-inline-start: 2px solid var(--border);
+}
+.sht-thread.sht-comment-active {
+  border-color: var(--app-sheets);
+  background: var(--app-sheets-soft);
+}
+.sht-comments form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.sht-comments form label {
+  flex-basis: 100%;
+  font-weight: 500;
 }
 .sht-comment-body {
   overflow-wrap: anywhere;
 }
 .sht-comment-body p {
+  margin-block: var(--space-1);
   white-space: pre-wrap;
 }
 .sht-comment-body time {
   display: block;
   color: var(--foreground-muted);
+  font-size: var(--text-xs);
 }
 .sht-comments textarea {
   display: block;
@@ -368,34 +736,15 @@
   color: var(--foreground);
 }
 
-/* Charts use a strip so their controls do not depend on Univer's canvas coordinates. */
-.sht-grid-region {
-  flex: 1;
-}
-.sht-chart-workspace {
-  flex-shrink: 0;
-  max-height: 50%;
-  overflow: auto;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-}
-.sht-chart-toolbar {
-  padding: var(--space-2);
-}
-.sht-chart-layout {
-  display: flex;
-  align-items: flex-start;
-}
+/* The panel's list of charts, and their editor. */
+.sht-chart-layout,
 .sht-chart-strip {
-  display: flex;
-  flex: 1;
+  display: grid;
+  gap: var(--space-4);
   min-width: 0;
-  gap: var(--space-3);
-  overflow-x: auto;
-  padding: var(--space-3);
 }
 .sht-chart-card {
-  flex: 0 0 min(480px, 80vw);
+  min-width: 0;
   padding: var(--space-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -416,7 +765,18 @@
 }
 .sht-chart-svg text {
   fill: currentColor;
-  font-size: 10px;
+  /* In the drawing's own units: a panel shows it at about two thirds. */
+  font-size: 17px;
+}
+.sht-chart-tip {
+  pointer-events: none;
+}
+.sht-chart-tip rect {
+  fill: var(--foreground);
+}
+.sht-chart-svg .sht-chart-tip text {
+  fill: var(--surface);
+  font-size: 15px;
 }
 .sht-chart-legend {
   display: flex;
@@ -436,21 +796,33 @@
   border-radius: var(--radius-sm);
 }
 .sht-chart-editor {
-  flex: 0 0 280px;
   padding: var(--space-3);
-  border-left: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.sht-chart-editor h2 {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
 }
 .sht-chart-editor form {
   display: grid;
   gap: var(--space-2);
 }
+.sht-data-options select,
 .sht-chart-editor input,
 .sht-chart-editor select {
-  min-height: 32px;
+  min-height: 36px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface);
   color: var(--foreground);
+}
+.sht-chart-sketch {
+  padding: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
 }
 .sht-chart-buttons,
 .sht-chart-checkbox {
@@ -459,16 +831,91 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
-@media (max-width: 639px) {
-  .sht-chart-layout {
-    flex-direction: column-reverse;
-  }
-  .sht-chart-editor {
-    flex-basis: auto;
-    width: 100%;
-  }
-  .sht-chart-strip {
-    width: 100%;
+/* The engine's canvas is at 8 and its cell editor at 10, in the same box. */
+.sht-chart-layer {
+  position: absolute;
+  inset: 0 12px 12px 0;
+  z-index: 9;
+  /* Not hidden, which the browser could still scroll to a chart that takes the keyboard. */
+  overflow: clip;
+  pointer-events: none;
+}
+.sht-chart-box {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: var(--text-sm);
+  transform-origin: 0 0;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  cursor: move;
+}
+.sht-chart-box[data-fixed] {
+  cursor: default;
+}
+.sht-chart-box:is(:focus, :focus-within) {
+  outline: 2px solid var(--app-sheets);
+  outline-offset: 1px;
+}
+.sht-chart-box .sht-chart-title {
+  flex: none;
+  margin: 0;
+  overflow: hidden;
+  padding-inline-end: var(--space-8);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-chart-box .sht-chart-svg {
+  flex: 1;
+  min-height: 0;
+}
+.sht-chart-box .sht-chart-legend {
+  flex: none;
+  max-height: 30%;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.sht-chart-tools {
+  position: absolute;
+  inset-block-start: var(--space-1);
+  inset-inline-end: var(--space-1);
+}
+.sht-chart-corner {
+  position: absolute;
+  inset-block-end: -6px;
+  inset-inline-end: -6px;
+  width: 14px;
+  height: 14px;
+  border: 2px solid var(--surface);
+  border-radius: 50%;
+  background: var(--app-sheets);
+  cursor: nwse-resize;
+  opacity: 0;
+}
+/* Easier to hit with a finger than it looks. */
+.sht-chart-corner::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+}
+.sht-chart-box:is(:hover, :focus, :focus-within) > .sht-chart-corner {
+  opacity: 1;
+}
+@media (max-width: 767px) {
+  .sht-panel {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border: 0;
   }
 }
 
@@ -476,4 +923,262 @@
 .sht-data-options {
   display: grid;
   gap: var(--space-3);
+}
+.sht-data-options .sht-sort-scope {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sht-data-options .sht-sort-scope legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.sht-data-options .sht-sort-scope label,
+.sht-data-options .sht-sort-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-data-options .sht-sort-key {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.sht-data-options .sht-sort-key legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+.sht-data-options .sht-sort-key select {
+  width: 100%;
+  min-width: 0;
+}
+.sht-data-options .sht-sort-key select:last-child {
+  grid-column: 1 / -1;
+}
+.sht-data-options .sht-sort-note {
+  margin: 0;
+  color: var(--ink-muted, inherit);
+  font-size: var(--text-sm, 0.875rem);
+}
+
+/* AUTHORED-BY Codex GPT-6.1-Sol */
+
+/* A filter view belongs to the person looking at this grid. */
+.sht-view-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-1) var(--space-3);
+  color: var(--foreground);
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-sm);
+}
+.sht-view-bar > svg {
+  flex: none;
+  color: var(--primary);
+}
+.sht-view-bar [role="status"] {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  margin-inline-end: auto;
+}
+.sht-view-bar strong,
+.sht-view-bar span > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sht-view-bar span > span {
+  flex: none;
+  color: var(--foreground-muted);
+}
+.sht-view-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: min(90dvh, 48rem);
+  max-width: min(34rem, calc(100vw - 2rem));
+}
+.sht-view-form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+}
+.sht-view-settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.sht-view-form :is(label, fieldset) {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--foreground);
+}
+.sht-view-form :is(input[type="text"], select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--foreground);
+}
+.sht-view-form :is(input[type="text"], select)[aria-invalid="true"] {
+  border-color: var(--destructive);
+}
+.sht-view-form input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+}
+.sht-view-form :is(.sht-view-range, .sht-view-pick),
+.sht-view-form fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: end;
+}
+.sht-view-form label.sht-view-check {
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-view-form fieldset {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.sht-view-form legend {
+  padding-inline: var(--space-1);
+  font-weight: 600;
+}
+.sht-view-form fieldset input:last-of-type {
+  grid-column: 1 / -1;
+}
+.sht-view-form fieldset:has(.sht-view-remove) {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+.sht-view-form fieldset:has(.sht-view-remove) input:last-of-type {
+  grid-column: 1 / -1;
+}
+.sht-view-form .sht-view-remove {
+  grid-row: 1;
+  grid-column: 3;
+}
+.sht-view-form footer,
+.sht-view-confirm {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sht-view-form footer {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-3);
+  justify-content: space-between;
+}
+.sht-view-form p {
+  margin: 0;
+  color: var(--foreground-muted);
+}
+.sht-view-form [role="alert"] {
+  color: var(--destructive);
+}
+.sht-view-confirm {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+.sht-view-confirm span {
+  flex: 1 1 12rem;
+}
+@media (max-width: 639px) {
+  .sht-view-bar [role="status"] {
+    display: grid;
+    gap: 0;
+    font-size: var(--text-xs);
+  }
+  .sht-view-form .sht-view-range {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+  .sht-view-form fieldset,
+  .sht-view-form fieldset:has(.sht-view-remove) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sht-view-form fieldset:has(.sht-view-remove) {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .sht-view-form fieldset select:nth-of-type(2) {
+    grid-column: 1 / -1;
+  }
+  .sht-view-form .sht-view-remove {
+    grid-column: 2;
+  }
+  .sht-view-confirm {
+    justify-content: flex-end;
+  }
+  .sht-view-confirm span {
+    flex-basis: 100%;
+  }
+}
+@media (pointer: coarse), (max-width: 639px) {
+  .sht-view-bar button,
+  .sht-view-form :is(select, input[type="text"], button, label.sht-view-check) {
+    min-height: 44px;
+  }
+  .sht-view-form :is(select, input[type="text"]) {
+    font-size: 16px;
+  }
+}
+
+.sht-form-answers {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.sht-form-answers p {
+  margin: 0;
+}
+.sht-form-answers .sht-review-form {
+  justify-self: start;
+  padding-inline: 0;
+  text-decoration: underline;
+  white-space: normal;
+}
+.sht-form-answers label,
+.sht-form-summary {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.sht-form-answers select {
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding-inline: var(--space-2);
+  font-size: 1rem;
+}
+.sht-form-summary {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
 }

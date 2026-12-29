@@ -87,6 +87,9 @@ export const REPRESENTATION = {
   diagnostic: [RECOMMENDATION_OP.id, DATASET_READ_OP.id],
 } as const;
 
+/** Alpine's reviewed recipient for this authorisation, carried to its own planner. */
+export const AUTHORITY_OWN_LIST = [{ party: NORDWERK, tasks: [INTERNAL_TPA_OP.id] }] as const;
+
 export function plannerMandate() {
   return mandateOf("planner", [
     permit("use", INTERNAL_TPA_OP.id, [PURPOSE.maintenance], [ALPINE]),

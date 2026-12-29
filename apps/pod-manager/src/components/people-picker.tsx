@@ -22,10 +22,13 @@ import {
   resolveWebIdOption,
   type PersonOption,
 } from "@/lib/people-search";
-import { Input } from "@/components/ui/input";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import {
+  Avatar,
+  AvatarFallback,
+  Badge,
+  Button,
+  Input,
+} from "@jeswr/suite-ui";
 
 function initials(label: string): string {
   const parts = label.trim().split(/\s+/).filter(Boolean);
@@ -46,6 +49,8 @@ export interface PeoplePickerProps {
   onChange: (next: string[]) => void;
   /** Single selection (default false → multi-select with chips). */
   single?: boolean;
+  /** Defer all contact with pasted WebIDs to the consuming operation. */
+  resolveOnPaste?: boolean;
   /** Accessible label for the search box. */
   label?: string;
   /** Placeholder for the search box. */
@@ -56,6 +61,7 @@ export function PeoplePicker({
   value,
   onChange,
   single = false,
+  resolveOnPaste = true,
   label = "Find people",
   placeholder = "Search contacts, or paste a WebID…",
 }: PeoplePickerProps) {
@@ -100,6 +106,7 @@ export function PeoplePicker({
   async function addTypedWebId() {
     const webId = query.trim();
     if (!looksLikeWebId(webId)) return;
+    if (!resolveOnPaste) return pick(webId);
     setResolving(true);
     try {
       // Resolve for a friendly label (best-effort) and remember it so the chip
@@ -130,7 +137,7 @@ export function PeoplePicker({
                   type="button"
                   variant="ghost"
                   size="icon"
-                  className="size-5 rounded-full"
+                  className="size-5! min-h-5! rounded-full!"
                   onClick={() => unpick(webId)}
                   aria-label={`Remove ${labelFor(webId)}`}
                 >
@@ -152,9 +159,10 @@ export function PeoplePicker({
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && queryIsNewWebId) {
+            if (e.key === "Enter") {
+              // Searching for a contact must never submit the enclosing form.
               e.preventDefault();
-              void addTypedWebId();
+              if (queryIsNewWebId) void addTypedWebId();
             }
           }}
           className="pl-9"

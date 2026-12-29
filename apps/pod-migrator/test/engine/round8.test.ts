@@ -1,8 +1,9 @@
+// AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { DataFactory, type Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
-import { ACL, ACP, RDF, RdfNode, serialize } from "../../src/engine/rdf.js";
+import { ACL, ACP, RDF, serialize } from "../../src/engine/rdf.js";
 import { readAcp } from "../../src/engine/systems/acp.js";
 import { targetFixture } from "./allowlist-fixtures.js";
 import { allowedEssTarget, FakePod } from "./fake-pod.js";
@@ -30,7 +31,7 @@ function addRule(dataset: Store, root: string, scope: string, field: string, mod
 describe("round 8: unvalidated target allowlist", () => {
   it.each([
     "acr-append",
-    "acl-denial",
+    "acp-denial",
     "public-client-denial",
   ])("%s refuses existing resource and ancestor paths before writes", async (shape) => {
     for (const ancestor of [false, true]) {
@@ -47,7 +48,7 @@ describe("round 8: unvalidated target allowlist", () => {
           target.acl(resource),
           ancestor ? "memberAccess" : "access",
           "allow",
-          `${ACP}Append`,
+          `${ACL}Append`,
         );
       } else {
         // A public grant is masked only by an unestablished denial.
@@ -64,7 +65,7 @@ describe("round 8: unvalidated target allowlist", () => {
           target.acl(resource),
           scope,
           "deny",
-          `${shape === "acl-denial" ? ACL : ACP}Read`,
+          `${shape === "acp-denial" ? ACP : ACL}Read`,
         );
         n("urn:r8:policy").add(`${ACP}noneOf`, "urn:r8:owner");
         n("urn:r8:owner").add(`${ACP}agent`, target.owner);
@@ -152,7 +153,7 @@ describe("round 8: source client wildcards", () => {
     source.store(file, "login required");
     source.setAcl(file, await acl(source, file));
     const dataset = (await source.dataset(file)) as Store;
-    const n = addRule(dataset, source.acl(file), "accessControl", "allow", `${ACP}Read`);
+    const n = addRule(dataset, source.acl(file), "accessControl", "allow", `${ACL}Read`);
     n("urn:r8:matcher").add(`${ACP}client`, `${ACP}PublicClient`);
     source.setAcl(file, await serialize(dataset));
     const read = readAcp(dataset, file, source.acl(file), "ess");
@@ -182,7 +183,7 @@ describe("round 8: source client wildcards", () => {
     source.store(file, "login required");
     source.setAcl(file, await acl(source, file));
     const dataset = (await source.dataset(file)) as Store;
-    const n = addRule(dataset, source.acl(file), "accessControl", "allow", `${ACP}Read`);
+    const n = addRule(dataset, source.acl(file), "accessControl", "allow", `${ACL}Read`);
     dataset.removeMatches(
       DataFactory.namedNode("urn:r8:policy"),
       DataFactory.namedNode(`${ACP}allOf`),
@@ -220,9 +221,9 @@ describe("round 8: source client wildcards", () => {
     n(source.acl(file)).add(`${ACP}accessControl`, "urn:r8:deny-control");
     n("urn:r8:deny-control").add(`${ACP}apply`, "urn:r8:grant");
     n("urn:r8:deny-control").add(`${ACP}apply`, "urn:r8:denial");
-    n("urn:r8:grant").add(`${ACP}allow`, `${ACP}Read`);
+    n("urn:r8:grant").add(`${ACP}allow`, `${ACL}Read`);
     n("urn:r8:grant").add(`${ACP}allOf`, "urn:r8:public");
-    n("urn:r8:denial").add(`${ACP}deny`, `${ACP}Read`);
+    n("urn:r8:denial").add(`${ACP}deny`, `${ACL}Read`);
     n("urn:r8:denial").add(`${ACP}allOf`, "urn:r8:public");
     n("urn:r8:denial").add(`${ACP}noneOf`, "urn:r8:trusted");
     n("urn:r8:denial").add(`${ACP}noneOf`, "urn:r8:owner");
@@ -252,7 +253,7 @@ describe("round 8: source client wildcards", () => {
     source.store(file, "login required");
     source.setAcl(file, await acl(source, file));
     const dataset = (await source.dataset(file)) as Store;
-    const n = addRule(dataset, source.acl(file), "accessControl", "allow", `${ACP}Read`);
+    const n = addRule(dataset, source.acl(file), "accessControl", "allow", `${ACL}Read`);
     n("urn:r8:policy").add(`${ACP}noneOf`, "urn:r8:client");
     n("urn:r8:client").add(`${ACP}agent`, `${ACP}PublicAgent`);
     n("urn:r8:client").add(`${ACP}client`, "https://trusted.example/app");
@@ -269,3 +270,5 @@ describe("round 8: source client wildcards", () => {
     expect(await target.permissions(`${target.root}file`)).toEqual(new Set());
   });
 });
+
+import { RdfNode } from "./rdf-node.js";

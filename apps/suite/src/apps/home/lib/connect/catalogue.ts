@@ -1,25 +1,55 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { type createRegistry, fileAdapterById } from "@jeswr/pod-connectors";
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2
+// AUTHORED-BY Claude Opus 5.6
+import { type createRegistry, exportGuideFor, fileAdapterById } from "@jeswr/pod-connectors";
+import { EMAIL_MARKUP_TYPES, SCHEMA as MAIL_SCHEMA } from "@jeswr/pod-connectors/mail";
 import { NS } from "@jeswr/suite-vocab";
 import { classificationForSourceClass } from "../model/classify";
+import { summaryFor } from "./service-copy";
 
+export { DEMO_CONNECTOR } from "@jeswr/suite-vocab";
+
+/**
+ * What a person can do with a service on this site:
+ *   connect   sign in to it from here;
+ *   import    add a file they downloaded from it;
+ *   token     read it live with an access key they create themselves;
+ *   setup     nothing real yet, because this site has not been set up for it;
+ *   soon      nothing yet, because the service has not approved it;
+ *   elsewhere it only works outside the browser.
+ */
+export type ConnectorStatus = "connect" | "import" | "token" | "setup" | "soon" | "elsewhere";
 export interface ConnectorEntry {
   id: string;
   name: string;
   whatYouGet: string;
   domains: string[];
-  tier: "A" | "B" | "C";
-  status: "connect" | "demo" | "import" | "soon";
-  logoId: string;
+  status: ConnectorStatus;
+  /** An export file from the service can be added, whatever else works. */
+  acceptsFile: boolean;
+  /** Invented examples can be added to see what an import looks like. */
+  hasSample: boolean;
 }
+export const worksNow = ({ status }: Pick<ConnectorEntry, "status">): boolean =>
+  status === "connect" || status === "import" || status === "token";
+
+/** Services whose own access keys work from a browser without any set-up by this site. */
+export const TOKEN_SERVICES: readonly string[] = ["github"];
 
 // IntegrationMetadata exposes categories, not classes. Keep this host-side bridge
 // beside Home's taxonomy; these are the classes written by the current adapters.
 const schema = (...names: string[]) => names.map((name) => NS.SCHEMA + name);
+const mailClasses = [
+  `${MAIL_SCHEMA}EmailMessage`,
+  ...EMAIL_MARKUP_TYPES.map((type) => MAIL_SCHEMA + type),
+];
 const classes: Readonly<Record<string, readonly string[]>> = {
   spotify: schema("MusicRecording", "MusicPlaylist", "ListenAction"),
   github: [...schema("SoftwareSourceCode"), `${NS.FOAF}OnlineAccount`],
   strava: schema("ExerciseAction", "TravelAction"),
+  "activity-files": schema("ExerciseAction", "TravelAction"),
   reddit: [...schema("SocialMediaPosting"), `${NS.FOAF}Group`],
   discord: [`${NS.FOAF}OnlineAccount`, `${NS.FOAF}Group`],
   twitch: schema("WatchAction"),
@@ -29,10 +59,12 @@ const classes: Readonly<Record<string, readonly string[]>> = {
   "google-contacts": [`${NS.VCARD}AddressBook`],
   "google-drive": schema("DigitalDocument"),
   "google-photos": schema("ImageObject"),
-  gmail: ["http://schema.org/EmailMessage"],
+  gmail: mailClasses,
   youtube: schema("VideoObject", "MusicPlaylist"),
   fitbit: schema("ExerciseAction"),
+  "google-health": schema("ExerciseAction", "PropertyValue"),
   garmin: schema("ExerciseAction", "TravelAction"),
+  whoop: [...schema("ExerciseAction"), `${NS.HEALTH}Observation`, `${NS.HEALTH}VitalSign`],
   instagram: schema("ImageObject", "SocialMediaPosting"),
   facebook: [...schema("SocialMediaPosting"), `${NS.FOAF}Group`],
   tiktok: schema("VideoObject", "SocialMediaPosting"),
@@ -49,6 +81,10 @@ const classes: Readonly<Record<string, readonly string[]>> = {
   steam: [...schema("VideoGame"), `${NS.FOAF}OnlineAccount`],
   chatgpt: schema("TextDigitalDocument"),
   "bank-statements": schema("Invoice"),
+  letterboxd: schema("WatchAction", "Movie"),
+  pocket: [`${NS.BOOKMARK}Bookmark`],
+  storygraph: schema("Book"),
+  telegram: schema("Message"),
   "google-takeout": [
     ...schema(
       "TextDigitalDocument",
@@ -59,7 +95,7 @@ const classes: Readonly<Record<string, readonly string[]>> = {
       "ExerciseAction",
     ),
     `${NS.VCARD}AddressBook`,
-    "http://schema.org/EmailMessage",
+    ...mailClasses,
   ],
 };
 
@@ -69,9 +105,13 @@ const accountSources: Readonly<Record<string, readonly string[]>> = {
   steam: ["https://steamcommunity.com/"],
 };
 
-export function destinationsFor(id: string): { domain: string; label: string }[] {
+/** Where Home lists what a service brings, or only the classes given. */
+export function destinationsFor(
+  id: string,
+  only?: readonly string[],
+): { domain: string; label: string }[] {
   const destinations = new Map<string, { domain: string; label: string }>();
-  for (const iri of classes[id] ?? ["unknown"]) {
+  for (const iri of only ?? classes[id] ?? ["unknown"]) {
     const { domain, dataType } = classificationForSourceClass(iri, accountSources[id] ?? []);
     const label = dataType ? `${domain.label} › ${dataType.label}` : domain.label;
     destinations.set(label, { domain: domain.id, label });
@@ -85,27 +125,35 @@ export function catalogue(
 ): ConnectorEntry[] {
   return registry
     .allCatalogEntries()
-    .filter((entry) => entry.tier !== "B" || showComingSoon)
+    .filter(
+      (entry) => entry.cliOnly || entry.tier !== "B" || showComingSoon || fileAdapterById(entry.id),
+    )
     .map((entry) => {
-      const metadata = entry.tier === "C" ? (fileAdapterById(entry.id)?.metadata ?? entry) : entry;
-      const status = registry.statusOf(entry);
+      const live = registry.statusOf(entry);
+      const acceptsFile = !!fileAdapterById(entry.id);
+      const status: ConnectorStatus =
+        live === "live"
+          ? "connect"
+          : acceptsFile
+            ? "import"
+            : TOKEN_SERVICES.includes(entry.id)
+              ? "token"
+              : live === "cli-only"
+                ? "elsewhere"
+                : live === "demo"
+                  ? "setup"
+                  : "soon";
       return {
-        id: metadata.id,
-        name: metadata.name,
-        whatYouGet: metadata.whatYouGet,
-        domains: [...new Set(destinationsFor(metadata.id).map(({ domain }) => domain))],
-        tier: metadata.tier,
-        status:
-          status === "live"
-            ? "connect"
-            : status === "demo"
-              ? "demo"
-              : status === "export-file"
-                ? "import"
-                : "soon",
-        logoId: metadata.id,
+        id: entry.id,
+        name: entry.name,
+        whatYouGet: summaryFor(entry.id) ?? entry.whatYouGet,
+        domains: [...new Set(destinationsFor(entry.id).map(({ domain }) => domain))],
+        status,
+        acceptsFile,
+        hasSample: live === "demo",
       };
-    });
+    })
+    .sort((a, b) => a.name.replace(/^The /, "").localeCompare(b.name.replace(/^The /, ""), "en"));
 }
 
 export function filterCatalogue(
@@ -117,6 +165,8 @@ export function filterCatalogue(
   return entries.filter(
     (entry) =>
       (!domains.length || domains.some((id) => entry.domains.includes(id))) &&
-      `${entry.name} ${entry.whatYouGet}`.toLowerCase().includes(query),
+      `${entry.name} ${entry.whatYouGet} ${exportGuideFor(entry.id)?.recognisedAs ?? ""}`
+        .toLowerCase()
+        .includes(query),
   );
 }

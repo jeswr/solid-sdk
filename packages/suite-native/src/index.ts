@@ -1,9 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
+export type { AppPlugin, SystemBarsPlugin, SystemBarsStyle } from "./app.js";
 export {
   type AuthSessionPlugin,
   createNativeCodeDriver,
   type GetCode,
   type NativeCodeDriverOptions,
+  parseRedirect,
+  type Redirect,
   USER_CANCELLED,
 } from "./auth-session.js";
 export {
@@ -12,6 +16,8 @@ export {
   MOBILE_REDIRECT_URI,
   type MobileClientIdOptions,
   mobileClientIdDocument,
+  type NativeClientIdOptions,
+  nativeClientIdDocument,
 } from "./client-id.js";
 export {
   AuthorizationError,
@@ -37,6 +43,23 @@ export {
   type PdfPreviewPlugin,
 } from "./pdf-preview.js";
 export { type CapacitorRuntime, isNativeApp, type Platform, platform } from "./platform.js";
+export {
+  type PredecessorOriginsValidation,
+  validatePredecessorOrigins,
+} from "./predecessor-origins.js";
+export {
+  createRefreshTokenStore,
+  isUnlockRefused,
+  type NativeRefreshTokenStore,
+  type RefreshTokenGrant,
+  type RefreshTokenReadOptions,
+  type RefreshTokenStore,
+  type RefreshTokenStoreOptions,
+  refreshTokenGrantKey,
+  secureStoreFailure,
+  type UnlockRefusal,
+  unlockRefusal,
+} from "./refresh-tokens.js";
 export {
   createSecureStore,
   type RefreshTokenIdentity,

@@ -1,0 +1,17 @@
+<!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-b) -->
+
+# Recorded scenario decisions
+
+`pre-rdf.json` includes five current-engine regression recordings alongside the
+historical pre-RDF oracle. The recordings are the baseline main paths of
+`mortgage-stale-evidence`, `mortgage-forged-source`, `mortgage-withdrawn-mandate`,
+`mortgage-replay`, and `mortgage-stopped`.
+
+The oracle also covers the 25 baseline paths recorded for the refusal scenarios
+in Briefs 60-36 and 60-36d.
+
+On 24 December 2026 the 57 paths whose gate runs changed were recorded again, after the
+engine was changed so that a run is one evaluation with one decision (sst-2aa0). Every
+message, hold and existing decision is as it was. Second passes of the same checks are gone,
+an approved item reads `approval-given`, and a service or a replaced statement now has the
+decision that was missing. The ten aggregate paths still come from the earlier recordings.

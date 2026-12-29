@@ -2,7 +2,7 @@
 
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory } from "n3";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   bob,
   fixture,
@@ -43,11 +43,34 @@ for (const model of ["wac", "acp"] as const)
     it("applies full-set diffs conditionally and becomes a no-op, including empty batches", async () => {
       const mem = memoryAccess(model);
       mem.attach(resource, await fixture(model));
-      const opts = { ...mem.options, webId: owner, notify: true, message: "Welcome" };
+      const notifier = vi.fn(async () => ({
+        delivered: true,
+        inbox: "https://bob.example/inbox/",
+      }));
+      const opts = { ...mem.options, webId: owner, notify: true, message: "Welcome", notifier };
       expect(await setGrants([resource, resource], [manager, selection("editor")], opts)).toEqual({
         applied: [resource],
         failed: [],
-        notification: { requested: true, message: "Welcome", delivered: false },
+        notification: {
+          requested: true,
+          message: "Welcome",
+          delivered: true,
+          deliveries: [
+            {
+              url: resource,
+              agent: bob,
+              role: "editor",
+              result: { delivered: true, inbox: "https://bob.example/inbox/" },
+            },
+          ],
+        },
+      });
+      expect(notifier).toHaveBeenCalledExactlyOnceWith(bob, {
+        type: "Announce",
+        object: resource,
+        summary: "Shared with you as editor",
+        content: "Welcome",
+        actor: owner,
       });
       expect(new Headers(mem.writes()[0]?.init.headers).get("if-match")).toBe('"1"');
       expect(

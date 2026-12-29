@@ -1,10 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { NS } from "@jeswr/suite-vocab";
 import { DiscoveryBudget, type DiscoveryLimits } from "../lib/model/discovery-budget";
 import { inStorage, subjectOf } from "../lib/model/rdf";
 
 const POSIX_SIZE = "http://www.w3.org/ns/posix/stat#size";
-const CONCURRENCY = 6;
+const CONCURRENCY = 12;
 
 /**
  * Total bytes stored, from a complete metadata accounting of the storage tree: every

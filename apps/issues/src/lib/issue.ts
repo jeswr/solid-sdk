@@ -26,6 +26,8 @@ export type IssueState = "open" | "closed";
  */
 export type Priority = TaskPriority;
 export const PRIORITIES: readonly Priority[] = ["high", "medium", "low"];
+const HTTPS_PRIORITY = "https://schema.org/priority";
+const PM_IN_PROGRESS = "https://pod-manager.solid-test.jeswr.org/ns/issues#status-in-progress";
 
 /**
  * **Workflow primitives — single home in `@jeswr/solid-task-model` (G7).** These
@@ -426,6 +428,15 @@ export class ActivityLog extends DatasetWrapper {
 }
 
 /**
+ * The shared model reads a lone `xsd:dateTime` it cannot parse as an Invalid Date (so it
+ * never re-stamps or loses it). Issues treats such a time as absent everywhere it reads one:
+ * stats, charts and `toISOString()` must not meet NaN (sst-e5c9).
+ */
+function readableDate(value: Date | undefined): Date | undefined {
+  return value && !Number.isNaN(value.getTime()) ? value : undefined;
+}
+
+/**
  * A single issue, mapped onto `wf:Task` data (one resource per issue). State,
  * priority, and labels are all carried by `rdf:type` — the SolidOS model. Priority
  * and label classes are fragments of the tracker document (resolvable); the issue
@@ -506,14 +517,14 @@ export class Issue extends TermWrapper {
   }
 
   get created(): Date | undefined {
-    return this.shared.created;
+    return readableDate(this.shared.created);
   }
   set created(value: Date | undefined) {
     this.shared.created = value;
   }
 
   get modified(): Date | undefined {
-    return this.shared.modified;
+    return readableDate(this.shared.modified);
   }
   set modified(value: Date | undefined) {
     this.shared.modified = value;
@@ -590,7 +601,7 @@ export class Issue extends TermWrapper {
 
   /** Due date (`wf:dateDue`, shared). Stored as xsd:dateTime (well-formed; round-trips). */
   get dateDue(): Date | undefined {
-    return this.shared.dueDate;
+    return readableDate(this.shared.dueDate);
   }
   set dateDue(value: Date | undefined) {
     this.shared.dueDate = value;
@@ -631,7 +642,7 @@ export class Issue extends TermWrapper {
 
   /** When the task was completed (`prov:endedAtTime`, shared); cleared on reopen. */
   get endedAt(): Date | undefined {
-    return this.shared.endedAt;
+    return readableDate(this.shared.endedAt);
   }
   set endedAt(value: Date | undefined) {
     this.shared.endedAt = value;
@@ -650,14 +661,15 @@ export class Issue extends TermWrapper {
    * Workflow status (carried by rdf:type via a `#status-<slug>` class). Read
    * directly off the `#status-` prefixed type so it is workflow-agnostic — a
    * custom-status tracker needs no slug list here. Falls back to the open/closed
-   * state for an unstatused issue (closed ⇒ "done", open ⇒ "todo").
+   * state and Pod Manager marker for an unstatused issue.
    */
   get status(): StatusSlug {
     const prefix = this.statusPrefix();
     if (prefix) {
       for (const t of this.types) if (t.startsWith(prefix)) return t.slice(prefix.length);
     }
-    return this.state === "closed" ? "done" : "todo";
+    if (this.state === "closed") return "done";
+    return this.types.has(PM_IN_PROGRESS) ? "in-progress" : "todo";
   }
   /**
    * Set the status. Clears any existing `#status-` class and adds the new one.
@@ -669,8 +681,10 @@ export class Issue extends TermWrapper {
   setStatus(slug: StatusSlug, terminal = statusState(DEFAULT_WORKFLOW, slug) === "closed"): void {
     const doc = this.trackerDoc();
     const prefix = this.statusPrefix(doc);
+    const types = this.types;
+    types.delete(PM_IN_PROGRESS);
+    if (!doc && !terminal && slug === "in-progress") types.add(PM_IN_PROGRESS);
     if (doc && prefix) {
-      const types = this.types;
       for (const t of [...types]) if (t.startsWith(prefix)) types.delete(t);
       types.add(this.statusClass(slug, doc)!);
     }
@@ -691,8 +705,8 @@ export class Issue extends TermWrapper {
    * (the predicate the Pod Manager reads). To keep the app refinement AND be legible
    * cross-app, the setter writes BOTH and the getter prefers the local subclass,
    * falling back to `schema:priority` (so a PM-authored priority is still read here).
-   * This is the one predicate where the two producers genuinely diverge — mirror it
-   * when wiring the Pod Manager (have PM also co-write the subclass, or read it).
+   * Both editors also read the HTTPS spelling on imported data and remove
+   * that alias when setting or clearing a priority.
    */
   get priority(): Priority | undefined {
     const doc = this.trackerDoc();
@@ -702,12 +716,20 @@ export class Issue extends TermWrapper {
       if (local) return local;
     }
     // Fall back to the shared `schema:priority` literal (e.g. a PM-authored task).
-    return this.shared.priority;
+    const canonical = this.shared.priority;
+    if (canonical) return canonical;
+    try {
+      const alias = OptionalFrom.subjectPredicate(this, HTTPS_PRIORITY, LiteralAs.string);
+      return PRIORITIES.find((level) => level === alias?.trim().toLowerCase());
+    } catch {
+      return undefined;
+    }
   }
   set priority(level: Priority | undefined) {
     // Shared `schema:priority` literal — written regardless of tracker so a
     // cross-app reader (PM) always sees it; cleared with undefined.
     this.shared.priority = level;
+    OptionalAs.object(this, HTTPS_PRIORITY, undefined, LiteralFrom.string);
     // App-local `#priority-<level>` subclass — only when the tracker doc is known
     // (the class IRI is a fragment of it). Replaces any existing level, never stacks.
     const doc = this.trackerDoc();

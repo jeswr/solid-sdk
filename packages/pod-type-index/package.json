@@ -26,13 +26,17 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node scripts/copy-generated.mjs",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "test": "vitest run"
   },
   "license": "MIT",
   "dependencies": {
+    "@jeswr/model-runtime": "workspace:*",
+    "@jeswr/pod-access": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
     "@jeswr/suite-vocab": "workspace:*",
@@ -41,8 +45,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
+    "@jeswr/concord-models": "workspace:*",
+    "@jeswr/federation-codegen": "workspace:*",
     "@types/n3": "^1.16.0",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   }
 }

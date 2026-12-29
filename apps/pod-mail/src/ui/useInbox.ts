@@ -14,15 +14,8 @@
 // ── AUTH SEAM ────────────────────────────────────────────────────────────────
 // The authenticated `fetch` is INJECTED, not imported. Pass the session's fetch
 // via the `fetch` option; omit it and the data layer falls back to the global
-// `fetch`. In production that global is the one
-// @solid/reactive-authentication's ReactiveFetchManager.registerGlobally()
-// patches (so a plain fetch transparently upgrades on a 401 with a DPoP token),
-// wired ONCE in the create-solid-app shell's <SolidAuthProvider>. That wiring is
-// #18-gated (create-solid-app S2 — interactive auth-code login;
-// https://github.com/solid-contrib/reactive-authentication/issues/18). This
-// hook is DELIBERATELY unaware of any of that: it works today against a stubbed
-// fetch in unit tests and later against the real session with NO code change.
-// Do NOT hard-wire a login flow here.
+// `fetch`, which stays public. Hosts pass pod-auth's bounded auth.fetch for
+// private mail. This hook owns no login or credential handling.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MailAccessError, MailStore } from "../model/store.js";
@@ -82,8 +75,7 @@ export interface InboxState {
 /** Options for {@link useInbox}. */
 export interface UseInboxOptions {
   /**
-   * The authenticated fetch. Omit to use the ambient global fetch (which
-   * @solid/reactive-authentication patches in a real session). This is the
+   * The authenticated fetch. Omit to use the public global fetch. This is the
    * injectable auth seam — see the file header.
    */
   fetch?: typeof fetch;
@@ -120,7 +112,7 @@ export function newestFirst(messages: MessageView[]): MessageView[] {
 export function useInbox(mailboxUrl: string, options: UseInboxOptions = {}): InboxState {
   const { fetch: authedFetch } = options;
   const [messages, setMessages] = useState<MessageView[]>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [isAccessError, setIsAccessError] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -146,6 +138,7 @@ export function useInbox(mailboxUrl: string, options: UseInboxOptions = {}): Inb
   // rendering.
   if (prevUrl !== mailboxUrl) {
     setPrevUrl(mailboxUrl);
+    setLoading(true);
     setMessages([]);
     setError(null);
     setIsAccessError(false);

@@ -38,7 +38,7 @@ final class SecureStorePrompt implements SecureStoreOperations.Prompt {
             });
     }
 
-    private static String code(int error) {
+    static String code(int error) {
         switch (error) {
             case BiometricPrompt.BIOMETRIC_ERROR_CANCELED:
             case BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED:

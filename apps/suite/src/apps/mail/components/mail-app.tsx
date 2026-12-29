@@ -1,80 +1,112 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import { Button, Toaster } from "@jeswr/suite-ui";
-import { type ReactNode, Suspense } from "react";
-import { SuiteFrame } from "@/components/interim-shell/suite-frame";
-import { PodSessionProvider, usePodSessionState } from "@/lib/session/pod-session";
+import { usePathname, useSearchParams } from "next/navigation";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AppFrame } from "@/shell/app-frame";
+import { AppSession } from "@/shell/app-session";
+import { useAppSearchItems } from "@/shell/search/search-context";
+import { type MailClient, SEARCHED_MESSAGES, type ThreadRow } from "../lib/client";
 import { MailProvider, useMail } from "../state/mail-context";
+import { OFFLINE_DAYS } from "../state/offline-mail";
+import { useFreshContacts } from "../state/people";
+import { useSearchFocus } from "../state/search-focus";
+import { searchItems } from "../state/search-items";
 import { MailSidebar } from "./sidebar";
+import { ComposeKey } from "./thread-shortcuts";
 
+/**
+ * Lets the header's box list matching conversations while someone types. The folder counts have
+ * read all of the account's mail by then, so this asks the storage for next to nothing.
+ */
+function HeaderSearch() {
+  const { client, session, account, patches } = useMail();
+  const { webId } = session;
+  const [found, setFound] = useState<{
+    client: MailClient;
+    account: string;
+    accounts: number;
+    rows: ThreadRow[];
+  }>();
+  const asked = useRef(0);
+  const read = useCallback(() => {
+    const request = ++asked.current;
+    void Promise.all([client.search(account, "", SEARCHED_MESSAGES), client.accounts()]).then(
+      ([rows, { length }]) =>
+        asked.current === request && setFound({ client, account, accounts: length, rows }),
+      // The box still searches when Enter is pressed.
+      () => undefined,
+    );
+    return true;
+  }, [client, account]);
+  useSearchFocus(read);
+  useEffect(
+    () => () => {
+      asked.current++;
+    },
+    [],
+  );
+  const items = useMemo(() => {
+    if (found?.client !== client || found.account !== account) return undefined;
+    // What was just moved away or deleted, while that is being saved.
+    const gone = new Set(
+      patches.flatMap(({ thread, fields: { place, deleted } }) =>
+        deleted || place === "trash" || place === "spam" ? [thread] : [],
+      ),
+    );
+    return searchItems(
+      found.rows.filter(({ iri }) => !gone.has(iri)),
+      { origin: window.location.origin, owner: webId },
+    );
+  }, [found, client, account, patches, webId]);
+  // With several accounts the others' mail is found through the storage.
+  useAppSearchItems(webId, "mail", items, found?.accounts !== 1);
+  return null;
+}
 function MailChrome({ children }: { children: ReactNode }) {
-  const { patches } = useMail();
+  useFreshContacts();
+  const { patches, offlineCopy } = useMail();
+  const searching = usePathname() === "/mail/search";
+  const query = useSearchParams().get("q") ?? "";
   const saving = patches.some((patch) => patch.confirmedAt === undefined);
   return (
-    <SuiteFrame
+    <AppFrame
       app="mail"
       sidebar={<MailSidebar />}
-      search={{ placeholder: "Search mail", action: "/mail/search", scopeLabel: "in Mail" }}
+      search={{
+        placeholder: "Search mail",
+        action: "/mail/search",
+        scopeLabel: "in Mail",
+        query: searching ? query : "",
+        suggest: true,
+      }}
       actions={
         <span className="mail-muted" role="status" aria-label="Mail save status" aria-live="polite">
           {saving ? "Saving…" : ""}
         </span>
       }
     >
-      {children}
-    </SuiteFrame>
-  );
-}
-function SessionGate({ children }: { children: ReactNode }) {
-  const state = usePodSessionState();
-  if (state.status === "loading")
-    return (
-      <div className="mail-boot" role="status">
-        Opening your Mail…
-      </div>
-    );
-  // Native builds start signed out until native sign-in lands.
-  if (state.status === "signed-out")
-    return (
-      <div className="mail-boot" role="status">
-        Sign in to open your Mail
-      </div>
-    );
-  if (state.status === "error")
-    return (
-      <div className="mail-boot" role="alert">
-        <h1>Can't open your Mail</h1>
-        <p>
-          {state.mode === "extension"
-            ? "This browser couldn't open your pod through the Solid extension."
-            : "This browser couldn't open the demo pod's storage."}
+      <HeaderSearch />
+      <ComposeKey />
+      {offlineCopy && (
+        <p className="mail-offline-notice" role="status">
+          You're offline. This is mail from the last {OFFLINE_DAYS} days that is saved on this
+          device. You can read it; changes can be made when you're back online.
         </p>
-        <Button onClick={() => location.reload()}>Retry</Button>
-      </div>
-    );
-  return (
-    <MailProvider
-      key={JSON.stringify([state.session.mode, state.session.webId, state.session.storageUrl])}
-      session={state.session}
-    >
-      <MailChrome>{children}</MailChrome>
-    </MailProvider>
+      )}
+      {children}
+    </AppFrame>
   );
 }
 export function MailApp({ children }: { children: ReactNode }) {
   return (
-    <PodSessionProvider>
-      <Suspense
-        fallback={
-          <div className="mail-boot" role="status">
-            Opening your Mail…
-          </div>
-        }
-      >
-        <SessionGate>{children}</SessionGate>
-      </Suspense>
-      <Toaster position="bottom-center" />
-    </PodSessionProvider>
+    <AppSession name="Mail" className="mail-boot" retry suspense>
+      {(session) => (
+        <MailProvider session={session}>
+          <MailChrome>{children}</MailChrome>
+        </MailProvider>
+      )}
+    </AppSession>
   );
 }

@@ -320,12 +320,19 @@ export async function startLoopbackListener(
     resolveOutcome?.({ code, state });
   });
 
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      server.off("error", reject);
+      resolve();
+    });
+  });
   const { port } = server.address() as AddressInfo;
   const redirectUri = `http://127.0.0.1:${port}${path}`;
 
   const close = (): Promise<void> =>
     new Promise<void>((resolve) => {
+      if (!settled) resolveOutcome?.({ error: "listener_closed" });
       if (!server.listening) {
         resolve();
         return;

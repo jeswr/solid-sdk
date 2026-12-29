@@ -15,6 +15,8 @@ import { copyDocument } from "../src/apps/docs/editor/copy";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument, deleteForever, restoreDocument } from "../src/apps/docs/editor/operations";
 import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { readPageSetup, writePageSetup } from "../src/apps/docs/lib/editor/page-setup";
+import { marginsOf } from "../src/apps/docs/lib/editor/paper";
 import { createDocsStore, docContainerUrls } from "../src/apps/docs/lib/model";
 import { type DocumentVersion, DocumentVersionStore } from "../src/apps/docs/lib/model/versions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -55,7 +57,9 @@ async function fixture() {
     encodeStateAsUpdate(doc),
   );
   const versions = new DocumentVersionStore(layout.versions, pod.fetch);
+  writePageSetup(doc, { header: "First draft" });
   await versions.create(doc, { kind: "named", name: "First draft", creator: DEMO_WEBID });
+  writePageSetup(doc, { paper: "a5", landscape: true, ...marginsOf(12), footer: "Second draft" });
   await versions.create(doc, { kind: "automatic" });
   doc.destroy();
   return { pod, session, store, original, layout, src, versions };
@@ -82,6 +86,11 @@ it("copies named and automatic snapshots, including historical assets, into the 
     expect(replay).toContain("Old content");
     expect(replay).toContain(`${copy.data.assets}old-image.png`);
     expect(replay).not.toContain(src);
+    expect(readPageSetup(snapshot)).toEqual(
+      row.kind === "named"
+        ? { header: "First draft" }
+        : { paper: "a5", landscape: true, ...marginsOf(12), footer: "Second draft" },
+    );
     snapshot.destroy();
   }
   expect(await (await pod.fetch(`${copy.data.assets}old-image.png`)).text()).toBe("old image");
@@ -189,7 +198,10 @@ it.each([
         row as NonNullable<typeof row>,
         original.data.instanceId as string,
       );
-      expect(JSON.stringify(yDocToProsemirrorJSON(snapshot))).toContain("Saved automatic content");
+      // The edit is in the document. What it replaced is in no other place.
+      const kept = JSON.stringify(yDocToProsemirrorJSON(snapshot));
+      expect(kept).toContain("Old content");
+      expect(kept).not.toContain("Saved automatic content");
       snapshot.destroy();
     }
   } finally {
@@ -284,4 +296,52 @@ it("copies past unreadable versions and turns a deleted history-only image into 
     await new DocumentVersionStore(docContainerUrls(second.url).versions, pod.fetch).list(),
   ).toEqual([]);
   log.mockRestore();
+});
+
+it("saves the removal of an extra space, and writes nothing for reading", async () => {
+  const { pod, session, store } = await fixture();
+  const extensions = baseExtensions(pod.fetch);
+  const text = (value: string): JSONContent => ({
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: value }] }],
+  });
+  const draw = (runtime: DocumentPersistence, value: string) => {
+    prosemirrorToYXmlFragment(
+      getSchema(extensions).nodeFromJSON(text(value)),
+      runtime.doc.getXmlFragment("prosemirror"),
+    );
+    runtime.change(`<p>${value}</p>`, text(value));
+  };
+  const writes = vi.fn();
+  const account = {
+    ...session,
+    fetch: ((input, init) => {
+      if (init?.method && init.method !== "GET") writes(String(input));
+      return pod.fetch(input, init);
+    }) as typeof fetch,
+    subscribe: pod.subscribe,
+  } as PodSession;
+  const first = new DocumentPersistence(account);
+  await first.open();
+  first.title = "Spaces";
+  draw(first, "Hello  world");
+  await first.flush();
+  const url = first.stored?.url as string;
+  await first.destroy();
+  expect((await store.read(url))?.data.body).toBe("<p>Hello  world</p>");
+
+  const runtime = new DocumentPersistence(account);
+  try {
+    await runtime.open(url);
+    writes.mockClear();
+    runtime.change("<p>Hello  world</p>", text("Hello  world"));
+    await runtime.flush();
+    expect(writes).not.toHaveBeenCalled();
+    draw(runtime, "Hello world");
+    await runtime.flush();
+    expect(runtime.localState).toBe("saved");
+    expect((await store.read(url))?.data.body).toBe("<p>Hello world</p>");
+  } finally {
+    await runtime.destroy();
+  }
 });

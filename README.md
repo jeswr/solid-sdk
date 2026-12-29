@@ -3,13 +3,14 @@
 The **@jeswr Solid suite workspace** — reusable TypeScript SDK packages plus the private
 applications that consume them, consolidated into one pnpm + Turborepo workspace.
 
-The workspace contains 71 packages and 17 applications; `suite.json` records the inventory.
+The workspace contains 119 packages and 24 applications. `suite.json` records the inventory.
 The original forty packages and thirteen applications were imported with full git history.
 Maintainer-directed additions include `@jeswr/synthetic-rdf`, `@jeswr/solid-seed`, and
 [`@jeswr/ldp-container`](packages/ldp-container/README.md), the shared security-critical
 LDP listing helper (sst-8xm.7). The listing helper has no mirror repository configured.
 Libraries live in `packages/`; deployables live in `apps/` and use `workspace:*` for every SDK
-dependency that exists here. Mirror publishing (`--execute`) has not run yet. The package design,
+dependency that exists here. Mirror publishing (`--execute`) first ran on
+2026-07-15, for `guarded-fetch`, `rdf-serialize` and `solid-vc`. The package design,
 inventory, and phased migration plan live in
 [`decisions/0001-monorepo-architecture.md`](decisions/0001-monorepo-architecture.md).
 
@@ -52,9 +53,18 @@ rebuild byte-compare, and a publicly-resolvable monorepo sha are all preconditio
 
 ## Working here
 
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 See [`AGENTS.md`](AGENTS.md) for the repo charter (conventions, merge rules, provenance).
 Package imports happen per the phased plan in `decisions/0001`; application histories are grafted
 under `apps/<slug>` and remain private deployables.
+
+Local `pnpm run gate` and `pnpm run gate:full` omit the notification relay's `test:e2e`
+and `test:redis-live` jobs. CI runs both on affected changes and full runs. Before pushing
+relay changes, run the [two live checks](apps/notification-relay/README.md#testing) separately.
+
+Nightly and manual CI runs include the Suite's visual checks in
+`mcr.microsoft.com/playwright:v1.61.1-noble`. Use the same image to check or refresh the
+[Linux screenshot baselines](apps/suite/e2e/visual/__screenshots__/README.md).
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 

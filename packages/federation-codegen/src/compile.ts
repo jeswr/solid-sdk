@@ -1,6 +1,9 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Compile a normalized SHACL shape model + the per-domain codegen config into a
  * {@link ModelManifest} (model.json) — the VERIFIED PROJECTION of shapes.ttl
@@ -16,6 +19,7 @@
 import {
   type AnyManifestEntity,
   type CompositeManifestEntity,
+  expandDatatype,
   literalMapper,
   type ManifestEntity,
   type ManifestField,
@@ -23,24 +27,35 @@ import {
   type ManifestNode,
   type ModelManifest,
   RUNTIME_MAJOR,
+  type StringPattern,
   validateManifest,
+  XSD,
 } from "@jeswr/model-runtime";
 import {
+  assertClassOwnership,
   type CodegenConfig,
   type CompositeEntityConfig,
   entityConfigFor,
   type FieldConfig,
   isCompositeConfig,
 } from "./config.js";
+import { propertyHasValue, shapeInvariants } from "./invariants.js";
+import { orderedItemTargets, orderedScalar, resolveOrdered } from "./ordered.js";
+import { iriSchemeForPattern } from "./patterns.js";
 import { SH } from "./rdf.js";
 import {
+  enumValues,
   implicitClassTargets,
   localName,
   type NodeShapeModel,
   type NormalizedShapes,
+  propertySources,
   type ShapeConstraint,
+  type ShapeKind,
   sharedAliasPredicates,
 } from "./shapes.js";
+
+export { iriSchemeForPattern };
 
 const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -52,6 +67,12 @@ const IDENTIFIER_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
  */
 export function isFailClosedSeverity(severity: string | undefined): boolean {
   return severity === undefined || severity === `${SH}Violation`;
+}
+
+function requiresPresence(c: ShapeConstraint): boolean {
+  return propertySources(c).some(
+    (source) => (source.minCount ?? 0) >= 1 && isFailClosedSeverity(source.severity),
+  );
 }
 
 /** Which guards on a field came from the config (vs the shape) — for traceability. */
@@ -67,15 +88,39 @@ export interface CompileResult {
   provenance: FieldProvenance[];
 }
 
-/** Closed patterns whose semantics have a reviewed runtime projection. */
-export function iriSchemeForPattern(pattern: string | undefined): ManifestFieldGuards["iriScheme"] {
-  if (pattern === "^https?://") return "http-https";
-  if (pattern === "^https://") return "https";
-  return undefined;
-}
-
 export function isHttpPattern(pattern: string | undefined): boolean {
   return iriSchemeForPattern(pattern) !== undefined;
+}
+
+/**
+ * Closed LITERAL string patterns with a reviewed runtime projection, matched by exact
+ * pattern TEXT (no regex is ever compiled from shape input). `^[A-Z]{3}$` (the
+ * ISO 4217 alphabetic currency-code shape) maps to `upper-alpha-3`, and a 24-hour `HH:MM`
+ * to `time-of-day`: as a person writes it, and as Concord does, which groups the pattern of
+ * a datatype before anchoring it. Every other pattern, including equivalent spellings,
+ * stays unsupported.
+ */
+const STRING_PATTERN_TEXTS = new Map<string, StringPattern>([
+  ["^[A-Z]{3}$", "upper-alpha-3"],
+  ["^([01][0-9]|2[0-3]):[0-5][0-9]$", "time-of-day"],
+  ["^(([01][0-9]|2[0-3]):[0-5][0-9])$", "time-of-day"],
+]);
+export function stringPatternFor(pattern: string | undefined): StringPattern | undefined {
+  return pattern === undefined ? undefined : STRING_PATTERN_TEXTS.get(pattern);
+}
+
+/**
+ * The closed string-pattern guard a constraint projects to: a reviewed pattern on a
+ * literal whose datatype is exactly `xsd:string`, else `undefined`.
+ */
+export function stringPatternGuard(constraint: {
+  kind: ShapeKind;
+  datatype?: string;
+  pattern?: string;
+}): StringPattern | undefined {
+  if (constraint.kind !== "literal" || constraint.datatype === undefined) return undefined;
+  if (expandDatatype(constraint.datatype) !== `${XSD}string`) return undefined;
+  return stringPatternFor(constraint.pattern);
 }
 
 /** Class compatibility uses ONLY explicit rdfs:subClassOf edges from the input ontology. */
@@ -109,7 +154,9 @@ export function linkTargetConforms(
     if (!classConforms(shapes, targetClass, c.hasClass)) return false;
   }
   if (c.node !== undefined) {
-    const target = shapes.nodeShapes.find((shape) => shape.iri === c.node);
+    const target = shapes.nodeShapes.find((shape) =>
+      (shape.shapeIris ?? [shape.iri]).includes(c.node as string),
+    );
     if (target === undefined || target.targetClass !== targetClass) return false;
   }
   return true;
@@ -140,7 +187,32 @@ function compileField(
   fieldConfig: FieldConfig | undefined,
   provenance: FieldProvenance,
   resolvedName?: string,
+  shapes?: NormalizedShapes,
 ): ManifestField {
+  if (constraint.ordered) {
+    if (!shapes) throw new TypeError("ordered field requires its item shape");
+    const { value, descriptor } = resolveOrdered(shapes, constraint);
+    for (const key of [
+      "default",
+      "defaultNow",
+      "materializeDefault",
+      "trim",
+      "dropBlank",
+      "sortOnRead",
+      "emptyStringDrop",
+    ] as const)
+      if (fieldConfig?.[key] !== undefined)
+        throw new TypeError(`ordered field ${constraint.name} cannot configure ${key}`);
+    const field = compileField(
+      orderedScalar({ ...constraint, ordered: undefined }, value),
+      fieldConfig,
+      provenance,
+      resolvedName,
+    );
+    field.collection = "ordered";
+    field.ordered = descriptor;
+    return field;
+  }
   const name = resolvedName ?? constraint.name ?? localName(constraint.pathIri);
   const field: ManifestField = {
     name,
@@ -151,27 +223,71 @@ function compileField(
   const collection = collectionOf(constraint);
   if (collection) field.collection = collection;
   if (constraint.kind === "literal" && constraint.datatype) field.datatype = constraint.datatype;
+  if (fieldConfig?.decimal !== undefined) {
+    // Opt-in exact mapping (config-declared, traced by fidelity). Restricted to a literal
+    // typed exactly xsd:decimal or plain xsd:integer: the bounded and signed integer
+    // subtypes carry sign/range value spaces with no reviewed exact-string projection.
+    // Shape constraints that only have a numeric projection fail closed instead of being
+    // silently dropped.
+    if (fieldConfig.decimal !== "exact") {
+      throw new Error(`field ${name} config decimal must be "exact"`);
+    }
+    const exactDatatype =
+      constraint.kind === "literal" && constraint.datatype !== undefined
+        ? expandDatatype(constraint.datatype)
+        : undefined;
+    if (exactDatatype !== `${XSD}decimal` && exactDatatype !== `${XSD}integer`) {
+      throw new Error(
+        `field ${name} config decimal "exact" requires an xsd:decimal or xsd:integer literal`,
+      );
+    }
+    if (constraint.in !== undefined) {
+      throw new Error(`field ${name} config decimal "exact" cannot project a sh:in enumeration`);
+    }
+    // A bound is compared against the exact lexical by value. Only a safe-integer bound
+    // has an exact spelling the runtime projects; any other bound fails closed.
+    for (const bound of [constraint.minInclusive, constraint.maxInclusive]) {
+      if (bound !== undefined && !Number.isSafeInteger(bound)) {
+        throw new Error(
+          `field ${name} config decimal "exact" can only project safe-integer numeric bounds`,
+        );
+      }
+    }
+    field.decimal = "exact";
+    provenance.configGuards.push("decimal");
+  }
   if (constraint.minCount !== undefined) field.minCount = constraint.minCount;
   if (constraint.maxCount !== undefined) field.maxCount = constraint.maxCount;
   // G2 — a closed `sh:in` value set compiles to the manifest's enum list. An empty
   // array is present-but-malformed (admission blocks it) — never emit an empty enum.
-  if (constraint.in !== undefined && constraint.in.length > 0) field.in = constraint.in;
+  const values = enumValues(constraint);
+  if (values !== undefined) field.in = values;
 
   const guards: ManifestFieldGuards = {};
+  if (constraint.conceptIris !== undefined) guards.iriEnum = true;
 
   // Shape-derived: http(s) scheme guard from an ^https?:// pattern on an IRI field.
   if (constraint.kind === "iri" && isHttpPattern(constraint.pattern)) {
     guards.iriScheme = iriSchemeForPattern(constraint.pattern);
     guards.iriPattern = iriSchemeForPattern(constraint.pattern);
   }
+  // A link-or-text field: each kind of value brings the guards of its own alternative.
+  if (constraint.either) {
+    const { linkPattern, textPattern, textMinLength } = constraint.either;
+    if (linkPattern !== undefined) {
+      guards.iriScheme = iriSchemeForPattern(linkPattern);
+      guards.iriPattern = iriSchemeForPattern(linkPattern);
+    }
+    if (textPattern !== undefined) guards.nonBlank = true;
+    if (textMinLength !== undefined) guards.minLength = textMinLength;
+    for (const key of Object.keys(fieldConfig ?? {}))
+      if (!["rename", "sanitizeText", "requiredFailClosed"].includes(key))
+        throw new TypeError(`link-or-text field ${name} cannot configure ${key}`);
+  }
   // G1 — SEVERITY-AWARE requiredness: fail-closed on absence only when the required
   // constraint is Violation-graded (or severity absent, SHACL's default). A
   // Warning/Info minCount ≥ 1 is advisory and compiles to NO runtime guard.
-  if (
-    constraint.minCount !== undefined &&
-    constraint.minCount >= 1 &&
-    isFailClosedSeverity(constraint.severity)
-  ) {
+  if (requiresPresence(constraint)) {
     guards.requiredFailClosed = true;
   }
   // G3 — closed, named numeric-range / string-length guards (pure DATA numbers).
@@ -184,7 +300,11 @@ function compileField(
   if (constraint.minLength !== undefined && hasStringRuntimeValue(constraint)) {
     guards.minLength = constraint.minLength;
   }
+  if (constraint.maxLength !== undefined) guards.maxLength = constraint.maxLength;
   if (constraint.pattern === "\\S" && hasStringRuntimeValue(constraint)) guards.nonBlank = true;
+  // Shape-derived closed string pattern (such as `^[A-Z]{3}$`, on an xsd:string literal).
+  const stringPattern = stringPatternGuard(constraint);
+  if (stringPattern !== undefined) guards.stringPattern = stringPattern;
 
   // Config-supplied guards (recorded as provenance so fidelity can trace them).
   if (fieldConfig) {
@@ -231,11 +351,7 @@ function compileField(
       record("sortOnRead");
     }
     if (fieldConfig.default !== undefined) {
-      if (
-        constraint.minCount !== undefined &&
-        constraint.minCount >= 1 &&
-        isFailClosedSeverity(constraint.severity)
-      ) {
+      if (requiresPresence(constraint)) {
         throw new Error(`field ${name} config default cannot satisfy a Violation MUST`);
       }
       field.default = fieldConfig.default;
@@ -252,6 +368,8 @@ function compileField(
   }
 
   if (Object.keys(guards).length > 0) field.guards = guards;
+  const hasValue = propertyHasValue(constraint);
+  if (hasValue) field.hasValue = hasValue;
   return field;
 }
 
@@ -266,6 +384,7 @@ function compileEntity(
   shape: NodeShapeModel,
   config: CodegenConfig,
   provenance: FieldProvenance[],
+  shapes: NormalizedShapes,
 ): ManifestEntity {
   const entityConfig = entityConfigFor(config, shape.targetClass);
   if (!entityConfig) {
@@ -280,7 +399,7 @@ function compileEntity(
       configGuards: [],
     };
     const fieldConfig = entityConfig.fields?.[name];
-    const field = compileField(constraint, fieldConfig, prov);
+    const field = compileField(constraint, fieldConfig, prov, undefined, shapes);
     provenance.push(prov);
     return field;
   });
@@ -440,11 +559,7 @@ function compileCompositeEntity(
         };
         // G1 — the cross-node MUST: fail-closed only when Violation-graded (or severity
         // absent, SHACL's default). A Warning/Info link is advisory (no runtime guard).
-        if (
-          constraint.minCount !== undefined &&
-          constraint.minCount >= 1 &&
-          isFailClosedSeverity(constraint.severity)
-        ) {
+        if (requiresPresence(constraint)) {
           nested.guards = { requiredFailClosed: true };
         }
         // The nested requiredFailClosed is shape-derived (no config guards).
@@ -464,7 +579,12 @@ function compileCompositeEntity(
           );
         continue; // Root omissions still undergo MUST/alias fidelity checks.
       }
-      if (nodeName !== compConfig.root && constraint.hasClass !== undefined)
+      if (
+        nodeName !== compConfig.root &&
+        constraint.hasClass !== undefined &&
+        !constraint.ordered &&
+        constraint.conceptIris === undefined
+      )
         throw new Error(
           `child shape sh:class constraint ${constraint.pathIri} requires a projected composite link`,
         );
@@ -476,7 +596,7 @@ function compileCompositeEntity(
         fieldName: resolvedName,
         configGuards: [],
       };
-      const field = compileField(constraint, fieldConfig, prov, resolvedName);
+      const field = compileField(constraint, fieldConfig, prov, resolvedName, shapes);
       provenance.push(prov);
       fields.push(field);
     }
@@ -490,11 +610,28 @@ function compileCompositeEntity(
     };
   });
 
+  for (const node of nodes) {
+    for (const field of nodes.flatMap((owner) => owner.fields)) {
+      const prefix = `${field.name}-`;
+      if (
+        field.collection === "ordered" &&
+        node.fragment.startsWith(prefix) &&
+        /^[1-9][0-9]*$/.test(node.fragment.slice(prefix.length))
+      )
+        throw new Error(
+          `composite ${compConfig.name} node "${node.name}" fragment "${node.fragment}" collides with ordered field "${field.name}" item fragments`,
+        );
+    }
+  }
+
   return { name: compConfig.name, kind: "composite", root: compConfig.root, nodes };
 }
 
 /** Compile the normalized shapes + config into a validated manifest + provenance. */
 export function compileManifest(shapes: NormalizedShapes, config: CodegenConfig): CompileResult {
+  assertClassOwnership(config);
+  const invariants = shapeInvariants(shapes);
+  const orderedTargets = orderedItemTargets(shapes, config);
   if (implicitClassTargets(shapes.quads).length)
     throw new TypeError("implicit class targets are not modeled by the runtime");
   if (sharedAliasPredicates(shapes).length)
@@ -505,6 +642,8 @@ export function compileManifest(shapes: NormalizedShapes, config: CodegenConfig)
   // including nested links and optional properties omitted by a composite.
   for (const shape of shapes.nodeShapes) {
     for (const c of shape.properties) {
+      if (c.conceptIris !== undefined && (c.kind !== "iri" || enumValues(c)?.length === 0))
+        throw new TypeError(`property ${c.shapeIri} has an invalid concept IRI enumeration`);
       if (c.kind === "iri" && c.datatype !== undefined) {
         throw new TypeError(
           `property ${c.shapeIri} has an incompatible datatype and IRI node kind`,
@@ -525,7 +664,14 @@ export function compileManifest(shapes: NormalizedShapes, config: CodegenConfig)
   // to a flat entity (the composite owns it). A double-claim across composites is an error.
   const claimedByComposite = new Map<string, string>(); // target class → composite name
   for (const entityConfig of config.entities) {
-    if (!isCompositeConfig(entityConfig)) continue;
+    if (!isCompositeConfig(entityConfig)) {
+      if (!shapeByTarget.has(entityConfig.targetClass)) {
+        throw new Error(
+          `entity ${entityConfig.name} has no NodeShape for target class ${entityConfig.targetClass}`,
+        );
+      }
+      continue;
+    }
     for (const nodeName of Object.keys(entityConfig.nodes)) {
       const tc = entityConfig.nodes[nodeName]?.targetClass as string;
       const prior = claimedByComposite.get(tc);
@@ -543,11 +689,22 @@ export function compileManifest(shapes: NormalizedShapes, config: CodegenConfig)
   // Flat entities in shape order (skipping composite-claimed shapes); then composites in
   // config order — a deterministic ordering.
   const flatEntities: AnyManifestEntity[] = shapes.nodeShapes
-    .filter((shape) => !claimedByComposite.has(shape.targetClass))
-    .map((shape) => compileEntity(shape, config, provenance));
+    .filter(
+      (shape) =>
+        !claimedByComposite.has(shape.targetClass) && !orderedTargets.has(shape.targetClass),
+    )
+    .map((shape) => compileEntity(shape, config, provenance, shapes));
   const compositeEntities: AnyManifestEntity[] = config.entities
     .filter(isCompositeConfig)
     .map((c) => compileCompositeEntity(c, shapeByTarget, shapes, typeAliases, provenance));
+
+  for (const entity of [...flatEntities, ...compositeEntities]) {
+    const owners = "nodes" in entity ? entity.nodes : [entity];
+    for (const owner of owners) {
+      const constraints = invariants.byClass.get(owner.typeIris[0] as string);
+      if (constraints) owner.invariants = structuredClone(constraints);
+    }
+  }
 
   const manifest: ModelManifest = validateManifest({
     manifestVersion: 1,

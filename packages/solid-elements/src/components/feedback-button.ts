@@ -115,6 +115,7 @@ export class JeswrFeedbackButton extends LitElement {
   private declare _result: FeedbackSubmitResult | null;
   private declare _errorMessage: string | null;
 
+  #dialogVersion = 0;
   private previouslyFocused: HTMLElement | null = null;
 
   static styles = [
@@ -338,13 +339,17 @@ export class JeswrFeedbackButton extends LitElement {
 
   override disconnectedCallback(): void {
     super.disconnectedCallback();
+    this.previouslyFocused = null;
+    this._open = false;
+    ++this.#dialogVersion;
     document.removeEventListener("keydown", this.onKeyDown, true);
   }
 
   private openDialog = (): void => {
-    this.previouslyFocused =
-      (typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null) ??
-      null;
+    ++this.#dialogVersion;
+    // document.activeElement retargets shadow focus to the host.
+    this.previouslyFocused = (this.shadowRoot?.activeElement ??
+      document.activeElement) as HTMLElement | null;
     // Reset to a clean slate each time the dialog opens.
     this._category = "bug";
     this._description = "";
@@ -358,6 +363,7 @@ export class JeswrFeedbackButton extends LitElement {
 
   private closeDialog = (): void => {
     if (!this._open) return;
+    ++this.#dialogVersion;
     this._open = false;
     document.removeEventListener("keydown", this.onKeyDown, true);
     // Restore focus to whatever was focused before the dialog opened.
@@ -454,6 +460,7 @@ export class JeswrFeedbackButton extends LitElement {
   private handleSubmit = async (e: Event): Promise<void> => {
     e.preventDefault();
     if (!this._description.trim()) return;
+    const version = this.#dialogVersion;
     const payload = this.buildPayload();
 
     // Always emit the payload so a host can observe/intercept either mechanism.
@@ -471,9 +478,11 @@ export class JeswrFeedbackButton extends LitElement {
       this._errorMessage = null;
       try {
         const res = await this.submit(payload);
+        if (version !== this.#dialogVersion) return;
         this._result = res;
         this._phase = "success";
       } catch (err) {
+        if (version !== this.#dialogVersion) return;
         this._errorMessage = err instanceof Error ? err.message : "Could not submit feedback.";
         this._phase = "error";
       }

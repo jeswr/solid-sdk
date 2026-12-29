@@ -51,6 +51,14 @@
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, normalizePodBase } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
+import { logPayload } from "./apply.js";
+import { SolidStoreError, type SolidStoreOperation } from "./errors.js";
+
+export {
+  SolidStoreError,
+  type SolidStoreErrorReason,
+  type SolidStoreOperation,
+} from "./errors.js";
 
 /** The media type every update resource is stored with. */
 export const UPDATE_CONTENT_TYPE = "application/octet-stream";
@@ -72,6 +80,13 @@ export const DEFAULT_MAX_UPDATE_BYTES = 64 * 1024 * 1024;
  * Override per store via `maxListingBytes`.
  */
 export const DEFAULT_MAX_LISTING_BYTES = 16 * 1024 * 1024;
+
+/**
+ * How far apart two listings must be for the ETag they share to stand for the second. Some
+ * servers make a container's ETag from its time of change in whole seconds, so a member added
+ * just after a listing can leave the ETag as it was.
+ */
+const LISTING_SETTLED_MS = 2_000;
 
 /** A single binary update read from (or to be written to) the log. */
 export interface StoredUpdate {
@@ -111,10 +126,11 @@ export interface SolidUpdateStoreOptions {
  *   - Node/undici surfaces the raw 3xx response (unfollowed).
  * Either way we refuse. (Suite recurring finding class: redirect-refusal SSRF.)
  */
-function assertNotRedirected(res: Response, url: string): void {
+function assertNotRedirected(res: Response, url: string, operation: SolidStoreOperation): void {
   if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
-    throw new Error(
+    throw new SolidStoreError(
       `[y-solid] request to ${url} was redirected (status ${res.status}); refused for credential safety`,
+      { operation, reason: "redirected", url, status: res.status },
     );
   }
 }
@@ -126,10 +142,17 @@ function assertNotRedirected(res: Response, url: string): void {
  * cap on the actual bytes streamed (a lying/absent content-length can't bypass
  * it). Throws if the body exceeds `cap`.
  */
-async function readBodyCapped(res: Response, cap: number, url: string): Promise<Uint8Array> {
+async function readBodyCapped(
+  res: Response,
+  cap: number,
+  url: string,
+  operation: SolidStoreOperation,
+): Promise<Uint8Array> {
+  const tooLarge = (message: string) =>
+    new SolidStoreError(message, { operation, reason: "too-large", url });
   const declared = Number(res.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > cap) {
-    throw new Error(
+    throw tooLarge(
       `[y-solid] resource ${url} exceeds max size (content-length ${declared} > ${cap} bytes); refused`,
     );
   }
@@ -139,7 +162,7 @@ async function readBodyCapped(res: Response, cap: number, url: string): Promise<
     // then enforce the cap on the materialised bytes.
     const buf = new Uint8Array(await res.arrayBuffer());
     if (buf.byteLength > cap) {
-      throw new Error(
+      throw tooLarge(
         `[y-solid] resource ${url} exceeds max size (${buf.byteLength} > ${cap} bytes); refused`,
       );
     }
@@ -156,7 +179,7 @@ async function readBodyCapped(res: Response, cap: number, url: string): Promise<
     if (total > cap) {
       // Stop pulling and refuse — never accumulate past the cap.
       await reader.cancel().catch(() => {});
-      throw new Error(`[y-solid] resource ${url} exceeds max size (> ${cap} bytes); refused`);
+      throw tooLarge(`[y-solid] resource ${url} exceeds max size (> ${cap} bytes); refused`);
     }
     chunks.push(value);
   }
@@ -197,6 +220,8 @@ export class SolidUpdateStore {
   private readonly fetch: typeof globalThis.fetch;
   private readonly maxUpdateBytes: number;
   private readonly maxListingBytes: number;
+  /** The latest listing with an ETag, and when that ETag was first given. */
+  private listed: { etag: string; since: number; settled: boolean; urls: string[] } | undefined;
 
   constructor(options: SolidUpdateStoreOptions) {
     // normalizePodBase throws on a non-http(s) / non-absolute container.
@@ -234,9 +259,17 @@ export class SolidUpdateStore {
       // buffer Yjs may reuse for the next event.
       body: toBody(update),
     });
-    assertNotRedirected(res, url);
+    assertNotRedirected(res, url, "appendUpdate");
     if (!res.ok) {
-      throw new Error(`[y-solid] appendUpdate ${url} failed: ${res.status} ${res.statusText}`);
+      throw new SolidStoreError(
+        `[y-solid] appendUpdate ${url} failed: ${res.status} ${res.statusText}`,
+        {
+          operation: "appendUpdate",
+          reason: "status",
+          url: url,
+          status: res.status,
+        },
+      );
     }
     return { url };
   }
@@ -250,34 +283,57 @@ export class SolidUpdateStore {
    * container). The result is sorted by URL (lexicographic) — deterministic load
    * order (see the class doc on why correctness does not depend on it).
    *
+   * With `revalidate`, the server is asked for the listing only if it has changed (a GET with
+   * `If-None-Match`). If it has not, the result is the very array returned before.
+   *
    * @throws on any non-ok, non-404/410 response.
    */
-  async listUpdateUrls(): Promise<string[]> {
+  async listUpdateUrls({ revalidate = false } = {}): Promise<string[]> {
+    const known = revalidate && this.listed?.settled ? this.listed : undefined;
+    const asked = Date.now();
     const res = await this.fetch(this.container, {
       method: "GET",
       redirect: "manual",
-      headers: { accept: "text/turtle, application/ld+json;q=0.9" },
+      headers: {
+        accept: "text/turtle, application/ld+json;q=0.9",
+        ...(known && { "if-none-match": known.etag }),
+      },
     });
-    assertNotRedirected(res, this.container);
+    if (known && res.status === 304) return known.urls;
+    assertNotRedirected(res, this.container, "list");
     if (res.status === 404 || res.status === 410) {
       return [];
     }
     if (!res.ok) {
-      throw new Error(`[y-solid] list ${this.container} failed: ${res.status} ${res.statusText}`);
+      throw new SolidStoreError(
+        `[y-solid] list ${this.container} failed: ${res.status} ${res.statusText}`,
+        {
+          operation: "list",
+          reason: "status",
+          url: this.container,
+          status: res.status,
+        },
+      );
     }
     // Size-cap the listing read: a hostile server could return an unbounded
     // listing to exhaust memory before we iterate members.
-    const bytes = await readBodyCapped(res, this.maxListingBytes, this.container);
+    const bytes = await readBodyCapped(res, this.maxListingBytes, this.container, "list");
     const body = new TextDecoder().decode(bytes);
     // parseRdf resolves relative IRIs against the container URL (baseIRI), so
     // ldp:contains object IRIs come back absolute.
     const dataset = await parseRdf(body, res.headers.get("content-type"), {
       baseIRI: this.container,
     });
-    return parseContainerMembers(dataset, this.container, { scope: this.container })
+    const urls = parseContainerMembers(dataset, this.container, { scope: this.container })
       .filter((member) => !member.container)
       .map((member) => member.url)
       .sort();
+    const etag = res.headers.get("etag");
+    const since = etag && this.listed?.etag === etag ? this.listed.since : Date.now();
+    this.listed = etag
+      ? { etag, since, settled: asked - since >= LISTING_SETTLED_MS, urls }
+      : undefined;
+    return urls;
   }
 
   /**
@@ -297,16 +353,28 @@ export class SolidUpdateStore {
       redirect: "manual",
       headers: { accept: UPDATE_CONTENT_TYPE },
     });
-    assertNotRedirected(res, scoped);
+    assertNotRedirected(res, scoped, "readUpdate");
     if (res.status === 404 || res.status === 410) {
       return null;
     }
     if (!res.ok) {
-      throw new Error(`[y-solid] readUpdate ${scoped} failed: ${res.status} ${res.statusText}`);
+      throw new SolidStoreError(
+        `[y-solid] readUpdate ${scoped} failed: ${res.status} ${res.statusText}`,
+        {
+          operation: "readUpdate",
+          reason: "status",
+          url: scoped,
+          status: res.status,
+        },
+      );
     }
     // Size-cap the read: never buffer an unbounded body from a hostile/buggy
     // server into memory.
-    return readBodyCapped(res, this.maxUpdateBytes, scoped);
+    const body = await readBodyCapped(res, this.maxUpdateBytes, scoped, "readUpdate");
+    // A v2 writer (YSolidProvider) frames each body with a 16-byte JYU1/JYS1
+    // header; strip it when the framed payload decodes, so v1 readers share a
+    // container with v2 writers. Headerless v1 bodies are returned unchanged.
+    return logPayload(body);
   }
 
   /**
@@ -337,12 +405,20 @@ export class SolidUpdateStore {
     // guard returned, never the raw input.
     const scoped = assertWithinPodScope(this.container, url, { allowRoot: false });
     const res = await this.fetch(scoped, { method: "DELETE", redirect: "manual" });
-    assertNotRedirected(res, scoped);
+    assertNotRedirected(res, scoped, "deleteUpdate");
     if (res.status === 404 || res.status === 410) {
       return;
     }
     if (!res.ok) {
-      throw new Error(`[y-solid] deleteUpdate ${scoped} failed: ${res.status} ${res.statusText}`);
+      throw new SolidStoreError(
+        `[y-solid] deleteUpdate ${scoped} failed: ${res.status} ${res.statusText}`,
+        {
+          operation: "deleteUpdate",
+          reason: "status",
+          url: scoped,
+          status: res.status,
+        },
+      );
     }
   }
 
@@ -389,7 +465,7 @@ export class SolidUpdateStore {
  * request body never aliases a buffer Yjs may mutate/reuse, and is never backed
  * by a `SharedArrayBuffer` (not a valid `BodyInit`). Returns a `BodyInit`.
  */
-function toBody(update: Uint8Array): Uint8Array {
+function toBody(update: Uint8Array) {
   const copy = new Uint8Array(update.byteLength);
   copy.set(update);
   return copy;

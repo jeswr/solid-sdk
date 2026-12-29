@@ -61,7 +61,7 @@ export class MemorySharingAdapter implements SharingAdapter {
     role: ShareRole | null,
     opts?: ShareWriteOptions & { expires?: Date; purpose?: string },
   ) {
-    await this.wait();
+    await this.wait(opts?.signal);
     const state = this.writable(url);
     const person = state.people.find((entry) => entry.webId === webId);
     if (person?.role === "owner" || person?.inherited) throw new ShareError("forbidden");
@@ -81,7 +81,7 @@ export class MemorySharingAdapter implements SharingAdapter {
     }
   }
   async setGeneral(url: string, general: SharingState["general"], opts?: ShareWriteOptions) {
-    await this.wait();
+    await this.wait(opts?.signal);
     const state = this.writable(url);
     if (
       opts?.narrowOnly &&

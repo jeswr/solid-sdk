@@ -312,3 +312,32 @@ describe("createGate — validated proposals without control rights", () => {
     }
   });
 });
+
+describe("createGate — dual-read of the agentic namespace (sst-ild.12 phase 1)", () => {
+  const Legacy = "https://w3id.org/jeswr/agentic#";
+  const Canonical = "https://jeswr.org/ns/agentic#";
+
+  it("allows a canonical-spelled proposal and re-serialises it in the write spelling", async () => {
+    const gate = createGate({ proposalsContainer: proposals, discoveryFetch: discovery() });
+    const input = await writeInput();
+    expect(input.content).toContain(Legacy);
+    const canonical = { ...input, content: input.content.split(Legacy).join(Canonical) };
+    expect(canonical.content).not.toContain(Legacy);
+    const verdict = await gate(PROPOSAL_WRITE_TOOL, canonical);
+    expect(verdict.behavior).toBe("allow");
+    if (verdict.behavior !== "allow") throw new Error("expected allow");
+    const content = String(verdict.updatedInput?.content);
+    expect(content).not.toContain("jeswr.org/ns/agentic");
+    expect(content).toBe(input.content);
+  });
+
+  it("denies a mixed-spelling proposal whose values conflict", async () => {
+    const gate = createGate({ proposalsContainer: proposals, discoveryFetch: discovery() });
+    const input = await writeInput();
+    const forged = {
+      ...input,
+      content: `${input.content}\n<${target}#it> <${Canonical}proposalStatus> <${Canonical}ProposalConfirmed> .\n`,
+    };
+    expect((await gate(PROPOSAL_WRITE_TOOL, forged)).behavior).toBe("deny");
+  });
+});

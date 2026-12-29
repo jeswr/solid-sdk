@@ -43,6 +43,11 @@ describe("PodHttp credential boundary", () => {
     `//shared.example/alice/x`,
     "javascript:alert(1)",
     `${root}x?query`,
+    `${root}x?ext=acr&other`,
+    `${root}x?other?ext=acr`,
+    `${root}x?ext=acr#hash`,
+    `${root}%252e%252e/bob/x?ext=acr`,
+    `${root}x%2500`,
     `${root}x#hash`,
     new Request(`${root}x`),
     new URL(`${root}x`),
@@ -51,6 +56,14 @@ describe("PodHttp credential boundary", () => {
     const http = createPodHttp({ root, fetch });
     await expect(http.get(input as string)).rejects.toThrow();
     expect(fetch).not.toHaveBeenCalled();
+  });
+  it("reaches the access rules Inrupt keeps behind a query, and names with a percent sign", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(async () => new Response());
+    const http = createPodHttp({ root, fetch });
+    for (const url of [`${root}?ext=acr`, `${root}folder/x.ttl?ext=acr`, `${root}50%25.txt`]) {
+      await http.get(url);
+      expect(fetch).toHaveBeenLastCalledWith(url, expect.anything());
+    }
   });
   it.each([301, 302, 303, 307, 308, 304])("refuses redirect status %s", async (status) => {
     const fetch = vi

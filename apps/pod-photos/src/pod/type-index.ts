@@ -21,7 +21,8 @@ import {
   TermWrapper,
 } from '@rdfjs/wrapper';
 import { DataFactory, Store } from 'n3';
-import { ResourceWriteError } from './errors.js';
+import { ResourceWriteError, TypeIndexNotPrivateError } from './errors.js';
+import { ownerOnlyVerifier, type VerifyOwnerOnly } from './owner-only.js';
 import { freshRdf, writeResource } from './rdf.js';
 
 const SOLID = 'http://www.w3.org/ns/solid/terms#';
@@ -185,32 +186,52 @@ async function createIndexDocument(indexUrl: string, fetchImpl?: typeof fetch): 
 }
 
 /**
- * Ensure every desired registration exists in the user's type index. Prefers
- * the private index; falls back to the public one; bootstraps
- * `settings/privateTypeIndex.ttl` under the pod root (and links it from the
- * profile) when neither exists. Idempotent — existing registrations are left
+ * Ensure every desired registration exists in the user's PRIVATE type index;
+ * bootstraps `settings/privateTypeIndex.ttl` under the pod root (and links it
+ * from the profile) when the profile links none. A public index is never
+ * written: these registrations locate private photo containers, and a public
+ * index would publish where they are. Idempotent — existing registrations are left
  * untouched, so re-running never duplicates entries.
  *
- * @param fetchImpl - test-only override; **omit in production** so the
- *   auth-patched global fetch runs.
+ * Before the index is linked from the profile or given new registrations, it must be shown to
+ * be the owner's alone (`verifyOwnerOnly`, by default `@jeswr/pod-access`'s owner-only check):
+ * otherwise {@link TypeIndexNotPrivateError} is thrown and nothing is registered (sst-a33d).
+ *
+ * @param fetchImpl - authenticated transport; omit for unauthenticated global fetch.
  */
 export async function ensureTypeRegistrations(opts: {
   webId: string;
   podRoot: string;
   registrations: DesiredRegistration[];
   fetchImpl?: typeof fetch;
+  /** Defaults to `ownerOnlyVerifier` (pod-access) over `fetchImpl`. */
+  verifyOwnerOnly?: VerifyOwnerOnly | undefined;
 }): Promise<EnsureRegistrationsResult> {
   const { webId, podRoot, registrations, fetchImpl } = opts;
+  const verify =
+    opts.verifyOwnerOnly ?? ownerOnlyVerifier({ podRoot, webId, ...(fetchImpl && { fetchImpl }) });
+  const assertPrivate = async (url: string) => {
+    let ok = false;
+    try {
+      ok = await verify(url);
+    } catch {
+      /* An unreadable policy is a refusal. */
+    }
+    if (!ok) throw new TypeIndexNotPrivateError(url);
+  };
 
   // Read-modify-write: revalidate so If-Match never carries a stale ETag.
   const { dataset: profileDs, etag: profileEtag } = await freshRdf(webId, fetchImpl);
   const links = typeIndexLinks(webId, profileDs);
-  let indexUrl = links.privateIndex ?? links.publicIndex;
+  // Never `?? links.publicIndex`: that would advertise a private container publicly.
+  let indexUrl = links.privateIndex;
   let bootstrapped = false;
 
   if (!indexUrl) {
     indexUrl = new URL('settings/privateTypeIndex.ttl', podRoot).toString();
     await createIndexDocument(indexUrl, fetchImpl);
+    // Shown private before the profile points at it; an empty, unlinked index is left otherwise.
+    await assertPrivate(indexUrl);
     const anchor = new ProfileTypeIndexAnchor(webId, profileDs, DataFactory);
     anchor.privateIndex = indexUrl;
     await writeResource(documentUrl(webId), profileDs, { etag: profileEtag, fetchImpl });
@@ -236,6 +257,7 @@ export async function ensureTypeRegistrations(opts: {
   }
 
   if (added > 0) {
+    if (!bootstrapped) await assertPrivate(indexUrl);
     await writeResource(indexUrl, indexDs, {
       etag: indexEtag,
       fetchImpl,

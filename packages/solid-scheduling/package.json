@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-scheduling",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "The scheduling-sector RDF model (the data model a Vikunja\u2192Solid fork writes to a pod) \u2014 a sched:Task / sched:Calendar / sched:RecurrenceRule / sched:Reminder reusing the @jeswr/solid-federation-vocab scheduling sector, that ALSO cross-serialises through @jeswr/solid-task-model's wf:Task so a Vikunja task surfaces 'assigned to me' in Pod Manager / solid-issues. Typed accessors, a SHACL shape, an owner-only ACL helper, and fedcon:Proposal candidates for the sector gaps real task data surfaced.",
   "type": "module",
   "license": "MIT",
@@ -40,6 +41,10 @@
       "types": "./dist/shape.d.ts",
       "import": "./dist/shape.js"
     },
+    "./events": {
+      "types": "./dist/events/index.d.ts",
+      "import": "./dist/events/index.js"
+    },
     "./scheduling.shacl.ttl": "./scheduling.shacl.ttl",
     "./scheduling.proposals.ttl": "./scheduling.proposals.ttl"
   },
@@ -52,7 +57,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/scheduling.ontology.ttl --shapes codegen/scheduling.shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "lint": "biome check src scripts test codegen/codegen.config.json package.json",
     "lint:fix": "biome check --write src scripts test codegen/codegen.config.json package.json",
     "typecheck": "tsc --noEmit",
@@ -62,14 +68,18 @@
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/model-runtime": "workspace:*",
+    "@jeswr/rdf-serialize": "workspace:*",
     "@jeswr/solid-task-model": "workspace:*",
+    "@jeswr/suite-vocab": "workspace:*",
     "@rdfjs/wrapper": "^0.34.0",
-    "n3": "^2.0.3"
+    "n3": "^2.0.3",
+    "rrule": "2.8.1"
   },
   "peerDependencies": {
     "@rdfjs/types": "^2.0.1"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@biomejs/biome": "^2.0.0",
     "@jeswr/federation-codegen": "workspace:*",
     "@rdfjs/types": "^2.0.1",
@@ -78,7 +88,7 @@
     "@zazuko/env-node": "^3.1.0",
     "rdf-validate-shacl": "^0.6.5",
     "typescript": "^5",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=20"

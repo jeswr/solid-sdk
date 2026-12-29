@@ -137,17 +137,23 @@ export class GmailChannelAdapter implements ChannelAdapter {
     });
     if (res.status >= 300) {
       // Includes a refused 3xx — a credentialed read must never follow a redirect.
+      void res.body?.cancel().catch(() => {});
       throw new Error(`Gmail messages.list failed: HTTP ${res.status}`);
     }
-    const body = (await res.json().catch(() => ({}))) as { messages?: unknown };
-    const rows = Array.isArray(body.messages) ? body.messages : [];
-    const ids: string[] = [];
-    for (const row of rows) {
-      if (ids.length >= this.maxMessages) break;
+    const body: unknown = await res.json().catch(() => undefined);
+    if (!body || typeof body !== "object" || Array.isArray(body))
+      throw new Error("Gmail messages.list failed: invalid response");
+    // Gmail omits messages when the result is empty.
+    if (!("messages" in body)) return [];
+    if (!Array.isArray(body.messages))
+      throw new Error("Gmail messages.list failed: invalid messages");
+    const ids = new Set<string>();
+    for (const row of body.messages) {
+      if (ids.size >= this.maxMessages) break;
       const id = (row as { id?: unknown })?.id;
-      if (isSafeGmailId(id)) ids.push(id);
+      if (isSafeGmailId(id)) ids.add(id);
     }
-    return ids;
+    return [...ids];
   }
 
   private async getRaw(
@@ -163,9 +169,19 @@ export class GmailChannelAdapter implements ChannelAdapter {
     } catch {
       return undefined; // a single unreachable message is skipped, never aborts the batch
     }
-    if (res.status >= 300) return undefined; // refused redirect / not-ok → skip
-    const body = (await res.json().catch(() => ({}))) as { raw?: unknown };
-    if (typeof body.raw !== "string" || body.raw.length === 0) return undefined;
+    if (res.status >= 300) {
+      void res.body?.cancel().catch(() => {});
+      return undefined;
+    }
+    const body: unknown = await res.json().catch(() => undefined);
+    if (
+      !body ||
+      typeof body !== "object" ||
+      !("raw" in body) ||
+      typeof body.raw !== "string" ||
+      !body.raw
+    )
+      return undefined;
     const bytes = Buffer.from(body.raw, "base64url");
     return bytes.length > 0 ? new Uint8Array(bytes) : undefined;
   }

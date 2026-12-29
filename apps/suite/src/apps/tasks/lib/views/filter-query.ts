@@ -1,7 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { requireHttp } from "../model/rdf";
 import { addDays, localDayKey } from "./days";
-import { type LabelProject, labelUnion } from "./labels";
+import { labelUnion } from "./labels";
+import {
+  type ParsedQuery,
+  parseQuery,
+  type QueryContext,
+  type QueryProject,
+  quoteName,
+} from "./query";
+import { matchesText } from "./search";
 import { taskDayKey } from "./today";
 import type { PriorityLevel, TaskView } from "./types";
 
@@ -16,6 +25,12 @@ export interface FilterQuery {
   text?: string;
   includeCompleted?: boolean;
 }
+/** A filter written as text (see query.ts). Releases that only know version 1 skip it. */
+export interface WrittenFilter {
+  v: 2;
+  text: string;
+}
+export type AnyFilter = FilterQuery | WrittenFilter;
 const fields = new Set([
   "v",
   "projects",
@@ -29,9 +44,15 @@ const fields = new Set([
 const dueValues = ["overdue", "today", "next7", "none", "any"];
 
 /** Stored pod data is untrusted. Unsupported versions and malformed queries are skipped. */
-export function parseFilterQuery(payload: string): FilterQuery | undefined {
+export function parseFilterQuery(payload: string): AnyFilter | undefined {
   try {
     const value = JSON.parse(payload);
+    if (value?.v === 2)
+      return Object.keys(value).length === 2 &&
+        typeof value.text === "string" &&
+        !parseQuery(value.text).error
+        ? { v: 2, text: value.text }
+        : undefined;
     if (
       !value ||
       typeof value !== "object" ||
@@ -63,7 +84,7 @@ export function parseFilterQuery(payload: string): FilterQuery | undefined {
   }
 }
 
-export function serializeFilterQuery(query: FilterQuery): string {
+export function serializeFilterQuery(query: AnyFilter): string {
   const payload = JSON.stringify(query);
   if (!parseFilterQuery(payload)) throw new TypeError("Invalid filter query.");
   return payload;
@@ -72,7 +93,7 @@ export function serializeFilterQuery(query: FilterQuery): string {
 export interface SavedFilter {
   iri: string;
   name: string;
-  query: FilterQuery;
+  query: AnyFilter;
 }
 export function savedFilters(
   views: readonly { iri: string; name: string; payload: string }[],
@@ -83,14 +104,28 @@ export function savedFilters(
   });
 }
 
+/** Share the parsed filter between the preview, profile lookups and the list. */
+export function writtenMatches(
+  tasks: readonly TaskView[],
+  parsed: ParsedQuery,
+  context: QueryContext,
+): TaskView[] {
+  if (parsed.error !== undefined) return [];
+  const matches = parsed.matches(context);
+  return tasks.filter((task) => task.state === "open" && matches(task));
+}
+
 /** AND across fields, OR within each list. Next 7 days includes today through day + 6. */
 export function filterTasks(
   tasks: readonly TaskView[],
-  query: FilterQuery,
-  projects: readonly LabelProject[],
+  query: AnyFilter,
+  projects: readonly QueryProject[],
   now: Date,
   webId: string,
+  nameOf?: (webId: string) => string,
 ): TaskView[] {
+  if (query.v === 2)
+    return writtenMatches(tasks, parseQuery(query.text), { now, webId, projects, nameOf });
   const today = localDayKey(now);
   const end = localDayKey(addDays(now, 7));
   const labels = labelUnion(projects, tasks).filter((label) =>
@@ -101,11 +136,7 @@ export function filterTasks(
     if (query.projects?.length && !query.projects.includes(task.projectUrl)) return false;
     if (query.priorities?.length && !query.priorities.includes(task.priority)) return false;
     if (query.assignedToMe && task.assignee !== webId) return false;
-    if (
-      query.text &&
-      !`${task.title}\n${task.description ?? ""}`.toLowerCase().includes(query.text.toLowerCase())
-    )
-      return false;
+    if (query.text && !matchesText(task, query.text)) return false;
     if (
       query.labels?.length &&
       !labels.some((label) =>
@@ -130,4 +161,43 @@ export function filterTasks(
         return true;
     }
   });
+}
+
+/** What `writeFilter` can't say as text, for the person to hear about. */
+export function unwritten(query: FilterQuery, projects: readonly QueryProject[]): string[] {
+  const missing = (query.projects ?? []).filter(
+    (url) => !projects.some((project) => project.url === url),
+  ).length;
+  return [
+    ...(missing ? [`${missing} ${missing === 1 ? "project" : "projects"} not open now`] : []),
+    ...(query.includeCompleted ? ["completed tasks"] : []),
+  ];
+}
+
+/** The ticked choices as text, so someone can start from them and refine. */
+export function writeFilter(query: FilterQuery, projects: readonly QueryProject[]): string {
+  const any = (terms: string[]) => (terms.length > 1 ? [`(${terms.join(" | ")})`] : terms);
+  const due: Record<FilterDue, string[]> = {
+    any: [],
+    overdue: ["overdue"],
+    today: ["today"],
+    next7: ["7 days"],
+    none: ["no date"],
+  };
+  return [
+    ...any(
+      (query.projects ?? []).flatMap((url) => {
+        const project = projects.find((project) => project.url === url);
+        if (!project) return [];
+        // A leading # in a literal name must not turn this into a sub-project search.
+        const name = quoteName(project.title.trim());
+        return [name.startsWith("#") ? `# ${name}` : `#${name}`];
+      }),
+    ),
+    ...any((query.labels ?? []).map((name) => `@${quoteName(name)}`)),
+    ...any((query.priorities ?? []).map((priority) => `p${priority}`)),
+    ...due[query.due ?? "any"],
+    ...(query.assignedToMe ? ["assigned to me"] : []),
+    ...(query.text?.trim() ? [`search: ${quoteName(query.text.trim())}`] : []),
+  ].join(" & ");
 }

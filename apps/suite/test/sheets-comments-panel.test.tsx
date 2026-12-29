@@ -10,9 +10,14 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { writeRdf } from "../src/apps/docs/lib/model/rdf-io";
-import { CellComments, WorkbookComments } from "../src/apps/sheets/components/cell-comments";
+import {
+  CellComments,
+  COMMENTS_GLANCE_MS,
+  WorkbookComments,
+} from "../src/apps/sheets/components/cell-comments";
 import { WorkbookCommentAnchors } from "../src/apps/sheets/lib/comments/anchors";
 import type { CellAnchor } from "../src/apps/sheets/lib/comments/selector";
 import { type CellComment, CellCommentStore } from "../src/apps/sheets/lib/comments/store";
@@ -28,6 +33,9 @@ const container = "https://pod.example/sheets/book/";
 const webId = "https://pod.example/profile#me";
 const anchor = { sheetId: "stable", cell: "B3", deleted: false };
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
+/** Icon buttons stay focusable while they can't be used, so they say so with aria-disabled. */
+const isDisabled = (element: HTMLElement) =>
+  (element as HTMLButtonElement).disabled || element.getAttribute("aria-disabled") === "true";
 let store: CellCommentStore;
 let engine: SheetEngine;
 let select: (anchor: CellAnchor | undefined) => void;
@@ -89,19 +97,41 @@ afterEach(() => {
 });
 async function mount(local = true) {
   const view = render(<CellComments store={store} engine={engine} webId={webId} local={local} />);
-  if (local)
-    await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  if (local) await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   return view;
 }
 async function add(text = "Discuss") {
   fireEvent.click(button("Comment"));
   fireEvent.change(screen.getByLabelText("Comment on B3"), { target: { value: text } });
   fireEvent.click(button("Send"));
-  await screen.findByText(text);
+  await saved(text);
+}
+// The composer's controlled textarea mirrors its value into its text content, so a bare
+// findByText(text) can match the draft before it is saved. Wait for the saved thread entry
+// and for the post-save refresh to settle (Refresh is disabled while busy).
+async function saved(text: string) {
+  await waitFor(() => {
+    expect(
+      within(screen.getByRole("list", { name: "Comment threads" })).getByText(text),
+    ).toBeTruthy();
+    expect(isDisabled(button("Refresh comments"))).toBe(false);
+  });
 }
 async function seed() {
   root = await store.create("Root", webId, anchor);
 }
+// The panel is drawn again for every edit and move of the selection. Copying a workbook of 20,000
+// rows each time made every one of them wait.
+it("reads the open workbook and never copies it", async () => {
+  const copy = vi.fn();
+  const live = engine.snapshot;
+  engine = { ...engine, peek: live, snapshot: copy } as unknown as SheetEngine;
+  await mount();
+  await add();
+  act(() => select({ sheetId: "stable", cell: "C4", deleted: false }));
+  expect(copy).not.toHaveBeenCalled();
+});
+
 it("adds, replies, edits, resolves, reopens and deletes own comments through real RDF storage", async () => {
   const view = await mount();
   await add('<script>alert("x")</script>');
@@ -118,11 +148,11 @@ it("adds, replies, edits, resolves, reopens and deletes own comments through rea
   expect(document.activeElement).toBe(screen.getByLabelText("Reply text"));
   fireEvent.change(screen.getByLabelText("Reply text"), { target: { value: "Agreed" } });
   fireEvent.click(button("Send"));
-  await screen.findByText("Agreed");
+  await saved("Agreed");
   fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[1] as HTMLElement);
   fireEvent.change(screen.getByLabelText("Edit comment"), { target: { value: "Updated reply" } });
   fireEvent.click(button("Send"));
-  await screen.findByText("Updated reply");
+  await saved("Updated reply");
   fireEvent.click(button("Resolve"));
   await screen.findByText("Resolved");
   fireEvent.click(button("Reopen"));
@@ -130,7 +160,7 @@ it("adds, replies, edits, resolves, reopens and deletes own comments through rea
   fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[1] as HTMLElement);
   await waitFor(() => expect(screen.queryByText("Updated reply")).toBeNull());
   fireEvent.click(button("Delete"));
-  await screen.findByText("No comments yet");
+  await screen.findByText(/^No comments yet/);
   fireEvent.click(button("Close comments"));
   expect(document.activeElement).toBe(button("Comments (0 on this sheet)"));
   view.unmount();
@@ -146,7 +176,7 @@ it("captures selected cell when composing, supports keyboard shortcut and highli
   await act(async () => select({ ...anchor, cell: "C4" }));
   fireEvent.change(screen.getByLabelText("Comment on B3"), { target: { value: "Captured cell" } });
   fireEvent.click(button("Send"));
-  await screen.findByText("Captured cell");
+  await saved("Captured cell");
   expect((await store.list()).every(({ root: r }) => r.anchor?.cell === "B3")).toBe(true);
   expect(screen.getByText("Root").closest("li")?.getAttribute("aria-current")).toBeNull();
   await act(async () => select(anchor));
@@ -169,7 +199,7 @@ it("shifts through row and column mutations, retains deleted cells and counts by
     structure({ sheet: "stable", axis: "column", kind: "delete", index: 2, count: 1 }),
   );
   await screen.findByText("Cell deleted");
-  expect((button("Renamed sheet!B3") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Renamed sheet!B3"))).toBe(true);
   await act(async () => select({ ...anchor, sheetId: "other" }));
   expect(button("Comments (0 on this sheet)")).toBeTruthy();
 });
@@ -232,12 +262,12 @@ it("allows append-only comments on view-only grids while disabling changes to ex
   fireEvent.click(button("Comments (1 on this sheet)"));
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Delete" })).toBeNull();
-  expect(button("Resolve").title).toContain("Write access");
+  expect(button("Resolve").title).toContain("Only people who can edit");
   await add("Append allowed");
   fireEvent.click(screen.getAllByRole("button", { name: "Reply" })[0] as HTMLElement);
   fireEvent.change(screen.getByLabelText("Reply text"), { target: { value: "Append reply" } });
   fireEvent.click(button("Send"));
-  await screen.findByText("Append reply");
+  await saved("Append reply");
 });
 it("keeps comments readable without Append, with foreign authors and deleted sheets", async () => {
   await seed();
@@ -248,9 +278,9 @@ it("keeps comments readable without Append, with foreign authors and deleted she
   fireEvent.click(button("Comments (0 on this sheet)"));
   await screen.findByText("Other reply");
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
-  expect((button("Comment") as HTMLButtonElement).disabled).toBe(true);
-  expect(button("Comment").parentElement?.title).toContain("Append access");
-  expect(button("Reply").title).toContain("Append access");
+  expect(isDisabled(button("Comment"))).toBe(true);
+  expect(button("Comment").parentElement?.title).toContain("only people the owner lets comment");
+  expect(button("Reply").title).toContain("only people the owner lets comment");
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, altKey: true });
   expect(screen.queryByRole("textbox")).toBeNull();
   expect(screen.getByText("Cell deleted")).toBeTruthy();
@@ -261,11 +291,40 @@ it("requires a selected cell and explains offline controls", async () => {
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, altKey: true });
   expect(screen.queryByRole("textbox")).toBeNull();
   view.rerender(<CellComments store={store} engine={engine} webId={webId} local />);
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
   view.rerender(<CellComments store={store} engine={engine} webId={webId} local />);
   expect(button("Comment").parentElement?.title).toBe("Reconnect to comment.");
   Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
+});
+// A Mac says Option+Command+M, which did nothing: only Control was looked for.
+it("starts a comment by the Mac's own keys", async () => {
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await mount();
+  const press = (init: KeyboardEventInit) =>
+    fireEvent.keyDown(window, { key: "µ", code: "KeyM", altKey: true, ...init });
+  press({ ctrlKey: true });
+  expect(screen.queryByRole("textbox")).toBeNull();
+  press({ metaKey: true });
+  expect(screen.getByLabelText("Comment on B3")).toBeTruthy();
+});
+// Insert > Comment and a phone's toolbar offered a form that never came.
+it("tells the editor why nobody can comment now", async () => {
+  const onBlocked = vi.fn();
+  vi.spyOn(store, "permissions").mockResolvedValue({ append: false, write: false });
+  const comments = () => (
+    <CellComments store={store} engine={engine} webId={webId} local onBlocked={onBlocked} />
+  );
+  const view = render(comments());
+  await waitFor(() =>
+    expect(onBlocked).toHaveBeenLastCalledWith(
+      expect.stringContaining("only people the owner lets comment"),
+    ),
+  );
+  vi.mocked(store.permissions).mockResolvedValue({ append: true, write: true });
+  fireEvent.focus(window);
+  await waitFor(() => expect(onBlocked).toHaveBeenLastCalledWith(undefined));
+  view.unmount();
 });
 it("retains drafts after failures, rejects empty/double submissions and refreshes on focus", async () => {
   await mount();
@@ -303,9 +362,7 @@ it("retains drafts after failures, rejects empty/double submissions and refreshe
   fireEvent.focus(window);
   await waitFor(() => expect(list).toHaveBeenCalled());
   fireEvent.click(button("Refresh comments"));
-  await waitFor(() =>
-    expect((button("Refresh comments") as HTMLButtonElement).disabled).toBe(false),
-  );
+  await waitFor(() => expect(isDisabled(button("Refresh comments"))).toBe(false));
 });
 it.each([
   new Error("Can't load"),
@@ -326,13 +383,14 @@ it.each([
   await screen.findByText(cause instanceof Error ? cause.message : "Couldn't load comments.");
   expect(engine.setCommentsLoading).toHaveBeenLastCalledWith(false);
   expect(onLoadingChange).toHaveBeenLastCalledWith(false);
-  expect((button("Comment") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Comment"))).toBe(true);
   fireEvent.keyDown(window, { key: "m", ctrlKey: true, altKey: true });
   expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(button("Retry"));
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  // Retry clears the alert before its refresh finishes; wait for the reload to enable Comment.
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   expect(engine.setCommentsLoading).toHaveBeenLastCalledWith(false);
-  expect((button("Comment") as HTMLButtonElement).disabled).toBe(false);
   let finish: (rows: []) => void = () => {};
   list.mockImplementationOnce(
     () =>
@@ -364,7 +422,7 @@ it.each([
   await screen.findByText("Comments unavailable");
   expect(engine.setCommentsLoading).toHaveBeenLastCalledWith(false);
   for (const name of ["Comment", "Reply", "Edit", "Delete", "Resolve", "Send"])
-    expect((button(name) as HTMLButtonElement).disabled, name).toBe(true);
+    expect(isDisabled(button(name)), name).toBe(true);
   fireEvent.submit(screen.getByRole("textbox").closest("form") as HTMLFormElement);
   expect(edit).not.toHaveBeenCalled();
   await act(async () =>
@@ -372,11 +430,11 @@ it.each([
   );
   expect(button("Renamed sheet!B4")).toBeTruthy();
   fireEvent.click(button("Retry"));
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(button("Renamed sheet!B4")).toBeTruthy();
   for (const name of ["Comment", "Reply", "Edit", "Delete", "Resolve", "Send"])
-    expect((button(name) as HTMLButtonElement).disabled, name).toBe(false);
+    expect(isDisabled(button(name)), name).toBe(false);
 });
 it("renders session-bound comments and uses the anonymous read transport for public views", async () => {
   sessionState.current = { status: "loading" };
@@ -387,7 +445,7 @@ it("renders session-bound comments and uses the anonymous read transport for pub
     session: { storageUrl: "https://pod.example/", webId, fetch: pod.fetch },
   };
   view.rerender(<WorkbookComments container={container} engine={engine} />);
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   view.unmount();
   await seed();
   const publicFetch = vi.fn(pod.fetch);
@@ -398,8 +456,22 @@ it("renders session-bound comments and uses the anonymous read transport for pub
   render(<WorkbookComments container={container} engine={engine} />);
   fireEvent.click(button("Comments (0 on this sheet)"));
   await screen.findByText("Root");
-  expect((button("Comment") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Comment"))).toBe(true);
   expect(publicFetch.mock.calls.every(([, init]) => init?.credentials === "omit")).toBe(true);
+});
+
+it("reads a demo friend's comments from this browser, never the network", async () => {
+  await seed();
+  const demoFetch = vi.fn(pod.fetch);
+  sessionState.current = {
+    status: "ready",
+    session: { mode: "demo", storageUrl: "https://pod.example/other/", webId, fetch: demoFetch },
+  };
+  render(<WorkbookComments container={container} engine={engine} />);
+  fireEvent.click(button("Comments (0 on this sheet)"));
+  await screen.findByText("Root");
+  expect(demoFetch).toHaveBeenCalled();
+  expect(demoFetch.mock.calls.every(([, init]) => init?.credentials === "omit")).toBe(true);
 });
 
 it("can reply with no grid selection, including rapid duplicate refreshes", async () => {
@@ -412,10 +484,7 @@ it("can reply with no grid selection, including rapid duplicate refreshes", asyn
     target: { value: "No selection needed" },
   });
   fireEvent.click(button("Send"));
-  await screen.findByText("No selection needed");
-  await waitFor(() =>
-    expect((button("Refresh comments") as HTMLButtonElement).disabled).toBe(false),
-  );
+  await saved("No selection needed");
   let finish: (rows: []) => void = () => {};
   const list = vi.spyOn(store, "list").mockImplementationOnce(
     () =>
@@ -452,7 +521,7 @@ it("isolates late successful and failed writes across store/account changes and 
     view.rerender(
       <CellComments store={next} engine={engine} webId="https://next.example/#me" local />,
     );
-    await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
     fireEvent.click(button("Comment"));
     fireEvent.change(screen.getByRole("textbox"), { target: { value: "New draft" } });
     list.mockClear();
@@ -463,7 +532,7 @@ it("isolates late successful and failed writes across store/account changes and 
     expect((screen.getByRole("textbox") as HTMLTextAreaElement).value).toBe("New draft");
     expect(screen.queryByText("Comment sent.")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    expect((button("Send") as HTMLButtonElement).disabled).toBe(false);
+    expect(isDisabled(button("Send"))).toBe(false);
     view.unmount();
     store = next;
   }
@@ -592,8 +661,58 @@ it("exposes the Append permission tooltip when its wrapper receives keyboard foc
   await mount(false);
   fireEvent.click(button("Comments (0 on this sheet)"));
   await screen.findByText("Root");
+  // Tooltips open on focus that a key moved.
+  fireEvent.keyDown(document.body, { key: "Tab" });
   await act(async () => button("Comment").parentElement?.focus());
-  expect((await screen.findByRole("tooltip")).textContent).toContain("Append access");
+  expect((await screen.findByRole("tooltip")).textContent).toContain(
+    "only people the owner lets comment",
+  );
+});
+
+it("keeps a half-written comment when Comment is pressed again, for the cell now selected", async () => {
+  await mount();
+  fireEvent.click(button("Comment"));
+  const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(box(), { target: { value: "Check this bill" } });
+  act(() => select({ ...anchor, cell: "C5" }));
+  fireEvent.click(button("Comment"));
+  // It used to be wiped without a word.
+  expect(box().value).toBe("Check this bill");
+  fireEvent.click(button("Send"));
+  await waitFor(async () => expect((await store.list())[0]?.root.text).toBe("Check this bill"));
+  expect((await store.list())[0]?.root.anchor?.cell).toBe("C5");
+});
+// Starting a comment used to throw away a reply that was half written.
+it("keeps each half-written form while another one is open", async () => {
+  await seed();
+  await mount();
+  const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  const type = (value: string) => fireEvent.change(box(), { target: { value } });
+  fireEvent.click(button(/^Comments/));
+  fireEvent.click(button("Reply"));
+  type("I think that");
+  fireEvent.click(button("Comment"));
+  expect(box().value).toBe("");
+  type("New one");
+  fireEvent.click(button("Continue reply"));
+  expect(box().value).toBe("I think that");
+  // Resolving the thread leaves the words alone, and so does closing the panel.
+  fireEvent.click(button("Resolve"));
+  await waitFor(() => expect(button("Reopen")).toBeTruthy());
+  expect(box().value).toBe("I think that");
+  fireEvent.click(button("Close comments"));
+  fireEvent.click(button(/^Comments/));
+  await waitFor(() => expect(button("Continue reply")).toBeTruthy());
+  fireEvent.click(button("Comment"));
+  expect(box().value).toBe("New one");
+  type(" ");
+  fireEvent.click(button("Continue reply"));
+  fireEvent.click(button("Cancel"));
+  expect(button("Reply")).toBeTruthy();
+  fireEvent.click(button("Reply"));
+  expect(box().value).toBe("");
+  fireEvent.click(button("Comment"));
+  expect(box().value).toBe("");
 });
 
 it("moves an open draft with its cell and prevents sending after that cell is deleted", async () => {
@@ -605,9 +724,9 @@ it("moves an open draft with its cell and prevents sending after that cell is de
   );
   expect((screen.getByLabelText("Comment on B4") as HTMLTextAreaElement).value).toBe("Moved draft");
   fireEvent.click(button("Send"));
-  await screen.findByText("Moved draft");
+  await saved("Moved draft");
   expect((await store.list())[0]?.root.anchor?.cell).toBe("B4");
-  await waitFor(() => expect((button("Comment") as HTMLButtonElement).disabled).toBe(false));
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
   fireEvent.click(button("Comment"));
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "Deleted draft" } });
   const create = vi.spyOn(store, "create");
@@ -615,7 +734,7 @@ it("moves an open draft with its cell and prevents sending after that cell is de
     structure({ sheet: "stable", axis: "column", kind: "delete", index: 2, count: 1 }),
   );
   expect(screen.getByRole("alert").textContent).toBe("Cell deleted");
-  expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Send"))).toBe(true);
   fireEvent.submit(screen.getByRole("textbox").closest("form") as HTMLFormElement);
   expect(create).not.toHaveBeenCalled();
 });
@@ -672,7 +791,7 @@ it("uses creation selectors when an engine has no draft tracker and explains an 
   Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
   fireEvent.change(screen.getByLabelText("Edit comment"), { target: { value: "Offline edit" } });
   expect(button("Send").title).toBe("Reconnect to comment.");
-  expect((button("Send") as HTMLButtonElement).disabled).toBe(true);
+  expect(isDisabled(button("Send"))).toBe(true);
   Object.defineProperty(navigator, "onLine", { configurable: true, value: true });
 });
 
@@ -718,4 +837,121 @@ it("records the engine's saved revision on a new root and supplies it during dis
       [root.url]: revision,
     }),
   );
+});
+
+it("puts its buttons in the editor's header and starts a comment from the Insert menu", async () => {
+  const header = document.createElement("div");
+  document.body.append(header);
+  const actions = { current: null as { start(): void } | null };
+  const onOpenChange = vi.fn();
+  const panel = (open: boolean) => (
+    <CellComments
+      store={store}
+      engine={engine}
+      webId={webId}
+      local
+      toolbar={header}
+      open={open}
+      onOpenChange={onOpenChange}
+      actions={actions}
+    />
+  );
+  const { rerender } = render(panel(false));
+  await waitFor(() =>
+    expect(isDisabled(within(header).getByRole("button", { name: "Comment" }))).toBe(false),
+  );
+  act(() => actions.current?.start());
+  // The editor decides what is open: it may have another panel there.
+  expect(onOpenChange).toHaveBeenCalledWith(true);
+  expect(screen.queryByRole("region", { name: "Comments" })).toBeNull();
+  rerender(panel(true));
+  expect(screen.getByRole("region", { name: "Comments" })).toBeTruthy();
+  expect(screen.getByLabelText("Comment on B3")).toBeTruthy();
+  fireEvent.click(button("Close comments"));
+  expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  header.remove();
+});
+it("marks the cells of open comments, dates them, and says when some are left out", async () => {
+  await seed();
+  const done = await store.create("Settled", webId, anchor);
+  await store.resolve(
+    (await store.list()).find(({ root: r }) => r.url === done.url)?.root ?? done,
+    true,
+  );
+  engine.markComments = vi.fn();
+  const list = store.list.bind(store);
+  vi.spyOn(store, "list").mockImplementation(async () => {
+    const rows = await list();
+    store.partial = true;
+    return rows;
+  });
+  await mount();
+  expect(engine.markComments).toHaveBeenLastCalledWith([root.url]);
+  fireEvent.click(button("Comments (2 on this sheet)"));
+  expect(screen.getAllByText("Just now")).toHaveLength(2);
+  expect(screen.getByText(/more comments than can be shown/)).toBeTruthy();
+});
+
+/** Let the panel ask whether anything changed, and wait for its answer. */
+async function glance(times = 1) {
+  await act(() => vi.advanceTimersByTimeAsync(COMMENTS_GLANCE_MS * times));
+}
+it("shows other people's comments and replies within seconds, without a focus or a refresh", async () => {
+  await seed();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await mount();
+    fireEvent.click(button(/^Comments \(/));
+    const list = vi.spyOn(store, "list");
+    await glance(2);
+    // Nothing changed: nothing is read again.
+    expect(list).not.toHaveBeenCalled();
+    fireEvent.click(button("Comment"));
+    fireEvent.change(screen.getByLabelText("Comment on B3"), { target: { value: "My draft" } });
+    const other = new CellCommentStore(container, pod.fetch);
+    await other.reply(root, "From afar", "https://bob.example/#me");
+    await glance();
+    await waitFor(() => expect(screen.getByText("From afar")).toBeTruthy());
+    // It didn't disturb what this person was doing.
+    expect((screen.getByLabelText("Comment on B3") as HTMLTextAreaElement).value).toBe("My draft");
+    expect(isDisabled(button("Send"))).toBe(false);
+    await other.resolve(((await other.list())[0] as { root: CellComment }).root, true);
+    await glance();
+    await waitFor(() => expect(button("Reopen")).toBeTruthy());
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("keeps the comments it has when a glance fails, and asks again", async () => {
+  await seed();
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    await mount();
+    fireEvent.click(button(/^Comments \(/));
+    const changed = vi.spyOn(store, "changed").mockRejectedValueOnce(new Error("Offline"));
+    await glance();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(screen.queryByText("Offline")).toBeNull();
+    changed.mockResolvedValueOnce(true);
+    vi.spyOn(store, "list").mockRejectedValueOnce(new Error("Offline"));
+    await glance();
+    expect(screen.queryByText("Offline")).toBeNull();
+    expect(isDisabled(button("Reply"))).toBe(false);
+    // One question at a time, however slow the answer; and none with nobody there.
+    let answer: (value: boolean) => void = () => {};
+    changed.mockClear();
+    changed.mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    await glance(3);
+    expect(changed).toHaveBeenCalledOnce();
+    await act(async () => answer(false));
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    await glance(3);
+    expect(changed).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });

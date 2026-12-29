@@ -138,14 +138,14 @@ describe("injected calendar I/O", () => {
     ).toBeNull();
   });
   it("propagates read failures, write failures and precondition failures without overwriting", async () => {
-    const io = calendarIO(
-      mock(() => new Response(null, { status: 412, headers: { etag: '"new"' } })),
-      root,
-    );
+    const refusing = mock(() => new Response(null, { status: 412, headers: { etag: '"new"' } }));
+    const io = calendarIO(refusing, root);
+    // The update's re-read is refused, so the update is refused before any PUT.
     await expect(io.saveEvent(url, event, { etag: '"old"' })).rejects.toMatchObject({
       status: 412,
-      etag: '"new"',
+      etag: null,
     });
+    expect(refusing.mock.calls.map(([, init]) => init?.method ?? "GET")).toEqual(["GET"]);
     await expect(io.loadEvent(url)).rejects.toMatchObject({ status: 412 });
     expect(new CalendarHttpError(403, null).message).toContain("403");
   });

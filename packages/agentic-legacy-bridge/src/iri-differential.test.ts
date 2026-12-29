@@ -145,3 +145,42 @@ describe("IRI guard differential against rdf-serialize", () => {
     }
   });
 });
+
+// Very long inputs (AUTHORED-BY Claude Opus 5.5). Expected values are spelled out
+// independently of escapeIri so the check does not depend on the code under test.
+const LONG_N = 100_000;
+const LONG_PATH = `https://example.org/${"a".repeat(LONG_N)}`;
+const LONG_PERCENT = `https://example.org/${"%41".repeat(LONG_N)}`;
+const LONG_USERINFO = `https://${"u".repeat(LONG_N)}:${"p".repeat(LONG_N)}@example.org/a`;
+const LONG_INJECTION = `${LONG_PATH}> . <https://evil.example/s> <https://evil.example/p> <https://evil.example/o`;
+const LONG_INJECTION_ESCAPED = `${LONG_PATH}%3E%20.%20%3Chttps://evil.example/s%3E%20%3Chttps://evil.example/p%3E%20%3Chttps://evil.example/o`;
+const LONG_FORBIDDEN = `https://example.org/${'<> "{}|^`\\'.repeat(LONG_N / 10)}`;
+const LONG_FORBIDDEN_ESCAPED = `https://example.org/${"%3C%3E%20%22%7B%7D%7C%5E%60%5C".repeat(LONG_N / 10)}`;
+const LONG_TRAILING_SPACE = `${LONG_PATH} `;
+const LONG_EMBEDDED_TAB = `${LONG_PATH}\tb`;
+const LONG_EMBEDDED_C0 = `${LONG_PATH}\u0001b`;
+const LONG_URN = `urn:example:${"a".repeat(LONG_N)}`;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the IRIREF-forbidden set is the point.
+const RAW_FORBIDDEN = /[\u0000- <>"{}|^`\\]/;
+
+describe("very long input", () => {
+  it("keeps long safe IRIs byte-identical and escapes or rejects long hostile ones", () => {
+    for (const v of [LONG_PATH, LONG_PERCENT, LONG_USERINFO]) {
+      expect(safeHttpIri(v)).toBe(v);
+    }
+    expect(safeHttpIri(LONG_INJECTION)).toBe(LONG_INJECTION_ESCAPED);
+    // In the path the old copy accepted these too (URL encodes or rewrites them).
+    expect(safeHttpIri(LONG_FORBIDDEN)).toBe(LONG_FORBIDDEN_ESCAPED);
+    // The bridge keeps its legacy rejection of braces and backslashes in a query or fragment.
+    for (const v of [`${LONG_PATH}?q=${"{}\\".repeat(1000)}`, `${LONG_PATH}#${"}".repeat(1000)}`]) {
+      expect(sharedSafeHttpIri(v)).toBeDefined();
+      expect(safeHttpIri(v)).toBeUndefined();
+    }
+    expect(safeHttpIri(LONG_TRAILING_SPACE)).toBeUndefined();
+    expect(safeHttpIri(LONG_URN)).toBeUndefined();
+    for (const v of [LONG_INJECTION, LONG_EMBEDDED_TAB, LONG_EMBEDDED_C0]) {
+      const out = safeHttpIri(v);
+      if (out !== undefined) expect(RAW_FORBIDDEN.test(out)).toBe(false);
+    }
+  });
+});

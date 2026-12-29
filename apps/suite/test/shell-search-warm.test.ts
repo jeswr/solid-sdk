@@ -66,11 +66,7 @@ it("feeds complete paginated listings and parsed RDF; binary names need no body 
   engine.dispose();
 });
 
-it.each([
-  "failure",
-  "repeated cursor",
-  "oversized listing",
-])("never feeds an incomplete listing: %s", async (reason) => {
+it.each(["failure", "repeated cursor"])("never feeds an incomplete listing: %s", async (reason) => {
   const engine = createFakeRdfEngine();
   const index = await engine.createIndex();
   const list = vi.fn<StorageClient["list"]>();
@@ -80,12 +76,26 @@ it.each([
       .mockResolvedValueOnce(page([entry("plan.ttl")], cursor))
       .mockRejectedValueOnce(new Error("403"));
   if (reason === "repeated cursor") list.mockResolvedValue(page([entry("plan.ttl")], cursor));
-  if (reason === "oversized listing")
-    list.mockResolvedValue(page(Array.from({ length: 1001 }, (_, i) => entry(`${i}.ttl`))));
   const fetch = vi.fn();
   await warmSearchIndex(storage(list), index, fetch, new AbortController().signal);
   expect(index.size()).toBe(0);
   expect(fetch).not.toHaveBeenCalled();
+  engine.dispose();
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("takes the first thousand entries of a larger folder instead of dropping it", async () => {
+  const engine = createFakeRdfEngine();
+  const index = await engine.createIndex();
+  const put = vi.spyOn(index, "put");
+  const files = Array.from({ length: 1001 }, (_, i) =>
+    entry(`${i}.jpg`, { contentType: "image/jpeg" }),
+  );
+  const list = vi.fn<StorageClient["list"]>().mockResolvedValue(page(files));
+  await warmSearchIndex(storage(list), index, vi.fn(), new AbortController().signal);
+  const names = [...((put.mock.calls[0]?.[1] ?? []) as Iterable<{ object: { value: string } }>)];
+  const has = (name: string) => names.some((quad) => quad.object.value === name);
+  expect([has("0.jpg"), has("999.jpg"), has("1000.jpg")]).toEqual([true, true, false]);
   engine.dispose();
 });
 
@@ -204,5 +214,59 @@ it("cancels idle work and ignores a listing delivered after account retirement",
   cancelled.abort();
   await expect(waiting).rejects.toThrow();
   expect(cancelIdleCallback).toHaveBeenCalledWith(42);
+  engine.dispose();
+});
+
+it("reads several resources at once, without waiting for idle time, when someone is waiting", async () => {
+  const engine = createFakeRdfEngine();
+  const index = await engine.createIndex();
+  const idle = vi.fn();
+  vi.stubGlobal("requestIdleCallback", idle);
+  const list = vi
+    .fn<StorageClient["list"]>()
+    .mockResolvedValue(page(Array.from({ length: 10 }, (_, i) => entry(`${i}.ttl`))));
+  let active = 0;
+  let most = 0;
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
+    most = Math.max(most, ++active);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    active--;
+    if (String(input).endsWith("/3.ttl")) return new Response(null, { status: 403 });
+    return new Response(`<#it> <http://purl.org/dc/terms/title> "Item".`, {
+      headers: { "Content-Type": "text/turtle" },
+    });
+  });
+  await warmSearchIndex(storage(list), index, fetch, new AbortController().signal, {
+    foreground: 4,
+  });
+  expect(idle).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(10);
+  expect(most).toBe(4);
+  // The listing and every readable resource; the refused one does not hide the others.
+  expect(index.list()).toHaveLength(10);
+  expect(index.list()).not.toContain(`${root}3.ttl`);
+  engine.dispose();
+});
+
+it("keeps the request budget when reading several resources at once", async () => {
+  const engine = createFakeRdfEngine();
+  const index = await engine.createIndex();
+  const list = vi
+    .fn<StorageClient["list"]>()
+    .mockResolvedValue(
+      page(Array.from({ length: 300 }, (_, i) => entry(`${i}`, { contentType: null }))),
+    );
+  const head = vi.fn(async () => ({ contentType: "text/turtle" }));
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () => new Response("", { headers: { "Content-Type": "text/turtle" } }),
+  );
+  await warmSearchIndex(
+    { ...storage(list), head } as unknown as StorageClient,
+    index,
+    fetch,
+    new AbortController().signal,
+    { foreground: 12 },
+  );
+  expect(1 + head.mock.calls.length + fetch.mock.calls.length).toBeLessThanOrEqual(200);
   engine.dispose();
 });

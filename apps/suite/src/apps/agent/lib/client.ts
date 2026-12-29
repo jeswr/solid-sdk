@@ -1,14 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+
 import { fromRdf, type PodRecord, type RecordType, recordFromTurtle } from "@jeswr/agent-model";
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { parseContainerMembers } from "@jeswr/ldp-container";
 import { STATUS_LIST_ACCEPT } from "@jeswr/solid-vc";
 import { Store } from "n3";
+import { containerExists } from "../../../lib/existing-container";
 import type { PodSession } from "../../../lib/session/pod-session";
 import { agentPaths } from "./paths";
-import { readRdfDocument, STATUS_LIST_TYPES } from "./rdf";
+import { readRdfDocument, readStoredBytes, STATUS_LIST_TYPES } from "./rdf";
 import type { Verification } from "./verify";
 
 export interface Loaded<T> {
@@ -36,6 +38,13 @@ export class AgentReadError extends Error {
     this.status = status;
   }
 }
+export class AgentWriteError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`Couldn't save the record (${status})`);
+    this.status = status;
+  }
+}
 export function createAgentClient(options: {
   fetch: PodSession["fetch"];
   storage: string;
@@ -60,23 +69,35 @@ export function createAgentClient(options: {
   };
   const write = async (
     url: string,
-    body: string,
+    body: string | Blob,
     contentType: string,
     condition: Record<string, string>,
+    signal?: AbortSignal,
   ) => {
     const response = await scoped(check(url), {
       method: "PUT",
       headers: { "content-type": contentType, ...condition },
       body,
+      ...(signal && { signal }),
     });
-    if (response.status === 412) throw new ConflictError();
-    if (!response.ok) throw new Error(`Couldn't save the record (${response.status})`);
+    if (response.status === 412 || (url.endsWith("/") && containerExists(response)))
+      throw new ConflictError();
+    if (!response.ok) throw new AgentWriteError(response.status);
     return response.headers.get("etag");
   };
   return {
     workspace,
     paths: agentPaths(workspace),
     graph,
+    /** The stored bytes, untouched, for a signature that covers them. */
+    async stored(url: string, contentType: string) {
+      const response = await scoped(check(url), {
+        headers: { accept: contentType },
+        cache: "no-store",
+      });
+      if (!response.ok) throw new AgentReadError(response.status);
+      return readStoredBytes(response, contentType);
+    },
     /** A status list as stored (TriG, Turtle or JSON-LD), negotiated as the status resolver does. */
     statusDocument: (url: string) => document(url, STATUS_LIST_ACCEPT, STATUS_LIST_TYPES),
     async list(container: string) {
@@ -113,8 +134,16 @@ export function createAgentClient(options: {
         verified: "unchecked",
       };
     },
-    create: (url: string, body: string, contentType = "text/turtle") =>
-      write(url, body, contentType, { "if-none-match": "*" }),
+    /** What is stored there, if it is no longer than `limit`. */
+    async bytes(url: string, limit: number): Promise<Uint8Array<ArrayBuffer>> {
+      const response = await scoped(check(url), { headers: { accept: "*/*" } });
+      if (!response.ok) throw new AgentReadError(response.status);
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength > limit) throw new Error("This file is too large");
+      return bytes;
+    },
+    create: (url: string, body: string | Blob, contentType = "text/turtle", signal?: AbortSignal) =>
+      write(url, body, contentType, { "if-none-match": "*" }, signal),
     createContainer: (url: string) =>
       write(url, "", "text/turtle", {
         "if-none-match": "*",
@@ -123,6 +152,23 @@ export function createAgentClient(options: {
     replace: (url: string, body: string, etag: string, contentType = "text/turtle") => {
       if (!etag.trim()) throw new Error("A validator is required to replace a record");
       return write(url, body, contentType, { "if-match": etag });
+    },
+    /** Delete what is only ever written once, or a container that has nothing left in it. */
+    async discard(url: string) {
+      const response = await scoped(check(url), { method: "DELETE" });
+      if (!response.ok && response.status !== 404 && response.status !== 410)
+        throw new Error(`Couldn't delete the record (${response.status})`);
+    },
+    /** Delete exactly the version that was read. One that is already gone counts as deleted. */
+    async remove(url: string, etag: string | null) {
+      if (!etag?.trim()) throw new Error("A validator is required to delete a record");
+      const response = await scoped(check(url), {
+        method: "DELETE",
+        headers: { "if-match": etag },
+      });
+      if (response.status === 412) throw new ConflictError();
+      if (!response.ok && response.status !== 404 && response.status !== 410)
+        throw new Error(`Couldn't delete the record (${response.status})`);
     },
   };
 }

@@ -2,6 +2,7 @@
 import type { ClassGrant } from '../background/core/class-grant';
 import type { OriginGrant } from '../background/core/origin-grant';
 import { accessModeLabel, dataClassCopy } from '../shared/data-labels';
+import { plainText } from '../shared/plain-text';
 import { PIM_STORAGE_CLASS } from '../shared/storage-class';
 import type { Confirmation, GrantsController, GrantsState } from './grants-controller';
 
@@ -67,7 +68,6 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
   let currentConfirmation: Confirmation | null = null;
   let restoreKey: string | undefined;
   let dialogConfirm: HTMLButtonElement | undefined;
-  let wasSaving = false;
   let disposed = false;
 
   // A control disabled while loading parks focus on the heading; remember it so the next
@@ -75,7 +75,7 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
   let parkedKey: string | undefined;
   const focusedKey = () => {
     const active = doc.activeElement as HTMLElement | null;
-    const key = active?.dataset?.focusKey;
+    const key = root.contains(active) ? active?.dataset?.focusKey : undefined;
     if (key) return key;
     if (active !== heading && active !== doc.body && active !== null) parkedKey = undefined;
     return parkedKey;
@@ -169,7 +169,7 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
       element('strong', label),
       element(
         'p',
-        grant.purpose ? `Used to ${grant.purpose}` : `Used by ${parent.origin}`,
+        grant.purpose ? `Used to ${plainText(grant.purpose, 200)}` : `Used by ${parent.origin}`,
         'grants-feature',
       ),
       element('p', grant.modes.map(accessModeLabel).join(' · '), 'grants-modes'),
@@ -367,8 +367,6 @@ export function mountGrantsView(root: HTMLElement, controller: GrantsController)
     }
     if (key && !dialog.open) restoreFocus(key);
     renderDialog(state, key);
-    if (wasSaving && state.phase === 'ready') restoreFocus(restoreKey);
-    wasSaving = state.phase === 'saving';
   });
   void controller.refresh();
 

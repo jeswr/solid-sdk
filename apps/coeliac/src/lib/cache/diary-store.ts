@@ -26,6 +26,8 @@ import type {
   TriggerSlug,
   Verdict,
 } from "@jeswr/solid-health-diary";
+import { ulid } from "ulid";
+import { serializeWrite } from "../serialize-write";
 import type { Kv } from "./kv";
 
 /** The persistence/sync state of an optimistically-written record. */
@@ -74,6 +76,8 @@ export interface StoredSymptom {
  */
 export interface StoredProtocol {
   readonly kind: "protocol";
+  /** Local write identity, absent on records cached before revision tracking. */
+  rev?: string;
   ulid: string;
   url: string;
   targetTrigger: TriggerSlug;
@@ -222,6 +226,15 @@ export function mealLabel(items: readonly FoodItemData[]): string {
   return names.length <= 3 ? names.join(", ") : `${names.slice(0, 3).join(", ")} +${names.length - 3}`;
 }
 
+/**
+ * Does any account on this device still have a write the pod has not got? A cache-only
+ * check that needs no session, for the page that hands people on to the suite.
+ */
+export async function anyWaitingWrites(kv: Kv): Promise<boolean> {
+  const records = await Promise.all((await kv.keys()).map((key) => kv.get<{ sync?: SyncState }>(key)));
+  return records.some((record) => record?.sync !== undefined && record.sync !== "synced");
+}
+
 export class DiaryStore {
   /**
    * Set the instant {@link purge} is CALLED (synchronously, before its own
@@ -259,6 +272,9 @@ export class DiaryStore {
    * ALL of them now go through the same fail-closed + drained path.
    */
   private readonly pendingWrites = new Set<Promise<unknown>>();
+
+  /** Told after every write that reached the cache; see {@link subscribe}. */
+  private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly kv: Kv,
@@ -306,6 +322,20 @@ export class DiaryStore {
   private async write(op: () => Promise<void>): Promise<void> {
     if (this.purged) return;
     await this.trackWrite(op());
+    for (const listener of this.listeners) listener();
+  }
+
+  /**
+   * Be told after every write that reached the cache, sync-state changes included, so a
+   * view of the outbox (the pending-writes banner) re-reads when a write is queued,
+   * fails or syncs on the current page (sst-8taf follow-up, review M3). Returns the
+   * unsubscribe function. Listeners must not throw.
+   */
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   /**
@@ -406,7 +436,9 @@ export class DiaryStore {
   // --- protocols (Phase 2B) — updated in place across the lifetime -------------
 
   async putProtocol(protocol: StoredProtocol): Promise<void> {
-    await this.write(() => this.kv.set(this.key("protocol", protocol.ulid), protocol));
+    const key = this.key("protocol", protocol.ulid);
+    const snapshot = { ...protocol, rev: ulid() };
+    await this.write(() => serializeWrite(key, () => this.kv.set(key, snapshot)));
   }
   async getProtocol(ulid: string): Promise<StoredProtocol | undefined> {
     return (await this.kv.get<StoredProtocol>(this.key("protocol", ulid))) ?? undefined;
@@ -419,12 +451,19 @@ export class DiaryStore {
       .filter((p): p is StoredProtocol => !!p)
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
-  async markProtocolSync(ulid: string, sync: SyncState, error?: string): Promise<void> {
-    const p = await this.kv.get<StoredProtocol>(this.key("protocol", ulid));
-    if (!p) return;
-    p.sync = sync;
-    p.error = sync === "error" ? error : undefined;
-    await this.write(() => this.kv.set(this.key("protocol", ulid), p));
+  /** A delayed result may settle only the snapshot that was sent to the pod. */
+  async markProtocolSync(expected: StoredProtocol, sync: SyncState, error?: string): Promise<boolean> {
+    const key = this.key("protocol", expected.ulid);
+    let applied = false;
+    // Serialize the whole read-modify-write with putProtocol. This queue is
+    // independent of network I/O, so a slow PUT never blocks local editing.
+    await this.write(() => serializeWrite(key, async () => {
+      const current = await this.getProtocol(expected.ulid);
+      if (!current || current.rev !== expected.rev) return;
+      await this.kv.set(key, { ...current, sync, error: sync === "error" ? error : undefined });
+      applied = true;
+    }));
+    return applied;
   }
 
   // --- conclusions (Phase 2B) --------------------------------------------------

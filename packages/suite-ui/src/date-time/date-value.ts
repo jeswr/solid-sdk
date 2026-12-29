@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { en } from "chrono-node";
 
 /** A date is an all-day wall date (V4); dateTime is an instant. */
@@ -32,8 +33,30 @@ export function formatDateTime(value: DateTimeValue, locale: string, timeZone?: 
   }).format(valueDate(value));
 }
 
+/** Whether this locale writes numeric dates month first, as in 12/24/2026. */
+export function monthFirst(locale: string): boolean {
+  const part = new Intl.DateTimeFormat(locale)
+    .formatToParts(0)
+    .find(({ type }) => type === "day" || type === "month");
+  return part?.type === "month";
+}
+
+export interface DateParseOptions {
+  /**
+   * Read the text as wall-clock time in no particular zone: a `dateTime` result is that wall
+   * clock written as a UTC instant ("5pm" gives `…T17:00:00.000Z`). The host zone's clock
+   * changes then cannot move a typed time. Text that names a zone is rejected.
+   */
+  wallClock?: boolean;
+}
+
 /** Require the entire field to parse; never silently accept a range or leftover text. */
-export function parseDateTime(text: string, locale: string, reference: Date): DateParseResult {
+export function parseDateTime(
+  text: string,
+  locale: string,
+  reference: Date,
+  options: DateParseOptions = {},
+): DateParseResult {
   const input = text.trim();
   if (!input) return { status: "empty" };
   const invalid: DateParseResult = {
@@ -41,10 +64,10 @@ export function parseDateTime(text: string, locale: string, reference: Date): Da
     message: "Enter a date, such as tomorrow 5pm or next Mon.",
   };
   if (input.length > 256 || !Number.isFinite(reference.getTime())) return invalid;
-  // GB numeric dates are day-first. Named-month phrases use casual to avoid
-  // chrono 2.x treating "December 25" as December of the year 2025 in GB mode.
+  // Numeric dates are day-first wherever the reader's own dates are. Named-month phrases use
+  // casual to avoid chrono 2.x treating "December 25" as December of the year 2025 in GB mode.
   const results = (
-    locale.toLowerCase() === "en-gb" && /\b\d{1,2}[/.-]\d{1,2}/.test(input) ? en.GB : en.casual
+    !monthFirst(locale) && /\b\d{1,2}[/.-]\d{1,2}/.test(input) ? en.GB : en.casual
   ).parse(input, reference, { forwardDate: !/\b(last|yesterday|ago)\b/i.test(input) });
   const result = results[0];
   if (
@@ -55,6 +78,27 @@ export function parseDateTime(text: string, locale: string, reference: Date): Da
     result.end
   )
     return invalid;
+  if (options.wallClock) {
+    if (result.start.isCertain("timezoneOffset")) return invalid;
+    const part = (name: "year" | "month" | "day" | "hour" | "minute" | "second") =>
+      result.start.get(name) ?? 0;
+    const wall = new Date(
+      Date.UTC(
+        part("year"),
+        part("month") - 1,
+        part("day"),
+        part("hour"),
+        part("minute"),
+        part("second"),
+      ),
+    );
+    return {
+      status: "valid",
+      value: result.start.isCertain("hour")
+        ? { kind: "dateTime", dateTime: wall.toISOString() }
+        : { kind: "date", date: wall.toISOString().slice(0, 10) },
+    };
+  }
   const date = result.start.date();
   if (!Number.isFinite(date.getTime())) return invalid;
   return {

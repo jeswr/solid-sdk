@@ -62,7 +62,10 @@ export default defineConfig({
       { find: "@jeswr/pod-chat", replacement: podChatSrc("index.ts") },
       { find: "@jeswr/fetch-rdf", replacement: hostModule("@jeswr/fetch-rdf") },
       { find: "@jeswr/suite-vocab", replacement: hostModule("@jeswr/suite-vocab") },
-      { find: "@solid/object", replacement: hostModule("@solid/object") },
+      // Exact match: dependencies such as @jeswr/pod-access (through storage-client)
+      // import the `@solid/object/solid` subpath, which must go through the
+      // package's exports map rather than become a file path under the host copy.
+      { find: /^@solid\/object$/, replacement: hostModule("@solid/object") },
       { find: "@rdfjs/wrapper", replacement: hostModule("@rdfjs/wrapper") },
       { find: "n3", replacement: hostModule("n3") },
       // The library declares React as an OPTIONAL peer dep; bundling its source

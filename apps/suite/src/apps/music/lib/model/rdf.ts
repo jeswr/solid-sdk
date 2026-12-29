@@ -1,8 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { serialize } from "@jeswr/rdf-serialize";
-import type { Term } from "@rdfjs/types";
+import {
+  type LibraryField,
+  type LibraryValue,
+  type LibraryView,
+  libraryFieldQuads,
+  libraryTypeQuads,
+} from "@jeswr/solid-listening";
+import type { Quad, Term } from "@rdfjs/types";
 import {
   LiteralFrom,
   NamedNodeAs,
@@ -59,6 +67,15 @@ export class MusicNode extends TermWrapper {
       .map((term) => term.value);
   }
 
+  /** The first text among these names, without looking for the rest. */
+  text(...predicates: string[]): string | undefined {
+    for (const predicate of predicates) {
+      const [found] = this.strings(predicate);
+      if (found !== undefined) return found;
+    }
+    return undefined;
+  }
+
   iris(...predicates: string[]): string[] {
     return this.objects(...predicates)
       .filter((term) => term.termType === "NamedNode")
@@ -79,17 +96,46 @@ export class MusicNode extends TermWrapper {
 
   get title(): string {
     return (
-      this.strings(
+      this.text(
         `${S}name`,
         `${NS.DCT}title`,
         `${NS.DC}title`,
         `${NS.FOAF}name`,
         `${NS.RDFS}label`,
-      )[0] ?? "Untitled"
+      ) ?? "Untitled"
     );
   }
   set title(value: string) {
     this.writeString(`${S}name`, nonEmpty(value));
+  }
+
+  /** Stamp the generated model's sector class and its schema.org co-type. */
+  stampModel(view: LibraryView): this {
+    httpIri(this.value);
+    this.assertWritableSubject();
+    this.addQuads(libraryTypeQuads(view, this.value));
+    return this;
+  }
+
+  /**
+   * The quads @jeswr/solid-listening's generated model writes for one field. Computed
+   * before any clearing, so a value the model rejects never partly mutates the node.
+   */
+  modelQuads<V extends LibraryView, F extends LibraryField<V>>(
+    view: V,
+    field: F,
+    value: LibraryValue<V, F> | undefined,
+  ): Quad[] {
+    this.assertWritableSubject();
+    try {
+      return libraryFieldQuads(view, this.value, field, value);
+    } catch (error) {
+      throw new InvalidMusicError(error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  addQuads(quads: readonly Quad[]): void {
+    (this.dataset as Store).addQuads([...quads]);
   }
 
   writeString(predicate: string, value: string | undefined): void {

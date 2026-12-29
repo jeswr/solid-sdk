@@ -1,0 +1,37 @@
+{
+  "fields": {
+    "http://www.w3.org/2005/01/wf/flow#Task": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://www.w3.org/2005/01/wf/flow#description": "description",
+      "http://purl.org/dc/terms/description": "descriptionDct",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://www.w3.org/ns/prov#endedAtTime": "endedAt",
+      "http://purl.org/dc/terms/creator": {
+        "name": "creator",
+        "links": "http"
+      },
+      "http://www.w3.org/2005/01/wf/flow#assignee": {
+        "name": "assignee",
+        "links": "http"
+      },
+      "http://www.w3.org/2005/01/wf/flow#tracker": "project",
+      "http://www.w3.org/2005/01/wf/flow#dateDue": "dueDate",
+      "http://schema.org/priority": "priority",
+      "http://schema.org/position": "rank",
+      "http://purl.org/dc/terms/isPartOf": "parent",
+      "http://purl.org/dc/terms/requires": "blockedBy",
+      "http://purl.org/dc/terms/relation": "relatesTo",
+      "http://purl.org/dc/terms/isReplacedBy": "duplicateOf",
+      "http://www.w3.org/ns/prov#wasDerivedFrom": "clonedFrom"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/tasks",
+    "version": "1.0.0",
+    "sha256": {
+      "ontology.ttl": "a32ad4f7f9edd1e2ab42f4bdb9317238872529db68ba84bedfbf42ff9dda0905",
+      "ontology.shacl.ttl": "6f6a93e30225a731c4730b0920408557b953d668ac48a51767525f647029fc8b"
+    }
+  }
+}

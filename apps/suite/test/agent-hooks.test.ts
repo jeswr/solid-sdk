@@ -12,6 +12,7 @@ import {
   useAgentInvalidate,
   useAgentQuery,
   useAgentWorkspace,
+  useBackoffPoll,
   type Workspace,
   writtenUrl,
 } from "../src/apps/agent/lib/hooks";
@@ -361,6 +362,11 @@ it("announces only successful writes, whatever form the request takes", () => {
   expect(writtenUrl(new URL(url), { method: "delete" }, ok)).toBe(url);
   expect(writtenUrl(new Request(url, { method: "POST" }), { method: "POST" }, ok)).toBe(url);
   expect(writtenUrl(new Request(url, { method: "PUT" }), undefined, ok)).toBe(url);
+  // A message goes only with its conversation, whose folder says so once.
+  const folder = `${BASE}conversations/trip/`;
+  expect(writtenUrl(`${folder}3.ttl`, { method: "DELETE" }, ok)).toBeUndefined();
+  expect(writtenUrl(`${folder}3.ttl`, { method: "PUT" }, ok)).toBe(`${folder}3.ttl`);
+  expect(writtenUrl(folder, { method: "DELETE" }, ok)).toBe(folder);
   expect(writtenUrl(url, undefined, ok)).toBeUndefined();
   expect(writtenUrl(url, { method: "HEAD" }, ok)).toBeUndefined();
   expect(writtenUrl(url, { method: "PUT" }, new Response(null, { status: 412 }))).toBeUndefined();
@@ -430,5 +436,104 @@ it("keeps the credentialed read for an extension profile inside the storage", as
   expect(workspace?.client.workspace).toBe(BASE);
   // The profile is inside the granted storage, so the public fetch is not needed.
   expect(publicFetch).not.toHaveBeenCalled();
+  await view.unmount();
+});
+
+it("asks ever more rarely while there is a reason, and only while the page is visible", async () => {
+  const fixture = await session();
+  const poll = vi.fn();
+  let reason: string | undefined = "first";
+  let ready = false;
+  function Probe() {
+    ready = true;
+    useBackoffPoll(reason, poll);
+    return null;
+  }
+  const tree = () =>
+    h(AgentWorkspaceProvider, {
+      session: fixture.session,
+      children: h(Probe),
+      fallback: () => null,
+    });
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  const show = (state: DocumentVisibilityState) =>
+    act(() => {
+      visibility.mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const view = await mount(tree());
+  await until(() => ready);
+  // Opened in the background: nothing is asked until someone looks.
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(poll).not.toHaveBeenCalled();
+  await show("visible");
+  expect(poll).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(poll).toHaveBeenCalledTimes(31);
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(poll).toHaveBeenCalledTimes(37);
+  // It gives up in the end, rather than ask for ever.
+  await act(() => vi.advanceTimersByTime(24 * 3_600_000));
+  expect(poll).toHaveBeenCalledTimes(121);
+  // A new reason starts over, and none stops it.
+  reason = "second";
+  await view.render(tree());
+  await act(() => vi.advanceTimersByTime(2000));
+  expect(poll).toHaveBeenCalledTimes(122);
+  await show("hidden");
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(poll).toHaveBeenCalledTimes(122);
+  await show("visible");
+  reason = undefined;
+  await view.render(tree());
+  await act(() => vi.advanceTimersByTime(60_000));
+  expect(poll).toHaveBeenCalledTimes(123);
+  await view.unmount();
+  visibility.mockRestore();
+});
+
+it("says that ready data may be out of date after a poll fails, until one succeeds", async () => {
+  const fixture = await session();
+  const key = `${BASE}accounts/`;
+  let current: Query<string> | undefined;
+  let invalidate: ReturnType<typeof useAgentInvalidate> | undefined;
+  let answer: () => Promise<string> = async () => "one";
+  const loader = vi.fn((_client: unknown, _previous?: string) => answer());
+  function Probe() {
+    invalidate = useAgentInvalidate();
+    current = useAgentQuery(key, loader, 0);
+    return null;
+  }
+  const view = await mount(
+    h(AgentWorkspaceProvider, {
+      session: fixture.session,
+      children: h(Probe),
+      fallback: () => null,
+    }),
+  );
+  await until(() => current?.status === "ready");
+  const ask = async () => {
+    const before = loader.mock.calls.length;
+    await act(() => invalidate?.(key, true));
+    for (let i = 0; loader.mock.calls.length === before && i < 50; i++)
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve, 2)));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 2)));
+  };
+  answer = async () => {
+    throw new Error("offline");
+  };
+  await ask();
+  expect(current).toMatchObject({ status: "ready", data: "one", failed: true });
+  const failed = current;
+  // A second failure changes nothing, so nothing is drawn again.
+  await ask();
+  expect(current).toBe(failed);
+  answer = async () => "two";
+  await ask();
+  expect(current).toMatchObject({ status: "ready", data: "two" });
+  expect(current?.status === "ready" && current.failed).toBeFalsy();
+  // The reader is handed what it returned last, to skip what never changes.
+  expect(loader.mock.calls.at(-1)?.[1]).toBe("one");
   await view.unmount();
 });

@@ -1,9 +1,16 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, expect, test, vi } from "vitest";
 import { epoch, event, storage, vector } from "../test/fixtures.js";
 import { pushFixture } from "../test/push-fixtures.js";
 import { issuer, webid } from "../test/resource-fixtures.js";
-import type { Installation, PushRegistration, PushTopic } from "./push-state.js";
+import {
+  expireRegistrations,
+  type Installation,
+  type PushRegistration,
+  type PushTopic,
+} from "./push-state.js";
 import { createRelay } from "./relay.js";
 
 const active: ReturnType<typeof createRelay>[] = [];
@@ -190,6 +197,52 @@ test("verifies genuine sender P2 tokens without a mobile client_id and refuses w
   ).toBe(202);
 });
 
+test("a replay-store outage while verifying a sender token is a 503 the sender can retry (sst-qjfg)", async () => {
+  const sender = "https://pod.example/profile#sender";
+  const f = await setup({
+    topics: [
+      {
+        index: 3,
+        kind: "chat",
+        topic: "https://pod.example/inbox/",
+        channel: "https://pod.example/channel/3",
+        sender,
+        expiresAt: epoch + 60_000,
+      },
+    ],
+  });
+  const original = f.outboundFetch.getMockImplementation() as typeof fetch;
+  f.outboundFetch.mockImplementation(async (input, init) => {
+    if (String(input) === sender.split("#")[0])
+      return new Response(
+        `<${sender}> <http://www.w3.org/ns/solid/terms#oidcIssuer> <${issuer}> .`,
+        { headers: { "content-type": "text/turtle" } },
+      );
+    return original(input, init);
+  });
+  const request = await f.request(
+    "POST",
+    f.path,
+    { object: "https://pod.example/inbox/item" },
+    { proof: false, claims: { webid: sender, client_id: undefined } },
+  );
+  const keys: string[] = [];
+  const spy = vi.spyOn(f.store, "insertIfAbsent").mockImplementation(async (key) => {
+    keys.push(key);
+    throw new Error("redis://:hunter2@redis.example connection lost");
+  });
+  const failed = await f.relay.handle(request.clone());
+  expect(failed.status).toBe(503);
+  expect(await failed.text()).toBe("");
+  expect(keys).toEqual([expect.stringMatching(/^dpop:/u)]);
+  expect(f.send).not.toHaveBeenCalled();
+  spy.mockRestore();
+  // Nothing was reserved, so the sender's retry of the same request is delivered once.
+  expect((await f.relay.handle(request.clone())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect((await f.relay.handle(request.clone())).status).toBe(401);
+});
+
 test("selects a live stored topic by channel, and only falls back to object when no channel was supplied", async () => {
   const f = await setup({
     topics: [
@@ -293,6 +346,10 @@ test("drops expired topics and registrations, and never pushes to inactive insta
   expect(f.send).not.toHaveBeenCalled();
   f.time(epoch + 30 * 86_400_000);
   expect((await f.deliver()).status).toBe(404);
+  // The webhook path reads one registration and never sweeps; the expired one reads as absent
+  // until the minute sweep (or a push route) removes it with its installation.
+  expect((await f.state()).registrations.has("account")).toBe(true);
+  await f.store.transaction((state) => expireRegistrations(state, epoch + 30 * 86_400_000));
   expect((await f.state()).installations.size).toBe(0);
 });
 
@@ -323,6 +380,72 @@ test("LWS reuses RFC 9421 verification and trusts matched subscriptions independ
   f.outboundFetch.mockResolvedValue(Response.json(v.document));
   expect((await second.handle(request())).status).toBe(202);
   expect(f.send).toHaveBeenCalledTimes(1);
+});
+
+test("a store failure while reserving an LWS delivery is a 503 the storage can retry", async () => {
+  const v = await vector();
+  const f = await setup({ protocol: "lws", storage });
+  f.outboundFetch.mockResolvedValue(Response.json(v.document));
+  const delivery = { ...event, protocol: "solid", subscription: f.registration.topics[0]?.channel };
+  const signed = v.signed(delivery, { url: f.inbox });
+  const request = () =>
+    new Request(f.inbox, {
+      method: "POST",
+      headers: signed.headers,
+      body: new Uint8Array(signed.body),
+    });
+  const keys: string[] = [];
+  const spy = vi.spyOn(f.store, "insertIfAbsent").mockImplementation(async (key) => {
+    keys.push(key);
+    throw new Error("redis://:hunter2@redis.example connection lost");
+  });
+  const failed = await f.relay.handle(request());
+  // Never 202: the delivery was validly signed and nothing was pushed, so the sender must retry.
+  expect(failed.status).toBe(503);
+  expect(await failed.text()).toBe("");
+  expect(keys).toEqual([expect.stringMatching(/^push-webhook:account:/u)]);
+  expect(f.send).not.toHaveBeenCalled();
+  spy.mockRestore();
+  // The failed attempt reserved nothing, so the storage's retry of the same delivery succeeds.
+  expect((await f.relay.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect((await f.relay.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+});
+
+test("a store failure in an LWS delivery's transaction reserves nothing, so the retry pushes", async () => {
+  const v = await vector();
+  const f = await setup({ protocol: "lws", storage });
+  f.outboundFetch.mockResolvedValue(Response.json(v.document));
+  const delivery = { ...event, protocol: "solid", subscription: f.registration.topics[0]?.channel };
+  const signed = v.signed(delivery, { url: f.inbox });
+  const request = () =>
+    new Request(f.inbox, {
+      method: "POST",
+      headers: signed.headers,
+      body: new Uint8Array(signed.body),
+    });
+  const reserve = vi.spyOn(f.store, "insertIfAbsent");
+  // Fail the delivery's transaction, not the registration lookup that precedes it.
+  const original = f.store.transaction.bind(f.store);
+  const spy = vi
+    .spyOn(f.store, "transaction")
+    .mockImplementationOnce(original)
+    .mockImplementationOnce(async () => {
+      throw new Error("redis://:hunter2@redis.example command timed out");
+    });
+  const failed = await f.relay.handle(request());
+  expect(failed.status).toBe(503);
+  expect(await failed.text()).toBe("");
+  expect(reserve.mock.calls.filter(([key]) => key.startsWith("push-webhook:"))).toEqual([]);
+  expect(f.send).not.toHaveBeenCalled();
+  spy.mockRestore();
+  // The storage's byte-identical retry is delivered once, and a further replay is still refused.
+  expect((await f.relay.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  expect((await f.relay.handle(request())).status).toBe(202);
+  expect(f.send).toHaveBeenCalledTimes(1);
+  reserve.mockRestore();
 });
 
 test.each([
@@ -415,8 +538,13 @@ test("rechecks expiry, installation and subscription bindings after asynchronous
     "registration-expiry",
   ]) {
     await original((state) => {
-      state.installations = structuredClone(baseline.installations);
-      state.registrations = structuredClone(baseline.registrations);
+      for (const [key, map] of [
+        ["installations", state.installations],
+        ["registrations", state.registrations],
+      ] as const) {
+        map.clear();
+        for (const [id, entry] of baseline[key]) map.set(id, structuredClone(entry) as never);
+      }
     });
     f.time(epoch);
     const reserve = f.store.insertIfAbsent.bind(f.store);
@@ -502,4 +630,19 @@ test("token timestamps change only with the token, and invalidations compare ins
   await f.relay.invalidatePush({ installationId: f.id, tokenVersion: 2 });
   spy.mockRestore();
   expect((await f.state()).installations.has(f.id)).toBe(true);
+});
+
+test("APNs invalidation requires a valid timestamp after the last token change", async () => {
+  const f = await setup();
+  const id = await f.create({ ...f.owner, body: { ...f.owner.body, platform: "ios" } });
+  for (const providerTimestamp of [undefined, Number.POSITIVE_INFINITY, epoch]) {
+    await f.relay.invalidatePush({ installationId: id, tokenVersion: 1, providerTimestamp });
+    expect((await f.state()).installations.has(id)).toBe(true);
+  }
+  await f.relay.invalidatePush({
+    installationId: id,
+    tokenVersion: 1,
+    providerTimestamp: epoch + 1,
+  });
+  expect((await f.state()).installations.has(id)).toBe(false);
 });

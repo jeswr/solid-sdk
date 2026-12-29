@@ -1,4 +1,6 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { type DatasetCore, parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, normalizePodBase } from "@jeswr/guarded-fetch";
 import {
@@ -10,12 +12,15 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
+  TermFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { Agent } from "@solid/object";
 import { DataFactory } from "n3";
 
 import type { PodSession } from "../../../lib/session/pod-session";
+import { serverConfirmsStorage } from "../../../lib/session/server-storage";
 import { readRdfDocument } from "./rdf";
 
 export const AGENT = "https://jeswr.org/ns/agent#";
@@ -37,7 +42,7 @@ export class AgentNode extends TermWrapper {
   setIri(predicate: string, value: string) {
     OptionalAs.object(this, predicate, value, NamedNodeFrom.string);
   }
-  setText(predicate: string, value: string) {
+  setText(predicate: string, value: string | undefined) {
     OptionalAs.object(this, predicate, value, LiteralFrom.string);
   }
 }
@@ -74,6 +79,9 @@ export function agentPaths(workspace: string) {
     agentIntroduction: at("descriptors/agent.ttl"),
     inbox: at("inbox/"),
     conversations: at("conversations/"),
+    /** What the owner calls each conversation. */
+    conversationNames: at("conversations/names.ttl"),
+    conversationRepeats: at("conversations/repeats.ttl"),
     proposals: at("proposals/"),
     approvals: at("approvals/"),
     mandates: at("mandates/"),
@@ -83,10 +91,14 @@ export function agentPaths(workspace: string) {
     // Archive controls live apart from control/, so authority reads never page through them.
     archive: at("archive/"),
     heartbeat: at("control/heartbeat.ttl"),
+    /** What the agent is doing for the message it is answering. */
+    progress: at("progress.ttl"),
     outbox: at("outbox/"),
     audit: at("audit/"),
     auditChain: at("audit/chain.ttl"),
     memory: at("memory/"),
+    // Beside the memories, what the owner has not decided on yet.
+    memoryPending: at("memory/pending/"),
   };
   return {
     ...paths,
@@ -141,10 +153,26 @@ export async function discoverWorkspace(
     : await getFrom(selectedStorage ?? new URL("/", profileUrl).href, io)(profileUrl.href);
   const storages = [...new Agent(webId, profile, DataFactory).storageUrls];
   const storage = selectedStorage ?? (storages.length === 1 ? storages[0] : undefined);
-  if (!storage || !storages.includes(storage)) throw new Error("Choose a storage for your agent");
+  if (!storage) throw new Error("Choose a storage for your agent");
+  const owner = metadataNode(profile, webId);
+  if (!storages.includes(storage)) {
+    // A sign-in may have learned the selected root from the server (CSS 8).
+    // Only confirm that exact selection, never infer a root or override a claim.
+    const stated = SetFrom.subjectPredicate(
+      owner,
+      "http://www.w3.org/ns/pim/space#storage",
+      TermAs.term,
+      TermFrom.itself,
+    );
+    if (
+      webId !== `${storage}profile/card#me` ||
+      stated.size ||
+      !(await serverConfirmsStorage(storage, io))
+    )
+      throw new Error("Choose a storage for your agent");
+  }
   if (!offStorage) assertWithinPodScope(storage, profileUrl.href);
   const get = getFrom(storage, io);
-  const owner = metadataNode(profile, webId);
   let index = owner.iri(`${SOLID}privateTypeIndex`);
   if (!index) {
     const preferences = owner.iri("http://www.w3.org/ns/pim/space#preferencesFile");

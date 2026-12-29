@@ -18,16 +18,27 @@
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
 import type { ImportContext } from "../core/types.js";
+import { createKeyedTurns, createSideBySide, createTurns } from "../side-by-side.js";
 import { mailBodyText } from "./html-text.js";
+import type { MailMarkupAuthentication } from "./markup-types.js";
+import { MailMarkupResource } from "./markup-vocab.js";
+import {
+  createMailMarkupWriter,
+  type MailMarkupErrorCode,
+  type MailMarkupWriterOptions,
+  removeMailMarkupResources,
+} from "./markup-writer.js";
 import { parseMail } from "./parse.js";
 import {
   accountRoot,
   attachmentSlug,
   emlSlug,
   folderSlug,
+  isSystemFolderSlug,
   messageSlug,
   threadSlug,
 } from "./paths.js";
+import { googleAuthentication, markupSender, receiverTime } from "./receiver.js";
 import { MAIL_CLASSES, MailAttachment, MailCollection, MailMessage } from "./vocab.js";
 
 export { MailParseError } from "./parse.js";
@@ -35,7 +46,7 @@ export { MailParseError } from "./parse.js";
 /** The connector ports the writer needs (API and file imports both provide them). */
 export type MailPorts = Pick<
   ImportContext,
-  "resolve" | "read" | "write" | "writeBinary" | "remove"
+  "resolve" | "read" | "write" | "writeBinary" | "remove" | "signal" | "releaseRead"
 >;
 
 /**
@@ -56,13 +67,22 @@ export interface MailItem {
   readonly threadKey?: string;
   /** Document id when the message has no usable Message-ID, or another source item owns it. */
   readonly fallbackId: string;
+  /** Stable key for a source that may reuse a Message-ID with different markup. */
+  collisionId?(id: string, html: string | undefined): Promise<string>;
   /** Explicit source identity (Gmail), or a previously stored document id. Bypasses Message-ID keying. */
   readonly documentId?: string;
   /** Resolve a parent's RFC Message-ID to its actual document id when this source uses other keys. */
   resolveParent?(messageId: string): Promise<string | undefined>;
   /** Source item URL recorded as provenance (`prov:wasDerivedFrom`); identifies the item. */
   readonly sourceUrl?: string;
+  /** Receiver-controlled source time only, never MIME Date. Missing time remains unknown. */
   readonly receivedAt?: Date;
+  /** Select receiver headers only for raw messages obtained from Google. */
+  readonly googleReceiver?: boolean;
+  /** Trusted host-supplied receiver evidence overrides parsed Google evidence. */
+  readonly authentication?: MailMarkupAuthentication;
+  /** Keep the message in Trash while removing its current transactional markup. */
+  readonly trashed?: boolean;
 }
 
 export interface StoredMail {
@@ -76,7 +96,12 @@ export interface StoredMail {
 }
 
 export interface MailWriter {
-  /** Store one message. Throws `MailParseError` for unparseable input (skip it). */
+  readonly errors: readonly MailMarkupErrorCode[];
+  /**
+   * Store one message. Throws `MailParseError` for unparseable input (skip it). Several may be
+   * under way at once: messages that share a Message-ID, or that one of them answers, are stored
+   * in the order they were added. Wait for all of them before `removeMessage` or `flush`.
+   */
   add(item: MailItem): Promise<StoredMail>;
   /**
    * Queue deletion, processed at 100 messages or in flush(). Each batch drops memberships,
@@ -97,9 +122,30 @@ export function binaryType(contentType: string): string {
     : "application/octet-stream";
 }
 
+interface ThreadChange {
+  readonly add: Set<string>;
+  readonly drop: Set<string>;
+  title?: string;
+}
+
 const docOf = (iri: string) => iri.split("#", 1)[0] as string;
 
-export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
+export interface MailWriterOptions {
+  /** Extract transactional schema.org markup after storing the source message. Default true. */
+  readonly extractMarkup?: boolean;
+  readonly markup?: MailMarkupWriterOptions;
+}
+
+export function createMailWriter(
+  ctx: MailPorts,
+  account: string,
+  options: MailWriterOptions = {},
+): MailWriter {
+  const importedAt = new Date();
+  const markup =
+    options.extractMarkup === false
+      ? undefined
+      : createMailMarkupWriter(ctx, account, options.markup);
   const accountDir = accountRoot(account);
   const base = ctx.resolve("mail/").slice(0, -"mail/".length);
   const slugOf = (url: string) => {
@@ -115,7 +161,7 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
     if (!titles.has(slug)) titles.set(slug, "");
   };
   /** Thread document slug → members to add / drop, plus the first subject seen. */
-  const threads = new Map<string, { add: Set<string>; drop: Set<string>; title?: string }>();
+  const threads = new Map<string, ThreadChange>();
   const deletions = new Set<string>();
   /** RFC Message-ID → actual document id for messages successfully added during this run. */
   const messageIds = new Map<string, string>();
@@ -151,27 +197,56 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
       : threadSlug(account, ancestor);
   }
 
+  const inOrder = createTurns();
+  const perMessage = createKeyedTurns();
+  const perCollection = createKeyedTurns();
+  /** Bookings and orders are assembled from several messages, within limits for the whole run. */
+  const forMarkup = createTurns();
+
   async function add(item: MailItem): Promise<StoredMail> {
-    const mail = await parseMail(item.raw);
+    const parsed = parseMail(item.raw);
+    // Reported by the step below; until then nobody else is listening for a failure.
+    parsed.catch(() => {});
+    // Messages take their places in the order they came, whichever is read first.
+    const { stored } = await inOrder(async () => {
+      const mail = await parsed;
+      const ids = [
+        item.documentId ?? mail.messageId ?? item.fallbackId,
+        ...[mail.messageId, mail.references[0], mail.inReplyTo].filter((id) => id !== undefined),
+      ];
+      return { stored: perMessage(ids, () => store(item, mail)) };
+    });
+    return stored;
+  }
+
+  async function store(
+    item: MailItem,
+    mail: Awaited<ReturnType<typeof parseMail>>,
+  ): Promise<StoredMail> {
     let id = item.documentId ?? mail.messageId ?? item.fallbackId;
     let previous = await existing(messageSlug(account, id));
     // Message-IDs are untrusted and can repeat: another source item keeps its document.
-    if (
-      item.documentId === undefined &&
-      previous &&
-      item.sourceUrl !== undefined &&
-      !new (await import("../core/provenance.js")).Provenance(
-        previous.value,
-        previous.dataset,
-        DataFactory,
-      ).derivedFrom.has(item.sourceUrl)
-    ) {
-      id = item.fallbackId;
-      previous = await existing(messageSlug(account, id));
+    if (item.documentId === undefined && previous && item.sourceUrl !== undefined) {
+      const collision = previous.bodyHtml !== mail.html && item.collisionId;
+      if (
+        collision ||
+        !new (await import("../core/provenance.js")).Provenance(
+          previous.value,
+          previous.dataset,
+          DataFactory,
+        ).derivedFrom.has(item.sourceUrl)
+      ) {
+        id = collision ? await collision(id, mail.html) : item.fallbackId;
+        previous = await existing(messageSlug(account, id));
+      }
     }
     const slug = messageSlug(account, id);
     const iri = iriOf(slug);
     deletions.delete(slug);
+    if (item.trashed && previous) {
+      const { markupSlugs } = new MailMarkupResource(iri, previous.dataset, DataFactory);
+      await forMarkup(() => removeMailMarkupResources(ctx, account, iri, markupSlugs));
+    }
 
     const dataset = new Store();
     const message = new MailMessage(iri, dataset, DataFactory);
@@ -185,7 +260,19 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
     for (const cc of mail.cc) message.cc.add(cc);
     for (const bcc of mail.bcc) message.bcc.add(bcc);
     message.dateSent = mail.date;
-    message.dateReceived = item.receivedAt;
+    const received = receiverTime(item.receivedAt, importedAt);
+    message.dateReceived = received;
+    const authentication =
+      item.authentication ??
+      (item.googleReceiver ? googleAuthentication(item.raw, mail.from) : undefined);
+    const sender = markupSender(mail.from, authentication);
+    const metadata = new MailMarkupResource(iri, dataset, DataFactory);
+    metadata.trust = sender.trust;
+    metadata.senderKey = sender.senderKey;
+    metadata.dateModified = received;
+    if (previous)
+      for (const old of new MailMarkupResource(iri, previous.dataset, DataFactory).markupSlugs)
+        metadata.markupSlugs.add(old);
     // Keep the first read time across re-imports; the read flag is the presence of dateRead.
     message.dateRead = item.read
       ? (previous?.dateRead ?? mail.date ?? item.receivedAt ?? new Date(0))
@@ -271,6 +358,17 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
         body: part.content,
         mode: "replace",
       });
+    const { html } = mail;
+    if (markup && html !== undefined && !item.trashed)
+      await forMarkup(() =>
+        markup.add({
+          messageIri: iri,
+          html,
+          dateModified: received,
+          sender: mail.from,
+          authentication,
+        }),
+      );
     if (mail.messageId) messageIds.set(mail.messageId, id);
     return { slug, iri, thread: iriOf(threadDoc), id };
   }
@@ -291,7 +389,7 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
 
   /** Persist just this removal without flushing pending additions for other messages. */
   async function dropMember(slug: string, iri: string, forClass: string): Promise<void> {
-    await dropMembers(slug, new Set([iri]), forClass);
+    await perCollection([slug], () => dropMembers(slug, new Set([iri]), forClass));
   }
 
   /** Read and conditionally update a collection just once for the whole deletion batch. */
@@ -307,7 +405,7 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
     let changed = false;
     for (const iri of iris) if (collection.members.delete(iri)) changed = true;
     if (!changed) return;
-    if (collection.members.size === 0 && !slug.includes("/folders/system:")) {
+    if (collection.members.size === 0 && !isSystemFolderSlug(slug)) {
       await ctx.remove(slug);
       return;
     }
@@ -340,6 +438,12 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
       for (const folder of [...folders].sort())
         await dropMembers(folder, iris, MAIL_CLASSES.Folder);
       for (const [slug, previous] of messages) {
+        await removeMailMarkupResources(
+          ctx,
+          account,
+          previous.value,
+          new MailMarkupResource(previous.value, previous.dataset, DataFactory).markupSlugs,
+        );
         for (const attachment of previous.attachments) await ctx.remove(slugOf(attachment));
         if (previous.encoding) await ctx.remove(slugOf(previous.encoding));
         await ctx.remove(slug);
@@ -384,7 +488,7 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
         folder.title = title;
         changed = true;
       }
-      const system = slug.includes("/folders/system:");
+      const system = isSystemFolderSlug(slug);
       if (folder.members.size === 0 && !system) {
         if (current) await ctx.remove(slug);
         continue;
@@ -400,7 +504,7 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
       });
     }
     titles.clear();
-    for (const [slug, entry] of [...threads.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const storeThread = async (slug: string, entry: ThreadChange) => {
       const current = await ctx.read(slug);
       const dataset = new Store([...(current ?? [])]);
       const collection = new MailCollection(iriOf(slug), dataset, DataFactory);
@@ -412,7 +516,7 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
           collection.members.delete(iri);
       if (collection.members.size === 0) {
         if (current) await ctx.remove(slug);
-        continue;
+        return;
       }
       collection.types.add(MAIL_CLASSES.Conversation);
       collection.types.add(MAIL_CLASSES.SiocThread);
@@ -425,10 +529,21 @@ export function createMailWriter(ctx: MailPorts, account: string): MailWriter {
         dataset,
         skipRegistration: true,
       });
-    }
+    };
+    const saving = createSideBySide();
+    for (const [slug, entry] of [...threads.entries()].sort(([a], [b]) => a.localeCompare(b)))
+      await saving.start(() => storeThread(slug, entry));
+    await saving.finish();
     threads.clear();
     desired.clear();
   }
 
-  return { add, removeMessage, flush };
+  return {
+    add,
+    removeMessage,
+    flush,
+    get errors() {
+      return markup?.errors ?? [];
+    },
+  };
 }

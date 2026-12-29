@@ -1,11 +1,15 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { createHash } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import { ensureSample, sampleGpx } from "../src/apps/health/demo/sample";
-import { loadDashboard } from "../src/apps/health/lib/data/dashboard";
+import { sampleRuns } from "../src/apps/health/demo/story";
+import { buildDashboard, dashboardRange } from "../src/apps/health/lib/data/dashboard";
+import { scheduledDoses } from "../src/apps/health/lib/data/doses";
 import { importHealth, PartialImportError, writeSamples } from "../src/apps/health/lib/data/import";
 import {
   addMeasurement,
@@ -20,7 +24,6 @@ import {
 } from "../src/apps/health/lib/data/metrics";
 import {
   type ClinicalRecord,
-  dueMedications,
   isRecordDate,
   loadRecords,
   nextDose,
@@ -91,9 +94,16 @@ const DRAFT: RecordDraft = {
   dose: "1 tablet",
   date: "2026-11-01",
   frequency: "daily",
-  time: "08:00",
+  times: ["08:00"],
   timeZone: "UTC",
 };
+/** A day's doses that are already due, in the medication's own zone. */
+const dueBy = (record: ClinicalRecord, start: string, now: Date) =>
+  scheduledDoses(record, [], new Date(start), new Date(now.getTime() + 1000), now).map(
+    ({ scheduledAt }) => scheduledAt.toISOString(),
+  );
+const loadDashboard = async (store: ReturnType<typeof createHealthDataStore>, now: Date) =>
+  buildDashboard(await loadMeasurements(store, dashboardRange(now)), now);
 const EMPTY_WORKOUT: WorkoutSummary = {
   iri: `${ROOT}health/workouts/summary.ttl#it`,
   name: undefined,
@@ -138,8 +148,9 @@ describe("Health metric data over an in-memory pod", () => {
     expect(weight.min).toBe(weight.max);
     expect((await loadMetric(store, "steps", RANGE, "week")).buckets[0]).toMatchObject({
       key: "2026-10-26",
+      // One day with steps: a week of a total averages its days.
       value: 300,
-      count: 2,
+      count: 1,
     });
     expect((await loadMetric(store, "sleep", RANGE)).average).toBeNull();
     expect(summarizeMetric([], "weight", "day")).toMatchObject({
@@ -156,7 +167,7 @@ describe("Health metric data over an in-memory pod", () => {
     );
     expect(ties.entries.map((item) => item.value)).toEqual([2, 1]);
   });
-  it("uses calendar ranges and reads only the two dashboard month documents", async () => {
+  it("uses calendar ranges and reads only the months the dashboard covers", async () => {
     const reads: string[] = [];
     const { store } = fixture(async (input, init, fetch) => {
       if (!init?.method) reads.push(String(input));
@@ -177,11 +188,14 @@ describe("Health metric data over an in-memory pod", () => {
     reads.length = 0;
     const dashboard = await loadDashboard(store, NOW);
     expect(reads).toEqual([
+      `${ROOT}health/observations/2026-09.ttl`,
       `${ROOT}health/observations/2026-10.ttl`,
       `${ROOT}health/observations/2026-11.ttl`,
     ]);
     expect(dashboard[3]).toMatchObject({ latest: { value: 72 }, change: -10 });
-    expect(dashboard[4]?.secondary?.value).toBe(80);
+    expect(dashboard[4]?.pressure).toEqual([
+      { at: new Date("2026-11-01T08:00:00Z"), systolic: 120, diastolic: 80 },
+    ]);
     expect(dashboard[4]?.observations.filter((entry) => entry.kind === "diastolic")).toHaveLength(
       2,
     );
@@ -189,8 +203,12 @@ describe("Health metric data over an in-memory pod", () => {
     expect(dashboard[0]?.change).toBeNull();
     expect((await loadMeasurements(store, RANGE)).length).toBe(5);
     expect(metricRange("7d", NOW).start.toISOString()).toBe("2026-10-26T00:00:00.000Z");
-    expect(metricRange("30d", NOW).start.toISOString()).toBe("2026-10-03T00:00:00.000Z");
+    expect(metricRange("30d", NOW).start.toISOString()).toBe("2026-10-02T23:00:00.000Z");
     expect(metricRange("1y", NOW).start.toISOString()).toBe("2025-11-02T00:00:00.000Z");
+    // The period before ends where this one starts.
+    for (const range of ["7d", "30d", "1y"] as const)
+      expect(metricRange(range, NOW, 1).end).toEqual(metricRange(range, NOW).start);
+    expect(metricRange("7d", NOW, 2).start.toISOString()).toBe("2026-10-11T23:00:00.000Z");
     const empty = await loadDashboard(fixture().store, NOW);
     expect(empty.every((card) => !card.latest)).toBe(true);
   });
@@ -251,14 +269,34 @@ describe("Apple Health preview and streaming writes", () => {
     await importText(
       `<HealthData>${step.replace("Apple Health", "Watch")}${step.replace("/>", ' endDate="2026-11-01 08:05:00 +0000"/>')}${step.replace("/>", ' creationDate="2026-11-01 08:06:00 +0000"/>')}</HealthData>`,
     );
-    expect((await loadMetric(store, "steps", RANGE)).buckets[0]).toMatchObject({
-      value: 4800,
-      count: 4,
-    });
+    const total = await loadMetric(store, "steps", RANGE);
+    expect(total.entries).toHaveLength(4);
+    // The watch's are kept, but not added to what the other device counted that day.
+    expect(total).toMatchObject({ buckets: [{ value: 3600, count: 3 }], overlapping: 1 });
     const shard = await store.read("observations/2026-11.ttl");
     expect(
-      [...shard.document.observations].every((entry) => /#apple-[a-f0-9]{64}$/.test(entry.value)),
+      [...shard.document.observations].every((entry) =>
+        /#apple-v2-[a-f0-9]{64}$/.test(entry.value),
+      ),
     ).toBe(true);
+  });
+  // Every reading was saved a second time: the device's memory address and the time zone of the
+  // phone differ from one export to the next.
+  it("saves nothing twice when next month's export has the same readings", async () => {
+    const { store } = fixture();
+    const row = (address: string, start: string, end: string) =>
+      `<Record type="HKQuantityTypeIdentifierStepCount" sourceName="Watch" device="&lt;&lt;HKDevice: ${address}&gt;, name:Apple Watch, hardware:Watch6,1&gt;" unit="count" creationDate="${end}" startDate="${start}" endDate="${end}" value="120"/>`;
+    const summer = row("0x2837c5f40", "2026-11-01 09:00:00 +0100", "2026-11-01 09:05:00 +0100");
+    const winter = row("0x30110ab20", "2026-11-01 08:00:00 +0000", "2026-11-01 08:05:00 +0000");
+    const other = winter
+      .replace("Watch6,1", "Watch7,2")
+      .replace(/creationDate="[^"]*"/, 'creationDate="then"');
+    for (const rows of [summer, winter, winter + other])
+      await importHealth(store, OWNER, chunks(`<HealthData>${rows}</HealthData>`), {
+        preview: false,
+        fingerprint,
+      });
+    expect((await loadMetric(store, "steps", RANGE)).entries).toHaveLength(2);
   });
   it("previews counts and date bounds without writing, then batches and merges conditionally", async () => {
     const { pod, store } = fixture();
@@ -299,14 +337,14 @@ describe("Apple Health preview and streaming writes", () => {
   });
   it("reports exactly the committed samples after malformed late XML, a failed shard and a network failure", async () => {
     const { store } = fixture();
-    const first = Array.from({ length: 250 }, (_, index) => apple(String(70 + index / 100))).join(
-      "",
-    );
+    const first = Array.from({ length: 250 }, (_, index) =>
+      apple(String(70 + index), "BodyMass", `2026-11-0${1 + (index % 9)} 08:00:00 +0000`),
+    ).join("");
     const error = await importHealth(
       store,
       OWNER,
       chunks(`<HealthData>${first}`, apple(), "<broken></HealthData>"),
-      { preview: false, fingerprint },
+      { preview: false, fingerprint, mostHeld: 250 },
     ).catch((cause: unknown) => cause);
     expect(error).toBeInstanceOf(PartialImportError);
     expect((error as PartialImportError).progress).toMatchObject({
@@ -411,25 +449,16 @@ describe("clinical records and reminders", () => {
       new Date(now as string),
     );
     const record = (await loadRecords(store, "medications"))[0] as ClinicalRecord;
-    expect(
-      dueMedications([record], new Date(now as string)).map(({ at }) => at.toISOString()),
-    ).toEqual([new Date(due as string).toISOString()]);
-    expect(
-      dueMedications(
-        [
-          {
-            ...record,
-            date: "",
-            reminders: [
-              new Date(due as string),
-              new Date(Date.parse(due as string) - 86400000),
-              new Date(Date.parse(due as string) + 86400000),
-            ],
-          },
-        ],
-        new Date(now as string),
-      ).map(({ at }) => at.toISOString()),
-    ).toEqual([new Date(due as string).toISOString()]);
+    const start = new Date(Date.parse(now as string) - 20 * 3600000).toISOString();
+    expect(dueBy(record, start, new Date(now as string))).toEqual([
+      new Date(due as string).toISOString(),
+    ]);
+    const reminders = [0, -86400000, 86400000].map(
+      (offset) => new Date(Date.parse(due as string) + offset),
+    );
+    expect(dueBy({ ...record, date: "", reminders }, start, new Date(now as string))).toEqual([
+      new Date(due as string).toISOString(),
+    ]);
   });
   it("does not invent a clinical reference for an existing incomplete record", async () => {
     const { store } = fixture();
@@ -542,6 +571,21 @@ describe("clinical records and reminders", () => {
       ),
     ).rejects.toMatchObject({ status: 412 });
   });
+  it("describes a record named after another document from that document", async () => {
+    const { store, pod } = fixture();
+    await saveRecord(store, OWNER, "conditions", "real", DRAFT, { create: true }, NOW);
+    const [real] = await loadRecords(store, "conditions");
+    const pointer = await pod.fetch(`${ROOT}health/conditions/pointer.ttl`, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `<real.ttl#it> a <${NS.HEALTH}Condition>.`,
+    });
+    expect(pointer.ok).toBe(true);
+    const records = await loadRecords(store, "conditions");
+    expect(records).toHaveLength(2);
+    for (const record of records)
+      expect(record).toMatchObject({ iri: real?.iri, etag: real?.etag, name: DRAFT.name });
+  });
   it("round trips editable records and schedules using strong preconditions", async () => {
     const { store } = fixture();
     expect(await loadRecords(store, "conditions")).toEqual([]);
@@ -578,7 +622,9 @@ describe("clinical records and reminders", () => {
     const daily = loaded[1] as ClinicalRecord;
     expect(daily).toMatchObject(DRAFT);
     expect(daily.reminders).toHaveLength(90);
-    expect(dueMedications(loaded, NOW)).toHaveLength(2);
+    expect(loaded.map((record) => dueBy(record, "2026-11-01T00:00:00Z", NOW).length)).toEqual([
+      1, 1,
+    ]);
     expect(nextDose(daily, NOW)?.toISOString()).toBe("2026-11-02T08:00:00.000Z");
     await saveRecord(
       store,
@@ -615,7 +661,6 @@ describe("clinical records and reminders", () => {
       ),
     ).rejects.toThrow("Enter a name");
     expect(scheduleFor("prn", { ...DRAFT, frequency: "none" }).kind).toBe("as-needed");
-    expect(dueMedications([], NOW)).toEqual([]);
   });
   it("reads model-only records with missing optional fields and timestamp-only reminders", async () => {
     const { store } = fixture();
@@ -659,16 +704,17 @@ describe("clinical records and reminders", () => {
       note: "",
       date: "",
       frequency: "none",
-      time: "08:00",
+      times: ["08:00"],
       timeZone: "UTC",
     });
     expect(legacy.reminders).toHaveLength(2);
-    expect(dueMedications([legacy], NOW)).toHaveLength(1);
+    expect(dueBy(legacy, "2026-11-01T00:00:00Z", NOW)).toHaveLength(1);
     expect(nextDose(legacy, NOW)?.toISOString()).toBe("2026-11-02T08:00:00.000Z");
     expect(nextDose({ ...legacy, reminders: [] }, NOW)).toBeNull();
     expect(
-      dueMedications(
-        [{ ...legacy, reminders: [new Date("2026-10-31Z"), new Date("2026-11-03Z")] }],
+      dueBy(
+        { ...legacy, reminders: [new Date("2026-10-31Z"), new Date("2026-11-03Z")] },
+        "2026-11-01T00:00:00Z",
         NOW,
       ),
     ).toEqual([]);
@@ -679,7 +725,7 @@ describe("GPX workouts", () => {
   it("reports a saved route after an index failure and resumes with the same ID", async () => {
     let rejectIndex = true;
     const routeWrites: string[] = [];
-    const { pod, store, fetch } = fixture(async (input, init, transport) => {
+    const { pod, store } = fixture(async (input, init, transport) => {
       const url = String(input);
       if (init?.method === "PUT" && url.endsWith("/route.gpx")) routeWrites.push(url);
       if (rejectIndex && init?.method === "PUT" && url.endsWith("/index.ttl"))
@@ -689,11 +735,11 @@ describe("GPX workouts", () => {
     const xml = sampleGpx(NOW);
     await expect(importGpx(store, "resume", xml)).rejects.toBeInstanceOf(PartialGpxImportError);
     expect(pod.has(`${store.base}workouts/resume/route.gpx`)).toBe(true);
-    expect(await listWorkouts(store, fetch)).toEqual([]);
+    expect(await listWorkouts(store)).toEqual([]);
     rejectIndex = false;
     await importGpx(store, "resume", xml);
     expect(routeWrites).toEqual(Array(2).fill(`${store.base}workouts/resume/route.gpx`));
-    expect(await listWorkouts(store, fetch)).toHaveLength(1);
+    expect(await listWorkouts(store)).toHaveLength(1);
   });
   it("does not report a partial route when privacy or the route write fails", async () => {
     const { store } = fixture(async (input, init, transport) =>
@@ -729,15 +775,13 @@ describe("GPX workouts", () => {
       expect(String(input)).not.toContain("evil.test");
       return pod.fetch(input, init);
     };
-    const items = await listWorkouts(store, fetch);
+    const items = await listWorkouts(store);
     expect(items).toHaveLength(2);
-    expect(items.find((item) => item.iri.includes("/good/"))?.elevationGain).toBeGreaterThan(0);
-    const bad = items.find((item) => item.iri.includes("/bad/")) as WorkoutSummary;
-    expect(bad).toMatchObject({
-      elevationGain: null,
-      routeError: expect.any(String),
-      source: "GPX",
-    });
+    const [good, bad] = ["/good/", "/bad/"].map((id) =>
+      items.find((item) => item.iri.includes(id)),
+    ) as [WorkoutSummary, WorkoutSummary];
+    expect((await loadWorkout(store, good, fetch)).route?.elevationGain).toBeGreaterThan(0);
+    expect(bad).toMatchObject({ source: "GPX" });
     expect(await loadWorkout(store, bad, fetch)).toMatchObject({
       workout: bad,
       route: null,
@@ -746,19 +790,19 @@ describe("GPX workouts", () => {
   });
   it("previews segmented routes and loads the native workout without any map request", async () => {
     const { store, fetch } = fixture();
-    expect(await listWorkouts(store, fetch)).toEqual([]);
+    expect(await listWorkouts(store)).toEqual([]);
     const xml = sampleGpx(new Date("2026-10-30Z"));
     const route = previewGpx(xml);
-    expect(route.points).toHaveLength(14);
+    expect(route.points).toHaveLength(91);
     expect(route.distance).toBeGreaterThan(500);
     expect(route.elevationGain).toBeGreaterThan(0);
     await importGpx(store, "run1", xml);
     await importGpx(store, "run2", sampleGpx(new Date("2026-11-01Z")));
-    const workouts = await listWorkouts(store, fetch);
+    const workouts = await listWorkouts(store);
     expect(workouts[0]?.start?.toISOString()).toBe("2026-11-01T00:00:00.000Z");
     expect(
       (await loadWorkout(store, workouts[0] as WorkoutSummary, fetch)).route?.points,
-    ).toHaveLength(14);
+    ).toHaveLength(xml.match(/<trkpt /g)?.length ?? 0);
     expect(await loadWorkout(store, EMPTY_WORKOUT, fetch)).toEqual({
       workout: EMPTY_WORKOUT,
       route: null,
@@ -777,14 +821,13 @@ describe("GPX workouts", () => {
     const { store, fetch } = fixture();
     await importGpx(store, "undated1", '<gpx><trkpt lat="1" lon="1"/></gpx>');
     await importGpx(store, "undated2", '<gpx><trkpt lat="1" lon="1"/></gpx>');
-    expect(await listWorkouts(store, fetch)).toHaveLength(2);
+    expect(await listWorkouts(store)).toHaveLength(2);
     const document = emptyHealthDocument();
     document.mintWorkout(`${ROOT}health/workouts/summary.ttl#it`);
     await store.write("workouts/summary.ttl", document, { create: true });
-    expect(
-      (await listWorkouts(store, fetch)).find((item) => item.iri.endsWith("summary.ttl#it"))
-        ?.elevationGain,
-    ).toBeNull();
+    expect((await listWorkouts(store)).map(({ iri }) => iri)).toContain(
+      `${ROOT}health/workouts/summary.ttl#it`,
+    );
     for (const gpx of [
       "https://evil.test/health/workouts/route.gpx",
       `${ROOT}drive/route.gpx`,
@@ -825,11 +868,11 @@ it("seeds realistic demo data once through the data writers and leaves existing 
         end: new Date("2026-12-01Z"),
       })
     ).entries,
-  ).toHaveLength(60);
-  expect(await loadRecords(store, "medications")).toHaveLength(2);
-  expect(await loadRecords(store, "conditions")).toHaveLength(1);
-  expect(await loadRecords(store, "immunisations")).toHaveLength(2);
-  expect(await listWorkouts(store, fetch)).toHaveLength(3);
+  ).toHaveLength(62);
+  expect(await loadRecords(store, "medications")).toHaveLength(4);
+  expect(await loadRecords(store, "conditions")).toHaveLength(2);
+  expect(await loadRecords(store, "immunisations")).toHaveLength(3);
+  expect(await listWorkouts(store)).toHaveLength(sampleRuns(NOW).length);
   const broken: PodSession = { ...session, fetch: async () => new Response(null, { status: 500 }) };
   await expect(ensureSample(broken, NOW)).rejects.toThrow("Couldn't check");
   await expect(ensureSample(broken, NOW)).rejects.toThrow();

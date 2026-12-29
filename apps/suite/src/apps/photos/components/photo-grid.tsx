@@ -1,39 +1,54 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  Badge,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  IconButton,
-} from "@jeswr/suite-ui";
-import { Heart, MoreHorizontal } from "lucide-react";
-import Link from "next/link";
-import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { encodeRef } from "@/lib/refs";
+import { CheckCircle2 } from "lucide-react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { returnTo } from "../lib/browser/last-viewed";
 import type { StoredAlbum } from "../lib/data/albums";
 import { changeMembers, coverAlbum, orderAlbum } from "../lib/data/albums";
-import { dayGroups, type LibraryPhoto } from "../lib/data/library";
-import { layoutJustifiedRows } from "../lib/library/justified";
+import type { LibraryPhoto } from "../lib/data/library";
+import { dayOf } from "../lib/library/dates";
+import {
+  DAY_HEADER,
+  type FlowDay,
+  type FlowSection,
+  type FlowTile,
+  flowBoxes,
+  layoutFlow,
+  SECTION_HEADER,
+  verticalNeighbour,
+} from "../lib/library/flow";
 import { getOrientationTransform } from "../lib/library/orientation";
 import { usePhotos } from "../state/photos-context";
-import { PhotoImage } from "./photo-image";
+import { openPhoto, useViewing } from "./address";
+import { DateScrubber } from "./date-scrubber";
+import { PhotoTile, type TileActions } from "./photo-tile";
+import { useDateLabels } from "./use-date-labels";
+import { type Sweep, useSweep } from "./use-sweep";
+import { useViewport, VIEWPORT_STEP } from "./use-viewport";
 
-function dayLabel(key: string) {
-  if (key === "undated") return "Undated";
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-  if (key === today) return "Today";
-  if (key === yesterday) return "Yesterday";
-  return new Intl.DateTimeFormat(undefined, {
-    weekday: "long",
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  }).format(new Date(`${key}T12:00:00Z`));
+export type Density = "comfortable" | "compact";
+
+export { photoHref } from "./photo-tile";
+export function photoRatio({ exif }: LibraryPhoto): number {
+  try {
+    return getOrientationTransform(
+      exif.pixelWidth ?? 3,
+      exif.pixelHeight ?? 2,
+      exif.orientation ?? 1,
+    ).aspectRatio;
+  } catch {
+    return 1.5;
+  }
 }
+function spacing(width: number, density: Density) {
+  const compact = density === "compact";
+  if (width < 620) return { rowHeight: 120, gap: 2, columns: compact ? 5 : 3 };
+  return compact
+    ? { rowHeight: Math.min(160, Math.max(112, width / 11)), gap: 4 }
+    : { rowHeight: Math.min(300, Math.max(176, width / 5.6)), gap: 6 };
+}
+
 export function PhotoGrid({
   photos,
   from,
@@ -42,328 +57,429 @@ export function PhotoGrid({
   selected,
   onSelection,
   album,
-  itemActions,
+  density = "comfortable",
+  onOpen,
+  favourites,
+  landing,
 }: {
   photos: LibraryPhoto[];
   from: string;
   grouped?: boolean;
   selecting: boolean;
   selected: Set<string>;
-  onSelection: (refs: Set<string>) => void;
+  onSelection?: ((refs: Set<string>) => void) | undefined;
+  /** An album of the person's own, whose order and cover can be changed here. */
   album?: StoredAlbum | undefined;
-  itemActions?: ((photo: LibraryPhoto) => React.ReactNode) | undefined;
+  density?: Density;
+  /** Show a photo here instead of going to its page. */
+  onOpen?: (ref: string) => void;
+  favourites?: readonly string[];
+  /** Moves the focus to this photo, e.g. after the one before it was deleted. */
+  landing?: { readonly ref: string | undefined } | undefined;
 }) {
   const state = usePhotos();
   const root = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(300);
-  const [focused, setFocused] = useState(photos[0]?.ref);
+  const { viewport, scroller } = useViewport(root);
+  const [focused, setFocused] = useState<string>();
+  /** A photo that the keyboard reached; it takes focus as soon as it is drawn. */
+  const claim = useRef<string | undefined>(undefined);
   const anchor = useRef<string | undefined>(undefined);
   const longPress = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const longPressed = useRef(false);
   const drag = useRef<string | null>(null);
-  useEffect(() => {
-    if (!root.current) return;
-    const node = root.current;
-    const observer = new ResizeObserver(() => setWidth(Math.max(1, node.clientWidth)));
-    setWidth(Math.max(1, node.clientWidth));
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      clearTimeout(longPress.current);
-    };
-  }, []);
-  const groups = grouped ? dayGroups(photos) : [{ key: "collection", photos, monthLabel: "" }];
-  const tabStop = photos.some((photo) => photo.ref === focused) ? focused : photos[0]?.ref;
-  function toggle(photo: LibraryPhoto, range = false) {
-    const next = new Set(selected);
-    const start = photos.findIndex((item) => item.ref === anchor.current);
-    const end = photos.findIndex((item) => item.ref === photo.ref);
-    if (range && start >= 0)
-      for (const item of photos.slice(Math.min(start, end), Math.max(start, end) + 1))
-        next.add(item.ref);
-    else {
-      if (next.has(photo.ref)) next.delete(photo.ref);
-      else next.add(photo.ref);
-      anchor.current = photo.ref;
-    }
-    onSelection(next);
+  const sweep = useSweep({ root, scroller, onReach: reach });
+  useEffect(() => () => clearTimeout(longPress.current), []);
+
+  const labels = useDateLabels();
+  const hearts = useMemo(
+    () => new Set(favourites ?? state.favourites),
+    [favourites, state.favourites],
+  );
+  const places = useMemo(() => new Map(photos.map((photo, index) => [photo.ref, index])), [photos]);
+  const items = useMemo(
+    () => photos.map((photo) => ({ ratio: photoRatio(photo), day: grouped ? dayOf(photo) : "" })),
+    [photos, grouped],
+  );
+  const width = viewport?.width;
+  const flow = useMemo(
+    () =>
+      width === undefined
+        ? undefined
+        : layoutFlow(items, { width, grouped, ...spacing(width, density) }),
+    [items, width, grouped, density],
+  );
+  const boxes = useMemo(() => (flow ? flowBoxes(flow) : []), [flow]);
+  const phone = width !== undefined && width < 620;
+  const tabStop = places.get(focused ?? "") ?? 0;
+
+  function scrollTo(index: number, align: "nearest" | "center") {
+    const box = boxes[index];
+    const parent = scroller.current;
+    if (!box || !parent || !root.current) return;
+    const page = parent === document.scrollingElement;
+    const origin =
+      root.current.getBoundingClientRect().top -
+      (page ? 0 : parent.getBoundingClientRect().top) +
+      parent.scrollTop;
+    const height = parent.clientHeight;
+    const above = SECTION_HEADER + DAY_HEADER;
+    const top = origin + box.top;
+    if (align === "center") parent.scrollTop = top - (height - box.height) / 2;
+    else if (top - above < parent.scrollTop) parent.scrollTop = top - above;
+    else if (top + box.height + 24 > parent.scrollTop + height)
+      parent.scrollTop = top + box.height + 24 - height;
   }
-  function reorder(ref: string, delta: number) {
+  // Photos that arrive above the window don't move those in it.
+  const drawn = useRef<{ photos: LibraryPhoto[]; boxes: FlowTile[]; width: number | undefined }>(
+    undefined,
+  );
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { photos, boxes, width };
+    const parent = scroller.current;
+    if (!before || !parent || !root.current) return;
+    if (before.width !== width || before.photos.length >= photos.length) return;
+    const top =
+      (parent === document.scrollingElement ? 0 : parent.getBoundingClientRect().top) -
+      root.current.getBoundingClientRect().top;
+    if (top <= 0) return;
+    const index = before.boxes.findIndex((box) => box.top + box.height > top);
+    const now = boxes[places.get(before.photos[index]?.ref ?? "") ?? -1];
+    if (now) parent.scrollTop += now.top - (before.boxes[index] as FlowTile).top;
+  }, [photos, boxes, places, width, scroller]);
+  // Closing the viewer returns to the photo that was open, at the place that was on the screen.
+  const returned = useRef(false);
+  const viewing = useViewing();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the layout is known, and when the viewer over this page closes
+  useLayoutEffect(() => {
+    if (viewing) returned.current = false;
+    if (viewing || !flow || returned.current || !photos.length) return;
+    returned.current = true;
+    const visit = returnTo(from);
+    const index = visit && places.get(visit.ref);
+    // It may still be on its way, in a large library.
+    if (visit && index === undefined && state.reading) returned.current = false;
+    if (!visit || index === undefined || !scroller.current) return;
+    scroller.current.scrollTop = visit.scrollTop;
+    if (visit.memory === visit.ref) {
+      // Opened from "On this day" and closed there: back to that link, not to the photo's own day.
+      const memory = document.querySelector<HTMLElement>(
+        `a[data-memory="${CSS.escape(visit.ref)}"]`,
+      );
+      memory?.focus({ preventScroll: true });
+      if (memory) return;
+    }
+    const box = boxes[index] as FlowTile;
+    const rect = root.current?.getBoundingClientRect().top ?? 0;
+    const top = rect - scroller.current.getBoundingClientRect().top + box.top;
+    if (top < 0 || top + box.height > scroller.current.clientHeight) scrollTo(index, "center");
+    claim.current = visit.ref;
+    setFocused(visit.ref);
+  }, [flow, viewing]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only another landing moves the focus
+  useEffect(() => {
+    const ref = landing?.ref;
+    const index = places.get(ref ?? "");
+    if (!ref || index === undefined) return;
+    claim.current = ref;
+    setFocused(ref);
+    scrollTo(index, "nearest");
+  }, [landing]);
+  useEffect(() => {
+    if (!claim.current) return;
+    const node = root.current?.querySelector<HTMLElement>(
+      `a[data-photo-ref="${CSS.escape(claim.current)}"]`,
+    );
+    if (!node) return;
+    claim.current = undefined;
+    node.focus({ preventScroll: true });
+  });
+
+  function select(refs: Iterable<string>, on: boolean) {
+    const next = new Set(selected);
+    for (const ref of refs)
+      if (on) next.add(ref);
+      else next.delete(ref);
+    onSelection?.(next);
+  }
+  function toggle(photo: LibraryPhoto, range = false) {
+    const start = places.get(anchor.current ?? "");
+    const end = places.get(photo.ref) as number;
+    if (range && start !== undefined)
+      select(
+        photos.slice(Math.min(start, end), Math.max(start, end) + 1).map(({ ref }) => ref),
+        true,
+      );
+    else {
+      anchor.current = photo.ref;
+      select([photo.ref], !selected.has(photo.ref));
+    }
+  }
+  /** The finger that chose a photo by a long press went on to another one. */
+  function reach(ref: string, { from: start, before, on }: Sweep) {
+    const a = places.get(start);
+    const b = places.get(ref);
+    if (a === undefined || b === undefined) return;
+    const next = new Set(before);
+    for (const photo of photos.slice(Math.min(a, b), Math.max(a, b) + 1))
+      if (on) next.add(photo.ref);
+      else next.delete(photo.ref);
+    onSelection?.(next);
+  }
+  function reorder(ref: string, destination: number | string) {
     if (!album) return;
     void state.editAlbum(
       album.url,
       (current) => {
         const members = [...current.members];
         const index = members.indexOf(ref);
-        const target = index + delta;
-        if (index < 0 || target < 0 || target >= members.length) return current;
+        // A drop moves into the target's spot in either direction. A concurrent removal
+        // must never put a former member back in the album.
+        const target =
+          typeof destination === "number" ? index + destination : members.indexOf(destination);
+        if (index < 0 || target < 0 || target >= members.length || index === target) return current;
         members.splice(index, 1);
         members.splice(target, 0, ref);
         return orderAlbum(current, members);
       },
-      `Photo moved ${delta < 0 ? "earlier" : "later"}`,
+      typeof destination === "number"
+        ? `Photo moved ${destination < 0 ? "earlier" : "later"}`
+        : "Photo order updated",
     );
   }
   function key(event: KeyboardEvent<HTMLAnchorElement>, photo: LibraryPhoto) {
-    const index = photos.findIndex((item) => item.ref === photo.ref);
+    const index = places.get(photo.ref) as number;
     if (event.altKey && album && ["ArrowUp", "ArrowDown"].includes(event.key)) {
       event.preventDefault();
       reorder(photo.ref, event.key === "ArrowUp" ? -1 : 1);
       return;
     }
-    if (event.key === " ") {
+    if (event.key.toLowerCase() === "a" && (event.ctrlKey || event.metaKey) && onSelection) {
       event.preventDefault();
-      toggle(photo, event.shiftKey);
-      return;
-    }
-    if (itemActions && event.key === "Enter") {
-      event.preventDefault();
-      toggle(photo, event.shiftKey);
-      return;
-    }
-    if (event.key === "Escape") {
-      onSelection(new Set());
-      return;
-    }
-    if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(event.key))
-      return;
-    event.preventDefault();
-    const links = Array.from(
-      root.current?.querySelectorAll<HTMLAnchorElement>("a[data-photo-ref]") ?? [],
-    );
-    const rect = event.currentTarget.getBoundingClientRect();
-    let next =
-      event.key === "Home"
-        ? 0
-        : event.key === "End"
-          ? photos.length - 1
-          : index + (event.key === "ArrowLeft" ? -1 : 1);
-    if (["ArrowUp", "ArrowDown"].includes(event.key)) {
-      const down = event.key === "ArrowDown";
-      const candidates = links
-        .map((link, i) => ({ i, rect: link.getBoundingClientRect() }))
-        .filter((item) => (down ? item.rect.top > rect.top + 2 : item.rect.top < rect.top - 2));
-      candidates.sort(
-        (a, b) =>
-          Math.abs(a.rect.top - rect.top) - Math.abs(b.rect.top - rect.top) ||
-          Math.abs(a.rect.left - rect.left) - Math.abs(b.rect.left - rect.left),
+      select(
+        photos.map(({ ref }) => ref),
+        true,
       );
-      next = candidates[0]?.i ?? index;
+      return;
     }
-    next = Math.max(0, Math.min(photos.length - 1, next));
+    if (event.key === " " && onSelection) {
+      event.preventDefault();
+      toggle(photo, event.shiftKey);
+      return;
+    }
+    const moves: Record<string, () => number> = {
+      ArrowLeft: () => index - 1,
+      ArrowRight: () => index + 1,
+      ArrowUp: () => verticalNeighbour(boxes, index, -1),
+      ArrowDown: () => verticalNeighbour(boxes, index, 1),
+      Home: () => 0,
+      End: () => photos.length - 1,
+    };
+    const move = moves[event.key];
+    if (!move) return;
+    event.preventDefault();
+    const next = Math.max(0, Math.min(photos.length - 1, move()));
     const target = photos[next];
-    if (target) {
-      if (event.shiftKey) {
-        if (!anchor.current) anchor.current = photo.ref;
-        toggle(target, true);
-      }
-      setFocused(target.ref);
-      links[next]?.focus();
+    if (!target) return;
+    if (event.shiftKey && onSelection) {
+      anchor.current ??= photo.ref;
+      toggle(target, true);
     }
+    claim.current = target.ref;
+    setFocused(target.ref);
+    scrollTo(next, "nearest");
+    if (target.ref === photo.ref) claim.current = undefined;
+  }
+
+  function edit(change: (album: StoredAlbum) => StoredAlbum, done: string) {
+    if (album) void state.editAlbum(album.url, change, done);
+  }
+  const handlers: TileActions = {
+    focus: setFocused,
+    key,
+    toggle,
+    reorder,
+    press(event, photo) {
+      longPressed.current = false;
+      if (event.pointerType === "touch" && onSelection)
+        longPress.current = setTimeout(() => actions.current.hold(photo), 450);
+    },
+    hold(photo) {
+      longPressed.current = true;
+      // Keeps the photo drawn, however far the page moves under the finger.
+      setFocused(photo.ref);
+      sweep({ from: photo.ref, before: selected, on: !selected.has(photo.ref) });
+      toggle(photo);
+    },
+    release: () => clearTimeout(longPress.current),
+    menu(event) {
+      // A long press selects; the browser's own menu would cover the photos.
+      if (longPressed.current) event.preventDefault();
+    },
+    click(event, photo) {
+      if (onSelection && (selecting || event.shiftKey || longPressed.current)) {
+        event.preventDefault();
+        if (!longPressed.current) toggle(photo, event.shiftKey);
+        longPressed.current = false;
+        return;
+      }
+      if (onOpen && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault();
+        onOpen(photo.ref);
+        return;
+      }
+      openPhoto(event, { from, ref: photo.ref, scrollTop: scroller.current?.scrollTop ?? 0 });
+    },
+    dragStart(event, photo) {
+      drag.current = photo.ref;
+      event.dataTransfer.setData("text/plain", photo.ref);
+    },
+    dragOver(event) {
+      if (album && drag.current) event.preventDefault();
+    },
+    drop(event, photo) {
+      if (!album || !drag.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const ref = drag.current;
+      drag.current = null;
+      if (ref === photo.ref) return;
+      reorder(ref, photo.ref);
+    },
+    dragEnd() {
+      drag.current = null;
+    },
+    cover: (photo) => edit((value) => coverAlbum(value, photo.ref), "Album cover updated"),
+    remove: (photo) =>
+      edit((value) => changeMembers(value, [photo.ref], false), "Photo removed from album"),
+  };
+  // Always the same object, so that a tile is drawn again only when it looks different.
+  const actions = useRef(handlers);
+  actions.current = handlers;
+  const cover = album && (album.coverUrl ?? album.members[0]);
+
+  function tile(place: FlowTile, position: number, count: number) {
+    const photo = photos[place.index] as LibraryPhoto;
+    return (
+      <PhotoTile
+        key={photo.ref}
+        photo={photo}
+        from={from}
+        place={place}
+        position={position}
+        count={count}
+        labels={labels}
+        actions={actions}
+        phone={phone}
+        tabStop={place.index === tabStop}
+        selectable={Boolean(onSelection)}
+        selecting={selecting}
+        chosen={selected.has(photo.ref)}
+        favourite={hearts.has(photo.ref)}
+        inAlbum={Boolean(album)}
+        cover={cover === photo.ref}
+        last={place.index === photos.length - 1}
+      />
+    );
+  }
+
+  /** A page above and below what is on the screen, and always the photo that has the focus. */
+  const near = (top: number, height: number) =>
+    viewport !== undefined &&
+    top + height > viewport.top - viewport.height &&
+    top < viewport.top + viewport.height * 2 + VIEWPORT_STEP;
+  function dayGroup(day: FlowDay, sectionTop: number) {
+    const drawn = day.tiles.filter(
+      (box) => box.index === tabStop || near(sectionTop + box.top, box.height),
+    );
+    const head = near(sectionTop + day.top, DAY_HEADER);
+    if (!drawn.length && !head) return null;
+    const refs = () => photos.slice(day.start, day.end).map(({ ref }) => ref);
+    const all = selecting && refs().every((ref) => selected.has(ref));
+    const name = day.key ? labels.fullDay(day.key) : "Photos";
+    return (
+      // biome-ignore lint/a11y/useSemanticElements: a day is a group of links, not form fields
+      <div role="group" key={day.key} aria-label={name}>
+        {day.key && !phone && (
+          <div
+            className="pho-day-header"
+            style={{ transform: `translate(${day.left}px, ${day.top}px)`, width: day.width }}
+          >
+            <h3>
+              <span aria-hidden="true">{labels.day(day.key, day.width < 116)}</span>
+              <span className="sr-only">{name}</span>
+            </h3>
+            {onSelection && day.width >= 116 && (
+              <button
+                type="button"
+                className="pho-day-select"
+                data-visible={selecting}
+                aria-pressed={all}
+                aria-label={`Select all from ${name}`}
+                onClick={() => select(refs(), !all)}
+              >
+                <CheckCircle2 size={18} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+        <ul>{drawn.map((box) => tile(box, box.index - day.start + 1, day.end - day.start))}</ul>
+      </div>
+    );
+  }
+  function monthSelect({ days }: FlowSection, title: string) {
+    const refs = photos.slice(days[0]?.start, days.at(-1)?.end).map(({ ref }) => ref);
+    const all = refs.every((ref) => selected.has(ref));
+    return (
+      <button
+        type="button"
+        className="pho-day-select"
+        data-visible
+        aria-pressed={all}
+        aria-label={`Select all from ${title}`}
+        onClick={() => select(refs, !all)}
+      >
+        <CheckCircle2 size={20} aria-hidden="true" />
+      </button>
+    );
   }
   return (
-    <div className="pho-grid" ref={root}>
-      {groups.map((group, groupIndex) => {
-        const ratios = group.photos.map(
-          (photo) =>
-            getOrientationTransform(
-              photo.exif.pixelWidth ?? 160,
-              photo.exif.pixelHeight ?? 100,
-              photo.exif.orientation ?? 1,
-            ).aspectRatio,
-        );
-        const targetRowHeight = width < 500 ? 128 : 138;
-        const layout = layoutJustifiedRows(ratios, width, {
-          targetRowHeight,
-          gap: 8,
-        });
+    <div
+      className="pho-grid"
+      data-count={photos.length}
+      ref={root}
+      data-phone={phone}
+      style={{ height: flow?.height }}
+    >
+      {flow && viewport && grouped && (
+        <DateScrubber
+          flow={flow}
+          viewport={viewport}
+          scroller={scroller}
+          grid={root}
+          label={(section) => labels.months(section.newest, section.oldest)}
+        />
+      )}
+      {flow?.sections.map((section) => {
+        const holdsFocus =
+          tabStop >= (section.days[0]?.start ?? 0) && tabStop < (section.days.at(-1)?.end ?? 0);
+        if (!holdsFocus && !near(section.top, section.height)) return null;
+        // A grid without dates has one section, whose key is no month.
+        const title = grouped ? labels.months(section.newest, section.oldest) : "Photos";
         return (
           <section
-            className="pho-day"
-            key={group.key}
-            aria-label={grouped ? dayLabel(group.key) : "Collection photos"}
+            className="pho-month"
+            key={section.newest}
+            aria-label={title}
+            style={{ top: section.top, height: section.height }}
           >
             {grouped && (
-              <header className="pho-day-header">
-                {(groupIndex === 0 || groups[groupIndex - 1]?.monthLabel !== group.monthLabel) && (
-                  <p>{group.monthLabel}</p>
-                )}
-                <h2>{dayLabel(group.key)}</h2>
-                <span>
-                  {group.photos.length} photo{group.photos.length === 1 ? "" : "s"}
-                </span>
-              </header>
+              <div className="pho-month-head">
+                <h2>{title}</h2>
+                {onSelection && selecting && monthSelect(section, title)}
+              </div>
             )}
-            <ul
-              className="pho-tiles"
-              data-actions={Boolean(itemActions)}
-              style={itemActions ? undefined : { height: layout.height }}
-            >
-              {layout.rows.flatMap((row) =>
-                row.items.map((item) => {
-                  const photo = group.photos[item.index] as LibraryPhoto;
-                  const index = photos.indexOf(photo);
-                  const style: CSSProperties = {
-                    left: item.left,
-                    top: row.top,
-                    width: item.width,
-                    height: row.height,
-                  };
-                  return (
-                    <li
-                      key={photo.ref}
-                      style={itemActions ? undefined : style}
-                      className="pho-tile"
-                      data-selected={selected.has(photo.ref)}
-                      draggable={Boolean(album)}
-                      onDragStart={(event) => {
-                        drag.current = photo.ref;
-                        event.dataTransfer.setData("text/plain", photo.ref);
-                      }}
-                      onDragOver={(event) => {
-                        if (album && drag.current) event.preventDefault();
-                      }}
-                      onDrop={(event) => {
-                        if (!album || !drag.current) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        const ref = drag.current;
-                        drag.current = null;
-                        if (ref === photo.ref) return;
-                        void state.editAlbum(
-                          album.url,
-                          (current) => {
-                            const members = current.members.filter((member) => member !== ref);
-                            const position = members.indexOf(photo.ref);
-                            members.splice(Math.max(0, position), 0, ref);
-                            return orderAlbum(current, members);
-                          },
-                          "Photo order updated",
-                        );
-                      }}
-                      onDragEnd={() => {
-                        drag.current = null;
-                      }}
-                    >
-                      <Link
-                        href={`/photos/p/${encodeRef(photo.ref)}?from=${encodeURIComponent(from)}`}
-                        data-photo-ref={photo.ref}
-                        aria-label={`Open ${photo.name}`}
-                        tabIndex={photo.ref === tabStop ? 0 : -1}
-                        onFocus={() => setFocused(photo.ref)}
-                        onKeyDown={(event) => key(event, photo)}
-                        onPointerDown={(event) => {
-                          if (event.pointerType === "touch") {
-                            longPressed.current = false;
-                            longPress.current = setTimeout(() => {
-                              longPressed.current = true;
-                              toggle(photo);
-                            }, 500);
-                          }
-                        }}
-                        onPointerUp={() => clearTimeout(longPress.current)}
-                        onPointerCancel={() => clearTimeout(longPress.current)}
-                        onPointerMove={() => clearTimeout(longPress.current)}
-                        onClick={(event) => {
-                          if (selecting || event.shiftKey || longPressed.current) {
-                            event.preventDefault();
-                            if (!longPressed.current) toggle(photo, event.shiftKey);
-                            longPressed.current = false;
-                          }
-                        }}
-                      >
-                        <PhotoImage
-                          url={photo.thumbnailUrl ?? photo.contentUrl}
-                          name={photo.name}
-                        />
-                      </Link>
-                      <label
-                        className="pho-select"
-                        data-visible={selecting || selected.has(photo.ref)}
-                      >
-                        <input
-                          type="checkbox"
-                          aria-label={`Select ${photo.name}`}
-                          checked={selected.has(photo.ref)}
-                          tabIndex={photo.ref === tabStop && selecting ? 0 : -1}
-                          onChange={(event) =>
-                            toggle(photo, (event.nativeEvent as MouseEvent).shiftKey)
-                          }
-                        />
-                      </label>
-                      {state.favourites.includes(photo.ref) && (
-                        <span className="pho-favourite-mark" title="Favourite">
-                          <Heart size={16} fill="currentColor" aria-label="Favourite" />
-                        </span>
-                      )}
-                      {!itemActions && (
-                        <span className="pho-tile-caption" data-source={photo.source}>
-                          <span className="pho-tile-name">{photo.name}</span>
-                          {photo.source === "google-photos" && <Badge>From Google Photos</Badge>}
-                        </span>
-                      )}
-                      {album && (
-                        <div className="pho-tile-menu">
-                          <DropdownMenu>
-                            <DropdownMenuTrigger asChild>
-                              <IconButton
-                                label={`Actions for ${photo.name}`}
-                                tabIndex={photo.ref === tabStop ? 0 : -1}
-                                variant="secondary"
-                              >
-                                <MoreHorizontal size={18} />
-                              </IconButton>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent>
-                              <DropdownMenuItem
-                                disabled={index === 0}
-                                onSelect={() => reorder(photo.ref, -1)}
-                              >
-                                Move earlier
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                disabled={index === photos.length - 1}
-                                onSelect={() => reorder(photo.ref, 1)}
-                              >
-                                Move later
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  void state.editAlbum(
-                                    album.url,
-                                    (value) => coverAlbum(value, photo.ref),
-                                    "Album cover updated",
-                                  );
-                                }}
-                              >
-                                Set as cover
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onSelect={() => {
-                                  void state.editAlbum(
-                                    album.url,
-                                    (value) => changeMembers(value, [photo.ref], false),
-                                    "Photo removed from album",
-                                  );
-                                }}
-                              >
-                                Remove from album
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      )}
-                      {itemActions && (
-                        <div className="pho-card-body">
-                          <p className="pho-card-name">{photo.name}</p>
-                          <div className="pho-tile-actions">{itemActions(photo)}</div>
-                        </div>
-                      )}
-                    </li>
-                  );
-                }),
-              )}
-            </ul>
+            {section.days.map((day) => dayGroup(day, section.top))}
           </section>
         );
       })}

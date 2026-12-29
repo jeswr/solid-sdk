@@ -1,11 +1,21 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+
 import { RdfFetchError } from '@jeswr/fetch-rdf';
 import { describe, expect, it } from 'vitest';
 import { listContainer } from '../src/pod/container.js';
-import { MockPod, containerTurtle, richContainerTurtle } from './helpers/mock-pod.js';
+import { albumListing } from './helpers/album-listing.js';
+import { containerTurtle, MockPod, richContainerTurtle } from './helpers/mock-pod.js';
 
 const CONTAINER = 'https://alice.example/photos/';
 
 describe('listContainer', () => {
+  it('lists only photos belonging to the requested folder', async () => {
+    const pod = new MockPod();
+    pod.seed(CONTAINER, await albumListing(CONTAINER));
+    const entries = await listContainer(CONTAINER, pod.fetch);
+    expect(entries.map((entry) => entry.url)).toEqual([`${CONTAINER}aurora.ttl`]);
+  });
+
   it('lists direct children, skipping a self-listed container entry', async () => {
     const pod = new MockPod();
     // Some servers list the container itself among ldp:contains — it must be

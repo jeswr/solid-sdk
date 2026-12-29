@@ -286,6 +286,8 @@ it("keeps shared labels and reminders in one conditional note write under concur
   ).rejects.toBeInstanceOf(NoteConflictError);
   expect(f.calls.map(({ url, method }) => ({ url, method }))).toEqual([
     { url: f.note.url, method: "PUT" },
+    // Looks whether both changes can be kept: two different reminders can't.
+    { url: f.note.url, method: "GET" },
   ]);
   expect(await f.store.read(f.note.url)).toMatchObject({
     labels: newer.labels,

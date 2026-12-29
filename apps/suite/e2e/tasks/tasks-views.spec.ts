@@ -1,13 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
+import { DataFactory, NS, parse } from "../../src/apps/tasks/lib/model/rdf";
 import { type StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
-import { createDemoPod, type DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { createDemoPod, type DemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import { encodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
+import { savedPod } from "../demo-storage";
 
 const now = new Date("2026-11-02T10:00:00Z");
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -29,10 +34,12 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__views-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 async function seed(
   page: Page,
-  arrange: (store: TaskStore, inbox: StoredProject) => Promise<void>,
+  arrange: (store: TaskStore, inbox: StoredProject, pod: DemoPod) => Promise<void>,
 ) {
   const pod = createDemoPod({
     root: DEMO_ROOT,
@@ -47,7 +54,7 @@ async function seed(
     typeIndex: false,
     ensurePrivateTasksAccess: async () => true,
   });
-  await arrange(store, await store.bootstrapInbox());
+  await arrange(store, await store.bootstrapInbox(), pod);
   const snapshot = pod.snapshot();
   await page.evaluate(
     async ({ root, data }) => {
@@ -93,44 +100,8 @@ async function seed(
     },
   );
 }
-async function durablePod(page: Page) {
-  const snapshot = await page.evaluate(async (root) => {
-    const snapshot = await new Promise<DemoPodSnapshot>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const read = db.transaction("pods").objectStore("pods").get(root);
-        read.onsuccess = () => {
-          resolve(read.result.snapshot);
-          db.close();
-        };
-        read.onerror = () => {
-          reject(read.error);
-          db.close();
-        };
-      };
-    });
-    return {
-      ...snapshot,
-      resources: snapshot.resources.map(
-        ([url, resource]) => [url, { ...resource, body: Array.from(resource.body) }] as const,
-      ),
-    };
-  }, DEMO_ROOT);
-  return createDemoPod({
-    root: DEMO_ROOT,
-    snapshot: {
-      ...snapshot,
-      resources: snapshot.resources.map(([url, resource]) => [
-        url,
-        { ...resource, body: new Uint8Array(resource.body) },
-      ]),
-    },
-  });
-}
 async function readTask(page: Page, url: string) {
-  const pod = await durablePod(page);
+  const pod = await savedPod(page);
   const response = await pod.fetch(url);
   expect(response.ok).toBe(true);
   return new TaskItem(`${url}#it`, await parse(url, await response.text()), DataFactory);
@@ -181,7 +152,7 @@ test("long Upcoming, Inbox and project lists scroll within the viewport frame", 
     await expect(rows.last()).toBeInViewport();
     expect(await page.evaluate(() => document.scrollingElement?.scrollTop)).toBe(0);
     expect(
-      await page.locator(".ish-frame").evaluate((frame) => frame.getBoundingClientRect().bottom),
+      await page.locator(".suite-shell").evaluate((frame) => frame.getBoundingClientRect().bottom),
     ).toBe(page.viewportSize()?.height);
     const capture = await page.screenshot({ fullPage: true });
     expect(capture.readUInt32BE(20)).toBe(page.viewportSize()?.height);
@@ -221,7 +192,7 @@ test("scenario 2: overdue count, Reschedule all, and all-day-first Today orderin
     return color;
   });
   await expect(overdue.locator(".tsk-count")).toHaveCSS("color", destructive);
-  await expect(page.locator(".tsk-date-subtitle")).toHaveText("Monday, 2 November");
+  await expect(page.locator(".tsk-date-subtitle")).toHaveText("Monday 2 November");
   await accessible(page);
   const rescheduleAll = page.getByRole("button", { name: "Reschedule all", exact: true });
   await rescheduleAll.focus();
@@ -238,7 +209,7 @@ test("scenario 2: overdue count, Reschedule all, and all-day-first Today orderin
   const today = page.getByRole("region", { name: "Today", exact: true });
   await expect(today.locator(".tsk-task-title")).toHaveText(["Yesterday all day", "Today at five"]);
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "Rescheduled 1 tasks" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Moved to Mon 2 Nov" }),
   ).toBeVisible();
   await expect.poll(async () => (await readTask(page, overdueUrl)).allDay).toBe("2026-11-02");
   await accessible(page);
@@ -290,7 +261,7 @@ test("scenario 8 keyboard: seven counted days and reschedule to Wednesday retain
   await page.goto("/tasks/upcoming");
   await expect(page).toHaveTitle("Upcoming · Tasks · Solid Suite");
   await expect(page.locator(".tsk-day-cell")).toHaveCount(7);
-  await expect(page.getByRole("button", { name: /^Sort:/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Sort:/ })).toHaveCount(1);
   expect(
     await page.locator(".tsk-week-strip").evaluate((strip) => {
       const bounds = strip.getBoundingClientRect();
@@ -311,7 +282,7 @@ test("scenario 8 keyboard: seven counted days and reschedule to Wednesday retain
     expect(bounds?.height).toBeGreaterThanOrEqual(44);
   }
   await expect(page.locator('.tsk-day-cell[data-day-key="2026-11-03"]')).toHaveAccessibleName(
-    "Tue 3 Nov, 1 task",
+    "Tue 3, 1 task, November",
   );
   const row = page.locator("[data-tsk-row]").filter({ hasText: "Evening errand" });
   await row.focus();
@@ -332,7 +303,7 @@ test("scenario 8 keyboard: seven counted days and reschedule to Wednesday retain
     .poll(async () => (await readTask(page, taskUrl)).dueDate?.toISOString())
     .toBe("2026-11-04T17:00:00.000Z");
   await expect(page.locator('.tsk-day-cell[data-day-key="2026-11-04"]')).toHaveAccessibleName(
-    "Wed 4 Nov, 1 task",
+    "Wed 4, 1 task, November",
   );
   await accessible(page);
 });
@@ -348,7 +319,7 @@ test("scenario 3 Completed: completion-day group and reopen persist without ende
   });
   await page.goto("/tasks/completed");
   await expect(page).toHaveTitle("Completed · Tasks · Solid Suite");
-  await expect(page.getByRole("button", { name: /^Sort:/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Sort:/ })).toHaveCount(1);
   const group = page.getByRole("region", { name: "Today", exact: true });
   await expect(
     group.getByRole("checkbox", { name: "Reopen 'Finished bill'", exact: true }),
@@ -400,11 +371,12 @@ test("scenario 7: one union label with count 2; groups and confirmed rename in b
       .getByRole("link", { name: "Home bill", exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Tasks", exact: true });
   await expect(nav.locator('a[href="/tasks/l/bills"]')).toHaveCount(1);
   await expect(nav.locator('a[href="/tasks/l/bills"] .tsk-count')).toHaveText("2");
-  if ((page.viewportSize()?.width ?? 1280) < 1024) await page.keyboard.press("Escape");
+  if ((page.viewportSize()?.width ?? 1280) < 1024)
+    await page.getByRole("button", { name: "Close tasks navigation", exact: true }).click();
   await accessible(page);
   await page
     .locator(".tsk-label-actions")
@@ -425,7 +397,7 @@ test("scenario 7: one union label with count 2; groups and confirmed rename in b
   ).toBeVisible();
   await expect
     .poll(async () => {
-      const pod = await durablePod(page);
+      const pod = await savedPod(page);
       return Promise.all(
         projectUrls.map(async (url) =>
           new TaskTracker(
@@ -439,5 +411,65 @@ test("scenario 7: one union label with count 2; groups and confirmed rename in b
     .toEqual([["utilities"], ["utilities"]]);
   await page.reload();
   await expect(page.locator(".tsk-task-title")).toHaveCount(2);
+  await accessible(page);
+});
+
+test("scenario 14: a task another app wrote shows its title and due; an edit keeps both descriptions", async ({
+  page,
+}) => {
+  let homeUrl = "";
+  let taskUrl = "";
+  await seed(page, async (store, _inbox, pod) => {
+    const home = await store.createProject("Home");
+    homeUrl = home.url;
+    taskUrl = `${home.tracker.stateStore}from-pod-manager.ttl`;
+    // Written as the Pod Manager writes it: its own Turtle, both description predicates and a
+    // field Tasks does not model.
+    const turtle = `@prefix wf: <${NS.WF}>. @prefix dct: <${NS.DCT}>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+<#it> a wf:Task, wf:Open; dct:title "Renew passport";
+  wf:description "Book the photo first"; dct:description "Book the photo first";
+  dct:subject "travel"; dct:created "2026-10-30T09:00:00Z"^^xsd:dateTime;
+  wf:tracker <${home.url}#this>; wf:dateDue "2026-11-05T17:00:00Z"^^xsd:dateTime.`;
+    const response = await pod.fetch(taskUrl, {
+      method: "PUT",
+      headers: { "Content-Type": "text/turtle" },
+      body: turtle,
+    });
+    expect(response.ok).toBe(true);
+  });
+  await page.goto(`/tasks/p/${encodeRef(homeUrl)}`);
+  const row = page.locator(`[data-task-url="${taskUrl}"]`);
+  await expect(row.getByRole("link", { name: "Renew passport", exact: true })).toBeVisible();
+  // 5 November 17:00 London is three days after the fixed clock (Monday 2 November).
+  await expect(row).toContainText("Thu 17:00");
+  await accessible(page);
+  await row.getByRole("link", { name: "Renew passport", exact: true }).click();
+  const detail = page.locator(".tsk-detail");
+  const title = detail.getByRole("textbox", { name: "Task title", exact: true });
+  await expect(title).toHaveValue("Renew passport");
+  await title.fill("Renew passport soon");
+  await title.press("Enter");
+  const stored = async () => {
+    const pod = await savedPod(page);
+    const dataset = await parse(taskUrl, await (await pod.fetch(taskUrl)).text());
+    const text = (predicate: string) =>
+      dataset.getObjects(`${taskUrl}#it`, predicate, null).map((term) => term.value);
+    return {
+      title: text(`${NS.DCT}title`),
+      wf: text(`${NS.WF}description`),
+      dct: text(`${NS.DCT}description`),
+      subject: text(`${NS.DCT}subject`),
+      due: text(`${NS.WF}dateDue`).map((value) => new Date(value).toISOString()),
+    };
+  };
+  await expect.poll(async () => (await stored()).title).toEqual(["Renew passport soon"]);
+  expect(await stored()).toEqual({
+    title: ["Renew passport soon"],
+    wf: ["Book the photo first"],
+    dct: ["Book the photo first"],
+    subject: ["travel"],
+    due: ["2026-11-05T17:00:00.000Z"],
+  });
   await accessible(page);
 });

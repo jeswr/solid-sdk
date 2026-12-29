@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { fileURLToPath } from "node:url";
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient } from "@jeswr/storage-client";
@@ -30,7 +31,19 @@ for (const id of [
       capabilities: createMemoryCache(),
     });
     current.assertDone();
-    current = createReplayFetch(await loadFixtures(`${directory}/${id}`));
+    const recorded = await loadFixtures(`${directory}/${id}`);
+    const [folder] = recorded;
+    // Recorded before discovery also asked for the folder's links and its access document. The
+    // server's answers are the headers it gave already, and that a new folder has no such document.
+    if (id === "SC-CAP-discovery-cache" && folder) {
+      const url = `${folder.request.url}.acl`;
+      recorded.push(folder, {
+        ...folder,
+        request: { ...folder.request, url },
+        response: { ...folder.response, url, status: 404, statusText: "Not Found", headers: [] },
+      });
+    }
+    current = createReplayFetch(recorded);
     const scenario = storageCases.find((item) => item.id === id);
     expect(scenario).toBeDefined();
     await scenario?.run({
@@ -38,6 +51,7 @@ for (const id of [
       webId: "https://identity.example/alice#me",
       storage,
       fetch,
+      anonymousFetch: fetch,
       claims: {},
       authFetchFor: async () => fetch,
       stop: async () => {},

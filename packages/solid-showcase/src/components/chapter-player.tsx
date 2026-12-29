@@ -17,7 +17,11 @@ export interface ChapterPlayerProps {
  * with the step's try-this-live deep link and the chapter's "what just happened
  * underneath" panel.
  */
-export function ChapterPlayer({ chapter, registry }: ChapterPlayerProps) {
+export function ChapterPlayer(props: ChapterPlayerProps) {
+  return <ChapterSteps key={props.chapter.slug} {...props} />;
+}
+
+function ChapterSteps({ chapter, registry }: ChapterPlayerProps) {
   const [stepIndex, setStepIndex] = useState(0);
   const step = chapter.steps[stepIndex] ?? chapter.steps[0];
   const isFirst = stepIndex === 0;
@@ -30,13 +34,15 @@ export function ChapterPlayer({ chapter, registry }: ChapterPlayerProps) {
     setStepIndex((index) => Math.min(chapter.steps.length - 1, index + 1));
   }
   function onStepperKeyDown(event: ReactKeyboardEvent<HTMLElement>) {
-    if (event.key === "ArrowLeft") {
-      event.preventDefault();
-      goPrevious();
-    } else if (event.key === "ArrowRight") {
-      event.preventDefault();
-      goNext();
-    }
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const buttons = event.currentTarget.querySelectorAll("button");
+    const focused = Array.from(buttons).findIndex((button) => button === event.target);
+    const from = focused === -1 ? stepIndex : focused;
+    const next =
+      event.key === "ArrowLeft" ? Math.max(0, from - 1) : Math.min(buttons.length - 1, from + 1);
+    setStepIndex(next);
+    buttons[next]?.focus();
   }
 
   if (step === undefined) return null;

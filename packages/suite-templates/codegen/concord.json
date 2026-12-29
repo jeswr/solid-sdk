@@ -1,0 +1,33 @@
+{
+  "fields": {
+    "https://jeswr.org/ns/templates#Template": {
+      "http://schema.org/name": "name",
+      "http://schema.org/description": "description",
+      "http://schema.org/about": "app",
+      "http://schema.org/genre": "category",
+      "http://schema.org/text": "previewText",
+      "http://schema.org/image": {
+        "name": "previewImage",
+        "links": "http"
+      },
+      "http://schema.org/url": {
+        "name": "content",
+        "links": "http"
+      },
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://purl.org/dc/terms/creator": {
+        "name": "author",
+        "links": "http"
+      }
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/templates",
+    "version": "0.1.0",
+    "sha256": {
+      "ontology.ttl": "de4164adfc75bbeae8f5a8d1025b4d9d18ba6f0e503a546934e1582cbd15f0df",
+      "ontology.shacl.ttl": "c198324266b3865efe5d8a17c04970f92657c406accd7b7b2eeeb40b516c25c4"
+    }
+  }
+}

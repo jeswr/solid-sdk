@@ -68,7 +68,7 @@ export function PermissionRow({
         >
           <span className="su-stack su-small-gap">
             <strong>{name}</strong>
-            <span className="su-muted">{since ? `Access since ${since}` : "Date unknown"}</span>
+            {since && <span className="su-muted">Access since {since}</span>}
             <span className="su-wrap">
               {labels.slice(0, 4).map((label) => (
                 <span className="su-tag" key={label}>

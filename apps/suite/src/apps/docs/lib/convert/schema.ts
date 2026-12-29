@@ -1,12 +1,15 @@
 // AUTHORED-BY Codex
 
+import { type ChipKind, chipIri, chipKinds } from "@jeswr/suite-sdk/chips";
 import { Mark } from "@tiptap/pm/model";
 import { getSchema, type JSONContent } from "@tiptap/react";
 import { baseExtensions } from "../../editor/extensions";
 import { normaliseImageLink } from "../../editor/image-link";
 import { protectiveLinkRel } from "../../editor/link-rel";
 import { normaliseDestination, normaliseImageDestination } from "../editor/destination";
+import { type Footnotes, footnotesFromHtml, takeFootnotes } from "../editor/footnotes";
 import { normaliseHtmlLists } from "../editor/html-lists";
+import { ruleKind } from "../editor/page-parts";
 import { parseDocumentHtml, parseHtmlDocument } from "../editor/parse-html";
 import { sanitiseStyleAttrs } from "../editor/styles";
 import { normaliseHtmlTableSpans, normaliseTableSpan } from "../editor/table-spans";
@@ -18,6 +21,13 @@ export const importSchema = getSchema(baseExtensions(globalThis.fetch));
 /** Apply the same URL policy to mapped imports and embedded document payloads. */
 export function normaliseDestinations(node: JSONContent, skipped: SkippedItem[]): JSONContent {
   const result = { ...node };
+  if (
+    node.type === "chip" &&
+    (!chipIri(String(node.attrs?.iri ?? "")) || !chipKinds.includes(node.attrs?.kind as ChipKind))
+  ) {
+    reportSkipped(skipped, "Unsafe chip");
+    return { type: "text", text: String(node.attrs?.label ?? "") };
+  }
   if (node.marks)
     result.marks = node.marks.flatMap((mark) => {
       if (mark.type !== "link") return [mark];
@@ -55,11 +65,22 @@ export function normaliseImport(json: JSONContent, skipped: SkippedItem[] = []) 
       return [];
     }
     const attrs = sanitiseStyleAttrs({ ...node.attrs });
+    delete attrs.suggestionBreaks;
     if (node.type === "image") {
       const link = node.marks?.find((mark) => mark.type === "link");
       if (link) attrs.link = normaliseImageLink(link.attrs);
     }
     if (node.type === "tableCell" || node.type === "tableHeader") {
+      const widths: unknown = attrs.colwidth;
+      if (
+        widths != null &&
+        !(
+          Array.isArray(widths) &&
+          widths.length === (normaliseTableSpan(attrs.colspan ?? 1) ?? 1) &&
+          widths.every((width) => Number.isInteger(width) && width >= 0 && width <= 5000)
+        )
+      )
+        attrs.colwidth = null;
       // ProseMirror's schema checks content, but not numeric attributes. Both
       // row/column spans reach renderers that allocate/iterate by their value.
       for (const key of ["colspan", "rowspan"]) {
@@ -72,6 +93,7 @@ export function normaliseImport(json: JSONContent, skipped: SkippedItem[] = []) 
         }
       }
     }
+    if (node.type === "horizontalRule") attrs.kind = ruleKind(attrs.kind);
     if (node.type === "heading") {
       const level = Number(attrs.level);
       attrs.level = Number.isFinite(level) ? Math.min(3, Math.max(1, Math.round(level))) : 1;
@@ -99,7 +121,12 @@ export function normaliseImport(json: JSONContent, skipped: SkippedItem[] = []) 
       .filter((mark) => {
         // Imported files can't carry pending suggestions: their author attributes
         // are whatever the file says. Pending text is kept as ordinary text.
-        if (mark.type === "suggestionInsert" || mark.type === "suggestionDelete") return false;
+        if (
+          mark.type === "comment" ||
+          mark.type === "suggestionInsert" ||
+          mark.type === "suggestionDelete"
+        )
+          return false;
         if (importSchema.marks[mark.type]) return true;
         reportSkipped(skipped, "Unsupported marks");
         return false;
@@ -158,15 +185,19 @@ export function importHtml(source: string, skipped: SkippedItem[] = []) {
   fragment.innerHTML = /<(?:!doctype|html|head|body)[\s>]/i.test(source)
     ? parseHtmlDocument(source).body.innerHTML
     : source;
+  const taken = takeFootnotes(fragment.content);
   normaliseHtmlLists(fragment.content);
   const html = sanitiseImport(fragment.innerHTML, skipped);
   const dom = parseHtmlDocument(html);
   normaliseHtmlTableSpans(dom.body, () => reportSkipped(skipped, "Invalid table spans"));
   normaliseHtmlLists(dom.body);
-  return normaliseImport(
-    parseDocumentHtml(dom.body.innerHTML, baseExtensions(globalThis.fetch)),
-    skipped,
-  );
+  const extensions = baseExtensions(globalThis.fetch);
+  const parsed = normaliseImport(parseDocumentHtml(dom.body.innerHTML, extensions), skipped);
+  if (taken.size)
+    parsed.json.footnotes = footnotesFromHtml(taken, (note) =>
+      parseDocumentHtml(sanitiseImport(note, skipped), extensions),
+    ) satisfies Footnotes;
+  return parsed;
 }
 
 export function importPlainText(source: string) {

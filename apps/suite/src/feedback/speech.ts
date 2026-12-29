@@ -24,8 +24,8 @@ export interface VoiceSession {
   cancel(): void;
 }
 /**
- * The native apps declare no microphone permission (RECORD_AUDIO / NSMicrophoneUsageDescription),
- * so voice answers are offered on the web suite only and the native interview is typed.
+ * The Android app declares no microphone permission (RECORD_AUDIO), so voice answers are offered
+ * on the web suite only and the native interview is typed.
  */
 export const voiceInThisBuild = process.env.NEXT_PUBLIC_SUITE_TARGET !== "native";
 /** Recording is mandatory even when browser dictation is available. */

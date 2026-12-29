@@ -7,8 +7,10 @@ import {
   type ContactGroupData,
   type Snapshot,
 } from "../src/apps/contacts/lib/model";
+import { contactData } from "../src/apps/contacts/lib/model/data";
 import { ensureReplaced, openDocument, saveDocument } from "../src/apps/contacts/lib/model/intent";
 import { ContactsWriteError } from "../src/apps/contacts/lib/model/transport";
+import { pointKind, pointTypes } from "../src/apps/contacts/lib/points";
 import {
   ContactsController,
   type ContactsData,
@@ -24,6 +26,7 @@ import {
   dismissedKey,
   dismissGroup,
   findDuplicates,
+  lessCertain,
   mergeChoices,
   mergeContactData,
   mergedDocument,
@@ -38,6 +41,7 @@ import {
   FRIENDS,
   GROUPS,
   INDEX,
+  listContainers,
   MemoryIntentStorage,
   PEOPLE,
   ROOT,
@@ -159,7 +163,49 @@ describe("duplicate detection", () => {
     const ann = person("Ann", { phones: ["tel:+12025550199"] }, `${ROOT}contacts/people/8.ttl`);
     const ann2 = person("Zed", { phones: ["tel:+12025550199"] }, `${ROOT}contacts/people/7.ttl`);
     const groups = findDuplicates([bea, bea2, twin, twin2, ann, ann2]);
-    expect(groups.map((entry) => entry.contactIds[0])).toEqual([id(twin), id(bea), id(ann2)]);
+    // The last two groups share a name, which is only a guess, so it comes last.
+    expect(groups.map((entry) => entry.contactIds[0])).toEqual([
+      id(twin),
+      id(bea),
+      id(ann2),
+      id(twin),
+    ]);
+  });
+
+  it("keeps three contacts that all share one email in one group", () => {
+    const all = ["x", "y", "z"].map((name) =>
+      person(name, { emails: ["mailto:team@example.org"] }),
+    );
+    expect(findDuplicates(all).map((entry) => entry.contactIds)).toEqual([all.map(id)]);
+  });
+
+  it("suggests contacts that share only a name, after those that surely match", () => {
+    const at = (file: string) => `${ROOT}contacts/people/${file}.ttl`;
+    const one = person("Mira  Vance", { emails: ["mailto:mira@example.org"] }, at("1"));
+    const two = person("M. Vance", { emails: ["mailto:mira@example.org"] }, at("2"));
+    const three = person("mira vance", { phones: ["tel:+12025550100"] }, at("3"));
+    const four = person("MIRA VANCE", {}, at("4"));
+    const others = [
+      person("", {}, at("5")),
+      person("", {}, at("6")),
+      person("Mi\ud800", {}, at("7")),
+    ];
+    const all = [four, three, two, one, ...others];
+    const groups = findDuplicates(all);
+    expect(groups.map(lessCertain)).toEqual([false, true]);
+    // The certain match counts as one contact: the one with the shared name.
+    expect(groups[1]).toEqual({
+      id: [one, three, four].map(id).join(" "),
+      contactIds: [one, three, four].map(id),
+      reasons: [{ kind: "name", value: "mira vance" }],
+    });
+    // "Not duplicates" about any contact of the certain match counts for all of it.
+    const said = new Set([pairKey(id(two), id(three))]);
+    expect(findDuplicates(all, said)[1]?.contactIds).toEqual([one, four].map(id));
+    said.add(pairKey(id(one), id(four)));
+    expect(findDuplicates(all, said)[1]?.contactIds).toEqual([three, four].map(id));
+    said.add(pairKey(id(three), id(four)));
+    expect(findDuplicates(all, said)).toHaveLength(1);
   });
 
   it("remembers dismissed groups per WebID, tolerating unreadable preferences", () => {
@@ -198,12 +244,22 @@ describe("merge review choices", () => {
       { value: "Ada Lovelace", sourceIds: [id(b)] },
     ]);
     expect(choices.organization).toEqual([{ value: "Engines", sourceIds: [id(a), id(b)] }]);
-    expect(choices.note.map((option) => option.value)).toEqual(["Poet", "Analyst"]);
+    expect(choices.note).toEqual([
+      { value: "Poet\n\nAnalyst", sourceIds: [id(b), id(c)], joined: true },
+      { value: "Poet", sourceIds: [id(b)] },
+      { value: "Analyst", sourceIds: [id(c)] },
+    ]);
     expect(choices.webId.map((option) => option.value)).toEqual([
       "https://a.example/#me",
       "https://b.example/#me",
     ]);
-    expect(mergeChoices([])).toEqual({ name: [], organization: [], note: [], webId: [] });
+    expect(mergeChoices([])).toEqual({
+      name: [],
+      organization: [],
+      jobTitle: [],
+      note: [],
+      webId: [],
+    });
   });
 
   it("defaults to the primary's own values and otherwise keeps the first offered value", () => {
@@ -211,17 +267,43 @@ describe("merge review choices", () => {
     expect(defaultSelection(choices, id(c))).toEqual({
       name: "Ada",
       organization: "Engines",
-      note: "Analyst",
+      note: "Poet\n\nAnalyst",
       webId: "https://a.example/#me",
     });
     expect(defaultSelection(choices, id(b))).toMatchObject({
       name: "Ada Lovelace",
-      note: "Poet",
+      note: "Poet\n\nAnalyst",
       webId: "https://b.example/#me",
     });
+    // A note that already holds the other is not repeated.
+    const longer = person("Ada", { note: "Analyst, and poet" }, `${ROOT}d.ttl`);
+    expect(mergeChoices([c, longer]).note).toEqual([
+      { value: "Analyst, and poet", sourceIds: [id(c), id(longer)] },
+      { value: "Analyst", sourceIds: [id(c)] },
+    ]);
     expect(defaultSelection(mergeChoices([c]), id(c))).toEqual({ name: "Ada", note: "Analyst" });
   });
 
+  it("neither loses a label nor makes one up, whichever contact is kept", () => {
+    const [mine, theirs] = ["tel:+12025550100", "tel:+12025550111"] as const;
+    const old = { name: "Ada", phones: [mine], created: new Date("2026-03-01T00:00:00Z") };
+    const recent = { name: "Ada", phones: [theirs], created: new Date("2027-03-01T00:00:00Z") };
+    for (const [kept, copy] of [
+      [old, recent],
+      [recent, old],
+    ] as const) {
+      const merged = mergeContactData(kept, [copy], {});
+      expect(pointTypes(merged, "phones", mine)).toEqual([]);
+      expect(pointTypes(merged, "phones", theirs)).toContain("mobile");
+      // Read back from the pod, they are the same.
+      const person = { url: "https://pod.example/ada.ttl", data: kept, dataset: new Store() };
+      const store = mergedDocument({ ...person, etag: null } as never, merged);
+      const contact = new Contact("https://pod.example/ada.ttl#this", store, DataFactory);
+      contact.created = kept.created;
+      expect(pointKind(pointTypes(contactData(contact), "phones", mine))).toBe("");
+      expect(pointKind(pointTypes(contactData(contact), "phones", theirs))).toBe("mobile");
+    }
+  });
   it("unions contact points by normalised value, keeping the primary's spelling first", () => {
     const merged = mergeContactData(
       {
@@ -244,6 +326,13 @@ describe("merge review choices", () => {
     expect(merged).toEqual({
       name: "Ada L.",
       emails: ["mailto:Ada@Example.org", "mailto:odd value", "mailto:work@example.org"],
+      // The copy, from an app that means what it says, gives labels to the older contact.
+      emailTypes: {
+        "mailto:Ada@Example.org": ["home"],
+        "mailto:odd value": ["home"],
+        "mailto:work@example.org": ["home"],
+      },
+      phoneTypes: { "tel:+1 (202) 555-0100": ["mobile", "voice"], "tel:12;x": ["mobile"] },
       phones: ["tel:+1 (202) 555-0100", "tel:12;x"],
       organization: "Engines",
       note: "Keep",
@@ -289,8 +378,9 @@ describe("merge review choices", () => {
   });
 });
 
-async function harness() {
+async function harness({ listed = false } = {}) {
   const { pod } = await setup();
+  if (listed) listContainers(pod);
   pod.seed(
     PEOPLE,
     `${VCARD_PREFIX} <${ALICE}#this> vcard:fn "Alice"; vcard:inAddressBook <${BOOK}#this>.
@@ -350,6 +440,213 @@ const indexed = async (controller: ContactsController) =>
     (entry) => entry.id,
   );
 
+// AUTHORED-BY Claude Opus 5.6
+describe("undoing a merge", () => {
+  it("puts every contact, label and unknown detail back as it was", async () => {
+    const { controller, pod, storage, errors } = await harness();
+    const state = async () => ({
+      people: await Promise.all(
+        [ALICE, COPY, CAROL].map(
+          async (url) => [...(await controller.model.loadContact(url)).dataset].length,
+        ),
+      ),
+      data: controller.getSnapshot().data.people.map((person) => person.data),
+      friends: (await members(controller, FRIENDS)).sort(),
+      work: (await members(controller, WORK)).sort(),
+      index: (await indexed(controller)).sort(),
+    });
+    const original = await state();
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {
+      name: "Alice Smith",
+    });
+    if (!token) throw new Error("No undo");
+    expect(pod.files.has(COPY)).toBe(false);
+    // Shown before it is saved.
+    const first = new Promise<ReturnType<typeof controller.getSnapshot>>((resolve) => {
+      const stop = controller.subscribe(() => {
+        stop();
+        resolve(controller.getSnapshot());
+      });
+    });
+    const undo = controller.undoMerge(token);
+    const { data: shown, saving } = await first;
+    expect(saving).toBe(true);
+    expect(shown.people.map((person) => person.url).sort()).toEqual([ALICE, COPY, CAROL].sort());
+    expect(shown.people.find((person) => person.url === ALICE)?.data.name).toBe(
+      original.data[0]?.name,
+    );
+    await undo;
+    const after = await state();
+    expect({ ...after, data: after.data.length }).toEqual({
+      ...original,
+      data: original.data.length,
+    });
+    expect(controller.getSnapshot().data.people.find((p) => p.url === ALICE)?.data).toEqual(
+      original.data[0],
+    );
+    expect(pod.files.get(ALICE)?.body).toContain("Preserve me");
+    expect(storage.length).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "edited",
+    "deleted",
+  ])("is refused, writing nothing, once the merged contact was %s", async (change) => {
+    const { controller, pod, errors } = await harness();
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {});
+    if (!token) throw new Error("No undo");
+    if (change === "edited") await controller.update(`${ALICE}#this`, { note: "Later" });
+    else pod.files.delete(ALICE);
+    const writes = pod.writes.length;
+    // A deleted one is still listed in the index, so only the write itself is checked.
+    await expect(controller.undoMerge(token)).rejects.toThrow();
+    expect(pod.writes).toHaveLength(writes);
+    expect(pod.files.has(COPY)).toBe(false);
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining("the merge can't be undone"));
+  });
+});
+
+it("fills a birthday and photo the kept contact lacks, and never replaces its own", () => {
+  const copy = { name: "B", birthday: "1990-04-21", photo: "https://a.example/p.jpg" };
+  expect(mergeContactData({ name: "A" }, [{ name: "C" }, copy], {})).toMatchObject({
+    name: "A",
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  expect(mergeContactData({ name: "A", birthday: "1980-01-01" }, [copy], {}).birthday).toBe(
+    "1980-01-01",
+  );
+});
+
+it("lists a birthday and photo as lost only when the merged contact doesn't carry them", async () => {
+  const primary = await openDocument({
+    url: `${ROOT}contacts/people/pat.ttl`,
+    etag: '"1"',
+    turtle: `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Pat" .`,
+  });
+  const copy = await openDocument({
+    url: `${ROOT}contacts/people/pat-copy.ttl`,
+    etag: '"1"',
+    turtle: `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Pat"; vcard:bday "1990-04-21";
+      vcard:hasPhoto <https://a.example/p.jpg> .`,
+  });
+  const losses = (own: Partial<ContactData>) =>
+    mergeLosses(
+      mergedDocument(primary, mergeContactData({ ...primary.data, ...own }, [copy.data], {})),
+      id(primary),
+      copy,
+    );
+  expect(losses({})).toEqual([]);
+  expect(losses({ birthday: "1980-01-01" })).toEqual(["birthday"]);
+  expect(losses({ photo: "https://b.example/own.jpg" })).toEqual(["photo"]);
+});
+
+describe("merged-away contacts go to Trash", () => {
+  const trashed = (controller: ContactsController) =>
+    controller.getSnapshot().data.trash.map((item) => item.data);
+
+  it("keeps each whole contact and its labels there, and can restore it after a reload", async () => {
+    const { controller, make } = await harness({ listed: true });
+    await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {});
+    expect(trashed(controller)).toEqual([
+      expect.objectContaining({
+        original: COPY,
+        labels: [`${WORK}#this`],
+        contact: expect.objectContaining({ name: "Alice Smith", note: "Second copy" }),
+      }),
+    ]);
+    const reopened = make();
+    await reopened.refresh();
+    await reopened.restoreTrash(reopened.getSnapshot().data.trash[0]?.url as string);
+    expect((await reopened.model.loadContact(COPY)).data.note).toBe("Second copy");
+    expect(await members(reopened, WORK)).toContain(`${COPY}#this`);
+    expect(trashed(reopened)).toEqual([]);
+  });
+
+  it("takes the copies out of Trash when the merge is undone", async () => {
+    const { controller, pod } = await harness({ listed: true });
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${CAROL}#this`], {});
+    if (!token) throw new Error("No undo");
+    expect(trashed(controller)).toHaveLength(2);
+    await controller.undoMerge(token);
+    expect(trashed(controller)).toEqual([]);
+    expect([...pod.files.keys()].filter((url) => url.includes("/.trash/"))).toEqual([]);
+  });
+
+  it("undoes a merge that kept no copies in Trash", async () => {
+    const { controller, pod } = await harness({ listed: true });
+    const token = await controller.merge(`${ALICE}#this`, [`${COPY}#this`], {});
+    if (!token) throw new Error("No undo");
+    // Recorded before merges used Trash.
+    const duplicates = token.duplicates.map(({ trash: _trash, ...duplicate }) => duplicate);
+    await controller.undoMerge({ ...token, duplicates });
+    expect(pod.files.has(COPY)).toBe(true);
+  });
+
+  it("changes no contact when a copy can't be put in Trash", async () => {
+    const { controller, pod } = await harness();
+    const before = [ALICE, COPY, WORK, PEOPLE].map((url) => pod.files.get(url)?.body);
+    pod.fail = (url, method) =>
+      url.includes("/.trash/") && method === "PUT"
+        ? new Response(null, { status: 507 })
+        : undefined;
+    await expect(controller.merge(`${ALICE}#this`, [`${COPY}#this`], {})).rejects.toThrow();
+    expect([ALICE, COPY, WORK, PEOPLE].map((url) => pod.files.get(url)?.body)).toEqual(before);
+  });
+
+  it("leaves no copy of a contact that a conflict kept", async () => {
+    const { controller, pod } = await harness();
+    pod.fail = (url, method) => {
+      if (url === COPY && method === "DELETE")
+        pod.seed(COPY, String(pod.files.get(COPY)?.body), '"edited"');
+      return undefined;
+    };
+    await expect(controller.merge(`${ALICE}#this`, [`${COPY}#this`], {})).rejects.toMatchObject(
+      conflict,
+    );
+    expect(pod.files.has(COPY)).toBe(true);
+    expect([...pod.files.keys()].filter((url) => url.includes("/.trash/"))).toEqual([]);
+  });
+
+  it("stops, changing nothing, when Trash answers that a copy is already there", async () => {
+    const { controller, pod } = await harness();
+    pod.fail = (url, method) =>
+      url.includes("/.trash/") && method === "PUT"
+        ? new Response(null, { status: 412 })
+        : undefined;
+    const alice = pod.files.get(ALICE)?.body;
+    await expect(
+      controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${CAROL}#this`], {}),
+    ).rejects.toMatchObject(conflict);
+    expect(pod.files.get(ALICE)?.body).toBe(alice);
+    expect([pod.files.has(COPY), pod.files.has(CAROL)]).toEqual([true, true]);
+  });
+
+  it("finishes a merge begun before merges used Trash, without repeating a delete", async () => {
+    const { controller, pod, intents, storage, make } = await harness({ listed: true });
+    pod.fail = (url, method) =>
+      url === CAROL && method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
+    await expect(
+      controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${CAROL}#this`], {}),
+    ).rejects.toMatchObject({ outcome: "pending" });
+    const [intent] = intents();
+    if (!intent?.duplicates) throw new Error("Not journaled");
+    expect(intent.completed).toContain(`delete:${COPY}`);
+    for (const duplicate of intent.duplicates) delete duplicate.trash;
+    intent.completed = intent.completed.filter((step) => !step.startsWith("trash:"));
+    storage.setItem([...storage.values.keys()][0] as string, JSON.stringify(intent));
+    for (const url of [...pod.files.keys()].filter((url) => url.includes("/.trash/")))
+      pod.files.delete(url);
+    pod.fail = undefined;
+    const reopened = make();
+    await reopened.refresh();
+    expect(reopened.getSnapshot().status).toBe("ready");
+    expect(pod.files.has(CAROL)).toBe(false);
+    expect(trashed(reopened).map((item) => item.original)).toEqual([CAROL]);
+  });
+});
+
 describe("journaled contact merge", () => {
   it("writes the merged primary, unions labels and contact points, then deletes the copy", async () => {
     const { controller, pod, storage, errors } = await harness();
@@ -358,7 +655,8 @@ describe("journaled contact merge", () => {
     ]);
     const order: string[] = [];
     pod.fail = (url, method) => {
-      if (method !== "GET") order.push(`${method} ${url.replace(ROOT, "")}`);
+      if (method !== "GET")
+        order.push(`${method} ${url.replace(ROOT, "").replace(/[0-9a-f-]{36}/, "copy")}`);
       return undefined;
     };
     const pending = controller.merge(`${ALICE}#this`, [`${COPY}#this`, `${ALICE}#this`], {
@@ -375,6 +673,8 @@ describe("journaled contact merge", () => {
     });
     await pending;
     expect(order).toEqual([
+      // The copy is safe in Trash before anything changes.
+      "PUT contacts/.trash/copy.ttl",
       "PUT contacts/people/alice.ttl",
       "PUT contacts/people.ttl",
       "PUT contacts/groups/work.ttl",
@@ -566,14 +866,17 @@ describe("journaled contact merge", () => {
       kind: "merge",
       destination: ALICE,
       labels: [WORK],
-      completed: [],
+      completed: [`trash:${COPY}`],
       attempting: "person",
       duplicates: [{ person: { url: COPY }, labels: [WORK] }],
     });
     if (failure === "503") {
       expect(storage.length).toBe(1);
       expect(intents()[0]?.attempting).toBe(`delete:${COPY}`);
-      expect(controller.getSnapshot().status).toBe("error");
+      expect(controller.getSnapshot()).toMatchObject({
+        status: "ready",
+        unfinished: ["“Alice Smith”"],
+      });
     }
     pod.fail = undefined;
     const reopened = make();
@@ -670,19 +973,41 @@ describe("review follow-ups", () => {
         <#other> vcard:fn "Someone" .`,
     });
     const merged = mergeContactData(primary.data, [copy.data], { note: "Chosen away" });
+    // Websites used to be lost with the copy.
+    expect(merged.websites).toEqual(["https://d.example/home"]);
     const document = mergedDocument(primary, merged);
     expect(mergeLosses(document, id(primary), copy)).toEqual([
       "Work label on email PAT@example.org",
-      "birthday",
       "email",
       "https://example.org/custom/",
       "other data in the contact's document",
       "pref on email pat@example.org",
       "street-address on address",
       "type Extra",
-      "website https://d.example/home",
       "x",
     ]);
+    // What an old contact says of every phone is no loss, whatever the kept one says of it.
+    const phoneOf = (name: string, type: string) =>
+      openDocument({
+        url: `${ROOT}contacts/people/${name}.ttl`,
+        etag: '"1"',
+        turtle: `${VCARD_PREFIX} <#this> a vcard:Individual; vcard:fn "Sam"; vcard:hasUID "urn:uuid:${name}";
+          <http://purl.org/dc/terms/created> "2020-01-01T00:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>;
+          vcard:hasTelephone [ a vcard:${type}; vcard:value <tel:+12025550123> ] .`,
+      });
+    const [work, old] = [await phoneOf("sam", "Work"), await phoneOf("sam-old", "Cell")];
+    const same = mergeContactData(work.data, [old.data], {});
+    expect(same.phoneTypes).toEqual({ "tel:+12025550123": ["work"] });
+    expect(mergeLosses(mergedDocument(work, same), id(work), old)).toEqual([]);
+    // Labels on emails are kept without a phone to go with them.
+    const labelled = { name: "Lee", emails: ["mailto:l@example.org"] };
+    expect(
+      mergeContactData(
+        { ...labelled, emailTypes: { "mailto:l@example.org": ["work"] } },
+        [labelled],
+        {},
+      ),
+    ).not.toHaveProperty("phoneTypes");
     // A plain copy whose contact points all carry over loses nothing.
     const plain = await openDocument({
       url: `${ROOT}contacts/people/pat-plain.ttl`,
@@ -805,7 +1130,10 @@ describe("review follow-ups", () => {
   it("resumes an identical unfinished merge instead of planning it again", async () => {
     const { controller, pod, storage } = await pendingIntent();
     const start = pod.requests.length;
-    await controller.merge(`${ALICE}#this`, [`${COPY}#this`], { name: "Alice Smith" });
+    // What the contacts were before it is no longer known, so it offers no undo.
+    expect(
+      await controller.merge(`${ALICE}#this`, [`${COPY}#this`], { name: "Alice Smith" }),
+    ).toBeUndefined();
     const requests = pod.requests.slice(start);
     const firstWrite = requests.findIndex((request) => request.method === "PUT");
     expect(requests.slice(0, firstWrite).map((request) => request.url)).toEqual([ALICE]);

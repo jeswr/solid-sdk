@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { createMemoryCache } from "@jeswr/storage-capabilities/cache";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
 import { createSolidPod, type SolidPod } from "@sparq-org/solid-server";
@@ -56,7 +57,7 @@ export const sparqSolidTarget: ConformanceTarget = {
         body: "",
       });
       if (seeded.status !== 201) throw new Error("Root provisioning failed");
-      const { storage } = await createPodClient({
+      const { storage, description } = await createPodClient({
         fetch: transport,
         storage: root,
         capabilities: createMemoryCache(),
@@ -65,8 +66,14 @@ export const sparqSolidTarget: ConformanceTarget = {
         root,
         webId,
         fetch: transport,
+        // oidc:false has no credentials to omit; every request is the owner's.
+        anonymousFetch: transport,
         storage,
+        description,
         serviceEndpoints: {
+          notifications: `${root}.notifications/WebSocketChannel2023/`,
+          realtimeCollab: `${root}.sync/tickets`,
+          sparql: `${root}sparql`,
           trash: `${root}.trash/`,
           versioning: `${root}.versions/?resource={resource}`,
         },

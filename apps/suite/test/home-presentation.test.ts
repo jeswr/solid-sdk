@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
@@ -12,7 +13,8 @@ import {
   cardView,
   connectedSources,
   connectorsForDomain,
-  greeting,
+  firstName,
+  greetingPeriod,
   itemActions,
   itemTitle,
   parseTypes,
@@ -21,6 +23,7 @@ import {
   serializeTypes,
 } from "../src/apps/home/state/presentation";
 import { typedViewData } from "../src/components/typed-view-data";
+import { formatDay, formatDays } from "../src/lib/dates";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildHomeSeed } from "../src/lib/demo-pod/seed-home";
 import { rdf } from "./home-model/fixtures";
@@ -74,6 +77,53 @@ describe("Home presentation", () => {
     ]);
   });
 
+  const cardOf = async (type: string, body: string, modified?: string) => {
+    const item = fixture(type, "A record", modified);
+    item.dataset = await rdf(`<${item.subject.value}> schema:name "A record"; ${body}.`);
+    return cardView(item, await typedViewData(item.dataset, item.subject)).properties.map(
+      ({ label, values }) => [label, ...values],
+    );
+  };
+  const Stamps = `dct:created "2026-12-24T09:17:00Z"; dct:modified "2026-12-24T09:17:00Z"`;
+  it.each([
+    [
+      "wallet",
+      `schema:expires "2098-09-18T00:00:00Z"; <https://jeswr.org/ns/wallet#issuerName> "Meadowland"`,
+      [
+        ["Expires", formatDay("2098-09-18")],
+        ["From", "Meadowland"],
+      ],
+    ],
+    ["wallet", `schema:expires "2020-01-02"`, [["Expired", formatDay("2020-01-02")]]],
+    ["wallet", `schema:expires "soon"`, []],
+    ["drivers-licence", `schema:validUntil "2098-05-03"`, [["Expires", formatDay("2098-05-03")]]],
+    [
+      "trips",
+      `schema:startDate "2027-01-08"; schema:endDate "2027-01-12"; schema:touristDestination "Lisbon"; schema:description "With Maya"`,
+      [
+        ["Dates", formatDays("2027-01-08", "2027-01-12")],
+        ["Destination", "Lisbon"],
+        ["Description", "With Maya"],
+      ],
+    ],
+    ["trips", `schema:startDate "2027-01-08"`, [["Dates", formatDay("2027-01-08")]]],
+    ["trips", `schema:endDate "2027-01-12"`, []],
+    ["places", `schema:address "1 Quay Street"`, [["Address", "1 Quay Street"]]],
+    ["places", `schema:address " "`, []],
+    ["journal", "", [["Written", formatDay(new Date("2026-12-24T09:17:00Z"))]]],
+    ["recipes", "", []],
+  ])("shows what is useful about %s (%s), never when it was saved", async (type, body, facts) => {
+    expect(await cardOf(type, [body, Stamps].filter(Boolean).join("; "))).toEqual(facts);
+  });
+  it("says when a file was last changed, and nothing when that is unknown", async () => {
+    const changed = "2026-12-21T10:00:00Z";
+    expect(await cardOf("spreadsheets", Stamps, changed)).toEqual([
+      ["Last changed", formatDay(new Date(changed))],
+    ]);
+    expect(await cardOf("presentations", Stamps)).toEqual([]);
+    expect(await cardOf("journal", `schema:text "Hello"`)).toEqual([["Description", "Hello"]]);
+  });
+
   it.each([
     [4, 59, "evening"],
     [5, 0, "morning"],
@@ -83,15 +133,23 @@ describe("Home presentation", () => {
     [18, 0, "evening"],
     [0, 0, "evening"],
   ])("greets at %i:%i", (hour, minute, period) => {
-    expect(greeting(new Date(2026, 0, 1, Number(hour), Number(minute)), " Alice Wilder ")).toBe(
-      `Good ${period}, Alice`,
-    );
-    expect(greeting(new Date(2026, 0, 1, Number(hour), Number(minute)), "  ")).toBe(
-      `Good ${period}`,
-    );
+    expect(greetingPeriod(new Date(2026, 0, 1, Number(hour), Number(minute)))).toBe(period);
+    expect(firstName(" Alice Wilder ")).toBe("Alice");
+    expect(firstName("  ")).toBe("");
   });
   it("parses and serializes URL filters in taxonomy order, preserving an empty selection", () => {
-    expect(parseTypes(null, documents)).toEqual(["files", "docs", "notes", "bookmarks"]);
+    expect(parseTypes(null, documents)).toEqual([
+      "files",
+      "docs",
+      "spreadsheets",
+      "presentations",
+      "whiteboards",
+      "notes",
+      "bookmarks",
+      "recipes",
+      "journal",
+      "websites",
+    ]);
     expect(parseTypes("notes,docs,docs,unknown", documents)).toEqual(["docs", "notes"]);
     expect(parseTypes("", documents)).toEqual([]);
     expect(serializeTypes(["notes", "docs", "unknown"], documents)).toBe("docs,notes");

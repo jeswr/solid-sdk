@@ -6,6 +6,11 @@ import { expect, it } from "vitest";
 import { Doc } from "yjs";
 import { copyDocument } from "../src/apps/docs/editor/copy";
 import { importMarkdown } from "../src/apps/docs/lib/convert/markdown";
+import {
+  embeddedPageSetup,
+  readPageSetup,
+  writePageSetup,
+} from "../src/apps/docs/lib/editor/page-setup";
 import { createDocsStore } from "../src/apps/docs/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
@@ -28,6 +33,13 @@ it("copies owned assets while preserving external Markdown and other-document im
     `![owned](${owned})\n\n![external](${external})\n\n![pasted](${foreign})`,
     "images.md",
   ).json;
+  const thread = new URL("comments/source.ttl", stored.url).href;
+  json.content?.push({
+    type: "paragraph",
+    content: [
+      { type: "text", text: "Quoted text", marks: [{ type: "comment", attrs: { id: thread } }] },
+    ],
+  });
   const copy = await copyDocument(store, stored, session, json);
   expect(copy.data.body).toContain(`${copy.data.assets}owned.png`);
   expect(copy.data.body).toContain(external);
@@ -42,6 +54,8 @@ it("copies owned assets while preserving external Markdown and other-document im
   try {
     await provider.whenSynced;
     const replay = JSON.stringify(yDocToProsemirrorJSON(doc, "prosemirror"));
+    expect(replay).toContain("Quoted text");
+    expect(replay).not.toContain(thread);
     expect(replay).toContain(external);
     expect(replay).toContain(foreign);
     expect(replay).toContain(`${copy.data.assets}owned.png`);
@@ -92,4 +106,44 @@ it("finalizes the same reserved copy after its successful snapshot acknowledgeme
   expect(
     pod.snapshot().resources.filter(([url]) => /lost-ack-copy.*\.ttl$/.test(url)),
   ).toHaveLength(1);
+});
+
+it("resumes a recovery copy without changing paper another tab has since chosen", async () => {
+  const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
+  const session = { storageUrl: DEMO_ROOT, webId: DEMO_WEBID, fetch: pod.fetch } as PodSession;
+  const store = createDocsStore({ podRoot: DEMO_ROOT, webId: DEMO_WEBID, fetchImpl: pod.fetch });
+  const original = await store.create({ title: "Recovery", body: "" });
+  const json = {
+    type: "doc",
+    content: [{ type: "paragraph", content: [{ type: "text", text: "Text" }] }],
+  };
+  const page = { footer: "First" };
+  const recovery: { update: number[] | undefined; onUpdate: (bytes: number[]) => Promise<void> } = {
+    update: undefined,
+    onUpdate: async (bytes) => {
+      recovery.update = bytes;
+    },
+  };
+  const reservation = await copyDocument(store, original, session, json, { page, recovery });
+  const second = new Doc();
+  const provider = new SolidPersistence({
+    doc: second,
+    container: reservation.data.updateLog as string,
+    fetch: pod.fetch,
+  });
+  try {
+    await provider.whenSynced;
+    expect(readPageSetup(second)).toEqual(page);
+    writePageSetup(second, { header: "Shared", footer: "Second" });
+    await provider.flush();
+    const copy = await copyDocument(store, original, session, json, {
+      reservation,
+      page,
+      recovery,
+    });
+    expect(embeddedPageSetup(copy.data.body)).toEqual({ header: "Shared", footer: "Second" });
+  } finally {
+    provider.destroy();
+    second.destroy();
+  }
 });

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, describe, expect, it } from 'vitest';
 import { keyRequest, NEGATIVE_CACHE_TTL_MS } from '../src/cache-policy.js';
 import { CACHE_PROVENANCE_HEADER, cacheProvenance } from '../src/index.js';
@@ -206,5 +207,53 @@ describe('SWR response provenance', () => {
     const result = await handleFetch(new Request(url, { method }), h.deps);
     expect(result.response).toBe(response);
     expect(cacheProvenance(result.response)).toBeNull();
+  });
+});
+
+describe('L11: cross-origin pages can read the provenance header', () => {
+  it('exposes the header on a synthesised response that exposes nothing yet', async () => {
+    const { withCacheProvenance } = await import('../src/cache-policy.js');
+    const out = withCacheProvenance(new Response('x', { status: 200 }), 'hit');
+    expect(out.headers.get('Access-Control-Expose-Headers')).toBe(CACHE_PROVENANCE_HEADER);
+    expect(cacheProvenance(out)).toBe('hit');
+  });
+
+  it('appends to, and preserves, the headers the pod already exposes', async () => {
+    const { withCacheProvenance } = await import('../src/cache-policy.js');
+    const pod = new Response('x', {
+      headers: { 'Access-Control-Expose-Headers': 'Link, ETag,WAC-Allow' },
+    });
+    const out = withCacheProvenance(pod, 'stale');
+    expect(out.headers.get('Access-Control-Expose-Headers')).toBe(
+      `Link, ETag,WAC-Allow, ${CACHE_PROVENANCE_HEADER}`,
+    );
+    // The original response is untouched (it may be immutable).
+    expect(pod.headers.get('Access-Control-Expose-Headers')).toBe('Link, ETag,WAC-Allow');
+  });
+
+  it('does not duplicate a name already exposed, in any case', async () => {
+    const { withCacheProvenance } = await import('../src/cache-policy.js');
+    const pod = new Response('x', {
+      headers: { 'Access-Control-Expose-Headers': 'etag, x-solid-offline-cache' },
+    });
+    const out = withCacheProvenance(withCacheProvenance(pod, 'miss'), 'hit');
+    expect(out.headers.get('Access-Control-Expose-Headers')).toBe('etag, x-solid-offline-cache');
+    expect(cacheProvenance(out)).toBe('hit');
+  });
+
+  it('treats an empty expose list as absent', async () => {
+    const { withCacheProvenance } = await import('../src/cache-policy.js');
+    const pod = new Response('x', { headers: { 'Access-Control-Expose-Headers': ' , ' } });
+    expect(withCacheProvenance(pod, 'miss').headers.get('Access-Control-Expose-Headers')).toBe(
+      CACHE_PROVENANCE_HEADER,
+    );
+  });
+
+  it('serves a cached hit through handleFetch with the header exposed', async () => {
+    const h = await harness([() => turtleResponse('<#a> <#b> <#c> .', { etag: '"v1"' })]);
+    const first = await handleFetch(makeGet(url), h.deps);
+    expect(first.response.headers.get('Access-Control-Expose-Headers')).toContain(
+      CACHE_PROVENANCE_HEADER,
+    );
   });
 });

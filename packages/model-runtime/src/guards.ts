@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /**
  * The guard inventory — the single audited home for the untrusted-input filters
  * that the six hand-written `@jeswr` data-model packages each duplicated. Every
@@ -16,6 +18,20 @@
  * emitted. rdf-serialize instead escapes the lexical input and preserves identity;
  * the composite graph-walk validates lexical safety and follows the exact linked term.
  */
+
+/** SHACL counts Unicode code points. Stop as soon as the answer is known, even for long literals. */
+export function withinLengthBounds(value: string, min = 0, max = Infinity): boolean {
+  // Each code point occupies one or two UTF-16 code units.
+  if (value.length < min || value.length > 2 * max) return false;
+  if (min === 0 && value.length <= max) return true;
+  let count = 0;
+  for (const _ of value) {
+    count += 1;
+    if (count > max) return false;
+    if (count >= min && value.length <= max) return true;
+  }
+  return count >= min;
+}
 
 /** True when an IRI contains bytes unsafe in a Turtle IRIREF. */
 export function hasForbiddenIriCharacters(value: string): boolean {
@@ -91,6 +107,40 @@ export function isXsdName(value: string, kind: "Name" | "NCName" | "NMTOKEN"): b
     first = false;
   }
   return true;
+}
+
+/**
+ * The closed string patterns with a reviewed runtime projection. `upper-alpha-3` is
+ * the projection of exactly the SHACL `sh:pattern "^[A-Z]{3}$"` (the ISO 4217 alphabetic
+ * currency-code SHAPE; membership in the ISO list is domain policy, not checked here).
+ * `time-of-day` is a 24-hour clock time in hours and minutes, `00:00` to `23:59`, the projection
+ * of exactly `^([01][0-9]|2[0-3]):[0-5][0-9]$`, with or without a group around the whole.
+ */
+export const STRING_PATTERNS = ["upper-alpha-3", "time-of-day"] as const;
+export type StringPattern = (typeof STRING_PATTERNS)[number];
+
+/** True for exactly three ASCII uppercase letters (`A`–`Z`), nothing else. */
+export function isUpperAlpha3(value: unknown): value is string {
+  if (typeof value !== "string" || value.length !== 3) return false;
+  for (let i = 0; i < 3; i++) {
+    const c = value.charCodeAt(i);
+    if (c < 0x41 || c > 0x5a) return false;
+  }
+  return true;
+}
+
+/** True for exactly `HH:MM` on a 24-hour clock, in ASCII digits, nothing else. */
+export function isTimeOfDay(value: unknown): value is string {
+  if (typeof value !== "string" || value.length !== 5 || value[2] !== ":") return false;
+  const digit = (i: number) => value.charCodeAt(i) - 0x30;
+  if (![0, 1, 3, 4].every((i) => digit(i) >= 0 && digit(i) <= 9)) return false;
+  return digit(0) * 10 + digit(1) < 24 && digit(3) < 6;
+}
+
+/** Apply a closed {@link StringPattern} to a string value. Unknown patterns fail closed. */
+export function matchesStringPattern(pattern: StringPattern, value: string): boolean {
+  if (pattern === "upper-alpha-3") return isUpperAlpha3(value);
+  return pattern === "time-of-day" ? isTimeOfDay(value) : false;
 }
 
 /** Validate both the resource and its derived subject, preserving lexical identity. */

@@ -1,9 +1,10 @@
+// AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { createRequire } from "node:module";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
-import { ACL, ACP, RDF, RdfNode, serialize } from "../../src/engine/rdf.js";
+import { ACL, ACP, RDF, serialize } from "../../src/engine/rdf.js";
 import { readAcp, writeAcp } from "../../src/engine/systems/acp.js";
 import { translatePolicy } from "../../src/engine/translation.js";
 import { FakePod } from "./fake-pod.js";
@@ -268,7 +269,7 @@ describe("round 2: source dialects and target execution phases", () => {
     const { source, target } = await pods("wac", "acp");
     const dataset = await target.dataset(target.root);
     if (!dataset) throw new Error("Expected ACR");
-    new RdfNode("urn:decoy", dataset, DataFactory).add("urn:metadata", `${ACP}Read`);
+    new RdfNode("urn:decoy", dataset, DataFactory).add("urn:metadata", `${ACL}Read`);
     target.setAcl(target.root, await serialize(dataset));
     for (const implementation of [undefined, "nss"] as const) {
       const plan = await planMigration({
@@ -314,9 +315,9 @@ describe("round 2: source dialects and target execution phases", () => {
       n(root).add(`${ACP}accessControl`, "urn:ac");
       n("urn:ac").add(`${ACP}apply`, "urn:p");
     }
-    n("urn:p").add(`${ACP}allow`, `${ACP}Read`);
+    n("urn:p").add(`${ACP}allow`, `${ACL}Read`);
     if (construct === "self" || construct === "access")
-      n("urn:p").add(`${ACP}allow`, `${ACP}Write`);
+      n("urn:p").add(`${ACP}allow`, `${ACL}Write`);
     n("urn:p").add(`${ACP}allOf`, "urn:m");
     n("urn:m").add(`${ACP}agent`, stranger);
     source.setAcl(file, await serialize(dataset));
@@ -509,3 +510,5 @@ describe("round 2: source dialects and target execution phases", () => {
     expect(() => readAcp(dataset, file, source.acl(file), "css", true)).toThrow("Write/Append");
   });
 });
+
+import { RdfNode } from "./rdf-node.js";

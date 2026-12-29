@@ -10,10 +10,48 @@ import {
   PopoverAnchor,
 } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
+import {
+  Asterisk,
+  AtSign,
+  CalendarDays,
+  CheckSquare,
+  Heading1,
+  Heading2,
+  Heading3,
+  ImagePlus,
+  List,
+  ListOrdered,
+  type LucideIcon,
+  Minus,
+  Quote,
+  SeparatorHorizontal,
+  SquareCode,
+  Table2,
+  TableOfContents,
+} from "lucide-react";
 import { useState } from "react";
 import { runSlash } from "../editor/actions";
-import { filterSlash } from "../lib/editor/logic";
+import { filterSlash, type SlashItem } from "../lib/editor/logic";
 import { EditorPopoverContent } from "./editor-popover-content";
+
+const ICONS: Record<SlashItem, LucideIcon> = {
+  "Heading 1": Heading1,
+  "Heading 2": Heading2,
+  "Heading 3": Heading3,
+  "Bulleted list": List,
+  "Numbered list": ListOrdered,
+  Checklist: CheckSquare,
+  Quote,
+  "Code block": SquareCode,
+  Table: Table2,
+  Image: ImagePlus,
+  "Link to an item": AtSign,
+  "Horizontal rule": Minus,
+  "Page break": SeparatorHorizontal,
+  "Table of contents": TableOfContents,
+  Footnote: Asterisk,
+  Date: CalendarDays,
+};
 export interface SlashPosition {
   from: number;
   to: number;
@@ -71,24 +109,28 @@ export function SlashMenu({
           />
           <CommandList aria-label="Block types">
             <CommandEmpty>No matching blocks</CommandEmpty>
-            {filterSlash(query).map((item) => (
-              <CommandItem
-                key={item}
-                value={item}
-                onSelect={() => {
-                  close();
-                  editor
-                    .chain()
-                    .focus()
-                    .deleteRange({ from: position.from, to: position.to })
-                    .setMeta("docsSlashClosed", true)
-                    .run();
-                  runSlash(editor, item, image);
-                }}
-              >
-                {item}
-              </CommandItem>
-            ))}
+            {filterSlash(query).map((item) => {
+              const Icon = ICONS[item];
+              return (
+                <CommandItem
+                  key={item}
+                  value={item}
+                  onSelect={() => {
+                    close();
+                    editor
+                      .chain()
+                      .focus()
+                      .deleteRange({ from: position.from, to: position.to })
+                      .setMeta("docsSlashClosed", true)
+                      .run();
+                    runSlash(editor, item, image);
+                  }}
+                >
+                  <Icon aria-hidden="true" size={18} />
+                  {item}
+                </CommandItem>
+              );
+            })}
           </CommandList>
         </Command>
       </EditorPopoverContent>

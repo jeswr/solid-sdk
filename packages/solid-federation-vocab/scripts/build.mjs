@@ -178,7 +178,7 @@ for (const [file, slug, ctx, base] of [
 }
 
 // =============================================================================
-// 5 — SECTOR ONTOLOGIES (gUFO Core + the 9 sectors). Served from docs/sectors/
+// 5 — SECTOR ONTOLOGIES (gUFO Core and sector ontologies). Served from docs/sectors/
 // (+ docs/core.*) so the namespace routes …/core and …/sectors/<x> resolve by conneg:
 //   text/turtle        -> <slug>.ttl
 //   application/ld+json -> <slug>-context.jsonld
@@ -205,12 +205,7 @@ const ONTOS = [
     "fin",
     "https://jeswr.org/ns/sectors/finance#",
   ],
-  [
-    "sectors/health/health.ttl",
-    "sectors/health",
-    "health",
-    "https://jeswr.org/ns/sectors/health#",
-  ],
+  ["sectors/health/health.ttl", "sectors/health", "health", "https://jeswr.org/ns/sectors/health#"],
   [
     "sectors/health/diet/diet.ttl",
     "sectors/health/diet",
@@ -236,12 +231,7 @@ const ONTOS = [
     "drawing",
     "https://jeswr.org/ns/sectors/drawing#",
   ],
-  [
-    "sectors/social/social.ttl",
-    "sectors/social",
-    "social",
-    "https://jeswr.org/ns/sectors/social#",
-  ],
+  ["sectors/social/social.ttl", "sectors/social", "social", "https://jeswr.org/ns/sectors/social#"],
   [
     "sectors/bookmarks/bookmarks.ttl",
     "sectors/bookmarks",
@@ -330,7 +320,9 @@ function indexOntology(ttl, route, ns) {
 }
 
 /** A minimal JSON-LD @context for an ontology: prefix + each local term. */
-function contextFor(prefix, ns, terms) {
+function contextFor(turtlePrefix, ns, terms) {
+  // Preserve the JSON-LD keyword alias even when the Turtle prefix is "id".
+  const prefix = turtlePrefix === "id" ? "identity" : turtlePrefix;
   const ctx = {
     "@version": 1.1,
     "@protected": true,
@@ -364,6 +356,10 @@ function contextFor(prefix, ns, terms) {
 function ontologyHtml(route, prefix, ns, terms, depth) {
   const up = "../".repeat(depth) || "./"; // relative path back to docs/ root
   const slug = route.split("/").pop();
+  const imported =
+    route === "core"
+      ? '<a href="http://purl.org/nemo/gufo#">gUFO</a>'
+      : `the <a href="${up}core.html">Solid Core</a>`;
   const rows = terms
     .map(
       (t) =>
@@ -389,7 +385,7 @@ function ontologyHtml(route, prefix, ns, terms, depth) {
   </head>
   <body>
     <h1><code>https://jeswr.org/ns/${route}#</code></h1>
-    <p>Prefix <code>${prefix}:</code> · a gUFO-based ontology in the @jeswr Solid federation; imports the <a href="${up}core.html">Solid Core</a>.</p>
+    <p>Prefix <code>${prefix}:</code> · a gUFO-based ontology in the @jeswr Solid federation; imports ${imported}.</p>
     <p class="warn">⚠️ <strong>Experimental</strong> — AI-agent-generated (Claude Opus 4.8, @jeswr PSS agent); under active development, not production-hardened.</p>
     <p>Other representations: <a href="${slug}.ttl">Turtle</a> · <a href="${slug}-context.jsonld">JSON-LD context</a> · <a href="${up}">index</a></p>
     <h2>Terms (${terms.length})</h2>

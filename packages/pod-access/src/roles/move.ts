@@ -73,6 +73,8 @@ function roleOptions(
     ...options,
     kind: container ? "folder" : (options.kind ?? "resource"),
     ownOnly: true,
+    // A move re-applies existing access; it is not a share, so it never announces.
+    notify: false,
     fetch: async (input, init) => {
       signal?.throwIfAborted();
       return transport(input, { ...init, ...(signal ? { signal } : {}) });

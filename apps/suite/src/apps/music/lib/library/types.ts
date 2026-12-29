@@ -28,6 +28,9 @@ export interface LibraryAlbum {
   readonly compilation: boolean;
   readonly tracks: readonly LibraryTrack[];
   readonly durationSeconds: number | undefined;
+  readonly year?: number;
+  /** Cover art, wherever the source keeps it; showing it still follows the artwork setting. */
+  readonly imageUrl?: string;
 }
 
 export interface LibraryArtist {

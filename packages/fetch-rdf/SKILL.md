@@ -14,6 +14,17 @@ description: Use when fetching or parsing RDF with @jeswr/fetch-rdf, handling Rd
 
 `@jeswr/fetch-rdf` lives in `packages/fetch-rdf`. Workspace consumers use `workspace:*`; the standalone `jeswr/fetch-rdf` repository is a read-only build mirror.
 
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+
+> **Which version this skill describes.** Everything here describes the workspace source in
+> `packages/fetch-rdf`. Its `package.json` still says `0.1.0`, but the `@jeswr/fetch-rdf@0.1.0`
+> on npm is an older build (checked 2026-11-18): it exports `DEFAULT_ACCEPT` and takes an
+> `accept` option, accepts only string bodies, declares Node `>=20`, returns no `headers`, and
+> has none of `parseRdfSync`, `createFetchDocumentLoader`, the `engine` option, or the size,
+> quad, term and depth budgets below. Use the workspace package (`workspace:*`). Outside
+> this workspace the current code is not yet available (check the mirror for a `Mirror-Of:` commit; npm
+> publishing is deferred), so do not rely on the npm build for untrusted input.
+
 ```ts
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 
@@ -33,10 +44,14 @@ const etag = headers.get("etag");
   and streams require `parseRdf`. No transport or remote context loads occur.
   Use `onQuad` for document order (including duplicates); discard observations on
   failure. Iterating the returned store can reorder values and deduplicate quads.
+  Set `incremental: true` to apply the budgets while lexing, so a large body cannot
+  build a full token array before the quad and term limits run.
 - Inject the correct fetch explicitly at security boundaries. Do not assume a patched global when code can run before auth initialization or against a foreign origin.
 - Retain the returned ETag for conditional writes. Handle `null` for servers that do not supply one.
 - Branch on `RdfFetchError` and its structured status fields; do not string-match error messages.
 - Pass the resource URL as `baseIRI` when parsing relative RDF identifiers.
+- Blank node labels are per document: a parse never keeps the label written in the body, so
+  datasets can be combined, and code must not look a node up by its original label.
 - Treat the returned dataset as RDF/JS `DatasetCore`; wrap it with package or local `@rdfjs/wrapper` accessors.
 - `DatasetCore`, `Quad` and `Term` are re-exported as types, so layered packages can name them in
   public declarations without their own `@rdfjs/types` dependency.
@@ -52,13 +67,20 @@ only bundled allowlisted contexts; this package does not bundle contexts itself.
 
 Pass `engine` to opt into `RdfEngine.parse`; fetch-rdf buffers stream input on this
 path and returns the engine dataset as `DatasetCore`. The default path still returns
-an N3 Store and streams input. The caller owns and disposes the engine; fetch-rdf
+an N3 Store. It streams N3-family input and buffers JSON-LD. The caller owns and disposes the engine; fetch-rdf
 uses its own structural `RdfParser` interface and has no production or type
 dependency on rdf-engine. `documentLoader` applies only to the default JSON-LD parser:
 Sparq 0.1.5 rejects remote contexts. Use real Node WASM in parser parity tests.
 Those tests live in `tools/fetch-rdf-engine-tests`, a private workspace that
 depends on both packages; keep the engine dependency out of fetch-rdf's manifest
 to avoid the `fetch-rdf → rdf-engine → solid-odrl → fetch-rdf` workspace cycle.
+
+<!-- AUTHORED-BY Codex GPT-6 -->
+The default parser accepts an optional RDF/JS `factory` and `storeFactory`, which must
+return a fresh empty N3 Store. Supply matching factories when term spelling must
+survive store reads. Construction budgets still wrap the supplied term factory;
+discard any partially populated custom store after failure. Both hooks also work
+with `parseRdfSync` and are ignored by the opt-in engine path.
 
 ### Agent persona
 
@@ -71,12 +93,15 @@ Orchestration: `.claude/agents/solid-app-orchestration.md`.
 # @jeswr/fetch-rdf — fetch + parse Solid RDF
 
 The only sanctioned way to GET and parse a Solid RDF resource (companion guide:
-[`AGENTS.md`](../../AGENTS.md)). One HTTP GET + content-type-dispatched parse, returning an
+[`docs/guide`](../../docs/guide/README.md)). One HTTP GET + content-type-dispatched parse, returning an
 in-memory dataset plus the validators you need for conditional writes. Never parse RDF inline
-(`new Parser().parse(await res.text())`) and never use `rdf-parse`.
+(`new Parser().parse(await res.text())`) and never use `rdf-parse`. The one exception is a page
+with no build step, which cannot bundle this package: there the
+[solid-object skill's bounded N3.js recipe](../../skills/solid-object/SKILL.md#no-build-browser-page)
+applies (timeout, `res.ok` and content-type check, byte cap, then parse).
 
 ```sh
-npm install @jeswr/fetch-rdf      # deps (content-type, jsonld-streaming-parser, n3) come with it
+npm install @jeswr/fetch-rdf      # npm still serves the older 0.1.0 build: see the version note above
 ```
 
 Pure ESM, Node ≥24. Workspace dependencies use `workspace:*`.
@@ -119,6 +144,7 @@ There is no `accept` option or exported `DEFAULT_ACCEPT`.
 | `maxTermLength` | 1,048,576 | Characters per expanded term value, including graph and datatype IRIs. |
 | `maxTotalTermLength` | 67,108,864 | Aggregate constructed term characters and aggregate term values across quads (each bounded independently), including repeats, datatype IRIs and language tags. |
 | `maxContextRequests` | 32 | Per-parse context load attempts after in-flight coalescing, including nested contexts. |
+| `maxContextTerms` | 8,000,000 | Terms copied while applying JSON-LD contexts, inherited terms included. |
 | `maxContextConcurrency` | 4 | Simultaneous context loads per parse; excess loads queue. |
 
 Limits are finite nonnegative integers; concurrency must be positive. Character
@@ -126,8 +152,7 @@ counts use UTF-16 code units. Budget violations throw `RdfFetchError` with
 `code: "PARSE_LIMIT"` and cancel the input. The data factory checks term construction and
 quad budgets before expansion/output buffering. Fixed parser vocabulary constants
 created during initialization are excluded from the construction count. JSON depth
-is scanned on raw text before each chunk reaches the JSON-LD parser, retaining string
-and escape state across chunks. The context helper scans while reading before
+is scanned on raw text while buffering, retaining string and escape state across chunks. The context helper scans while reading before
 `JSON.parse`; custom-loader results are copied into plain JSON data (own enumerable properties only) with the depth checked during the copy, and the parser receives only that copy.
 The engine path gets byte-capped input, applies its own parse limits, and its result
 is checked against `maxQuads`. Term-length and JSON-depth budgets apply only to the
@@ -178,13 +203,31 @@ const parsed = await parseRdf(turtle, "text/turtle", { baseIRI: resourceUrl });
 
 A null content type defaults to Turtle. Supported formats are `text/turtle`,
 `application/n-triples`, `application/n-quads`, `application/trig` (n3) and
-`application/ld+json` (jsonld-streaming-parser). No RDF/XML.
+`application/ld+json` (buffered JSON-LD expansion). No RDF/XML.
+
+JSON-LD uses a local implementation of the JSON-LD 1.1 Expansion Algorithm and
+emits RDF quads from the expanded document. `jsonld-context-parser` processes
+contexts. `canonicalize` serializes `@json` literals. Map containers, scoped contexts,
+property indexes and named graphs are covered by regression tests. `@direction`
+is preserved in RDF 1.2 literals; numbers and booleans stay undirected.
+Language maps use only their term's explicit direction, as the previous reader did.
+JSON-LD-star is outside JSON-LD 1.1: `@annotation` is ignored like other unknown
+keywords, and a node as `@id` is refused.
+Conflicting `@index` values on the same node are accepted because `@index` has no RDF output.
+
+JSON-LD bodies are buffered under `maxBytes` and `maxJsonDepth`, then read with
+`JSON.parse`. The last duplicate JSON key wins. Quads arrive after the whole body
+has been read. An array of graphs in a `@graph` and `@index` container with an
+index property is now accepted. Empty nodes in graph containers keep their links.
+Empty bodies and bodies containing only JSON whitespace give an empty dataset.
+Malformed JSON is reported when the body ends. A stalled body ends on the caller's
+abort, deadline or byte limit. Turtle streaming is unchanged.
 
 ## What this package does NOT do
 
 - **No writes.** The write path is yours: mutate the dataset through `@rdfjs/wrapper` typed
   accessors, serialise with `n3.Writer`, conditional `PUT` with `If-Match: <etag>` — see
-  `AGENTS.md` §Writing data.
+  [guide chapter 4, Edit a resource](../../docs/guide/04-reading-and-writing.md#edit-a-resource).
 - **No wrapping.** Feed `dataset` to `@solid/object` / your `TermWrapper` subclasses
   (`new WebIdDataset(dataset, DataFactory)`) — see the `solid-object` skill.
 

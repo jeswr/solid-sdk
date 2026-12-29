@@ -1,10 +1,13 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { TooltipProvider, tokens } from "@jeswr/suite-ui";
+import { DirectionProvider, TooltipProvider, tokens } from "@jeswr/suite-ui";
 import { Editor } from "@tiptap/react";
 import { createRef, createElement as h, type ReactElement, useEffect, useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -25,6 +28,7 @@ import { InlineTitle } from "../src/apps/docs/components/inline-title";
 import { PageCanvas } from "../src/apps/docs/components/page-canvas";
 import { editorActions } from "../src/apps/docs/editor/actions";
 import { baseExtensions } from "../src/apps/docs/editor/extensions";
+import { chooseOption } from "./helpers/docs-select";
 
 // Reuse the suite's installed RTL instead of adding application dependencies.
 const requireUi = createRequire(resolve(process.cwd(), "../../packages/suite-ui/package.json"));
@@ -226,6 +230,68 @@ it("stages typing, commits on Enter/blur and restores the focused title with Esc
   expect(input.getAttribute("maxlength")).toBe("200");
 });
 
+it("moves between closed and open menus in right-to-left order", async () => {
+  render(h(DirectionProvider, { dir: "rtl" }, h(EditorMenubar, props(create()))));
+  await act(() => menuitem("File").focus());
+  key(menuitem("File"), "ArrowLeft");
+  expect(document.activeElement).toBe(menuitem("Edit"));
+  key(menuitem("Edit"), "ArrowRight");
+  expect(document.activeElement).toBe(menuitem("File"));
+  await openMenu("File");
+  key(screen.getByRole("menu"), "ArrowLeft");
+  await vi.waitFor(() => expect(screen.queryByRole("menuitem", { name: /^Undo/ })).not.toBeNull());
+  key(screen.getByRole("menu"), "ArrowRight");
+  await vi.waitFor(() => expect(screen.queryByRole("menuitem", { name: "Rename" })).not.toBeNull());
+});
+
+it("moves between colours in right-to-left order without reversing up and down", async () => {
+  render(
+    h(
+      DirectionProvider,
+      { dir: "rtl" },
+      h(ColourGrid, { value: null, label: "Text colour", choose: vi.fn() }),
+    ),
+  );
+  const red = screen.getByRole("gridcell", { name: "Red" });
+  await act(() => red.focus());
+  key(red, "ArrowLeft");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Orange");
+  key(document.activeElement as Element, "ArrowDown");
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Blue");
+});
+
+it("follows a right-to-left formatting toolbar", async () => {
+  const editor = create();
+  render(
+    h(
+      DirectionProvider,
+      { dir: "rtl" },
+      h(
+        TooltipProvider,
+        null,
+        h(EditorToolbar, {
+          editor,
+          actions: props(editor).actions,
+          mac: false,
+          online: true,
+          zoom: 100,
+          setZoom: vi.fn(),
+          print: vi.fn(),
+        }),
+      ),
+    ),
+  );
+  await act(() => {
+    sizes[0]?.([{ contentRect: { width: 1800 } }] as ResizeObserverEntry[], {} as ResizeObserver);
+  });
+  const bold = button("Bold");
+  await act(() => bold.focus());
+  key(bold, "ArrowLeft");
+  expect(document.activeElement).toBe(button("Italic"));
+  key(button("Italic"), "ArrowRight");
+  expect(document.activeElement).toBe(bold);
+});
+
 it("gives the menubar one Tab stop, arrow/Home/End traversal and typeahead", async () => {
   const editor = create();
   render(h(EditorMenubar, props(editor)));
@@ -338,6 +404,23 @@ it("leaves focus where the person clicked after dismissing a menu outside", asyn
   outside.remove();
 });
 
+it("keeps the caret in the document when typing resumes as a menu closes", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor)));
+  document.body.append(editor.view.dom);
+  try {
+    await openMenu("Edit");
+    key(document.activeElement as Element, "Escape");
+    // A writer can start typing before the menu has restored focus.
+    await act(() => editor.view.focus());
+    await vi.waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(document.activeElement).toBe(editor.view.dom);
+  } finally {
+    editor.view.dom.remove();
+  }
+});
+
 it("ignores a stale close from a menu the bar already switched away from", () => {
   expect(openMenuAfter(null, "File", true)).toBe("File");
   expect(openMenuAfter("File", "Edit", true)).toBe("Edit");
@@ -401,7 +484,12 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
   const editor = create();
   const input = document.createElement("input");
   document.body.append(input);
-  const options = props(editor, { rename: () => input.focus() });
+  const options = props(editor, {
+    rename: () => input.focus(),
+    fromTemplate: vi.fn(),
+    pageSetup: vi.fn(),
+    saveTemplate: vi.fn(),
+  });
   render(h(EditorMenubar, options));
   await openMenu("File");
   expect(screen.getByRole("menuitem", { name: "New" }).getAttribute("href")).toBe("/docs/new");
@@ -409,8 +497,11 @@ it("runs file actions after menus close and preserves keyboard focus for Rename"
   await selectItem("Rename");
   expect(document.activeElement).toBe(input);
   for (const [label, callback] of [
+    ["From template…", options.fromTemplate],
+    ["Page setup…", options.pageSetup],
     ["Make a copy", options.copy],
-    ["Move to trash", options.remove],
+    ["Save as template", options.saveTemplate],
+    ["Delete", options.remove],
     ["Import to replace…", options.importFile],
     ["Print Ctrl+P", options.print],
   ] as const) {
@@ -499,6 +590,8 @@ it("disables mutation commands for view-only documents and handles absent option
   const options = props(editor, { readOnly: true, draft: true, online: false, actions: [] });
   render(h(EditorMenubar, options));
   await openMenu("File");
+  expect(screen.queryByRole("menuitem", { name: "From template…" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Save as template" })).toBeNull();
   expect(menuitem("Rename").hasAttribute("data-disabled")).toBe(true);
   expect(menuitem("Make a copy").hasAttribute("data-disabled")).toBe(true);
   key(screen.getByRole("menu"), "Escape");
@@ -513,9 +606,7 @@ it("edits font family and point size with typing, bounds, steppers and reset", a
   const editor = create();
   editor.commands.selectAll();
   const view = render(h("div", null, h(FontSelect, { editor }), h(FontSizeControl, { editor })));
-  fireEvent.change(screen.getByRole("combobox", { name: "Font family" }), {
-    target: { value: "Georgia, serif" },
-  });
+  await chooseOption("Font family", "Georgia");
   expect(editor.getAttributes("textStyle").fontFamily).toBe("Georgia, serif");
   const size = screen.getByRole("spinbutton", { name: "Font size in points" }) as HTMLInputElement;
   fireEvent.change(size, { target: { value: "14" } });
@@ -551,6 +642,38 @@ it("edits font family and point size with typing, bounds, steppers and reset", a
     fireEvent.click(value === "6pt" ? button("Decrease font size") : button("Increase font size"));
     expect(editor.getAttributes("textStyle").fontSize).toBe(value);
   }
+});
+
+it("shows the size a heading is drawn at, and steps from it", () => {
+  const editor = create();
+  const control = () => h("div", null, h(FontSizeControl, { editor }));
+  const view = render(control());
+  const size = screen.getByRole("spinbutton", { name: "Font size in points" }) as HTMLInputElement;
+  expect(size.value).toBe("11");
+  for (const [level, points] of [
+    [1, "24"],
+    [2, "18"],
+    [3, "14"],
+  ] as const) {
+    editor.commands.setHeading({ level });
+    view.rerender(control());
+    expect(size.value).toBe(points);
+  }
+  editor.commands.selectAll();
+  fireEvent.click(button("Increase font size"));
+  expect(editor.getAttributes("textStyle").fontSize).toBe("15pt");
+});
+
+it("applies a typed size when the field is left, and lets focus go where it was sent", () => {
+  const editor = create();
+  editor.commands.selectAll();
+  render(h(FontSizeControl, { editor }));
+  const size = screen.getByRole("spinbutton", { name: "Font size in points" });
+  const focus = vi.spyOn(editor.view, "focus");
+  fireEvent.change(size, { target: { value: "13" } });
+  fireEvent.blur(size);
+  expect(editor.getAttributes("textStyle").fontSize).toBe("13pt");
+  expect(focus).not.toHaveBeenCalled();
 });
 
 it("offers a labelled colour grid with arrows, Home/End, selection and Reset", async () => {
@@ -646,11 +769,8 @@ it("counts the selection or document in a dialog and retains the typing-count pr
   const setPinned = vi.fn();
   const view = render(h(CountPopover, { editor, close: vi.fn(), pinned: false, setPinned }));
   expect(screen.getByRole("dialog", { name: "Word count" })).toBeDefined();
-  expect(screen.getByRole("combobox", { name: "Count scope" }).getAttribute("value")).toBeNull();
   expect(document.querySelector("dd")?.textContent).toBe("2");
-  fireEvent.change(screen.getByRole("combobox", { name: "Count scope" }), {
-    target: { value: "document" },
-  });
+  await chooseOption("Count scope", "Whole document");
   expect(document.querySelector("dd")?.textContent).toBe("3");
   fireEvent.click(screen.getByRole("checkbox", { name: "Show while typing" }));
   expect(setPinned).toHaveBeenCalledWith(true);
@@ -682,7 +802,7 @@ it("scales and reserves page geometry as content grows and bounds zoom to 50–2
   expect(scale.style.getPropertyValue("--docs-zoom")).toBe("0.5");
 });
 
-it("keeps the page on the light paper palette in every theme", () => {
+it("gives the page the light paper palette, which only a dark screen covers", () => {
   document.documentElement.classList.add("dark");
   const view = render(h(PageCanvas, { zoom: 100, title: "Paper" }, h("p", null, "Ink")));
   const page = screen.getByRole("article", { name: "Document page" });
@@ -691,8 +811,107 @@ it("keeps the page on the light paper palette in every theme", () => {
   expect(page.style.getPropertyValue("--surface")).not.toBe(
     tokens.find((token) => token.name === "--surface")?.dark,
   );
+  expect(page.style.getPropertyValue("--docs-paper-ink")).toBe(
+    page.style.getPropertyValue("--foreground"),
+  );
+  expect(page.dataset.paper).toBeUndefined();
+  view.rerender(h(PageCanvas, { zoom: 100, title: "Paper", light: true }, h("p", null, "Ink")));
+  expect(page.dataset.paper).toBe("light");
   view.unmount();
   document.documentElement.classList.remove("dark");
+});
+
+it("takes every colour the page uses from the theme on a dark screen", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
+  const rule = css.slice(css.indexOf('html.dark .docs-page:not([data-paper="light"]) {'));
+  const dark = rule.slice(0, rule.indexOf("}"));
+  // The text and the sheets use the same paper colour, even over a dark surround.
+  const separate = css.slice(css.indexOf(".docs-page-scale[data-pages] > .docs-page {"));
+  expect(separate.slice(0, separate.indexOf("}"))).toContain("background: var(--surface)");
+  const sheets = separate.slice(separate.indexOf(".docs-page-scale[data-pages] .docs-sheets {"));
+  expect(sheets.slice(0, sheets.indexOf("}"))).toContain("background: var(--docs-page-surround)");
+  // Colours of the apps, projects and people are the same marks on any ground.
+  const own = /^--(app|presence|project|rail|glyph)\b/;
+  for (const { name, category } of tokens)
+    if (category === "colour" && !own.test(name) && name !== "--background")
+      expect(dark).toContain(`${name}: inherit !important;`);
+});
+
+it("marks chosen colours for the screen and leaves them out of the document's HTML", () => {
+  const editor = create();
+  const red = `rgb${"("}192, 0, 0)`;
+  const html = `<p><span style="color: ${red}">Red</span> <span style="background-color: rgb${"("}255, 230, 120)">Lit</span> <span style="background-color: rgb${"("}255, 255, 255)">Pasted</span> <span style="font-size: 20pt">Big</span></p>`;
+  editor.commands.setContent(html);
+  const [ink, lit, pasted, big] = editor.view.dom.querySelectorAll<HTMLElement>("span");
+  expect(ink?.style.getPropertyValue("--docs-ink")).toBe(red);
+  expect(ink?.style.color).toBe(red);
+  expect(lit?.dataset.docsFill).toBe("colour");
+  expect(pasted?.dataset.docsFill).toBe("paper");
+  expect({ ...big?.dataset }).toEqual({});
+  expect(editor.getHTML()).toContain(`color: ${red}`);
+  expect(editor.getHTML()).not.toContain("docs-");
+});
+
+it("offers separate sheets in supporting browsers and explains pageless view elsewhere", async () => {
+  const editor = create();
+  const setPageView = vi.fn();
+  const menu = (supported: boolean) =>
+    h(EditorMenubar, props(editor, { pageView: { view: "pageless", supported }, setPageView }));
+  const view = render(menu(false));
+  await openMenu("View");
+  const pages = () => screen.getByRole("menuitemradio", { name: "Pages" });
+  expect(pages().hasAttribute("data-disabled")).toBe(true);
+  expect(screen.getByText("This browser can’t show separate pages yet.")).toBeTruthy();
+  view.rerender(menu(true));
+  expect(pages().hasAttribute("data-disabled")).toBe(false);
+  fireEvent.click(pages());
+  expect(setPageView).toHaveBeenCalledWith("pages");
+});
+
+it("keeps unavailable commands disabled while editing a footnote", async () => {
+  const editor = create();
+  render(h(EditorMenubar, props(editor, { note: create(), actions: [] })));
+  await openMenu("Format");
+  expect(menuitem("Paragraph styles").hasAttribute("data-disabled")).toBe(true);
+  expect(menuitem("Text").hasAttribute("data-disabled")).toBe(false);
+  await openSub("Text");
+  expect(menuitem("Bold").hasAttribute("data-disabled")).toBe(true);
+});
+
+it("offers a light page in the View menu only while the suite is dark", async () => {
+  const setLightPage = vi.fn();
+  const options = props(create());
+  const view = render(h(EditorMenubar, { ...options, setLightPage }));
+  await openMenu("View");
+  const choice = screen.getByRole("menuitemcheckbox", { name: "Light page" });
+  expect(choice.getAttribute("aria-checked")).toBe("false");
+  fireEvent.click(choice);
+  expect(setLightPage).toHaveBeenCalledWith(true);
+  view.rerender(h(EditorMenubar, options));
+  await openMenu("View");
+  expect(screen.queryByRole("menuitemcheckbox", { name: "Light page" })).toBeNull();
+});
+
+it("passes the keys that move between controls on from the font size, except in a menu", () => {
+  const moved = vi.fn();
+  const field = (role: string) =>
+    h(
+      "div",
+      { role, onKeyDown: (event: { key: string }) => moved(event.key) },
+      h(TooltipProvider, null, h(FontSizeControl, { editor: create() })),
+    );
+  const view = render(field("toolbar"));
+  const press = () => {
+    moved.mockClear();
+    const size = screen.getByRole("spinbutton", { name: "Font size in points" });
+    for (const name of ["ArrowLeft", "ArrowRight", "Home", "End", "ArrowUp", "4", "Tab"])
+      key(size, name);
+    return moved.mock.calls.flat();
+  };
+  expect(press()).toEqual(["ArrowLeft", "ArrowRight", "Home", "End", "Tab"]);
+  view.unmount();
+  render(field("menu"));
+  expect(press()).toEqual(["Tab"]);
 });
 
 it("keeps the default page height where ResizeObserver is unavailable", () => {
@@ -717,9 +936,13 @@ it("disables File > Share for read-only documents with an accessible explanation
   expect(options.share).not.toHaveBeenCalled();
 });
 
-it("keeps one provenance marker on the shared dialog styles", () => {
+it("keeps one provenance marker on Drive's scoped sharing list styles", () => {
   const css = readFileSync(resolve(process.cwd(), "src/app/globals.css"), "utf8");
-  const sharingStyles = css.slice(css.indexOf("/* AUTHORED-BY Codex GPT-6.1: Drive and Docs"));
+  const start = css.indexOf(
+    "/* AUTHORED-BY Codex GPT-6.1: Drive's scope-aware sharing editor lists. */",
+  );
+  expect(start).toBeGreaterThanOrEqual(0);
+  const sharingStyles = css.slice(start, css.indexOf(".drv-share-person {", start));
   expect(sharingStyles.match(/AUTHORED-BY/g)).toHaveLength(1);
 });
 
@@ -751,7 +974,6 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   const options = props(editor);
   const setZoom = vi.fn();
   const print = vi.fn();
-  const toggleOutline = vi.fn();
   const view = render(
     h(
       TooltipProvider,
@@ -764,7 +986,6 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
         zoom: 100,
         setZoom,
         print,
-        toggleOutline,
       }),
     ),
   );
@@ -775,8 +996,7 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   const labels = [...toolbar.querySelectorAll("button,select,input")].map((control) =>
     control.getAttribute("aria-label"),
   );
-  expect(labels.slice(0, 7)).toEqual([
-    "Hide outline",
+  expect(labels.slice(0, 6)).toEqual([
     "Undo",
     "Redo",
     "Print",
@@ -784,12 +1004,10 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
     "Block type",
     "Font family",
   ]);
-  fireEvent.change(screen.getByRole("combobox", { name: "Zoom" }), { target: { value: "150" } });
+  await chooseOption("Zoom", "150%");
   expect(setZoom).toHaveBeenCalledWith(150);
   fireEvent.click(button("Print"));
   expect(print).toHaveBeenCalled();
-  fireEvent.click(button("Hide outline"));
-  expect(toggleOutline).toHaveBeenCalled();
   fireEvent.click(button("Bold"));
   expect(editor.isActive("bold")).toBe(true);
   fireEvent.click(button("Increase indent"));
@@ -808,8 +1026,10 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   await act(() => {
     sizes[0]?.([{ contentRect: { width: 100 } }] as ResizeObserverEntry[], {} as ResizeObserver);
   });
-  expect(screen.getByRole("button", { name: "Redo" })).toBeDefined();
-  expect(screen.queryByRole("combobox", { name: "Block type" })).toBeNull();
+  // Even the narrowest bar can take back a slip and change the paragraph's style.
+  expect(screen.getByRole("button", { name: "Undo" })).toBeDefined();
+  expect(screen.getByRole("combobox", { name: "Block type" })).toBeDefined();
+  expect(screen.queryByRole("button", { name: "Bold" })).toBeNull();
   await act(() => {
     sizes[0]?.([{ contentRect: { width: 260 } }] as ResizeObserverEntry[], {} as ResizeObserver);
   });
@@ -839,4 +1059,16 @@ it("keeps toolbar controls in order and moves them into More at narrow widths", 
   key(field, "Enter");
   expect(editor.getAttributes("textStyle").fontSize).toBe("13pt");
   view.unmount();
+});
+
+it("gives a selected page break its own line on screen while print adds no ink", () => {
+  const css = readFileSync(resolve(process.cwd(), "src/apps/docs/components/docs.css"), "utf8");
+  const printed = css.match(/\.docs-page-break\s*\{[^{}]*break-after:\s*page;[^{}]*\}/u)?.[0];
+  expect(printed).toContain("visibility: hidden");
+  const shown = css.match(/\.docs-page-scale\[data-pages\] \.docs-page-break\s*\{[^{}]+\}/u)?.[0];
+  expect(shown).toContain("break-after: column");
+  expect(shown).not.toMatch(/height:\s*0/);
+  expect(css).not.toMatch(
+    /\.docs-page-scale\[data-pages\] \.docs-page-break::before\s*\{[^{}]*position:\s*absolute/u,
+  );
 });

@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-showcase",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "JSON-driven walkthrough site for Solid concept demos — a zod-validated walkthrough document schema, four page renderers and the walkthrough UI components, plus document-consuming deploy helpers under ./next.",
   "author": "Claude Fable 5 (@jeswr solid-sdk agent)",
   "license": "MIT",
@@ -9,11 +10,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./next": {
       "types": "./dist/next/index.d.ts",
-      "import": "./dist/next/index.js"
+      "import": "./dist/next/index.js",
+      "default": "./dist/next/index.js"
     },
     "./schema/walkthrough.v1.json": "./schema/walkthrough.v1.json"
   },
@@ -42,7 +45,7 @@
   "dependencies": {
     "@jeswr/app-shell": "workspace:*",
     "@jeswr/solid-showcase-kit": "workspace:*",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
@@ -56,6 +59,6 @@
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   }
 }

@@ -198,6 +198,105 @@ describe("authedFetch", () => {
 });
 
 describe("createSession + rdfFetchFor", () => {
+  it("preserves Request methods, uploads, headers and signals, including overrides", async () => {
+    const seen: NonNullable<Parameters<FetchLike>[1]>[] = [];
+    const session = {
+      keyPair: await generateSessionKeyPair(),
+      accessToken: "fixture",
+      expiresAt: Infinity,
+    };
+    const fetch = rdfFetchFor(session, undefined, async (_url, init) => {
+      seen.push(init ?? {});
+      return new Response(null);
+    });
+    const url = "https://pod.example/data.ttl";
+    const controller = new AbortController();
+    await fetch(
+      new Request(url, {
+        method: "HEAD",
+        headers: { accept: "text/turtle" },
+        signal: controller.signal,
+      }),
+    );
+    expect(seen[0]).toMatchObject({ method: "HEAD", headers: { accept: "text/turtle" } });
+    controller.abort();
+    expect(seen[0]?.signal?.aborted).toBe(true);
+    const put = new Request(url, {
+      method: "PUT",
+      body: "draft",
+      headers: { "content-type": "text/turtle" },
+    });
+    await fetch(put);
+    expect(seen[1]?.method).toBe("PUT");
+    expect(seen[1]?.headers?.["content-type"]).toBe("text/turtle");
+    expect(seen[1]?.body).toEqual(new TextEncoder().encode("draft"));
+    expect(put.bodyUsed).toBe(true);
+    await fetch(new Request(url, { method: "PUT", body: "first", headers: { "x-old": "1" } }), {
+      method: "POST",
+      body: "second",
+      headers: { "x-new": "2" },
+    });
+    expect(seen[2]).toMatchObject({ method: "POST", body: "second", headers: { "x-new": "2" } });
+    expect(seen[2]?.headers).not.toHaveProperty("x-old");
+    await expect(fetch(url, { signal: controller.signal })).rejects.toMatchObject({
+      name: "AbortError",
+    });
+    expect(seen).toHaveLength(3);
+  });
+
+  it("cancels a stalled Request upload without dispatching", async () => {
+    const controller = new AbortController();
+    const session = {
+      keyPair: await generateSessionKeyPair(),
+      accessToken: "fixture",
+      expiresAt: Infinity,
+    };
+    let sent = false;
+    const fetch = rdfFetchFor(session, undefined, async () => {
+      sent = true;
+      return new Response(null);
+    });
+    let cancelled = false;
+    const request = new Request("https://pod.example/doc", {
+      method: "PUT",
+      body: new ReadableStream<Uint8Array>({
+        cancel() {
+          cancelled = true;
+          return new Promise<void>(() => {});
+        },
+      }),
+      duplex: "half",
+      signal: controller.signal,
+    } as RequestInit);
+    const pending = fetch(request);
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(cancelled).toBe(true);
+    expect(sent).toBe(false);
+  });
+
+  it("accepts exactly 10 MiB of Request bytes and rejects larger uploads before dispatch", async () => {
+    const session = {
+      keyPair: await generateSessionKeyPair(),
+      accessToken: "fixture",
+      expiresAt: Infinity,
+    };
+    const sizes: number[] = [];
+    const fetch = rdfFetchFor(session, undefined, async (_url, init) => {
+      sizes.push(init?.body?.length ?? 0);
+      return new Response(null);
+    });
+    const put = (size: number) =>
+      new Request("https://pod.example/doc", {
+        method: "PUT",
+        body: new Uint8Array(size),
+      });
+    const limit = 10 * 1024 * 1024;
+    await fetch(put(limit));
+    await expect(fetch(put(limit + 1))).rejects.toThrow(/10 MiB/);
+    expect(sizes).toEqual([limit]);
+  });
+
   it("createSession yields a session whose rdfFetchFor adapter issues DPoP requests", async () => {
     const fetchImpl: FetchLike = async (url) => {
       if (url.includes(".well-known")) return discoveryResponse();

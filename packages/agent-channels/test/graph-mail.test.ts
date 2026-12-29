@@ -1,9 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+
+import { digestBytes, digestOf, recordFromTurtle } from "@jeswr/agent-model";
 import { createGuardedFetch, SsrfError } from "@jeswr/guarded-fetch";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer uses bare builtins
 import { readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
 import { parseEmail } from "../../agentic-legacy-bridge/src/email/parse.js";
+import { capabilityToTurtle } from "../src/capability.js";
 import { MAX_EMAIL_BYTES } from "../src/email-mime.js";
 import {
   DELTA_INITIAL,
@@ -54,6 +58,32 @@ function reader(replies: unknown[], nestedGuard = false) {
   };
   return { ...fake, tokens, config, binding: createGraphMailReader(config) };
 }
+
+it("matches the graph-mail capability descriptor and its Turtle golden", async () => {
+  const capability = reader([]).binding.describe("connected");
+  expect(capability).toEqual({
+    type: "channel-capability",
+    id: "urn:agent:binding:graph-mail",
+    channel: "email",
+    binding: "graph-mail",
+    carriage: EMAIL_MIME.id,
+    structuredPayload: true,
+    endToEndEncrypted: false,
+    deliveryReceipts: false,
+    historyWindow: "P30D",
+    maxMessageBytes: 25000000,
+    sendSupported: true,
+    costPerMessage: 0,
+    rateLimit: { perRecipient: 0, perDay: 0 },
+    credentialState: "connected",
+  });
+  expect(EMAIL_MIME.id).toBe("email-mime/0.1");
+  const turtle = await capabilityToTurtle(capability);
+  expect(`# AUTHORED-BY Claude Opus 5.5\n${turtle}`).toBe(
+    readFileSync(new URL("./fixtures/graph-mail-capability.ttl", import.meta.url), "utf8"),
+  );
+  expect(await recordFromTurtle(turtle, capability.id)).toEqual(capability);
+});
 
 it("ingests inbox delta pages and MIME with read grants, stable IDs and the existing parser", async () => {
   const r = reader([fixtures.first, mime(), fixtures.last, mime(), fixtures.empty]);
@@ -121,53 +151,58 @@ it("keeps pending IDs and continuation links until item and aggregate-byte bound
   ).rejects.toThrow("byte bound");
 });
 
-const sizeRefusals = [
-  "empty",
-  "MIME cap",
-  "declared transport cap",
-  "streamed transport cap",
-].flatMap((kind) => [
-  { kind, nestedGuard: false },
-  { kind, nestedGuard: true },
-]);
+const sizeRefusals = ["MIME cap", "declared transport cap", "streamed transport cap"].flatMap(
+  (kind) => [
+    { kind, nestedGuard: false },
+    { kind, nestedGuard: true },
+  ],
+);
 function refusedMime(kind: string): Response {
   if (kind === "declared transport cap")
     return new Response(null, { headers: { "content-length": String(1024 * 1024 + 1) } });
-  return mime(
-    "x".repeat(kind === "empty" ? 0 : kind === "MIME cap" ? MAX_EMAIL_BYTES + 1 : 1024 * 1024 + 1),
-  );
+  return mime("x".repeat(kind === "MIME cap" ? MAX_EMAIL_BYTES + 1 : 1024 * 1024 + 1));
 }
+
+it("refuses permanently oversized mail and continues to later items on the page", async () => {
+  const oversized = "x".repeat(MAX_EMAIL_BYTES + 1);
+  const r = reader([
+    { value: [{ id: "oversized" }, { id: "later" }], "@odata.deltaLink": link("next") },
+    mime(oversized),
+    mime(),
+  ]);
+  const result = await r.binding.ingest.list(account, undefined, bounds);
+  expect(result.refusals).toEqual([
+    { id: "oversized", digest: digestBytes(oversized), reason: "bounds-exceeded" },
+  ]);
+  expect(result.items.map(({ id }) => id)).toEqual(["later"]);
+  expect(JSON.parse(result.next)).toMatchObject({ pending: [], url: link("next") });
+});
 
 it.each(
   sizeRefusals,
-)("skips refused MIME ($kind, nested guard: $nestedGuard) without consuming bounds or retaining its pending ID", async ({
+)("consumes a size refusal as a bounded item ($kind, nested guard: $nestedGuard)", async ({
   kind,
   nestedGuard,
 }) => {
   const next = link("page2", "$skiptoken");
-  const r = reader(
-    [
-      { value: [{ id: "refused" }, { id: "a" }, { id: "b" }], "@odata.nextLink": next },
-      refusedMime(kind),
-      mime(),
-      mime(),
-      fixtures.empty,
-    ],
-    nestedGuard,
-  );
-  const first = await r.binding.ingest.list(account, undefined, { ...bounds, maxItems: 1 });
-  expect(first.items.map((item) => item.id)).toEqual(["a"]);
-  expect(JSON.parse(first.next)).toEqual({
-    account: account.id,
-    url: DELTA_INITIAL,
-    pending: ["b"],
-    resume: next,
-  });
+  const saved = cursor({ pending: ["refused", "a"], resume: next });
+  const r = reader([refusedMime(kind), mime(), mime()], nestedGuard);
+  const first = await r.binding.ingest.list(account, saved, { ...bounds, maxBytes: 1 });
+  expect(first.items).toEqual([]);
+  expect(first.refusals).toEqual([
+    {
+      id: "refused",
+      digest:
+        kind === "MIME cap"
+          ? digestBytes("x".repeat(MAX_EMAIL_BYTES + 1))
+          : digestOf(["graph-mail", account.id, "refused"]),
+      reason: "bounds-exceeded",
+    },
+  ]);
+  expect(JSON.parse(first.next)).toMatchObject({ pending: ["a"], resume: next });
   const second = await r.binding.ingest.list(account, first.next, bounds);
-  expect(second.items.map((item) => item.id)).toEqual(["b"]);
+  expect(second.items.map((item) => item.id)).toEqual(["a"]);
   expect(JSON.parse(second.next)).toMatchObject({ url: next, pending: [], resume: "" });
-  await r.binding.ingest.list(account, second.next, bounds);
-  expect(r.requests.at(-1)?.url.href).toBe(next);
   expect(
     r.requests.filter((request) => request.url.pathname.endsWith("/refused/$value")),
   ).toHaveLength(1);
@@ -175,37 +210,40 @@ it.each(
 });
 
 it.each(
-  sizeRefusals,
-)("advances past a delta page containing only refused MIME ($kind, nested guard: $nestedGuard)", async ({
+  sizeRefusals.filter(({ kind }) => kind !== "MIME cap"),
+)("retries unread mail after an oversized HTTP 503 ($kind, nested guard: $nestedGuard)", async ({
   kind,
   nestedGuard,
 }) => {
-  const next = link("after-refused");
-  const r = reader(
-    [
-      { value: [{ id: "refused" }], "@odata.deltaLink": next },
-      refusedMime(kind),
-      { value: [{ id: "valid" }], "@odata.deltaLink": link("after-valid") },
-      mime(),
-    ],
-    nestedGuard,
-  );
-  const first = await r.binding.ingest.list(account, undefined, bounds);
-  expect(first.items).toEqual([]);
-  expect(JSON.parse(first.next)).toMatchObject({ url: next, pending: [], resume: "" });
-  const second = await r.binding.ingest.list(account, first.next, bounds);
-  expect(second.items.map((item) => item.id)).toEqual(["valid"]);
-  expect(r.requests[3]?.url.href).toBe(next);
-  expect(r.queue).toEqual([]);
+  const cap = 1024 * 1024;
+  const failed =
+    kind === "declared transport cap"
+      ? new Response(null, { status: 503, headers: { "content-length": String(cap + 1) } })
+      : new Response("x".repeat(cap + 1), { status: 503 });
+  const saved = cursor({ pending: ["unread"], resume: link("resumed") });
+  const r = reader([failed, mime()], nestedGuard);
+
+  await expect(r.binding.ingest.list(account, saved, bounds)).rejects.toThrow("size cap");
+  const retry = await r.binding.ingest.list(account, saved, bounds);
+  expect(retry.items.map(({ id }) => id)).toEqual(["unread"]);
+  expect(retry.refusals).toBeUndefined();
+  expect(JSON.parse(retry.next)).toMatchObject({ pending: [], url: link("resumed") });
 });
 
 it.each(
-  ["HTTP 429", "HTTP 503", "transport", "guard", "body stream", "untyped size refusal"].flatMap(
-    (failure) => [
-      { failure, nestedGuard: false },
-      { failure, nestedGuard: true },
-    ],
-  ),
+  [
+    "HTTP 404",
+    "HTTP 429",
+    "HTTP 503",
+    "transport",
+    "guard",
+    "body stream",
+    "untyped size refusal",
+    "empty",
+  ].flatMap((failure) => [
+    { failure, nestedGuard: false },
+    { failure, nestedGuard: true },
+  ]),
 )("preserves pending IDs for retry after MIME $failure (nested guard: $nestedGuard)", async ({
   failure,
   nestedGuard,
@@ -226,17 +264,24 @@ it.each(
       ? new Error("transport failed")
       : failure === "guard"
         ? new SsrfError("unrelated guard refusal")
-        : failure === "body stream" || failure === "untyped size refusal"
-          ? stream
-          : new Response(null, { status: Number(failure.slice(5)) });
+        : failure === "empty"
+          ? mime("")
+          : failure === "body stream" || failure === "untyped size refusal"
+            ? stream
+            : new Response(null, { status: Number(failure.slice(5)) });
   const saved = cursor({ pending: ["a", "b"], resume: link("resumed") });
   const r = reader([failed, mime(), mime()], nestedGuard);
   await expect(r.binding.ingest.list(account, saved, bounds)).rejects.toThrow(
-    failure === "transport" || failure === "guard" || (nestedGuard && !failure.startsWith("HTTP"))
+    failure === "transport" ||
+      failure === "guard" ||
+      (nestedGuard && failure.endsWith("stream")) ||
+      (nestedGuard && failure === "untyped size refusal")
       ? "transport failed or refused redirect"
-      : failure === "untyped size refusal"
-        ? sizeMessage
-        : failure,
+      : failure === "empty"
+        ? "byte length"
+        : failure === "untyped size refusal"
+          ? sizeMessage
+          : failure,
   );
   expect(r.requests).toHaveLength(2);
   const retry = await r.binding.ingest.list(account, saved, bounds);
@@ -340,12 +385,37 @@ it("resolves each account's inbox separately and retries failed resolution witho
   }
 });
 
-it("resets only expired delta state, skips deleted MIME and leaves failed cursors retryable", async () => {
-  const r = reader([
-    new Response(null, { status: 410 }),
-    fixtures.last,
-    new Response(null, { status: 404 }),
-  ]);
+it("records a listed message that no longer exists, and only that", async () => {
+  const saved = cursor({ pending: ["gone", "kept"], resume: link("resumed") });
+  const error = (status: number, code: string) =>
+    Response.json({ error: { code, message: "private" } }, { status });
+  for (const reply of [error(404, "ErrorItemNotFound"), new Response(null, { status: 410 })]) {
+    const page = await reader([reply, mime()]).binding.ingest.list(account, saved, bounds);
+    expect(page.items.map(({ id }) => id)).toEqual(["kept"]);
+    expect(page.refusals).toEqual([
+      { id: "gone", digest: digestOf(["graph-mail", account.id, "gone"]), reason: "malformed" },
+    ]);
+    expect(JSON.parse(page.next)).toMatchObject({ pending: [], url: link("resumed") });
+  }
+  // Each one counts towards the item limit, so many of them can't hold up a poll.
+  const one = reader([error(404, "ErrorItemNotFound")]);
+  const page = await one.binding.ingest.list(account, saved, { ...bounds, maxItems: 1 });
+  expect(page.items).toEqual([]);
+  expect(JSON.parse(page.next)).toMatchObject({ pending: ["kept"] });
+  // A mailbox Graph cannot serve, or the item code on another status, says nothing about it.
+  for (const reply of [
+    error(404, "MailboxNotEnabledForRESTAPI"),
+    error(403, "ErrorItemNotFound"),
+    error(503, "ErrorItemNotFound"),
+    new Response("{", { status: 404 }),
+  ])
+    await expect(
+      reader([reply, mime()]).binding.ingest.list(account, saved, bounds),
+    ).rejects.toThrow("Graph MIME read failed");
+});
+
+it("resets only expired delta state and leaves failed cursors retryable", async () => {
+  const r = reader([new Response(null, { status: 410 }), fixtures.empty]);
   expect((await r.binding.ingest.list(account, cursor(), bounds)).items).toEqual([]);
   expect(r.requests[2]?.url.href).toBe(DELTA_INITIAL);
   for (const status of [400, 401, 403, 404, 429, 500]) {

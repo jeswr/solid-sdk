@@ -44,6 +44,8 @@ import {
   AccountSettingsQueue,
   persistAccountPatch,
   readAccountSettings,
+  settingsLapse,
+  settingsReceived,
 } from "../src/apps/agent/lib/accounts";
 import { type AgentClient, createAgentClient } from "../src/apps/agent/lib/client";
 import {
@@ -59,19 +61,26 @@ import {
   buildEditorMandate,
   canAllowSimilar,
   DAY,
-  describeMandate,
   type EditorValues,
   editorDefaults,
   editorSchema,
+  editorValues,
+  MEMORY_CATEGORIES,
   mandateBoundaries,
   mandateNamesBinding,
+  memoryCategoryLabel,
+  memoryScope,
   proposalBadge,
   proposalIntent,
-  replyTemplate,
+  reissueMandate,
+  removePermission,
   testsTemplate,
 } from "../src/apps/agent/lib/mandate-rules";
 import {
+  AgentIdentityError,
   activateMandate,
+  agentIdentity,
+  lastSignedMandate,
   loadVerifiedMandate,
   mandateHistory,
   migrateStatusList,
@@ -84,6 +93,7 @@ import {
   statusIndex,
 } from "../src/apps/agent/lib/mandates";
 import { metadataNode, RDF } from "../src/apps/agent/lib/paths";
+import { permissionSummary } from "../src/apps/agent/lib/permission-summary";
 import {
   loadedRecords,
   readControl,
@@ -225,44 +235,16 @@ async function pointer(client: AgentClient, vc: VerifiableCredential) {
   return record;
 }
 
-describe("plain-language mandate rules", () => {
-  it("reports only probed authority for actual own accounts", async () => {
-    const lines = await describeMandate(mandate(), [account(HASH, "Personal email")], "GBP", NOW);
-    expect(lines).toContain("Asks you first: send messages for Personal email on gmail");
-    expect(lines).toContain("Never: move money for Personal email on gmail (at zero cost)");
-    expect(lines).toContain("Never: sign documents for Personal email on gmail (at zero cost)");
-    expect(lines).toContain("Valid until 01/12/2026");
-    expect(lines.some((line) => line.startsWith("May"))).toBe(false);
-    expect(lines.join(" ")).not.toContain(HASH);
-    expect(lines.join(" ")).not.toContain(AGENT_ID);
-  });
-  it("describes accounting metadata, unknown actions and unprobed contexts conservatively", async () => {
-    const m: Mandate = {
-      ...mandate(),
-      autonomous: { id: "urn:auto", permissions: [permission("Unfamiliar")] },
-      limits: [
-        limitConstraint(`${AGENT}spendPerDay`, 12.5, "hard"),
-        limitConstraint(`${AGENT}sendsPerDay`, 10, "hard"),
-        limitConstraint(`${AGENT}perRecipientPerDay`, 3, "hard"),
-        limitConstraint(`${AGENT}spendPerWeek`, 20, "soft"),
-      ],
-      currency: "GBP",
-    };
-    const lines = await describeMandate(m, [], "USD", NOW);
-    expect(lines).toContain("Asks you first: another action");
-    expect(lines).toContain("Asks you first: send messages");
-    expect(lines).toContain("Daily limit: £12.50");
-    expect(lines).toContain("Daily send limit: 10");
-    expect(lines).toContain("Contact the same person at most 3 times a day");
-    expect(await describeMandate({ ...m, currency: "USD" }, [], "GBP", NOW)).toContain(
-      "Daily limit: US$12.50",
-    );
-    // An unsigned currency is shown as unusable, because the executor refuses under it.
-    const { currency: _signed, ...withoutCurrency } = m;
-    const unsigned = await describeMandate(withoutCurrency, [], "GBP", NOW);
-    expect(unsigned.some((line) => line.includes("no signed currency"))).toBe(true);
-    expect(unsigned.some((line) => line.startsWith("Daily limit:"))).toBe(false);
-  });
+/** Whether the summary says the agent writes from and to this account by itself. */
+const settled = async (m: Mandate, accounts: Account[], now = NOW) =>
+  (await permissionSummary(m, accounts, now)).auto.some(
+    ({ scope }) =>
+      scope?.action === `${AGENT}SendMessage` &&
+      scope.from.includes("gmail") &&
+      scope.to.includes(HASH),
+  );
+
+describe("permission templates", () => {
   it("keeps the tests-between-own-accounts template canonically equal to defaultMandate", async () => {
     const input = { ...options(), recipientHashes: [HASH, OTHER_HASH] };
     const status = { statusListCredential: at("mandates/status.ttl"), statusListIndex: "0" };
@@ -275,6 +257,54 @@ describe("plain-language mandate rules", () => {
 });
 
 describe("permission editor safety and policy evaluation", () => {
+  it("opens with the current choices when the form made them", () => {
+    for (const changes of [
+      {},
+      { SendMessage: "auto", Remember: "auto", sends: 4, perRecipient: 2 },
+      { transfer: true, spend: 5, BookAppointment: "auto", recipients: [HASH, OTHER_HASH] },
+      { memoryScope: [], bindings: ["gmail", "matrix"], until: "2026-12-05" },
+    ] as Partial<EditorValues>[]) {
+      const chosen = values(changes);
+      expect(editorValues(buildEditorMandate(chosen, options()), NOW)).toEqual(chosen);
+    }
+  });
+  it("treats a rule with an empty list of duties as the same rule", () => {
+    const made = buildEditorMandate(values(), options());
+    const withApproval = {
+      ...made.withApproval,
+      permissions: made.withApproval.permissions?.map((rule) => ({ ...rule, duties: [] })),
+    } as typeof made.withApproval;
+    expect(editorValues({ ...made, withApproval }, NOW)).toEqual(values());
+  });
+  it("starts afresh when the form couldn't show every current rule", () => {
+    const made = buildEditorMandate(values({ SendMessage: "auto" }), options());
+    const { currency: _currency, ...unsigned } = made;
+    for (const m of [
+      mandate(),
+      allowSimilar(made, proposal(), at("mandates/similar.trig"), NOW),
+      { ...made, prohibitions: made.prohibitions.slice(1) },
+      { ...made, limits: made.limits.slice(1) },
+      { ...made, limits: [] },
+      { ...made, prohibitions: [{ type: "prohibition" as const, action: `${AGENT}Sign` }] },
+      {
+        ...made,
+        autonomous: { ...made.autonomous, obligations: [{ action: "inform" as const }] },
+      },
+      {
+        ...made,
+        autonomous: {
+          id: "urn:auto",
+          permissions: (made.autonomous.permissions ?? []).map((rule) => ({
+            ...rule,
+            assignee: "urn:other",
+            duties: [{ action: "inform" as const }],
+          })),
+        },
+      },
+      { ...unsigned, autonomous: { id: "urn:auto" }, withApproval: { id: "urn:ask" } },
+    ])
+      expect(editorValues(m, NOW)).toBeUndefined();
+  });
   it("defaults to 30 days, GBP, approval and zero spend", () => {
     expect(editorDefaults(NOW)).toMatchObject({
       until: "2026-12-01",
@@ -286,6 +316,14 @@ describe("permission editor safety and policy evaluation", () => {
       Remember: "ask",
     });
     expect(editorSchema.safeParse(values()).success).toBe(true);
+  });
+  it("seeds memory from verified permissions, including explicit OFF and legacy preferences", () => {
+    expect(editorDefaults(NOW, mandate()).memoryScope).toEqual([MEMORY_CATEGORIES[0].id]);
+    expect(editorDefaults(NOW, { ...mandate(), memoryScope: [] }).memoryScope).toEqual([]);
+    const scope = [MEMORY_CATEGORIES[1].id];
+    const defaults = editorDefaults(NOW, { ...mandate(), memoryScope: scope });
+    expect(defaults.memoryScope).toEqual(scope);
+    expect(defaults.memoryScope).not.toBe(scope);
   });
   it.each([
     { bindings: [] },
@@ -323,33 +361,6 @@ describe("permission editor safety and policy evaluation", () => {
       { until: "2027-10-31" },
     ])
       expect(editorSchema.safeParse(values(changes)).success).toBe(true);
-  });
-  it("keeps the reply template limited to approval-only sends over the supplied email bindings", async () => {
-    const original = defaultMandate(options());
-    const reply = replyTemplate({ ...options(), recipientHashes: [HASH, OTHER_HASH] }, [
-      "gmail",
-      "graph-mail",
-    ]);
-    expect(reply.autonomous).toEqual(original.autonomous);
-    expect(reply.prohibitions).toEqual(original.prohibitions);
-    expect(reply.limits).toEqual(original.limits);
-    expect(reply.withApproval.permissions?.map((r) => r.action)).toEqual([`${AGENT}SendMessage`]);
-    for (const binding of ["gmail", "graph-mail"]) {
-      const decision = await evaluateIntent(
-        reply,
-        proposalIntent(proposal({ binding, recipientHash: OTHER_HASH }), AGENT_ID, NOW),
-      );
-      expect(decision).toEqual({ decision: "confirm-required", reason: "owner-approval" });
-    }
-    expect(
-      await evaluateIntent(reply, proposalIntent(proposal({ binding: "matrix" }), AGENT_ID, NOW)),
-    ).toEqual({ decision: "confirm-required", reason: "no-matching-rule" });
-    expect(
-      await evaluateIntent(
-        reply,
-        proposalIntent(proposal({ action: `${AGENT}Remember` }), AGENT_ID, NOW),
-      ),
-    ).toEqual({ decision: "confirm-required", reason: "no-matching-rule" });
   });
   it("builds scoped ask/autonomous rules with hard limits and explicit prohibitions", async () => {
     const m = buildEditorMandate(
@@ -503,6 +514,30 @@ describe("agent introduction and status allocation", () => {
       "application/trig",
     );
     expect(await readAgentIdentity(empty)).toBeUndefined();
+  });
+  it("accepts only the names an agent of this pod can have, so permissions never go to a stranger", async () => {
+    const named = async (identity: string) => {
+      const { client, session } = await fixture(false, false);
+      const file = await introduction(undefined, [identity]);
+      await client.create(new URL(file.path, ROOT).href, file.body as string);
+      return { client, session };
+    };
+    const made = await named(`${BASE}descriptors/agent.ttl#agent`);
+    expect(await readAgentIdentity(made.client)).toBe(`${BASE}descriptors/agent.ttl#agent`);
+    const stranger = "https://stranger.example/agent#it";
+    for (const identity of [stranger, OWNER, `${ROOT}public/agent.ttl#agent`]) {
+      const { client, session } = await named(identity);
+      await expect(readAgentIdentity(client), identity).rejects.toMatchObject({
+        url: client.paths.agentIntroduction,
+      });
+      await expect(
+        activateMandate(client, session, { ...mandate(), subject: identity }, NOW),
+      ).rejects.toThrow(AgentIdentityError);
+    }
+    // Even where the owner uses one of the two names.
+    await expect(agentIdentity(made.client, `${BASE}descriptors/agent.ttl#agent`)).rejects.toThrow(
+      AgentIdentityError,
+    );
   });
   it("treats a gone introduction as absent and refuses an unreadable one", async () => {
     const status = (code: number) => clientFor(async () => new Response(null, { status: code }));
@@ -872,10 +907,36 @@ describe("signed mandate activation and revocation", () => {
     expect(statusIndex(await activateMandate(client, session, second, next))).toBe(1);
     await revokeMandate(client, session, next);
     expect(await loadVerifiedMandate(client, session, next)).toBeUndefined();
+    // The last signed record still carries the owner's choices, but no authority.
+    expect((await lastSignedMandate(client, session))?.id).toBe(second.id);
     expect(await mandateHistory(client, session, next)).toMatchObject([
       { id: second.id, status: "revoked" },
       { id: first.id, status: "replaced" },
     ]);
+  });
+  it("remembers no permissions when the only signed mandate is for another agent", async () => {
+    const { client, session } = await fixture();
+    const other = { ...mandate(at("mandates/other-agent.trig")), subject: at("card#other") };
+    await client.create(
+      other.id,
+      await mandateToTurtle(await signedCredential(other)),
+      "application/trig",
+    );
+    expect(await readAgentIdentity(client)).toBe(AGENT_ID);
+    expect(loadedRecords(await readMandateCredentials(client))).toMatchObject([{ id: other.id }]);
+    expect(await lastSignedMandate(client, session)).toBeUndefined();
+  });
+  it("remembers no permissions when the agent has no published introduction", async () => {
+    const { client, session } = await fixture(true, false);
+    const signed = mandate();
+    await client.create(
+      signed.id,
+      await mandateToTurtle(await signedCredential(signed)),
+      "application/trig",
+    );
+    expect(await readAgentIdentity(client)).toBeUndefined();
+    expect(loadedRecords(await readMandateCredentials(client))).toMatchObject([{ id: signed.id }]);
+    expect(await lastSignedMandate(client, session)).toBeUndefined();
   });
   it("signs the editor's currency so the executor can count its spend limits", async () => {
     const { client, session } = await fixture();
@@ -1623,6 +1684,208 @@ describe("fresh signed account mutations", () => {
     if (race === "send") expect(queue.value.restrictions.send).toBe(false);
     if (race === "same-field") expect(queue.value.restrictions.read).toBe(false);
   });
+  it("orders a disconnect after a change from a device whose clock is ahead, and asks to check the clock before allowing more", async () => {
+    const { client, session, initial } = await setup();
+    const ahead = NOW.getTime() + 60_000;
+    const save = (patch: Parameters<typeof persistAccountPatch>[3], at: number) =>
+      persistAccountPatch(client, session, initial.id, patch, () => new Date(at));
+    await save({ bindingState: "connected" }, ahead);
+    expect(await save({ bindingState: "disabled" }, NOW.getTime())).toMatchObject({
+      bindingState: "disabled",
+    });
+    // Once the other clock's time has passed, the disconnect still comes last.
+    expect(
+      loadedRecords(await readAccountSettings(client, session, ahead + 1000))[0]?.bindingState,
+    ).toBe("disabled");
+    await expect(save({ bindingState: "connected" }, NOW.getTime())).rejects.toThrow(
+      /clock is ahead/,
+    );
+    expect(await save({ bindingState: "connected" }, ahead + 1000)).toMatchObject({
+      bindingState: "connected",
+    });
+  });
+  it("replaces a change dated in the future when the owner asks, and turns on only what they asked for", async () => {
+    const { client, session, initial, pod } = await setup();
+    let at = NOW.getTime();
+    const clock = () => new Date(at++);
+    const future = () => new Date(NOW.getTime() + 5 * 365 * 86_400_000);
+    await persistAccountPatch(
+      client,
+      session,
+      initial.id,
+      { restrictions: { read: true, draft: true } },
+      clock,
+    );
+    await persistAccountPatch(
+      client,
+      session,
+      initial.id,
+      { bindingState: "disabled", restrictions: { send: false, draft: false } },
+      future,
+    );
+    const reconnect = { bindingState: "connected" as const };
+    const refused = persistAccountPatch(client, session, initial.id, reconnect, clock);
+    await expect(refused).rejects.toMatchObject({
+      name: "ClockAheadError",
+      until: future().getTime(),
+    });
+    // A failure after the current settings are stored turns nothing on.
+    const failing: typeof globalThis.fetch = async (input, init) =>
+      init?.method === "DELETE" ? new Response(null, { status: 503 }) : pod.fetch(input, init);
+    const replace = (fetch = session.fetch) =>
+      persistAccountPatch(client, { ...session, fetch }, initial.id, reconnect, clock, {
+        replaceAhead: true,
+      });
+    await expect(replace(failing)).rejects.toThrow("503");
+    const shown = async () =>
+      loadedRecords(await readAccountSettings(client, session, clock().getTime()))[0];
+    expect(await shown()).toMatchObject({ bindingState: "disabled" });
+
+    const settings = {
+      bindingState: "connected",
+      restrictions: { read: true, triage: false, draft: false, send: false },
+    };
+    expect(await replace()).toMatchObject(settings);
+    expect(await shown()).toMatchObject(settings);
+    const left = loadedRecords(await readControl(client, createAgentVerifier(session, clock)));
+    expect(left.some((c) => Date.parse(c.createdAt) > at)).toBe(false);
+    // Ordinary changes work again.
+    expect(
+      await persistAccountPatch(
+        client,
+        session,
+        initial.id,
+        { restrictions: { send: true } },
+        clock,
+      ),
+    ).toMatchObject({ restrictions: { ...settings.restrictions, send: true } });
+  });
+  it("shows when a reconnect runs out, and renewing it moves the date", async () => {
+    const { client, session, initial } = await setup();
+    let at = NOW.getTime();
+    const clock = () => new Date(at++);
+    const save = (patch: Parameters<typeof persistAccountPatch>[3]) =>
+      persistAccountPatch(client, session, initial.id, patch, clock);
+    const lapse = async () =>
+      loadedRecords(await readAccountSettings(client, session, clock().getTime()))[0]?.lapse;
+    expect(await lapse()).toBeUndefined();
+    await save({ bindingState: "disabled" });
+    expect(await lapse()).toBeUndefined();
+    await save({ bindingState: "connected" });
+    const first = await lapse();
+    expect(first?.patch).toEqual({ bindingState: "connected" });
+    expect(((first?.at ?? 0) - NOW.getTime()) / 86_400_000).toBeCloseTo(365, 1);
+    at = (first?.at ?? 0) - 86_400_000;
+    await save({ restrictions: { read: true } });
+    expect((await lapse())?.at).toBe(first?.at);
+    const queue = new AccountSettingsQueue(
+      { bindingState: "connected", restrictions: { ...initial.restrictions, read: true } },
+      (patch) => save(patch),
+      () => {},
+    );
+    await queue.change(first?.patch ?? {});
+    expect((await lapse())?.at).toBe(first?.at);
+    await queue.change(first?.patch ?? {}, { renew: true });
+    // The next thing to run out is the Read permission, a year after it was given.
+    const next = await lapse();
+    expect(next?.patch).toEqual({ restrictions: { read: true } });
+    expect(next?.at).toBeGreaterThan((first?.at ?? 0) + 300 * 86_400_000);
+  });
+  it("turns on what was asked for while a disconnect stays, whatever a future change says", async () => {
+    const { client, session, initial } = await setup();
+    let at = NOW.getTime();
+    const clock = () => new Date(at++);
+    const future = () => new Date(NOW.getTime() + 86_400_000);
+    const all = { read: true, triage: true, draft: true, send: true };
+    const save = (
+      patch: Parameters<typeof persistAccountPatch>[3],
+      now: () => Date,
+      replaceAhead = false,
+    ) => persistAccountPatch(client, session, initial.id, patch, now, { replaceAhead });
+    await save({ restrictions: all }, clock);
+    await save({ bindingState: "disabled" }, clock);
+    await save({ restrictions: { read: false } }, future);
+    expect(await save({ restrictions: { read: true } }, clock, true)).toMatchObject({
+      bindingState: "disabled",
+      restrictions: all,
+    });
+  });
+  it.each([
+    ["the storage gave it no version", "validator is required"],
+    ["it changed since it was read", "changed"],
+  ])("keeps a future change when %s", async (reason, message) => {
+    const { client, session, initial, pod } = await setup();
+    const future = () => new Date(NOW.getTime() + 86_400_000);
+    await persistAccountPatch(client, session, initial.id, { bindingState: "disabled" }, future);
+    const removed: string[] = [];
+    const fetch: typeof globalThis.fetch = async (input, init) => {
+      if (init?.method === "DELETE") {
+        removed.push(String(input));
+        return new Response(null, { status: 412 });
+      }
+      const response = await pod.fetch(input, init);
+      if (reason.startsWith("the storage")) response.headers.delete("etag");
+      return response;
+    };
+    await expect(
+      persistAccountPatch(
+        client,
+        { ...session, fetch },
+        initial.id,
+        { bindingState: "connected" },
+        () => NOW,
+        { replaceAhead: true },
+      ),
+    ).rejects.toThrow(message);
+    expect(removed).toHaveLength(reason.startsWith("the storage") ? 0 : 1);
+    expect(
+      loadedRecords(await readAccountSettings(client, session, NOW.getTime()))[0]?.bindingState,
+    ).toBe("disabled");
+  });
+  it.each([
+    ["connected", { bindingState: "connected" }],
+    // The setup never finished, so there is no connection to keep.
+    ["none", {}],
+  ] as const)("says what a lapsing reconnect takes away from an account recorded as %s", (recorded, kept) => {
+    const control = (id: string, bindingState: "none" | "connected", day: number) => ({
+      id,
+      kind: "SetBindingState" as const,
+      target: at("accounts/email.ttl"),
+      binding: "gmail",
+      bindingState,
+      attributedTo: OWNER,
+      createdAt: new Date(NOW.getTime() - day * DAY).toISOString(),
+      expires: new Date(NOW.getTime() + (10 - day) * DAY).toISOString(),
+      verification: "verified" as const,
+    });
+    const lapse = settingsLapse(
+      {
+        ...account(HASH, "Email"),
+        id: at("accounts/email.ttl"),
+        provider: "gmail",
+        bindingState: recorded,
+        restrictions: { read: false, triage: false, draft: false, send: true },
+      },
+      [control("urn:none", "none", 2), control("urn:connected", "connected", 1)],
+      OWNER,
+      NOW.getTime(),
+    );
+    expect(lapse?.at).toBe(NOW.getTime() + 9 * DAY);
+    expect(lapse?.patch).toMatchObject(kept);
+    expect("bindingState" in (lapse?.patch ?? {})).toBe(recorded === "connected");
+  });
+  it("counts a signed change as not received while the agent has never checked in", async () => {
+    const { client, session, initial } = await setup();
+    await persistAccountPatch(client, session, initial.id, { bindingState: "disabled" }, () => NOW);
+    const controls = loadedRecords(
+      await readControl(
+        client,
+        createAgentVerifier(session, () => NOW),
+      ),
+    );
+    expect(settingsReceived(initial, controls, undefined, OWNER)).toBe(false);
+    expect(settingsReceived(initial, [], undefined, OWNER)).toBeUndefined();
+  });
   it("uses a fresh wall clock when saving without an injected clock", async () => {
     const { client, session, initial } = await setup();
     const saved = await persistAccountPatch(client, session, initial.id, {
@@ -1929,8 +2192,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     expect(await mandateNamesBinding(m, own, NOW)).toBe(
       expected.decision === "permit" || expected.reason === "owner-approval",
     );
-    const lines = await describeMandate(m, [own], "GBP", NOW);
-    expect(lines.some((line) => line.startsWith("May send"))).toBe(expected.decision === "permit");
+    expect(await settled(m, [own])).toBe(expected.decision === "permit");
   });
   it.each([
     ["eq", HASH],
@@ -1952,9 +2214,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     expect(await proposalBadge(m, proposal(), NOW)).toBe(
       expected.decision === "permit" ? "Allowed" : "Ask first",
     );
-    const lines = await describeMandate(m, [own], "GBP", NOW);
-    expect(lines.some((line) => line.startsWith("May send"))).toBe(expected.decision === "permit");
-    expect(lines.join(" ")).not.toContain(HASH);
+    expect(await settled(m, [own])).toBe(expected.decision === "permit");
   });
   it.each([
     ["eq", 0],
@@ -1981,9 +2241,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     const m = auto({ type: "permission", action });
     expect(await proposalBadge(m, proposal(), NOW)).toBe("Ask first");
     expect(await mandateNamesBinding(m, own, NOW)).toBe(false);
-    expect(
-      (await describeMandate(m, [own], "GBP", NOW)).some((line) => line.startsWith("May")),
-    ).toBe(false);
+    expect(await settled(m, [own])).toBe(false);
     expect(await canAllowSimilar(m, proposal(), NOW)).toBe(false);
   });
   it.each([
@@ -2017,9 +2275,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     const m: Mandate = { ...base, [set]: { ...base[set], obligations: [{ action: "attribute" }] } };
     expect(await proposalBadge(m, proposal(), NOW)).toBe("Ask first");
     expect(await mandateNamesBinding(m, own, NOW)).toBe(false);
-    expect(
-      (await describeMandate(m, [own], "GBP", NOW)).some((line) => line.startsWith("May")),
-    ).toBe(false);
+    expect(await settled(m, [own])).toBe(false);
     expect(await canAllowSimilar(m, proposal(), NOW)).toBe(false);
   });
   it("requires confirmation for duties, profiles, and policy assignees the probe cannot satisfy", async () => {
@@ -2037,9 +2293,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
       };
       expect(await proposalBadge(m, proposal(), NOW)).toBe("Ask first");
       expect(await mandateNamesBinding(m, own, NOW)).toBe(false);
-      expect(
-        (await describeMandate(m, [own], "GBP", NOW)).some((line) => line.startsWith("May")),
-      ).toBe(false);
+      expect(await settled(m, [own])).toBe(false);
     }
   });
   it("probes canonical actions, actual accounts and seven-day validity without inventing recipients", async () => {
@@ -2047,22 +2301,8 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
     expect(await canAllowSimilar(undefined, proposal(), NOW)).toBe(false);
     expect(await canAllowSimilar(m, proposal(), NOW)).toBe(true);
     expect(await canAllowSimilar(m, proposal({ action: `${AGENT}Transfer` }), NOW)).toBe(false);
-    const lines = await describeMandate(m, [own, account(OTHER_HASH)], "GBP", NOW);
-    expect(lines).toContain(
-      "May send messages without asking for Personal email on gmail (at zero cost)",
-    );
-    expect(lines).toContain(
-      "May send messages without asking for another account on gmail (at zero cost)",
-    );
-    const { channelHandleHash: _, ...noHash } = own;
-    expect(
-      (await describeMandate(m, [noHash], "GBP", NOW)).some((line) => line.startsWith("May")),
-    ).toBe(false);
-    expect(
-      (await describeMandate(m, [own], "GBP", new Date(m.validUntil))).some((line) =>
-        line.startsWith("May"),
-      ),
-    ).toBe(false);
+    expect(await settled(m, [own, account(OTHER_HASH)])).toBe(true);
+    expect(await settled(m, [own], new Date(m.validUntil))).toBe(false);
   });
   it("handles empty policy sets and watches prohibitions in either set at their exact boundaries", async () => {
     const end = new Date(NOW.getTime() + DAY).toISOString();
@@ -2082,9 +2322,7 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
       Date.parse(end),
       Date.parse(end),
     ]);
-    const lines = await describeMandate(m);
-    expect(lines).toContain("Asks you first: send messages");
-    expect(lines.some((line) => line.startsWith("May"))).toBe(false);
+    expect(await settled(m, [])).toBe(false);
   });
   it("extracts exact validity and temporal boundaries without rewriting signed operands", () => {
     expect(mandateBoundaries(undefined)).toEqual([]);
@@ -2110,4 +2348,286 @@ describe("UI authority agrees with the shared evaluator on unchanged signed poli
       NOW.getTime() + 7 * DAY,
     ]);
   });
+});
+
+describe("Home permission reductions and signed memory scope", () => {
+  it("distinguishes legacy preferences, explicit OFF, and unknown category labels", async () => {
+    expect(memoryScope(mandate())).toEqual([MEMORY_CATEGORIES[0].id]);
+    expect(memoryScope({ ...mandate(), memoryScope: [] })).toEqual([]);
+    expect(memoryCategoryLabel("https://w3id.org/dpv/pd#Location")).toBe("Other saved information");
+  });
+  it("demotes automatic permission while retaining limits, bans, expiry and other conditions", async () => {
+    const m = buildEditorMandate(values({ SendMessage: "auto" }), options());
+    const next = await removePermission(m, "autonomous", 0, at("mandates/reduced.trig"), NOW);
+    expect(next.autonomous.permissions).toEqual([]);
+    expect(next.withApproval.permissions).toEqual([
+      ...(m.withApproval.permissions ?? []),
+      ...(m.autonomous.permissions ?? []),
+    ]);
+    expect(next.prohibitions).toBe(m.prohibitions);
+    expect(next.limits).toBe(m.limits);
+    expect(next.memoryScope).toBe(m.memoryScope);
+    expect(next.validUntil).toBe(m.validUntil);
+    expect(next.id).not.toBe(m.id);
+    expect(next.validFrom).toBe(NOW.toISOString());
+    expect(m.autonomous.permissions).toHaveLength(1);
+    expect(
+      (await removePermission(m, "withApproval", 0, "urn:next", NOW)).withApproval.permissions,
+    ).toHaveLength(1);
+    await expect(removePermission(m, "autonomous", -1, "urn:next")).rejects.toThrow("changed");
+    await expect(removePermission(m, "autonomous", 0.5, "urn:next")).rejects.toThrow("changed");
+    await expect(
+      removePermission({ ...m, autonomous: { id: "urn:empty" } }, "autonomous", 0, "urn:next"),
+    ).rejects.toThrow("changed");
+    expect(reissueMandate(m, "urn:next").validUntil).toBe(m.validUntil);
+  });
+  it("round-trips memory choices and rule removal through the real signer, pointer and status checks", async () => {
+    const { client, session } = await fixture();
+    const first = buildEditorMandate(
+      values({ memoryScope: [MEMORY_CATEGORIES[1].id], SendMessage: "auto" }),
+      options(),
+    );
+    await activateMandate(client, session, first, NOW);
+    let current = await loadVerifiedMandate(client, session, NOW);
+    expect(current?.memoryScope).toEqual([MEMORY_CATEGORIES[1].id]);
+    if (!current) throw new Error("Missing permissions");
+    const reduced = {
+      ...(await removePermission(
+        current,
+        "autonomous",
+        0,
+        at("mandates/reduced-memory.trig"),
+        NOW,
+      )),
+      memoryScope: [],
+    };
+    await activateMandate(client, session, reduced, NOW, current);
+    current = await loadVerifiedMandate(client, session, NOW);
+    expect(current?.memoryScope).toEqual([]);
+    expect(await evaluateIntent(current, proposalIntent(proposal(), AGENT_ID, NOW))).toEqual({
+      decision: "confirm-required",
+      reason: "owner-approval",
+    });
+    expect(await proposalBadge(current, proposal(), NOW)).toBe("Ask first");
+    expect(await proposalBadge(current, proposal({ action: `${AGENT}Transfer` }), NOW)).toBe(
+      "Never",
+    );
+    const history = await mandateHistory(client, session, NOW);
+    expect(history).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          id: reduced.id,
+          signedBy: OWNER,
+          signedAt: NOW.toISOString(),
+          status: "active",
+        }),
+      ]),
+    );
+    const stale = {
+      ...reissueMandate(first, at("mandates/stale-memory.trig"), NOW),
+      memoryScope: [],
+    };
+    await expect(activateMandate(client, session, stale, NOW, first)).rejects.toThrow(
+      "permissions changed",
+    );
+    // Revoking authority keeps the last signed Personalise OFF for the next editor.
+    await revokeMandate(client, session, NOW);
+    expect(await loadVerifiedMandate(client, session, NOW)).toBeUndefined();
+    const remembered = await lastSignedMandate(client, session);
+    expect(remembered?.id).toBe(reduced.id);
+    expect(editorDefaults(NOW, remembered).memoryScope).toEqual([]);
+  });
+});
+
+it("describes the zero-cost booking ban only at its exact signed scope", async () => {
+  const m = mandate();
+  const never = async (held: Mandate, now = NOW) =>
+    (await permissionSummary(held, [], now)).never.map((line) => line.text);
+  expect(await never(m)).toContain("Book anything that costs money");
+  const base = m.prohibitions[2];
+  if (!base) throw new Error("Missing default ban");
+  expect(await never(m, new Date(m.validUntil))).not.toContain("Book anything that costs money");
+  expect(
+    await never({
+      ...m,
+      prohibitions: [
+        {
+          ...base,
+          constraints: [
+            {
+              leftOperand: `${AGENT}costExceeds`,
+              operator: "gt",
+              rightOperand: 0,
+              datatype: "urn:unknown",
+            },
+          ],
+        },
+      ],
+    }),
+  ).not.toContain("Book anything that costs money");
+  const { constraints: _constraints, ...withoutConstraints } = base;
+  for (const rule of [
+    { ...base, target: "urn:target" },
+    { ...base, assignee: "urn:other" },
+    withoutConstraints,
+    { ...base, constraints: [] },
+    {
+      ...base,
+      constraints: [{ leftOperand: "urn:unknown", operator: "gt" as const, rightOperand: 0 }],
+    },
+    {
+      ...base,
+      constraints: [
+        { leftOperand: `${AGENT}costExceeds`, operator: "lt" as const, rightOperand: 0 },
+      ],
+    },
+    {
+      ...base,
+      constraints: [
+        { leftOperand: `${AGENT}costExceeds`, operator: "gt" as const, rightOperand: 5 },
+      ],
+    },
+  ])
+    expect(await never({ ...m, prohibitions: [rule] })).not.toContain(
+      "Book anything that costs money",
+    );
+});
+
+it("removal never unblocks unknown policy semantics or leaves overlapping automatic authority", async () => {
+  const source: Mandate = {
+    ...mandate(),
+    autonomous: {
+      id: "urn:auto",
+      permissions: [permission("SendMessage"), permission("SendMessage"), permission("Remember")],
+    },
+  };
+  const reduced = await removePermission(source, "autonomous", 0, "urn:reduced", NOW);
+  expect(await proposalBadge(reduced, proposal(), NOW)).toBe("Ask first");
+  expect(await proposalBadge(reduced, proposal({ action: `${AGENT}Remember` }), NOW)).toBe(
+    "Allowed",
+  );
+  expect(reduced.withApproval.permissions).toHaveLength(3);
+  // Turning an ask-first rule off bans that scope instead of leaving it asking first.
+  const approvalRemoved = await removePermission(source, "withApproval", 0, "urn:reduced", NOW);
+  expect(await proposalBadge(approvalRemoved, proposal(), NOW)).toBe("Never");
+  expect(
+    await evaluateIntent(approvalRemoved, proposalIntent(proposal(), source.subject, NOW)),
+  ).toEqual({
+    decision: "prohibited",
+    reason: "prohibition",
+  });
+  expect(approvalRemoved.prohibitions).toHaveLength(source.prohibitions.length + 1);
+  const noApproval = await removePermission(
+    { ...source, withApproval: { id: "urn:ask" } },
+    "autonomous",
+    0,
+    "urn:reduced",
+    NOW,
+  );
+  expect(noApproval.withApproval.permissions).toHaveLength(2);
+  for (const rule of [
+    permission("Unknown"),
+    permission("SendMessage", [{ leftOperand: "urn:unknown", operator: "eq", rightOperand: 1 }]),
+  ]) {
+    await expect(
+      removePermission(
+        { ...source, withApproval: { id: "urn:ask", permissions: [rule] } },
+        "withApproval",
+        0,
+        "urn:reduced",
+        NOW,
+      ),
+    ).rejects.toThrow("Edit this rule");
+  }
+  const emptyAuto = await removePermission(
+    { ...mandate(), autonomous: { id: "urn:auto" } },
+    "withApproval",
+    0,
+    "urn:reduced",
+    NOW,
+  );
+  expect(emptyAuto.autonomous.permissions).toEqual([]);
+});
+
+it.each([
+  "autonomous",
+  "withApproval",
+] as const)("turning off a %s rule never broadens authority across scope and validity boundaries", async (set) => {
+  const rule: Rule = {
+    ...permission("SendMessage"),
+    target: "urn:recipient",
+    constraints: [
+      { leftOperand: `${AGENT}recipientSet`, operator: "eq", rightOperand: HASH },
+      { leftOperand: `${AGENT}binding`, operator: "eq", rightOperand: "gmail" },
+      { leftOperand: `${AGENT}costExceeds`, operator: "lteq", rightOperand: 0 },
+      { leftOperand: "dateTime", operator: "gteq", rightOperand: NOW.toISOString() },
+    ],
+  };
+  const source: Mandate = {
+    ...mandate(),
+    autonomous: { id: "urn:auto", permissions: set === "autonomous" ? [rule] : [] },
+    withApproval: { id: "urn:ask", permissions: set === "withApproval" ? [rule] : [] },
+  };
+  const next = await removePermission(source, set, 0, "urn:reduced", NOW);
+  expect(next.autonomous.permissions).toEqual([]);
+  expect(next.withApproval.permissions).toEqual(set === "autonomous" ? [rule] : []);
+  const intent = {
+    ...proposalIntent(proposal(), source.subject, NOW),
+    target: "urn:recipient",
+  };
+  expect(await evaluateIntent(next, intent)).toEqual(
+    set === "autonomous"
+      ? { decision: "confirm-required", reason: "owner-approval" }
+      : { decision: "prohibited", reason: "prohibition" },
+  );
+  const authority = (decision: Awaited<ReturnType<typeof evaluateIntent>>) =>
+    decision.decision === "permit" ? 2 : decision.reason === "owner-approval" ? 1 : 0;
+  for (const action of ["SendMessage", "Remember", "Transfer"])
+    for (const binding of ["gmail", "graph-mail"])
+      for (const recipient of [HASH, OTHER_HASH])
+        for (const target of ["urn:recipient", "urn:other"])
+          for (const cost of [0, 1]) {
+            const probe = {
+              ...intent,
+              action: `${AGENT}${action}`,
+              target,
+              attributes: {
+                [`${AGENT}binding`]: binding,
+                [`${AGENT}recipientSet`]: recipient,
+                [`${AGENT}costExceeds`]: cost,
+              },
+            };
+            expect(authority(await evaluateIntent(next, probe))).toBeLessThanOrEqual(
+              authority(await evaluateIntent(source, probe)),
+            );
+          }
+  for (const at of [source.validUntil, new Date(NOW.getTime() - DAY).toISOString()])
+    expect(authority(await evaluateIntent(next, { ...intent, at }))).toBe(0);
+  const future = { ...source, validFrom: new Date(NOW.getTime() + DAY).toISOString() };
+  const futureNext = await removePermission(future, set, 0, "urn:future", NOW);
+  expect(futureNext.validFrom).toBe(future.validFrom);
+  expect(await evaluateIntent(futureNext, intent)).toEqual({
+    decision: "refuse-all",
+    reason: "mandate-not-yet-valid",
+  });
+  expect(source[set].permissions).toEqual([rule]);
+});
+
+it("keeps an unsupported overlapping automatic rule from being removed or demoted", async () => {
+  const source = {
+    ...mandate(),
+    autonomous: {
+      id: "urn:auto",
+      permissions: [
+        permission("SendMessage"),
+        permission("SendMessage", [
+          { leftOperand: "urn:unknown", operator: "eq", rightOperand: 1 },
+        ]),
+      ],
+    },
+  };
+  for (const set of ["autonomous", "withApproval"] as const)
+    await expect(removePermission(source, set, 0, "urn:next", NOW)).rejects.toThrow(
+      "Edit this rule in agent permissions first.",
+    );
 });

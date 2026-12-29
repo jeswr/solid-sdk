@@ -43,6 +43,10 @@ From `solid-pod-manager/src/`:
 | `components/ui/sheet.tsx` | `components/ui/sheet.tsx` | Verbatim |
 | `components/ui/avatar.tsx` | `components/ui/avatar.tsx` | Already present; synced to PM version |
 
+Later note: the vendored sheet and avatar (and every other local primitive except
+`components/ui/chart.tsx`) were replaced by `@jeswr/suite-ui` in jeswr/solid-sdk#614, and the
+shadcn `components.json` was removed so `shadcn add` no longer recreates local copies.
+
 ### Palette union (pss-0eb)
 
 `globals.css` was **not replaced** wholesale.  Solid Issues' own indigo/parchment primary

@@ -273,6 +273,47 @@ describe("<jeswr-login-panel> sign-in field label", () => {
     expect(Array.from(input.parentElement?.children ?? [])).toEqual([input]);
     expect(shadow(el).querySelector("img, script")).toBeNull();
   });
+
+  it("keeps the default prompt copy and lets hosts reword every WebID string", async () => {
+    const c = new MockController();
+    c.accounts = [{ webId: "https://ada.example/me", displayName: "Ada" }];
+    const el = await mount(c, { "auto-restore": "false" });
+    const subtitle = () => shadow(el).querySelector("p.subtle")?.textContent?.trim();
+    const addAccount = () => shadow(el).querySelector('[part="add-account"]')?.textContent?.trim();
+    expect(subtitle()).toBe("Sign in with your Solid identity (WebID).");
+    expect(addAccount()).toBe("Use a different WebID");
+
+    el.setAttribute("subtitle", "Sign in with your account.");
+    el.setAttribute("add-account-label", "Use a different account");
+    await el.updateComplete;
+    expect(el.subtitle).toBe("Sign in with your account.");
+    expect(el.addAccountLabel).toBe("Use a different account");
+    expect(subtitle()).toBe("Sign in with your account.");
+    expect(addAccount()).toBe("Use a different account");
+
+    el.addAccountLabel = "Another account";
+    el.subtitle = "Welcome back.";
+    await el.updateComplete;
+    expect(el.getAttribute("add-account-label")).toBe("Another account");
+    expect(el.getAttribute("subtitle")).toBe("Welcome back.");
+    expect(subtitle()).toBe("Welcome back.");
+    expect(addAccount()).toBe("Another account");
+    expect(shadow(el).textContent).not.toContain("WebID");
+  });
+
+  it("renders prompt copy markup as literal text", async () => {
+    const text = '<img src="x" onerror="alert(1)"><script>alert(2)</script> & Account';
+    const c = new MockController();
+    c.accounts = [{ webId: "https://ada.example/me", displayName: "Ada" }];
+    const el = await mount(c, {
+      "auto-restore": "false",
+      subtitle: text,
+      "add-account-label": text,
+    });
+    expect(shadow(el).querySelector("p.subtle")?.textContent).toBe(text);
+    expect(shadow(el).querySelector('[part="add-account"]')?.textContent?.trim()).toBe(text);
+    expect(shadow(el).querySelector("img, script")).toBeNull();
+  });
 });
 
 describe("<jeswr-login-panel> the login flow + the auth seam", () => {

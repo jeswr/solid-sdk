@@ -1,4 +1,5 @@
 "use client";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
 import {
   createContext,
@@ -19,6 +20,8 @@ import { classifyRestoreError, shouldAttemptRestore, shouldClearStoredSession } 
 import { clearAllIssueCaches } from "@/lib/issue-cache";
 import type { RestorableSession, WebIdDPoPTokenProvider } from "@/lib/webid-token-provider";
 import { planAutologin } from "@/lib/autologin-plan";
+import { appPath } from "@/lib/base-path";
+import { localSignInResponse } from "@/lib/oidc-callback";
 import {
   consumePendingRedirectWebId,
   hasPendingRedirectLogin,
@@ -53,6 +56,8 @@ export interface SolidSession {
   login: (webId: string) => Promise<void>;
   /** Continue login with the chosen storage (multi-pod WebIDs). */
   chooseStorage: (storageUrl: string) => Promise<void>;
+  /** Chosen in Open tracker, never recovered from browser storage. */
+  selectSharedTracker: (url: string | null) => void;
   logout: () => void;
   /** Forget a remembered account (does not affect the active session). */
   forgetAccount: (webId: string) => void;
@@ -249,6 +254,13 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const completeLogin = useCallback(async (loaded: SolidProfile, storage: string) => {
+    providerRef.current?.selectSharedTracker(null);
+    if (
+      !loaded.storageUrls.includes(storage) ||
+      !webIdsEqual(webIdRef.current ?? undefined, loaded.webId)
+    ) {
+      throw new Error("Choose your storage again.");
+    }
     // Account switch: a DIFFERENT WebID is becoming active. Purge the prior
     // user's cached issue snapshots so none of their (possibly private) issue
     // data can be painted under the new identity. Defence in depth: the cache is
@@ -337,6 +349,7 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
         if (shouldClearStoredSession(outcome)) void clearSession();
         webIdRef.current = null;
         persistWebIdRef.current = null;
+        storageUrlRef.current = null;
         setStatus("logged-out");
       }
     },
@@ -364,7 +377,7 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
       // registration — which works against both local CSS and live servers.
       const host = location.hostname;
       const isLoopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
-      const clientId = isLoopback ? undefined : new URL("/clientid.jsonld", location.href).toString();
+      const clientId = isLoopback ? undefined : new URL(appPath("/clientid.jsonld"), location.href).toString();
 
       // Snapshot the PRISTINE fetch — before `manager.registerGlobally()` below
       // patches `globalThis.fetch` — and pin BOTH the WebID-profile read and the
@@ -378,8 +391,8 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
       const pristineFetch = globalThis.fetch.bind(globalThis);
 
       const provider = new WebIdDPoPTokenProvider(
-        new URL("/callback.html", location.href).toString(),
-        ui.getCode.bind(ui),
+        new URL(appPath("/callback.html"), location.href).toString(),
+        (authorization, signal) => localSignInResponse(() => ui.getCode(authorization, signal)),
         // getWebId — resolves to the WebID the user submitted via login() or the
         // WebID being silently restored.
         async () => {
@@ -388,6 +401,10 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
         },
         {
           allowInsecureLoopback: true,
+          getStorage: () =>
+            webIdsEqual(webIdRef.current ?? undefined, activeWebIdRef.current ?? undefined)
+              ? storageUrlRef.current
+              : null,
           onSession: persistSession,
           profileFetch: pristineFetch,
           oauthFetch: pristineFetch,
@@ -566,7 +583,7 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
     setError(null);
     setStatus("autologin");
 
-    const redirectReturnUri = new URL("/", location.href).toString();
+    const redirectReturnUri = new URL(appPath("/"), location.href).toString();
     provider
       .beginRedirectLogin(redirectReturnUri)
       .then(({ authorizationUrl }) => {
@@ -590,6 +607,8 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
     setError(null);
     setStatus("authenticating");
     const webId = webIdInput.trim();
+    storageUrlRef.current = null;
+    persistWebIdRef.current = null;
     webIdRef.current = webId;
     try {
       // 1. Public profile read (no auth) → display name, avatar, storage.
@@ -612,6 +631,8 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
       await completeLogin(loaded, loaded.storageUrls[0]);
     } catch (e) {
       webIdRef.current = null;
+      storageUrlRef.current = null;
+      persistWebIdRef.current = null;
       setError(describeError(e));
       setStatus("error");
     }
@@ -626,6 +647,9 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
       pendingProfile.current = null;
       setStorageChoices([]);
     } catch (e) {
+      webIdRef.current = null;
+      storageUrlRef.current = null;
+      persistWebIdRef.current = null;
       setError(describeError(e));
       setStatus("error");
     }
@@ -642,9 +666,11 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
     setProfile(null);
     setStorageUrl(null);
     setStatus("logged-out");
+    webIdRef.current = null;
     persistWebIdRef.current = null;
     storageUrlRef.current = null;
     activeWebIdRef.current = null;
+    providerRef.current?.selectSharedTracker(null);
     clearAllIssueCaches();
     void clearSession().finally(() => window.location.reload());
   }, []);
@@ -652,6 +678,10 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
   const forgetAccount = useCallback((webId: string) => {
     recentRef.current?.forget(webId);
     if (recentRef.current) setRecentAccounts(recentRef.current.list());
+  }, []);
+
+  const selectSharedTracker = useCallback((url: string | null) => {
+    providerRef.current?.selectSharedTracker(url);
   }, []);
 
   const value: SolidSession = {
@@ -664,6 +694,7 @@ export function SolidSessionProvider({ children }: { children: ReactNode }) {
     storageChoices,
     login,
     chooseStorage,
+    selectSharedTracker,
     logout,
     forgetAccount,
   };

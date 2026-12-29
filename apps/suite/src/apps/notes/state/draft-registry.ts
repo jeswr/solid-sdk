@@ -1,40 +1,21 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { z } from "zod";
+import { onDiscardUnsaved } from "@/lib/session/device-storage";
 import type { NotesStore, StoredNote } from "../lib/model/store";
+import { CAPTURE_DRAFT_PREFIX } from "../lib/offline/keys";
+import { noteDraftSchema, storedNoteSchema } from "../lib/offline/stored-note";
 import { createPendingDrafts, type PendingDraft } from "./pending-drafts";
 
-const draft = z.object({ title: z.string(), body: z.string(), labels: z.array(z.string()) });
-const optionalText = z.string().optional();
-const stored = draft.extend({
-  url: z.url(),
-  etag: z.string().nullable(),
-  readOnly: z.boolean().optional(),
-  location: z.enum(["active", "archived", "trashed"]),
-  previous: z.enum(["active", "archived"]).optional(),
-  trashedAt: optionalText,
-  reminder: optionalText,
-  reminderId: optionalText,
-  format: z.string(),
-  created: optionalText,
-  modified: optionalText,
-  creator: optionalText,
-  revisions: z.array(
-    z.object({
-      id: z.string(),
-      body: z.string(),
-      format: z.string(),
-      generatedAt: z.string(),
-      label: optionalText,
-      attributedTo: optionalText,
-      wasRevisionOf: optionalText,
-    }),
-  ),
-});
+const draft = noteDraftSchema;
+const stored = storedNoteSchema;
 const snapshot = z.object({
   note: stored,
   draft,
   status: z.enum(["saving", "failed", "conflict", "read-only"]),
+  base: draft.pick({ title: true, body: true, labels: true }).optional(),
 });
 type RegistryStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 interface RegistrySeams {
@@ -42,6 +23,11 @@ interface RegistrySeams {
   tabId?: string;
   now: () => number;
 }
+
+/** Characters of text and history from which a draft is written less often. */
+export const HEAVY_DRAFT = 200_000;
+/** How long a heavy draft's changes wait for each other, in milliseconds. */
+export const HEAVY_WAIT = 600;
 
 const TAB_KEY = "suite.notes.tab-id";
 export const HEARTBEAT_TTL = 30_000;
@@ -53,29 +39,35 @@ export function heartbeatLive(storage: Pick<Storage, "getItem">, id: string, now
   return last !== null && Number.isFinite(Number(last)) && now - Number(last) <= HEARTBEAT_TTL;
 }
 
-let pageTabId: string | undefined;
 /**
  * The tab id lives in sessionStorage so a reload keeps its own drafts. A page
  * clears its heartbeat on pagehide, so a reload finds no live heartbeat and
  * reuses the id; a duplicated tab copies sessionStorage while the original is
- * still live, so it sees a fresh heartbeat and takes a new id.
+ * still live, so it sees a fresh heartbeat and takes a new id. Each account's
+ * registry needs its own id too, as a new note is stored under the tab id alone.
  */
-function getTabId(): string {
-  if (pageTabId) return pageTabId;
+function getTabId(webId: string): string {
   try {
     const saved = sessionStorage.getItem(TAB_KEY);
-    pageTabId =
-      saved && !heartbeatLive(localStorage, saved, Date.now()) ? saved : crypto.randomUUID();
-    sessionStorage.setItem(TAB_KEY, pageTabId);
+    if (saved && !heartbeatLive(localStorage, saved, Date.now())) {
+      const capture = localStorage.getItem(`${CAPTURE_DRAFT_PREFIX}:${saved}`);
+      if (capture === null || JSON.parse(capture)?.webId === webId) return saved;
+    }
   } catch {
-    pageTabId ??= crypto.randomUUID();
+    // Don't overwrite a draft whose owner can't be checked.
   }
-  return pageTabId;
+  const id = crypto.randomUUID();
+  try {
+    sessionStorage.setItem(TAB_KEY, id);
+  } catch {
+    // The account's registry still has this id for the lifetime of the page.
+  }
+  return id;
 }
 
 /** Independent tabs own independent durable snapshots, including for the same note. */
 export function createDraftRegistry(webId: string, seams: RegistrySeams) {
-  const { storage, now, tabId = getTabId() } = seams;
+  const { storage, now, tabId = getTabId(webId) } = seams;
   const key = `suite.notes.pending-drafts.${webId}`;
   const prefix = `${key}:`;
   const heartbeat = () => {
@@ -110,7 +102,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     Array.from({ length: storage.length }, (_, index) => storage.key(index) as string);
   const noteKey = (url: string) => `${prefix}${url}:${tabId}`;
   const initial = new Map<string, PendingDraft>();
-  const persisted = new Map<string, { entry: PendingDraft; revision: string }>();
+  const persisted = new Map<string, { entry: PendingDraft; revision: string; updatedAt: number }>();
   const claimed = new Map<string, Map<string, string>>();
   const removeExact = (storageKey: string, text: string) => {
     try {
@@ -121,13 +113,14 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
   };
   const write = (entry: PendingDraft) => {
     const revision = crypto.randomUUID();
+    const updatedAt = now();
     storage.setItem(
       noteKey(entry.note.url),
       JSON.stringify({
         version: 3,
         webId,
         tabId,
-        updatedAt: now(),
+        updatedAt,
         revision,
         snapshot: entry,
         claims: [...(claimed.get(entry.note.url) ?? [])].map(([key, revision]) => ({
@@ -136,7 +129,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
         })),
       }),
     );
-    persisted.set(entry.note.url, { entry, revision });
+    persisted.set(entry.note.url, { entry, revision, updatedAt });
   };
   try {
     // Own snapshots survive reload regardless of the heartbeat's age.
@@ -157,6 +150,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
         persisted.set(record.snapshot.note.url, {
           entry: record.snapshot,
           revision: record.revision,
+          updatedAt: record.updatedAt,
         });
       } catch {
         // One invalid record does not hide other drafts.
@@ -200,8 +194,55 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
   } catch {
     // Migration failure keeps both in-memory and original durable recovery.
   }
+  // A long note with its history takes megabytes, and storage is written while the page waits.
+  // Its first change is written at once, the next ones together a moment later, and all of them
+  // before the page can go away (see `settle`).
+  let waiting: ReturnType<typeof setTimeout> | undefined;
+  const written = new Map<string, number>();
+  const heavy = ({ note, draft }: PendingDraft) =>
+    draft.body.length +
+      note.body.length +
+      note.revisions.reduce((sum, revision) => sum + revision.body.length, 0) >
+    HEAVY_DRAFT;
+  const keep = (entry: PendingDraft, leaving = false) => {
+    const { url } = entry.note;
+    if (persisted.get(url)?.entry === entry) return;
+    if (!leaving && heavy(entry) && now() - (written.get(url) ?? 0) < HEAVY_WAIT) {
+      waiting ??= setTimeout(settle, HEAVY_WAIT);
+      return;
+    }
+    try {
+      write(entry);
+      written.set(url, now());
+    } catch {
+      // Keep the in-memory draft and prompt until its save succeeds.
+    }
+  };
+  /** Write what still waits, because the page may go away. */
+  const settle = () => {
+    clearTimeout(waiting);
+    waiting = undefined;
+    for (const entry of pending.all()) keep(entry, true);
+  };
   const pending = createPendingDrafts({
     initial: [...initial.values()],
+    beforeDiscard(url) {
+      // An explicit choice must fail visibly if it would reappear after reload. Remove
+      // the adopted sources first, leaving this tab's copy for a retry if any step fails.
+      const versions = new Map(claimed.get(url));
+      const own = persisted.get(url);
+      if (own) versions.set(noteKey(url), own.revision);
+      for (const [key, revision] of versions) {
+        const text = storage.getItem(key);
+        if (text === null) continue;
+        const record = envelope.parse(JSON.parse(text));
+        if (record.revision !== revision || record.snapshot.note.url !== url) continue;
+        storage.removeItem(key);
+        if (storage.getItem(key) === text) throw new Error("The draft is still on this device");
+      }
+      claimed.delete(url);
+      persisted.delete(url);
+    },
     saved(url) {
       for (const [storageKey, revision] of claimed.get(url) ?? []) {
         try {
@@ -215,14 +256,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     },
     persist(entries) {
       const urls = new Set(entries.map((entry) => entry.note.url));
-      for (const entry of entries) {
-        if (persisted.get(entry.note.url)?.entry === entry) continue;
-        try {
-          write(entry);
-        } catch {
-          // Keep the in-memory draft and prompt until its save succeeds.
-        }
-      }
+      for (const entry of entries) keep(entry);
       for (const [url, { revision }] of persisted) {
         if (urls.has(url)) continue;
         try {
@@ -237,7 +271,7 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     },
   });
   const recovering = new Map<string, Promise<void>>();
-  const recover = (note: StoredNote, create: NotesStore["create"]): Promise<void> => {
+  const recover = (note: StoredNote, create?: NotesStore["create"]): Promise<void> => {
     const running = recovering.get(note.url);
     if (running) return running;
     const work = async () => {
@@ -286,6 +320,9 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
         );
         pending.restore(newest.record.snapshot);
       }
+      // Only the open editor handles additional, independent versions. Background
+      // recovery can resume a conditional save but cannot create unrelated copies.
+      if (!create) return;
       for (const orphan of independent) {
         try {
           const { draft } = orphan.record.snapshot;
@@ -311,10 +348,71 @@ export function createDraftRegistry(webId: string, seams: RegistrySeams) {
     void promise.finally(() => recovering.delete(note.url));
     return promise;
   };
-  return { ...pending, tabId, heartbeat, release, recover };
+  /** This account's drafts of notes outside this storage, those of tabs that closed included. */
+  const outside = (
+    here: (url: string) => boolean,
+    onLive?: (url: string) => void,
+  ): PendingDraft[] => {
+    const found = new Map<string, { entry: PendingDraft; updatedAt: number }>();
+    try {
+      for (const storageKey of storageKeys()) {
+        if (!storageKey.startsWith(prefix)) continue;
+        try {
+          const record = envelope.parse(JSON.parse(storage.getItem(storageKey) as string));
+          const { url } = record.snapshot.note;
+          if (here(url)) continue;
+          if (record.tabId !== tabId && heartbeatLive(storage, record.tabId, now())) {
+            onLive?.(url);
+            continue;
+          }
+          if ((found.get(url)?.updatedAt ?? -1) < record.updatedAt)
+            found.set(url, { entry: record.snapshot, updatedAt: record.updatedAt });
+        } catch {
+          // Damaged records are left alone.
+        }
+      }
+    } catch {
+      // Blocked storage keeps no drafts.
+    }
+    for (const entry of pending.all())
+      if (!here(entry.note.url)) found.set(entry.note.url, { entry, updatedAt: 0 });
+    return [...found.values()].map(({ entry }) => entry);
+  };
+  /** Delete every draft of a note, except what another open tab is still writing. */
+  const discardAll = (url: string) => {
+    pending.discard(url);
+    try {
+      for (const storageKey of storageKeys()) {
+        if (!storageKey.startsWith(`${prefix}${url}:`)) continue;
+        const owner = storageKey.slice(prefix.length + url.length + 1);
+        if (owner === tabId || !heartbeatLive(storage, owner, now()))
+          storage.removeItem(storageKey);
+      }
+    } catch {
+      // Blocked storage keeps no drafts.
+    }
+  };
+  const kept = (url: string) => {
+    const entry = pending.get(url);
+    return !!entry && persisted.get(url)?.entry === entry;
+  };
+  const keptAt = (url: string) => persisted.get(url)?.updatedAt;
+  return {
+    ...pending,
+    tabId,
+    heartbeat,
+    release,
+    recover,
+    settle,
+    outside,
+    discardAll,
+    kept,
+    keptAt,
+  };
 }
 export type DraftRegistry = ReturnType<typeof createDraftRegistry>;
 const registries = new Map<string, DraftRegistry>();
+onDiscardUnsaved((webId) => registries.get(webId)?.forget());
 
 /** One registry per browser document; storage survives reload even if its PUT is cancelled. */
 export function getPendingDrafts(webId: string): DraftRegistry {
@@ -335,11 +433,15 @@ export function getPendingDrafts(webId: string): DraftRegistry {
     now: Date.now,
   });
   const retry = () => void pending.retry();
+  const leaving = () => {
+    pending.settle();
+    retry();
+  };
   if (typeof window !== "undefined") {
     setInterval(pending.heartbeat, 10_000);
     window.addEventListener("online", retry);
     window.addEventListener("pagehide", (event) => {
-      retry();
+      leaving();
       // A page entering the back/forward cache is still alive: keep its heartbeat.
       if (!event.persisted) pending.release();
     });
@@ -349,10 +451,10 @@ export function getPendingDrafts(webId: string): DraftRegistry {
     });
     window.addEventListener("beforeunload", (event) => {
       pending.beforeUnload(event);
-      retry();
+      leaving();
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") retry();
+      if (document.visibilityState === "hidden") leaving();
     });
   }
   registries.set(webId, pending);

@@ -10,7 +10,7 @@
  * locations, never document contents) in this browser's storage, per account, and treats a retry
  * or a reconnect as a successful sync.
  */
-import type { OutboxItem, SyncConflict } from "@jeswr/suite-ui/sync";
+import type { OutboxItem, SyncConflict, UnreadableRecord } from "@jeswr/suite-ui/sync";
 import { z } from "zod";
 
 export type ConflictChoice = "mine" | "theirs" | "both";
@@ -18,6 +18,8 @@ export type ConflictChoice = "mine" | "theirs" | "both";
 export interface OutboxSnapshot {
   pending: readonly OutboxItem[];
   conflicts: readonly SyncConflict[];
+  /** Stored records that can neither be shown nor sent; absent means none. */
+  unreadable?: readonly UnreadableRecord[];
   lastSyncedAt?: Date;
 }
 
@@ -29,6 +31,11 @@ export interface Outbox {
   retry(id: string): Promise<void>;
   retryAll(): Promise<void>;
   resolve(conflictId: string, choice: ConflictChoice): Promise<void>;
+  /**
+   * Delete one unreadable record, sending nothing. Only durable outboxes have them: the demo
+   * outbox drops malformed entries as it reads them.
+   */
+  discardUnreadable?(id: string): Promise<void>;
   /** The connection came back: send the changes that are waiting (failed ones wait for Retry). */
   reconnected(): Promise<void>;
   /** Re-read persisted state, e.g. after another tab changed it. */

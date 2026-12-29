@@ -6,8 +6,17 @@ import { SetFrom, TermAs, TermFrom, TermWrapper } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { requirePodScopedUrl, requirePodScopedWriteUrl } from "./auth.js";
 import { MAX_CONTENT_BYTES } from "./content.js";
-import { PodOutput } from "./output.js";
+import { strongWriteEtag } from "./generic-mutation.js";
+import {
+  CLIENT_IRI_REQUIRED,
+  MEMORY_LOCK_BUSY,
+  MEMORY_LOCK_RELEASE_UNCONFIRMED,
+  MEMORY_LOCK_UNCONFIRMED,
+  POLICY_MISSING,
+  PodOutput,
+} from "./output.js";
 import { personalAclOptions } from "./personal-data.js";
+import { beginPrivateWrite, podStep, withLockCleanup } from "./pod-operation.js";
 import type { PodPort } from "./pod-port.js";
 
 /** Operator-supplied identity; never take deletion authority from tool arguments. */
@@ -54,10 +63,51 @@ export function status(error: unknown): number | undefined {
   return error instanceof Error ? Number(/\bHTTP (\d{3})\b/.exec(error.message)?.[1]) : undefined;
 }
 
+const strong = (etag?: string): etag is string => !!etag && strongWriteEtag(etag);
+
+/** CSS omits PUT validators. Only a byte-exact, unique marker at the same URL
+ * can prove this call owns the lock on readback. Never adopt an existing lock. */
+async function acquireLock(pod: PodPort, output: PodOutput, url: string) {
+  const marker = crypto.getRandomValues(new Uint8Array(32));
+  const type = "application/octet-stream";
+  const verify = async () => {
+    const lock = await output.read(url, { redirect: "error" }).catch(() => {
+      throw new Error(MEMORY_LOCK_UNCONFIRMED);
+    });
+    if (
+      lock.contentType.split(";", 1)[0]?.trim().toLowerCase() !== type ||
+      !strong(lock.etag) ||
+      lock.body.length !== marker.length ||
+      !marker.every((value, i) => value === lock.body[i])
+    )
+      throw new Error(MEMORY_LOCK_UNCONFIRMED);
+    return { etag: lock.etag };
+  };
+  let receipt: { etag?: string };
+  try {
+    receipt = await pod.write(url, marker.slice(), type, { ifNoneMatch: "*" });
+  } catch (error) {
+    const code = status(error);
+    if (code === 412) throw new Error(MEMORY_LOCK_BUSY);
+    if (!code || code >= 500) {
+      // The pod may have created the lock before we lost the reply. Recover
+      // only to release it, never to continue a cancelled write.
+      await withLockCleanup(async () => {
+        const { etag } = await verify();
+        await pod.delete(url, { ifMatch: etag });
+      }).catch(() => {
+        throw new Error(MEMORY_LOCK_UNCONFIRMED);
+      });
+    }
+    throw error;
+  }
+  return strong(receipt.etag) ? receipt : withLockCleanup(verify);
+}
+
 /** @internal A fresh projection per call, retaining the decorated port. */
 export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryClientInfo) {
   if (!client || safeIri(client.clientId) !== client.clientId || !client.clientId)
-    throw new Error("Memory requires a configured client IRI");
+    throw new Error(CLIENT_IRI_REQUIRED);
   // Only personal tool handlers receive this internal capability; policy and
   // audit still gate all disclosure. Generic output always uses the default.
   const output = new PodOutput(pod, true);
@@ -69,19 +119,22 @@ export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryCl
   const port: PodPort = {
     root: pod.root,
     webId: pod.webId,
-    head: (url) => output.head(url),
+    head: (url) => podStep(() => output.head(url)),
     async read(url) {
-      const read = await output.read(url);
-      reads.set(url, read);
+      const read = await podStep(() => output.read(url, { redirect: "error" }));
+      // The store probes containers only for existence. Projecting their
+      // contents here would read every unrelated child of private/ too.
+      if (url.endsWith("/")) return { body: new Uint8Array(), contentType: "text/turtle" };
+      reads.set(url, { etag: read.etag });
       return output.representation(url, read);
     },
     async list(container) {
       const target = requirePodScopedUrl({ podRoot: pod.root }, container);
       try {
-        await output.read(target, { accept: "text/turtle" });
+        await podStep(() => output.read(target, { accept: "text/turtle" }));
         // Entries stay internal. NanopubStore accepts only fixed UUID paths
         // and reads every selected resource through the projection above.
-        return await pod.list(target);
+        return await podStep(() => pod.list(target));
       } catch (error) {
         if (status(error) !== 404) throw error;
         return [];
@@ -91,10 +144,46 @@ export function memoryContext(pod: PodPort, readOnly: boolean, client?: MemoryCl
       const target = mutationTarget(url);
       if (body.byteLength > MAX_CONTENT_BYTES)
         throw new Error("Resource exceeds the bounded read limit.");
-      return pod.write(target, body, contentType, cond);
+      if (target === lockUrl && contentType !== "application/octet-stream")
+        throw new Error("Memory protection unavailable");
+      return podStep(
+        () =>
+          target === lockUrl
+            ? acquireLock(pod, output, target)
+            : pod.write(target, body, contentType, cond),
+        true,
+      );
     },
-    delete: (url, cond) => pod.delete(mutationTarget(url), cond),
+    delete(url, cond) {
+      const target = mutationTarget(url);
+      const remove = () => pod.delete(target, cond);
+      if (target !== lockUrl || !strong(cond?.ifMatch)) return podStep(remove, true);
+      // NanopubStore propagates a release failure only after verifying the
+      // saved data. On a failed write it preserves the original error instead.
+      return withLockCleanup(remove).catch(() => {
+        throw new Error(MEMORY_LOCK_RELEASE_UNCONFIRMED);
+      });
+    },
   };
-  const store = new NanopubStore(port, personalAclOptions(pod));
+  const store = new NanopubStore(port, {
+    ...personalAclOptions(pod),
+    beginPrivateWrite,
+    reuseOwnerOnlyAcl: true,
+  });
+  const lockUrl = `${store.container}.write-lock`;
   return { store, port, reads, output, client };
+}
+
+/**
+ * @internal Read the policy through a read-only context. That context writes only
+ * when the policy document is absent, so its write refusal names the missing policy.
+ */
+export async function existingPolicy(store: NanopubStore) {
+  try {
+    return await store.writeDefaultPolicy();
+  } catch (error) {
+    if ((error as Error).message === "write disabled: server is read-only")
+      throw new Error(POLICY_MISSING);
+    throw error;
+  }
 }

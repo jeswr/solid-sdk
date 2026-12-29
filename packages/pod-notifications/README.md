@@ -1,5 +1,6 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # @jeswr/pod-notifications
 
@@ -80,7 +81,8 @@ transport (`websocket`, `sse`, `webhook-relay`, `legacy-ws`,
 
 Push channels rediscover through the storage-client public `createPodClient` API with
 a fresh metadata cache on each attempt. Solid sends an authenticated `application/ld+json`
-POST per topic, using the notifications context and the advertised WebSocketChannel2023 IRI.
+POST per topic, using the Solid Notifications Protocol context
+(`https://www.w3.org/ns/solid/notification/v1`) and the advertised WebSocketChannel2023 IRI.
 LWS sends one `application/lws+json` WebSocketSubscription with all deduplicated topics and
 a 24-hour expiry. Optional Solid `state`, `rate` and `endAt` fields are omitted. The
 returned `receiveFrom` opens a plain WebSocket without a subprotocol or auth headers.
@@ -102,7 +104,10 @@ The subscription becomes `live` once every topic socket opens. Close/error or 90
 without a message (including a ping) closes the sockets and enters `degraded`/`reconnecting`.
 Connection attempts also have a 90-second socket deadline. Retries sample full jitter from
 an exponential ceiling starting at one second and capped at 60 seconds, applying the ADR's
-one-second minimum; opening all sockets resets the retry count. Each retry rediscovers and
+one-second minimum; opening all sockets resets the retry count. A server that answers a
+subscription with 404, 405, 410 or 501 does not offer it for that topic (Community Solid Server
+for an access document). The subscription is retried once as usual, in case the server was only
+starting, and after a second such answer every 15 minutes. Each retry rediscovers and
 POSTs for fresh channel URLs. Successful reconnection emits `resync(sinceLastFrame)` so the
 consumer can reconcile missed changes; the initial uninterrupted connection does not emit it.
 With several sockets, the resync timestamp is the earliest last-frame time, preserved through
@@ -225,3 +230,37 @@ registrations expire with the ID token, capped at 24 hours. Relay registration 4
 with `forbidden`. A configured relay without `getIdToken` can be inspected through `plan()`
 but cannot connect; the subscription enters degraded retry state. The relay URL must be
 an HTTPS origin, or loopback HTTP with the development opt-in at both storage and relay.
+
+<!-- // AUTHORED-BY Codex GPT-6 -->
+## Device webhook subscriptions
+
+`createWebhookSubscriptions(accountFetch, clock?)` manages pod subscriptions without opening a
+live stream. It lives here because discovery and Solid/LWS subscription protocols are notification
+SDK responsibilities; it shares isolated discovery caches, LWS service selection and request bodies
+with the live adapters. It has no native or relay-auth dependency. The application selects the
+account fetch and topics, and retains labels, routes and retry metadata.
+
+```ts
+import { createWebhookSubscriptions } from '@jeswr/pod-notifications';
+
+const subscriptions = createWebhookSubscriptions(accountPodFetch);
+const topics = await subscriptions.subscribe({
+  protocol: 'solid', storage: storageId, inbox: relayInbox,
+  topics: [inboxContainer], requestedExpiresAt: Date.now() + 7 * 86_400_000, signal,
+});
+// Persist topics, including the actual expiresAt, channel and optional sender.
+await subscriptions.remove({ protocol: 'solid', storage: storageId, topics, signal });
+```
+
+Solid creates one WebhookChannel2023 per topic; LWS batches topics into one WebhookSubscription.
+The adapter pins discovery to the expected protocol/storage, scopes topics to the storage root,
+restricts service and deletion URLs to the storage origin and advertised service path, refuses
+redirects and cookies, caps responses at 64 KiB and setup/cleanup at ten seconds. Solid RDF uses direct
+`@rdfjs/wrapper` vocabulary accessors and `n3.Writer`, with no handwritten model class; only the
+bundled W3C notification context is allowed (`.../solid/notification/v1`, and the older
+`.../solid/notifications-context/v1` name for compatibility). Server expiry and topic/inbox binding are validated,
+comparing normalised URLs. Failed setup attempts roll back validated channels; if the pod does not confirm
+that, `subscribe` rejects with `WebhookCleanupError`, whose `channels` may keep sending to the inbox until
+they expire and whose `cause` is the first failure. Removal validates the entire batch before
+DELETE, accepts 404/410, skips expired channels, and rejects failures so callers retain metadata
+for retries. The caller owns renewal and bounded cleanup signals.

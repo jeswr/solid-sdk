@@ -80,6 +80,24 @@ it.each([
   expect(await verifyApproval(doc, options())).toEqual({ valid: false, reason: "malformed" });
   expect(await readApprovalClaims(doc, a.id)).toBeUndefined();
 });
+it("signs and returns the digest of what the owner was shown, and only as a plain string", async () => {
+  const shown = { ...a, shownDigest: "sha-256:shown" };
+  const doc = await issueApproval(shown, key, NOW);
+  expect(await verifyApproval(doc, options())).toEqual({ valid: true, approval: shown });
+  expect(await readApprovalClaims(doc, a.id)).toEqual(shown);
+  // Added to a decision that did not state it, it breaks the signature.
+  const added = await parseRdf(await issueApproval(a, key, NOW), "application/trig");
+  node(added, a.id).setText("https://jeswr.org/ns/agent#shownDigest", "sha-256:shown");
+  expect(await verifyApproval(await trig(added), options())).toEqual({
+    valid: false,
+    reason: "signature",
+  });
+  const twice = await signedChange((claims) => {
+    for (const value of ["sha-256:one", "sha-256:two"])
+      node(claims, a.id).setText("https://jeswr.org/ns/agent#shownDigest", value);
+  });
+  expect(await verifyApproval(twice, options())).toEqual({ valid: false, reason: "malformed" });
+});
 it("rejects a signed IRI in place of an approval string literal", async () => {
   const doc = await signedChange((claims) => {
     const predicate = "https://jeswr.org/ns/agent#termsDigest";

@@ -9,7 +9,9 @@ for (const keyboardOnly of [false, true]) {
     await signIn(page, "alice", { keyboardOnly });
     await accessible(page);
     await page.reload();
-    await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+    await page
+      .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+      .waitFor();
     await expect(page).toHaveURL(/\/home\/?$/);
     await expect(
       page
@@ -21,7 +23,9 @@ for (const keyboardOnly of [false, true]) {
     // A committed popup session must also resume if its opener reloads on /signin.
     await page.goto("/signin");
     await page.waitForURL(/\/home\/?$/);
-    await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+    await page
+      .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+      .waitFor();
     await expect(page).toHaveURL(/\/home\/?$/);
     await expect(
       page
@@ -39,7 +43,7 @@ test("scenario 2: sign in with a WebID", async ({ page }) => {
 
 test("scenario 2: invalid URL shows the discovery error", async ({ page }) => {
   await page.goto("/signin");
-  const address = page.getByRole("textbox", { name: "WebID", exact: true });
+  const address = page.getByRole("textbox", { name: "Account ID", exact: true });
   await address.fill("not-a-url");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toHaveText(

@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 # Manifest permissions — rationale (EXT-05)
 
 The host permission enables worker egress to user-chosen Solid servers. Explicit origin
@@ -7,12 +8,21 @@ consent, independently checked by the worker, controls which pages can use that 
 
 | Permission | Purpose |
 |---|---|
-| `storage` | Settings, recent-account display metadata, client IDs, transient PKCE parameters, and separate `solid:origin-grants` / `solid:formfill-grants` tables. Local storage is restricted to trusted extension contexts; page scripts and content scripts do not read grants directly. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}`; class grants nest under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
+| `storage` | Settings, recent accounts, client IDs, transient PKCE parameters and separate `solid:origin-grants` / `solid:formfill-grants` tables. Session storage holds unfinished save forms, undo copies, duplicate checks and tag suggestions. Local storage keeps pages waiting to be saved and records interrupted sign-outs. The extension restricts local storage to trusted extension contexts with `storage.local.setAccessLevel`. The origin table contains `{origin, profileId, scope: {pods, classes?}, createdAt, expiresAt?}` with class grants under their parent. Tokens and non-extractable DPoP keys remain in worker-owned profile IndexedDB. Legacy implicit grants do not authorize access. |
 | `identity` | Solid-OIDC authorization-code + PKCE through `chrome.identity.launchWebAuthFlow`. |
-| `sidePanel` | The persistent account surface; EXT-06 owns its grants-manager UI. |
-| `contextMenus` | The toolbar's “Open Solid side panel” menu entry and the “Fill from pod” entry on editable controls. Form-fill clicks are routed only to the clicked tab and frame. |
-| `scripting` | Register the MAIN-world fetch-patch entry only for explicitly granted origins, with one exact `scheme://host:port/*` match per origin (including explicit default ports), no wildcard hosts or schemes, top frame only. Reconcile on worker wake, install/update, grant changes, and expiry. Remove the legacy `solid-main-world-inject` all-origins registration. |
+| `sidePanel` | The persistent account surface and its “Sites with access” grants manager. |
+| `contextMenus` | The toolbar's “Open Solid side panel” menu entry, “Save page / link / selection to your pod” on web pages, and, while someone is signed in, the “Fill from pod” entry on editable controls of https pages. Form-fill clicks are routed only to the clicked tab and frame. |
+| `scripting` | Register the MAIN-world fetch-patch entry only for explicitly granted origins, with one exact `scheme://host:port/*` match per origin (including explicit default ports), no wildcard hosts or schemes, top frame only. Register `content/formfill.js` for all http(s) frames while someone is signed in and add it to tabs already open (`src/background/formfill-register.ts`); remove it at sign-out. Also read a page once, in the isolated world and top frame, when the person opens the save form for it. Reconcile on worker wake, install/update, grant changes, and expiry. Remove the legacy `solid-main-world-inject` all-origins registration. |
 | `alarms` | Wake the worker at the earliest origin-grant expiry to unregister scripts and clear page capabilities. Alarms are a cleanup mechanism: every request independently checks expiry, even if the alarm is late. |
+
+## The build with agent sign-in
+
+`pnpm run build:agent` writes `dist-agent/`, which also has "Share this sign-in with my agent".
+It adds the two permissions below. The default build and the store packages have neither the
+permissions nor the feature, and `scripts/store-package.ts` refuses a package that asks for them.
+
+| Permission | Purpose |
+|---|---|
 | `nativeMessaging` | One worker-owned port to `org.jeswr.agent_vault`, whose registration pins this extension ID. Only the popup can call the worker seam; content-script/page senders refuse. Display metadata and capture acknowledgements return; credentials never do. |
 
 `optional_permissions: ["cookies"]` enables the optional sign-in sharing feature only
@@ -28,8 +38,7 @@ Before contacting the native host, and again on Review, the worker checks
 scheme/hostname/port pattern. Withheld site access (Chrome's "On click" or "On specific sites")
 refuses capture without a permission request or native message. The person must allow the
 extension on this site through Chrome's own extension menu first, then try again.
-Capture never requests or removes an origin, including the manifest's declared optional
-host patterns. Required `<all_urls>` remains unchanged; requesting a withheld required host
+Capture never requests or removes an origin. Required `<all_urls>` remains unchanged; requesting a withheld required host
 could promote it to persistent access that Chrome would refuse to remove.
 The worker owns one exclusive capture lease across all popups, with one async mutex for
 acquisition, validation, native requests and cleanup. A competing popup gets "Another sharing
@@ -72,6 +81,10 @@ the top frame. Tab messages include the intended `origin`; the ISOLATED bridge d
 message unless it equals its own `location.origin`, closing navigation races during delivery.
 Switching the default profile does not change origin bindings.
 
+Saving pages added no permission. `commands` (the Alt+Shift+S shortcut) is a manifest key, not a
+permission; the page's address and title come from existing host access, and Chrome withholds them
+for its own pages.
+
 ## `host_permissions: ["<all_urls>"]`
 
 The worker discovers arbitrary user-chosen WebID, pod and issuer origins and performs
@@ -105,7 +118,8 @@ results. Registration failure does not confer authority.
 ## Manifest content scripts: `["<all_urls>"]`
 
 The ISOLATED bridge and MAIN-world **stub** remain available on arbitrary pages so a new
-app can request consent. Without an origin grant `window.solid` has only `login` and
+app can request consent, in the top frame only. On an ungranted page neither asks the worker
+anything, so ordinary pages never wake it. Without an origin grant `window.solid` has only `login` and
 `requestAccess`, plus the credential-free DOM presence marker/event. There is no `webId`,
 `fetch`, client-ID setter, logout or class-management API, and native `window.fetch` is
 preserved. The stub enables these capabilities only after a grant-backed state response.
@@ -124,6 +138,26 @@ epoch-millisecond `expiresAt`, profile changes use `profileId`. Profile rebindin
 old pod/class scope and cached slice; fresh class consent is required for data access.
 The consent picker resolves and displays each profile's own targets, never transfers the
 previous profile's targets.
+
+## Settings page (`options_ui`)
+
+`options_ui` declares `options/options.html`, opened in a tab from the **Settings** button on
+the popup and side panel (`chrome.runtime.openOptionsPage()`), the extension's entry on
+`chrome://extensions` or the toolbar icon's menu. It adds no permission, no host access
+and no web-accessible resource; the manifest has no `externally_connectable`, and the
+worker registers no external-message listener, so no web page or other extension can
+message it.
+
+The page sets the trusted `clientIdMode` (`dcr`, the default, or `document`) through
+`SOLID_SETTINGS_GET` and `SOLID_SETTINGS_SET_CLIENT_ID_MODE`. The worker accepts both only
+when Chrome attests this extension's id, its exact `chrome-extension://<id>` origin and the
+settings document's URL, in the top frame of a tab showing that page. A content script
+(page origin), another extension, a web page and every other extension page, including
+the popup, side panel and consent window, are refused. The value must be one of the two
+modes. A change writes only `solid:client-id-mode`: it is read by the next sign-in, and
+signed-in profiles keep the client identity stored in their session. `document` mode
+fails sign-in until the hosted Client ID Document is published; it never falls back to
+dynamic registration.
 
 Chrome's [content-script registration](https://developer.chrome.com/docs/extensions/reference/api/scripting#method-registerContentScripts)
 and [match-pattern documentation](https://developer.chrome.com/docs/extensions/develop/concepts/match-patterns)
@@ -146,7 +180,16 @@ createdAt, expiresAt?}` independently of origin/API grants. These records author
 `window.solid` access and do not register the MAIN-world fetch patch. Removal/sign-out
 revokes the profile's form-fill records; expired or malformed records cannot select a profile.
 
-The ISOLATED script runs in all HTTP(S) frames so an editable context-menu click can be
+Form-fill data is read by the worker only: the public profile without credentials, then
+authenticated GETs confined to the profile's pod origins. Those are up to eight documents
+the profile links, and, for address, the personal knowledge graph under each profile
+`pim:storage` (at most four): `private/pkg/`, `private/pkg/mcp/` and every immediate
+`<uuid>.trig` member, whatever it is about (at most 512 resources, 4 MiB and 10 seconds;
+never a URL a listing or fact supplies, never a redirect). Only the chosen address is
+used; nothing read is stored. When the graph cannot be read in full, the preview receives
+a reason code (`addressNotice`: `unreadable` or `over-budget`) and no address.
+
+While someone is signed in, the ISOLATED form-fill script runs in all HTTP(S) frames so an editable context-menu click can be
 routed by `frameId`. The worker derives the requesting origin from Chrome's sender origin
 and document URL, cross-checks the tab's top origin, and refuses opaque, insecure and
 cross-origin frames before loading data. The content script also refuses locally and

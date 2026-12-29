@@ -7,7 +7,7 @@
 // never the RDF terms directly.
 
 import type { MembershipStatusName } from "@jeswr/federation-registry";
-import type { KeyPair, VerifiableCredential } from "@jeswr/solid-vc";
+import type { KeyPair, VerifiableCredential, VerifyCredentialOptions } from "@jeswr/solid-vc";
 
 export type { KeyPair, MembershipStatusName, VerifiableCredential };
 
@@ -144,6 +144,13 @@ export interface VerifyMembershipOptions {
    * mis-scoped chain fails closed (`BROKEN_CHAIN`).
    */
   readonly chain?: readonly DelegationLink[];
+  /**
+   * How to check a revocation or suspension list, such as solid-vc's
+   * `createBitstringStatusResolver(…)`. It is asked about the membership and about every
+   * chain link. Without it, a credential that names a status list is refused with
+   * `STATUS_UNREACHABLE`; one that names none is unaffected.
+   */
+  readonly resolveStatus?: VerifyCredentialOptions["resolveStatus"];
   /** The instant to evaluate validity against (default `new Date()`). Injectable for tests. */
   readonly now?: Date;
 }
@@ -187,6 +194,9 @@ export type TrustErrorCode =
   | "NOT_YET_VALID" // validFrom is in the future
   | "ISSUER_MISMATCH" // proof.verificationMethod is not controlled by the issuer
   | "PROOF_PURPOSE_MISMATCH" // proofPurpose is not assertionMethod
+  | "STATUS_REVOKED" // the status list the credential names marks it revoked
+  | "STATUS_SUSPENDED" // the status list the credential names marks it suspended
+  | "STATUS_UNREACHABLE" // the credential names a status list that was not, or could not be, checked
   // --- federation-trust-specific gates ---
   | "NO_TRUST_ANCHOR" // no trust anchors supplied (verifier trusts nobody)
   | "UNTRUSTED_AUTHORITY" // issuer is neither an anchor nor chained to one

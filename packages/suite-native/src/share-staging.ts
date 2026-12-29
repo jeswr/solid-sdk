@@ -155,9 +155,16 @@ export async function shareFiles(
   }
   // Each file pins the earlier ones, so staging a batch never evicts its own files.
   const staged: { stagingId: string; uri: string }[] = [];
-  for (const file of files) {
-    const keep = staged.map(({ stagingId }) => stagingId);
-    staged.push(await stage(file.blob, file, targets.staging, {}, keep));
+  try {
+    for (const file of files) {
+      const keep = staged.map(({ stagingId }) => stagingId);
+      staged.push(await stage(file.blob, file, targets.staging, {}, keep));
+    }
+  } catch (error) {
+    // No recipient has seen the URIs yet. Once the sheet opens, normal retention applies.
+    for (const { stagingId } of staged)
+      await targets.staging.abort({ stagingId }).catch(() => undefined);
+    throw error;
   }
   return share({ ...content, files: staged.map(({ uri }) => uri) }, { native: targets.native });
 }

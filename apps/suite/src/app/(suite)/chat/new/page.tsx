@@ -1,5 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { NewRoomPage } from "@/apps/chat/components/new-room";
+// AUTHORED-BY Claude Opus 5.6
+import { Suspense } from "react";
+import { ChatPage } from "@/apps/chat/components/chat-page";
 export default function NewPage() {
-  return <NewRoomPage />;
+  return (
+    <Suspense>
+      <ChatPage />
+    </Suspense>
+  );
 }

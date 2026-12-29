@@ -1,9 +1,10 @@
+// AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
 import { assertNotWider, emptyPolicy } from "../../src/engine/policy.js";
-import { ACL, ACP, RdfNode, serialize } from "../../src/engine/rdf.js";
+import { ACL, ACP, serialize } from "../../src/engine/rdf.js";
 import { readAcp } from "../../src/engine/systems/acp.js";
 import { readWac } from "../../src/engine/systems/wac.js";
 import { translatePolicy } from "../../src/engine/translation.js";
@@ -52,7 +53,7 @@ describe("round 7: widest existing-target readings", () => {
     const dataset = await accessGraph(target, target.root);
     const n = (id: string) => new RdfNode(id, dataset, DataFactory);
     n(target.acl(target.root)).add(`${ACP}memberAccess`, "urn:partial");
-    n("urn:partial").add(ACP + field, `${ACP}Write`);
+    n("urn:partial").add(ACP + field, `${ACL}Write`);
     n("urn:partial").add(`${ACP}allOf`, "urn:partial:matcher");
     n("urn:partial:matcher").add(`${ACP}agent`, stranger);
     expect(() => readAcp(dataset, target.root, target.acl(target.root), "ess", true)).toThrow(
@@ -83,7 +84,7 @@ describe("round 7: widest existing-target readings", () => {
         "urn:hostile:control",
       );
       n("urn:hostile:control").add(`${ACP}apply`, "urn:hostile:policy");
-      n("urn:hostile:policy").add(`${ACP}allow`, `${ACP}Read`);
+      n("urn:hostile:policy").add(`${ACP}allow`, `${ACL}Read`);
       n("urn:hostile:policy").add(
         ACP + (shape === "no-positive" ? "noneOf" : "allOf"),
         "urn:hostile:matcher",
@@ -145,7 +146,7 @@ describe("round 7: widest existing-target readings", () => {
     const n = (id: string) => new RdfNode(id, dataset, DataFactory);
     n(target.acl(file)).add(`${ACP}accessControl`, "urn:deny:control");
     n("urn:deny:control").add(`${ACP}apply`, "urn:deny:policy");
-    n("urn:deny:policy").add(`${ACP}deny`, `${ACP}Control`);
+    n("urn:deny:policy").add(`${ACP}deny`, `${ACL}Control`);
     n("urn:deny:policy").add(`${ACP}allOf`, "urn:deny:matcher");
     n("urn:deny:matcher").add(`${ACP}agent`, stranger);
     target.setAcl(file, await serialize(dataset));
@@ -181,7 +182,7 @@ describe("round 7: widest existing-target readings", () => {
         "urn:changed:ac",
       );
       n("urn:changed:ac").add(`${ACP}apply`, "urn:changed:policy");
-      n("urn:changed:policy").add(`${ACP}allow`, `${ACP}Read`);
+      n("urn:changed:policy").add(`${ACP}allow`, `${ACL}Read`);
       n("urn:changed:policy").add(`${ACP}allOf`, "urn:changed:agent");
       n("urn:changed:agent").add(`${ACP}agent`, stranger);
       n("urn:changed:policy").add(`${ACP}allOf`, "urn:changed:client");
@@ -220,7 +221,7 @@ describe("round 7: widest existing-target readings", () => {
       const n = (id: string) => new RdfNode(id, dataset, DataFactory);
       n(target.acl(file)).add(`${ACP}accessControl`, "urn:independent:ac");
       n("urn:independent:ac").add(`${ACP}apply`, "urn:independent:p");
-      n("urn:independent:p").add(`${ACP}allow`, `${ACP}Read`);
+      n("urn:independent:p").add(`${ACP}allow`, `${ACL}Read`);
       n("urn:independent:p").add(`${ACP}allOf`, "urn:independent:m");
       if (shape === "client") {
         n("urn:independent:m").add(`${ACP}agent`, stranger);
@@ -328,3 +329,5 @@ describe("round 7: established target conditions", () => {
     ).not.toThrow();
   });
 });
+
+import { RdfNode } from "./rdf-node.js";

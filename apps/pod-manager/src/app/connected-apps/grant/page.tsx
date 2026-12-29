@@ -13,12 +13,10 @@
  * - no consent wall — declining writes nothing and returns to the app cleanly;
  * - the persistent assurance that everything is revocable in Connected apps.
  */
-import { useSession } from "@/components/session-provider";
 import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { AppWindow, ShieldCheck } from "lucide-react";
-import { toast } from "sonner";
 import { categoryIcon } from "@/components/category-icon";
 import { EmptyState, ErrorState } from "@/components/states";
 import {
@@ -29,12 +27,17 @@ import { categoryById, CATEGORIES, type DataCategory } from "@/lib/categories";
 import {
   describeModes,
   fetchAppIdentity,
+  PartialGrantError,
+  roleForModes,
   type AccessMode,
   type AppIdentity,
 } from "@/lib/permissions";
-import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Button,
+  Checkbox,
+  Skeleton,
+  toast,
+} from "@jeswr/suite-ui";
 
 const VALID_MODES: readonly AccessMode[] = ["read", "append", "write", "control"];
 
@@ -48,7 +51,6 @@ export default function GrantPage() {
 }
 
 function GrantScreen() {
-  const { podFetch } = useSession();
   const permissionsBackend = usePermissionsBackend();
   const params = useSearchParams();
   const router = useRouter();
@@ -64,18 +66,21 @@ function GrantScreen() {
 
   const [identity, setIdentity] = useState<AppIdentity>();
   const [selected, setSelected] = useState<ReadonlySet<string>>();
+  const [partlyGranted, setPartlyGranted] = useState(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!clientId) return;
     let cancelled = false;
-    fetchAppIdentity(clientId, podFetch).then((id) => {
+    // The `client` value comes from the link, so its identity is read without the session's
+    // credential (fetchAppIdentity's default public fetch), even when it names the user's pod.
+    fetchAppIdentity(clientId).then((id) => {
       if (!cancelled) setIdentity(id);
     });
     return () => {
       cancelled = true;
     };
-  }, [clientId, podFetch]);
+  }, [clientId]);
 
   if (!clientId) {
     return (
@@ -83,6 +88,22 @@ function GrantScreen() {
         icon={AppWindow}
         title="This access request is incomplete"
         description="The link that brought you here doesn't say which app is asking. Nothing has been shared. You can review your connected apps instead."
+        action={
+          <Button variant="outline" asChild>
+            <Link href="/connected-apps">Review connected apps</Link>
+          </Button>
+        }
+      />
+    );
+  }
+  if (!roleForModes(modes)) {
+    // Only role-shaped requests (see / change / manage) can be granted; a
+    // partial set such as add-only is refused rather than widened to a role.
+    return (
+      <EmptyState
+        icon={AppWindow}
+        title="This access request can't be granted here"
+        description={`The app asked to ${describeModes(modes)} your data, a combination Pod Manager can't grant safely. Nothing has been shared.`}
         action={
           <Button variant="outline" asChild>
             <Link href="/connected-apps">Review connected apps</Link>
@@ -113,9 +134,11 @@ function GrantScreen() {
       grantable:
         ctx.summaries.find((s) => s.category.id === category.id)?.locations.length ?? 0,
     }));
-  const checked =
-    selected ??
-    new Set(offered.filter((o) => o.grantable > 0).map((o) => o.category.id));
+  // Reloading after a failed attempt can change which categories still
+  // have locations. Never count a disabled checkbox toward consent.
+  const checked = new Set(offered
+    .filter(({ category, grantable }) => grantable > 0 && (!selected || selected.has(category.id)))
+    .map(({ category }) => category.id));
 
   const alreadyConnected = apps?.some((a) => a.agentId === clientId) ?? false;
   const selectedLabels = offered
@@ -140,41 +163,62 @@ function GrantScreen() {
 
   async function decline() {
     // No consent wall: nothing is written, the user returns to the app cleanly.
-    leave("No access was granted.");
+    leave(partlyGranted
+      ? "Some access was already granted. You can review or revoke it in Connected apps."
+      : "No access was granted.");
   }
 
   async function accept() {
     if (!ctx) return;
+    // Keep the user's choices across retries, even if new locations appear.
+    setSelected(checked);
     setBusy(true);
     // SECURITY: grant against a FRESH context (owner WebID / pod root /
     // category targets, re-discovered live) rather than the cached snapshot
-    // the offered list was rendered from. Falls back to the rendered ctx only
-    // if the fresh read fails, so a grant is never silently dropped.
-    let writeCtx = ctx;
+    // the offered list was rendered from. If-Match cannot validate that list.
+    let writeCtx: typeof ctx;
     try {
       writeCtx = (await getFreshModel()).ctx;
     } catch {
-      // keep rendered ctx — the write is still authoritative under If-Match.
+      setBusy(false);
+      toast.error("Couldn't refresh access. Nothing was granted. Please try again.");
+      reload();
+      return;
     }
     const granted: string[] = [];
     const failed: string[] = [];
+    const partial: string[] = [];
     for (const { category, grantable } of offered) {
       if (!checked.has(category.id) || grantable === 0) continue;
       try {
         await permissionsBackend.grant(writeCtx, clientId as string, category.id, modes);
         granted.push(category.label.toLowerCase());
-      } catch {
-        failed.push(category.label.toLowerCase());
+      } catch (e) {
+        // A category spans several locations; some may have been written.
+        if (e instanceof PartialGrantError && e.applied.length > 0) {
+          partial.push(category.label.toLowerCase());
+        } else {
+          failed.push(category.label.toLowerCase());
+        }
       }
     }
     setBusy(false);
-    if (failed.length > 0) {
-      toast.error(`Couldn't grant access to ${failed.join(", ")}.`, {
+    if (failed.length > 0 || partial.length > 0) {
+      if (granted.length || partial.length) setPartlyGranted(true);
+      const done: string[] = [];
+      if (granted.length > 0) done.push(`Access to ${granted.join(", ")} was granted.`);
+      if (partial.length > 0)
+        done.push(
+          `Access to ${partial.join(", ")} was granted at some locations only. Review it in Connected apps.`,
+        );
+      toast.error(`Couldn't grant access to ${[...failed, ...partial].join(", ")} fully.`, {
         description:
-          granted.length > 0
-            ? `Access to ${granted.join(", ")} was granted.`
+          done.length > 0
+            ? done.join(" ")
             : "Nothing was changed. Check your connection and try again.",
       });
+      // Some writes may have landed: show the live list, not the pre-grant one.
+      reload();
       return;
     }
     toast.success(`${appName} can now ${describeModes(modes)} your ${granted.join(", ")}.`);
@@ -245,7 +289,7 @@ function GrantScreen() {
           without reading as a double-confirm (PM review #5). */}
       <div className="grid grid-cols-2 gap-3">
         <Button size="lg" variant="outline" disabled={busy} onClick={decline}>
-          Don&apos;t allow
+          {partlyGranted ? "Stop here" : "Don't allow"}
         </Button>
         <Button
           size="lg"

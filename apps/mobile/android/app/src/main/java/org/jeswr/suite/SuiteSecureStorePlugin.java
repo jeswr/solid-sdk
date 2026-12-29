@@ -26,6 +26,7 @@ public class SuiteSecureStorePlugin extends Plugin {
         () -> new SecureStorePrompt(getActivity(), main));
     private SecureStore store;
     private SecureStore.Crypto crypto;
+    private SecureStoreUnlockPreference preference;
     private volatile boolean destroyed;
 
     @Override public void load() {
@@ -42,6 +43,16 @@ public class SuiteSecureStorePlugin extends Plugin {
             store = new SecureStore(namespace, new SecureStoreFile(new File(getContext().getNoBackupFilesDir(), "securestore"), namespace), crypto);
         }
         return store;
+    }
+
+    @PluginMethod public void takeMigrationNotice(PluginCall call) {
+        queue.execute(() -> {
+            try {
+                JSObject result = new JSObject();
+                result.put("signInAgain", SecureStoreMigrationStartup.takeNotice(bridge.getServerUrl() == null));
+                call.resolve(result);
+            } catch (Exception e) { reject(call, e); }
+        });
     }
 
     @PluginMethod public void status(PluginCall call) {
@@ -80,8 +91,11 @@ public class SuiteSecureStorePlugin extends Plugin {
                 String value = SecureStoreValidation.value(call.getData().opt("value"));
                 boolean presence = SecureStoreValidation.presence(call.getData().opt("userPresence"));
                 long version = SecureStoreValidation.version(call.getData().opt("version"));
+                SecureStore secure = store();
+                // sst-72th: the native preference wins over a page that asks for an ungated write.
+                boolean gated = presence || (preference().enabled() && crypto.status().userPresence);
                 JSObject result = new JSObject();
-                result.put("version", store().set(key, value, presence, version));
+                result.put("version", secure.set(key, value, gated, version));
                 call.resolve(result);
             } catch (Exception e) { reject(call, e); }
         });
@@ -107,8 +121,53 @@ public class SuiteSecureStorePlugin extends Plugin {
         });
     }
 
+    private SecureStoreUnlockPreference preference() {
+        if (preference == null) preference = new SecureStoreUnlockPreference(getContext().getNoBackupFilesDir());
+        return preference;
+    }
+
+    private static void resolvePreference(PluginCall call, boolean enabled) {
+        JSObject result = new JSObject();
+        result.put("enabled", enabled);
+        call.resolve(result);
+    }
+
+    @PluginMethod public void unlockPreference(PluginCall call) {
+        queue.execute(() -> resolvePreference(call, preference().enabled()));
+    }
+
+    @PluginMethod public void setUnlockPreference(PluginCall call) {
+        final boolean enabled;
+        try { enabled = SecureStoreValidation.presence(call.getData().opt("enabled")); }
+        catch (Exception e) { reject(call, e); return; }
+        queue.execute(() -> {
+            boolean userPresence;
+            try { store(); userPresence = crypto.status().userPresence; }
+            catch (Exception e) { userPresence = false; }
+            try {
+                // Turning it on, keeping it off, or a device that cannot check presence: no prompt.
+                if (enabled || !preference().enabled() || !userPresence) {
+                    preference().set(enabled);
+                    resolvePreference(call, enabled);
+                    return;
+                }
+            } catch (Exception e) { reject(call, e); return; }
+            main.execute(() -> SecureStoreUnlockPreference.confirm(getActivity(), main, operations.foreground(),
+                new SecureStoreOperations.Callback() {
+                    @Override public void success(Object ignored) {
+                        queue.execute(() -> {
+                            try { preference().set(false); resolvePreference(call, false); }
+                            catch (Exception e) { reject(call, e); }
+                        });
+                    }
+                    @Override public void failure(String code) { call.reject(code, code); }
+                }));
+        });
+    }
+
     @PluginMethod public void cancel(PluginCall call) { operations.cancel(); call.resolve(new JSObject()); }
     void admitRead(String callbackId, Object key) { operations.admitRead(callbackId, key); }
+    void mainFrameDocument() { operations.document(); }
     void mainFrameNavigation() { operations.navigation(); }
     @Override protected void handleOnResume() { operations.foreground(true); }
     @Override protected void handleOnPause() { operations.foreground(false); }

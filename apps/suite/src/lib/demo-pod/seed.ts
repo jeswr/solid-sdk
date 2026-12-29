@@ -8,17 +8,28 @@
  * DataFactory terms, the way a provisioning server writes a new account.
  */
 
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { TEMPLATE_CLASS } from "@jeswr/suite-templates";
 import { NS } from "@jeswr/suite-vocab";
 import type { Quad } from "@rdfjs/types";
-import { DataFactory, Writer } from "n3";
+import { LiteralFrom, NamedNodeFrom, OptionalAs, TermWrapper } from "@rdfjs/wrapper";
+import { DataFactory, Store, Writer } from "n3";
 import { withDemoAgentKey } from "../../apps/agent/lib/demo-mandate";
 import { buildAgentSeed, demoApprovalVerificationMethod } from "../../apps/agent/lib/seed";
+import { serializeTurtle } from "../../apps/docs/lib/model/rdf-io";
+import { TypeRegistration } from "../../apps/docs/lib/model/type-index";
 import { HILLS_PNG, REPORT_PDF, SUNSET_PNG } from "./binaries";
 import type { DemoSeedFile } from "./pod";
+import { seedAssistants } from "./seed-assistants";
 import { seedContacts } from "./seed-contacts";
+import { seedGroups } from "./seed-groups";
 import { buildHomeSeed } from "./seed-home";
+import { seedLegacy, withDemoRecoveryProfile } from "./seed-legacy";
+import { seedPermissionApp } from "./seed-permission-app";
 import { seedPermissions } from "./seed-permissions";
 import { DEMO_INBOX, seedRequests } from "./seed-requests";
+import { seedShared } from "./seed-shared";
+import { seedTemplates } from "./seed-templates";
 
 const { namedNode, literal, quad } = DataFactory;
 const RDF_TYPE = namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type");
@@ -29,10 +40,10 @@ const ACL = "http://www.w3.org/ns/auth/acl#";
 const VCARD = "http://www.w3.org/2006/vcard/ns#";
 const LDP = "http://www.w3.org/ns/ldp#";
 
-import { DEMO_ROOT, DEMO_WEBID } from "./constants";
+import { DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "./constants";
+import { ALICE } from "./story/facts";
 
-export { DEMO_ROOT, DEMO_WEBID };
-export const DEMO_NAME = "Alice Wilder";
+export { DEMO_NAME, DEMO_ROOT, DEMO_WEBID };
 export const DRIVE_ROOT_CLASS = `${NS.POD_DRIVE}DriveRoot`;
 
 function turtle(quads: Quad[], prefixes: Record<string, string>): Promise<string> {
@@ -44,6 +55,27 @@ function turtle(quads: Quad[], prefixes: Record<string, string>): Promise<string
 }
 
 const DAY = 86_400_000;
+
+class OwnerCard extends TermWrapper {
+  set email(value: string) {
+    OptionalAs.object(this, `${VCARD}hasEmail`, `mailto:${value}`, NamedNodeFrom.string);
+  }
+  set role(value: string) {
+    OptionalAs.object(this, `${VCARD}role`, value, LiteralFrom.string);
+  }
+  set organization(value: string) {
+    OptionalAs.object(this, `${VCARD}organization-name`, value, LiteralFrom.string);
+  }
+}
+/** What Alice's own card says about her work and how to reach her. */
+function ownerDetails(): Quad[] {
+  const store = new Store();
+  const card = new OwnerCard(DEMO_WEBID, store, DataFactory);
+  card.email = ALICE.email;
+  card.role = "Designer";
+  card.organization = "Northbank Studio";
+  return [...store];
+}
 
 /** Build the seed relative to `now` so "Modified" columns look recent. */
 export interface DemoSeedOptions {
@@ -66,6 +98,7 @@ export async function buildDemoSeed(
       ...(await demoApprovalVerificationMethod()).quads,
       quad(me, RDF_TYPE, namedNode(`${FOAF}Person`)),
       quad(me, namedNode(`${FOAF}name`), literal(DEMO_NAME)),
+      ...ownerDetails(),
       quad(me, namedNode(`${PIM}storage`), root),
       quad(me, namedNode(`${LDP}inbox`), namedNode(`${DEMO_ROOT}${DEMO_INBOX}`)),
       quad(
@@ -74,10 +107,10 @@ export async function buildDemoSeed(
         namedNode(`${DEMO_ROOT}settings/privateTypeIndex.ttl`),
       ),
     ],
-    { foaf: FOAF, pim: PIM, solid: SOLID, ldp: LDP },
+    { foaf: FOAF, pim: PIM, solid: SOLID, ldp: LDP, vcard: VCARD },
   );
   const index = namedNode(`${DEMO_ROOT}settings/privateTypeIndex.ttl`);
-  const typeIndex = await turtle(
+  let typeIndex = await turtle(
     [
       quad(index, RDF_TYPE, namedNode(`${SOLID}TypeIndex`)),
       quad(index, RDF_TYPE, namedNode(`${SOLID}UnlistedDocument`)),
@@ -99,6 +132,16 @@ export async function buildDemoSeed(
     ],
     { solid: SOLID },
   );
+  const indexDataset = await parseRdf(typeIndex, "text/turtle", { baseIRI: index.value });
+  const templatesRegistration = new TypeRegistration(
+    `${index.value}#templates`,
+    indexDataset,
+    DataFactory,
+  );
+  templatesRegistration.markRegistration();
+  templatesRegistration.forClass = TEMPLATE_CLASS;
+  templatesRegistration.instanceContainer = new URL("templates/", DEMO_ROOT).href;
+  typeIndex = await serializeTurtle(indexDataset);
   const owner = namedNode(`${DEMO_ROOT}.acl#owner`);
   const acl = await turtle(
     [
@@ -131,12 +174,16 @@ export async function buildDemoSeed(
     "",
   ].join("\n");
   const files: DemoSeedFile[] = [
+    ...(await seedAssistants(now)),
+    ...(await seedTemplates(now)),
     ...(await buildHomeSeed(now)),
+    ...(await seedLegacy(now)),
     ...(await seedPermissions(DEMO_ROOT, DEMO_WEBID, now)),
+    ...seedPermissionApp(now),
     ...(await buildAgentSeed(now)),
     {
       path: "profile/card",
-      body: await withDemoAgentKey(profile),
+      body: await withDemoAgentKey(await withDemoRecoveryProfile(profile)),
       contentType: "text/turtle",
       modified: now - 40 * DAY,
     },
@@ -180,5 +227,13 @@ export async function buildDemoSeed(
     const { seedCalendar } = await import("./seed-calendar");
     return seedContacts(await seedCalendar(files, now), now);
   };
-  return seedRequests(await seeded(), DEMO_ROOT, DEMO_WEBID, now);
+  return seedGroups(
+    await seedRequests(
+      [...(await seeded()), ...(await seedShared(now))],
+      DEMO_ROOT,
+      DEMO_WEBID,
+      now,
+    ),
+    now,
+  );
 }

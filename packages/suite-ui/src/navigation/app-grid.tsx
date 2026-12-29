@@ -1,24 +1,32 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { useState } from "react";
 import { AppIcon } from "../components/atoms/app-icon.js";
+import { useDirection } from "../components/direction.js";
 import type { AppSlug, NavigationApp } from "./apps.js";
+import { NavigationLink } from "./navigation-link.js";
 
 export function AppGrid({
   apps,
   currentApp,
   label,
+  marked,
   close,
   typeFilter,
 }: {
   apps: readonly NavigationApp[];
   currentApp: AppSlug;
   label: string;
+  /** The app that Enter opens from the filter. */
+  marked?: AppSlug | undefined;
   close: () => void;
   typeFilter: (key: string) => void;
 }) {
   const [active, setActive] = useState<AppSlug | undefined>();
+  // The grid's columns follow the reading direction, so the horizontal arrows swap in RTL.
+  const rtl = useDirection() === "rtl";
   const selected = apps.some((app) => app.slug === active) ? active : apps[0]?.slug;
   const rows = Array.from({ length: Math.ceil(apps.length / 3) }, (_, i) =>
     apps.slice(i * 3, i * 3 + 3),
@@ -34,7 +42,13 @@ export function AppGrid({
         const index = links.indexOf(event.target as HTMLAnchorElement);
         if (index < 0) return;
         let next = index;
-        switch (event.key) {
+        const key =
+          rtl && event.key === "ArrowLeft"
+            ? "ArrowRight"
+            : rtl && event.key === "ArrowRight"
+              ? "ArrowLeft"
+              : event.key;
+        switch (key) {
           case "ArrowRight":
             next = index % 3 < 2 ? Math.min(index + 1, apps.length - 1) : index;
             break;
@@ -83,8 +97,9 @@ export function AppGrid({
             // biome-ignore lint/a11y/useSemanticElements: Layout grid cell.
             // biome-ignore lint/a11y/useFocusableInteractive: The native link receives focus.
             <div role="gridcell" key={app.slug}>
-              <a
+              <NavigationLink
                 href={app.basePath}
+                data-marked={app.slug === marked ? "" : undefined}
                 aria-current={app.slug === currentApp ? "page" : undefined}
                 tabIndex={app.slug === selected ? 0 : -1}
                 onFocus={() => setActive(app.slug)}
@@ -92,7 +107,7 @@ export function AppGrid({
               >
                 <AppIcon app={app.slug} decorative />
                 <span>{app.name}</span>
-              </a>
+              </NavigationLink>
             </div>
           ))}
         </div>

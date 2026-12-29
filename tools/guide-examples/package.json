@@ -19,6 +19,7 @@
   "license": "MIT",
   "devDependencies": {
     "@biomejs/biome": "^2.5.1",
+    "@jeswr/desktop-auth": "workspace:*",
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/pod-access": "workspace:*",
     "@jeswr/pod-auth": "workspace:*",
@@ -32,6 +33,6 @@
     "@jeswr/suite-vocab": "workspace:*",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   }
 }

@@ -27,6 +27,42 @@ function writer(fetch: typeof globalThis.fetch) {
 }
 
 describe("fetch-backed PodWriter", () => {
+  it.each([
+    "*",
+    '"v1", "v2"',
+    'W/"v1"',
+    "invalid",
+  ])("refuses a non-specific version for replacement and deletion (%s)", async (etag) => {
+    const fetch = vi.fn<typeof globalThis.fetch>(
+      async () => new Response(null, { status: 200, headers: { etag } }),
+    );
+    const port = writer(fetch);
+    await expect(
+      port.writeBinary?.({
+        slug: "media/a.bin",
+        contentType: "application/octet-stream",
+        body: Uint8Array.of(65),
+        mode: "replace",
+      }),
+    ).rejects.toThrow("strong ETag");
+    await expect(port.write(doc, { ifMatch: etag })).rejects.toThrow("strong ETag");
+    await expect(port.remove?.(doc.slug, { ifMatch: etag })).rejects.toThrow("strong ETag");
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(["HEAD"]);
+  });
+
+  // Removing sample data used to fail on Community Solid Server, which answers 205.
+  it.each([200, 204, 205, 404, 410])("takes %s as a completed deletion", async (status) => {
+    const port = writer(async () => new Response(null, { status }));
+    await expect(port.remove?.(doc.slug, { ifMatch: '"v1"' })).resolves.toBeUndefined();
+  });
+
+  it("does not report a pending deletion as completed", async () => {
+    const port = writer(async () => new Response(null, { status: 202 }));
+    await expect(port.remove?.(doc.slug, { ifMatch: '"v1"' })).rejects.toMatchObject({
+      status: 202,
+    });
+  });
+
   for (const operation of ["RDF PUT", "binary PUT", "DELETE"] as const) {
     it.each([
       303, 307,
@@ -63,8 +99,9 @@ describe("fetch-backed PodWriter", () => {
     expect(existing?.dataset.size).toBe(0);
     expect(existing?.etag).toBe('"v1"');
     await expect(port.write(doc, { ifNoneMatch: "*" })).rejects.toMatchObject({ status: 412 });
-    await port.write(doc, { ifMatch: existing!.etag! });
-    await expect(port.write(doc, { ifMatch: existing!.etag! })).rejects.toBeInstanceOf(
+    if (!existing?.etag) throw new Error("Missing version for the conditional write");
+    await port.write(doc, { ifMatch: existing.etag });
+    await expect(port.write(doc, { ifMatch: existing.etag })).rejects.toBeInstanceOf(
       ResourceWriteError,
     );
     expect((await port.read(doc.slug))?.etag).toBe('"v2"');
@@ -167,9 +204,11 @@ describe("fetch-backed PodWriter", () => {
     "solid",
   ])("bootstraps and reuses a Type Index with only %s:storage", async (prefix) => {
     const pod = createMemoryPod();
+    const profile = pod.get(TEST_PROFILE_DOC);
+    if (!profile) throw new Error("Missing profile in test pod");
     await pod.fetch(TEST_PROFILE_DOC, {
       method: "PUT",
-      body: pod.get(TEST_PROFILE_DOC)!.replace("pim:storage", `${prefix}:storage`),
+      body: profile.replace("pim:storage", `${prefix}:storage`),
     });
     const port = writer(pod.fetch);
     const registrations = [{ forClass: doc.forClass, container: port.resolve("media/") }];
@@ -370,6 +409,43 @@ describe("fetch-backed PodWriter", () => {
       TEST_PROFILE_DOC,
     ]);
     expect(pod.putCount).toBe(putsBefore);
+  });
+
+  describe("for a profile that names no storage", () => {
+    const setUp = async (rest = "") => {
+      const pod = createMemoryPod();
+      await pod.fetch(TEST_PROFILE_DOC, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle" },
+        body: `<${TEST_WEBID}> a <http://xmlns.com/foaf/0.1/Person> ${rest}.`,
+      });
+      return { pod, port: writer(pod.fetch) };
+    };
+
+    // Community Solid Server 8 makes such profiles: every import there failed after its writes.
+    it("keeps the index in the pod that the host opened", async () => {
+      const { pod, port } = await setUp();
+      const container = port.resolve("media/");
+      const result = await port.registerType([{ forClass: doc.forClass, container }]);
+      expect(result).toEqual({
+        indexUrl: `${TEST_POD_ROOT}settings/privateTypeIndex.ttl`,
+        added: 1,
+        bootstrapped: true,
+      });
+      expect(pod.get(result.indexUrl)).toContain(container);
+    });
+
+    it.each([
+      "https://outside.test/index.ttl",
+      "https://pod.test/alice-sibling/index.ttl",
+    ])("still rejects an index outside that pod: %s", async (indexUrl) => {
+      const { pod, port } = await setUp(
+        `; <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${indexUrl}> `,
+      );
+      const before = pod.putCount;
+      await expect(port.registerType([])).rejects.toBeInstanceOf(PodScopeError);
+      expect(pod.putCount).toBe(before);
+    });
   });
 
   it("refuses a profile-linked foreign Type Index before sending Pod credentials", async () => {

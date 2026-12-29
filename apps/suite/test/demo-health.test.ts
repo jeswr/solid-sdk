@@ -75,14 +75,16 @@ it("keeps the shared Activity fixture separate from private measurements", async
   const { document } = await store.read("activity.ttl");
   await expect(
     store.write("activity.ttl", document, { etag: activity.headers.get("etag") as string }),
-  ).rejects.toThrow("Resource is not owner-private");
+  ).rejects.toThrow("couldn't confirm your Health folder is private");
   expect(await (await pod.fetch(`${store.base}activity.ttl`)).text()).toBe(original);
 });
 
 it("repairs the exact legacy demo policy without resetting content", async () => {
   const pod = await legacyDemoHealthPod(NOW);
   const store = createHealthStore(pod.fetch, DEMO_ROOT, DEMO_WEBID);
-  await expect(store.initialize()).rejects.toThrow("Resource is not owner-private");
+  await expect(store.initialize()).rejects.toThrow(
+    "couldn't confirm your Health folder is private",
+  );
   await pod.fetch(`${DEMO_ROOT}drive/my-note.txt`, { method: "PUT", body: "Keep my demo edits" });
   expect(await migrateDemoHealthPrivacy(pod)).toBe(true);
   await store.initialize();
@@ -129,7 +131,7 @@ it.each([
   expect(await migrateDemoHealthPrivacy(pod)).toBe(false);
   expect(pod.snapshot()).toEqual(snapshot);
   await expect(createHealthStore(pod.fetch, DEMO_ROOT, DEMO_WEBID).initialize()).rejects.toThrow(
-    "Resource is not owner-private",
+    "couldn't confirm your Health folder is private",
   );
 });
 

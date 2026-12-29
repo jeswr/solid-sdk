@@ -257,7 +257,7 @@ describe("ambiguity and literal text", () => {
     "Walk every 32nd",
     "Walk every 0th",
     "Walk every 11st",
-    "Walk every 3rd Friday",
+    "Walk every 6th Friday",
     "Review 30 February 2027",
     "Review from Monday to Friday",
   ])("preserves %j", (input) => {
@@ -608,4 +608,15 @@ describe("calendar, offset and reminder regressions", () => {
     const input = "Call !9am on an unresolved event tomorrow";
     expect(parseQuickAdd(input, ctx)).toEqual({ title: input, priority: 4, labels: [], spans: [] });
   });
+});
+
+it("reads a long run of small words at once", () => {
+  const started = performance.now();
+  // A letter at the end makes each pattern try everything before it gives up.
+  for (const word of ["and ", "1 day and ", "mon,  "])
+    parseQuickAdd(`every ${word.repeat(30)}x`, {
+      now: new Date("2026-12-24T10:00:00Z"),
+      tz: "Europe/London",
+    });
+  expect(performance.now() - started).toBeLessThan(5_000);
 });

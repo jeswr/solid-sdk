@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -35,7 +37,7 @@ const cases: [ErrorCategory, string, string[]][] = [
   ["not-found", "This item isn't here any more", ["Go to parent", "Home"]],
   ["conflict", "This item changed somewhere else", ["Review changes"]],
   ["name-taken", "A file with this name already exists", []],
-  ["quota", "Your pod is full", ["Manage storage"]],
+  ["quota", "Your pod is full", ["Manage storage", "Retry"]],
   ["too-large", "This file is too large for your storage", []],
   ["offline", "Not available offline", ["Retry"]],
   ["unreachable", "Can't reach your storage", ["Retry", "Show saved copies"]],
@@ -261,4 +263,97 @@ test("renderAsync prioritises first-load, error, empty, then lazily renders cont
   expect(children).not.toHaveBeenCalled();
   expect(renderAsync({ children })).toBe("content");
   expect(children).toHaveBeenCalledOnce();
+});
+
+test("async states take a heading level so a page-level failure does not skip h2 (sst-46o4)", () => {
+  const { container, rerender } = render(<ErrorState error="unreachable" />);
+  expect(container.querySelector(".suite-async-state h2")?.textContent).toBeTruthy();
+  rerender(<ErrorState error="unreachable" headingLevel={3} />);
+  expect(container.querySelector(".suite-async-state h3")?.textContent).toBeTruthy();
+  expect(container.querySelector("h2")).toBeNull();
+  rerender(<EmptyState />);
+  expect(container.querySelector(".suite-async-state h2")?.textContent).toBe("No files yet");
+  rerender(<EmptyState headingLevel={4} />);
+  expect(container.querySelector(".suite-async-state h4")?.textContent).toBe("No files yet");
+});
+
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+test("a body describes the alert before recovery, with legacy children last in focus order", async () => {
+  const user = userEvent.setup();
+  const retry = vi.fn();
+  const error = { category: "unreachable", message: "Private pod details" } as const;
+  const view = render(
+    <ErrorState
+      error={error}
+      headingLevel={2}
+      body={
+        <>
+          Your calendar is still saved. <a href="/help">Check status</a>
+        </>
+      }
+      actions={{ retry, showSavedCopies: "/cache" }}
+    >
+      <button type="button">More help</button>
+    </ErrorState>,
+  );
+  const alert = screen.getByRole("alert", {
+    description: "Your calendar is still saved. Check status",
+  });
+  expect(alert.firstElementChild?.nextElementSibling).toBe(
+    screen.getByRole("heading", { level: 2 }),
+  );
+  expect(alert.textContent).not.toContain(error.message);
+  for (const name of ["Check status", "Retry", "Show saved copies", "More help"]) {
+    await user.tab();
+    expect(document.activeElement?.textContent).toBe(name);
+    if (name === "Retry") await user.keyboard("{Enter}");
+  }
+  expect(retry).toHaveBeenCalledOnce();
+  await accessible(view.container);
+  view.rerender(
+    <ErrorState error={error}>
+      <span>Legacy content</span>
+    </ErrorState>,
+  );
+  expect(alert.hasAttribute("aria-describedby")).toBe(false);
+  expect(alert.textContent).toBe("Can't reach your storageLegacy content");
+  expect(alert.lastElementChild?.textContent).toBe("Legacy content");
+});
+
+test("updating guidance does not restart the retry deadline", async () => {
+  vi.useFakeTimers();
+  const error = { category: "unreachable", retryAfterMs: 500 } as const;
+  const actions = { retry: vi.fn() };
+  const view = render(<ErrorState error={error} actions={actions} />);
+  await act(() => vi.advanceTimersByTimeAsync(400));
+  view.rerender(<ErrorState error={error} actions={actions} body="Try again shortly." />);
+  expect(screen.getByRole("alert", { description: "Try again shortly." })).toBeTruthy();
+  const button = screen.getByRole("button", { name: "Retry" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  expect(button.disabled).toBe(false);
+});
+
+test("translations keep the classified heading and action semantics", () => {
+  render(
+    <I18nProvider locale="es">
+      <ErrorState
+        error="forbidden"
+        accessRequests
+        actions={{ requestAccess: vi.fn<() => void>(), switchAccount: "/settings" }}
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getByRole("heading", { name: "No tienes acceso a esto" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Solicitar acceso" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Cambiar de cuenta" }).getAttribute("href")).toBe(
+    "/settings",
+  );
+});
+
+test("says nothing about files under a heading of the page's own", () => {
+  const { container, rerender } = render(<EmptyState title="No tasks match 'zzz'" />);
+  expect(container.textContent).toBe("No tasks match 'zzz'");
+  rerender(<EmptyState title="No tasks match 'zzz'" body="Try fewer words" />);
+  expect(screen.getByText("Try fewer words")).toBeTruthy();
 });

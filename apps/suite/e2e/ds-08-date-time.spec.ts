@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -124,7 +125,13 @@ test("DatePickerPopover: keyboard calendar, time and return focus", async ({ pag
   // Native time segment keyboard interactions vary by OS; verify reachable and editable.
   await dialog.getByLabel("Time").fill("17:30");
   await capture(page, info, "date-picker-keyboard-timed");
-  await page.keyboard.press("Tab");
+  // The browser's time box has a stop for each of its parts, and their number follows the language.
+  const clear = dialog.getByRole("button", { name: "Clear" });
+  for (let stop = 0; stop < 5; stop++) {
+    await page.keyboard.press("Tab");
+    if (await clear.evaluate((element) => element === document.activeElement)) break;
+  }
+  await expect(clear).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(dialog.getByRole("button", { name: "Done" })).toBeFocused();
   await page.keyboard.press("Enter");
@@ -154,14 +161,14 @@ test("RecurrenceEditor: keyboard mode changes and invalid states", async ({ page
   await first.getByLabel("Frequency").selectOption("MONTHLY");
   await first.getByLabel("Monthly pattern").selectOption("weekday");
   await first.getByLabel("Which week").selectOption("-1");
-  await first.getByLabel("Weekday", { exact: true }).selectOption("Friday");
+  await first.getByRole("combobox", { name: "Weekday", exact: true }).selectOption("Friday");
   await capture(page, info, "recurrence-editor-monthly-last");
-  await first.getByLabel("Ends", { exact: true }).selectOption("after");
-  await first.getByLabel("Occurrences").fill("0");
+  await first.getByRole("combobox", { name: "Ends", exact: true }).selectOption("after");
+  await first.getByRole("spinbutton", { name: "Occurrences" }).fill("0");
   await expect(first.getByRole("alert")).toContainText("whole number");
   await capture(page, info, "recurrence-editor-invalid-count");
-  await first.getByLabel("Occurrences").fill("3");
-  await first.getByLabel("Ends", { exact: true }).selectOption("on");
+  await first.getByRole("spinbutton", { name: "Occurrences" }).fill("3");
+  await first.getByRole("combobox", { name: "Ends", exact: true }).selectOption("on");
   await first.getByLabel("End date").fill("");
   await capture(page, info, "recurrence-editor-invalid-until");
   await first.getByLabel("Frequency").selectOption("WEEKLY");
@@ -170,6 +177,22 @@ test("RecurrenceEditor: keyboard mode changes and invalid states", async ({ page
   await first.getByLabel(/Repeat every/).fill("");
   await capture(page, info, "recurrence-editor-invalid-interval");
   await reflow(page);
+});
+
+test("a narrow date picker keeps 44px targets even with a mouse connected", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/dev/components/date-picker-popover");
+  await page.getByRole("button", { name: /Due date Choose/ }).click();
+  const picker = page.getByRole("dialog");
+  await expect(picker).toBeVisible();
+  const sizes = await picker.locator("button, input").evaluateAll((controls) =>
+    controls.map((control) => {
+      const { width, height } = control.getBoundingClientRect();
+      return Math.min(width, height);
+    }),
+  );
+  expect(sizes.length).toBeGreaterThan(28);
+  expect(Math.min(...sizes)).toBeGreaterThanOrEqual(44);
 });
 
 test("DatePickerPopover: touch targets and narrow calendar", async ({ browser }, info) => {
@@ -185,15 +208,21 @@ test("DatePickerPopover: touch targets and narrow calendar", async ({ browser },
     await page.goto("/dev/components/date-picker-popover");
     await page.getByRole("button", { name: /Due date Choose/ }).click();
     await capture(page, info, "date-picker-touch-open");
-    await reflow(page);
+    // Measured before the accessibility check, which opens and closes a page of its own: after
+    // that, Chromium has at times taken this page for one with a mouse.
+    await page.setViewportSize({ width: 320, height: 900 });
     for (const control of await page.getByRole("dialog").locator("button, input").all()) {
-      const bounds = await control.boundingBox();
-      expect(bounds?.width).toBeGreaterThanOrEqual(44);
-      expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      // The sizes for touch follow a media query, which a resized page applies a moment later.
+      await expect(async () => {
+        const bounds = await control.boundingBox();
+        expect(bounds?.width).toBeGreaterThanOrEqual(44);
+        expect(bounds?.height).toBeGreaterThanOrEqual(44);
+      }).toPass({ timeout: 10_000 });
     }
     const bounds = await page.getByRole("dialog").boundingBox();
     expect(bounds?.x).toBeGreaterThanOrEqual(0);
     expect((bounds?.x ?? 0) + (bounds?.width ?? 0)).toBeLessThanOrEqual(320);
+    await reflow(page);
   } finally {
     await context.close();
   }

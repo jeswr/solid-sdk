@@ -25,7 +25,7 @@ const DRAFT: RecordDraft = {
   dose: "As prescribed",
   note: "",
   date: "2026-11-01",
-  time: "08:00",
+  times: ["08:00"],
   timeZone: "UTC",
   frequency: "daily",
 };
@@ -100,16 +100,18 @@ it("confirms equivalent RDF while rejecting changed or extended GPX indexes", as
   });
   await importGpx(store, "same", xml);
   const fields = new RecordDetails(`${store.base}${path}#it`, original.document, DataFactory);
+  const name = fields.name;
+  expect(name).toBe("Riverside run");
   fields.name = "Changed elsewhere";
   let saved = await store.read(path);
   await store.write(path, original.document, { etag: saved.etag as string });
   await expect(importGpx(store, "same", xml)).rejects.toMatchObject({ cause: { status: 412 } });
-  fields.name = undefined;
+  fields.name = name;
   fields.note = "An extra statement";
   saved = await store.read(path);
   await store.write(path, original.document, { etag: saved.etag as string });
   await expect(importGpx(store, "same", xml)).rejects.toMatchObject({ cause: { status: 412 } });
-  await expect(importGpx(store, "same", xml.replace('lat="51.', 'lat="52.'))).rejects.toMatchObject(
+  await expect(importGpx(store, "same", xml.replace('lat="52.', 'lat="53.'))).rejects.toMatchObject(
     { status: 412 },
   );
 });
@@ -184,7 +186,10 @@ it("retries private ACL creation after its response is lost", async () => {
     ROOT,
     OWNER,
   );
-  await expect(store.initialize()).rejects.toThrow("ACL response lost");
+  // The lost response is a refusal; the next attempt finds the owner-only policy in place.
+  await expect(store.initialize()).rejects.toThrow(
+    "couldn't confirm your Health folder is private",
+  );
   await store.initialize();
   await writeSamples(store, [], OWNER, () => {});
 });
@@ -203,7 +208,7 @@ it.each([
     {
       ...DRAFT,
       date: "2026-11-20",
-      time: "09:00",
+      times: ["09:00"],
       timeZone: "Pacific/Auckland",
       frequency,
     },

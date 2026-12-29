@@ -6,10 +6,22 @@
 }
 .profiles-heading {
   display: flex;
-  justify-content: space-between;
   align-items: center;
   gap: var(--space-2);
+  min-height: var(--control-h, 36px);
+  border-radius: var(--radius-md);
+  cursor: pointer;
 }
+.profiles-heading::after {
+  content: '';
+  width: var(--space-2);
+  height: var(--space-2);
+  margin: 0 var(--space-1) 0 auto;
+  border: solid var(--foreground-muted);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+#profiles[open] > .profiles-heading::after { transform: translateY(2px) rotate(225deg); }
 #profiles h2 {
   margin: 0;
   font-size: var(--text-lg);
@@ -24,12 +36,12 @@
   line-height: var(--lh-md);
   font-weight: var(--weight-lg);
 }
-#profiles-count, .profile-hint, #profile-status, #profile-error, #profiles-empty {
+#profiles-count, .profile-hint, #profile-status, #profile-error {
   font-size: var(--text-sm);
   line-height: var(--lh-sm);
   font-weight: var(--weight-sm);
 }
-#profiles-count, .profile-hint, #profile-status, #profiles-empty { color: var(--foreground-muted); }
+#profiles-count, .profile-hint, #profile-status { color: var(--foreground-muted); }
 .profile-hint { margin: var(--space-1) 0 var(--space-3); }
 #profile-list { list-style: none; padding: 0; margin: 0 0 var(--space-3); }
 #profile-list li {

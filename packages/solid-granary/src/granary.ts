@@ -119,6 +119,7 @@ export function typeSet(type: string | string[] | undefined): Set<string> {
 
 /** Is this payload an AS2 Collection / OrderedCollection wrapper? */
 export function isCollection(value: GranaryAs2): value is GranaryAs2Collection {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   for (const t of typeSet((value as GranaryAs2Collection).type)) {
     if (COLLECTION_TYPES.has(t)) return true;
   }
@@ -152,11 +153,15 @@ export function* iterateObjects(
     return obj as GranaryAs2Object;
   };
 
-  const items: unknown[] = isCollection(payload)
-    ? [...(payload.items ?? []), ...(payload.orderedItems ?? [])]
-    : [payload];
+  function* items() {
+    if (!isCollection(payload)) yield payload;
+    else {
+      if (Array.isArray(payload.items)) yield* payload.items;
+      if (Array.isArray(payload.orderedItems)) yield* payload.orderedItems;
+    }
+  }
 
-  for (const raw of items) {
+  for (const raw of items()) {
     if (yielded >= maxItems) return;
     const obj = emit(raw);
     if (!obj) continue;

@@ -2,6 +2,8 @@
 name: storage-capabilities
 description: Use when discovering Solid or LWS storage, selecting features with @jeswr/storage-capabilities, handling unknown support, or maintaining description parsing and caches.
 ---
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+
 <!-- AUTHORED-BY GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
@@ -89,6 +91,25 @@ is checked before retaining each member; truncation stops at the first overflowi
 For authoritative links, set `onOverflow: 'throw'`: exceeding any limit throws the root-exported
 `LinkHeaderOverflowError` (`limit`: `maxBytes`, `maxMembers` or `maxResolvedBytes`) instead of returning
 partial results; exact limits are accepted. `onOverflow: 'truncate'` is the default. The parser never fetches.
+For mutation guards also set `onMalformed: 'throw'`: malformed members, missing relations,
+invalid relation tokens or URLs, duplicate parameters, empty targets and target whitespace/backslashes throw
+`SyntaxError`. The default `onMalformed: 'skip'` preserves tolerant parsing and first-singleton
+handling. Both throwing options are needed for complete, unambiguous inspection. Check resolved
+`context` against the canonical response URL; an anchor naming that same URL is acceptable.
+
+Reuse the root-exported `encodesPlainCharacter`, `isAmbiguousResourceTarget` and
+`isAuxiliaryResourceTarget` from `src/auxiliary.ts` before URL normalisation. The first detects
+encoded unreserved characters, `/`, `\` and `%`. The ambiguity guard adds raw `;`, `?`, `#`, `\`,
+encoded delimiters and segment-ending dots/spaces (including `%20`). The auxiliary guard also
+rejects case-insensitive `.acl`/`.acr`/`.meta` suffixes with trailing slashes. Interior escaped
+spaces and UTF-8 characters remain valid. Reuse these guards in seed and generic mutation paths;
+ACL-specific capabilities may use the ambiguity guard while validating advertised ACLs separately.
+On servers without suffix ACL naming, an arbitrary ACL path is caught only when the resource or
+its parent advertises it; lexical checks cannot discover an unadvertised association.
+The package is `securityCritical`: these guards and `parseLinkHeaders` sit on other packages'
+mutation boundaries, so keep 100% coverage, add adversarial tests and never auto-merge changes.
+Regenerate the public declaration report using the command in README.md after changing exports.
+
 `src/probe-headers.ts` converts supplied response headers into `ProbeResult` without fetching.
 Pass ordered raw header pairs when response evidence order matters; a `Headers` instance may
 already have sorted/combined the fields. Network probing belongs to the resolver task.
@@ -118,7 +139,8 @@ entries while retaining `notify:subscription` entries (SSD-CLI-16).
 
 Resolver changes must retain the HEAD/seed-header discovery order, LWS priority, bounded Solid
 ancestor walk, NSS fallback, and same-origin description validation for both protocols before GET
-(SSD-CLI-18). Reject and invalidate cached foreign descriptions before reuse or refresh.
+(SSD-CLI-18). A foreign Solid description is never read: the storage resolves without one, with
+`foreign-description-ignored` in its evidence. A foreign LWS one is an error. Reject and invalidate cached foreign descriptions before reuse or refresh.
 Fresh prefix hits make
 zero requests; expired descriptions make a direct conditional GET. A 304 preserves parsed data
 and a cached probe; replacement bodies discard the probe. 404/410 and root mismatch invalidate
@@ -140,7 +162,25 @@ clone the bundled data for each load, and never fetch contexts at run time (SSD-
 Guarded fetch remains responsible for SSRF and credential destination policy. Do not add a private-IP guard.
 
 `probe(root, fetch, { signal?, now? })` tries OPTIONS, then HEAD on a transport/HTTP failure, and
-records one response through `parseProbeHeaders`. Never invoke it automatically for LWS.
+records one response through `parseProbeHeaders`. When a successful OPTIONS carries no
+access-control link (CSS 7.2 sends Link headers on HEAD/GET only), a HEAD of the root may add its
+`rel="acl"` / `acp:accessControl` links and their Link evidence; nothing else from HEAD replaces
+the OPTIONS observation, and several distinct `rel="acl"` targets on HEAD (without an ACP link)
+add nothing. Never invoke it automatically for LWS.
+`rel="acl"` names a WAC ACL and, on CSS 7, an ACP ACR alike, so for a single `rel="acl"` link
+without an `acp:accessControl` link the probe sends HEAD to a same-origin target and sets
+`aclLinkType` (sst-2c9b): `acr` when the response carries
+`Link: <acp:AccessControlResource>; rel="type"` for the target (CSS sends it even on 401), `acl`
+for a 2xx/401/403 without it, `unverified` otherwise (another origin, non-HTTP target, redirect,
+transport failure, other status such as 404/405/5xx). Several distinct `rel="acl"` targets are
+`ambiguous` and nothing is requested. The classification only adds certainty: feature derivation
+reads `acr` as ACP, `ambiguous` as `unknown` (WAC-Allow does not settle it), and `acl`,
+`unverified` or no classification as WAC, exactly as a `rel="acl"` link read before sst-2c9b.
+Exception: a link only the supplementary HEAD supplied (OPTIONS had no access link and no
+WAC-Allow) is dropped when `unverified`, so OPTIONS decides (`unknown`); the probe, and so that
+`unknown`, is cached with the description until it expires.
+ACP is never derived without the ACR type link or an `acp:accessControl` link. Parsed-cache
+version 4 drops probes cached before this classification.
 
 Cache factories store the public description and optional probe. Prefix lookup matches the longest
 normalised root with origin/path boundaries; get/set copy metadata. Deleting a record invalidates
@@ -178,11 +218,11 @@ the state: `<source>:<TypeLocalName>[:<endpoint>]`, `<source>:absent:<TypeLocalN
 | Feature | Meaning for an app |
 |---|---|
 | `liveUpdates` | `detail.channels` in preference order `websocket`, `sse`, `webhook` (LWS only, needs the SDK relay), `legacy-ws` (NSS `Updates-Via`). Solid webhook/LDN-only storages are `unavailable`. |
-| `realtimeCollab` | A `ssd:CrdtSyncService` conforming to `ssd:y-protocol-v1`. `detail.endpoint` is the ticket endpoint. |
+| `realtimeCollab` | A `ssd:CrdtSyncService` conforming to `ssd:y-protocol-v1`. `detail.endpoint` is the ticket endpoint; `detail.roomTemplate` is that service's `ssd:roomTemplate` only when exactly one value expands `{room}` to a `wss:` URL (loopback `ws:` for an `http:` loopback endpoint) on the endpoint's host without credentials, query or fragment; otherwise it is omitted. |
 | `serverSearch` | `ssd:SparqlQueryService` endpoint with the ACQ profile; the root ACQ predicate implies it. |
 | `typeIndex` | `mode: 'server'` (LWS, both TypeIndex and TypeSearch services) or `'client'` (Solid profile type indexes). |
 | `accessRequests` / `accessGrants` | LWS services on either protocol (legacy `ssd:` aliases still read). At least one listed profile must be `lws:AccessProfile`. |
-| `accessControl` | `odrl-grants` / `none` on LWS. On Solid: the `ssd:AccessControl` capability, else the probe (ACP link beats acl link beats WAC-Allow). |
+| `accessControl` | `odrl-grants` / `none` on LWS. On Solid: the `ssd:AccessControl` capability, else the probe (ACP link, then `rel="acl"`: ACP when its target answered as an ACR, `unknown` when several distinct targets are linked, otherwise WAC; then WAC-Allow). |
 | `versioning` / `trash` | `ssd:VersioningService` / `ssd:TrashService` endpoints. |
 | `move` | LWS `MoveResource` (`native: true`, `containers`, `preservesIdentifier`). On Solid it is always available as copy+delete emulation that changes the URL. |
 | `patch` | `formats` maps a resource media type to patch media types. LWS always includes JSON Patch for `application/json` and linksets. Solid uses the `ssd:PatchSupport` capability, else Accept-Patch, else N3 Patch. |

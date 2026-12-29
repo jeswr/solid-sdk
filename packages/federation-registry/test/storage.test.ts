@@ -84,6 +84,13 @@ describe("parseStorage", () => {
 });
 
 describe("describeStorage", () => {
+  it("round-trips both immutable snapshot URNs and version IRIs", async () => {
+    const snapshot = "urn:concept:mb2example";
+    const built = describeStorage({ id: STORAGE, acceptsSpec: [SPEC_SCHED_110, snapshot] });
+    const result = await parseStorage(STORAGE, body(await built.toString()));
+    expect(result.valid).toBe(true);
+    expect(result.storage?.acceptsSpec?.slice().sort()).toEqual([SPEC_SCHED_110, snapshot].sort());
+  });
   it("builds a description that round-trips through parseStorage", async () => {
     const built = describeStorage({
       id: STORAGE,

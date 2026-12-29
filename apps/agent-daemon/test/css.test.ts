@@ -1,9 +1,11 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
 import { AuditWriter, MemoryLedger, PodMirror } from "@jeswr/agent-audit";
 import { createInMemoryDirectBinding, RecordingTokenProvider } from "@jeswr/agent-channels/testing";
 import {
+  composeApprovalPreview,
   createExecutor,
   type ExecutorOptions,
   type OutboxEntry,
@@ -15,14 +17,19 @@ import { AGENT, issueApproval, solidOdrlEngine, verifyApproval } from "@jeswr/ag
 import {
   type AnyMessage,
   type ControlStatement,
+  type ConversationTurn,
   canonicalJson,
   newUrn,
   recordFromTurtle,
   recordToTurtle,
+  shownProposalDigest,
   toRdf,
 } from "@jeswr/agent-model";
 import { createGateway } from "@jeswr/agent-model-gateway";
+import { fakeFetch } from "@jeswr/agent-model-gateway/testing";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
+import type { ChangeEvent, Subscription } from "@jeswr/pod-notifications";
+import { serialize } from "@jeswr/rdf-serialize";
 import { type DataIntegrityProof, DataIntegritySuite, type KeyPair } from "@jeswr/solid-vc";
 import { createPodClient } from "@jeswr/storage-client";
 import { type ChildProcess, fork } from "child_process";
@@ -34,9 +41,10 @@ import { dirname, join } from "path";
 import { fileURLToPath } from "url";
 import { expect, it, vi } from "vitest";
 import { createDaemon } from "../src/daemon.js";
-import { createMemoryState } from "../src/testing.js";
+import { createMemoryState, createTestMemory } from "../src/testing.js";
 import type { DaemonOptions } from "../src/types.js";
 import { PodWorkspace } from "../src/workspace.js";
+import { testRecordPort } from "./record-port.js";
 
 it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed approval, transmission, audit and signed halt", async () => {
   const reservation = createServer();
@@ -110,17 +118,20 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         basis: { kind: "public" },
       },
     };
+    // Real JWS payloads: direct render and preview decode the signed message itself.
+    const jws = (value: unknown) =>
+      `e30.${Buffer.from(canonicalJson(value)).toString("base64url")}.c2ln`;
+    const seedMessage = { ...message, id: "urn:message:seed" };
     const direct = createInMemoryDirectBinding({
       tokens,
-      verify: async (carrier) =>
-        carrier.startsWith("seed.") ? { ...message, id: "urn:message:seed" } : message,
+      verify: async (carrier) => (carrier === jws(seedMessage) ? seedMessage : message),
       now: () => Date.parse(at),
     });
-    const renderable = { message, compactJws: "fixture.signed.message" };
+    const renderable = { message, compactJws: jws(message) };
     const wire = await direct.send.render(renderable, direct.carriage);
     // Seed one local inbound carrier without a provider or real credential.
     const seed = await direct.send.render(
-      { message: { ...message, id: "urn:message:seed" }, compactJws: "seed.signed.message" },
+      { message: seedMessage, compactJws: jws(seedMessage) },
       direct.carriage,
     );
     await direct.send.transmit(seed, {
@@ -142,6 +153,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         method === key.verificationMethod && controller === owner,
       resolveKey: async () => key.publicKey,
     };
+    const summarize = () => "Fixture decision";
     const proposal: OutboxEntry["proposal"] = {
       type: "action-proposal",
       id: `${root}agent/proposals/fixture.ttl`,
@@ -158,7 +170,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         parameters: {},
         conversation: message.conversation,
       },
-      renderedPreview: "Synthetic reply",
+      renderedPreview: composeApprovalPreview(summarize(), await direct.send.preview(wire)),
       wasGeneratedBy: actor,
       createdAt: at,
       validUntil: until,
@@ -186,6 +198,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       carriage: direct.carriage,
       send: {
         render: direct.send.render,
+        preview: direct.send.preview,
         validate: async (w, context) => direct.send.validate(w, context.renderable),
         // Separate reply mailbox/id is unnecessary here; use the direct transport and record the effect.
         transmit: async (w, context) => {
@@ -196,9 +209,11 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       },
     };
     const options: ExecutorOptions = {
+      summarize,
       ownerWebId: owner,
       agentWebId: actor,
       proposals: stores.proposals,
+      accountRecord: stores.accountRecord,
       clock: stores.clock,
       transmissions: stores.transmissions,
       tokens,
@@ -295,6 +310,19 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
     });
     let proposed = false;
     const daemonOptions: DaemonOptions = {
+      gate: {
+        ...testRecordPort(actor, owner),
+        async release() {
+          return {
+            ok: true,
+            renderable: entry.renderable,
+            preview: summarize(),
+          };
+        },
+        async check({ message }) {
+          return { outcome: "admitted", digest: `sha-256:${message.rawSha256}` };
+        },
+      },
       workspace,
       accounts: [{ id: "fixture", binding: direct, category: "chat", enabled: true }],
       notifications: {
@@ -326,13 +354,17 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       },
       now: () => Date.parse(at),
       isFlagged: async () => false,
-      proposalWritten: async () => {
-        stores.entries.set(proposal.id, entry);
-        return entry;
+      project: async ({ wasGeneratedBy }, sign) => {
+        await sign();
+        // The daemon names the origin of a proposal that no recorded model call made.
+        return { ...entry, proposal: { ...entry.proposal, wasGeneratedBy } };
       },
+      enqueue: async (checked) => {
+        stores.entries.set(checked.proposal.id, checked);
+      },
+      memory: createTestMemory(),
       proposerContext: {
         instructions: "Synthetic test",
-        memoryRecall: async () => [],
         pod: { root, webId: owner, read: vi.fn(), list: vi.fn(), write: vi.fn(), delete: vi.fn() },
       },
     };
@@ -346,6 +378,7 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
         id: approvalUrl,
         approves: proposal.id,
         termsDigest: proposal.intent.termsDigest,
+        shownDigest: shownProposalDigest(proposal),
         expires: until,
         decision: "approve",
       },
@@ -398,5 +431,226 @@ it("composes an in-memory CSS pod and direct binding: inbound, proposal, signed 
       await exited;
     }
     await rm(directory, { recursive: true, force: true });
+  }
+}, 60000);
+
+// AUTHORED-BY Claude Opus 5.5 (L2 S1)
+/** An in-memory CSS (real WAC, synthetic debug identity) on a free loopback port. */
+async function startCss() {
+  const reservation = createServer();
+  reservation.listen(0, "127.0.0.1");
+  await once(reservation, "listening");
+  const port = (reservation.address() as { port: number }).port;
+  await new Promise<void>((resolve) => reservation.close(() => resolve()));
+  const directory = await mkdtemp(join(tmpdir(), "awp-css-"));
+  const css = dirname(fileURLToPath(import.meta.resolve("@solid/community-server/package.json")));
+  const config = JSON.parse(await readFile(join(css, "config/file-root.json"), "utf8"));
+  config.import = config.import.map((s: string) =>
+    s
+      .replace("storage/backend/file.json", "storage/backend/memory.json")
+      .replace("util/resource-locker/file.json", "util/resource-locker/memory.json")
+      .replace("ldp/authentication/dpop-bearer.json", "ldp/authentication/debug-auth-header.json"),
+  );
+  const configPath = join(directory, "memory.json");
+  await writeFile(configPath, JSON.stringify(config));
+  const child = fork(
+    fileURLToPath(new URL("./css-process.mjs", import.meta.url)),
+    [configPath, String(port)],
+    {
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      execArgv: [],
+      env: { ...process.env, NODE_ENV: "production" },
+    },
+  );
+  const stop = async () => {
+    if (child.exitCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGTERM");
+      await exited;
+    }
+    await rm(directory, { recursive: true, force: true });
+  };
+  try {
+    await new Promise<void>((resolve, reject) => {
+      child.once("message", () => resolve());
+      child.once("exit", () => reject(new Error("CSS fixture startup failed")));
+      child.once("error", reject);
+    });
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+  return { root: `http://localhost:${port}/`, stop };
+}
+
+it("answers an owner turn written as the suite writes it with an agent turn within 10 s (CSS, scripted provider)", async () => {
+  const { root, stop } = await startCss();
+  const controller = new AbortController();
+  let running: Promise<void> | undefined;
+  try {
+    const owner = `${root}profile/card#me`;
+    const actor = `${root}profile/agent#me`;
+    const transport = createNodeGuardedFetch({ allowLoopback: true, maxRedirects: 0 });
+    const io: PodWorkspace["io"] = async (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("authorization", `WebID ${owner}`);
+      return transport(input, { ...init, headers });
+    };
+    const { storage } = await createPodClient({ fetch: io, storage: root });
+    const workspace = new PodWorkspace({
+      storage,
+      io,
+      root,
+      ownerWebId: owner,
+      privateTypeIndex: `${root}settings/privateTypeIndex.ttl`,
+    });
+    // The scripted provider: one reply tool call, then the end of the turn.
+    const usage = { input_tokens: 9, output_tokens: 4 };
+    const provider = fakeFetch([
+      Response.json({
+        status: "completed",
+        usage,
+        output: [
+          {
+            type: "function_call",
+            call_id: "call-reply",
+            name: "reply",
+            arguments: JSON.stringify({ text: "Lunch on Friday works. Shall I draft a reply?" }),
+          },
+        ],
+      }),
+      Response.json({ status: "completed", usage, output: [] }),
+    ]);
+    const gateway = createGateway({
+      provider: "openai",
+      model: "fixture",
+      maxTokens: 100,
+      tokens: { read: async () => "synthetic-model-key" },
+      account: "fixture",
+      fetch: provider.fetch,
+    });
+    const changes: ((change: ChangeEvent) => void)[] = [];
+    const subscription: Subscription = {
+      topics: [],
+      state: "live",
+      channel: "websocket",
+      on: ((event: string, handler: (change: ChangeEvent) => void) => {
+        if (event === "change") changes.push(handler);
+        return () => undefined;
+      }) as Subscription["on"],
+      close: async () => undefined,
+      async *[Symbol.asyncIterator]() {},
+    };
+    const ledger = new MemoryLedger();
+    const state = createMemoryState();
+    const executor = {
+      accountAccess: vi.fn(async (_account: { id: string }, _binding: string) => ({
+        read: true,
+        triage: true,
+        draft: true,
+        send: true,
+      })),
+      appliedControls: vi.fn(async (): Promise<string[]> => []),
+      status: async () => "running" as const,
+      runOutboxOnce: vi.fn(async () => ({})),
+      onControlOrMandateChange: async () => ({}),
+      onApprovalChange: async () => ({}),
+      checkEntry: vi.fn(),
+      transmit: vi.fn(),
+      drain: async () => undefined,
+    };
+    const daemon = createDaemon({
+      gate: {
+        ...testRecordPort(actor, owner),
+        async release() {
+          throw new Error("No proposals in this fixture");
+        },
+        async check() {
+          throw new Error("No channel messages in this fixture");
+        },
+      },
+      workspace,
+      accounts: [],
+      notifications: {
+        subscribe: async () => subscription,
+        plan: () => ({ channel: "websocket", reason: "fixture" }),
+      },
+      executor: executor as unknown as DaemonOptions["executor"],
+      lease: state.lease,
+      checkpoints: state.checkpoints,
+      proposalResults: state.proposalResults,
+      gateway,
+      ownerWebId: owner,
+      agentWebId: actor,
+      audit: {
+        append: async (record, time) => ledger.append(record, time),
+        entries: () => ledger.entries(),
+        sync: async () => undefined,
+      },
+      isFlagged: async () => false,
+      project: async () => {
+        throw new Error("No proposals in this fixture");
+      },
+      enqueue: vi.fn(),
+      memory: createTestMemory(),
+      proposerContext: {
+        instructions: "Synthetic test",
+        pod: { root, webId: owner, read: vi.fn(), list: vi.fn(), write: vi.fn(), delete: vi.fn() },
+      },
+    });
+    running = daemon.run(controller.signal);
+    await vi.waitFor(() => expect(executor.runOutboxOnce).toHaveBeenCalled(), { timeout: 20_000 });
+    // Exactly what the suite's newConversation and appendOwnerTurn send.
+    const conversation = `${root}agent/conversations/9b2f6f0e-2b1c-4d3c-9a57-0f2b8e2f5c11/`;
+    expect(
+      (await io(conversation, { method: "PUT", headers: { "content-type": "text/turtle" } })).ok,
+    ).toBe(true);
+    const ownerTurn: ConversationTurn = {
+      type: "conversation-turn",
+      id: `${conversation}0.ttl`,
+      conversation,
+      attributedTo: owner,
+      role: "owner",
+      text: "Can you check whether Friday lunch with Sam works?",
+      createdAt: "2026-11-01T11:59:00.000Z",
+      refersToProposal: [],
+    };
+    const body = await serialize([...toRdf(ownerTurn)], { format: "text/turtle" });
+    const created = await io(ownerTurn.id, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle", "if-none-match": "*" },
+      body,
+    });
+    expect(created.status).toBe(201);
+    const started = Date.now();
+    for (const change of changes) change({ type: "Update", object: ownerTurn.id } as ChangeEvent);
+    const replyUrl = `${conversation}1.ttl`;
+    await vi.waitFor(async () => expect((await io(replyUrl)).status).toBe(200), {
+      timeout: 10_000,
+      interval: 100,
+    });
+    expect(Date.now() - started).toBeLessThan(10_000);
+    const reply = await recordFromTurtle(await (await io(replyUrl)).text(), replyUrl);
+    expect(reply).toMatchObject({
+      type: "conversation-turn",
+      id: replyUrl,
+      conversation,
+      attributedTo: actor,
+      role: "agent",
+      text: "Lunch on Friday works. Shall I draft a reply?",
+      refersToProposal: [],
+    });
+    const prompt = JSON.parse(String(provider.requests[0]?.init?.body));
+    expect(JSON.stringify(prompt.input)).toContain("Friday lunch with Sam");
+    expect(prompt.tools.map((tool: { name: string }) => tool.name)).toContain("reply");
+    // The owner-only workspace keeps the conversation private.
+    expect([401, 403]).toContain((await transport(replyUrl)).status);
+    expect(ledger.entries().map((entry) => entry.record.type)).toEqual(
+      expect.arrayContaining(["ingest", "model-call"]),
+    );
+  } finally {
+    controller.abort();
+    await running?.catch(() => undefined);
+    await stop();
   }
 }, 60000);

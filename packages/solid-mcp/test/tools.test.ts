@@ -15,6 +15,10 @@ function portablePod() {
   return {
     root: ROOT,
     webId: "",
+    head: vi.fn<NonNullable<PodPort["head"]>>(async (target) => ({
+      acl: `${target}.acl`,
+      auxiliaryResources: [`${target}.acl`],
+    })),
     read: vi.fn<PodPort["read"]>(async () => ({
       body: new TextEncoder().encode("hello"),
       contentType: "text/plain",
@@ -141,7 +145,7 @@ describe("tool registry over a fetch-free portable pod", () => {
     try {
       for (const name of ["pod_read", "solid_read"]) {
         expect(await client.callTool({ name, arguments: { url: FILE } })).toMatchObject({
-          content: [{ text: expect.stringContaining(' "Portable RDF"') }],
+          content: [{ text: expect.stringContaining(' "Portable RDF"') }, { text: 'ETag: "rdf"' }],
         });
       }
       expect(await client.readResource({ uri: FILE })).toMatchObject({
@@ -217,7 +221,14 @@ describe("tool registry over a fetch-free portable pod", () => {
     expect(await search(pod, "needle")).toEqual([
       { url: note, name: "note", snippet: "literal: portable needle" },
     ]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index, note]);
+    // Discovery of withheld places reads the off-pod WebID and index first, on the same budget claim.
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([
+      pod.webId,
+      index,
+      pod.webId,
+      index,
+      note,
+    ]);
   });
 
   it.each([
@@ -248,7 +259,14 @@ describe("tool registry over a fetch-free portable pod", () => {
     expect(await search(pod, "needle")).toEqual([
       { url: note, name: "note", snippet: "literal: portable needle" },
     ]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index, note]);
+    // Discovery of withheld places reads the off-pod WebID and index first, on the same budget claim.
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([
+      pod.webId,
+      index,
+      pod.webId,
+      index,
+      note,
+    ]);
   });
 
   it.each([
@@ -291,17 +309,28 @@ describe("tool registry over a fetch-free portable pod", () => {
       url: url === pod.webId ? "https://identity.example/card" : url,
     }));
     expect(await search(pod, "needle", { maxResources: 2 })).toEqual([]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index]);
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index, pod.webId, index]);
     expect(pod.list).not.toHaveBeenCalled();
     pod.read.mockClear();
+    // Past the discovery cache window, so the second search discovers again on its budget.
+    const later = Date.now() + 60_000;
+    vi.spyOn(Date, "now").mockReturnValue(later);
     expect(await search(pod, "needle", { maxResources: 4 })).toEqual([
       { url: note, name: "note", snippet: "literal: portable needle" },
     ]);
-    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([pod.webId, index, note]);
+    // Discovery of withheld places reads the off-pod WebID and index first, on the same budget claim.
+    expect(pod.read.mock.calls.map(([url]) => url)).toEqual([
+      pod.webId,
+      index,
+      pod.webId,
+      index,
+      note,
+    ]);
     expect(pod.read).toHaveBeenLastCalledWith(note, {
       accept: "text/turtle, application/ld+json;q=0.9",
     });
     expect(pod.list).toHaveBeenCalledWith(ROOT);
+    vi.restoreAllMocks();
   });
 
   it("bounds portable fetch output and refuses remote JSON-LD and off-pod response URLs", async () => {
@@ -397,7 +426,7 @@ describe("tool registry over a fetch-free portable pod", () => {
           FILE,
           new TextEncoder().encode("hello"),
           "text/plain",
-          {},
+          { ifNoneMatch: "*" },
         );
         for (const url of [ROOT, ROOT.slice(0, -1)]) {
           expect(
@@ -414,6 +443,51 @@ describe("tool registry over a fetch-free portable pod", () => {
     } finally {
       await client.close();
     }
+  });
+
+  it.each([
+    "pod_write",
+    "solid_write",
+  ])("keeps governing associations and target/parent auxiliary guards together for %s", async (name) => {
+    const pod = portablePod();
+    const governing = `${ROOT}governing-permissions`;
+    pod.head.mockImplementation(async (target) => ({
+      acl: target === ROOT ? governing : `${target}.acl`,
+      auxiliaryResources: [target === ROOT ? governing : `${target}.acl`],
+      exists: false,
+    }));
+    const tool = createPodToolRegistry(pod, false).find(
+      (entry) => entry.name === name || entry.aliases.includes(name),
+    );
+    if (!tool) throw new Error("write tool missing");
+    const governingResult = await tool.handler({
+      url: governing,
+      content: "x",
+      contentType: "text/plain",
+    });
+    expect(governingResult).toMatchObject({
+      isError: true,
+      content: [{ text: "Personal data requires a purpose-limited tool" }],
+    });
+    expect(pod.write).not.toHaveBeenCalled();
+
+    // An ordinary data target may independently be advertised as an auxiliary
+    // by its parent, even when no personal-area association points at it.
+    pod.head.mockImplementation(async (target) => ({
+      acl: `${target}.acl`,
+      auxiliaryResources: [`${target}.acl`, ...(target === ROOT ? [FILE] : [])],
+      exists: false,
+    }));
+    const auxiliaryResult = await tool.handler({
+      url: FILE,
+      content: "x",
+      contentType: "text/plain",
+    });
+    expect(auxiliaryResult).toMatchObject({
+      isError: true,
+      content: [{ text: "Generic tools cannot mutate access-control or description resources" }],
+    });
+    expect(pod.write).not.toHaveBeenCalled();
   });
 
   it("renders binary tool/resource reads and wraps RDF failures", async () => {

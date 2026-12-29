@@ -16,7 +16,7 @@ Read with [storage-client guidance](../SKILL.md) and the [LWS read side](lws-rea
   require a non-wildcard ETag. Headers reject whitespace padding, CR/LF/NUL and non-ByteString
   values; media types must be syntactically valid. Root content cannot be PUT; other resource
   kinds are validated by the server, never inferred from an identifier's trailing slash.
-  RDF serialisation uses the shared serializer; JSON-LD writing remains unsupported.
+  RDF PUT uses the shared serializer, including context-free JSON-LD. The patch format list stays unchanged.
 - `create` always POSTs: optional decoded `name` is percent-encoded as the Slug hint, never an exact child name.
   Name hints reject empty values and control characters before any request; spaces are encoded. Emit Container
   or DataResource Link type plus each validated `opts.links` entry. Initial up/linkset metadata is
@@ -24,7 +24,14 @@ Read with [storage-client guidance](../SKILL.md) and the [LWS read side](lws-rea
   validates their kind. Null bodies become empty bodies; containers default to application/lws+json, resources
   require contentType. Location is mandatory, scoped and query/fragment-free, but need not follow
   the parent's URL path (LWS logical containment). It cannot name the parent or root. Untrusted
-  Location and Content-Location values are never retained in errors or causes.
+  Location and Content-Location values are never retained in errors or causes, except the
+  scoped `committedUrl` described below. A revalidated
+  HEAD verifies one `up` link to the requested parent and the requested LWS type even when the
+  POST has an ETag. Reject known auxiliary identifiers and Link evidence, plus unavailable or
+  inconsistent HEAD metadata, with `invalid-response`. This can happen after the POST committed.
+  When HEAD failed without observing the resource (network, 5xx, 429, 401, 403), that error
+  carries the scoped Location as `committedUrl` and the HEAD error as cause; it is never
+  retryable, since a second POST duplicates. Contradicted Locations stay withheld.
 - Ordinary mutation results use their response ETag or a follow-up HEAD, else null if HEAD fails:
   the mutation already committed. Streaming bodies are forwarded with duplex half and never
   replayed automatically; failures, including HTTP errors, are nonretryable for streams.

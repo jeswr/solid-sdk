@@ -42,12 +42,14 @@ export {
   isDeniedHostname,
   normalizeHostForClassification,
   type ResolvedAddress,
+  ResponseBodyTooLargeError,
   SsrfError,
 } from "./guard.js";
 export {
   assertWithinPodScope,
   createPodScopedFetch,
   isContainerUrl,
+  isWithinPodRoot,
   isWithinPodScope,
   normalizePodBase,
   type PodScopedFetchOptions,
@@ -56,5 +58,6 @@ export {
   podScopedUrl,
   redactUserinfo,
 } from "./podScope.js";
+export { ResponseBodyLimitError, readBoundedText } from "./read-bounded-text.js";
 export { RedirectRefusedError, refuseRedirects } from "./refuseRedirects.js";
 export { snapshotFetchInput, snapshotRequest } from "./request-snapshot.js";

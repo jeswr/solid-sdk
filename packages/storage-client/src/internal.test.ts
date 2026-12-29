@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, test } from "vitest";
+import { StorageError, type StorageErrorCode } from "./errors.js";
 import {
   isWithin,
   MAX_PAGES,
@@ -7,6 +8,7 @@ import {
   pathParent,
   throwIfAborted,
   toBytes,
+  unverifiedCreate,
   validateKeepalive,
 } from "./internal.js";
 import type { Entry, Page } from "./types.js";
@@ -212,4 +214,50 @@ describe("toBytes", () => {
 test("keepalive accepts an absent or null body as zero bytes", () => {
   expect(() => validateKeepalive("POST", "https://pod.example/", undefined, true)).not.toThrow();
   expect(() => validateKeepalive("POST", "https://pod.example/", null, true)).not.toThrow();
+});
+
+describe("unverifiedCreate", () => {
+  const parent = "https://pod.example/notes/";
+  const dest = "https://pod.example/notes/new";
+  const head = (code: StorageErrorCode) => new StorageError(code, { method: "HEAD", url: dest });
+
+  test.each([
+    "network",
+    "server",
+    "rate-limited",
+    "unauthenticated",
+    "forbidden",
+  ] as const)("carries the destination when HEAD failed with %s", (code) => {
+    const cause = head(code);
+    const error = unverifiedCreate(parent, dest, cause);
+    expect(error).toMatchObject({
+      code: "invalid-response",
+      committedUrl: dest,
+      url: parent,
+      method: "POST",
+      retryable: false,
+    });
+    expect(error.cause).toBe(cause);
+  });
+
+  test.each([
+    head("not-found"),
+    head("invalid-response"),
+    head("scope"),
+    head("bad-request"),
+    head("method-not-allowed"),
+    new TypeError(`fetch failed for ${dest}`),
+    { code: "forbidden" },
+    undefined,
+  ])("withholds the destination for any other failure (%#)", (cause) => {
+    const error = unverifiedCreate(parent, dest, cause);
+    expect(error).toMatchObject({
+      code: "invalid-response",
+      message: "Could not verify created Location",
+      url: parent,
+      retryable: false,
+    });
+    expect(error.committedUrl).toBeUndefined();
+    expect(error.cause).toBeUndefined();
+  });
 });

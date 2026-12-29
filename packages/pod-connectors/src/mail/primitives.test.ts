@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   accountRoot,
@@ -33,13 +34,28 @@ import {
 } from "./index.js";
 
 describe("shared mail primitives", () => {
+  it("keeps synthetic markup fixtures outside the published mail modules", () => {
+    for (const extension of ["js", "d.ts"])
+      expect(
+        existsSync(new URL(`../../dist/mail/markup-fixtures.${extension}`, import.meta.url)),
+      ).toBe(false);
+  });
+
   it("keeps the account, message, source, thread, folder and attachment layout", () => {
     expect(accountRoot("me@example.org")).toBe("mail/me~40example.org/");
     expect(messageSlug("a", "<id@host>")).toBe("mail/a/messages/~3Cid~40host~3E.ttl");
     expect(emlSlug("a", "id.ttl")).toBe("mail/a/messages/id.ttl.eml");
     expect(threadSlug("a", "thread/1")).toBe("mail/a/threads/thread~2F1.ttl");
     expect(attachmentSlug("a", "<id>", 2)).toBe("mail/attachments/a/~3Cid~3E-2");
-    expect(SYSTEM_FOLDERS).toEqual(["Inbox", "Sent", "Drafts", "Trash", "Archive", "Starred"]);
+    expect(SYSTEM_FOLDERS).toEqual([
+      "Inbox",
+      "Sent",
+      "Drafts",
+      "Trash",
+      "Archive",
+      "Starred",
+      "Spam",
+    ]);
     for (const [title, key] of [
       ["Inbox", "inbox"],
       ["Sent", "sent"],
@@ -47,8 +63,9 @@ describe("shared mail primitives", () => {
       ["Trash", "trash"],
       ["Archive", "archive"],
       ["Starred", "starred"],
+      ["Spam", "spam"],
     ] as const) {
-      expect(folderSlug("a", title)).toBe(`mail/a/folders/system:${key}.ttl`);
+      expect(folderSlug("a", title)).toBe(`mail/a/folders/system%3A${key}.ttl`);
     }
     expect(folderSlug("a", "inbox")).toBe("mail/a/folders/inbox.ttl");
     expect(folderSlug("a", "system:inbox")).toBe("mail/a/folders/system~3Ainbox.ttl");
@@ -83,8 +100,8 @@ describe("shared mail primitives", () => {
     expect(documentSlug("messages", ".")).toBe("messages/..ttl");
     expect(documentSlug("threads", "..")).toBe("threads/...ttl");
     expect(documentSlug("folders", "Inbox")).toBe("folders/Inbox.ttl");
-    expect(systemFolderSlug("")).toBe("folders/system:.ttl");
-    expect(systemFolderSlug("Inbox")).toBe("folders/system:Inbox.ttl");
+    expect(systemFolderSlug("")).toBe("folders/system%3A.ttl");
+    expect(systemFolderSlug("Inbox")).toBe("folders/system%3AInbox.ttl");
     expect(attachmentPath("", "", -1)).toBe("mail/attachments//--1");
     expect(attachmentSlug("a", "", 0)).toBe("mail/attachments/a/-0");
   });
@@ -189,6 +206,9 @@ describe("shared mail primitives", () => {
       });
       assert.equal(typeof mail.HTML_TEXT_TRUNCATION_NOTICE, "string");
       assert.equal(typeof mail.createMailWriter, "function");
+      assert.equal(typeof mail.createMailMarkupWriter, "function");
+      assert.equal(typeof mail.rescanMailMarkup, "function");
+      assert.deepEqual(mail.extractEmailMarkup('<script type="application/ld+json">{"@type":"Order"}</script>'), [{ type: "Order", properties: {} }]);
     `,
       ],
       { cwd: new URL("../..", import.meta.url), encoding: "utf8", timeout: 10_000 },

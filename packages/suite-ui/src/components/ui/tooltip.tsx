@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // Adapted from shadcn/ui (MIT), new-york-v4 registry. See THIRD_PARTY_NOTICES.md.
 "use client";
 
@@ -28,8 +29,40 @@ function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root
   );
 }
 
-function TooltipTrigger({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+/** The keys that move from one control to another, as opposed to opening or closing something. */
+const MOVING = /^(Tab|Arrow|Home|End|F6)/;
+/** Whether the last thing the person did was move to a control with the keyboard. */
+let movedByKey = true;
+if (typeof window !== "undefined") {
+  const note = (event: Event) => {
+    // A touch screen's own keyboard also sends keys, but only its Tab moves the focus.
+    const moving = window.matchMedia?.("(hover: none)").matches ? /^Tab$/ : MOVING;
+    movedByKey = event instanceof KeyboardEvent && moving.test(event.key);
+  };
+  window.addEventListener("pointerdown", note, true);
+  window.addEventListener("keydown", note, true);
+}
+
+/**
+ * Focus opens the tooltip only for people who came to the control by keyboard. A dialog that
+ * focuses its Close button after a click, a tap or Enter would otherwise open one that covers
+ * what is beneath and takes the first Escape.
+ */
+function TooltipTrigger({
+  onFocus,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
+  return (
+    <TooltipPrimitive.Trigger
+      data-slot="tooltip-trigger"
+      onFocus={(event) => {
+        onFocus?.(event);
+        // Radix leaves the tooltip closed when the event's default is prevented; focus stays.
+        if (!movedByKey) event.preventDefault();
+      }}
+      {...props}
+    />
+  );
 }
 
 function TooltipContent({

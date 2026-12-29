@@ -1,0 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2 Sol (Errand real erl-model)
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": "."
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"]
+}

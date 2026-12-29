@@ -33,12 +33,10 @@ it("round29 link popover opens and applies a normalized destination without doub
     expect(input.value).toBe(raw);
     // Browser URL input validation would reject spaces before our submit handler.
     expect(input.type).toBe("text");
-    const open = Array.from(form.querySelectorAll("button")).find(
-      (button) => button.textContent === "Open link",
-    ) as HTMLButtonElement;
-    await click(open);
-    expect(form.querySelector("a")?.getAttribute("href")).toBe(encoded);
-    expect(form.textContent).toContain("Open files.example.org?");
+    const open = form.querySelector("a") as HTMLAnchorElement;
+    expect(open.textContent).toBe("Open link");
+    expect(open.getAttribute("href")).toBe(encoded);
+    expect(open.rel).toBe("noopener noreferrer");
     await act(async () => {
       form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
     });

@@ -1,0 +1,21 @@
+# AUTHORED-BY Claude Opus 5.5
+@prefix agent: <https://jeswr.org/ns/agent#>.
+@prefix as: <https://www.w3.org/ns/activitystreams#>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix schema: <https://schema.org/>.
+
+<urn:agent:binding:graph-mail> a agent:ChannelCapability;
+    agent:channel "email";
+    agent:binding "graph-mail";
+    agent:carriage "email-mime/0.1";
+    agent:structuredPayload true;
+    agent:endToEndEncrypted false;
+    agent:deliveryReceipts false;
+    agent:historyWindow "P30D"^^<http://www.w3.org/2001/XMLSchema#duration>;
+    agent:maxMessageBytes 25000000;
+    agent:sendSupported true;
+    agent:costPerMessage "0"^^<http://www.w3.org/2001/XMLSchema#decimal>;
+    agent:rateLimit <urn:agent:node:53189c432c2a90d4191c2e5e4d8f9960>;
+    agent:credentialState "connected".
+<urn:agent:node:53189c432c2a90d4191c2e5e4d8f9960> agent:perRecipient 0;
+    agent:perDay 0.

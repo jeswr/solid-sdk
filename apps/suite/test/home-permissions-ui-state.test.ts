@@ -129,6 +129,21 @@ describe("public names and local preferences", () => {
     expect(await resolve("https://missing.test/card#me")).toBeUndefined();
     expect(await resolve("urn:unsupported")).toBeUndefined();
   });
+  it("asks the demo about its own fictional people, never the web", async () => {
+    const web = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", web);
+    const carol = "https://carol.demo.pod/profile/card#me";
+    const demo = vi.fn<typeof fetch>(
+      async () =>
+        new Response(`<${carol}> <http://xmlns.com/foaf/0.1/name> "Carol Wilder" .`, {
+          headers: { "content-type": "text/turtle" },
+        }),
+    );
+    expect(await createPeopleNameResolver({ mode: "demo", fetch: demo })(carol)).toBe(
+      "Carol Wilder",
+    );
+    expect(web).not.toHaveBeenCalled();
+  });
   it("persists only view and technical preferences, tolerating unavailable storage", () => {
     const values = new Map<string, string>();
     vi.stubGlobal("localStorage", {

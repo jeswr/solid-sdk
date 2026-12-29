@@ -1,0 +1,56 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/journal 0.1.0 and concord.json. Do not edit.
+@prefix sh: <http://www.w3.org/ns/shacl#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+@prefix schema: <http://schema.org/>.
+
+<https://jeswr.org/ns/journal/shapes#EntryShape> a sh:NodeShape;
+    sh:targetClass <https://jeswr.org/ns/journal#Entry>;
+    sh:property [
+  sh:name "text";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path schema:articleBody;
+  sh:pattern "\\S"
+], [
+  sh:name "created";
+  sh:maxCount 1;
+  sh:minCount 1;
+  sh:path schema:dateCreated;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "modified";
+  sh:maxCount 1;
+  sh:path schema:dateModified;
+  sh:datatype xsd:dateTime
+], [
+  sh:name "title";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:headline
+], [
+  sh:name "images";
+  sh:path schema:image;
+  sh:nodeKind sh:IRI;
+  sh:pattern "^https?://"
+], [
+  sh:name "tags";
+  sh:datatype xsd:string;
+  sh:path schema:keywords
+], [
+  sh:name "location";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path schema:locationCreated
+], [
+  sh:name "mood";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/journal#mood>;
+  sh:in ("awful" "bad" "okay" "good" "great")
+], [
+  sh:name "weather";
+  sh:datatype xsd:string;
+  sh:maxCount 1;
+  sh:path <https://jeswr.org/ns/journal#weather>
+].

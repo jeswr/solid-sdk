@@ -1,19 +1,23 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { toast } from "sonner";
 import {
+  Badge,
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
+  Input,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Textarea,
+  toast,
+} from "@jeswr/suite-ui";
 import { Ban, Boxes, CalendarClock, CheckCircle2, CircleDot, Clock, Copy as CopyIcon, Download, GitBranch, Link2, Loader2, MessageSquare, Milestone, Paperclip, Pencil, Plus, Tag, Upload, X } from "lucide-react";
 import { formatDuration, parseDuration } from "@/lib/dates";
 
@@ -223,7 +227,7 @@ export function IssueDetailDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[85vh] gap-0 overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[85vh] gap-0 overflow-y-auto sm:max-w-2xl sm:w-2xl!">
         <DialogHeader>
           {/* The DialogContent renders its own close (X) button absolutely at
               top-2 right-2; reserve that corner (pr-10) so the Edit button never
@@ -356,7 +360,7 @@ export function IssueDetailDialog({
                 value={issue.parent ?? "none"}
                 onValueChange={(v) => onUpdate({ parent: v === "none" ? undefined : v })}
               >
-                <SelectTrigger className="h-7 w-56 text-sm" aria-label="Parent issue">
+                <SelectTrigger className="w-56" aria-label="Parent issue">
                   <SelectValue placeholder="None" />
                 </SelectTrigger>
                 <SelectContent>
@@ -405,7 +409,7 @@ export function IssueDetailDialog({
             </ul>
             {canComment && addableBlockers.length > 0 && (
               <Select value="" onValueChange={(v) => onUpdate({ blockedBy: [...issue.blockedBy, v] })}>
-                <SelectTrigger className="h-7 w-56 text-sm" aria-label="Add blocker">
+                <SelectTrigger className="w-56" aria-label="Add blocker">
                   <span className="flex items-center gap-1 text-muted-foreground">
                     <Plus className="size-3.5" aria-hidden /> Add blocker
                   </span>
@@ -480,7 +484,7 @@ export function IssueDetailDialog({
             </ul>
             {canComment && addableRelated.length > 0 && (
               <Select value="" onValueChange={(v) => onUpdate({ relatesTo: [...self.relatesTo, v] })}>
-                <SelectTrigger className="h-7 w-56 text-sm" aria-label="Add related issue">
+                <SelectTrigger className="w-56" aria-label="Add related issue">
                   <span className="flex items-center gap-1 text-muted-foreground">
                     <Plus className="size-3.5" aria-hidden /> Add related
                   </span>
@@ -508,7 +512,7 @@ export function IssueDetailDialog({
                 value={self.duplicateOf ?? "none"}
                 onValueChange={(v) => onUpdate({ duplicateOf: v === "none" ? undefined : v })}
               >
-                <SelectTrigger className="h-7 w-56 text-sm" aria-label="Duplicate of">
+                <SelectTrigger className="w-56" aria-label="Duplicate of">
                   <SelectValue placeholder="None" />
                 </SelectTrigger>
                 <SelectContent>
@@ -642,7 +646,7 @@ export function IssueDetailDialog({
               <Input
                 aria-label="Time spent"
                 placeholder="1h 30m"
-                className="h-8 sm:w-28"
+                className="h-8 sm:w-28! sm:flex-none"
                 value={logDuration}
                 onChange={(e) => setLogDuration(e.target.value)}
               />

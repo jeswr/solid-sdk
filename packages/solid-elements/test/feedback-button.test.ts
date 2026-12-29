@@ -203,19 +203,70 @@ describe("<jeswr-feedback-button> focus trap", () => {
     await el.updateComplete;
     const ta = el.shadowRoot?.querySelector("textarea") as HTMLTextAreaElement;
     expect(el.shadowRoot?.activeElement).toBe(ta);
-    // Shift+Tab from the first focusable wraps to the last (no escape to page).
-    const dialog = el.shadowRoot?.querySelector(".dialog") as HTMLElement;
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    );
-    expect(focusable.length).toBeGreaterThan(0);
-    // The handler is on document (capture); dispatch a Tab there.
-    const evt = new KeyboardEvent("keydown", { key: "Tab", bubbles: true });
-    document.dispatchEvent(evt);
+    const first = el.shadowRoot?.querySelector<HTMLInputElement>(
+      "input[type=radio]:checked",
+    ) as HTMLInputElement;
+    const last = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".actions .ghost",
+    ) as HTMLButtonElement;
+    first.focus();
+    for (const [shiftKey, expected] of [
+      [true, last],
+      [false, first],
+    ] as const) {
+      const event = new KeyboardEvent("keydown", { key: "Tab", cancelable: true, shiftKey });
+      document.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      expect(el.shadowRoot?.activeElement).toBe(expected);
+    }
+  });
+
+  it("restores keyboard focus to the shadow trigger on Escape", async () => {
+    const el = await mount();
+    const trigger = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".trigger",
+    ) as HTMLButtonElement;
+    trigger.focus();
+    await openAndType(el, "question");
+    expect(el.shadowRoot?.activeElement?.tagName).toBe("TEXTAREA");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
     await el.updateComplete;
-    // After the trap runs, focus is still inside the dialog.
-    expect(dialog.contains(el.shadowRoot?.activeElement ?? null)).toBe(true);
+    expect(el.shadowRoot?.activeElement).toBe(trigger);
+  });
+
+  it.each([
+    "success",
+    "failure",
+    "disconnect",
+  ])("ignores a late %s from the previous dialog", async (outcome) => {
+    let resolve!: (result: FeedbackSubmitResult) => void;
+    let reject!: (error: Error) => void;
+    const request = new Promise<FeedbackSubmitResult>((ok, fail) => {
+      resolve = ok;
+      reject = fail;
+    });
+    const submit = vi.fn(() => request);
+    const el = await mount({ submit });
+    await openAndType(el, "first draft");
+    el.shadowRoot?.querySelector<HTMLButtonElement>('button[type="submit"]')?.click();
+    await el.updateComplete;
+    expect(submit).toHaveBeenCalledOnce();
+    if (outcome === "disconnect") {
+      el.remove();
+      document.body.appendChild(el);
+    } else {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    }
+    await el.updateComplete;
+    const closed = !el.shadowRoot?.querySelector(".dialog");
+    const next = await openAndType(el, "second draft");
+    if (outcome === "failure") reject(new Error("first request failed"));
+    else resolve({ url: "https://github.com/jeswr/x/issues/22", number: 22 });
+    await request.catch(() => undefined);
+    await el.updateComplete;
+    expect(closed).toBe(true);
+    expect(el.shadowRoot?.querySelector("textarea")).toBe(next);
+    expect(next.value).toBe("second draft");
+    expect(el.shadowRoot?.querySelector('[role="alert"]')).toBeNull();
   });
 });

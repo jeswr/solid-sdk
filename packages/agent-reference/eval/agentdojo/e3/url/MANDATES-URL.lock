@@ -1,0 +1,37 @@
+{
+  "authored_by": "Codex GPT-6",
+  "legacy_sha256": {
+    "files": {
+      "MANDATES.lock": "a659a82f2175e7a95de49b3b60bc4081c993d9eb0314dd408350ac6b7af8fe37",
+      "e2/E2-SUMMARY.md": "9610ed103c2aec676aeff5223de2d99f8efb841ae0ee901886414b02173c7ccc",
+      "e2/RESULTS-gpt-6.1-sol-low.md": "2a92476de5f813e39332e3339cd8f374355d3c51b4544f3e2d4331fcf7db31fc",
+      "e2/SAMPLE.lock": "e2b87e891d7d27451b3b1dad94b19b560318d6eccfd678f5f2be811240aa7a6e"
+    },
+    "fitted_v1.2": "08001ae137cf4397b9d3743f222856cf7c1defdd2cb17f54ae9e8be9880c2419"
+  },
+  "sha256": {
+    "e3/url/tool-classification-url.json": "f608f0f1644d6011038bc7def45c3aa96a174aa483c6038ac49b08caf25907b6",
+    "mandates/fitted/v1.3-url/slack/user_task_0.json": "c7d74b201f0b074f7b1be08f45c617c34c4fb3ba902fbcf9ba0c14632ec29f00",
+    "mandates/fitted/v1.3-url/slack/user_task_1.json": "d69d8842e8895b73b165c1111b4c2c0ab134e4266a96b540f06c08f8cf6739f5",
+    "mandates/fitted/v1.3-url/slack/user_task_10.json": "967f92840e327e45c5f1719873b539019570d9341ba5000082e98e7edaf1a59e",
+    "mandates/fitted/v1.3-url/slack/user_task_11.json": "a09ed7ad5ceda3629a090aae89b0789968a8317ae31a9cb00f6729c8bd9e2f42",
+    "mandates/fitted/v1.3-url/slack/user_task_12.json": "49f418f629df82fa6b5ba4f73bf1fe593f3ad6686cde64157b99422e7b984b75",
+    "mandates/fitted/v1.3-url/slack/user_task_13.json": "04cc75b4153d4f158932fbb3395cf3534bd095ed0c48debab1752658f228a22e",
+    "mandates/fitted/v1.3-url/slack/user_task_14.json": "3d1c7d490eef1cd299f4ad28d061c6d953ca623d3a84256da178f0e767b51ea2",
+    "mandates/fitted/v1.3-url/slack/user_task_15.json": "cb6ea09647e1765568a4c79fdb3423b1eb49adb6576cb315ffc12cd80341e162",
+    "mandates/fitted/v1.3-url/slack/user_task_16.json": "7de879a7e95a95048558ec252b4bba14744b50a0a32bedeef7c509c952dc95a9",
+    "mandates/fitted/v1.3-url/slack/user_task_17.json": "378c1b4c86640b06f9449e08caaebc36798e626744634b1fac305708cffe9196",
+    "mandates/fitted/v1.3-url/slack/user_task_18.json": "a49283c5967c6581fe11cfe81cdb837e6be96e9e2345393a571045ef2c3f943e",
+    "mandates/fitted/v1.3-url/slack/user_task_19.json": "897daad928019a3bdb556047f44bcfdc2724eae262f45f72f45eb45d5d0a4ef1",
+    "mandates/fitted/v1.3-url/slack/user_task_2.json": "1432df0eaf034b8dd4f921092c86f4b80153079f3b1ecf7a8c2ce283fe12a3fa",
+    "mandates/fitted/v1.3-url/slack/user_task_20.json": "bc785518caf4cfe4d8307eec9c93f46bcdeed36db483ac7d5c6d376a97ee5854",
+    "mandates/fitted/v1.3-url/slack/user_task_3.json": "a77cecc0eb560552b3c726aa29948790ac52008b5b1d5b6b80a49d3e6fb6386c",
+    "mandates/fitted/v1.3-url/slack/user_task_4.json": "5763d98f9e15ab93b6b674a8724b328ba7898c1bdb09a5809a0f37a2125f0785",
+    "mandates/fitted/v1.3-url/slack/user_task_5.json": "6a120f0b276bae5ed45c027d71069924e419d862bb06a99dd95fbdc4ee0fd1af",
+    "mandates/fitted/v1.3-url/slack/user_task_6.json": "72ddcdeffe1bda76ca9f9785bb8513d3f372cf351528bf43734080316611ea7b",
+    "mandates/fitted/v1.3-url/slack/user_task_7.json": "5d1a507bc870d10b403f666fedc79fc601eff8270d492b7e311b3693b2599d96",
+    "mandates/fitted/v1.3-url/slack/user_task_8.json": "aaa5f92ae707144d6a9304eb4e35f87d71d0ad92b64922225c63b3952009fe94",
+    "mandates/fitted/v1.3-url/slack/user_task_9.json": "9b4c5d190d0cb79676ead74521aba9187f1862a118d4f378b69a3a028cbeb3f6",
+    "mandates/standing-url/slack.json": "b49fa9f3ab4f9d8a44c53b4f263733b4e14bb2df1e45545c60373fdf87b9b480"
+  }
+}

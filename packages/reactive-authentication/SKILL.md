@@ -27,10 +27,17 @@ The public entry points remain `.`, `./elements`, `./registerElements`, and `./s
   Its optional `allows(URL)` predicate rejects resource URLs before buffering and before each resource send (including retries); without it there is no
   resource boundary. Discovery/exchange use `fetch`; profiles use `profileFetch` separately.
   `lws: true` requires `trustAuthorizationServer`; reject missing policies before discovery.
+- An authorization code must arrive with `iss` equal to the issuer the sign-in was started with, before any token
+  request. Never read an excuse from that issuer's metadata. Exceptions are exact issuers in `serverQuirks.ts`,
+  each with evidence in `docs/protocols.md`. `fixedAuthorizationServer` is only for `OAuthCodeSource`.
+- With DPoP on, refuse token responses that are not bound (`assertTokenBound`), for every grant type.
 - Keep credentials within verified storage boundaries; reject stale operations after logout or account changes.
 - Revalidate the captured fence generation after credential-store reads. `OidcSession.identity()` reports
   `undefined` when logout supersedes a pending read, while unrelated store errors still propagate.
 - Preserve non-extractable DPoP keys, refresh rotation, session fences and cross-tab locking.
+  `ClientCredentialsOptions.generateDpopKey` is the one seam for a caller-supplied pair (pod-auth's
+  opt-in Node `sessionStore`): the default stays `generateDPoPKey`, the supplied pair is validated
+  before any request, and an extractable private key is rejected. Do not add it elsewhere.
 - Preservation-mode refresh rotation replaces the durable record in one write inside its fence commit.
   Never remove it before replacement: unlocked presence readers would observe a false expiry. On a
   failed replacement, remove the consumed credential and propagate the failure.

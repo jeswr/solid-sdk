@@ -1,21 +1,39 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { MailError } from "../model";
-import { SearchQueryError } from "../search";
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
+import { PrivateContainerError } from "@/lib/private-container-error";
+import { MailError, MailFormatError, OwnerAddressLimitError } from "../model";
 export class MailFileError extends Error {
   readonly code = "unsupported-file";
-  constructor() {
-    super("Unzip your Takeout and choose the .mbox file inside");
+  constructor(message = "Choose an .mbox, .mbx, .eml or Takeout .zip file.") {
+    super(message);
     this.name = "MailFileError";
   }
 }
+/** Access refusals from both Mail and Drive, including a file that could not be copied. */
+export function isForbidden(error: unknown): boolean {
+  return (
+    (error instanceof MailError && error.code === "forbidden") ||
+    (typeof error === "object" && error !== null && "status" in error && error.status === 403)
+  );
+}
+const NO_ACCESS = "You don't have access to this";
 export function mailErrorMessage(error: unknown): string {
-  if (error instanceof SearchQueryError || error instanceof MailFileError) return error.message;
+  if (isForbidden(error)) return NO_ACCESS;
+  if (
+    error instanceof MailFileError ||
+    error instanceof OwnerAddressLimitError ||
+    error instanceof PrivateContainerError
+  )
+    return error.message;
   if (error instanceof RangeError && error.message === "Mail message exceeds import limit")
     return "This message exceeds the 25 MiB import limit and was skipped.";
+  if (error instanceof MailFormatError)
+    return "This file has no mail that can be read. Choose a mailbox export or a saved message.";
   if (error instanceof MailError)
     return {
       "not-found": "This item isn't here any more",
-      forbidden: "You don't have access to this",
+      forbidden: NO_ACCESS,
       conflict: "This mail changed elsewhere. Refresh and try again.",
       "no-validator": "This storage can't safely update mail. Refresh and try again.",
       http: "Can't reach your storage. Try again.",
@@ -25,14 +43,4 @@ export function mailErrorMessage(error: unknown): string {
 }
 export function isMissing(error: unknown): boolean {
   return typeof error === "object" && error !== null && "status" in error && error.status === 404;
-}
-export async function* fileChunks(
-  blob: Blob & { name?: string },
-  chunkSize = 64 * 1024,
-): AsyncGenerator<Uint8Array> {
-  if (blob.name?.toLowerCase().endsWith(".zip") || blob.type === "application/zip")
-    throw new MailFileError();
-  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) throw new TypeError("Invalid chunk size");
-  for (let offset = 0; offset < blob.size; offset += chunkSize)
-    yield new Uint8Array(await blob.slice(offset, offset + chunkSize).arrayBuffer());
 }

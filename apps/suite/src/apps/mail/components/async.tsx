@@ -2,10 +2,11 @@
 "use client";
 import { ErrorState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { Mail } from "lucide-react";
+import Link from "next/link";
 import type { ReactNode } from "react";
+import { AppHeading } from "@/shell/app-frame";
 import { mailErrorMessage } from "../lib/client";
 import { MailError } from "../lib/model";
-import { SearchQueryError } from "../lib/search";
 import type { AsyncMail } from "../state/mail-context";
 export function MailAsync<T>({
   state,
@@ -16,27 +17,23 @@ export function MailAsync<T>({
 }) {
   return renderAsync({
     loading: !state.data && state.status === "loading" && <LoadingSkeleton preset="list" />,
-    error:
-      state.status === "error" &&
-      (state.error instanceof SearchQueryError ? (
-        <div className="mail-query-error" role="alert">
+    error: state.status === "error" && (
+      <ErrorState
+        error={
+          state.error instanceof MailError && state.error.code === "forbidden"
+            ? "forbidden"
+            : state.error instanceof MailError && state.error.code === "not-found"
+              ? "not-found"
+              : "unreachable"
+        }
+        actions={{ retry: state.retry, goToParent: "/mail/inbox" }}
+      >
+        {/* The heading already says that something is gone. */}
+        {!(state.error instanceof MailError && state.error.code === "not-found") && (
           <p>{mailErrorMessage(state.error)}</p>
-          <p>Edit your search above and try again.</p>
-        </div>
-      ) : (
-        <ErrorState
-          error={
-            state.error instanceof MailError && state.error.code === "forbidden"
-              ? "forbidden"
-              : state.error instanceof MailError && state.error.code === "not-found"
-                ? "not-found"
-                : "unreachable"
-          }
-          actions={{ retry: state.retry, goToParent: "/mail/inbox" }}
-        >
-          <p>{mailErrorMessage(state.error)}</p>
-        </ErrorState>
-      )),
+        )}
+      </ErrorState>
+    ),
     children: () =>
       state.data ? (
         <>
@@ -51,9 +48,9 @@ export function MailAsync<T>({
 export function MissingFolder() {
   return (
     <div className="mail-page">
-      <h1>This folder doesn't exist</h1>
+      <AppHeading>This folder doesn't exist</AppHeading>
       <ErrorState error="not-found" actions={{ goToParent: "/mail/inbox" }}>
-        <a href="/mail/inbox">Go to Inbox</a>
+        <Link href="/mail/inbox">Go to Inbox</Link>
       </ErrorState>
     </div>
   );
@@ -76,7 +73,7 @@ export function MailEmptyState({
       <span className="suite-async-tile" aria-hidden="true">
         <Mail size={24} strokeWidth={1.5} />
       </span>
-      <h2>{title}</h2>
+      <AppHeading level={2}>{title}</AppHeading>
       <p>{body}</p>
       {(primaryAction || secondaryAction) && (
         <div className="suite-async-actions">

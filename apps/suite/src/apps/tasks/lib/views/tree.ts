@@ -1,28 +1,34 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { generateNKeysBetween } from "../../../../lib/order";
 import { positionBetween } from "../model/task";
-import { getProgress, indentTask, outdentTask, type TreeTask } from "../tree";
+import { indentTask, outdentTask, type TreeTask } from "../tree";
 import { compareTasks, type Row, taskIndex, taskSection } from "./project-groups";
 import type { TaskView } from "./types";
 
-/** Progress uses the library's default: direct children, including completed/hidden ones. */
+const NO_CHILDREN = { completed: 0, open: 0, total: 0, allCompleted: false };
+const progressBySnapshot = new WeakMap<
+  readonly TaskView[],
+  Map<string, { completed: number; total: number }>
+>();
+/** Direct children, including completed and hidden ones, counted once per snapshot of the tasks. */
 export function taskProgress(tasks: readonly TaskView[], id: string) {
-  const children = tasks.filter((task) => task.parentId === id && task.id !== id);
-  const keys = generateNKeysBetween(null, null, children.length + 1);
-  return getProgress(
-    [
-      { id, state: "open", orderKey: keys[0] as string },
-      ...children.map(
-        (task, index): TreeTask => ({
-          id: task.id,
-          parentId: id,
-          state: task.state === "closed" ? "completed" : "open",
-          orderKey: keys[index + 1] as string,
-        }),
-      ),
-    ],
-    id,
-  );
+  let index = progressBySnapshot.get(tasks);
+  if (!index) {
+    index = new Map();
+    for (const task of tasks) {
+      if (!task.parentId || task.parentId === task.id) continue;
+      const entry = index.get(task.parentId) ?? { completed: 0, total: 0 };
+      entry.total += 1;
+      if (task.state === "closed") entry.completed += 1;
+      index.set(task.parentId, entry);
+    }
+    progressBySnapshot.set(tasks, index);
+  }
+  const found = index.get(id);
+  if (!found) return NO_CHILDREN;
+  const { completed, total } = found;
+  return { completed, total, open: total - completed, allCompleted: completed === total };
 }
 
 interface OrderingForest {

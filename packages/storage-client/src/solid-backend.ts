@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Sonnet 5.5
 // Solid backend read side (ADR-003 §6, T-021); mutations are isolated in solid-write.ts.
 import { deriveFeatures, type Features } from "@jeswr/storage-capabilities";
 import { LiteralAs, OptionalFrom, TermAs } from "@rdfjs/wrapper";
@@ -8,7 +9,7 @@ import { Container, Resource } from "@solid/object/solid";
 import { DataFactory } from "n3";
 import { StorageError } from "./errors.js";
 import { allowOf, discard, linksOf, listingContainer, type ReadShape, scoped } from "./http.js";
-import { paginate, pathParent, validateListingMaxBytes } from "./internal.js";
+import { paginate, pathParent, throwIfAborted, validateMaxBytes } from "./internal.js";
 import {
   acceptReadStatus,
   createReadOperations,
@@ -173,7 +174,7 @@ export function createSolidBackend(options: SolidBackendOptions): StorageClient 
     inspect?: InspectContainer,
   ) {
     const container = listingContainer(root, url, versionHistoryQuery(features, root, url));
-    validateListingMaxBytes(opts.maxBytes);
+    validateMaxBytes(opts.maxBytes);
     if (opts.cursor !== undefined) {
       throw new StorageError("bad-request", {
         method: "GET",
@@ -242,8 +243,8 @@ export function createSolidBackend(options: SolidBackendOptions): StorageClient 
 
     ...solidWrites({ ...options, root }, () => client, listAll, list),
 
-    async metadata(url): Promise<Metadata> {
-      const described = await client.head(url);
+    async metadata(url, opts = {}): Promise<Metadata> {
+      const described = await client.head(url, { signal: opts.signal });
       if (described.metadataUrl === null) {
         throw new StorageError("unsupported", {
           method: "GET",
@@ -252,8 +253,8 @@ export function createSolidBackend(options: SolidBackendOptions): StorageClient 
         });
       }
       // Keep metadata's HTTP errors on the shared mapping, separate from readRdf negotiation.
-      const document = await get(described.metadataUrl, { Accept: RDF_ACCEPT }, undefined);
-      const { dataset } = await rdfBody(document, "not-rdf");
+      const document = await get(described.metadataUrl, { Accept: RDF_ACCEPT }, opts.signal);
+      const { dataset } = await rdfBody(document, "not-rdf", undefined, opts.signal);
       const links = new Map<string, Map<string, MetadataLink[]>>();
       for (const quad of dataset.match()) {
         if (quad.subject.termType !== "NamedNode" || quad.object.termType !== "NamedNode") continue;
@@ -267,8 +268,10 @@ export function createSolidBackend(options: SolidBackendOptions): StorageClient 
       return { url: document.url, etag: document.etag, links, raw: dataset };
     },
 
-    async parentOf(url) {
-      return pathParent(scoped(root, "HEAD", url), root);
+    async parentOf(url, opts = {}) {
+      const target = scoped(root, "HEAD", url);
+      throwIfAborted("HEAD", target, opts.signal);
+      return pathParent(target, root);
     },
 
     isWithinStorage(url) {

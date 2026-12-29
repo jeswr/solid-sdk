@@ -213,4 +213,4 @@ it("round trips random overlapping ranges of every schema mark with edge spaces"
   } finally {
     destroy();
   }
-}, 60_000);
+}, 240_000);

@@ -1,11 +1,12 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { finger } from "../touch";
+import { prepareCalendar, saved } from "./fixtures";
 
 // The demo seed is relative to "today": Sunday 1 Nov 2026, in a Monday-start week.
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
-test.beforeEach(async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2026-11-01T12:00:00Z"));
-});
+test.beforeEach(({ page }) => prepareCalendar(page));
 async function open(page: Page, view: "week" | "day" | "month") {
   await page.goto(`/calendar/${view}?d=2026-11-01`);
   await expect(page.getByText(/events loaded/)).toBeAttached();
@@ -58,7 +59,7 @@ test("moves a timed event to another day and time in week view", async ({ page }
   ).toHaveCount(0);
   // The drag did not open details, and the move is persisted to the pod.
   await expect(page.getByRole("button", { name: "Close event details" })).toHaveCount(0);
-  await expect(page.locator(".cal-sync-status")).toHaveText("Saved");
+  await saved(page);
   await page.reload();
   await expect(page.getByText(/events loaded/)).toBeAttached();
   await expect(moved).toBeVisible();
@@ -85,6 +86,10 @@ test("resizes a timed event's end in day view", async ({ page }) => {
 });
 
 test("moves a multi-day all-day event as a block in month view", async ({ page }) => {
+  test.skip(
+    (page.viewportSize()?.width ?? 0) < 640,
+    "Compact month indicators open the day's agenda; dragging uses the desktop bars.",
+  );
   await open(page, "month");
   const trip = (day: string) =>
     page
@@ -99,8 +104,11 @@ test("moves a multi-day all-day event as a block in month view", async ({ page }
     );
   await expect(page.locator(".cal-month .cal-drag-ghost")).toHaveCount(3);
   await page.mouse.up();
-  for (const day of ["2026-11-08", "2026-11-09", "2026-11-10"])
-    await expect(trip(day)).toHaveAccessibleName("Three-day trip, All day, Personal");
+  for (const day of ["2026-11-08", "2026-11-09"])
+    await expect(trip(day)).toHaveAccessibleName(
+      "Three-day trip, Sun 8 Nov 2026 – Tue 10 Nov 2026, Personal",
+    );
+  await expect(trip("2026-11-10")).toHaveCount(0);
   for (const day of ["2026-11-01", "2026-11-02", "2026-11-03"])
     await expect(trip(day)).toHaveCount(0);
   await expect(announcement(page)).toHaveText("Moved Three-day trip to Sun 8 Nov");
@@ -145,7 +153,7 @@ test('moves one occurrence of a recurring event with "This event"', async ({ pag
   await expect(standUp("2026-10-26")).toHaveAccessibleName("Team stand-up, 09:30–09:45, Work");
   await expect(standUp("2026-10-30")).toHaveAccessibleName("Team stand-up, 09:30–09:45, Work");
   await expect(announcement(page)).toHaveText("Moved Team stand-up to Wed 28 Oct, 10:30");
-  await expect(page.locator(".cal-sync-status")).toHaveText("Saved");
+  await saved(page);
   await page.reload();
   await expect(page.getByText(/events loaded/)).toBeAttached();
   await expect(standUp("2026-10-28")).toHaveCount(1);
@@ -169,4 +177,36 @@ test("Escape cancels a drag without saving or opening details", async ({ page })
   // A plain click still opens details.
   await chip.click();
   await expect(page.getByRole("button", { name: "Close event details" })).toBeVisible();
+});
+
+test("a finger that rests on an event moves it, and one that swipes scrolls", async ({ page }) => {
+  await open(page, "day");
+  const chip = page.getByRole("button", { name: /^Project planning,/ });
+  await chip.scrollIntoViewIfNeeded();
+  await expect(chip).toHaveAccessibleName(/11:00–12:00/);
+  const touch = await finger(page);
+  const { x, box } = await centre(chip);
+  const y = box.y + 12;
+  const scrolled = () => page.locator(".cal-time-scroll").evaluate((grid) => grid.scrollTop);
+  // A swipe: the grid moves, the event doesn't.
+  const before = await scrolled();
+  await touch.down([x, y]);
+  for (let step = 1; step <= 6; step++) await touch.move([x, y + step * 10]);
+  await touch.up();
+  await expect.poll(scrolled).toBeLessThan(before);
+  await expect(chip).toHaveAccessibleName(/11:00–12:00/);
+  // Held first: the event moves and the grid stays.
+  await chip.scrollIntoViewIfNeeded();
+  const held = await centre(chip);
+  const from = held.box.y + 12;
+  const at = await scrolled();
+  await touch.down([x, from]);
+  await expect(page.locator(".cal-drag-ghost")).toBeVisible();
+  for (let step = 1; step <= 8; step++) await touch.move([x, from + step * 12]);
+  await touch.up();
+  await expect(chip).toHaveAccessibleName(/13:00–14:00/);
+  expect(await scrolled()).toBe(at);
+  await expect(page.getByRole("button", { name: "Close event details" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(chip).toHaveAccessibleName(/11:00–12:00/);
 });

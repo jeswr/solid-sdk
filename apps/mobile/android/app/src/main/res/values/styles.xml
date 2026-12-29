@@ -1,22 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 <resources>
 
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
-        <!-- Customize your theme here. -->
-        <item name="colorPrimary">@color/colorPrimary</item>
-        <item name="colorPrimaryDark">@color/colorPrimaryDark</item>
-        <item name="colorAccent">@color/colorAccent</item>
+        <item name="colorPrimary">@color/suite_mark</item>
+        <item name="colorPrimaryDark">@color/suite_mark</item>
+        <item name="colorAccent">@color/suite_mark</item>
     </style>
 
+    <!-- BridgeActivity applies this by name before it creates its content, so it is the window
+         behind the WebView from the first frame after the splash. SystemBars reads windowBackground
+         as a plain colour and paints it behind the status and navigation bars. -->
     <style name="AppTheme.NoActionBar" parent="Theme.AppCompat.DayNight.NoActionBar">
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+        <item name="colorPrimary">@color/suite_mark</item>
+        <item name="colorAccent">@color/suite_mark</item>
         <item name="android:background">@null</item>
+        <item name="android:windowBackground">@color/suite_background</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
     </style>
 
-
+    <!-- The system draws this while the process starts. MainActivity does not call
+         installSplashScreen: that only switches to postSplashScreenTheme, which BridgeActivity
+         does itself, and adds hooks to hold or animate the splash, which the app does not use. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/suite_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
+        <item name="android:windowLightStatusBar">@bool/light_system_bars</item>
     </style>
 </resources>

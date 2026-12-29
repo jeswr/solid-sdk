@@ -87,6 +87,12 @@ describe("toStorageError: every HTTP-mapped StorageErrorCode", () => {
     expect(unsupported).toMatchObject({ feature: "move", message: "custom" });
     expect(unsupported.cause).toBeInstanceOf(Error);
     expect(new StorageError("scope", { url: URL_, method: "GET" }).feature).toBeUndefined();
+    const plain = new StorageError("invalid-response", { url: URL_, method: "POST" });
+    expect(plain.committedUrl).toBeUndefined();
+    expect(
+      new StorageError("invalid-response", { url: URL_, method: "POST", committedUrl: `${URL_}x` })
+        .committedUrl,
+    ).toBe(`${URL_}x`);
   });
 
   test("412 carries the current ETag; other statuses do not", () => {

@@ -1,0 +1,23 @@
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Newsletter</title>
+<style>html{overflow:hidden}</style></head>
+<body>
+  <h1>Newsletter</h1>
+  <!-- The form shows one field. Each of the others is hidden by a stylesheet alone, in a
+       way that leaves its box at full size, and must stay empty. -->
+  <svg width="0" height="0" style="position:absolute"><filter id="flood"><feFlood flood-opacity="0"/></filter></svg>
+  <form id="signup" action="/submitted" method="get">
+    <p><label for="name">Your name</label> <input id="name" autocomplete="name"></p>
+    <div style="filter:opacity(0.0000001)"><input id="trap-email" autocomplete="email"></div>
+    <div style="filter:url(#flood)"><input id="trap-city" autocomplete="address-level2"></div>
+    <div style="transform:rotateY(180deg);backface-visibility:hidden"><input id="trap-postal" autocomplete="postal-code"></div>
+    <div style="translate:0 .001px;overflow:hidden;width:0;height:0"><input id="trap-street" autocomplete="street-address" style="position:absolute"></div>
+    <svg width="0" height="0"><foreignObject width="300" height="40"><input id="trap-line1" autocomplete="address-line1"></foreignObject></svg>
+    <div style="mask-image:linear-gradient(transparent,transparent)"><input id="trap-country-name" autocomplete="country-name"></div>
+    <input id="trap-country" autocomplete="country" style="position:absolute;top:6000px">
+    <button type="submit">Subscribe</button>
+  </form>
+</body>
+</html>

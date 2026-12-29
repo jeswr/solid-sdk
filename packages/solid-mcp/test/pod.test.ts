@@ -61,6 +61,42 @@ describe.each(["legacy config", "fetch PodPort"])("pod operations via %s", (mode
       expect(await listContainer(cfg(pod.fetch), POD)).toEqual([]);
     });
 
+    it("lists and reads only the members stated of the container itself", async () => {
+      const contains = "<http://www.w3.org/ns/ldp#contains>";
+      const pod = makeFakePod({
+        [POD]: {
+          contentType: "text/turtle",
+          body: `<#note> ${contains} <sub/other.ttl>. <> ${contains} <a.ttl>, <sub/>.`,
+        },
+        [`${POD}a.ttl`]: { contentType: "text/turtle", body: "" },
+        [`${POD}sub/`]: { contentType: "text/turtle", body: `<> ${contains} <other.ttl>.` },
+        [`${POD}sub/other.ttl`]: { contentType: "text/turtle", body: "" },
+      });
+      const expected = [`${POD}a.ttl`, `${POD}sub/`];
+      const children = await listContainer(cfg(pod.fetch), POD);
+      expect(children.map((child) => child.url).sort()).toEqual(expected);
+      const { dataset } = await readRdf(cfg(pod.fetch), POD);
+      const members = [...dataset].filter(
+        (quad) => quad.predicate.value === "http://www.w3.org/ns/ldp#contains",
+      );
+      expect(members.map((quad) => quad.subject.value)).toEqual([POD, POD]);
+      expect(members.map((quad) => quad.object.value).sort()).toEqual(expected);
+    });
+
+    it("lists a container that the server spells differently", async () => {
+      const asked = `${POD}caf%C3%A9%20(old)/`;
+      const stated = `${POD}caf%c3%a9%20%28old%29/`;
+      const pod = makeFakePod({
+        [asked]: {
+          contentType: "text/turtle",
+          body: `<${stated}> <http://www.w3.org/ns/ldp#contains> <${asked}a.ttl>.`,
+        },
+        [`${asked}a.ttl`]: { contentType: "text/turtle", body: "" },
+      });
+      const children = await listContainer(cfg(pod.fetch), asked);
+      expect(children.map((child) => child.url)).toEqual([`${asked}a.ttl`]);
+    });
+
     it("rejects an out-of-pod container (scope guard)", async () => {
       const pod = makeFakePod({});
       await expect(listContainer(cfg(pod.fetch), "https://evil.example/")).rejects.toThrow(
@@ -490,16 +526,20 @@ describe.each(["legacy config", "fetch PodPort"])("pod operations via %s", (mode
 
     it("fails closed on a 403 write", async () => {
       // A fetch that returns 403 on PUT (the pod denied write access).
-      const denying = (async () =>
-        new Response("no", { status: 403, statusText: "Forbidden" })) as typeof fetch;
+      const denying: typeof fetch = async (input, init) =>
+        init?.method === "HEAD"
+          ? new Response(null, { status: 404, headers: { link: `<${input}.acl>; rel="acl"` } })
+          : new Response("no", { status: 403, statusText: "Forbidden" });
       await expect(
         writeResource(cfg(denying, { readOnly: false }), `${POD}new.ttl`, "x", "text/turtle"),
       ).rejects.toThrow(/unauthenticated\/forbidden \(403\)/);
     });
 
     it("throws with status on a generic non-2xx write", async () => {
-      const failing = (async () =>
-        new Response("boom", { status: 500, statusText: "Internal Server Error" })) as typeof fetch;
+      const failing: typeof fetch = async (input, init) =>
+        init?.method === "HEAD"
+          ? new Response(null, { status: 404, headers: { link: `<${input}.acl>; rel="acl"` } })
+          : new Response("boom", { status: 500, statusText: "Internal Server Error" });
       await expect(
         writeResource(cfg(failing, { readOnly: false }), `${POD}new.ttl`, "x", "text/turtle"),
       ).rejects.toThrow(/HTTP 500/);
@@ -513,6 +553,8 @@ describe.each(["legacy config", "fetch PodPort"])("pod operations via %s", (mode
       const redirecting = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const u =
           typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+        if (init?.method === "HEAD")
+          return new Response(null, { status: 404, headers: { link: `<${u}.acl>; rel="acl"` } });
         requests.push({ url: u, redirect: init?.redirect, body: init?.body });
         // First (and only) call returns a redirect to an external target.
         return new Response(null, {

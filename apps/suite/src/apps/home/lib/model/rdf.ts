@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
 import { extractMediaType, fetchRdf, parseRdf } from "@jeswr/fetch-rdf";
+import { readBoundedText } from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
 import { NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
@@ -31,7 +33,15 @@ export class HomeSubject extends TermWrapper {
   get types(): string[] {
     return this.iris(`${NS.RDF}type`);
   }
+  /** Its own name, or for a log entry the name of the film, series or book it is about. */
   get name(): string | undefined {
+    if (this.ownName || !this.types.includes("https://jeswr.org/ns/media-log#LogEntry"))
+      return this.ownName;
+    return this.objects("https://jeswr.org/ns/core#about")
+      .map((work) => subjectOf(this.dataset as DatasetCore, work).ownName)
+      .find(Boolean);
+  }
+  private get ownName(): string | undefined {
     return [
       `${NS.SCHEMA}name`,
       `${NS.DCT}title`,
@@ -39,9 +49,16 @@ export class HomeSubject extends TermWrapper {
       `${NS.FOAF}name`,
       `${NS.RDFS}label`,
       `${NS.CAL}summary`,
+      `${NS.SCHEMA}headline`,
+      `${NS.AS}name`,
     ]
       .flatMap((predicate) => this.texts(predicate))
       .find((name) => name.trim().length > 0);
+  }
+  get created(): string | undefined {
+    return [`${NS.SCHEMA}dateCreated`, `${NS.DCT}created`]
+      .flatMap((predicate) => this.texts(predicate))
+      .find((date) => Number.isFinite(Date.parse(date)));
   }
   get sourceUrls(): string[] {
     return this.iris(`${NS.SCHEMA}url`);
@@ -73,10 +90,10 @@ export function subjectOf(dataset: DatasetCore, subject: string | Term): HomeSub
   );
 }
 
-/** #it wins over #this, otherwise choose the subject with most statements (first on ties). */
+/** #it wins over #this, and that over a form among its questions, otherwise choose the subject with most statements (first on ties). */
 export function primarySubject(dataset: DatasetCore, documentUrl: string): HomeSubject | undefined {
   const document = documentUrl.split("#")[0];
-  for (const fragment of ["it", "this"]) {
+  for (const fragment of ["it", "this", "form"]) {
     const term = DataFactory.namedNode(`${document}#${fragment}`);
     if (dataset.match(term).size > 0) return subjectOf(dataset, term);
   }
@@ -106,6 +123,17 @@ export function httpUrl(value: string): URL | undefined {
 }
 
 /** Scope by origin and path segments, including encoded-path ambiguity checks. */
+/**
+ * A file or folder an app keeps for itself: some name below the storage root starts with ".",
+ * such as `.sample-progress.ttl`. Home never shows, counts or reads these.
+ */
+export function isHidden(value: string, storage: string): boolean {
+  return (
+    inStorage(value, storage) &&
+    /(?:^|\/)\./.test(new URL(value).pathname.slice(new URL(storage).pathname.length))
+  );
+}
+
 export function inStorage(value: string, storage: string): boolean {
   const url = httpUrl(value);
   const root = httpUrl(storage);
@@ -129,6 +157,12 @@ function localJsonLd(body: string): string {
   return JSON.stringify(document);
 }
 
+/**
+ * JSON-LD is read whole to vet its contexts before the parser sees it. The same byte cap as
+ * `fetchRdf` applies to that read, enforced while streaming rather than after buffering.
+ */
+export const JSON_LD_MAX_BYTES = 16 * 1024 * 1024;
+
 /** Port of PM freshRdf: explicit injection and cache revalidation, with redirects disabled. */
 export function readResource(fetch: typeof globalThis.fetch, url: string, signal?: AbortSignal) {
   if (!httpUrl(url)) throw new TypeError("Expected an HTTP(S) resource URL");
@@ -139,11 +173,14 @@ export function readResource(fetch: typeof globalThis.fetch, url: string, signal
         response.ok &&
         extractMediaType(response.headers.get("content-type")) === "application/ld+json"
       )
-        return new Response(localJsonLd(await response.text()), {
-          status: response.status,
-          statusText: response.statusText,
-          headers: response.headers,
-        });
+        return new Response(
+          localJsonLd(await readBoundedText(response, JSON_LD_MAX_BYTES, init?.signal ?? signal)),
+          {
+            status: response.status,
+            statusText: response.statusText,
+            headers: response.headers,
+          },
+        );
       return response;
     },
     headers: { "cache-control": "no-cache" },

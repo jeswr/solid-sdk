@@ -1,9 +1,18 @@
 // AUTHORED-BY Claude Opus 5.5
+
+import { ResponseBodyLimitError, readBoundedText } from "@jeswr/guarded-fetch";
+import {
+  type Category,
+  isTransactionWritable,
+  putTransaction,
+  type Transaction,
+} from "@jeswr/solid-money";
 import { type CategoryRule, categoriseTransactions } from "../import";
-import { type Category, MoneyIoError, putTransaction, type Transaction } from "../model";
+import { MoneyIoError } from "../model";
 import { type MoneyClient, storeOf } from "./container";
-import { allTransactions, categorised } from "./ledger";
+import { allTransactions, categorised, isStoredTransfer } from "./ledger";
 import { reconcileMutation } from "./mutations";
+import { isSplit } from "./splits";
 
 export const RULE_MATCHES = ["contains", "startsWith", "endsWith", "equals"] as const;
 export type RuleMatch = (typeof RULE_MATCHES)[number];
@@ -27,7 +36,7 @@ export class RulesFileError extends Error {
 }
 /** Rules are a preference, kept as JSON beside the money data. */
 export const RULES_FILE = "rules.json";
-const MAX_VALUE = 200;
+export const MAX_VALUE = 200;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -67,6 +76,9 @@ export function parseRules(value: unknown): SavedRule[] {
   });
 }
 
+/** Rule files are small; refuse bodies beyond this while streaming. */
+const MAX_RULES_BYTES = 512 * 1024;
+
 export async function loadRules(client: MoneyClient): Promise<RuleFile> {
   const url = storeOf(client).resolve(RULES_FILE);
   const response = await client.fetch(url, {
@@ -76,7 +88,14 @@ export async function loadRules(client: MoneyClient): Promise<RuleFile> {
   if (response.status === 404) return { rules: [], etag: null, exists: false };
   if (!response.ok) throw new MoneyIoError(response.status);
   // A body cut off mid-read is a failed read, not an unusable file.
-  const text = await response.text();
+  let text: string;
+  try {
+    text = await readBoundedText(response, MAX_RULES_BYTES);
+  } catch (error) {
+    // An oversized file is unusable, not a transient failure.
+    if (error instanceof ResponseBodyLimitError) throw new RulesFileError();
+    throw error;
+  }
   let rules: SavedRule[];
   try {
     rules = parseRules(JSON.parse(text));
@@ -138,6 +157,21 @@ export function addRule(rules: readonly SavedRule[], rule: SavedRule): SavedRule
     : [...rules, rule];
 }
 
+/**
+ * Files one payee under one category from now on. It goes first, because the first rule that
+ * matches wins, and takes the place of any rule for exactly the same text.
+ */
+export function alwaysFile(rules: readonly SavedRule[], rule: SavedRule): SavedRule[] {
+  const text = rule.value.trim().toLowerCase();
+  return [
+    rule,
+    ...rules.filter(
+      ({ id, match, value }) =>
+        id !== rule.id && !(match === "equals" && value.toLowerCase() === text),
+    ),
+  ];
+}
+
 const same = (a: readonly SavedRule[], b: readonly SavedRule[]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
@@ -171,7 +205,8 @@ export async function saveRules(
 
 /**
  * The rules an import applies, first match wins: the user's rules in order (skipping
- * any whose category was deleted), then a leaf category's name found in the description.
+ * any whose category was deleted), then a leaf category's name found as a whole word in the
+ * description, which is only a suggestion.
  */
 function ownRules(saved: readonly SavedRule[], categories: readonly Category[]): CategoryRule[] {
   const known = new Set(categories.map((category) => category.id));
@@ -194,7 +229,8 @@ export function importRules(
     ...ownRules(saved, categories),
     ...leaves.map((category) => ({
       category: category.id,
-      description: { match: "contains" as const, value: category.label },
+      guess: true,
+      description: { match: "word" as const, value: category.label },
     })),
   ];
 }
@@ -208,10 +244,15 @@ export function ruleMatches(
   categories: readonly Category[],
   transactions: readonly Transaction[],
 ): Map<string, string[]> {
+  return matchRows(saved, categories, transactions.filter(stillUncategorised));
+}
+/** Group the given rows by the category the user's own rules file them under. */
+function matchRows(
+  saved: readonly SavedRule[],
+  categories: readonly Category[],
+  candidates: readonly Transaction[],
+): Map<string, string[]> {
   const rules = ownRules(saved, categories);
-  const candidates = transactions.filter(
-    (row) => !row.category && !row.debitAccount && !row.creditAccount,
-  );
   const filed = categoriseTransactions(
     candidates.map((row) => ({
       date: row.postingTime.slice(0, 10),
@@ -230,11 +271,37 @@ export function ruleMatches(
   return groups;
 }
 
-/** True while a row is still there, uncategorised and not a transfer leg. */
+/**
+ * True while a row is still there, uncategorised, not split, not a transfer leg and writable. A row
+ * holding an unreadable link (a literal category lists as uncategorised) is skipped, so one
+ * bad record cannot stop the run on every retry.
+ */
 export function stillUncategorised(row: Transaction | undefined): row is Transaction {
-  return !!row && !row.category && !row.debitAccount && !row.creditAccount;
+  return (
+    !!row &&
+    !row.category &&
+    !isSplit(row) &&
+    !row.debitAccount &&
+    !row.creditAccount &&
+    isTransactionWritable(row)
+  );
 }
 
+/** How many rows a rule run filed, and how many matching rows it left because Money can't change them. */
+export interface RuleRun {
+  filed: number;
+  skipped: number;
+}
+/** Uncategorised, not a transfer leg, but holding links Money can't read. */
+function isUnchangeable(row: Transaction): boolean {
+  return (
+    !row.category &&
+    !isSplit(row) &&
+    !row.debitAccount &&
+    !row.creditAccount &&
+    !isTransactionWritable(row)
+  );
+}
 /**
  * Files the uncategorised transactions the saved rules match, reading the latest
  * ledger first and skipping any row that gained a category or became a transfer
@@ -245,10 +312,15 @@ export async function categoriseByRules(
   client: MoneyClient,
   saved: readonly SavedRule[],
   categories: readonly Category[],
-): Promise<number> {
+): Promise<RuleRun> {
+  const rows = await allTransactions(client);
   const wanted = new Map<string, string>();
-  for (const [category, ids] of ruleMatches(saved, categories, await allTransactions(client)))
+  for (const [category, ids] of ruleMatches(saved, categories, rows))
     for (const id of ids) wanted.set(id, category);
+  // Rows a rule matches but Money cannot change (unreadable links) are reported, not filed.
+  let skipped = 0;
+  for (const ids of matchRows(saved, categories, rows.filter(isUnchangeable)).values())
+    skipped += ids.length;
   const months = new Map<string, string[]>();
   for (const id of wanted.keys()) {
     const key = id.slice(0, id.indexOf("#"));
@@ -263,6 +335,12 @@ export async function categoriseByRules(
       for (const id of ids) {
         const latest = loaded.document.transactions().find((value) => value.id === id);
         if (!stillUncategorised(latest)) continue;
+        // An older producer's standalone transfer node without account links lists like an
+        // ordinary row; skip it rather than let it abort every run (int6 money F2).
+        if (isStoredTransfer(loaded.document, id)) {
+          skipped += 1;
+          continue;
+        }
         putTransaction(loaded.document, categorised(latest, wanted.get(id)));
         changed += 1;
       }
@@ -275,5 +353,5 @@ export async function categoriseByRules(
       );
     }
   }
-  return filed;
+  return { filed, skipped };
 }

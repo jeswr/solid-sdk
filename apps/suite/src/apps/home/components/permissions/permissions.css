@@ -1,3 +1,5 @@
+/* AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) */
+/* AUTHORED-BY Codex GPT-6.1-Sol */
 /* AUTHORED-BY Codex GPT-6 */
 .hm-permissions-page {
   max-width: 1040px;
@@ -59,17 +61,31 @@
   background: var(--surface);
   overflow: clip;
 }
-.hm-permission-card[data-pseudo] {
+.hm-permission-card[data-pseudo]:not([data-set-up]) {
   border-color: var(--warning);
   background: color-mix(in oklch, var(--warning) 14%, var(--surface));
 }
+.hm-permission-name-slot {
+  display: contents;
+}
 .hm-permission-name {
-  grid-column: 1 / -1;
+  grid-column: 2 / -1;
   grid-row: 1;
   display: flex;
   gap: var(--space-2);
   align-items: center;
   font-weight: 600;
+}
+.hm-permission-name > div {
+  min-width: 0;
+}
+.hm-permission-name .su-account-id {
+  font-weight: 400;
+}
+/* The confirmations name the full account: wrap it at any point on narrow screens. */
+.su-confirm,
+[data-slot="alert-dialog-content"] {
+  overflow-wrap: anywhere;
 }
 .hm-permission-card[data-line-slot] .su-permission-items > :not(.hm-permission-lines) {
   display: none;
@@ -125,6 +141,24 @@
   min-width: 0;
   min-height: 40px;
 }
+/* The name sits beside the initial, with what they can reach below it. */
+.hm-permission-card[data-line-slot] .su-agent-avatar {
+  grid-column: 1;
+  grid-row: 1;
+}
+.hm-permission-card[data-line-slot] .su-permission-trigger {
+  grid-column: 2;
+}
+/* Everyone isn't a person: the name has its own icon. */
+.hm-permission-card[data-pseudo] .su-agent-avatar {
+  display: none;
+}
+.hm-permission-card[data-pseudo][data-line-slot] .su-permission-trigger {
+  grid-column: 1 / 3;
+}
+.hm-permission-card[data-pseudo] .hm-permission-name {
+  grid-column: 1 / -1;
+}
 .hm-permission-card .su-permission-item {
   overflow-wrap: anywhere;
 }
@@ -177,11 +211,29 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+.hm-permission-groups {
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  color: var(--foreground-muted);
+}
+.hm-permission-groups a {
+  color: var(--foreground);
+  text-decoration: underline;
+}
+div.hm-permission-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
 .hm-permission-notice {
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: var(--warning);
-  color: var(--warning-foreground);
+  border: 1px solid var(--warning);
+  background: color-mix(in oklch, var(--warning) 14%, var(--surface));
+  color: var(--foreground);
 }
 .hm-permission-profile,
 .hm-permission-about {
@@ -239,10 +291,10 @@
     flex-wrap: wrap;
   }
   .hm-permission-card .su-permission-header > button {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
 }
-.hm-signing-keys h3 {
+.hm-signing-keys h2 {
   font-size: var(--text-lg);
   font-weight: 600;
 }
@@ -262,4 +314,47 @@
 .hm-signing-impact {
   display: grid;
   gap: var(--space-2);
+}
+
+.hm-agent-permissions {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  margin-block: var(--space-4);
+  display: grid;
+  gap: var(--space-3);
+  overflow-wrap: anywhere;
+}
+.hm-agent-permissions h2,
+.hm-agent-toggle,
+.hm-agent-category {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.hm-agent-toggle {
+  min-height: 44px;
+}
+.hm-agent-permissions ul {
+  padding-inline-start: var(--space-5);
+}
+.hm-agent-review {
+  max-height: 85dvh;
+  overflow-y: auto;
+}
+.hm-agent-review pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.hm-agent-permissions :is(a, button, summary, [tabindex]):focus-visible,
+.hm-agent-review :is(a, button, summary):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.hm-permission-places {
+  overflow-wrap: anywhere;
+}
+.hm-permission-places a {
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }

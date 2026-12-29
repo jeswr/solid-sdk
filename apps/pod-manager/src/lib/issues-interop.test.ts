@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { Task, type TaskPriority } from "@jeswr/solid-task-model";
-import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
+import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
-import { buildIssue, IssueDoc, issuesStore, parseIssue, type Issue } from "./issues.js";
+import { buildIssue, IssueDoc, issuesStore, parseIssue, WF_IN_PROGRESS_CLASS, WF_OPEN, type Issue } from "./issues.js";
 import { createMemoryPod, TEST_POD_ROOT, TEST_WEBID } from "./integrations/core/testing.js";
-import { serializeTurtle } from "./pod-data.js";
+import { readResource, serializeTurtle, writeResource } from "./pod-data.js";
 
 const url = `${TEST_POD_ROOT}issues/shared.ttl`;
 const creator = "https://reporter.example/profile#me";
@@ -150,4 +150,64 @@ describe("issues store authorship and priority", () => {
       priority: "high",
     });
   });
+});
+
+it("preserves imported terms and absent aliases when only the state changes", async () => {
+  const fetchImpl = createMemoryPod().fetch;
+  const store = issuesStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+  const dataset = new Store();
+  const task = new Task(`${url}#it`, dataset, DataFactory);
+  task.state = "open";
+  const fields = [
+    ["http://purl.org/dc/terms/title", DataFactory.literal("Entwurf", "de")],
+    ["http://purl.org/dc/terms/description", DataFactory.literal("Details")],
+    ["http://www.w3.org/2005/01/wf/flow#assignee", DataFactory.namedNode("urn:person:ada")],
+    ["https://schema.org/priority", DataFactory.literal(" HIGH ")],
+  ] as const;
+  for (const [predicate, term] of fields) OptionalAs.object(task, predicate, term, TermFrom.itself);
+  await writeResource(url, dataset, { fetchImpl, createOnly: true });
+  const item = (await store.read(url))!;
+  expect(item.data).toMatchObject({ state: "open", description: "Details", priority: "high" });
+  await store.update(url, { ...item.data, state: "closed" }, item.etag);
+  const saved = new Task(`${url}#it`, (await readResource(url, fetchImpl)).dataset, DataFactory);
+  expect(saved.state).toBe("closed");
+  for (const [predicate, term] of fields) {
+    expect(OptionalFrom.subjectPredicate(saved, predicate, TermAs.term)?.equals(term), predicate).toBe(true);
+  }
+  expect(OptionalFrom.subjectPredicate(saved, "http://schema.org/priority", TermAs.term)).toBeUndefined();
+  expect(OptionalFrom.subjectPredicate(saved, "http://www.w3.org/2005/01/wf/flow#description", TermAs.term)).toBeUndefined();
+});
+
+it("keeps omitted fields and clears explicitly removed fields", async () => {
+  const fetchImpl = createMemoryPod().fetch;
+  const store = issuesStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+  const fields = { assignee, priority: "high" as const, description: "Notes" };
+  const created = await store.create({ title: "Before", state: "open", ...fields });
+  await store.update(created.url, { title: "After", state: "open" }, created.etag);
+  const changed = (await store.read(created.url))!;
+  expect(changed.data).toMatchObject({ title: "After", ...fields });
+  await store.update(created.url, {
+    ...changed.data, assignee: undefined, description: undefined, priority: undefined,
+  }, changed.etag);
+  expect((await store.read(created.url))?.data).toMatchObject({
+    title: "After", assignee: undefined, description: undefined, priority: undefined,
+  });
+});
+
+it("migrates a legacy state on a title-only conditional edit without a rewrite flag", async () => {
+  const fetchImpl = createMemoryPod().fetch;
+  const store = issuesStore({ podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+  const dataset = new Store();
+  const doc = new IssueDoc(`${url}#it`, dataset, DataFactory).mark();
+  doc.title = "Imported";
+  OptionalAs.object(doc, "http://www.w3.org/2005/01/wf/flow#state", "in-progress", LiteralFrom.string);
+  await writeResource(url, dataset, { fetchImpl, createOnly: true });
+  const item = (await store.read(url))!;
+  expect(item.data._legacyStateLiteral).toBe("in-progress");
+  await store.update(url, { ...item.data, title: "Updated" }, item.etag);
+  const saved = new IssueDoc(`${url}#it`, (await readResource(url, fetchImpl)).dataset, DataFactory);
+  expect(saved.title).toBe("Updated");
+  expect(saved.legacyStateLiteral).toBeUndefined();
+  expect(saved.types.has(WF_OPEN)).toBe(true);
+  expect(saved.types.has(WF_IN_PROGRESS_CLASS)).toBe(true);
 });

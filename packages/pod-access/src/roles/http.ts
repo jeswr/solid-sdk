@@ -16,6 +16,8 @@ export interface Document {
   policy: RolePolicy;
   etag: string | null;
 }
+/** Internal raw access document: privacy proofs must not lose conditions through role projection. */
+export type AccessDocument = Omit<Document, "policy">;
 export interface Snapshot {
   resource: string;
   resourceEtag: string | null;
@@ -23,6 +25,12 @@ export interface Snapshot {
   own: Document | undefined;
   model: "wac" | "acp";
   documents: Document[];
+  /** Every request the walk made, in order, for a second walk to make all at once. */
+  asked: readonly Asked[];
+}
+interface Asked {
+  method: "HEAD" | "GET";
+  url: string;
 }
 /**
  * Refuses (`scope`) a URL outside `root` or not in canonical form. `query` admits a query string,
@@ -78,6 +86,43 @@ export function requireOk(response: Response, url: string): void {
   if (!response.ok)
     throw roleError("invalid-response", url, `Access request failed (${response.status})`);
 }
+const READ_POLICY = { accept: "text/turtle, application/ld+json;q=0.9" };
+/**
+ * Run `walk` with the requests it is expected to make already sent, all together. The walk still
+ * takes each answer in its own order and through the same checks; a request that was not
+ * expected, or is made twice, goes out as usual. Nothing is asked before `walk` begins, so its
+ * answers are as fresh as those of a walk that asks one at a time.
+ */
+async function askedAhead<T, O extends Pick<RolesOptions, "fetch">>(
+  expected: readonly Asked[],
+  options: O,
+  walk: (options: O) => Promise<T>,
+): Promise<T> {
+  const answers = new Map<string, Promise<Response>>();
+  for (const { method, url } of expected) {
+    const answer = options.fetch(url, {
+      method,
+      ...(method === "GET" && { headers: READ_POLICY }),
+      redirect: "error",
+      cache: "no-store",
+    });
+    // Reported by the walk, if it gets there.
+    answer.catch(() => {});
+    answers.set(`${method} ${url}`, answer);
+  }
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    const key = `${init?.method ?? "GET"} ${String(input)}`;
+    const answer = answers.get(key);
+    answers.delete(key);
+    return answer ?? options.fetch(input, init);
+  };
+  try {
+    return await walk({ ...options, fetch });
+  } finally {
+    for (const answer of answers.values())
+      void answer.then((response) => response.body?.cancel()).catch(() => {});
+  }
+}
 /** Decode a streamed access-document body, refusing more than 1 MiB of raw bytes or invalid UTF-8. */
 export async function boundedBody(
   response: { body: ReadableStream<Uint8Array> | null },
@@ -106,6 +151,11 @@ export async function boundedBody(
 }
 const mismatches = new WeakMap<object, "wac" | "acp">();
 const mixed = new WeakSet<object>();
+const unsupportedAcp = new WeakSet<object>();
+/** Internal classification of policy projection refusals, preserving transport/parser failures. */
+export function isUnsupportedAcpPolicy(error: unknown): boolean {
+  return unsupportedAcp.has(error as object);
+}
 /**
  * Whether `error` is a refusal for access documents that mix models (both vocabularies in one
  * document, or ancestors of different models), so the resource's model cannot be decided.
@@ -127,11 +177,20 @@ export function mismatchedModel(error: unknown): "wac" | "acp" | undefined {
 /**
  * Own ACL or nearest WAC ancestor; ACP collects member controls through the root. With a pinned
  * `options.model`, a resource that uses the other model is refused (`unsupported`), so nothing
- * planned from this snapshot can write that model's documents.
+ * planned from this snapshot can write that model's documents. `expected` names requests to send
+ * together at the start, such as the ones an earlier walk of the same resource `asked`.
  */
-export async function load(resource: string, options: RolesOptions): Promise<Snapshot> {
+export async function load(
+  resource: string,
+  options: RolesOptions,
+  expected: readonly Asked[] = [],
+): Promise<Snapshot> {
   // Outside detection the resource's own advertised document always sets the model.
-  const snapshot = (await discover(resource, options, false)) as Snapshot;
+  const snapshot = await askedAhead(
+    expected,
+    options,
+    async (ahead) => (await discover(resource, ahead, false)) as Snapshot,
+  );
   if (options.model !== undefined && snapshot.model !== options.model) {
     const error = roleError(
       "unsupported",
@@ -158,24 +217,81 @@ export async function detectModel(
   const { model, ownUrl } = await discover(resource, options, true);
   return { model: model ?? "unknown", ownUrl };
 }
-async function discover(
+/**
+ * Read ACRs without projecting conditional/deny policies into roles. Privacy proofs opt into
+ * requireAncestorAccess: every existing walked resource must advertise readable access rules.
+ */
+export async function readAccessDocuments(
   resource: string,
-  options: Pick<RolesOptions, "fetch" | "root" | "implementation">,
-  detecting: boolean,
-): Promise<Omit<Snapshot, "model"> & { model: Snapshot["model"] | undefined }> {
+  options: Pick<RolesOptions, "fetch" | "root"> & { requireAncestorAccess?: boolean },
+) {
+  const snapshot = await discover(resource, options, true);
+  return { model: snapshot.model ?? "unknown", ownUrl: snapshot.ownUrl, documents: snapshot.raw };
+}
+/**
+ * Bounded HEAD walk shared with records-folder discovery. Only strict privacy proofs may skip
+ * not-yet-created folders at the start; a missing parent of an existing resource is never skipped.
+ */
+export async function* walkResources(
+  resource: string,
+  options: Pick<RolesOptions, "fetch" | "root"> & { requireAncestorAccess?: boolean },
+) {
   const root = options.root ?? `${new URL(resource).origin}/`;
   scoped(root, root);
   scoped(resource, root);
-  const documents: Document[] = [];
-  let ownUrl = "";
-  let resourceEtag: string | null = null;
-  let own: Document | undefined;
-  let model: "wac" | "acp" | undefined;
   let current = resource;
+  let found = false;
   for (let depth = 0; ; depth++) {
     if (depth === 64)
       throw roleError("invalid-response", resource, "Ancestor walk exceeds 64 documents");
     const head = await request(current, options, { method: "HEAD" });
+    if (
+      !(
+        options.requireAncestorAccess &&
+        !found &&
+        head.status === 404 &&
+        current.endsWith("/") &&
+        current !== root
+      )
+    ) {
+      found = true;
+      yield { resource: current, head };
+    }
+    if (current === root) break;
+    current = scoped(new URL(current.endsWith("/") ? ".." : ".", current).href, root);
+  }
+}
+async function discover(
+  resource: string,
+  options: Pick<RolesOptions, "fetch" | "root" | "implementation"> & {
+    requireAncestorAccess?: boolean;
+  },
+  detecting: boolean,
+): Promise<
+  Omit<Snapshot, "model"> & { model: Snapshot["model"] | undefined; raw: AccessDocument[] }
+> {
+  const root = options.root ?? `${new URL(resource).origin}/`;
+  const documents: Document[] = [];
+  const raw: AccessDocument[] = [];
+  const asked: Asked[] = [];
+  let ownUrl = "";
+  let resourceEtag: string | null = null;
+  let own: Document | undefined;
+  let model: "wac" | "acp" | undefined;
+  for await (const { resource: current, head } of walkResources(resource, options)) {
+    asked.push({ method: "HEAD", url: current });
+    const strictAncestor = options.requireAncestorAccess;
+    const parentRefusal = ({ status } = { status: 0 }) =>
+      roleError(
+        "invalid-response",
+        current,
+        (current === root
+          ? `The server's root access rules are unreadable at ${current}`
+          : `The server's parent access rules can't be checked at ${current}`) +
+          // A server that is down or busy may answer next time: callers can tell it apart.
+          (status >= 500 || status === 429 ? ` (${status}, try again)` : ""),
+      );
+    if (strictAncestor && !head.ok) throw parentRefusal(head);
     requireOk(head, current);
     if (current === resource) resourceEtag = head.headers.get("etag");
     const endpoints = [
@@ -187,14 +303,15 @@ async function discover(
     if (endpoints.length > 1)
       throw roleError("invalid-response", current, "Multiple access endpoints");
     const endpoint = endpoints[0];
+    if (strictAncestor && endpoint === undefined) throw parentRefusal();
     if (current === resource && endpoint === undefined)
       throw roleError("unsupported", resource, "Resource advertises no access document");
     if (endpoint !== undefined) {
       scoped(endpoint, root, detecting);
-      const response = await request(endpoint, options, {
-        headers: { accept: "text/turtle, application/ld+json;q=0.9" },
-      });
+      asked.push({ method: "GET", url: endpoint });
+      const response = await request(endpoint, options, { headers: READ_POLICY });
       const exists = response.status !== 404;
+      if (strictAncestor && exists && !response.ok) throw parentRefusal(response);
       if (exists) {
         requireOk(response, endpoint);
         if (response.status !== 200)
@@ -238,29 +355,44 @@ async function discover(
       // non-empty document with neither ACP terms nor a WAC authorization is not evidence of
       // either model: detection stops there and reports unknown (fail closed).
       if (detecting && exists && dataset.size > 0 && !acp && !wac)
-        return { resource, resourceEtag, ownUrl, own, model: undefined, documents };
+        return { resource, resourceEtag, ownUrl, own, model: undefined, documents, asked, raw };
       const decides = !detecting || (exists && dataset.size > 0);
       if (decides) {
         if (model && exists && detected !== model)
           throw mixedModels(endpoint, "Mixed ancestor access models");
         model ??= detected;
       }
+      if (exists)
+        raw.push({
+          url: endpoint,
+          resource: current,
+          model: detected,
+          dataset,
+          etag: response.headers.get("etag"),
+        });
       if (exists && !detecting) {
         // Outside detection every document decides, so the model is set.
         const settled = model as "wac" | "acp";
-        const document: Document = {
-          url: endpoint,
-          resource: current,
-          model: settled,
-          dataset,
-          policy: readPolicy(
+        let policy: RolePolicy;
+        try {
+          policy = readPolicy(
             dataset,
             current,
             endpoint,
             settled,
             options.implementation ?? "css",
             resource,
-          ),
+          );
+        } catch (error) {
+          if (settled === "acp") unsupportedAcp.add(error as object);
+          throw error;
+        }
+        const document: Document = {
+          url: endpoint,
+          resource: current,
+          model: settled,
+          dataset,
+          policy,
           etag: response.headers.get("etag"),
         };
         documents.push(document);
@@ -268,8 +400,6 @@ async function discover(
       }
       if (exists && decides && model === "wac") break;
     }
-    if (current === root) break;
-    current = scoped(new URL(current.endsWith("/") ? ".." : ".", current).href, root);
   }
-  return { resource, resourceEtag, ownUrl, own, model, documents };
+  return { resource, resourceEtag, ownUrl, own, model, documents, asked, raw };
 }

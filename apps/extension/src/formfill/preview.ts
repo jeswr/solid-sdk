@@ -1,8 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import { applyResolvedTheme, readStoredTheme, resolveTheme } from '@jeswr/solid-elements';
 import type { FieldCategory } from '../content/formfill/detect';
 import { FIELD_LABELS } from '../shared/formfill';
 import type { FormFillPreview, FormFillPreviewRequest } from '../shared/messages';
+
+/** Why the Address card is missing; the saved address is never guessed from elsewhere. */
+const ADDRESS_NOTICES: Record<NonNullable<FormFillPreview['addressNotice']>, string> = {
+  unreadable:
+    'No address is offered. The saved facts in your pod could not all be read, so the current address could not be confirmed. Try again later.',
+  'over-budget':
+    'No address is offered. Your pod holds more saved facts than could be checked in time, so the current address could not be confirmed.',
+};
 
 async function main(): Promise<void> {
   applyResolvedTheme(resolveTheme(readStoredTheme() ?? 'system'));
@@ -67,20 +76,35 @@ async function main(): Promise<void> {
     return;
   }
   async function load(selected?: string): Promise<void> {
+    if (decided) return;
     const generation = ++version;
     loading = true;
-    fill.disabled = true;
+    profileId = undefined;
+    const container = document.getElementById('categories')!;
+    container.replaceChildren();
+    boxes.clear();
+    remember.checked = false;
+    remember.disabled = true;
+    updateFill();
     error.hidden = true;
+    document.getElementById('empty')!.hidden = true;
+    const notice = document.getElementById('address-notice')!;
+    notice.hidden = true;
+    notice.textContent = '';
     error.textContent = '';
     try {
       const view = (await chrome.runtime.sendMessage({
         type: 'SOLID_FORMFILL_PREVIEW',
         requestId: requestId!,
         profileId: selected,
-      } satisfies FormFillPreviewRequest)) as FormFillPreview | null;
+      } satisfies FormFillPreviewRequest)) as FormFillPreview | { error: string } | null;
       if (generation !== version || decided) return;
       if (!view) {
         showError('This fill request has expired or your account is no longer available.');
+        return;
+      }
+      if ('error' in view) {
+        showError('Could not load your account. Please try again.');
         return;
       }
       profileId = view.profileId;
@@ -95,9 +119,7 @@ async function main(): Promise<void> {
       picker.value = profileId;
       picker.disabled = false;
       remember.checked = view.selected.length > 0;
-      const container = document.getElementById('categories')!;
-      container.replaceChildren();
-      boxes.clear();
+      remember.disabled = false;
       for (const category of ['contact', 'address'] as const) {
         const values = view.values.filter((v) => v.category === category);
         if (!values.length) continue;
@@ -138,6 +160,8 @@ async function main(): Promise<void> {
         group.append(list);
         container.append(group);
       }
+      notice.textContent = view.addressNotice ? ADDRESS_NOTICES[view.addressNotice] : '';
+      notice.hidden = !view.addressNotice;
       document.getElementById('empty')!.hidden = view.values.length > 0;
       loading = false;
       updateFill();

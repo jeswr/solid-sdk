@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as tz from "../src/apps/calendar/lib/tz";
 import {
@@ -127,13 +128,41 @@ describe("medication schedule generation", () => {
     ).toEqual(["2026-03-07T14:00:00.000Z", "2026-03-09T13:00:00.000Z", "2026-03-11T13:00:00.000Z"]);
   });
 
+  // A skipped time is the first moment after the gap; a repeated one is its first occurrence.
   it.each([
-    ["2026-03-08", "02:30", "America/New_York"],
-    ["2026-11-01", "01:30", "America/New_York"],
-    ["2026-10-04", "02:15", "Australia/Lord_Howe"],
-    ["2026-04-05", "01:45", "Australia/Lord_Howe"],
-  ])("rejects DST gaps/overlaps on %s at %s in %s", (date, time, zone) => {
-    fails(() => dates({ ...base, times: [time] }, day(date), zone), "invalid-zoned-time");
+    ["2026-03-08", "02:30", "America/New_York", "2026-03-08T07:00:00.000Z"],
+    ["2026-11-01", "01:30", "America/New_York", "2026-11-01T05:30:00.000Z"],
+    ["2026-03-29", "01:30", "Europe/London", "2026-03-29T01:00:00.000Z"],
+    ["2026-10-25", "01:30", "Europe/London", "2026-10-25T00:30:00.000Z"],
+    // Lord Howe Island moves its clocks by half an hour.
+    ["2026-10-03", "02:15", "Australia/Lord_Howe", "2026-10-03T15:30:00.000Z"],
+    ["2026-04-04", "01:45", "Australia/Lord_Howe", "2026-04-04T14:45:00.000Z"],
+    // Midnight itself is skipped in Cairo.
+    ["2026-04-23", "00:00", "Africa/Cairo", "2026-04-23T22:00:00.000Z"],
+  ])("keeps one dose through a clock change on %s at %s in %s", (date, time, zone, expected) => {
+    const schedule = { ...base, times: [time] };
+    expect(dates(schedule, day(date), zone)).toEqual([expected]);
+    const scheduledAt = at(expected);
+    expect(
+      logDose(schedule, zone, [], { scheduledAt, at: scheduledAt, outcome: "taken" }),
+    ).toHaveLength(1);
+  });
+
+  it("gives two times inside one gap a single dose, which either of them accounts for", () => {
+    const schedule = { ...base, times: ["01:10", "01:50"] };
+    expect(dates(schedule, day("2026-03-29"), "Europe/London")).toEqual([
+      "2026-03-29T01:00:00.000Z",
+    ]);
+    const after = at("2026-03-29T01:00:00Z");
+    fails(
+      () =>
+        logDose({ ...base, times: ["09:00"] }, "Europe/London", [], {
+          scheduledAt: after,
+          at: after,
+          outcome: "taken",
+        }),
+      "invalid-log",
+    );
   });
 
   it.each([
@@ -158,45 +187,39 @@ describe("medication schedule generation", () => {
     expect(new Set(all.map((dose) => dose.scheduledAt)).size).toBe(3);
   });
 
-  it("rejects an unsupported slot even when outside the instant window on a touched local date", () => {
-    fails(
-      () =>
-        dates(
-          { ...base, times: ["02:30"] },
-          {
-            start: at("2026-03-08T16:00:00Z"),
-            end: at("2026-03-08T17:00:00Z"),
-          },
-          "America/New_York",
-        ),
-      "invalid-zoned-time",
-    );
-  });
-
-  it("rejects a skipped local calendar date rather than deleting an expected dose", () => {
-    fails(
-      () =>
-        dates(
-          { ...base, startDate: "2011-01-01" },
-          { start: at("2011-12-29T10:00:00Z"), end: at("2011-12-31T10:00:00Z") },
-          "Pacific/Apia",
-        ),
-      "invalid-zoned-time",
-    );
+  it("moves a dose on a calendar date that was skipped altogether to the next day's start", () => {
+    // Samoa had no 30 December 2011.
+    const schedule = { ...base, startDate: "2011-01-01" };
+    const window = { start: at("2011-12-29T10:00:00Z"), end: at("2011-12-31T10:00:00Z") };
+    expect(dates(schedule, window, "Pacific/Apia")).toEqual([
+      "2011-12-29T19:00:00.000Z",
+      "2011-12-30T10:00:00.000Z",
+      "2011-12-30T19:00:00.000Z",
+    ]);
   });
 
   it.each([
     ["2009-11-01T03:00:00Z", "2009-11-01T03:02:00Z"],
     ["2009-11-01T02:59:00Z", "2009-11-01T03:02:00Z"],
-  ])("rejects midnight rollbacks even when endpoint dates hide a visited date", (start, end) => {
+  ])("finds a midnight dose even when endpoint dates hide a visited date", (start, end) => {
     // Goose Bay briefly visits November 1 before returning to October 31.
     // The first window's dates run backwards; the second's both say October 31.
+    expect(
+      dates(
+        { ...base, startDate: "2009-01-01", times: ["00:00"] },
+        { start: at(start), end: at(end) },
+        "America/Goose_Bay",
+      ),
+    ).toEqual(["2009-11-01T03:00:00.000Z"]);
+  });
+
+  it("refuses a candidate time beyond the supported years rather than guessing", () => {
     fails(
       () =>
         dates(
-          { ...base, startDate: "2009-01-01", times: ["00:00"] },
-          { start: at(start), end: at(end) },
-          "America/Goose_Bay",
+          { ...base, times: ["23:00"] },
+          { start: at("2099-12-31T01:00:00Z"), end: at("2099-12-31T02:00:00Z") },
+          "America/New_York",
         ),
       "invalid-zoned-time",
     );
@@ -446,17 +469,15 @@ describe("medication dose logging", () => {
         outcome: "taken",
       })[0]?.status,
     ).toBe("taken");
-    for (const repeated of ["2026-11-01T05:30:00Z", "2026-11-01T06:30:00Z"]) {
-      fails(
-        () =>
-          logDose({ ...base, times: ["01:30"] }, "America/New_York", [], {
-            scheduledAt: at(repeated),
-            at: at(repeated),
-            outcome: "taken",
-          }),
-        "invalid-zoned-time",
-      );
-    }
+    const repeated = (scheduledAt: string) =>
+      logDose({ ...base, times: ["01:30"] }, "America/New_York", [], {
+        scheduledAt: at(scheduledAt),
+        at: at(scheduledAt),
+        outcome: "taken",
+      });
+    // Only the first 01:30 of the night the clocks go back is the dose.
+    expect(repeated("2026-11-01T05:30:00Z")).toHaveLength(1);
+    fails(() => repeated("2026-11-01T06:30:00Z"), "invalid-log");
   });
 
   it.each([

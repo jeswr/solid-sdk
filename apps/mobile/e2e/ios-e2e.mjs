@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { execFile } from "node:child_process";
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
@@ -11,7 +12,7 @@ import { fixturePorts, startFixtureServer } from "./fixture-server.mjs";
 const execute = promisify(execFile);
 const project = fileURLToPath(new URL("../ios/App/", import.meta.url));
 const defaultArtifacts = fileURLToPath(new URL("artifacts/", import.meta.url));
-const attachmentNames = ["e2e-result.json", "e2e-navigation.json"];
+export const attachmentNames = ["e2e-result.json", "e2e-navigation.json"];
 
 /** All native commands are bounded, use argument arrays, and keep failure output for CI. */
 export async function command(binary, args, timeout = 60000) {
@@ -31,7 +32,7 @@ function visit(value, callback) {
 }
 
 /** Xcode 16+ has bulk export; older tools need test-summary refs and payload object export. */
-export async function exportAttachments(bundle, output, run = command) {
+export async function exportAttachments(bundle, output, run = command, names = attachmentNames) {
   try {
     await run("xcrun", [
       "xcresulttool",
@@ -77,7 +78,7 @@ export async function exportAttachments(bundle, output, run = command) {
       }
       const name = field(node.name);
       const id = field(node.payloadRef?.id);
-      if ((attachmentNames.includes(name) || name === "e2e-debug.txt") && typeof id === "string")
+      if ((names.includes(name) || name === "e2e-debug.txt") && typeof id === "string")
         payloads.push({ name, id });
     });
     for (const { name, id } of payloads) {
@@ -103,12 +104,12 @@ export async function exportAttachments(bundle, output, run = command) {
  * Xcode exports a named attachment as `<name>`, `<name>_<n>_<uuid>.<ext>`, or (Xcode 26) with the
  * extension first dropped from `<name>`, so `e2e-result.json` may appear as `e2e-result_0_<uuid>.json`.
  */
-export function attachmentFor(label) {
+export function attachmentFor(label, names = attachmentNames) {
   if (typeof label !== "string") return undefined;
   // Only Xcode's own `_<ordinal>_<uuid>[.<ext>]` suffix; e2e-result_debug.json is not evidence.
   const suffix =
     /^(?:_\d+_[0-9A-Fa-f]{8}(?:-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}(?:\.[A-Za-z0-9]+)?)?$/;
-  return attachmentNames.find((candidate) =>
+  return names.find((candidate) =>
     [candidate, candidate.replace(/\.json$/, "")].some(
       (base) => label.startsWith(base) && suffix.test(label.slice(base.length)),
     ),
@@ -116,7 +117,7 @@ export function attachmentFor(label) {
 }
 
 /** Bulk exports use generated filenames; manifest.json maps attachment names to those files. */
-export async function readAttachments(directory) {
+export async function readAttachments(directory, names = attachmentNames) {
   const files = new Map();
   async function walk(path) {
     for (const entry of await readdir(path, { withFileTypes: true })) {
@@ -126,14 +127,14 @@ export async function readAttachments(directory) {
     }
   }
   await walk(directory);
-  const candidates = new Map(attachmentNames.map((name) => [name, new Set()]));
+  const candidates = new Map(names.map((name) => [name, new Set()]));
   const labels = [];
   for (const [path, contents] of files) {
     if (path.endsWith("manifest.json")) {
       visit(JSON.parse(contents), (node) => {
         const label = node.suggestedHumanReadableName;
         if (typeof label === "string") labels.push(label);
-        const name = attachmentFor(label);
+        const name = attachmentFor(label, names);
         if (!name) return;
         // Resolve only inside the fresh export directory; no manifest may read arbitrary files.
         const exported = resolve(directory, String(node.exportedFileName));
@@ -141,12 +142,12 @@ export async function readAttachments(directory) {
         candidates.get(name).add(exported);
       });
     }
-    for (const name of attachmentNames) {
+    for (const name of names) {
       if (path.endsWith(`/${name}`) || path.endsWith(`-${name}`)) candidates.get(name).add(path);
     }
   }
   return Object.fromEntries(
-    attachmentNames.map((name) => {
+    names.map((name) => {
       const paths = [...candidates.get(name)];
       if (paths.length !== 1) {
         // The CI log is the only diagnostic channel, so say what the export did contain.
@@ -164,6 +165,17 @@ export async function readAttachments(directory) {
 
 const DIAGNOSTIC =
   /error:|\*\* (BUILD|TEST)|Test Case .* failed|XCTAssert|Failing tests|Testing failed|timed out/i;
+
+/**
+ * XCUITest's own launch or activation timeout (`Failed to launch <app>: Timed out attempting to
+ * launch app.`), seen when a freshly booted simulator is still busy. Only that message counts.
+ */
+export function isLaunchTimeout(error) {
+  const text = `${error?.stdout ?? ""}\n${error?.stderr ?? ""}\n${error ?? ""}`;
+  return /Failed to (?:launch|activate) org\.jeswr\.suite: Timed out attempting to launch app/.test(
+    text,
+  );
+}
 
 /** The CI log cannot rely on downloaded artifacts, so failures print the decisive xcodebuild lines. */
 export function xcodebuildDiagnostics(log, tail = 80) {
@@ -212,11 +224,22 @@ export async function readDebugAttachments(directory, limit = 20000) {
   return texts;
 }
 
+/**
+ * The fixture's xcodebuild runs, rerun included, must end well inside the job's 45 minutes (setup
+ * and simulator pre-boot take the rest), so a timeout reaches the diagnostics upload. One attempt
+ * may take 25 minutes; a rerun gets only what is left, and none when less than 5 minutes are.
+ */
+export const XCODEBUILD_ATTEMPT_MS = 25 * 60 * 1000;
+export const XCODEBUILD_BUDGET_MS = 30 * 60 * 1000;
+export const XCODEBUILD_MIN_RERUN_MS = 5 * 60 * 1000;
+
 export async function runIOS({
   destination = process.env.TEST_DESTINATION,
   artifacts = defaultArtifacts,
   run = command,
   startServer = startFixtureServer,
+  now = Date.now,
+  log = console.log,
 } = {}) {
   const report = {
     startedAt: new Date().toISOString(),
@@ -247,39 +270,67 @@ export async function runIOS({
     const ports = fixturePorts(process.env.E2E_PORT, process.env.E2E_IFRAME_PORT);
     fixture = await startServer(ports);
     report.origins = { suite: fixture.suiteOrigin, foreign: fixture.foreignOrigin };
+    const xcodebuildArgs = [
+      "test",
+      "-project",
+      "App.xcodeproj",
+      "-scheme",
+      "App",
+      "-configuration",
+      "Debug",
+      "-sdk",
+      "iphonesimulator",
+      "-destination",
+      destination,
+      "-parallel-testing-enabled",
+      "NO",
+      "-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation",
+      "-resultBundlePath",
+      bundle,
+      "CODE_SIGNING_ALLOWED=NO",
+    ];
     let testError;
-    try {
-      const output = await run(
-        "xcodebuild",
-        [
-          "test",
-          "-project",
-          "App.xcodeproj",
-          "-scheme",
-          "App",
-          "-configuration",
-          "Debug",
-          "-sdk",
-          "iphonesimulator",
-          "-destination",
-          destination,
-          "-parallel-testing-enabled",
-          "NO",
-          "-only-testing:AppUITests",
-          "-resultBundlePath",
-          bundle,
-          "CODE_SIGNING_ALLOWED=NO",
-        ],
-        25 * 60 * 1000,
+    // A simulator that cannot launch or reactivate the app in time (Safari's first launch on a
+    // fresh simulator) is an infrastructure failure, not a verdict: run the test once more on a
+    // new result bundle. Any other failure, including a test assertion, is final (sst-3090).
+    const started = now();
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      testError = undefined;
+      delete report.xcodebuildError;
+      const left = XCODEBUILD_BUDGET_MS - (now() - started);
+      try {
+        const output = await run(
+          "xcodebuild",
+          xcodebuildArgs,
+          Math.min(XCODEBUILD_ATTEMPT_MS, left),
+        );
+        await writeFile(
+          join(artifacts, "xcodebuild-ios.log"),
+          `${output.stdout}\n${output.stderr}`,
+        );
+      } catch (error) {
+        testError = error;
+        report.xcodebuildError = String(error);
+        await writeFile(
+          join(artifacts, "xcodebuild-ios.log"),
+          `${error.stdout ?? ""}\n${error.stderr ?? ""}\n${error}`,
+        );
+      }
+      if (!testError || attempt === 2 || !isLaunchTimeout(testError)) break;
+      const remaining = XCODEBUILD_BUDGET_MS - (now() - started);
+      if (remaining < XCODEBUILD_MIN_RERUN_MS) {
+        log(
+          `::warning::iOS fixture app launch timed out; ${Math.round(remaining / 1000)} s left, too little to rerun`,
+        );
+        break;
+      }
+      report.launchRetry = { reason: "app launch timed out", attempt };
+      // A rerun can hide an app that hangs on launch some of the time: say so in the job log.
+      log(
+        "::warning::iOS fixture app launch timed out (XCUITest); rerunning once on a fresh result bundle (sst-3090)",
       );
-      await writeFile(join(artifacts, "xcodebuild-ios.log"), `${output.stdout}\n${output.stderr}`);
-    } catch (error) {
-      testError = error;
-      report.xcodebuildError = String(error);
-      await writeFile(
-        join(artifacts, "xcodebuild-ios.log"),
-        `${error.stdout ?? ""}\n${error.stderr ?? ""}\n${error}`,
-      );
+      await rm(bundle, { recursive: true, force: true });
+      await rm(attachments, { recursive: true, force: true });
     }
     // Export even on a failed XCTest run so any available fixture evidence is preserved.
     let evidence;

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import "./en-gb-reader";
 import { describe, expect, it } from "vitest";
 import { completedGroups } from "../../src/apps/tasks/lib/views/completed";
 import { view } from "./tasks-views-fixtures";
@@ -84,6 +85,9 @@ describe("completed day groups", () => {
     );
     const unknown = view("unknown", { state: "closed", projectUrl: "a" });
     const rows = [...tasks, unknown];
+    const all = completedGroups(rows, {}, now);
+    expect(all.groups.flatMap((group) => group.tasks)).toEqual([...tasks.toReversed(), unknown]);
+    expect(all.hasMore).toBe(false);
     const first = completedGroups(rows, { page: 0 }, now);
     const second = completedGroups(rows, { page: 1 }, now);
     const third = completedGroups(rows, { page: 2 }, now);

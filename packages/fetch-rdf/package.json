@@ -1,14 +1,15 @@
 {
   "name": "@jeswr/fetch-rdf",
   "version": "0.1.0",
-  "description": "Canonical fetch + parse helpers for Solid RDF resources. Parses Turtle / N-Triples / N-Quads via n3 and JSON-LD via jsonld-streaming-parser; dispatches on Content-Type. Replaces rdf-parse for Solid use cases.",
+  "description": "Canonical fetch + parse helpers for Solid RDF resources. Uses n3 for Turtle, N-Triples, N-Quads and TriG, and a buffered JSON-LD 1.1 expansion processor.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     }
   },
   "files": [
@@ -46,17 +47,18 @@
   "dependencies": {
     "@types/n3": "^1.16.0",
     "content-type": "^1.0.5",
-    "jsonld-streaming-parser": "^5.0.0",
     "n3": "^2.0.3",
-    "@rdfjs/types": "^2.0.1"
+    "@rdfjs/types": "^2.0.1",
+    "jsonld-context-parser": "^3.1.0",
+    "canonicalize": "^2.0.0"
   },
   "devDependencies": {
     "@types/content-type": "^1.1.8",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
+    "vitest": "^4.1.12",
     "@biomejs/biome": "^2.5.1",
-    "@vitest/coverage-v8": "^4.1.9"
+    "@vitest/coverage-v8": "^4.1.12"
   },
   "engines": {
     "node": ">=24"

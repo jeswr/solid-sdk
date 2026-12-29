@@ -529,7 +529,13 @@ describe("anonymous WebID profile redirects", () => {
       "favorite",
     );
     expect(hits).toEqual([{ url: instance, name: "favorite.ttl", snippet: "type-index instance" }]);
-    expect(profiles).toEqual([webId, "https://profile.example/card"]);
+    // Shared-context withholding reads the off-pod profile first, through the same redirect.
+    expect(profiles).toEqual([
+      webId,
+      "https://profile.example/card",
+      webId,
+      "https://profile.example/card",
+    ]);
     expect(authenticated).toContain(index);
   });
 });
@@ -578,7 +584,8 @@ describe("in-pod WebID profile redirects", () => {
     expect(await search({ ...config, fetch, webId }, "favorite")).toEqual([
       { url: instance, name: "favorite.ttl", snippet: "type-index instance" },
     ]);
-    expect(urls).toEqual([webId, card, index, instance, POD]);
+    // Shared-context discovery reads the profile document first and refuses its redirect.
+    expect(urls).toEqual([`${POD}profile`, webId, card, index, instance, POD]);
     expect(new Set(proofs).size).toBe(urls.length);
     expect(css.stats.tokens).toBe(1);
   });
@@ -609,7 +616,7 @@ describe("in-pod WebID profile redirects", () => {
     expect(await search({ ...config, fetch, webId }, "favorite")).toEqual([
       { url: `${POD}favorite.txt`, name: "favorite.txt", snippet: "name/url match" },
     ]);
-    expect(urls).toEqual([webId, card, POD, `${POD}favorite.txt`]);
+    expect(urls).toEqual([`${POD}profile`, webId, card, POD, `${POD}favorite.txt`]);
   });
 
   it("bounds an in-pod profile redirect chain and falls back to the pod scan", async () => {
@@ -629,6 +636,7 @@ describe("in-pod WebID profile redirects", () => {
       });
     });
     expect(await search({ ...config, fetch, webId }, "favorite")).toEqual([]);
-    expect(redirects).toBe(11);
+    // Shared-context withholding follows the bounded chain once, then search seeding does.
+    expect(redirects).toBe(22);
   });
 });

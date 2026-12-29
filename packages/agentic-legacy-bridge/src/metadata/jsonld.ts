@@ -28,6 +28,8 @@ import type { InterpretContext } from "../interpret.js";
 import type { Interpretation } from "../reliability.js";
 import { safeHttpIri } from "../safe-iri.js";
 import {
+  CANONICAL_AGENTIC_NS,
+  LEGACY_AGENTIC_NS,
   RDF_TYPE,
   SCHEMA,
   SCHEMA_DATE_SENT,
@@ -97,12 +99,17 @@ export function hasSchemaType(node: unknown, typeName: string): boolean {
   return nodeTypes(node).some((t) => accepted.has(t));
 }
 
-/** True when a block root (or any of its top-level nodes) declares `AgenticReply`. */
+/**
+ * True when a block root (or any of its top-level nodes) declares `AgenticReply`: the bare and
+ * prefixed spellings, or the full IRI in either agentic namespace (legacy w3id or canonical,
+ * sst-ild.12 dual-read). Matching only; the document handed to a verifier is never rewritten.
+ */
 export function isAgenticReplyNode(node: unknown): boolean {
   const accepted = new Set([
     "AgenticReply",
     "agentic:AgenticReply",
-    "https://w3id.org/jeswr/agentic#AgenticReply",
+    `${LEGACY_AGENTIC_NS}AgenticReply`,
+    `${CANONICAL_AGENTIC_NS}AgenticReply`,
   ]);
   return nodeTypes(node).some((t) => accepted.has(t));
 }

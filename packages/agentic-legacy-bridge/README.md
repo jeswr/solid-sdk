@@ -39,6 +39,13 @@ choices in [`docs/DECISIONS.md`](./docs/DECISIONS.md).
    (`rdf ≻ dpop-sk ≻ a2a ≻ email`), and decide an upgrade **fail-closed** (a declined security-bearing
    step aborts; the floor is always a working channel). Wire protocol in `PROTOCOL.md`.
 
+**Meeting times in prose.** For an ISO datetime without a zone, such as `2026-07-08T14:00`,
+`deterministicInterpreter` still assumes UTC but now flags that assumption and reports
+confidence 0.6 (`SelfReported`). The default `classifyReliability` decision is `confirm`.
+Consumers with a minimum confidence above 0.6, including the personal agent's default
+scheduling filter of 0.9, skip these times. Include `Z` or a numeric offset such as
+`+02:00` to specify the instant and retain confidence 0.95 (`Calibrated`).
+
 Persistence (`importInbound`) is **owner-private** (fail-closed ACL written first).
 The default privacy gate requires an existing container with a unique advertised WAC ACL
 inside that container. It reads and validates that ACL before replacing it; missing or

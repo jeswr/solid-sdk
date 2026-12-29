@@ -12,26 +12,50 @@ import {
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import {
+  requirePodScopedUrl,
   requirePodScopedWriteUrl,
   type SolidMcpConfig,
   scopedFetch,
   writesEnabled,
 } from "./auth.js";
+import { chatAclAccess } from "./chat-acl.js";
+import { verifyPrivateAcl } from "./context-access.js";
+import { WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "./generic-mutation.js";
+import { offsetDateTime } from "./iso-datetime.js";
 import { PodOutput, podOutputError } from "./output.js";
 import { containerCandidates } from "./pod.js";
 import { withPodReadLimits } from "./pod-operation.js";
 import { createFetchPodPort, type PodPort } from "./pod-port.js";
-import { wacAclLink } from "./wac-link.js";
 
-/** Adapt only the chat storage surface while MCP-01's shared port is absent. */
-export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPodPort {
-  const fetch = scopedFetch(config);
-  function check(response: Response): void {
-    if (!response.ok)
-      throw Object.assign(new Error(`Chat pod request failed (${response.status})`), {
-        status: response.status,
-      });
-  }
+/** `<archive>/<provider>/<conversation>/m-<message>.ttl`, exactly, with the names ChatWriter emits. */
+function isChatMessageUrl(archive: string, target: string): boolean {
+  if (!target.startsWith(archive)) return false;
+  const [provider, conversation, message, ...rest] = target.slice(archive.length).split("/");
+  return (
+    rest.length === 0 &&
+    CHAT_PROVIDERS.includes(provider as (typeof CHAT_PROVIDERS)[number]) &&
+    /^[a-zA-Z0-9_-]{1,200}$/.test(conversation ?? "") &&
+    /^m-[a-zA-Z0-9_-]{1,200}\.ttl$/.test(message ?? "")
+  );
+}
+
+/** Chat storage settings. A PodPort-only server (such as storage-client) has no raw fetch. */
+export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & { fetch?: typeof fetch };
+
+/**
+ * Adapt chat persistence with owner-only WAC provisioning through the current guarded port.
+ * Without `config.fetch`, `pod` is required; chat ACLs are always discovered through the
+ * port's `head` (see chat-acl.ts), so a port without `head` refuses chat writes.
+ */
+export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPodPort {
+  const direct = config.fetch;
+  const currentPod = pod ?? (direct ? createFetchPodPort({ ...config, fetch: direct }) : undefined);
+  if (!currentPod) throw new TypeError("Chat storage requires a fetch or a PodPort");
+  if (!currentPod.head) throw new TypeError("Chat ACL discovery requires PodPort.head");
+  const aclAccess = chatAclAccess(currentPod);
+  const fetch: typeof globalThis.fetch = direct
+    ? scopedFetch({ podRoot: config.podRoot, fetch: direct })
+    : () => Promise.reject(new TypeError("Chat listing requires a fetch or a PodPort"));
   async function portOperation<T>(operation: () => Promise<T>): Promise<T> {
     try {
       return await operation();
@@ -56,7 +80,8 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
   }
   // Container parsing must not let a foreign JSON-LD context bypass pod scope.
   const rdfFetch: typeof globalThis.fetch = async (input, init) => {
-    const response = await fetch(input, init);
+    // Only reached without a PodPort, so the direct fetch exists.
+    const response = await scopedFetch({ ...config, fetch: direct as typeof fetch })(input, init);
     if (!response.ok) return response;
     requireChatRdf(response.headers.get("content-type") ?? "text/turtle");
     return response;
@@ -65,19 +90,12 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
     root: config.podRoot,
     webId: config.webId ?? "",
     async discoverAcl(url) {
-      const target = requirePodScopedWriteUrl(config, url);
-      // Inspect this exact resource, including a not-yet-created container's 404.
-      const response = await config.fetch(target, { method: "HEAD", redirect: "manual" });
-      if (response.status !== 404) check(response);
-      const acl = new URL(wacAclLink(response.headers.get("link") ?? ""), target);
-      if (acl.hash || acl.search || acl.href === target)
-        throw new Error("Invalid chat ACL resource URL");
-      return requirePodScopedWriteUrl(config, acl.href);
+      return portOperation(() => aclAccess.discover(url));
     },
     async read(url) {
       return portOperation(() =>
         withPodReadLimits(async () => {
-          const output = new PodOutput(pod ?? createFetchPodPort(config));
+          const output = new PodOutput(currentPod);
           const raw = await output.read(url, { accept: "text/turtle" });
           requireChatRdf(raw.contentType || "text/turtle");
           const read = await output.representation(url, raw);
@@ -106,23 +124,72 @@ export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPo
           }),
         );
       }
-      return containerCandidates({ ...config, fetch: rdfFetch }, container);
+      // The fetch-only listing gets the same read limits as every other pod read.
+      return portOperation(() =>
+        withPodReadLimits(() => containerCandidates({ ...config, fetch: rdfFetch }, container)),
+      );
     },
     async write(url, body, contentType, cond) {
       if (!writesEnabled(config)) throw new Error("write disabled: server is read-only");
       const target = requirePodScopedWriteUrl(config, url);
+      return portOperation(async () => {
+        const protectedWrite = await aclAccess.write(target, body, contentType, cond);
+        if (protectedWrite) return protectedWrite;
+        try {
+          // ChatWriter owns these create-only conversation/ACL targets; it never accepts a
+          // model-supplied resource URL, so the shared-context mutation guard is not needed.
+          return await new PodOutput(currentPod, false, false).write(
+            url,
+            body,
+            contentType,
+            cond,
+            aclAccess.guard(target, cond),
+          );
+        } catch (error) {
+          // Discovery already established that the create-only target exists.
+          // Preserve ChatWriter's 412 replay handling without a redundant mutation.
+          if (
+            cond.ifNoneMatch === "*" &&
+            cond.ifMatch === undefined &&
+            target.startsWith(new URL("private/chats/", currentPod.root).href) &&
+            error instanceof Error &&
+            error.message === WRITE_ETAG_REQUIRED
+          ) {
+            throw Object.assign(new Error(WRITE_CONFLICT), { status: 412 });
+          }
+          throw error;
+        }
+      });
+    },
+    // AUTHORED-BY Claude Opus 5.5
+    async verifyOwnerOnly(url) {
+      // Read-only: the redaction repair audits who can read what it rewrites (sst-3aca).
+      const target = requirePodScopedUrl(config, url);
       return portOperation(() =>
-        new PodOutput(pod ?? createFetchPodPort(config)).write(target, body, contentType, cond),
+        withPodReadLimits(() => verifyPrivateAcl(currentPod, target, config.webId ?? "")),
+      );
+    },
+    async delete(url, cond) {
+      if (!writesEnabled(config)) throw new Error("write disabled: server is read-only");
+      // Only the owner-run redaction migration deletes, and always conditionally.
+      if (typeof cond?.ifMatch !== "string" || cond.ifMatch === "")
+        throw new Error("Chat deletes require If-Match");
+      const target = requirePodScopedWriteUrl(config, url);
+      // Defence in depth: this public port must not delete anything but a chat message
+      // (never an ACL, metadata document, container or any other pod resource).
+      if (!isChatMessageUrl(new URL("private/chats/", currentPod.root).href, target))
+        throw new Error("Chat deletes are limited to chat message resources");
+      return portOperation(() =>
+        new PodOutput(currentPod, false, false).delete(target, { ifMatch: cond.ifMatch }),
       );
     },
   };
 }
 
-export function registerChatTools(
-  server: McpServer,
-  config: SolidMcpConfig,
-  pod: PodPort = createFetchPodPort(config),
-): void {
+export function registerChatTools(server: McpServer, config: ChatPodConfig, port?: PodPort): void {
+  const fetch = config.fetch;
+  const pod = port ?? (fetch ? createFetchPodPort({ ...config, fetch }) : undefined);
+  if (!pod) throw new TypeError("Chat tools require a fetch or a PodPort");
   const writer = () => new ChatWriter(createChatPodPort(config, pod));
   const result = async (value: unknown) => ({
     content: [
@@ -157,7 +224,7 @@ export function registerChatTools(
     "chat_save",
     {
       description:
-        "Save an owner-only AS2 conversation. Requires readOnly:false. Message IDs are immutable; first title wins. When `account` is set, conversationId must be the source conversation id (the stored id is derived from account and source id); to append to a stored conversation, resend the same source id and account.",
+        "Save a redacted AS2 conversation under private/chats with owner-only, server-advertised WAC ACLs and create-only messages. Requires readOnly:false. Message IDs are immutable; first title wins. When `account` is set, conversationId must be the source conversation id (the stored id is derived from account and source id); to append to a stored conversation, resend the same source id and account.",
       inputSchema: {
         provider,
         conversationId: id,
@@ -168,13 +235,14 @@ export function registerChatTools(
             id: id.optional(),
             role: z.enum(CHAT_ROLES),
             text: z.string(),
-            createdAt: z.iso.datetime({ offset: true }),
+            createdAt: offsetDateTime(),
           }),
         ),
       },
+      // Saving writes an owner-only ACL that replaces any existing one on the conversation.
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: true,
       },
@@ -207,7 +275,7 @@ export function registerChatTools(
       inputSchema: {
         provider: provider.optional(),
         account,
-        since: z.iso.datetime({ offset: true }).optional(),
+        since: offsetDateTime().optional(),
         cursor: z.string().optional(),
         limit: z.number().int().min(1).max(100).optional(),
       },

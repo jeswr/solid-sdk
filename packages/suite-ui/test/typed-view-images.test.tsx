@@ -129,3 +129,19 @@ test("aborts replaced and unmounted image reads and ignores late results", async
   unmount();
   expect(pending[1]?.signal.aborted).toBe(true);
 });
+
+test("a resolver may return an SVG data: URL, but stored data may not supply one", async () => {
+  const svg = "data:image/svg+xml;base64,PHN2Zy8+";
+  const type = types[0] as string;
+  const { rerender } = render(<TypedView data={imageData(type)} resolveImage={async () => svg} />);
+  expect((await screen.findByRole("img")).getAttribute("src")).toBe(svg);
+
+  rerender(<TypedView data={imageData(type, svg)} />);
+  expect(screen.queryByRole("img")).toBeNull();
+
+  rerender(
+    <TypedView data={imageData(type)} resolveImage={async () => "data:text/html;base64,PHA+"} />,
+  );
+  await screen.findByLabelText("Image unavailable");
+  expect(screen.queryByRole("img")).toBeNull();
+});

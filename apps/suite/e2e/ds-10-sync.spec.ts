@@ -3,9 +3,11 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { fadedIn } from "./axe-results";
 
 const directory = fileURLToPath(new URL("../../../artifacts/playwright/DS-10/", import.meta.url));
 async function accessible(page: Page, selector?: string) {
+  await fadedIn(page);
   const builder = new AxeBuilder({ page });
   const results = await (selector ? builder.include(selector) : builder).analyze();
   expect(
@@ -100,6 +102,8 @@ test("sheet: every state, retries, conflict actions, axe and screenshots", async
     else await expect(sheet.getByText(/Last synced/)).toBeVisible();
     if (scenario === "Offline with changes") {
       await expect(sheet.getByRole("button", { name: "Retry all" })).toBeDisabled();
+      // Focus shows a tooltip only to someone using the keyboard.
+      await page.keyboard.press("Tab");
       await sheet.getByRole("group", { name: "Reconnect to retry" }).focus();
       await expect(page.getByRole("tooltip")).toHaveText("Reconnect to retry");
       await sheet.getByRole("heading", { name: "Sync status", exact: true }).focus();
@@ -280,9 +284,7 @@ test("browser offline transition shows the pill and reconnecting hides it", asyn
   await expect(region.getByRole("status")).toHaveText("Browser is online");
   await expect(region.getByRole("button")).toHaveCount(0);
   await context.setOffline(true);
-  await expect(
-    region.getByRole("button", { name: "Offline — showing saved copies" }),
-  ).toBeVisible();
+  await expect(region.getByRole("button", { name: "Offline", exact: true })).toBeVisible();
   await accessible(page);
   await capture(page, "browser-offline", info.project.name);
   await context.setOffline(false);

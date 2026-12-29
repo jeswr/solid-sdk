@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Fable 5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5 (isWithinPodRoot, the shared strict pod-root check)
 /**
  * The POD-SCOPE guard — the suite's ONE reviewed home for "is this URL within the
  * configured pod (sub-)container?", consolidating the ~8 bespoke `assertWithinBase` /
@@ -25,6 +26,9 @@
  *     `javascript:`, … are refused outright (scheme-confusion / SSRF guard);
  *   - a scheme-relative candidate (`//host/…`) is refused BEFORE parsing — it silently
  *     re-points the origin;
+ *   - a candidate that parses on its own must name the same URL with and without the base:
+ *     a scheme-only spelling (`https:evil.example/x`) is a path under the base when resolved
+ *     against it but `https://evil.example/x` to `fetch`, so the ambiguity is refused;
  *   - embedded credentials (`https://user:pass@…`) are refused, and the refusal message
  *     never echoes them (nor does any other error here — see {@link redactUserinfo});
  *   - the candidate must be SAME-ORIGIN with the base (scheme + host + port all match);
@@ -51,6 +55,7 @@
  */
 import {
   cancelBody,
+  isOpaqueRedirect,
   isRedirect,
   normalizeRequest,
   rewriteInitForRedirect,
@@ -181,6 +186,16 @@ export function assertWithinPodScope(base: string, url: string, options?: PodSco
       `target URL must be http(s), got protocol: ${resolved.protocol} (refused)`,
     );
   }
+  // A candidate that also parses ON ITS OWN must mean the same URL with and without the base.
+  // A scheme-only spelling such as `https:evil.example/x` (same scheme as the base, no `//`)
+  // resolves against the base as a RELATIVE path under it, while `fetch(url)` and
+  // `new URL(url)` read the raw string as `https://evil.example/x`. Like a scheme-relative
+  // reference, the ambiguity itself is refused, whichever host the standalone reading names.
+  if (URL.canParse(trimmed) && new URL(trimmed).href !== resolved.href) {
+    throw new PodScopeError(
+      "target URL is ambiguous: it names a different URL with and without the pod base (refused)",
+    );
+  }
   if (resolved.username !== "" || resolved.password !== "") {
     // Embedded userinfo does NOT change the WHATWG origin, so it would slip the
     // same-origin check — but a pod resource address never carries credentials, and
@@ -261,6 +276,41 @@ export function podScopedUrl(
   }
 }
 
+/**
+ * Strict boolean check for an ABSOLUTE address read from untrusted pod data (a Type-Index
+ * registration, a profile link) that the caller goes on to use AS GIVEN: `true` iff `url`
+ * is the pod root or lies under it. It is {@link isWithinPodScope} plus the refusals the
+ * suite's discovery wrappers each added on top of it:
+ *
+ *   - a relative reference is refused (it is not resolved against the root: discovered
+ *     addresses are absolute, and a caller that later uses the raw string would not
+ *     resolve it either);
+ *   - the root written WITHOUT its trailing slash is refused (it names a different
+ *     resource to a server that does not alias the two);
+ *   - a percent-encoded dot (`%2e`) left in the path is refused (a server that decodes
+ *     before dot-segment removal would walk out of the root);
+ *   - the address as parsed on its own must be the address that was checked (same origin
+ *     and path), so a spelling that means one thing alone and another against the root is
+ *     refused even if {@link assertWithinPodScope} ever stops catching it.
+ *
+ * Fail-closed: an invalid root or any doubt returns `false`.
+ */
+export function isWithinPodRoot(podRoot: string, url: string, options?: PodScopeOptions): boolean {
+  if (typeof url !== "string" || !URL.canParse(url)) return false;
+  const scoped = podScopedUrl(podRoot, url, options);
+  if (scoped === undefined) return false;
+  // Both parse: `url` passed `URL.canParse`, and `scoped` / the root were validated above.
+  const given = new URL(url);
+  const checked = new URL(scoped);
+  const rootPath = new URL(normalizePodBase(podRoot)).pathname;
+  return (
+    given.origin === checked.origin &&
+    given.pathname === checked.pathname &&
+    checked.pathname.startsWith(rootPath) &&
+    !/%2e/i.test(checked.pathname)
+  );
+}
+
 /** True iff `url` is a container address (LDP convention: the path ends with `/`). */
 export function isContainerUrl(url: string): boolean {
   // Compare on the path so a query/fragment cannot fool the check.
@@ -326,8 +376,13 @@ export function createPodScopedFetch(
           redirect: "manual",
           signal,
         });
-        if (!isRedirect(res.status) || redirectMode === "manual") {
+        if ((!isRedirect(res.status) && !isOpaqueRedirect(res)) || redirectMode === "manual") {
           return res;
+        }
+        if (isOpaqueRedirect(res)) {
+          throw new PodScopeError(
+            `redirect refused for ${sanitizeUrl(currentUrl)} (this runtime hides its target).`,
+          );
         }
         if (redirectMode === "error") {
           cancelBody(res);

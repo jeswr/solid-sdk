@@ -79,6 +79,7 @@ test("strictly validates registration bodies, topics, indices, expiries and ever
     [null],
     [{ ...topic, extra: "hidden" }],
     [{ ...topic, index: -1 }],
+    [{ ...topic, index: 16 }],
     [{ ...topic, index: 0.5 }],
     [topic, topic],
     [{ ...topic, kind: "challenge" }],

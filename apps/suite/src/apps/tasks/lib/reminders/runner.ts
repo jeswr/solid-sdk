@@ -1,9 +1,23 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.2-Astra
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { formatDue } from "../format/due";
 import type { StoredTask } from "../model/store";
 import type { TaskView } from "../views/types";
-import { createMemoryFiredStore, type FiredReminderStore } from "./fired-store";
-import { collectDueReminders, type DueReminder, type ReminderTask } from "./scheduler";
+import {
+  createMemoryFiredStore,
+  type FiredReminderStore,
+  isLegacyReminderKey,
+} from "./fired-store";
+import {
+  type CollectedReminder,
+  collectDueReminders,
+  type DueReminder,
+  type ReminderTask,
+  reminderFireTimes,
+  reminderSchedule,
+} from "./scheduler";
 
 /** The slice of the Tasks cache snapshot the reminder runner reads. */
 export interface ReminderSnapshot {
@@ -24,6 +38,8 @@ export interface ReminderEvent extends DueReminder {
   tag: string;
   /** Due-time text, e.g. "Due today 17:00". */
   body: string;
+  /** Scheduling inputs for delivery retries; unrelated task edits keep these unchanged. */
+  schedules?: readonly string[];
 }
 export type ReminderNotifier = (event: ReminderEvent) => void | Promise<void>;
 export interface ReminderRun {
@@ -35,7 +51,7 @@ export interface ReminderRun {
 export interface ReminderTickOptions {
   /** Earlier undelivered events, kept while their task is still due-able and in the window. */
   retry?: readonly ReminderEvent[];
-  /** Checked before each delivery, so a stopped scheduler delivers nothing more. */
+  /** Checked before each claim and delivery, so a stopped scheduler leaves later keys untouched. */
   active?: () => boolean;
 }
 const WINDOW = 86400000;
@@ -95,35 +111,78 @@ export async function runReminderTick(
   options: ReminderTickOptions = {},
 ): Promise<ReminderRun> {
   const { tasks, errors } = reminderTasks(snapshot);
-  let due: DueReminder[] = [];
+  let due: CollectedReminder[] = [];
   try {
-    const result = await collectDueReminders(tasks, now, store);
+    const result = await collectDueReminders(
+      tasks,
+      now,
+      store,
+      WINDOW,
+      options.active,
+      store.deliver,
+    );
     due = result.due;
     errors.push(...result.errors);
   } catch (error) {
     errors.push(error);
   }
   const byUrl = new Map(tasks.map((task) => [task.url, task]));
-  const events: ReminderEvent[] = [
-    ...(options.retry ?? []).filter(
-      (event) => byUrl.has(event.taskUrl) && event.fireTime.getTime() > now.getTime() - WINDOW,
-    ),
-    ...due.map((reminder) => ({
-      ...reminder,
-      tag: `${reminder.taskUrl}@${reminder.fireTime.toISOString()}`,
-      body: reminderBody(byUrl.get(reminder.taskUrl) as ReminderTask, now),
-    })),
+  // The durable store retries from the current snapshot. Only eager, claim-only stores
+  // need the in-memory list of events they could not finish.
+  const retry = store.deliver ? [] : (options.retry ?? []);
+  const events = [
+    ...retry
+      .filter((event) => {
+        const task = byUrl.get(event.taskUrl);
+        if (!task || event.fireTime > now || event.fireTime.getTime() <= now.getTime() - WINDOW)
+          return false;
+        return task.reminders.some((reminder) => {
+          try {
+            return reminderFireTimes(task, reminder).some(
+              (time) =>
+                time.at.getTime() === event.fireTime.getTime() &&
+                (!event.schedules || event.schedules.includes(reminderSchedule(task, reminder))),
+            );
+          } catch {
+            return false;
+          }
+        });
+      })
+      .map((event) => ({ event, dispatch: undefined })),
+    ...due.map(({ dispatch, ...reminder }) => {
+      const event = {
+        ...reminder,
+        tag: `${reminder.taskUrl}@${reminder.fireTime.toISOString()}`,
+        body: reminderBody(byUrl.get(reminder.taskUrl) as ReminderTask, now),
+        schedules: (byUrl.get(reminder.taskUrl) as ReminderTask).reminders.flatMap((trigger) => {
+          const task = byUrl.get(reminder.taskUrl) as ReminderTask;
+          try {
+            return reminderFireTimes(task, trigger).some(
+              (time) => time.at.getTime() === reminder.fireTime.getTime(),
+            )
+              ? [reminderSchedule(task, trigger)]
+              : [];
+          } catch {
+            return [];
+          }
+        }),
+      };
+      return { event, dispatch };
+    }),
   ];
   const delivered: ReminderEvent[] = [];
   const undelivered: ReminderEvent[] = [];
-  for (const event of events) {
-    if (options.active && !options.active()) {
-      undelivered.push(event);
-      continue;
-    }
-    try {
+  for (const { event, dispatch } of events) {
+    const send = async () => {
+      if (options.active && !options.active()) {
+        undelivered.push(event);
+        return false;
+      }
       await notify(event);
-      delivered.push(event);
+      return true;
+    };
+    try {
+      if (await (dispatch ? dispatch(send) : send())) delivered.push(event);
     } catch (error) {
       errors.push(error);
       undelivered.push(event);
@@ -132,25 +191,86 @@ export async function runReminderTick(
   return { delivered, errors, undelivered };
 }
 
-/** Keep reminders firing (deduplicated per tab only) when the durable store is unavailable.
- * Reports only the first failure; later claims still try the durable store first. */
+/** Keep a tab-local claim cache across primary/fallback transitions. Reports the first failure. */
 export function fallbackFiredStore(
   primary: FiredReminderStore,
   onError: (error: unknown) => void,
   fallback: FiredReminderStore = createMemoryFiredStore(),
 ): FiredReminderStore {
   let reported = false;
+  const known = new Set<string>();
+  function report(error: unknown) {
+    if (!reported) {
+      reported = true;
+      onError(error);
+    }
+  }
   return {
-    async claim(key) {
+    async claim(key, legacy) {
+      if (known.has(key)) return false;
+      // Reserve synchronously so overlapping callers in this tab cannot both win.
+      known.add(key);
       try {
-        return await primary.claim(key);
-      } catch (error) {
-        if (!reported) {
-          reported = true;
-          onError(error);
+        // Keep consulting and merging the durable fallback, including after page reload.
+        // Mirroring new claims there also covers the next primary outage.
+        let previousKeys: string[] = [];
+        try {
+          previousKeys = (await fallback.keys?.()) ?? [];
+        } catch (error) {
+          report(error);
         }
-        return fallback.claim(key);
+        // Legacy suppression depends on its original recorded time. Keep consulting
+        // those records in the fallback rather than recreating them with today's time.
+        for (const previous of previousKeys)
+          if (!isLegacyReminderKey(previous)) await primary.claim(previous);
+        if (!(await primary.claim(key, legacy))) return false;
+        try {
+          return await fallback.claim(key, legacy);
+        } catch (error) {
+          report(error);
+          return true;
+        }
+      } catch (error) {
+        report(error);
+        try {
+          return await fallback.claim(key, legacy);
+        } catch (error) {
+          known.delete(key);
+          throw error;
+        }
       }
+    },
+    async keys() {
+      let primaryKeys: string[] = [];
+      try {
+        primaryKeys = (await primary.keys?.()) ?? [];
+      } catch (error) {
+        report(error);
+      }
+      return [...new Set([...known, ...primaryKeys, ...((await fallback.keys?.()) ?? [])])];
+    },
+    async has(key) {
+      if (known.has(key)) return true;
+      try {
+        if (await primary.has?.(key)) return true;
+      } catch (error) {
+        report(error);
+      }
+      try {
+        return (await fallback.has?.(key)) ?? false;
+      } catch (error) {
+        report(error);
+        return false;
+      }
+    },
+    // Retention applies to every durable layer. A failing primary must not stop the fallback.
+    async prune() {
+      try {
+        await primary.prune?.();
+      } catch (error) {
+        report(error);
+      }
+      await fallback.prune?.();
     },
   };
 }
@@ -174,24 +294,74 @@ export interface ReminderScheduler {
 }
 export const REMINDER_INTERVAL = 5 * 60_000;
 
-/** Ticks once tasks have loaded, every interval, and on becoming visible. Ticks run serially. */
+/** When the next reminder after `now` is due, so that it is shown then and not at the next tick. */
+export function nextReminder(snapshot: ReminderSnapshot, now: Date): Date | undefined {
+  let next: Date | undefined;
+  for (const task of reminderTasks(snapshot).tasks)
+    for (const reminder of task.reminders) {
+      let times: ReturnType<typeof reminderFireTimes> = [];
+      try {
+        times = reminderFireTimes(task, reminder);
+      } catch {
+        // The tick reports a reminder that can't be read.
+      }
+      for (const { at } of times) if (at > now && (!next || at < next)) next = at;
+    }
+  return next;
+}
+
+/**
+ * Claimed but undelivered events, per fired store. A scheduler stopped mid-tick (unmount,
+ * account switch, strict-mode remount) leaves the claim recorded as fired; the next scheduler
+ * on the same store retries the delivery instead of losing it (int10 584-3).
+ */
+const pendingDelivery = new WeakMap<FiredReminderStore, ReminderEvent[]>();
+/**
+ * Tags delivered through each store, with their fire times. A scheduler stopped mid-tick
+ * reports its events as undelivered when it settles, even those its successor delivered
+ * meanwhile from the shared list; these tags keep them out of the next retry.
+ */
+const deliveredTags = new WeakMap<FiredReminderStore, Map<string, number>>();
+
+/**
+ * Ticks once tasks have loaded, when the next reminder is due, every interval, and on becoming
+ * visible. Ticks run serially.
+ */
 export function startReminderScheduler(options: ReminderSchedulerOptions): ReminderScheduler {
   const { source, store, notify, document } = options;
   const now = options.now ?? (() => new Date());
+  const interval = options.intervalMs ?? REMINDER_INTERVAL;
   let stopped = false;
   let loaded = false;
   let queue: Promise<unknown> = Promise.resolve();
-  let undelivered: ReminderEvent[] = [];
   const tick = (): Promise<ReminderRun | undefined> => {
     const run = queue.then(async () => {
       const snapshot = source.getSnapshot();
       if (stopped || !remindersReady(snapshot) || options.canDeliver?.() === false)
         return undefined;
-      const result = await runReminderTick(snapshot, now(), store, notify, {
-        retry: undelivered,
+      const retry = pendingDelivery.get(store) ?? [];
+      const at = now();
+      const result = await runReminderTick(snapshot, at, store, notify, {
+        retry,
         active: () => !stopped,
       });
-      undelivered = result.undelivered;
+      if (store.deliver) {
+        // A fresh scan retries an interrupted delivery, including after a full page reload.
+        if (result.errors.length) options.onError?.(result.errors);
+        return result;
+      }
+      const sent = deliveredTags.get(store) ?? new Map<string, number>();
+      deliveredTags.set(store, sent);
+      for (const event of result.delivered) sent.set(event.tag, event.fireTime.getTime());
+      // A retry older than the window is dropped anyway, so its tag need not be kept.
+      for (const [tag, fired] of sent) if (fired <= at.getTime() - WINDOW) sent.delete(tag);
+      // Keep events another scheduler on this store added while this tick ran.
+      const handled = new Set(retry);
+      const added = (pendingDelivery.get(store) ?? []).filter((event) => !handled.has(event));
+      pendingDelivery.set(
+        store,
+        [...added, ...result.undelivered].filter((event) => !sent.has(event.tag)),
+      );
       if (result.errors.length) options.onError?.(result.errors);
       return result;
     });
@@ -199,16 +369,39 @@ export function startReminderScheduler(options: ReminderSchedulerOptions): Remin
     queue = run.catch(() => undefined);
     return run;
   };
+  let wake: ReturnType<typeof setTimeout> | undefined;
+  let views: ReminderSnapshot["views"] | undefined;
+  /** Between ticks, wait for the next reminder itself when it comes sooner. */
+  const plan = () => {
+    clearTimeout(wake);
+    wake = undefined;
+    const at = now();
+    const next = nextReminder(source.getSnapshot(), at);
+    const wait = next && next.getTime() - at.getTime();
+    if (stopped || wait === undefined || wait > interval) return;
+    wake = setTimeout(() => {
+      void tick().finally(plan);
+    }, wait);
+  };
   const check = () => {
-    if (loaded || !remindersReady(source.getSnapshot())) return;
-    loaded = true;
-    void tick();
+    const snapshot = source.getSnapshot();
+    if (!remindersReady(snapshot)) return;
+    if (!loaded) {
+      loaded = true;
+      void tick();
+    }
+    if (snapshot.views === views) return;
+    views = snapshot.views;
+    plan();
   };
   const visible = () => {
     if (document?.visibilityState === "visible") void tick();
   };
   const unsubscribe = source.subscribe(check);
-  const timer = setInterval(() => void tick(), options.intervalMs ?? REMINDER_INTERVAL);
+  const timer = setInterval(() => {
+    void tick();
+    plan();
+  }, interval);
   document?.addEventListener("visibilitychange", visible);
   check();
   return {
@@ -217,6 +410,7 @@ export function startReminderScheduler(options: ReminderSchedulerOptions): Remin
       stopped = true;
       unsubscribe();
       clearInterval(timer);
+      clearTimeout(wake);
       document?.removeEventListener("visibilitychange", visible);
     },
   };

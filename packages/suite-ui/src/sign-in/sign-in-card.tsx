@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 
 import { ArrowLeft, Globe, LoaderCircle, UserPlus } from "lucide-react";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -15,22 +16,16 @@ import { Input } from "../components/ui/input.js";
 import { Label } from "../components/ui/label.js";
 import { Separator } from "../components/ui/separator.js";
 import {
-  Sheet,
-  SheetClose,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "../components/ui/sheet.js";
-import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from "../components/ui/tooltip.js";
 import { providerBrandFor } from "./brands.js";
-import { foregroundFor, hostOf, monogramFor, safeHref, signUpTarget } from "./model.js";
+import { Explainer } from "./explainer.js";
+import { useSignInText } from "./messages.js";
+import { foregroundFor, hostOf, isEmail, monogramFor, safeHref, signUpTarget } from "./model.js";
+import { SignUpLinks } from "./sign-up-links.js";
 import type { SignInCardProps } from "./types.js";
 
 type View = "accounts" | "sign-in";
@@ -43,10 +38,11 @@ function Spinner() {
 }
 
 function Progress({ active, children }: { active: boolean; children: ReactNode }) {
+  const t = useT();
   return active ? (
     <span className="su-sign-in-progress">
       <Spinner />
-      <span>Signing in…</span>
+      <span>{t("signin.signingIn")}</span>
     </span>
   ) : (
     children
@@ -55,7 +51,7 @@ function Progress({ active, children }: { active: boolean; children: ReactNode }
 
 export function SignInCard({
   title,
-  accountsTitle = "Choose an account",
+  accountsTitle,
   subtitle,
   defaultView,
   recentAccounts = [],
@@ -71,8 +67,12 @@ export function SignInCard({
   onAccount,
   onCancel,
   footer,
+  newcomer,
+  signUpLinks = true,
   webIdHelpHref,
 }: SignInCardProps) {
+  const t = useT();
+  const text = useSignInText();
   const id = useId();
   const [selectedView, setView] = useState<View>(
     defaultView ?? (recentAccounts.length ? "accounts" : "sign-in"),
@@ -80,7 +80,7 @@ export function SignInCard({
   const [webId, setWebId] = useState("");
   const [customProvider, setCustomProvider] = useState("");
   const [customOpen, setCustomOpen] = useState(defaultCustomProviderOpen);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [emailEntered, setEmailEntered] = useState(false);
   const [lastAction, setLastAction] = useState<Action>(
     recentAccounts.length && selectedView === "accounts" ? "account" : "webid",
   );
@@ -99,15 +99,21 @@ export function SignInCard({
       : selectedView;
   const expanded = customOpen || pending?.kind === "custom";
   const errorAction = pending?.kind ?? lastAction;
-  const webIdError = !!error && errorAction === "webid";
-  const customError = !!error && errorAction === "custom";
-  const signUp = signUpTarget(providers);
+  const message = emailEntered ? text("notAnEmail") : error;
+  const webIdError = !!message && errorAction === "webid";
+  const customError = !!message && errorAction === "custom";
+  const signUp = newcomer === undefined ? signUpTarget(providers) : undefined;
   const helpHref = safeHref(webIdHelpHref, true);
-  const errorAlert = error ? (
+  const errorAlert = message ? (
     <Alert id={`${id}-error`} variant="destructive" className="su-sign-in-error">
-      <AlertDescription>{error}</AlertDescription>
+      <AlertDescription>{message}</AlertDescription>
     </Alert>
   ) : null;
+
+  const act = (action: Action) => {
+    setLastAction(action);
+    setEmailEntered(false);
+  };
 
   // Remember externally initiated actions as well as local clicks after pending clears.
   useEffect(() => {
@@ -131,6 +137,33 @@ export function SignInCard({
     focusTarget.current = null;
   }, [view]);
 
+  const divider = (
+    <div className="su-sign-in-divider">
+      <Separator />
+      <span className="su-sign-in-muted">{t("signin.or")}</span>
+      <Separator />
+    </div>
+  );
+  // Borrows the footer's look: small centred text with links large enough to tap.
+  const welcome = newcomer !== undefined && (
+    <section
+      className="su-sign-in-stack su-sign-in-footer"
+      aria-labelledby={`${id}-new`}
+      inert={busy || undefined}
+    >
+      <h3 id={`${id}-new`} className="su-sign-in-account-name">
+        {t("signin.newHere")}
+      </h3>
+      {newcomer}
+      {signUpLinks && providers.some(({ signInOnly }) => !signInOnly) && (
+        <>
+          <p>{text("getAccount")}</p>
+          <SignUpLinks providers={providers} />
+        </>
+      )}
+    </section>
+  );
+
   return (
     <section className="su-sign-in-card" aria-labelledby={`${id}-title`}>
       {view === "sign-in" && recentAccounts.length > 0 && (
@@ -141,7 +174,7 @@ export function SignInCard({
                 className="su-sign-in-back"
                 variant="outline"
                 size="icon"
-                aria-label="Back to accounts"
+                aria-label={t("signin.back")}
                 disabled={busy}
                 onClick={() => {
                   if (busy) return;
@@ -149,16 +182,18 @@ export function SignInCard({
                   setView("accounts");
                 }}
               >
-                <ArrowLeft size={20} aria-hidden="true" />
+                <ArrowLeft size={20} className="suite-rtl-mirror" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Back to accounts</TooltipContent>
+            <TooltipContent>{t("signin.back")}</TooltipContent>
           </Tooltip>
         </TooltipProvider>
       )}
       <header className="su-sign-in-stack su-sign-in-header">
         <h2 className="su-sign-in-title" id={`${id}-title`} tabIndex={-1} ref={headingRef}>
-          {view === "accounts" ? accountsTitle : (title ?? "Sign in")}
+          {view === "accounts"
+            ? (accountsTitle ?? t("signin.choose"))
+            : (title ?? t("signin.signIn"))}
         </h2>
         {subtitle && <p className="su-sign-in-muted">{subtitle}</p>}
       </header>
@@ -166,9 +201,9 @@ export function SignInCard({
       {view === "accounts" ? (
         <>
           {errorAction === "account" && errorAlert}
-          <ul className="su-sign-in-accounts" aria-label="Recent accounts">
+          <ul className="su-sign-in-accounts" aria-label={t("signin.recent")}>
             {recentAccounts.map((account) => {
-              const name = account.name?.trim() || hostOf(account.webId) || "Your account";
+              const name = account.name?.trim() || hostOf(account.webId) || t("signin.yourAccount");
               const initials = name.split(/\s+/).slice(0, 2).map(monogramFor).join("");
               const active = pending?.kind === "account" && pending.key === account.webId;
               const photoUrl = safeHref(account.photoUrl);
@@ -181,7 +216,7 @@ export function SignInCard({
                     aria-busy={active || undefined}
                     onClick={() => {
                       if (busy) return;
-                      setLastAction("account");
+                      act("account");
                       onAccount(account);
                     }}
                   >
@@ -192,7 +227,7 @@ export function SignInCard({
                     <span className="su-sign-in-account-copy">
                       <span className="su-sign-in-account-name">{name}</span>
                       <span className="su-sign-in-muted">
-                        {active ? "Signing in…" : hostOf(account.webId)}
+                        {active ? t("signin.signingIn") : hostOf(account.webId)}
                       </span>
                     </span>
                     {active && <Spinner />}
@@ -215,26 +250,36 @@ export function SignInCard({
                 <span className="su-sign-in-avatar su-sign-in-user" aria-hidden="true">
                   <UserPlus size={20} />
                 </span>
-                <span className="su-sign-in-account-name">Use another account</span>
+                <span className="su-sign-in-account-name">{t("signin.another")}</span>
               </Button>
             </li>
           </ul>
+          {welcome}
         </>
       ) : (
         <>
+          {welcome}
+          {welcome && divider}
           <form
             className="su-sign-in-stack"
-            aria-label="Sign in with your WebID"
+            aria-label={text("accountIdForm")}
             noValidate
             onSubmit={(event) => {
               event.preventDefault();
               const value = webId.trim();
               if (busy || !value) return;
-              setLastAction("webid");
+              act("webid");
+              if (isEmail(value)) {
+                setEmailEntered(true);
+                return;
+              }
               onWebId(value);
             }}
           >
-            <Label htmlFor={`${id}-webid`}>WebID</Label>
+            <Label htmlFor={`${id}-webid`}>{text("accountId")}</Label>
+            <p id={`${id}-webid-hint`} className="su-sign-in-muted">
+              {text("accountIdHint")}
+            </p>
             <Input
               id={`${id}-webid`}
               type="url"
@@ -245,7 +290,7 @@ export function SignInCard({
               onChange={(event) => setWebId(event.target.value)}
               disabled={busy}
               aria-invalid={webIdError || undefined}
-              aria-describedby={webIdError ? `${id}-error` : undefined}
+              aria-describedby={`${id}-webid-hint${webIdError ? ` ${id}-error` : ""}`}
             />
             {webIdError && errorAlert}
             <Button
@@ -254,18 +299,14 @@ export function SignInCard({
               disabled={busy || !webId.trim()}
               aria-busy={pending?.kind === "webid" || undefined}
             >
-              <Progress active={pending?.kind === "webid"}>Continue</Progress>
+              <Progress active={pending?.kind === "webid"}>{t("signin.continue")}</Progress>
             </Button>
           </form>
 
-          <div className="su-sign-in-divider">
-            <Separator />
-            <span className="su-sign-in-muted">or</span>
-            <Separator />
-          </div>
+          {divider}
 
           {errorAction === "provider" && errorAlert}
-          <ul className="su-sign-in-stack su-sign-in-providers" aria-label="Providers">
+          <ul className="su-sign-in-stack su-sign-in-providers" aria-label={t("signin.providers")}>
             {providers.map((provider) => {
               const active =
                 pending?.kind === "provider" &&
@@ -281,7 +322,7 @@ export function SignInCard({
                     aria-busy={active || undefined}
                     onClick={() => {
                       if (busy) return;
-                      setLastAction("provider");
+                      act("provider");
                       onProvider(provider);
                     }}
                   >
@@ -307,7 +348,7 @@ export function SignInCard({
                     </span>
                     <span>
                       {active
-                        ? `Signing in with ${provider.label ?? provider.name}…`
+                        ? t("signin.signingProvider", { name: provider.label ?? provider.name })
                         : (provider.label ?? provider.name)}
                     </span>
                   </Button>
@@ -329,23 +370,23 @@ export function SignInCard({
               <CollapsibleTrigger asChild>
                 <Button className="su-sign-in-other" variant="outline" disabled={busy}>
                   <Globe size={20} aria-hidden="true" />
-                  Other provider
+                  {t("signin.other")}
                 </Button>
               </CollapsibleTrigger>
               <CollapsibleContent>
                 <form
                   className="su-sign-in-stack"
-                  aria-label="Sign in with another provider"
+                  aria-label={t("signin.otherForm")}
                   noValidate
                   onSubmit={(event) => {
                     event.preventDefault();
                     const value = customProvider.trim();
                     if (busy || !value) return;
-                    setLastAction("custom");
+                    act("custom");
                     onCustomProvider(value);
                   }}
                 >
-                  <Label htmlFor={`${id}-provider`}>Provider address</Label>
+                  <Label htmlFor={`${id}-provider`}>{t("signin.providerAddress")}</Label>
                   <Input
                     ref={customRef}
                     id={`${id}-provider`}
@@ -372,7 +413,7 @@ export function SignInCard({
                     disabled={busy || !customProvider.trim()}
                     aria-busy={pending?.kind === "custom" || undefined}
                   >
-                    <Progress active={pending?.kind === "custom"}>Continue</Progress>
+                    <Progress active={pending?.kind === "custom"}>{t("signin.continue")}</Progress>
                   </Button>
                 </form>
               </CollapsibleContent>
@@ -383,14 +424,14 @@ export function SignInCard({
 
       {busy && onCancel && (
         <Button variant="outline" onClick={onCancel}>
-          Cancel
+          {t("signin.cancel")}
         </Button>
       )}
 
       <footer className="su-sign-in-stack su-sign-in-footer">
         {signUp && (
           <p>
-            New to Solid?{" "}
+            {t("signin.newSolid")}{" "}
             <a
               href={busy ? undefined : signUp}
               aria-disabled={busy || undefined}
@@ -398,7 +439,7 @@ export function SignInCard({
               target="_blank"
               rel="noopener noreferrer"
             >
-              Get a pod
+              {t("signin.getPod")}
             </a>
           </p>
         )}
@@ -409,28 +450,14 @@ export function SignInCard({
             tabIndex={busy ? -1 : undefined}
             rel="noopener noreferrer"
           >
-            What is a WebID?
+            {text("accountIdQuestion")}
           </a>
         ) : (
-          <Sheet open={helpOpen && !busy} onOpenChange={setHelpOpen}>
-            <SheetTrigger asChild>
-              <Button variant="link" disabled={busy}>
-                What is a WebID?
-              </Button>
-            </SheetTrigger>
-            <SheetContent className="su-sign-in-help" showCloseButton={false}>
-              <SheetHeader>
-                <SheetTitle>What is a WebID?</SheetTitle>
-                <SheetDescription>
-                  A WebID is a web address that identifies you. Your provider gave you one when you
-                  made your account. You can sign in by choosing your provider instead.
-                </SheetDescription>
-              </SheetHeader>
-              <SheetClose asChild>
-                <Button variant="outline">Close</Button>
-              </SheetClose>
-            </SheetContent>
-          </Sheet>
+          <Explainer
+            question={text("accountIdQuestion")}
+            answer={text("accountIdDescription")}
+            disabled={busy}
+          />
         )}
         {footer && <div inert={busy || undefined}>{footer}</div>}
       </footer>

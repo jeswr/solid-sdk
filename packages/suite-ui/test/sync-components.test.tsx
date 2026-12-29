@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -43,20 +44,17 @@ describe("OfflinePill / SyncStatus", () => {
     const { rerender } = render(<OfflinePill snapshot={saved} onOpen={vi.fn()} />);
     expect(screen.queryByRole("button")).toBeNull();
     rerender(<SyncStatus snapshot={{ ...saved, online: false }} onOpen={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Offline — showing saved copies" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Offline" })).toBeTruthy();
   });
   it.each([
-    [{ online: false }, "Offline — showing saved copies"],
+    [{ online: false }, "Offline"],
     [{ reconnecting: true }, "Reconnecting…"],
     [{ pending: [change] }, "1 change waiting"],
     [{ pending: [change, change, change] }, "3 changes waiting"],
     [{ conflicts: [conflict] }, "1 conflict"],
     [{ conflicts: [conflict, conflict, conflict] }, "3 conflicts"],
-    [{ online: false, pending: [change] }, "Offline — showing saved copies, 1 change waiting"],
-    [
-      { online: false, pending: [change, change, change] },
-      "Offline — showing saved copies, 3 changes waiting",
-    ],
+    [{ online: false, pending: [change] }, "Offline, 1 change waiting"],
+    [{ online: false, pending: [change, change, change] }, "Offline, 3 changes waiting"],
   ])("announces and opens %j", (overrides, label) => {
     const onOpen = vi.fn();
     render(<OfflinePill snapshot={{ ...saved, ...overrides }} onOpen={onOpen} />);
@@ -69,9 +67,9 @@ describe("OfflinePill / SyncStatus", () => {
     const user = userEvent.setup();
     render(<OfflinePill snapshot={{ ...saved, online: false }} onOpen={vi.fn()} variant="icon" />);
     await user.tab();
-    expect((await screen.findByRole("tooltip")).textContent).toBe("Offline — showing saved copies");
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Offline");
     expect(screen.getByRole("button").getAttribute("data-sync-variant")).toBe("icon");
-    expect(screen.getByRole("status").textContent).toBe("Offline — showing saved copies");
+    expect(screen.getByRole("status").textContent).toBe("Offline");
   });
 });
 
@@ -105,6 +103,7 @@ describe("SyncSheet", () => {
           state: "failed",
           error: "Save was refused",
         },
+        { ...change, id: "refused", label: "Edit notes", error: "The server broke" },
         { ...change, id: "failed2", label: "Move notes", state: "failed" },
       ],
       conflicts: [conflict],
@@ -112,10 +111,13 @@ describe("SyncSheet", () => {
     };
     render(<SyncSheet open snapshot={snapshot} {...callbacks} now={now} locale="en-GB" />);
     expect(screen.getByRole("heading", { name: "Waiting to sync" })).toBeTruthy();
-    expect(screen.getAllByText("2 minutes ago")).toHaveLength(3);
-    expect(screen.getAllByText("My Drive / Work")).toHaveLength(4);
+    expect(screen.getAllByText("2 minutes ago")).toHaveLength(4);
+    expect(screen.getAllByText("My Drive / Work")).toHaveLength(5);
     expect(screen.getByText("Save was refused").getAttribute("role")).toBe("alert");
     expect(screen.getByText("This change could not be synced.")).toBeTruthy();
+    const waiting = screen.getByText(/The last try didn't work.*The server broke/);
+    expect(waiting.getAttribute("role")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry Edit notes" })).toBeNull();
     expect(screen.getByText(/Last synced/).textContent).toContain(
       new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(now),
     );
@@ -125,6 +127,49 @@ describe("SyncSheet", () => {
     expect(callbacks.onRetryAll).toHaveBeenCalledOnce();
     fireEvent.click(screen.getByRole("button", { name: "Resolve Notes" }));
     expect(callbacks.onResolve).toHaveBeenCalledWith("notes");
+  });
+  it("lists unreadable records and reports a discard request without acting on it", () => {
+    const onDiscard = vi.fn();
+    const snapshot: SyncSnapshot = {
+      ...saved,
+      unreadable: [
+        { id: "invalid:1", conflict: false },
+        { id: "invalid:2", conflict: true },
+      ],
+    };
+    const { rerender } = render(
+      <SyncSheet open snapshot={snapshot} {...callbacks} onDiscard={onDiscard} now={now} />,
+    );
+    expect(screen.queryByText("Everything is saved")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Can't be synced" })).toBeTruthy();
+    expect(screen.getByText("Unreadable change")).toBeTruthy();
+    expect(screen.getByText("Unreadable conflict")).toBeTruthy();
+    expect(screen.getByText(/won't sync from this device until you discard it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Discard unreadable conflict 2 of 2" }));
+    expect(onDiscard).toHaveBeenCalledWith("invalid:2");
+    fireEvent.click(screen.getByRole("button", { name: "Discard unreadable change 1 of 2" }));
+    expect(onDiscard).toHaveBeenLastCalledWith("invalid:1");
+    // Without a handler the records are still listed, with no action offered.
+    rerender(<SyncSheet open snapshot={snapshot} {...callbacks} now={now} />);
+    expect(screen.getByText("Unreadable change")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Discard/ })).toBeNull();
+  });
+  it("offers Retry all only when a waiting change is not retried by the app that queued it", () => {
+    const appQueued = { ...change, id: "app", label: "Delete Eve", appQueued: true };
+    const { rerender } = render(
+      <SyncSheet open snapshot={{ ...saved, pending: [appQueued] }} {...callbacks} now={now} />,
+    );
+    expect(screen.getByText("Delete Eve")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
+    rerender(
+      <SyncSheet
+        open
+        snapshot={{ ...saved, pending: [appQueued, change] }}
+        {...callbacks}
+        now={now}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Retry all" })).toBeTruthy();
   });
   it("blocks retries offline with a focusable explanation and enables them on reconnection", async () => {
     const user = userEvent.setup();

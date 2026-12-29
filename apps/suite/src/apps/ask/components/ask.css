@@ -1,0 +1,369 @@
+/* AUTHORED-BY Codex (GPT-6.1 Sol) */
+/* AUTHORED-BY Claude Opus 5.6 */
+.ask-workspace {
+  display: flex;
+  flex-direction: column;
+  max-width: 760px;
+  min-height: 100%;
+  margin-inline: auto;
+  padding: var(--space-10) var(--space-6) var(--space-8);
+  color: var(--foreground);
+}
+.ask-workspace > h1 {
+  font-size: var(--text-3xl, var(--text-2xl));
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.2;
+  margin-bottom: var(--space-5);
+}
+/* Once there is an answer, the heading makes room for it. */
+.ask-workspace[data-started] {
+  padding-top: var(--space-5);
+}
+.ask-workspace[data-started] > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ask-question {
+  position: sticky;
+  top: var(--space-3);
+  z-index: 2;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  padding-inline-start: var(--space-3);
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-2);
+}
+.ask-question:focus-within {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+.ask-question textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  max-height: 30vh;
+  padding: 9px var(--space-1);
+  field-sizing: content;
+  font-size: var(--text-lg);
+  line-height: 1.45;
+  resize: none;
+  background: transparent;
+}
+/* The box around it shows the focus, for the text and the button together. */
+.ask-workspace .ask-question textarea,
+.ask-workspace .ask-question textarea:focus-visible {
+  border: 0;
+  box-shadow: none;
+  outline: none;
+}
+.ask-question button {
+  width: 44px;
+  height: 44px;
+}
+.ask-privacy {
+  margin-top: var(--space-3);
+}
+.ask-privacy,
+.ask-muted,
+.ask-understood,
+.ask-source-line,
+.ask-source-app,
+.ask-asked {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.ask-mode {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+.ask-notice {
+  margin-top: var(--space-4);
+  padding: var(--space-3);
+  background: var(--surface-2);
+  border-radius: var(--radius-md);
+}
+.ask-result {
+  margin-top: var(--space-6);
+}
+.ask-start,
+.ask-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.ask-start button,
+.ask-next button {
+  max-width: 100%;
+  height: auto;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-4);
+  white-space: normal;
+  text-align: start;
+  font-weight: 450;
+  border-radius: 999px;
+}
+.ask-start p {
+  flex-basis: 100%;
+  margin-top: var(--space-2);
+}
+.ask-asked {
+  margin-bottom: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.ask-text {
+  font-size: var(--text-2xl);
+  font-weight: 550;
+  line-height: 1.4;
+  letter-spacing: -0.012em;
+  text-wrap: pretty;
+}
+.ask-text[data-long] {
+  font-size: var(--text-lg);
+  font-weight: 450;
+  line-height: 1.6;
+  letter-spacing: 0;
+}
+.ask-text p {
+  overflow-wrap: anywhere;
+}
+.ask-text > * + * {
+  margin-top: var(--space-4);
+}
+.ask-list > p {
+  font-weight: 600;
+}
+.ask-list ul {
+  margin-top: var(--space-1);
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+.ask-list li {
+  overflow-wrap: anywhere;
+}
+.ask-list li::marker {
+  color: var(--foreground-muted);
+}
+.ask-text svg {
+  display: inline;
+  margin-inline-end: var(--space-2);
+  vertical-align: -3px;
+  color: var(--foreground-muted);
+}
+.ask-answer .ask-muted,
+.ask-about {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
+}
+/* Lined up with the text, though its target is larger. */
+.ask-about button {
+  flex: none;
+  margin-block: -10px;
+  margin-inline-start: auto;
+  color: var(--foreground-muted);
+}
+.ask-open {
+  width: fit-content;
+  margin-top: var(--space-4);
+}
+.ask-understood span {
+  color: var(--foreground);
+}
+.ask-citation,
+.ask-number {
+  margin-inline-start: 3px;
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.ask-number {
+  margin-block: 0;
+  margin-inline: 0 var(--space-2);
+}
+.ask-warning {
+  margin-inline-start: var(--space-2);
+  padding-inline: var(--space-2);
+  font-size: var(--text-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.ask-unsupported {
+  border-inline-start: 3px solid var(--foreground-muted);
+  padding-inline-start: var(--space-3);
+}
+.ask-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: var(--space-5);
+}
+.ask-sources {
+  margin-top: var(--space-5);
+}
+.ask-sources h2,
+.ask-sidebar h2 {
+  margin-bottom: var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--foreground-muted);
+}
+.ask-sources ol {
+  padding: 0;
+  list-style: none;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.ask-sources li + li {
+  border-top: 1px solid var(--border);
+}
+.ask-source {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-2) var(--space-4);
+  color: var(--foreground);
+}
+.ask-source:hover {
+  background: var(--surface-2);
+}
+.ask-source > svg {
+  flex-shrink: 0;
+}
+.ask-source-words {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.ask-source-title {
+  font-weight: 550;
+}
+.ask-source-title,
+.ask-source-line {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-next {
+  margin-top: var(--space-5);
+}
+.ask-next svg {
+  color: var(--foreground-muted);
+}
+.ask-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 40px;
+  padding-inline: var(--space-3);
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ask-agent-note {
+  flex-basis: 100%;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.ask-how {
+  margin-top: auto;
+  padding-top: var(--space-10);
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.ask-how summary {
+  width: fit-content;
+  cursor: pointer;
+  padding-block: var(--space-2);
+}
+.ask-how p {
+  max-width: 62ch;
+  margin-top: var(--space-2);
+}
+.ask-how button {
+  display: inline;
+  height: auto;
+  padding: 0;
+  font-size: inherit;
+  text-decoration: underline;
+}
+.ask-sent {
+  max-height: 40vh;
+  overflow-y: auto;
+  padding-inline-start: var(--space-5);
+  list-style: disc;
+}
+.ask-sidebar {
+  padding: var(--space-4);
+}
+.ask-sidebar ul {
+  list-style: none;
+  padding: 0;
+}
+.ask-sidebar li button {
+  justify-content: flex-start;
+  width: 100%;
+  height: auto;
+  padding-block: var(--space-2);
+  white-space: normal;
+  text-align: start;
+  font-weight: 450;
+}
+.ask-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.ask-workspace a:focus-visible,
+.ask-workspace summary:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (max-width: 600px) {
+  .ask-workspace {
+    padding: var(--space-5) var(--space-4) var(--space-6);
+  }
+  .ask-workspace[data-started] {
+    padding-top: var(--space-3);
+  }
+  .ask-workspace > h1 {
+    font-size: var(--text-2xl);
+    margin-bottom: var(--space-4);
+  }
+  /* An iPhone zooms the page into a box whose text is smaller than this. */
+  .ask-question textarea {
+    padding-block: 10px;
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .ask-text {
+    font-size: var(--text-xl);
+  }
+  .ask-text[data-long] {
+    font-size: var(--text-base);
+  }
+  .ask-source {
+    padding-inline: var(--space-3);
+  }
+  .ask-source-app {
+    display: none;
+  }
+}

@@ -1,11 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
-import { Button, IconButton, Input } from "@jeswr/suite-ui";
+import { Button, IconButton, Input, toast } from "@jeswr/suite-ui";
 import { Plus, X } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { requireHttp } from "../../lib/model/rdf";
 import type { StoredTask } from "../../lib/model/store";
 import { attachmentViews } from "../../lib/views/attachments";
+import { UNDO_WINDOW } from "../../state/delayed-delete";
 import { useTasks } from "../../state/tasks-context";
 
 export function TaskAttachments({ stored }: { stored: StoredTask }) {
@@ -18,13 +19,21 @@ export function TaskAttachments({ stored }: { stored: StoredTask }) {
   const revision = useRef(0);
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const refocus = useRef(false);
   const close = () => {
     ++revision.current;
     setAdding(false);
     setDraft("");
     setError("");
-    requestAnimationFrame(() => trigger.current?.focus());
+    refocus.current = true;
   };
+  // Move focus with the render that swaps the form and the button: an animation frame can come
+  // before it, when neither is there to take the focus.
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    (input.current ?? trigger.current)?.focus();
+  });
   return (
     <section className="tsk-attachments" aria-labelledby={`${id}-heading`}>
       <h3 id={`${id}-heading`}>Attachments</h3>
@@ -47,10 +56,26 @@ export function TaskAttachments({ stored }: { stored: StoredTask }) {
                 variant="ghost"
                 disabled={!stored.etag}
                 onClick={() => {
-                  void tasks.updateTask(stored, (task) => {
-                    task.attachments = task.attachments.filter((value) => value !== url);
-                  });
-                  requestAnimationFrame(() => (input.current ?? trigger.current)?.focus());
+                  refocus.current = true;
+                  void tasks
+                    .updateTask(stored, (task) => {
+                      task.attachments = task.attachments.filter((value) => value !== url);
+                    })
+                    .then((saved) => {
+                      if (!saved) return;
+                      toast.success(`Removed '${link.name}'`, {
+                        duration: UNDO_WINDOW,
+                        action: {
+                          label: "Undo",
+                          onClick: () => {
+                            void tasks.updateTask(saved, (task) => {
+                              if (!task.attachments.includes(url))
+                                task.attachments = [...task.attachments, url];
+                            });
+                          },
+                        },
+                      });
+                    });
                 }}
               >
                 <X size={16} aria-hidden="true" />
@@ -125,20 +150,19 @@ export function TaskAttachments({ stored }: { stored: StoredTask }) {
           </div>
         </form>
       ) : (
-        <Button
+        <button
           ref={trigger}
           type="button"
-          variant="ghost"
-          size="sm"
+          className="tsk-ghost"
           disabled={!stored.etag}
           onClick={() => {
+            refocus.current = true;
             setAdding(true);
-            requestAnimationFrame(() => input.current?.focus());
           }}
         >
           <Plus size={16} aria-hidden="true" />
           Add attachment
-        </Button>
+        </button>
       )}
     </section>
   );

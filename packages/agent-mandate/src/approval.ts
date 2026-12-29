@@ -26,6 +26,8 @@ export interface Approval {
   readonly id: string;
   readonly approves: string;
   readonly termsDigest: string;
+  /** `shownProposalDigest` (agent-model) of the proposal that the owner was shown. */
+  readonly shownDigest?: string | undefined;
   readonly expires: string;
   readonly decision: "approve" | "deny";
 }
@@ -57,6 +59,13 @@ function claimText(a: Node, predicate: string): string {
   return term.value;
 }
 
+/** The digest of what was shown; absent from approvals that don't state it. */
+function shownClaim(a: Node): { shownDigest?: string } {
+  return a.values(`${AGENT}shownDigest`).length
+    ? { shownDigest: claimText(a, `${AGENT}shownDigest`) }
+    : {};
+}
+
 /** Constant-work comparison after hashing both arbitrary-length strings to fixed-size digests. */
 async function sameDigest(a: string, b: string): Promise<boolean> {
   const bytes = new TextEncoder();
@@ -82,6 +91,7 @@ export async function issueApproval(approval: Approval, key: KeyPair, now: Date)
   a.setIri(RDF_TYPE, `${AGENT}Approval`);
   a.setIri(`${AGENT}approves`, approval.approves);
   a.setText(`${AGENT}termsDigest`, approval.termsDigest);
+  if (approval.shownDigest !== undefined) a.setText(`${AGENT}shownDigest`, approval.shownDigest);
   a.setText(`${AGENT}expires`, approval.expires);
   a.setText(`${AGENT}decision`, approval.decision);
   const proof = await new DataIntegritySuite("ecdsa-rdfc-2019").sign([...store], {
@@ -106,6 +116,7 @@ export async function readApprovalClaims(
       id,
       approves: a.iri(`${AGENT}approves`),
       termsDigest: claimText(a, `${AGENT}termsDigest`),
+      ...shownClaim(a),
       expires: claimText(a, `${AGENT}expires`),
       decision,
     };
@@ -178,6 +189,7 @@ export async function verifyApproval(
         id: options.id,
         approves: options.proposal,
         termsDigest: options.termsDigest,
+        ...shownClaim(a),
         expires,
         decision,
       },

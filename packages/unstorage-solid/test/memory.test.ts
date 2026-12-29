@@ -38,6 +38,16 @@ describe.each(["solid", "lws"] as const)("KV through StorageClient (%s)", (proto
     await storage.dispose();
   });
 
+  it("lists question marks without aliasing a shorter key through unstorage", async () => {
+    const { storage } = fixture();
+    const keys = ["dir:a", "dir:a%253Fb", "dir:a%3Fb"];
+    for (const key of keys) await storage.setItem(key, key);
+    const listed = (await storage.getKeys()).sort();
+    expect(listed).toEqual(keys);
+    for (const key of listed) expect(await storage.getItem(key)).toBe(key);
+    await storage.dispose();
+  });
+
   it("preserves ETags, content type, date and size in getMeta", async () => {
     const { driver, storage } = fixture();
     await storage.setItem("a", "hello");

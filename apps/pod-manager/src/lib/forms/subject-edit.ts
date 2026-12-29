@@ -17,8 +17,10 @@
  *
  * No React, no DOM, no I/O. `write.ts` wraps this with the conditional PUT.
  */
+import { VCARD_HAS_EMAIL, VCARD_HAS_TELEPHONE } from "@jeswr/solid-task-model";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
+import { ContactDoc, stripScheme as stripContactScheme } from "../contacts.js";
 import {
   type FieldSpec,
   XSD_BOOLEAN,
@@ -225,6 +227,14 @@ export function readFieldValue(
   subject: string,
   spec: FieldSpec,
 ): string {
+  // A DAV contact links to a structured node. Its internal ID is not a
+  // valid email or telephone and would block an unrelated form submission.
+  if (spec.mode === "mailto" && spec.predicate === VCARD_HAS_EMAIL) {
+    return stripContactScheme(new ContactDoc(subject, dataset, DataFactory).emails[0]) ?? "";
+  }
+  if (spec.mode === "tel" && spec.predicate === VCARD_HAS_TELEPHONE) {
+    return stripContactScheme(new ContactDoc(subject, dataset, DataFactory).phones[0]) ?? "";
+  }
   const s = namedNode(subject);
   const p = namedNode(spec.predicate);
   for (const q of dataset.match(s, p, null, null) as Iterable<Quad>) {

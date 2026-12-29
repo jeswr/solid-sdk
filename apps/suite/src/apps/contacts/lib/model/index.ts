@@ -22,7 +22,7 @@ export {
   serializePeopleIndex,
   serializePerson,
 } from "@jeswr/solid-task-model/contacts";
-export { ContactsModel } from "./book";
+export { AddressBookIndexError, ContactsModel } from "./book";
 export {
   BOOK_CLASS,
   CONTACT_CLASS,

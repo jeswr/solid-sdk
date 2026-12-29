@@ -111,6 +111,13 @@
   min-width: 0;
   padding: calc(var(--space-3) / 2) var(--space-3);
 }
+/* However many people are chosen, the search field below them stays in view. */
+.su-chosen {
+  flex: none;
+  max-height: min(14rem, 30dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .su-picker-input {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -124,8 +131,28 @@
   border-radius: var(--radius-lg);
   background: var(--surface);
 }
+/* In the browser's top layer, over what follows and never clipped by a scrolling dialog. The
+   picker sets where; without popover support the list stays in the page, above. */
+.su-contact-list[popover] {
+  position: fixed;
+  inset: auto;
+  box-sizing: border-box;
+  height: auto;
+  margin: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--foreground);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-2);
+}
 .su-contact-list[hidden] {
   display: none;
+}
+/* "No results" keeps its space once the field is left: giving it up would move the button being
+   pressed from under the pointer, and lose the click. */
+.su-people-picker > .su-muted[role="status"][hidden] {
+  display: block;
+  visibility: hidden;
 }
 .su-contact-option,
 .su-person-chip {
@@ -144,6 +171,23 @@
 .su-contact-option:hover {
   background: var(--primary-soft);
   color: var(--primary-soft-foreground);
+}
+/* Somebody who can't be added: found, but quieter than the people who can. */
+.su-contact-option[data-without-account] strong {
+  color: var(--foreground-muted);
+  font-weight: 500;
+}
+.su-instead {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.su-instead p {
+  margin: 0;
 }
 .su-person-chip {
   border: 1px solid var(--border);
@@ -213,7 +257,9 @@
   min-height: var(--control-h);
   display: grid;
   gap: var(--space-1);
-  padding: var(--space-2) var(--space-8) var(--space-2) var(--space-3);
+  padding-block: var(--space-2);
+  padding-inline: var(--space-3) var(--space-8);
+  overflow-wrap: anywhere;
   border-radius: var(--radius-md);
   cursor: pointer;
   outline-offset: -2px;
@@ -228,8 +274,8 @@
 }
 .su-role-indicator {
   position: absolute;
-  right: var(--space-2);
-  top: var(--space-2);
+  inset-inline-end: var(--space-2);
+  inset-block-start: var(--space-2);
 }
 .su-checkbox {
   display: inline-flex;
@@ -372,7 +418,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  text-align: left;
+  text-align: start;
   border: 0;
   padding: 0;
   cursor: pointer;
@@ -414,9 +460,6 @@
   overflow-wrap: anywhere;
 }
 .su-switch {
-  width: var(--space-10);
-  height: var(--space-6);
-  min-height: var(--space-6);
   padding: calc(var(--space-1) / 2);
   background: var(--surface-3);
   border-radius: var(--radius-full);
@@ -433,7 +476,7 @@
   background: var(--foreground-muted);
 }
 .su-switch[data-state="checked"] .su-switch-thumb {
-  margin-left: auto;
+  margin-inline-start: auto;
   background: var(--primary-foreground);
 }
 .su-consequence {
@@ -503,13 +546,8 @@
   :where(.su-people-picker, .su-sheet, .su-confirm, .su-permission) .su-button,
   .su-chip,
   .su-input,
-  .su-checkbox,
-  .su-switch,
   .su-permission-trigger {
     min-height: 44px;
-  }
-  .su-checkbox {
-    min-width: 44px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

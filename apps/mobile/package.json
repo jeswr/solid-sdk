@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "www": "node scripts/prepare-www.ts",
+    "generate:brand": "node scripts/generate-brand.ts",
     "sync": "pnpm run www && cap sync",
     "sync:android": "pnpm run www && cap sync android",
     "sync:ios": "pnpm run www && cap sync ios"
@@ -27,6 +28,6 @@
     "@capacitor/cli": "8.5.3",
     "@types/node": "^25.9.2",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9"
+    "vitest": "^4.1.12"
   }
 }

@@ -153,6 +153,21 @@ describe("conversation state machine", () => {
       limits,
     );
     expect(over.ok ? "ok" : over.reason).toBe("round-limit");
+    const unrelated = transition(
+      s.state,
+      {
+        type: "message",
+        direction: "out",
+        message: msg(
+          "refuse",
+          { ref: p2.id, reason: "no-acceptable-slot" },
+          { conversation: "urn:other" },
+        ),
+        at,
+      },
+      limits,
+    );
+    expect(unrelated).toMatchObject({ ok: false, reason: "protocol-violation" });
     const refused = transition(
       s.state,
       {

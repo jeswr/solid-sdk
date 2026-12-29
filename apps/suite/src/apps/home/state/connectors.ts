@@ -24,6 +24,7 @@ const connectionSchema = z.object({
   mode: z.enum(["demo", "live", "file"]),
   resourceUrls: z.array(z.url()),
   demoResourceUrls: z.array(z.url()).optional(),
+  demoVersions: z.record(z.url(), z.string()).optional(),
 });
 const schema = z.record(z.string(), z.record(z.string(), connectionSchema));
 type Envelope = z.infer<typeof schema>;

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2 (date check)
 /**
  * Amazon orders → Finance (Tier-C file import).
  *
@@ -14,7 +15,9 @@
  * Parsed natively (no dependency). The newest Amazon export is plain CSV; only
  * the very old "order reports" came zipped — we accept the CSV directly.
  */
+
 import { DataFactory, Store } from "n3";
+import { utcDate } from "../core/calendar-date.js";
 import type { FileImportAdapter, FileImportContext, ImportFile } from "../core/file-import.js";
 import { csvRows } from "../core/file-stream.js";
 import { recordFragment } from "../core/slug.js";
@@ -56,6 +59,7 @@ function pick(row: Record<string, string>, names: readonly string[]): string | u
 export const amazonOrdersFileAdapter: FileImportAdapter = {
   vocabMap,
   metadata,
+  paged: true,
   accept: ".csv,text/csv",
   fileHint:
     "Amazon → Account → Request your data → Your Orders. From the export, select the order-history CSV (e.g. Retail.OrderHistory.1.csv).",
@@ -73,6 +77,7 @@ export const amazonOrdersFileAdapter: FileImportAdapter = {
       const orderId = pick(row, FIELD.orderId);
       if (!product && !orderId) continue;
       const key = `${orderId ?? ""}|${product ?? ""}|${pick(row, FIELD.date) ?? ""}`;
+      /* v8 ignore next -- @preserve: a row with neither product nor order id was skipped above */
       const frag = recordFragment(product ?? orderId ?? "order", key);
       const inv = new Invoice(`${doc}#order-${frag}`, store, DataFactory).mark();
       inv.name = product ?? `Order ${orderId}`;
@@ -90,11 +95,15 @@ export const amazonOrdersFileAdapter: FileImportAdapter = {
     }
 
     ctx.progress({ label: "Saving to your pod…", done: 1, total: 1 });
+    // Never empty an earlier import: a file with nothing in it is the wrong file.
+    if (!store.size) return;
     await ctx.write({
       slug: "finance/amazon-orders.ttl",
       category: "finance",
       forClass: CLASSES.Invoice,
       dataset: store,
+      // Another file (an earlier period, another profile) adds to what is stored.
+      writeMode: "merge",
     });
   },
 };
@@ -105,15 +114,13 @@ export function parseDate(raw: string | undefined): Date | undefined {
   const trimmed = raw.trim();
   const iso = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})/);
   if (iso) {
-    const d = new Date(`${iso[1]}-${iso[2]}-${iso[3]}T00:00:00Z`);
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    return utcDate(Number(iso[1]), Number(iso[2]), Number(iso[3]));
   }
   const us = trimmed.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
   if (us) {
     let year = Number(us[3]);
     if (year < 100) year += 2000;
-    const d = new Date(Date.UTC(year, Number(us[1]) - 1, Number(us[2])));
-    return Number.isNaN(d.getTime()) ? undefined : d;
+    return utcDate(year, Number(us[1]), Number(us[2]));
   }
   return undefined;
 }

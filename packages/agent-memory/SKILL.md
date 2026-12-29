@@ -8,6 +8,8 @@ description: Use when implementing or consuming scoped PKG recall, approval-gate
 
 Read README.md and agent DESIGN §7 before changing behavior. Reuse @jeswr/pkg-memory
 for the existing Python-compatible builder; do not fork its UUIDv5 or graph logic.
+./contract is the browser-safe part shared with the owner's app: signed terms, addresses, reading
+and writing one memory, and the approval validity. Never copy its digest or checks elsewhere.
 The root exports createAgentMemory, DEFAULT_MEMORY_SCOPE and types. ./testing
 exports the explicit createMemoryApprovalQueue fake.
 
@@ -27,6 +29,10 @@ claims are SelfReportedExplicit. Everything inferred requires a rule plan. Every
 remember and one-time YAML import is staged and approval-gated. YAML import is
 strict rules: [{id, rule}], with a full source revision and synthetic tests only.
 
+A refusal covers the memory's address, whatever is written there, and beats every approval, for
+good. Look memories up with isRefused, never by digest alone. loadRefused is required and
+must cover the pod and what the host has already seen; never return an empty set on an error.
+
 Verify real signed owner approvals against exact staged bytes and destination;
 a valid deny is a refusal. Validate with real rdf-engine (or injected equivalent)
 before conditional copy/delete, checking approval expiry again after validation.
@@ -36,3 +42,7 @@ conflicting targets and pending edits. Document copy/delete partial completion.
 Use Node >=24, ESM exports, workspace deps, Biome and Vitest. Keep regressions for
 scope/privacy, provenance, signed approvals, real SHACL, race/retry behavior and
 local CSS. Never call live providers or pods or use real credentials in tests.
+
+`MemoryMandate` and `DEFAULT_MEMORY_SCOPE` are re-exported from `@jeswr/pkg-memory`;
+category normalization also uses its shared `memoryCategory`. Recall behavior and
+the default preference-only scope remain the same.

@@ -25,6 +25,10 @@ Storage is **pod-shaped**: one RDF resource per photo under `photos/`, one per
 album under `albums/`, with each container registered in the user's Type Index
 (`schema:Photograph` → `photos/`, `schema:ImageGallery` → `albums/`) so the data
 surfaces in any Type-Index-aware Solid app.
+Registrations go into the private Type Index only, and only after
+`@jeswr/pod-access` shows that index to be the owner's alone (`ownerOnlyVerifier`; pass
+`verifyOwnerOnly` to a store to substitute your own check). Otherwise
+`TypeIndexNotPrivateError` is thrown and `create` writes nothing.
 
 ## How the RDF is handled (house rules)
 
@@ -42,9 +46,9 @@ surfaces in any Type-Index-aware Solid app.
 ```ts
 import { photosStore, albumsStore } from '@jeswr/pod-photos';
 
-// In production, omit fetchImpl — @solid/reactive-authentication patches the
-// global fetch, so authentication (DPoP) is automatic. Tests inject a fetch.
-const photos = photosStore({ podRoot: 'https://alice.example/', webId });
+// Pass the host's pod-auth transport for private pod reads and writes.
+// Omitting fetchImpl uses the unauthenticated global fetch.
+const photos = photosStore({ podRoot: 'https://alice.example/', webId, fetchImpl: auth.fetch });
 
 // Create a photo (registers schema:Photograph → photos/ in the Type Index).
 const { url } = await photos.create({

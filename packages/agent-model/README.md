@@ -8,6 +8,11 @@
 Channel-neutral interaction types, bounded message validation, conversation transitions,
 canonical digests and RDF mappings for the ten pod record families in agent DESIGN §2.4.
 
+Every message kind may carry `authorship: { method: "model-output", onBehalfOf }`.
+The party must match a present `from.onBehalfOf`. Content is still limited to one
+attributed prose reply. The schema cannot tell free text from vocabulary, so it does
+not detect a missing authorship mark.
+
 The local `transmission-settled` conversation event records executor delivery evidence by
 action proposal in `state.transmissions`, including after conversation closure. It does not
 consume a protocol message or change agreement performance outcomes or phase. Protocol
@@ -41,7 +46,8 @@ consumers must never apply another account's scopes or last ingest time to the c
 `accountDescriptorCandidates`, `accountDescriptor` and `accountDescriptorConflict` apply
 that rule: account-specific descriptors for the account's binding win, binding-wide ones are
 the fallback, and several candidates are a conflict rather than a silent choice.
-`accountBinding` maps an inventory channel and provider to the binding identifier.
+`accountBinding` maps an inventory channel and provider to the binding identifier, including
+provider names that differ from it (`telegram_bot` is `telegram`, `atproto` is `bluesky`).
 These fields extend the hand-written RDF mappings; generating the agent records is tracked
 by bead sst-n9iw.
 
@@ -89,3 +95,16 @@ more of `read`, `triage`, `draft`, `send`; omitted fields retain their previous 
 `foldBindingControls(account, verifiedStatements)` to apply matching targets in creation-time,
 then statement-IRI order, starting from the account record. The function performs no
 cryptographic verification and never mutates its inputs.
+
+Pass a third argument, the time in epoch milliseconds, to decide what holds then:
+
+- A field that limits (`disabled` or `none`, or an action set to `false`) counts as soon as it is
+  known, even when its creation time is in the future, and keeps counting after `expires`. Only
+  a later statement that permits the same field ends it. At equal instants the limit wins.
+- A field that permits counts only between its creation and `expires`, and only for the
+  account's own binding. When it lapses, an earlier limit applies again.
+
+`accountAccess(account, statements, at)` turns that into what the agent may do:
+a disabled account allows nothing. `bindingLimits(statement)` returns the part of a statement that outlives its expiry, and
+`latestBindingControls(statements)` the newest statement for each account. Statements that only
+limit are issued with `STANDING_EXPIRY`; older ones that carry a short expiry work the same way.

@@ -76,6 +76,27 @@ describe("Issue wrapper", () => {
     expect(issue.state).toBe("open");
   });
 
+  it("reads an unparseable completion or audit time as absent and keeps it on close (sst-e5c9)", () => {
+    const store = new Store();
+    const issue = new Issue(IRI, store, DataFactory);
+    issue.title = "Legacy";
+    issue.state = "closed";
+    const { namedNode, literal, quad } = DataFactory;
+    const dateTime = namedNode("http://www.w3.org/2001/XMLSchema#dateTime");
+    for (const predicate of [prov("endedAtTime"), dct("modified"), dct("created")]) {
+      store.removeQuads(store.getQuads(namedNode(IRI), namedNode(predicate), null, null));
+      store.addQuad(quad(namedNode(IRI), namedNode(predicate), literal("not-a-date", dateTime)));
+    }
+    expect(issue.endedAt).toBeUndefined();
+    expect(issue.modified).toBeUndefined();
+    expect(issue.created).toBeUndefined();
+    // Closing again never replaces a stored completion time it cannot read.
+    issue.state = "closed";
+    expect(store.getQuads(namedNode(IRI), namedNode(prov("endedAtTime")), null, null).map((q) => q.object.value)).toEqual([
+      "not-a-date",
+    ]);
+  });
+
   it("stamps prov:endedAtTime when closed and clears it on reopen", () => {
     const issue = newIssue();
     issue.status = "done";

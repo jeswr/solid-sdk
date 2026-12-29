@@ -205,11 +205,11 @@ it("never blocks the list or bootstraps ACLs, caps discovery at four, and leaves
   await work;
   expect(max).toBe(4);
   expect(found.mock.calls).toEqual([
-    ["owner", false],
-    ["public", true],
-    ["person", true],
-    ["four", false],
-    ["five", false],
+    ["owner", false, []],
+    ["public", true, []],
+    ["person", true, [BOB]],
+    ["four", false, []],
+    ["five", false, []],
   ]);
   const controller = new AbortController();
   load.mockImplementation(async () => {
@@ -489,11 +489,14 @@ it("does not widen private images during a downgrade or touch images after a ref
   const general = vi.spyOn(memory, "setGeneral");
   await adapter.setPerson(note.url, BOB, "viewer");
   await adapter.setGeneral(note.url, { mode: "link", role: "viewer" });
-  expect(person).toHaveBeenCalledExactlyOnceWith(note.url, BOB, "viewer", { narrowOnly: true });
+  expect(person).toHaveBeenCalledExactlyOnceWith(note.url, BOB, "viewer", {
+    narrowOnly: true,
+    signal: expect.any(AbortSignal),
+  });
   expect(general).toHaveBeenCalledExactlyOnceWith(
     note.url,
     { mode: "link", role: "viewer" },
-    { narrowOnly: true },
+    { narrowOnly: true, signal: expect.any(AbortSignal) },
   );
   person.mockRejectedValueOnce(new ShareError("conflict"));
   const load = vi.spyOn(memory, "load");

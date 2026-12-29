@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
@@ -22,8 +23,9 @@ import {
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { type ConflictChoice, childUrl, uploadFile } from "../lib/operations/operations";
-import { normalizeUploadName } from "../lib/upload";
+import { largeUploadWarning, normalizeUploadName } from "../lib/upload";
 import type { DroppedFile } from "./dropped-files";
+import { leavingOf } from "./leaving";
 
 export type UploadStatus = "queued" | "uploading" | "done" | "conflict" | "failed" | "skipped";
 export type UploadChoice = ConflictChoice | "upload";
@@ -42,8 +44,12 @@ export interface UploadTask {
   readonly status: UploadStatus;
   readonly url?: string;
   readonly error?: string | undefined;
+  /** Advice that does not stop the upload, e.g. a file too large for a single request. */
+  readonly warning?: string | undefined;
   readonly conflictTarget?: DriveItem | undefined;
   readonly missingReplacement?: boolean | undefined;
+  /** What the person chose about a name that was taken. */
+  readonly choice?: UploadChoice | undefined;
 }
 
 export interface UploadQueue {
@@ -165,6 +171,8 @@ export function useUploadQueue(
   client: DriveClient,
   invalidate: (url: string) => void,
   accountScope?: string,
+  /** Keep the content a confirmed replacement overwrites (DRV-13); must not throw. */
+  beforeReplace?: (url: string) => Promise<void>,
 ): UploadQueue {
   const jobs = useRef(new Map<string, Job>());
   const running = useRef(0);
@@ -172,6 +180,8 @@ export function useUploadQueue(
   // it started with, which reauthentication may since have retired.
   const latestPump = useRef<() => void>(() => {});
   const [tasks, setTasks] = useState<UploadTask[]>([]);
+  const replaceHook = useRef(beforeReplace);
+  replaceHook.current = beforeReplace;
 
   const publish = useCallback(
     () => setTasks([...jobs.current.values()].map((job) => job.task)),
@@ -227,6 +237,7 @@ export function useUploadQueue(
         job.policy = automatic ?? "fail";
         patch(id, {
           status: automatic ? "queued" : "conflict",
+          choice: automatic,
           conflictTarget: job.target,
           missingReplacement: job.conflictSeen && !job.target,
         });
@@ -240,6 +251,7 @@ export function useUploadQueue(
           // Persist only this job's history, never an approval or file bytes.
           // Storage failure stops the attempt before any write.
           if (policy !== "skip") rememberJob(job);
+          if (policy === "replace" && target) await replaceHook.current?.(target.url);
           const item = await uploadFile(
             client,
             job.task.folder,
@@ -250,6 +262,7 @@ export function useUploadQueue(
             job.contentType,
           );
           forgetJob(job);
+          if (item) leavingOf(client).back([item.url]);
           patch(
             id,
             item
@@ -325,6 +338,7 @@ export function useUploadQueue(
           storageFailed = true;
           conflictSeen = true;
         }
+        const warning = largeUploadWarning(file.size);
         const job: Job = {
           onChange: options?.onChange,
           contentType: options?.preserveContentType ? file.type : undefined,
@@ -338,7 +352,14 @@ export function useUploadQueue(
           batch,
           task:
             target && !storageFailed
-              ? { id, name: file.name, folder: target, size: file.size, status: "queued" }
+              ? {
+                  id,
+                  name: file.name,
+                  folder: target,
+                  size: file.size,
+                  status: "queued",
+                  ...(warning ? { warning } : {}),
+                }
               : {
                   id,
                   name: file.name,
@@ -377,7 +398,7 @@ export function useUploadQueue(
         ) {
           if (applyToAll) job.batch.choices.set(group, choice);
           job.policy = choice;
-          job.task = { ...job.task, status: "queued" };
+          job.task = { ...job.task, status: "queued", choice };
           job.onChange?.(job.task);
         }
       }
@@ -397,7 +418,12 @@ export function useUploadQueue(
       job.batch = job.batch.retry;
       job.policy = "confirm";
       job.target = undefined;
-      patch(id, { status: "queued", error: undefined, conflictTarget: undefined });
+      patch(id, {
+        status: "queued",
+        error: undefined,
+        conflictTarget: undefined,
+        choice: undefined,
+      });
       pump();
     },
     [patch, pump],

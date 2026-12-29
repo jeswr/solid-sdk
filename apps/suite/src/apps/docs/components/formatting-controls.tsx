@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import { Button, IconButton, Popover, PopoverAnchor, PopoverContent } from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
 import { Minus, Plus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import { focusDocument } from "../editor/focus";
+import { currentFontSize, MAX_PT, MIN_PT, stepFontSize } from "../editor/formatting";
 import {
   colour,
   DOCUMENT_COLOURS,
@@ -12,34 +15,37 @@ import {
   fontSize,
   textColour,
 } from "../lib/editor/styles";
+import { DocsSelect } from "./docs-select";
+
+const FONT_OPTIONS = FONT_FAMILIES.map((font) => ({
+  ...font,
+  style: { fontFamily: font.value },
+}));
 
 export function FontSelect({ editor }: { editor: Editor }) {
   return (
-    <select
-      className="docs-font-select docs-block-select"
-      aria-label="Font family"
+    <DocsSelect
+      label="Font family"
+      className="docs-font-select"
       value={editor.getAttributes("textStyle").fontFamily ?? "var(--font-ui)"}
-      onChange={(event) => {
-        editor.chain().focus().setFontFamily(event.target.value).run();
+      options={FONT_OPTIONS}
+      change={(font) => {
+        editor.chain().setFontFamily(font).run();
       }}
-    >
-      {FONT_FAMILIES.map((font) => (
-        <option key={font.value} value={font.value}>
-          {font.label}
-        </option>
-      ))}
-    </select>
+      done={() => focusDocument(editor)}
+    />
   );
 }
 
 export function FontSizeControl({ editor }: { editor: Editor }) {
-  const current = Number.parseFloat(editor.getAttributes("textStyle").fontSize ?? "11");
+  const current = currentFontSize(editor);
   const [draft, setDraft] = useState(String(current));
   useEffect(() => setDraft(String(current)), [current]);
-  const apply = (value: string) => {
+  const apply = (value: string, refocus = true) => {
     const safe = fontSize(value);
     if (safe) {
-      editor.chain().focus().setFontSize(safe).run();
+      const chain = editor.chain();
+      (refocus ? chain.focus() : chain).setFontSize(safe).run();
       setDraft(String(Number.parseFloat(safe)));
     } else setDraft(String(current));
   };
@@ -49,27 +55,32 @@ export function FontSizeControl({ editor }: { editor: Editor }) {
         variant="ghost"
         size="icon-sm"
         label="Decrease font size"
-        disabled={current <= 6}
+        disabled={current <= MIN_PT}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => apply(String(Math.max(6, current - 1)))}
+        onClick={() => stepFontSize(editor, -1)}
       >
         <Minus aria-hidden="true" size={14} />
       </IconButton>
       <input
         aria-label="Font size in points"
         type="number"
-        min={6}
-        max={96}
+        min={MIN_PT}
+        max={MAX_PT}
         step={0.5}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
-          if (Number(draft) !== current) apply(draft);
+          // Focus has already gone where the person sent it.
+          if (Number(draft) !== current) apply(draft, false);
         }}
         onKeyDown={(event) => {
-          // Typed digits belong to the field, not to an enclosing menu's typeahead or
-          // the toolbar's arrow-key roving; Tab and Escape still reach the menu.
-          if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation();
+          // Typed digits belong to the field, not to an enclosing menu's typeahead; Tab and
+          // Escape still reach the menu. On the toolbar, a number has no caret position to lose:
+          // the keys that move between controls go on to it, and Up and Down change the value.
+          const passes = ["Tab", "Escape"];
+          if (!event.currentTarget.closest('[role="menu"]'))
+            passes.push("ArrowLeft", "ArrowRight", "Home", "End");
+          if (!passes.includes(event.key)) event.stopPropagation();
           if (event.key === "Enter") {
             event.preventDefault();
             apply(draft);
@@ -85,9 +96,9 @@ export function FontSizeControl({ editor }: { editor: Editor }) {
         variant="ghost"
         size="icon-sm"
         label="Increase font size"
-        disabled={current >= 96}
+        disabled={current >= MAX_PT}
         onMouseDown={(event) => event.preventDefault()}
-        onClick={() => apply(String(Math.min(96, current + 1)))}
+        onClick={() => stepFontSize(editor, 1)}
       >
         <Plus aria-hidden="true" size={14} />
       </IconButton>
@@ -109,6 +120,7 @@ export function ColourGrid({
     DOCUMENT_COLOURS.findIndex((token) => token.value === colour(value)),
   );
   const [tab, setTab] = useState(selected);
+  const horizontal = useHorizontalStep();
   const ref = useRef<HTMLDivElement>(null);
   return (
     <>
@@ -121,8 +133,8 @@ export function ColourGrid({
         onKeyDown={(event) => {
           const index = Number((event.target as HTMLElement).dataset.swatch);
           if (!Number.isInteger(index)) return;
-          const delta = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4 }[event.key];
-          if (delta === undefined && event.key !== "Home" && event.key !== "End") return;
+          const delta = { ArrowUp: -4, ArrowDown: 4 }[event.key] ?? horizontal(event.key);
+          if (!delta && event.key !== "Home" && event.key !== "End") return;
           event.preventDefault();
           event.stopPropagation();
           const next =
@@ -130,7 +142,7 @@ export function ColourGrid({
               ? 0
               : event.key === "End"
                 ? DOCUMENT_COLOURS.length - 1
-                : (index + (delta as number) + DOCUMENT_COLOURS.length) % DOCUMENT_COLOURS.length;
+                : (index + delta + DOCUMENT_COLOURS.length) % DOCUMENT_COLOURS.length;
           setTab(next);
           ref.current?.querySelector<HTMLElement>(`[data-swatch="${next}"]`)?.focus();
         }}
@@ -172,19 +184,26 @@ export function ColourPopover({
   editor,
   kind,
   close,
+  anchor,
 }: {
   editor: Editor;
   kind: "color" | "backgroundColor";
   close: () => void;
+  /** The control that opened the palette, which it opens beneath. */
+  anchor?: RefObject<HTMLElement | null>;
 }) {
   const label = kind === "color" ? "Text colour" : "Highlight colour";
   // A click or Tab elsewhere already put focus where the person meant it to go.
   const outside = useRef(false);
   return (
     <Popover open onOpenChange={close}>
-      <PopoverAnchor asChild>
-        <span className="docs-colour-anchor" />
-      </PopoverAnchor>
+      {anchor?.current ? (
+        <PopoverAnchor virtualRef={anchor as RefObject<HTMLElement>} />
+      ) : (
+        <PopoverAnchor asChild>
+          <span className="docs-colour-anchor" />
+        </PopoverAnchor>
+      )}
       <PopoverContent
         aria-label={label}
         className="docs-colour-popover"

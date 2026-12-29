@@ -9,8 +9,13 @@ import { SidebarNav, BottomNav } from "@/components/sidebar-nav";
 import { Brand } from "@/components/brand";
 import { ThemeToggle } from "@/components/theme-toggle";
 import { AccountMenu } from "@/components/account-menu";
-import { Button } from "@/components/ui/button";
-import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import {
+  Button,
+  Sheet,
+  SheetContent,
+  SheetTitle,
+  SheetTrigger,
+} from "@jeswr/suite-ui";
 
 /**
  * The authenticated app frame: persistent sidebar on desktop, a slide-in
@@ -74,7 +79,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 <Menu className="size-5" aria-hidden="true" />
               </Button>
             </SheetTrigger>
-            <SheetContent side="left" className="w-72 p-0">
+            <SheetContent side="left" className="max-h-dvh! w-72 rounded-none! p-0">
               <SheetTitle className="sr-only">Navigation</SheetTitle>
               <div className="flex h-16 items-center px-5">
                 <Brand />

@@ -1,3 +1,6 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // Drive's thin view-model adapter over the SDK role layer. Discovery, WAC/ACP parsing,
@@ -14,10 +17,15 @@ import {
   type RoleGrant,
   type RolesOptions,
   readGrants,
+  readScopedGrants,
   removeGrant,
+  type ScopedGrantSnapshot,
   setGrants,
+  setScopedGrants,
 } from "@jeswr/pod-access/roles";
 import { safeHttpIri } from "@jeswr/rdf-serialize";
+import type { GroupPart } from "../../../../shell/groups/group-sharing";
+import { holdsProfile } from "../../../home/lib/permissions/profile-place";
 import { SharingError } from "./rdf";
 import type { AccessOrigin, SharingRole, SharingSelection, SharingState } from "./types";
 import {
@@ -28,9 +36,11 @@ import {
   UNSUPPORTED_SYSTEM,
   usesEssModes,
   verifyAccess,
+  verifyScopedAccess,
 } from "./verify";
 
 export interface SharingSession {
+  active?(): boolean;
   readonly fetch: typeof globalThis.fetch;
   readonly storageUrl: string;
   readonly webId: string;
@@ -45,6 +55,10 @@ export interface SharingSnapshot {
   readonly readOnly?: string;
   /** A folder whose contents' effective access differs from the folder's own access. */
   readonly contentsDiffer: boolean;
+  /** An application may coordinate this item with companion resources. */
+  readonly notice?: string;
+  readonly needsSave?: boolean;
+  readonly groupPart?: GroupPart;
 }
 
 const CONFLICT_RELOADED =
@@ -89,7 +103,7 @@ export class SharingIncompleteError extends Error {
 }
 
 export const CONTENTS_DIFFER =
-  "Items inside that have their own sharing won't change. Open an item's sharing to change it.";
+  "Items inside that have their own sharing aren't shared with people you add here. Access given directly on an item stays. Open an item's sharing to change it.";
 const PARTIAL_SCOPE =
   "This folder has different sharing for the folder and its contents. Use a sharing tool that supports separate folder and contents permissions.";
 const NOT_SAVED = "Permissions were not saved.";
@@ -183,19 +197,22 @@ function key(grant: RoleGrant): string {
 export function toSharingState(grants: readonly RoleGrant[]): SharingState {
   const people = new Map<string, RoleGrant[]>();
   const anonymous: RoleGrant[] = [];
+  const groups: string[] = [];
   for (const grant of grants) {
     if (grant.agent.type === "webid")
       people.set(key(grant), [...(people.get(key(grant)) ?? []), grant]);
     else if (grant.agent.type === "public") anonymous.push(grant);
+    else if (grant.agent.type === "group") groups.push(grant.agent.id);
     else
       throw new SharingError(
-        "Sharing with groups, apps or all signed-in users can't be shown in this dialog",
+        "Sharing with apps or all signed-in users can't be shown in this dialog",
       );
   }
   const general = anonymous.length ? highest(anonymous) : undefined;
   if (general === "commenter" || general === "owner")
     throw new SharingError("Anonymous permissions exceed the sharing model");
   return {
+    ...(groups.length ? { groups: [...new Set(groups)].sort() } : {}),
     people: [...people.keys()].sort().map((webId) => {
       const rows = people.get(webId) as RoleGrant[];
       return { webId, role: highest(rows), ...origin(rows) };
@@ -217,18 +234,28 @@ export async function loadSharing(
 ): Promise<SharingSnapshot> {
   return (await readSharing(session, resource)).snapshot;
 }
+/** Read through a recording fetch; a refused read is mapped with the documents it saw. */
+async function recorded<T>(
+  session: SharingSession,
+  resource: string,
+  read: (url: string, options: RolesOptions) => Promise<T>,
+): Promise<{ recorder: ReturnType<typeof recordAccess>; grants: T }> {
+  const recorder = recordAccess(session.fetch);
+  try {
+    return {
+      recorder,
+      grants: await read(resource, options({ ...session, fetch: recorder.fetch }, resource)),
+    };
+  } catch (error) {
+    throw loadError(error, await recorder.documents(resource).catch(() => []));
+  }
+}
 /** `loadSharing`, plus the access documents' validators for binding a follow-up write. */
 async function readSharing(
   session: SharingSession,
   resource: string,
 ): Promise<{ snapshot: SharingSnapshot; pins: ReadonlyMap<string, string> }> {
-  const recorder = recordAccess(session.fetch);
-  let grants: GrantSnapshot;
-  try {
-    grants = await readGrants(resource, options({ ...session, fetch: recorder.fetch }, resource));
-  } catch (error) {
-    throw loadError(error, await recorder.documents(resource).catch(() => []));
-  }
+  const { recorder, grants } = await recorded(session, resource, readGrants);
   const state = toSharingState(grants.grants);
   const { contentsDiffer } = await verifyAccess(
     resource,
@@ -288,6 +315,17 @@ function onlyPending(
   });
 }
 
+/** Taking everyone off a folder leaves the account's profile in it readable: signing in needs it. */
+async function keepProfile(session: SharingSession, folder: string): Promise<void> {
+  if (!holdsProfile(folder, session.webId)) return;
+  try {
+    const { keepProfileReadable } = await import("../../../home/lib/permissions/public-profile");
+    await keepProfileReadable(session);
+  } catch (cause) {
+    throw new SharingError((cause as Error).message, { cause });
+  }
+}
+
 export interface SharingPlan {
   /** The full grant set for `setGrants`; removed principals are omitted. */
   readonly grants: RoleGrant[];
@@ -313,7 +351,9 @@ export function toGrants(
   }
   const rows = (id: string) => snapshot.grants.grants.filter((grant) => key(grant) === id);
   const current = new Map(snapshot.state.people.map((person) => [person.webId, person]));
-  const grants: RoleGrant[] = [];
+  const grants: RoleGrant[] = snapshot.grants.grants.filter(
+    (grant) => grant.agent.type === "group",
+  );
   const removals: AgentRef[] = [];
   let changed = false;
   for (const webId of new Set([...current.keys(), ...selected.keys()])) {
@@ -371,10 +411,16 @@ export async function applySharing(
     throw new SharingError(snapshot.readOnly ?? "Only an owner can change sharing");
   const plan = toGrants(session, snapshot, selection);
   if (!plan) return snapshot;
+  if (snapshot.state.link !== "none" && generalChoice(selection) === "none")
+    await keepProfile(session, snapshot.resource);
   let writing = false;
-  const fetch: typeof globalThis.fetch = (input, init) => {
-    if (init?.method === "PUT") writing = true;
-    return session.fetch(input, init);
+  let uncertain = false;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (init?.method !== "PUT") return session.fetch(input, init);
+    writing = true;
+    const response = await session.fetch(input, init);
+    uncertain = response.status >= 500 || response.status === 408;
+    return response;
   };
   const mutation = { ...options({ ...session, fetch }, snapshot.resource), webId: session.webId };
   let failure: unknown;
@@ -392,6 +438,13 @@ export async function applySharing(
       throw new SharingConflictError(
         await loadSharing(session, snapshot.resource).catch(() => undefined),
       );
+    // A proxy error can arrive after the pod accepted the change. Only
+    // report a refusal if a fresh read still shows the previous access.
+    if (uncertain) {
+      const fresh = await loadSharing(session, snapshot.resource).catch(() => undefined);
+      if (!fresh || unmet(fresh.state, snapshot.state).length)
+        throw new SharingRefreshError(failure, false);
+    }
     throw saveError(failure, writing);
   }
   // From here on part of the selection may already be stored, so every failure is reported
@@ -438,4 +491,251 @@ export async function applySharing(
       failures.length ? { cause: failures[0] } : undefined,
     );
   return fresh;
+}
+
+/** Whether a load failed only because the folder's own and contents access differ. */
+export function isPartialScope(error: unknown): boolean {
+  const cause = error instanceof SharingError ? error.cause : error;
+  return isRoleError(cause) && cause.code === "partial-scope";
+}
+
+/** A group's access on one scope. */
+export interface GroupAccess extends AccessOrigin {
+  readonly id: string;
+  readonly role: SharingRole;
+}
+/** The access a selection asks for a group; an omitted group loses its access. */
+export interface GroupChoice {
+  readonly id: string;
+  readonly role: SharingRole;
+}
+/** Project a scope's group grants, one entry per group at its highest role. */
+export function groupAccess(grants: readonly RoleGrant[]): GroupAccess[] {
+  const groups = new Map<string, RoleGrant[]>();
+  for (const grant of grants)
+    if (grant.agent.type === "group")
+      groups.set(grant.agent.id, [...(groups.get(grant.agent.id) ?? []), grant]);
+  return [...groups.keys()].sort().map((id) => {
+    const rows = groups.get(id) as RoleGrant[];
+    return { id, role: highest(rows), ...origin(rows) };
+  });
+}
+
+/** A folder's access shown separately for the folder itself and for the items inside it. */
+export interface ScopedSharingSnapshot {
+  readonly commentFolder?: string;
+  readonly resource: string;
+  readonly grants: ScopedGrantSnapshot;
+  readonly folder: SharingState;
+  readonly contents: SharingState;
+  /** Group access per scope; the people and general access are in `folder` and `contents`. */
+  readonly groups: {
+    readonly folder: readonly GroupAccess[];
+    readonly contents: readonly GroupAccess[];
+  };
+  /** The user owns the folder itself. */
+  readonly canManage: boolean;
+  /** The user also owns the items inside; without it only aligning them to the folder works. */
+  readonly ownsContents: boolean;
+}
+export interface ScopedSharingSelection {
+  readonly folder: SharingSelection;
+  readonly contents: SharingSelection;
+  /** Group access per scope. Omitted, each scope keeps its group rows as they are. */
+  readonly groups?: {
+    readonly folder: readonly GroupChoice[];
+    readonly contents: readonly GroupChoice[];
+  };
+}
+/** A per-scope save the pod took, but whose reloaded access differs from what was chosen. */
+export class ScopedSharingIncompleteError extends Error {
+  constructor(
+    readonly snapshot: ScopedSharingSnapshot,
+    readonly unchanged: readonly string[],
+  ) {
+    super(
+      `Sharing wasn't saved as chosen for ${unchanged.join(", ")}. The current access is shown; review it and try again.`,
+    );
+  }
+}
+
+/** Read a folder's access per scope; access the projection dropped fails closed. */
+export async function loadScopedSharing(
+  session: SharingSession,
+  resource: string,
+  commentFolder?: string,
+): Promise<ScopedSharingSnapshot> {
+  const { recorder, grants } = await recorded(session, resource, (url, options) =>
+    readScopedGrants(url, commentFolder ? { ...options, commentFolder } : options),
+  );
+  const folder = toSharingState(grants.folder);
+  const contents = toSharingState(grants.contents);
+  await verifyScopedAccess(
+    resource,
+    () => recorder.documents(resource),
+    grants.folder,
+    grants.contents,
+    commentFolder,
+  );
+  const owns = (state: SharingState) =>
+    state.people.some((p) => p.webId === session.webId && p.role === "owner");
+  return {
+    resource,
+    grants,
+    ...(commentFolder ? { commentFolder } : {}),
+    folder,
+    contents,
+    groups: { folder: groupAccess(grants.folder), contents: groupAccess(grants.contents) },
+    canManage: owns(folder),
+    ownsContents: owns(contents),
+  };
+}
+
+/** The full grant set for one scope: unchanged rows verbatim, changed ones re-planned. */
+function scopeGrants(
+  session: SharingSession,
+  snapshot: ScopedSharingSnapshot,
+  scope: "folder" | "contents",
+  selection: SharingSelection,
+  groups: readonly GroupChoice[] | undefined,
+): RoleGrant[] {
+  const view: SharingSnapshot = {
+    resource: snapshot.resource,
+    grants: {
+      url: snapshot.resource,
+      grants: snapshot.grants[scope],
+      version: snapshot.grants.version,
+    },
+    state: snapshot[scope],
+    canManage: snapshot.canManage,
+    contentsDiffer: true,
+  };
+  const plan = toGrants(session, view, selection);
+  // setScopedGrants takes the full set, so an omitted principal is removed directly. An
+  // unchanged scope is still sent: its raw modes may differ from its roles (Write without
+  // Append, say), and the SDK rewrites only rules whose modes differ from the roles given.
+  const grants = plan ? plan.grants : snapshot.grants[scope];
+  return groups
+    ? [
+        ...grants.filter((g) => g.agent.type !== "group"),
+        ...groupGrants(snapshot.grants[scope], groups),
+      ]
+    : grants;
+}
+
+/**
+ * A scope's group rows for the chosen group access: unchanged groups keep their rows
+ * verbatim. As for people, inherited and owner rows are read-only here and no group is
+ * given owner access (Control).
+ */
+function groupGrants(rows: readonly RoleGrant[], groups: readonly GroupChoice[]): RoleGrant[] {
+  const current = new Map(groupAccess(rows).map((group) => [group.id, group]));
+  const wanted = new Map<string, SharingRole>();
+  for (const group of groups) {
+    if (current.get(group.id)?.role !== group.role && safeHttpIri(group.id) !== group.id)
+      throw new SharingError("Enter a valid group identifier");
+    if (wanted.has(group.id)) throw new SharingError("Duplicate group identifier");
+    wanted.set(group.id, group.role);
+  }
+  const grants: RoleGrant[] = [];
+  for (const id of new Set([...current.keys(), ...wanted.keys()])) {
+    const before = current.get(id);
+    const role = wanted.get(id);
+    if (before?.role === role) {
+      grants.push(...rows.filter((row) => row.agent.type === "group" && row.agent.id === id));
+      continue;
+    }
+    if (before?.role === "owner" || role === "owner")
+      throw new SharingError("Owner rows are read-only");
+    if (before?.inherited) throw new SharingError("Inherited access must be changed at its source");
+    if (role) grants.push({ agent: { type: "group", id }, role, inherited: false, source: "" });
+  }
+  return grants;
+}
+/** Groups whose access in `actual` is not the access `wanted` asked for. */
+function unmetGroups(actual: readonly GroupAccess[], wanted: readonly GroupChoice[]): string[] {
+  const roles = (list: readonly GroupChoice[]) => new Map(list.map((g) => [g.id, g.role]));
+  const a = roles(actual);
+  const w = roles(wanted);
+  return [...new Set([...a.keys(), ...w.keys()])]
+    .filter((id) => a.get(id) !== w.get(id))
+    .sort()
+    .map((id) => `group ${id}`);
+}
+
+/**
+ * Apply a per-scope selection in one conditional write, and report success only when the
+ * reloaded access matches both scopes. `changed` is whether anything was written.
+ */
+export async function applyScopedSharing(
+  session: SharingSession,
+  snapshot: ScopedSharingSnapshot,
+  selection: ScopedSharingSelection,
+): Promise<{ snapshot: ScopedSharingSnapshot; changed: boolean }> {
+  if (!snapshot.canManage) throw new SharingError("Only an owner can change sharing");
+  const folder = scopeGrants(
+    session,
+    snapshot,
+    "folder",
+    selection.folder,
+    selection.groups?.folder,
+  );
+  const contents = scopeGrants(
+    session,
+    snapshot,
+    "contents",
+    selection.contents,
+    selection.groups?.contents,
+  );
+  if (snapshot.contents.link !== "none" && generalChoice(selection.contents) === "none")
+    await keepProfile(session, snapshot.resource);
+  let writing = false;
+  const fetch: typeof globalThis.fetch = (input, init) => {
+    if (init?.method === "PUT") writing = true;
+    return session.fetch(input, init);
+  };
+  let failure: unknown;
+  try {
+    const result = await setScopedGrants(
+      snapshot.resource,
+      { folder, contents },
+      {
+        ...options({ ...session, fetch }, snapshot.resource),
+        ...(snapshot.commentFolder ? { commentFolder: snapshot.commentFolder } : {}),
+        webId: session.webId,
+        expected: snapshot.grants,
+      },
+    );
+    failure = result.failed[0]?.error;
+  } catch (error) {
+    failure = error;
+  }
+  if (failure !== undefined) {
+    if (isRoleError(failure) && failure.code === "conflict") throw new SharingConflictError();
+    // Once a write was sent, its outcome is unknown whatever the error says.
+    if (writing) throw new SharingRefreshError(failure, false);
+    throw saveError(failure, false);
+  }
+  // Nothing to write: the snapshot passed the version check, so it is still current.
+  if (!writing) return { snapshot, changed: false };
+  let fresh: ScopedSharingSnapshot;
+  try {
+    fresh = await loadScopedSharing(session, snapshot.resource, snapshot.commentFolder);
+  } catch (cause) {
+    throw new SharingRefreshError(cause);
+  }
+  // Groups count too: a save that left group access other than chosen is not "saved".
+  const wanted = selection.groups ?? snapshot.groups;
+  const unchanged = [
+    ...[
+      ...unmet(fresh.folder, selection.folder),
+      ...unmetGroups(fresh.groups.folder, wanted.folder),
+    ].map((id) => `${id} (this folder)`),
+    ...[
+      ...unmet(fresh.contents, selection.contents),
+      ...unmetGroups(fresh.groups.contents, wanted.contents),
+    ].map((id) => `${id} (items inside)`),
+  ];
+  if (unchanged.length) throw new ScopedSharingIncompleteError(fresh, unchanged);
+  return { snapshot: fresh, changed: true };
 }

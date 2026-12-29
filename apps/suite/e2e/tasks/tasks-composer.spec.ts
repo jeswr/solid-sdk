@@ -1,17 +1,22 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY GPT-6.3 Astra
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
-import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { encodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
+import { savedPod } from "../demo-storage";
+import { historySettled } from "../history";
+import { importSampleMailbox, openThread } from "../mail/helpers";
 
 const root = "https://alice.demo.pod/";
 const inbox = `${root}tasks/projects/inbox.ttl`;
 const home = `${root}tasks/projects/home.ttl`;
-const placeholder = "Add a task… e.g. Pay rent tomorrow 5pm #Home @bills p2 every month";
+const placeholder = "Add a task… e.g. Pay rent Friday 5pm p2";
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
 test.beforeEach(async ({ page }) => {
   await page.route("**/__composer-reset", (route) =>
@@ -29,6 +34,8 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__composer-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 async function accessible(page: Page) {
   const { violations } = await new AxeBuilder({ page }).analyze();
@@ -39,45 +46,8 @@ async function accessible(page: Page) {
   ).toEqual([]);
   expect(await page.locator("body").evaluate((body) => body.scrollWidth <= innerWidth)).toBe(true);
 }
-/** Inspect the durable demo pod through its own fetch implementation and the app's RDF model. */
-async function podSnapshot(page: Page) {
-  const snapshot = await page.evaluate(async (storageRoot) => {
-    const snapshot = await new Promise<DemoPodSnapshot>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const read = db.transaction("pods").objectStore("pods").get(storageRoot);
-        read.onsuccess = () => {
-          resolve(read.result.snapshot);
-          db.close();
-        };
-        read.onerror = () => {
-          reject(read.error);
-          db.close();
-        };
-      };
-    });
-    return {
-      ...snapshot,
-      resources: snapshot.resources.map(
-        ([url, resource]) => [url, { ...resource, body: Array.from(resource.body) }] as const,
-      ),
-    };
-  }, root);
-  return createDemoPod({
-    root,
-    snapshot: {
-      ...snapshot,
-      resources: snapshot.resources.map(([url, resource]) => [
-        url,
-        { ...resource, body: new Uint8Array(resource.body) },
-      ]),
-    },
-  });
-}
 async function readTasks(page: Page, project = inbox) {
-  const pod = await podSnapshot(page);
+  const pod = await savedPod(page);
   const container = project.replace(/\.ttl$/, "/");
   const resources = pod
     .snapshot()
@@ -104,14 +74,79 @@ async function openInbox(page: Page) {
   return input;
 }
 
+test("a second Mail suggestion keeps my first task edits when tab storage is full", async ({
+  page,
+}) => {
+  await importSampleMailbox(page);
+  const garden = await page
+    .locator("tr[data-thread]")
+    .filter({ hasText: "Saturday at the garden" })
+    .getAttribute("data-thread");
+  if (!garden) throw new Error("Missing second message");
+  const title = page.getByPlaceholder(placeholder, { exact: true });
+  const description = page.getByRole("textbox", { name: "Description", exact: true });
+  const suggest = async () => {
+    await page.getByRole("button", { name: "More about this message", exact: true }).last().click();
+    await page.getByRole("menuitem", { name: "Add to Tasks", exact: true }).click();
+    await expect(page).toHaveURL(/\/tasks\/inbox$/);
+    await expect(description).toHaveValue(/^From this email:/);
+  };
+  await openThread(page, "Dinner on Friday?");
+  await suggest();
+  await title.fill("Confirm dinner plans");
+  await description.fill("Ask Jo about the train");
+  await expect
+    .poll(() => page.evaluate(() => Object.values(sessionStorage).join(" ")))
+    .toContain("Ask Jo about the train");
+
+  // Quota failures still allow reads and removals. Mail can hand over its
+  // one-use reference, but Tasks cannot move an earlier draft to another key.
+  await page.addInitScript(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (this === sessionStorage && key.startsWith("suite.tasks.draft."))
+        throw new DOMException("Storage full", "QuotaExceededError");
+      write.call(this, key, value);
+    };
+  });
+  await page.goto(`/mail/t/${encodeRef(garden)}`);
+  await suggest();
+  await expect(title).toHaveValue(/Saturday at the garden/);
+  await title.press("Escape");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Discard", exact: true }).click();
+  await expect(title).toBeHidden();
+  await page.reload();
+  await expect(
+    page.getByRole("heading", { name: "Your Inbox is empty", exact: true }),
+  ).toBeVisible();
+  await page.keyboard.press("q");
+  await expect(title).toHaveValue("Confirm dinner plans");
+  await expect(description).toHaveValue("Ask Jo about the train");
+  await title.press("Enter");
+  await expect(title).toHaveValue("");
+  await expect
+    .poll(async () => (await readTasks(page)).map((task) => [task.title, task.description]))
+    .toEqual([["Confirm dinner plans", "Ask Jo about the train"]]);
+});
+
 test("scenario 1: parses quick add, creates Home and its label before saving, then restores the Inbox context", async ({
   page,
 }) => {
   const input = await openInbox(page);
   await input.fill("Pay rent tomorrow 5pm #Home @bills p2");
   const chips = page.getByRole("group", { name: "Task properties" });
-  for (const label of ["Due Tomorrow 17:00", "Create project 'Home'", "@bills", "P2"])
+  for (const label of ["Due Tomorrow 17:00", "@bills", "P2"])
     await expect(chips.getByText(label, { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Project", exact: true })).toContainText(
+    "Create project 'Home'",
+  );
+  // The words it understood are marked in the title itself.
+  await expect(page.locator(".tsk-title-highlight mark")).toHaveText([
+    "tomorrow 5pm",
+    "#Home",
+    "@bills",
+    "p2",
+  ]);
   await accessible(page);
   await input.press("Enter");
   await expect(input).toHaveValue("");
@@ -126,7 +161,7 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(task?.project).toBe(`${home}#this`);
   expect(task?.allDay).toBeUndefined();
   expect(task?.dueDate?.getUTCHours()).toBe(17);
-  const pod = await podSnapshot(page);
+  const pod = await savedPod(page);
   const response = await pod.fetch(home);
   const tracker = new TaskTracker(
     `${home}#this`,
@@ -137,10 +172,13 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(label?.id).toBe(`${home}#label-bills`);
   expect(task?.types.has(label?.id ?? "missing")).toBe(true);
   expect(await readTasks(page)).toHaveLength(0);
-  await expect(page.locator(".ish-sidebar").locator('a[href="/tasks/inbox"]')).toContainText("0");
-  await expect(
-    page.locator(".ish-sidebar").locator(`a[href="/tasks/p/${encodeRef(home)}"]`),
-  ).toContainText("1");
+  // The desktop sidebar stays beside the composer; on a phone it is a closed drawer.
+  if ((page.viewportSize()?.width ?? 1280) >= 1024) {
+    const side = page.locator(".suite-sidebar-slot");
+    // An empty list shows no number.
+    await expect(side.locator('a[href="/tasks/inbox"]')).toHaveText("Inbox");
+    await expect(side.locator(`a[href="/tasks/p/${encodeRef(home)}"]`)).toContainText("1");
+  }
   await input.fill("Buy milk today p1");
   await input.press("Enter");
   await expect(input).toHaveValue("");
@@ -151,6 +189,7 @@ test("scenario 1: parses quick add, creates Home and its label before saving, th
   expect(next?.project).toBe(`${inbox}#this`);
   expect(next?.types.has(`${inbox}#label-bills`)).toBe(false);
   await input.press("Escape");
+  await historySettled(page);
   await page.goto(`/tasks/p/${encodeRef(home)}`);
   await expect(page.getByRole("link", { name: "Pay rent", exact: true })).toBeVisible();
   await accessible(page);
@@ -241,14 +280,14 @@ test("date presets, priority and reminders mirror chips; Today opens a responsiv
   await page.getByRole("button", { name: "Priority P4", exact: true }).click();
   await page.getByRole("menuitemradio", { name: "P2", exact: true }).click();
   await page.getByRole("button", { name: "Reminder", exact: true }).click();
-  await page.getByRole("menuitemradio", { name: "1 hour before", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "On the day at 09:00", exact: true }).click();
   await accessible(page);
   await input.press("Enter");
   await expect(input).toHaveValue("");
   const [task] = await readTasks(page);
   expect(task?.priority).toBe("medium");
   expect(task?.allDay).toBeTruthy();
-  expect(task?.reminders[0]?.offset).toBe("-PT1H");
+  expect(task?.reminders[0]?.offset).toBe("PT9H");
   await input.press("Escape");
   await expect(dialog).toBeHidden();
   await expect(page).toHaveURL("/tasks/today");
@@ -263,13 +302,16 @@ test("sidebar and shell create keep the current view; a small paste saves withou
     page.getByRole("heading", { name: "Nothing completed yet", exact: true }),
   ).toBeVisible();
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const nav = page.getByRole("navigation", { name: "Tasks", exact: true });
-  await nav.getByRole("button", { name: "Add task", exact: true }).click();
+  await nav.getByRole("button", { name: "New task", exact: true }).click();
   const input = page.getByPlaceholder(placeholder);
   await expect(input).toBeFocused();
   await expect(page).toHaveURL("/tasks/completed");
+  // On a phone the drawer closes as the composer opens.
+  if ((page.viewportSize()?.width ?? 1280) < 1024) await expect(nav).toBeHidden();
   await input.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.keyboard.press("c");
   await expect(input).toBeFocused();
   await input.fill("Manual labels");

@@ -11,10 +11,25 @@ import { Store } from 'n3';
 import type { z } from 'zod';
 
 // @public
+export const AUDITED_READ_HINTS: ToolHints;
+
+// @public (undocumented)
+export const CARD_REDACTION = "[card number removed]";
+
+// @public
+export type ChatPodConfig = Omit<SolidMcpConfig, "fetch"> & {
+    fetch?: typeof fetch;
+};
+
+// @public
+export function cliClientIri(config: Pick<CliConfig, "clientIri">): string | undefined;
+
+// @public
 export interface CliConfig {
     account?: string;
     // (undocumented)
     clientId?: string;
+    clientIri?: unknown;
     // (undocumented)
     clientSecret?: string;
     // (undocumented)
@@ -29,14 +44,20 @@ export interface CliConfig {
     webId?: string;
 }
 
+// @public (undocumented)
+export type ContextDiscoveryReason = "ambiguous_registration" | "registration_outside_pod" | "registration_container" | "malformed_registration" | "pointer_acl_untrusted" | "type_index_unreadable";
+
 // @public
-export function createChatPodPort(config: SolidMcpConfig, pod?: PodPort): ChatPodPort;
+export function createChatPodPort(config: ChatPodConfig, pod?: PodPort): ChatPodPort;
 
 // @public
 export function createCliFetch(config: CliConfig, fetchImpl?: typeof fetch): Promise<typeof fetch>;
 
 // @public
 export function createContextToolRegistry(pod: PodPort): readonly PodTool[];
+
+// @public
+export function createEverydayTools(pod: PodPort, readOnly?: boolean, timeZone?: string): readonly PodTool[];
 
 // @public
 export function createFetchPodPort(input: SolidMcpConfig): PodPort;
@@ -105,10 +126,17 @@ export type PodEntry = Pick<PodChild, "url" | "isContainer"> & Partial<Omit<PodC
 // @public
 export interface PodHeadResult {
     acl?: string;
+    aclError?: boolean;
+    acr?: string[];
+    auxiliaryResources?: readonly string[];
+    describedby?: string[];
+    exists?: boolean;
+    wacAllow?: string;
 }
 
 // @public
 export interface PodPort {
+    audience?(url: string, owner: string): Promise<"private" | "shared" | "unverifiable">;
     delete(url: string, cond?: PodConditions): Promise<void>;
     head?(url: string): Promise<PodHeadResult>;
     list(container: string): Promise<PodEntry[]>;
@@ -133,6 +161,7 @@ export interface PodReadResult {
     etag?: string;
     isContainer?: boolean;
     url?: string;
+    wacAllow?: string;
 }
 
 // @public
@@ -146,13 +175,18 @@ export type PodSource = SolidMcpConfig | PodPort;
 // @public
 export interface PodTool {
     aliases: readonly string[];
+    annotations: ToolHints;
     description: string;
     handler(input: unknown): Promise<CallToolResult>;
     inputSchema: z.ZodObject;
     name: string;
+    outputSchema?: z.ZodObject;
     readOnly: boolean;
     title: string;
 }
+
+// @public
+export const READ_HINTS: ToolHints;
 
 // @public
 export function readRdf(source: PodSource, url: string): Promise<ReadRdfResult>;
@@ -160,6 +194,7 @@ export function readRdf(source: PodSource, url: string): Promise<ReadRdfResult>;
 // @public
 export interface ReadRdfResult {
     dataset: Store;
+    etag?: string;
     turtle: string;
 }
 
@@ -209,6 +244,15 @@ export interface SearchOptions {
 }
 
 // @public
+export function serverInstructions(readOnly: boolean): string;
+
+// @public
+export function setupSharedContext(pod: PodPort, options: {
+    webId: string;
+    initialText?: string;
+}): Promise<SharedContextSetupResult>;
+
+// @public
 export const SHARED_CONTEXT_PATH = "agent/context/shared-context.md";
 
 // @public
@@ -219,10 +263,29 @@ export type SharedContextResult = {
     etag?: string;
     text: string;
     redactedCardNumbers: number;
+    aclVerified: boolean;
 } | {
     status: "not_found";
     url: string;
     setup: string;
+} | {
+    status: "error";
+    reason: ContextDiscoveryReason;
+} | {
+    status: "untrusted";
+    url: string;
+    reason: "public_write" | "acl_unverifiable";
+};
+
+// @public
+export type SharedContextSetupResult = {
+    status: "created" | "already_exists";
+    url: string;
+    registered: boolean;
+} | {
+    status: "error";
+    reason: ContextDiscoveryReason | "foreign_registration" | "setup_failed";
+    setup?: string;
 };
 
 // @public
@@ -232,6 +295,7 @@ export function sharedContextUrl(root: string): string;
 export interface SolidMcpConfig {
     fetch: typeof fetch;
     podRoot: string;
+    publicFetch?: typeof fetch;
     readOnly?: boolean;
     searchLimits?: {
         maxDepth?: number;
@@ -249,15 +313,27 @@ export type SolidMcpServerConfig = ((SolidMcpConfig & {
     readOnly?: boolean;
 }) & {
     clientInfo?: MemoryClientInfo;
+    timeZone?: string;
 };
 
 // @public
-export function writeResource(source: PodSource, url: string, content: string, contentType: string): Promise<{
+export type ToolHints = {
+    readOnlyHint: true;
+    openWorldHint: boolean;
+} | {
+    readOnlyHint: false;
+    destructiveHint: boolean;
+    idempotentHint: boolean;
+    openWorldHint: boolean;
+};
+
+// @public
+export function writeResource(source: PodSource, url: string, content: string, contentType: string, ifMatch?: string): Promise<{
     url: string;
     etag?: string;
 }>;
 
 // @public
-export function writesEnabled(config: SolidMcpConfig): boolean;
+export function writesEnabled(config: Pick<SolidMcpConfig, "readOnly">): boolean;
 
 ```

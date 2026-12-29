@@ -1,7 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { evaluateIntent } from "@jeswr/agent-mandate";
-import { type ActionProposal, digestOf, type PodRecord, recordToTurtle } from "@jeswr/agent-model";
+import {
+  type ActionProposal,
+  decisionCovers,
+  digestOf,
+  type PodRecord,
+  recordToTurtle,
+} from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import type { Page } from "@playwright/test";
 import { auditHeadToTurtle, auditToTurtle, sealAudit } from "../../src/apps/agent/lib/audit";
@@ -126,22 +133,28 @@ export function daemonDouble(page: Page) {
     await audit(proposal, refusal ?? "sent", approval?.id);
     return refusal ?? status;
   };
+  const draftProposal = async (
+    slug: string,
+    overrides: Partial<ActionProposal> = {},
+  ): Promise<ActionProposal> => {
+    const now = Date.now();
+    const source =
+      loadedRecords(await readProposals(client))[0] ?? exampleRecords["action-proposal"];
+    return {
+      ...source,
+      ...overrides,
+      id: client.paths.resolveSlug("proposals", slug),
+      state: "proposed",
+      createdAt: new Date(now).toISOString(),
+      validUntil: new Date(now + 86400000).toISOString(),
+    };
+  };
   return {
     fetch,
     client,
     write,
     async propose(slug: string, overrides: Partial<ActionProposal> = {}) {
-      const now = Date.now();
-      const source =
-        loadedRecords(await readProposals(client))[0] ?? exampleRecords["action-proposal"];
-      const proposal: ActionProposal = {
-        ...source,
-        ...overrides,
-        id: client.paths.resolveSlug("proposals", slug),
-        state: "proposed",
-        createdAt: new Date(now).toISOString(),
-        validUntil: new Date(now + 86400000).toISOString(),
-      };
+      const proposal = await draftProposal(slug, overrides);
       await write(proposal);
       return proposal;
     },
@@ -157,10 +170,43 @@ export function daemonDouble(page: Page) {
       await write(changed);
       return changed;
     },
-    async answerOwnerTurn(id: string) {
+    /** Change only the text shown: the terms digest in the record stays the same. */
+    async reword(proposal: ActionProposal) {
+      const changed = { ...proposal, renderedPreview: `${proposal.renderedPreview}\nReworded` };
+      await write(changed);
+      return changed;
+    },
+    /**
+     * Answer the newest owner turn. With `proposal`, first publish a proposal the way the real
+     * daemon does (`Workspace.proposal`: immutable create of `recordToTurtle` under proposals/)
+     * and attach it to the agent turn through `refersToProposal`.
+     */
+    async answerOwnerTurn(
+      id: string,
+      options: { text?: string; proposal?: { slug: string; summary?: string } } = {},
+    ) {
       const conversation = client.paths.resolveSlug("conversations", id);
       const turns = loadedRecords(await readTurns(client, id));
       if (turns[0]?.role !== "owner") return false;
+      const refersToProposal: string[] = [];
+      if (options.proposal) {
+        const base = await draftProposal(options.proposal.slug);
+        const intent = {
+          ...base.intent,
+          conversation,
+          parameters: {
+            ...base.intent.parameters,
+            prohibited: false,
+            ...(options.proposal.summary ? { summary: options.proposal.summary } : {}),
+          },
+          termsDigest: "",
+        };
+        // The seed's digest rule: the terms with an empty digest slot.
+        intent.termsDigest = digestOf(intent);
+        const proposal: ActionProposal = { ...base, intent };
+        await client.create(proposal.id, await recordToTurtle(proposal));
+        refersToProposal.push(proposal.id);
+      }
       const members = await client.list(conversation);
       const n = nextTurnNumber(
         members.filter((m) => !m.container).map((m) => m.url),
@@ -174,9 +220,9 @@ export function daemonDouble(page: Page) {
           conversation,
           attributedTo: `${client.workspace}#agent`,
           role: "agent",
-          text: "I have read your message. What would you like to do next?",
+          text: options.text ?? "I have read your message. What would you like to do next?",
           createdAt: new Date().toISOString(),
-          refersToProposal: [],
+          refersToProposal,
         }),
       );
       return true;
@@ -194,7 +240,7 @@ export function daemonDouble(page: Page) {
       const approvals = loadedRecords(await readApprovals(client, verifier)).filter(
         (a) => a.approves === proposal.id && a.verification === "verified",
       );
-      const current = approvals.find((a) => a.termsDigest === proposal.intent.termsDigest);
+      const current = approvals.find((a) => decisionCovers(a, proposal));
       const refusal =
         proposal.intent.parameters.prohibited === true
           ? "prohibited"

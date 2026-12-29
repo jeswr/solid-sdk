@@ -42,7 +42,9 @@ test("builds only fully configured platforms and exposes the invalidation compos
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ access_token: "access", expires_in: 3600 }))
-      .mockResolvedValueOnce(Response.json({}, { status: 404 }));
+      .mockResolvedValueOnce(
+        Response.json({ error: { details: [{ errorCode: "UNREGISTERED" }] } }, { status: 404 }),
+      );
     const wired = configuredDelivery(fcmEnv, onInvalid, fetch) as Sink;
     const log = vi.spyOn(console, "info").mockImplementation(() => {});
     try {

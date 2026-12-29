@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { DataFactory, Store } from "n3";
 import {
   LiteralAs,
@@ -104,12 +104,22 @@ describe("ProductivityStore CRUD", () => {
     ]);
   });
 
-  it("create is create-only: it never overwrites an existing url", async () => {
+  it("refuses a create collision without overwriting the original", async () => {
     const { s } = store();
-    // Two creates land at distinct urls (random suffix), so both succeed.
-    const a = await s.create({ name: "A" }, "same");
-    const b = await s.create({ name: "B" }, "same");
-    expect(a.url).not.toBe(b.url);
+    const url = `${TEST_POD_ROOT}widgets/collision.ttl`;
+    vi.spyOn(s, "newItemUrl").mockReturnValue(url);
+    await s.create({ name: "A" });
+    await expect(s.create({ name: "B" })).rejects.toMatchObject({ status: 412 });
+    expect((await s.read(url))?.data.name).toBe("A");
+  });
+
+  it("distinguishes a missing collection from a failed listing", async () => {
+    const fetchImpl = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 403 }));
+    const s = createStore(CONFIG, { podRoot: TEST_POD_ROOT, webId: TEST_WEBID, fetchImpl });
+    await expect(s.list()).resolves.toEqual([]);
+    await expect(s.list()).rejects.toMatchObject({ status: 403 });
   });
 
   it("read parses a stored item and returns its etag", async () => {

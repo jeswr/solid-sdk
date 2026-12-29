@@ -3,6 +3,8 @@
 import { NS } from "@jeswr/suite-vocab";
 export const BASE = "https://pod.example/storage/health/";
 export const OWNER = "https://pod.example/profile#me";
+/** The storage root advertises pim:Storage, so @jeswr/storage-client can discover it. */
+export const STORAGE = "https://pod.example/storage/";
 export interface Resource {
   body: string;
   etag: string;
@@ -29,7 +31,15 @@ export function podFixture() {
       "content-type": resource?.type ?? "text/turtle",
     };
     if (resource) responseHeaders.etag = resource.etag;
+    // The owner's own access, as a Solid server reports it: WAC evidence for pod-access.
+    responseHeaders["wac-allow"] = 'user="read write append control"';
     if (!url.endsWith(".acl")) responseHeaders.link = `<${url}.acl>; rel="acl"`;
+    if (url === STORAGE) {
+      responseHeaders.link += `, <${NS.PIM}Storage>; rel="type"`;
+      responseHeaders["updates-via"] = "wss://pod.example/";
+      if (method === "HEAD" || method === "GET")
+        return new Response(null, { status: 200, headers: responseHeaders });
+    }
     if (method === "PUT") {
       if (headers.get("if-none-match") === "*" && resource)
         return new Response(null, { status: 412 });
@@ -42,9 +52,18 @@ export function podFixture() {
         type: headers.get("content-type") ?? "text/turtle",
         ...(url.endsWith("/") ? { container: true } : {}),
       });
-      return new Response(null, { status: 201, headers: { ...responseHeaders, etag } });
+      return new Response(null, {
+        status: resource ? 204 : 201,
+        headers: { ...responseHeaders, etag },
+      });
     }
     if (!resource) return new Response(null, { status: 404, headers: responseHeaders });
+    if (method === "DELETE") {
+      if (headers.has("if-match") && headers.get("if-match") !== resource.etag)
+        return new Response(null, { status: 412 });
+      resources.delete(url);
+      return new Response(null, { status: 204 });
+    }
     if (method === "HEAD") return new Response(null, { status: 200, headers: responseHeaders });
     if (resource.container) {
       const children = [...resources.keys()].filter((entry) => {

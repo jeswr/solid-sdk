@@ -20,7 +20,9 @@ test("scenario 10: an unknown route shows 404 actions and returns Home", async (
   await accessible(page);
   await page.getByRole("link", { name: "Go to Home", exact: true }).click();
   // A document navigation restores the DPoP-bound session before Home can mount.
-  await page.getByRole("heading", { level: 1, name: "Home", exact: true }).waitFor();
+  await page
+    .getByRole("heading", { level: 1, name: /^Good (morning|afternoon|evening)/ })
+    .waitFor();
   await expect(page).toHaveURL(/\/home\/?$/);
   await accessible(page);
 });
@@ -29,9 +31,11 @@ test("scenario 10: Bob's private file shows a real 403 to Alice in Drive", async
   // Bootstrap Drive before introducing an unreadable member of the pod. New-folder
   // admission deliberately stops if it cannot inspect the complete storage namespace.
   await page.goto("/drive");
-  await expect(page.getByRole("heading", { name: "Your Drive is empty", exact: true })).toBeVisible(
-    { timeout: 30_000 },
-  );
+  await expect(
+    page
+      .getByRole("grid", { name: "My Drive", exact: true })
+      .or(page.getByRole("heading", { name: "Your Drive is empty", exact: true })),
+  ).toBeVisible({ timeout: 30_000 });
   const alice = await accountAuth("alice");
   const bob = await accountAuth("bob");
   // Alice can authenticate within her verified storage boundary. Give Bob sole read access
@@ -104,12 +108,19 @@ test("scenario 10: Bob's private file shows a real 403 to Alice in Drive", async
 
 test("scenario 10: storage down shows Retry and recovers when CSS returns", async ({ page }) => {
   await page.goto("/drive");
-  await expect(page.getByRole("heading", { name: "Your Drive is empty", exact: true })).toBeVisible(
-    { timeout: 30_000 },
-  );
+  await expect(
+    page
+      .getByRole("grid", { name: "My Drive", exact: true })
+      .or(page.getByRole("heading", { name: "Your Drive is empty", exact: true })),
+  ).toBeVisible({ timeout: 30_000 });
   const origin = new URL(cssAccount("alice").issuer).origin;
   const blocked = `${origin}/**`;
-  await page.route(blocked, (route) => route.abort("connectionrefused"));
+  // The storage answers again once Retry is pressed. Drive also tries again by itself, and
+  // the button must not be gone before it can be pressed.
+  await page.route(blocked, async (route) => {
+    if (await page.evaluate(() => "retryPressed" in window)) await route.continue();
+    else await route.abort("connectionrefused");
+  });
   try {
     // Client navigation keeps the established session; the failed read is storage IO.
     if ((page.viewportSize()?.width ?? 1280) < 1024)
@@ -125,21 +136,36 @@ test("scenario 10: storage down shows Retry and recovers when CSS returns", asyn
     await expect(alert).toBeVisible();
     await expect(alert.getByRole("heading", { name: "Can't open this folder" })).toBeVisible();
     await accessible(page);
-    await page.unroute(blocked);
+    const retry = alert.getByRole("button", { name: "Retry", exact: true });
+    await page.evaluate(() => {
+      document.addEventListener(
+        "click",
+        (event) => {
+          if (
+            event.target instanceof Element &&
+            event.target.closest("button")?.textContent?.trim() === "Retry"
+          )
+            Object.assign(window, { retryPressed: true });
+        },
+        true,
+      );
+    });
     const recovered = page.waitForResponse(
       (response) =>
         response.url().startsWith(`${origin}/alice/`) &&
         response.request().method() === "GET" &&
         response.status() === 200,
     );
-    await alert.getByRole("button", { name: "Retry", exact: true }).click();
+    await retry.click();
     await recovered;
     await expect(
-      page.getByRole("heading", { name: "Nothing recent yet", exact: true }),
+      page
+        .getByRole("grid", { name: "Recent", exact: true })
+        .or(page.getByRole("heading", { name: "Nothing recent yet", exact: true })),
     ).toBeVisible();
     await expect(alert).toHaveCount(0);
     await accessible(page);
   } finally {
-    await page.unroute(blocked);
+    await page.unrouteAll({ behavior: "ignoreErrors" });
   }
 });

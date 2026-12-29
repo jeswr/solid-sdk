@@ -1,7 +1,7 @@
 {
   "name": "@jeswr/guarded-fetch",
   "version": "0.1.0",
-  "description": "SSRF / DNS-rebinding-guarded fetch for the @jeswr Solid suite: a public-address-only IP classifier (RFC1918 / CGNAT / link-local incl. cloud-metadata / IPv4-mapped IPv6 / ULA / 6to4 / NAT64 embedded-v4 / TEST-NET), an https-only no-userinfo policy core with per-resolved-record rebinding re-check, a manual-redirect re-validation loop (cross-origin credential + body strip), a response-size cap + timeout, and an injectable-fetch seam. Browser-safe by default (no node: import); an opt-in ./node entry adds a full undici DNS-pinning fetch (closes the lookup->connect TOCTOU). Consolidated from the suite's three divergent copies. Experimental, AI-agent-generated. Now also the pod-scope capability guard (assertWithinPodScope / createPodScopedFetch), consolidating the suite's ~8 bespoke assertWithinBase copies.",
+  "description": "SSRF / DNS-rebinding-guarded fetch for the @jeswr Solid suite: a public-address-only IP classifier (RFC1918 / CGNAT / link-local incl. cloud-metadata / IPv4-mapped IPv6 / ULA / 6to4 / NAT64 embedded-v4 / TEST-NET), an https-only no-userinfo policy core with per-resolved-record rebinding re-check, a manual-redirect re-validation loop (cross-origin credential + body strip), a response-size cap + timeout, and an injectable-fetch seam. Browser-safe with no static Node imports; Node hostname requests use undici DNS pinning by default (closes the lookup->connect TOCTOU), with an explicit requireDnsPinning: false opt-out. The ./node entry adds dispatcher, resolver and private CA controls. Consolidated from the suite's three divergent copies. Experimental, AI-agent-generated. Now also the pod-scope capability guard (assertWithinPodScope / createPodScopedFetch), consolidating the suite's ~8 bespoke assertWithinBase copies.",
   "type": "module",
   "securityCritical": true,
   "main": "./dist/index.js",
@@ -9,11 +9,13 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./node": {
       "types": "./dist/node.d.ts",
-      "import": "./dist/node.js"
+      "import": "./dist/node.js",
+      "default": "./dist/node.js"
     }
   },
   "files": [
@@ -52,19 +54,19 @@
   },
   "homepage": "https://github.com/jeswr/guarded-fetch#readme",
   "dependencies": {
-    "undici": "8.5.0"
+    "undici": "8.14.1"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.0",
     "@biomejs/biome": "^2.0.0",
     "@microsoft/api-extractor": "^7.47.0",
     "@types/node": "^22.0.0",
-    "@vitest/coverage-v8": "^3.2.6",
+    "@vitest/coverage-v8": "^4.1.12",
     "esbuild": "^0.28.1",
     "ipaddr.js": "2.4.0",
     "publint": "^0.3.0",
     "typescript": "^5.6.0",
-    "vitest": "^3.2.6"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=22"

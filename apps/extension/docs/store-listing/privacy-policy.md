@@ -1,14 +1,13 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
-# Solid — draft privacy policy
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+# Privacy policy for the Solid browser extension
 
-**DRAFT — pending Jesse Wright's review. Not a published policy or a store submission.**
+Effective date: **[Jesse: date of publication]**
 
-Effective date: **[Jesse: fill in before publication]**
-
-Solid connects supported websites to the Solid accounts and data stores you choose. A Solid
-data store is often called a “pod.” This policy describes the extension's own handling of
-your information. Your identity provider, pod provider, and sites you approve have their
-own privacy policies.
+The extension saves pages to your own Solid data store, called a “pod”, and connects websites that
+support Solid to the accounts you choose. This policy covers the extension in every browser it is
+offered for. Your identity provider, pod provider and the sites you approve have their own policies.
 
 ## What stays on your device
 
@@ -32,6 +31,20 @@ The extension stores the following locally in your browser:
   extension's CacheStorage, with resource metadata and security challenge values in
   IndexedDB. The cache separates accounts and access scopes. Access is checked before a
   cached response is served, and reads are checked with the pod for updates.
+- **Saving pages.** The extension keeps your save settings. Until the browser closes, it also keeps
+  the last few pages you opened the save form for from the right-click menu or keyboard
+  shortcut, what it needs to undo recent saves and removals (for a removed bookmark, its
+  text), and the addresses and tags of pages already in your pod so it can tell you when a
+  page is saved and suggest your tags. While you fill in a save form, the extension may
+  reuse recent replies from your pod for up to a minute. It checks access again when you save.
+- **Unfinished saves.** During this browser session the extension can keep the page details,
+  your edits and the account you chose in memory. This lets you pick up a draft if the popup
+  closes or you have to sign in again. You can discard a draft in the popup or side panel.
+- **Pages waiting to be saved.** If you choose **Save** and the pod cannot be reached before
+  the first write, the browser can store the page details, your edits and your account address
+  on this device, even after you close the browser. The extension tries again when you reconnect
+  or reopen it. You can see and remove waiting pages in the extension. They leave the list once
+  saved. If your session expires, you can sign in to the same account to continue.
 - **Form-fill choices.** If you choose **Remember for this site** when filling a form, the
   extension records the site, the account, the kinds of detail you allowed (contact details
   and/or address), and when you chose them. This is kept separately from site access and
@@ -45,33 +58,6 @@ for access decisions and cached data are used to provide the connection you appr
 
 ## What is sent and who receives it
 
-If you choose **Share this sign-in with my agent**, the popup first checks for existing cookie
-access on every load, even if the page cannot be used or its site access is withheld.
-If cookie access is already granted or cannot be checked, sharing is blocked without a
-permission request or native message. Click **Remove cookie access** to remove it and verify
-absence before sharing. If that fails, sharing stays blocked and the warning asks you to
-remove it from Chrome's extension settings. Each capture must start without cookie access.
-The popup also checks Chrome's existing site access. If access is withheld, it sends nothing to the native host and tells you to
-allow the extension on this site from Chrome's extension menu first, then try again.
-Capture never requests or removes a host origin. With site access already granted, clicking
-review requests only temporary optional cookie access, then reads only cookies matching
-that page. Cookie access is removed and checked absent after the snapshot is prepared,
-including errors, permission denial, cancellation and popup closure. Host access stays as
-it was before sharing. If cleanup fails or absence cannot be confirmed, a visible warning
-appears alongside the actual outcome and further sharing is blocked (a toolbar `!` if the
-popup is closed). Confirmation checks cookie absence again: unexpected access, including a
-late permission grant, refuses sharing and triggers cleanup. Review again after cleanup to retry.
-The popup displays the site, cookie count, vault
-profile and persona before a separate confirmation sends that snapshot to your local
-encrypted agent vault through Chrome native messaging. These cookies give your agent
-the site's session; they are not sent to a developer service or web page, saved in extension
-storage, or captured automatically. Passkey private keys, passwords and other sites'
-cookie jars are not exported. The vault's configured keep-alive may use those cookies with
-that site; the site's expiry and authentication requirements still apply. Re-share only
-when you choose, after signing in again if the vault reports the session stale. Copies
-already stored in the vault must be revoked/deleted through the vault; uninstalling the
-extension does not delete them.
-
 Sign-in requests go directly to your chosen identity provider. Token exchanges and renewals
 send the sign-in information that provider needs. Requests for your data go directly to
 your chosen pods. Tokens and signed security proofs are sent only to the appropriate
@@ -82,19 +68,36 @@ results of requests allowed by its access grant. A site without your approval re
 only the ability to ask you to sign in or request access, without your account address or
 pod contents. Ordinary website traffic continues under the browser's normal rules.
 
-On pages you visit, the extension looks at form fields locally, in your browser, to find
+While you are signed in, on pages you visit, the extension looks at form fields locally, in your browser, to find
 ones it could fill. It reads field labels, autocomplete hints, accessible names, field names,
 IDs and placeholders. It does not read what you have typed, and it sends nothing anywhere
-while doing this.
+while doing this. When you are not signed in it does not look at the page at all.
+
+When you open the save form, or choose to save a page after signing in, the extension reads
+the page's address, title, description, selected text and any recipe or event details it
+publishes. Opening the toolbar popup while signed in opens this form. You can edit the details
+before choosing **Save**. The extension sends them only to the pod you chose. A shared or
+public calendar can let other people see an event. The extension shows this in the form.
+It removes campaign tracking codes from the address and does not tell the page about the save.
 
 When you ask it to fill a form, the extension reads your name, email address, phone number,
-organisation and postal address from your account profile and linked address book. It shows
+organisation and postal address from your account profile and linked address book. If the
+storage named in your profile has a personal knowledge store (a `private/pkg/` folder), the
+extension reads every fact saved in that store, whatever it is about, because any of them
+may withdraw or replace an address. It does this inside the extension, uses only an address
+recorded as current and definitely true (instead of the address in your profile), and
+discards everything else it read. None of it is saved, shown or sent anywhere. If the store
+cannot be read in full, no address is offered and the review window says so. It shows
 them to you in an extension window first. Only the values you approve are written into the
 fields of that page, in the same tab and frame. Choosing **Fill** shares those values with
 the website straight away: the page's own scripts can read or send them before you submit,
 just as if you had typed them. The extension never submits the form and does not save the
 values. Forms are never filled without your request, and password, payment and
 one-time-code fields are never filled.
+
+**Open my pod**, and **Open bookmarks**, **Open recipe** or **Open event** in the save form, go to the Solid suite at
+solid-suite.vercel.app, a separate website. Nothing is sent to it unless you follow one, and it can
+use your account only if you approve it like any other site.
 
 The extension also reads public account information, profile photos, provider information,
 and application identity documents from the addresses associated with your account or app.
@@ -115,8 +118,9 @@ remote code; its executable code is included in the installed extension.
 We do not sell, rent, or transfer your information to advertisers, data brokers, or other
 third parties. Information is exchanged only to provide the account connections and data
 sharing you choose, as described above. It is not used for unrelated purposes, credit
-decisions, or lending. Its use is limited to the extension's stated purpose and the Chrome
-Web Store's Limited Use requirements.
+decisions, or lending. The use of information received
+from the browser's extension interfaces follows the Chrome Web Store User Data Policy, including
+the Limited Use requirements, wherever the extension was installed from.
 
 ## Your controls and deletion
 
@@ -130,7 +134,9 @@ Web Store's Limited Use requirements.
   purge its locally cached pod data. This does
   not delete your account or files at your provider.
 - **Sign out** to clear the selected account's extension session and local cached data.
-  Other signed-in accounts remain available. Account display entries and recent-account
+  Signing out or removing a profile also clears its drafts, waiting pages, undo details,
+  saved addresses and tags from the extension. Other signed-in accounts remain available.
+  Account display entries and recent-account
   details can remain so you can sign in again; removing a profile also leaves the separate
   recent-account list and application settings.
 - **Uninstall the extension** to remove its browser-managed local storage, including
@@ -142,7 +148,7 @@ with the site or provider concerned. They may also retain their own sign-in sess
 
 ## Contact and updates
 
-Privacy contact: **[Jesse: insert a monitored contact email or support URL before publication]**.
+Privacy contact: **[Jesse: an address you read]**.
 
-If the extension's data practices change, this policy and the store disclosures must be
-updated to describe those practices before the change is released.
+If the extension's data practices change, this policy and the store disclosures are
+updated before the change is released.

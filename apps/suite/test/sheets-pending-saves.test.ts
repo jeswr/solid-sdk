@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorkbookConflictError, WorkbookPartialSaveError } from "../src/apps/sheets/lib/contract";
 import { SheetStorageError } from "../src/apps/sheets/lib/model";
 import { createPendingSaves } from "../src/apps/sheets/lib/pending-saves";
-import { harness, snapshot } from "./sheets-workbook-helpers";
+import type { Unsaved } from "../src/shell/lib/unsaved";
+import { harness, snapshot, WEBID } from "./sheets-workbook-helpers";
 
 async function setup(connected = true) {
   const h = await harness();
@@ -45,13 +46,55 @@ describe("pending workbook saves", () => {
     await entry.flush();
     expect(entry.status).toBe("offline");
     expect(entry.dirty).toBe(true);
-    expect(registry.get(book.container)?.workbook.snapshot).toEqual(changed);
+    expect(registry.get(book.container, WEBID)?.workbook.snapshot).toEqual(changed);
     expect(registry.acquire(h.service, book)).toBe(entry);
     entry.rename("Offline title");
     setOnline(true);
     await entry.flush();
     expect((await h.service.open(book.container)).snapshot).toEqual(changed);
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
+  });
+
+  it("saves through the session that reopened the workbook when the first one has ended", async () => {
+    const { h, book, registry, entry } = await setup();
+    const changed = snapshot("Typed\njust before leaving");
+    const detach = entry.subscribe(() => {});
+    const ended = vi.spyOn(h.service, "save").mockRejectedValue(new Error("Sign in to continue"));
+    entry.schedule(() => changed);
+    detach();
+    await entry.flush();
+    expect(entry.status).toBe("error");
+    const calls = ended.mock.calls.length;
+    ended.mockRestore();
+    const reopened = { ...h.service, save: vi.fn(h.service.save.bind(h.service)) };
+    expect(registry.acquire(reopened, book)).toBe(entry);
+    await vi.advanceTimersByTimeAsync(0);
+    await entry.flush();
+    expect(reopened.save).toHaveBeenCalledOnce();
+    expect(calls).toBe(1);
+    expect((await h.service.open(book.container)).snapshot).toEqual(changed);
+  });
+
+  it("keeps two accounts' unsaved edits to one workbook apart", async () => {
+    const { h, book, registry, entry } = await setup();
+    const alices = snapshot("Alice's\nedit");
+    const detach = entry.subscribe(() => {});
+    vi.spyOn(h.service, "save").mockRejectedValue(new Error("Sign in to continue"));
+    entry.schedule(() => alices);
+    detach();
+    await entry.flush();
+    const bob = { ...h.service, webId: "https://bob.example/profile#me", save: vi.fn() };
+    const bobs = registry.acquire(bob, book);
+    expect(bobs).not.toBe(entry);
+    expect(bobs.workbook.snapshot).toEqual(book.snapshot);
+    bob.save.mockRejectedValue(new Error("offline"));
+    bobs.schedule(() => snapshot("Bob's\nedit"));
+    await bobs.flush();
+    expect(bob.save.mock.calls.map((call) => call[1])).toEqual([snapshot("Bob's\nedit")]);
+    // Alice's edits are still hers, and dropping Bob's leaves them queued.
+    registry.drop(book.container, bob.webId);
+    expect(registry.get(book.container, WEBID)).toBe(entry);
+    expect(entry.workbook.snapshot).toEqual(alices);
   });
 
   it("keeps the latest edit and version when an in-flight save finishes after detachment", async () => {
@@ -85,7 +128,7 @@ describe("pending workbook saves", () => {
     expect(saved.mock.calls[1]?.[0]).toBe(latest);
     expect(calls.mock.calls[1]?.[2].snapshotEtag).not.toBe(book.version.snapshotEtag);
     expect((await h.service.open(book.container)).snapshot).toEqual(latest);
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
   });
 
   it("adopts partial-save progress before an explicit Retry without forcing", async () => {
@@ -165,7 +208,7 @@ describe("pending workbook saves", () => {
     detach();
     await entry.flush();
     expect(entry.status).toBe("conflict");
-    expect(registry.get(book.container)?.workbook.snapshot).toEqual(mine);
+    expect(registry.get(book.container, WEBID)?.workbook.snapshot).toEqual(mine);
     const save = vi.spyOn(h.service, "save");
     setOnline(false);
     setOnline(true);
@@ -177,7 +220,7 @@ describe("pending workbook saves", () => {
     expect((await h.service.open(book.container)).snapshot).toEqual(mine);
     close();
     await entry.flush();
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
   });
 
   it("can Load their version or discard a conflict without saving it", async () => {
@@ -198,7 +241,7 @@ describe("pending workbook saves", () => {
     expect(save).toHaveBeenCalledTimes(1);
     detach();
     await entry.flush();
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
     registry.prune();
   });
 
@@ -299,9 +342,9 @@ describe("pending workbook saves", () => {
     entry.schedule(() => snapshot("Offline\nedit"));
     detach();
     await h.service.remove(book.container);
-    registry.drop(book.container);
+    registry.drop(book.container, WEBID);
     expect(entry.dirty).toBe(false);
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
     const closing = new Event("beforeunload", { cancelable: true });
     events.dispatchEvent(closing);
     expect(closing.defaultPrevented).toBe(false);
@@ -309,7 +352,7 @@ describe("pending workbook saves", () => {
     setOnline(true);
     await vi.runAllTimersAsync();
     expect(save).not.toHaveBeenCalled();
-    registry.drop(book.container);
+    registry.drop(book.container, WEBID);
   });
 
   it("drops a queued save before its writer starts", async () => {
@@ -317,11 +360,11 @@ describe("pending workbook saves", () => {
     const save = vi.spyOn(h.service, "save");
     entry.schedule(() => snapshot("Deleted\nedit"));
     const saving = entry.flush();
-    registry.drop(book.container);
+    registry.drop(book.container, WEBID);
     await saving;
     expect(save).not.toHaveBeenCalled();
     expect(entry.dirty).toBe(false);
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
   });
 
   it.each([
@@ -342,18 +385,18 @@ describe("pending workbook saves", () => {
     entry.schedule(() => snapshot("First\nedit"));
     const saving = entry.flush();
     await Promise.resolve();
-    registry.drop(book.container);
+    registry.drop(book.container, WEBID);
     const replacement = registry.acquire(h.service, book);
     const close = replacement.subscribe(() => {});
     finish();
     await saving;
     detach();
     await entry.flush();
-    expect(registry.get(book.container)).toBe(replacement);
+    expect(registry.get(book.container, WEBID)).toBe(replacement);
     expect(save).toHaveBeenCalledOnce();
     close();
     await replacement.flush();
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
   });
 
   it("holds independent containers and retries a detached transient failure on online", async () => {
@@ -376,11 +419,11 @@ describe("pending workbook saves", () => {
     expect(second.status).toBe("saved");
     close();
     await second.flush();
-    expect(registry.get(other.container)).toBeUndefined();
+    expect(registry.get(other.container, WEBID)).toBeUndefined();
     h.setHook(() => undefined);
     setOnline(true);
     await entry.flush();
-    expect(registry.get(book.container)).toBeUndefined();
+    expect(registry.get(book.container, WEBID)).toBeUndefined();
   });
 });
 
@@ -400,7 +443,7 @@ it("does not schedule, rename, retry or reconnect saves for a read-only workbook
   expect(entry.workbook.metadata.title).toBe(book.metadata.title);
   detach();
   await entry.flush();
-  expect(registry.get(book.container)).toBeUndefined();
+  expect(registry.get(book.container, WEBID)).toBeUndefined();
 });
 
 it("retains edits after a nested forbidden save while stopping every automatic retry", async () => {
@@ -418,6 +461,12 @@ it("retains edits after a nested forbidden save while stopping every automatic r
   entry.schedule(() => local);
   await entry.flush();
   expect(entry.workbook.readOnly).toBe(true);
+  // Reopening through a new session does not send them either.
+  const reopened = { ...h.service, save: vi.fn() };
+  expect(registry.acquire(reopened, book)).toBe(entry);
+  await entry.flush();
+  expect(reopened.save).not.toHaveBeenCalled();
+  registry.acquire(h.service, book);
   expect(entry.workbook.snapshot).toEqual(local);
   expect(entry.dirty).toBe(true);
   setOnline(false);
@@ -428,5 +477,113 @@ it("retains edits after a nested forbidden save while stopping every automatic r
   await entry.flush();
   expect(save).toHaveBeenCalledOnce();
   detach();
-  registry.drop(book.container);
+  registry.drop(book.container, WEBID);
+});
+
+it("keeps the edits of a session with no account apart from an account's", async () => {
+  const { h, book, registry, entry } = await setup(false);
+  const { webId: _, ...signedOut } = h.service;
+  const other = registry.acquire(signedOut, book);
+  expect(other).not.toBe(entry);
+  expect(registry.get(book.container, undefined)).toBe(other);
+  registry.drop(book.container, undefined);
+  registry.drop(book.container, WEBID);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("says that a closed spreadsheet couldn't be saved, once, and saves it on another try", async () => {
+  const { h, book, registry, entry, setOnline } = await setup();
+  const lost: Unsaved[] = [];
+  h.service.onUnsaved = (unsaved) => void lost.push(unsaved);
+  const detach = entry.subscribe(() => {});
+  const changed = snapshot("Mine\nedit");
+  let offline = true;
+  h.setHook((call) =>
+    offline && call.method === "PUT" ? new Response(null, { status: 503 }) : undefined,
+  );
+  entry.schedule(() => changed);
+  await entry.flush();
+  expect(entry.status).toBe("error");
+  // The open screen says so itself.
+  expect(lost).toEqual([]);
+  detach();
+  await entry.flush();
+  expect(lost).toEqual([
+    { app: "Sheets", what: "spreadsheet Pending", retry: expect.any(Function) },
+  ]);
+  setOnline(false);
+  // No connection is not a save.
+  expect(await lost[0]?.retry?.()).toMatchObject({ what: "spreadsheet Pending" });
+  setOnline(true);
+  await entry.flush();
+  expect(lost).toHaveLength(1);
+  offline = false;
+  expect(await lost[0]?.retry?.()).toBeUndefined();
+  expect((await h.service.open(book.container)).snapshot).toEqual(changed);
+  expect(registry.get(book.container, WEBID)).toBeUndefined();
+});
+
+it("leaves a closed spreadsheet's clash to the person, and says when it is view only", async () => {
+  const { h, book, entry } = await setup();
+  const lost: Unsaved[] = [];
+  h.service.onUnsaved = (unsaved) => void lost.push(unsaved);
+  const save = vi
+    .spyOn(h.service, "save")
+    .mockRejectedValueOnce(new WorkbookConflictError(book.container));
+  const detach = entry.subscribe(() => {});
+  entry.schedule(() => snapshot("Mine\nedit"));
+  detach();
+  await vi.waitFor(() => expect(lost).toHaveLength(1));
+  expect(lost[0]).toMatchObject({ changed: true, detail: expect.stringContaining("choose") });
+  expect(lost[0]?.retry).toBeUndefined();
+  save.mockRejectedValueOnce(Object.assign(new Error("refused"), { status: 403 }));
+  const close = entry.subscribe(() => {});
+  await entry.retry(true);
+  expect(entry.workbook.readOnly).toBe(true);
+  close();
+  await vi.waitFor(() => expect(lost).toHaveLength(2));
+  expect(lost[1]).toMatchObject({ detail: expect.stringContaining("only view it") });
+  expect(lost[1]?.retry).toBeUndefined();
+});
+
+it("says nothing of edits that were thrown away or can't be reported", async () => {
+  const { h, entry } = await setup();
+  const save = vi.spyOn(h.service, "save").mockRejectedValue(new Error("offline"));
+  const detach = entry.subscribe(() => {});
+  entry.schedule(() => snapshot("Mine\nedit"));
+  detach();
+  await vi.waitFor(() => expect(entry.status).toBe("error"));
+  expect(save).toHaveBeenCalledOnce();
+  const told = vi.fn();
+  h.service.onUnsaved = told;
+  const close = entry.subscribe(() => {});
+  entry.discard();
+  close();
+  await entry.flush();
+  entry.drop();
+  expect(told).not.toHaveBeenCalled();
+});
+
+it("takes the message back once a closed spreadsheet is saved by itself", async () => {
+  const { h, entry, setOnline } = await setup();
+  const withdraw = vi.fn();
+  h.service.onUnsaved = () => withdraw;
+  let failing = true;
+  h.setHook((call) =>
+    failing && call.method === "PUT" ? new Response(null, { status: 503 }) : undefined,
+  );
+  const detach = entry.subscribe(() => {});
+  entry.schedule(() => snapshot("Mine\nedit"));
+  detach();
+  await vi.waitFor(() => expect(entry.status).toBe("error"));
+  // Trying again by itself is not a save.
+  setOnline(false);
+  setOnline(true);
+  await vi.waitFor(() => expect(entry.status).toBe("error"));
+  expect(withdraw).not.toHaveBeenCalled();
+  failing = false;
+  setOnline(false);
+  setOnline(true);
+  await vi.waitFor(() => expect(entry.status).toBe("saved"));
+  expect(withdraw).toHaveBeenCalledOnce();
 });

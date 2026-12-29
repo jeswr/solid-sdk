@@ -1,10 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 
 import { verifyApproval } from "@jeswr/agent-mandate";
 import {
   type Batch,
   buildNanopublications,
+  memoryCategory as category,
   createFactAssertion,
+  DEFAULT_MEMORY_SCOPE,
   type Nanopublications,
   parseNanopublications,
   pkgId,
@@ -13,26 +16,36 @@ import {
 import { createRdfEngine } from "@jeswr/rdf-engine/node";
 import { StorageError } from "@jeswr/storage-client";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports require bare package names
-import { createHash, randomUUID } from "crypto";
+import { randomUUID } from "crypto";
 import { DataFactory as df, type Store } from "n3";
+import {
+  approvalEvidenceUrl,
+  decodeMemory,
+  isRefused,
+  type MemoryEvidence,
+  memoryFileName,
+  memoryTarget,
+  memoryTermsDigest,
+  memoryName as name,
+  parseMemoryEvidence,
+  rememberBatch,
+  writeMemoryEvidence,
+} from "./contract.js";
 import { communicationRules } from "./rules.js";
 import type { AgentMemory, AgentMemoryOptions, RecalledMemory, RememberProposal } from "./types.js";
 
 const PD = "https://w3id.org/dpv/pd#";
-/** Exact categories only: health and financial categories require an explicit mandate entry. */
-export const DEFAULT_MEMORY_SCOPE: readonly string[] = Object.freeze([`${PD}Preference`]);
+
+export { DEFAULT_MEMORY_SCOPE } from "@jeswr/pkg-memory";
+
 const PROV = "http://www.w3.org/ns/prov#";
 const MAX_BYTES = 1_048_576;
+const TRIG = "application/trig";
+const JSON_TYPE = "application/json";
 function iri(value: string): string {
   if (!/^[a-z][a-z0-9+.-]*:[^\s<>"{}|\\^`]+$/i.test(value))
     throw new TypeError("Expected an absolute IRI");
   return value;
-}
-function category(value: string): string {
-  const expanded = value.startsWith("pd:") ? PD + value.slice(3) : value;
-  if (!expanded.startsWith(PD) || !/^[A-Za-z][A-Za-z0-9]*$/.test(expanded.slice(PD.length)))
-    throw new TypeError("Expected a DPV personal-data category");
-  return expanded;
 }
 function strongEtag(value: string | null): string {
   if (!value || !/^"[^"\r\n]*"$/.test(value))
@@ -81,23 +94,20 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
     tail = result.catch(() => {});
     return result;
   }
-  function name(url: string, parent: string): string {
-    if (!url.startsWith(parent) || !/^[A-Za-z0-9._~-]+\.trig$/.test(url.slice(parent.length)))
-      throw new TypeError("Expected a directly contained memory TriG resource");
-    return url.slice(parent.length);
-  }
-  async function read(url: string) {
-    const response = await storage.read(url, { accept: "application/trig" });
+  async function readText(url: string, contentType: string, limit: number) {
+    const response = await storage.read(url, { accept: contentType });
     if (
       response.status !== 200 ||
       response.kind !== "resource" ||
-      response.contentType?.split(";")[0]?.trim().toLowerCase() !== "application/trig"
+      response.contentType?.split(";")[0]?.trim().toLowerCase() !== contentType
     ) {
       await response.body?.cancel();
-      throw new TypeError("Expected a memory TriG resource");
+      throw new TypeError(
+        `Expected a memory ${contentType === TRIG ? "TriG resource" : "approval"}`,
+      );
     }
     const reader = response.body?.getReader();
-    if (!reader) throw new Error("Missing memory resource body");
+    if (!reader) throw new TypeError("Missing memory resource body");
     const chunks: Uint8Array[] = [];
     let length = 0;
     try {
@@ -105,7 +115,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
         const chunk = await reader.read();
         if (chunk.done) break;
         length += chunk.value.byteLength;
-        if (length > maxBytes) throw new RangeError("Memory resource exceeds the size limit");
+        if (length > limit) throw new RangeError("Memory resource exceeds the size limit");
         chunks.push(chunk.value);
       }
     } catch (error) {
@@ -120,37 +130,76 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
       bytes.set(chunk, offset);
       offset += chunk.byteLength;
     }
-    return { trig: new TextDecoder("utf-8", { fatal: true }).decode(bytes), etag: response.etag };
+    return { text: decodeMemory(bytes), etag: response.etag };
   }
+  async function read(url: string) {
+    const { text, etag } = await readText(url, TRIG, maxBytes);
+    return { trig: text, etag };
+  }
+  const termsDigest = (url: string, target: string, trig: string) =>
+    memoryTermsDigest({ ownerWebId, agentId, pending: url, target, trig });
   function proposal(url: string, trig: string, data: Nanopublications): RememberProposal {
-    const target = new URL(name(url, pending), container).href;
-    const terms = JSON.stringify(["remember", ownerWebId, agentId, url, target, trig]);
+    const target = memoryTarget(url, container);
     return {
       kind: "remember",
       id: url,
       target,
-      termsDigest: `sha-256:${createHash("sha256").update(terms).digest("hex")}`,
+      termsDigest: termsDigest(url, target, trig),
       trig,
       nanopublications: data.nanopubs.map((np) => np.id),
     };
   }
-  async function existing(filename: string): Promise<RememberProposal | undefined> {
-    for (const parent of [container, pending]) {
-      const url = new URL(filename, parent).href;
-      try {
-        const { trig } = await read(url);
-        const item = proposal(
-          new URL(filename, pending).href,
-          trig,
-          await parseNanopublications(trig),
-        );
-        if (parent === pending) await options.queueApproval(item);
-        return item;
-      } catch (error) {
-        if (!missing(error)) throw error;
-      }
+  async function readEvidence(target: string): Promise<MemoryEvidence | undefined> {
+    try {
+      const { text } = await readText(approvalEvidenceUrl(target), JSON_TYPE, MAX_BYTES);
+      return parseMemoryEvidence(text);
+    } catch (error) {
+      if (!(missing(error) || error instanceof TypeError || error instanceof RangeError))
+        throw error;
     }
-    return undefined;
+  }
+  function verifyEvidence(approval: MemoryEvidence, url: string, digest: string) {
+    return verifyApproval(approval.document, {
+      id: approval.id,
+      ownerWebId,
+      proposal: url,
+      termsDigest: digest,
+      webIdKeyResolver: options.webIdKeyResolver,
+      now,
+    });
+  }
+  async function conformsToShapes(dataset: Nanopublications["dataset"]): Promise<boolean> {
+    const ownedEngine = options.validator === undefined ? createRdfEngine() : undefined;
+    const engine = options.validator ?? ownedEngine;
+    if (!engine) throw new Error("No SHACL validator available");
+    try {
+      return (await engine.validate(dataset, options.shapes)).conforms === true;
+    } finally {
+      ownedEngine?.dispose();
+    }
+  }
+  async function readExisting(url: string) {
+    try {
+      return await read(url);
+    } catch (error) {
+      if (!missing(error)) throw error;
+      return undefined;
+    }
+  }
+  async function existing(filename: string): Promise<RememberProposal | undefined> {
+    const target = new URL(filename, container).href;
+    const url = new URL(filename, pending).href;
+    const copied = await readExisting(target);
+    // Copy precedes evidence publication. An interruption between the two leaves
+    // the original approval request pending even though its target exists.
+    const staged = copied && (await readEvidence(target)) ? undefined : await readExisting(url);
+    if (staged && copied && staged.trig !== copied.trig)
+      throw new Error("Conflicting approved memory");
+    const snapshot = copied ?? staged;
+    if (!snapshot) return undefined;
+    const item = proposal(url, snapshot.trig, await parseNanopublications(snapshot.trig));
+    if (staged) await options.queueApproval(item);
+    return item;
   }
   async function stage(batch: Batch, filename: string, once = false): Promise<RememberProposal> {
     const built = await buildNanopublications(batch, {
@@ -171,12 +220,7 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
     if (once) {
       // A previous approval can finish between the existence reads and conditional create.
       // The approved resource wins; remove only the pending snapshot we just created.
-      let approved: Awaited<ReturnType<typeof read>> | undefined;
-      try {
-        approved = await read(new URL(filename, container).href);
-      } catch (error) {
-        if (!missing(error)) throw error;
-      }
+      const approved = await readExisting(new URL(filename, container).href);
       if (approved) {
         const staged = await read(new URL(filename, pending).href);
         if (staged.trig !== trig) throw new Error("Concurrent communication rules edit");
@@ -211,19 +255,34 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
         return [];
       const scope = new Set((mandate.memoryScope ?? DEFAULT_MEMORY_SCOPE).map(category));
       if (scope.size === 0 || requested?.some((cat) => !scope.has(cat))) return [];
+      const refused = await options.loadRefused();
       const results: RecalledMemory[] = [];
       let count = 0;
       for await (const entry of storage.listAll(container, { revalidate: true })) {
         if (++count > maxResources)
           throw new RangeError("Memory listing exceeds the resource limit");
         if (entry.kind !== "resource") continue;
+        let filename: string;
         try {
-          name(entry.url, container);
+          filename = name(entry.url, container);
         } catch {
           continue;
         }
+        const approval = await readEvidence(entry.url);
+        if (!approval) continue;
         const { trig } = await read(entry.url);
-        const data = await parseNanopublications(trig, entry.url);
+        const url = new URL(filename, pending).href;
+        const digest = termsDigest(url, entry.url, trig);
+        if (isRefused(refused, url, digest)) continue;
+        const result = await verifyEvidence(approval, url, digest);
+        if (!result.valid || result.approval.decision !== "approve") continue;
+        // Use the signed proposal's base IRI, as promotion does for the same bytes.
+        const data = await parseNanopublications(trig, url);
+        if (
+          !(await conformsToShapes(data.dataset)) ||
+          !(now().getTime() < Date.parse(result.approval.expires))
+        )
+          continue;
         for (const np of data.nanopubs) {
           if (
             np.validity !== "Current" ||
@@ -287,32 +346,28 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
           !categories.includes(`${PD}Health`)
         )
           throw new TypeError("Clinical memories require pd:Health");
-        const batchId = randomUUID();
-        return stage(
-          {
-            batch_id: batchId,
-            worker: { agent_id: agentId, agent_label: "Agent memory" },
-            sources: [{ id: "origin", kind: "document", url: origin.source }],
-            claims: [
-              {
-                id: "claim",
-                assertion: createFactAssertion(ownerWebId, input.fact),
-                categories,
-                epistemic:
-                  origin.kind === "owner-conversation" ? "SelfReportedExplicit" : "Inferred",
-                evidence: [{ source: "origin", ...(origin.quote ? { quote: origin.quote } : {}) }],
-                ...(origin.kind === "inference" ? { inference: { rule: origin.rule } } : {}),
-              },
-            ],
-          },
-          `${pkgId("agent-memory", ownerWebId, batchId).slice(9)}.trig`,
-        );
+        const key = input.idempotencyKey;
+        if (key !== undefined && (typeof key !== "string" || key.length < 1 || key.length > 256))
+          throw new TypeError("Invalid memory idempotency key");
+        const batchId =
+          key === undefined
+            ? randomUUID()
+            : pkgId("agent-memory", "remember", ownerWebId, agentId, key).slice(9);
+        const filename = memoryFileName(ownerWebId, batchId);
+        // A replayed key returns what it staged (re-queuing a still-pending approval).
+        const previous = key === undefined ? undefined : await existing(filename);
+        if (previous) return previous;
+        return stage(rememberBatch(ownerWebId, agentId, input, batchId), filename);
       });
     },
     approveRemember(url, approval) {
       name(url, pending);
+      const signed = { id: approval.id, document: approval.document };
       return mutate(async () => {
-        const target = new URL(name(url, pending), container).href;
+        const evidence = writeMemoryEvidence(signed);
+        if (new TextEncoder().encode(evidence).length > MAX_BYTES)
+          throw new RangeError("Memory approval exceeds the size limit");
+        const target = memoryTarget(url, container);
         let snapshot: Awaited<ReturnType<typeof read>>;
         let alreadyMoved = false;
         try {
@@ -323,52 +378,49 @@ export function createAgentMemory(options: AgentMemoryOptions): AgentMemory {
           alreadyMoved = true;
         }
         const data = await parseNanopublications(snapshot.trig, url);
-        const item = proposal(url, snapshot.trig, data);
+        const digest = termsDigest(url, target, snapshot.trig);
         const verify = async () => {
-          const result = await verifyApproval(approval.document, {
-            id: approval.id,
-            ownerWebId,
-            proposal: url,
-            termsDigest: item.termsDigest,
-            webIdKeyResolver: options.webIdKeyResolver,
-            now,
-          });
+          const result = await verifyEvidence(signed, url, digest);
           if (!result.valid) throw new Error(`Memory approval refused: ${result.reason}`);
           if (result.approval.decision !== "approve")
             throw new Error("Memory approval refused: deny");
         };
         await verify();
         const etag = strongEtag(snapshot.etag);
-        const ownedEngine = options.validator === undefined ? createRdfEngine() : undefined;
-        const engine = options.validator ?? ownedEngine;
-        if (!engine) throw new Error("No SHACL validator available");
-        try {
-          const report = await engine.validate(data.dataset, options.shapes);
-          if (report.conforms !== true) throw new Error("Memory does not conform to SHACL shapes");
-        } finally {
-          ownedEngine?.dispose();
-        }
+        if (!(await conformsToShapes(data.dataset)))
+          throw new Error("Memory does not conform to SHACL shapes");
         // Validation may take time; do not promote under an approval that expired meanwhile.
         await verify();
-        if (alreadyMoved) return target;
-        try {
-          await storage.create(container, snapshot.trig, {
-            name: name(url, pending),
-            contentType: "application/trig",
-          });
-        } catch (error) {
-          if (!conflict(error)) throw error;
-          if ((await read(target)).trig !== snapshot.trig)
-            throw new Error("Conflicting approved memory");
+        if (isRefused(await options.loadRefused(), url, digest))
+          throw new Error("Memory approval refused: deny");
+        if (!alreadyMoved) {
+          try {
+            await storage.create(container, snapshot.trig, {
+              name: name(url, pending),
+              contentType: TRIG,
+            });
+          } catch (error) {
+            if (!conflict(error)) throw error;
+            if ((await read(target)).trig !== snapshot.trig)
+              throw new Error("Conflicting approved memory");
+          }
         }
-        await storage.delete(url, { ifMatch: etag });
+        await storage.write(approvalEvidenceUrl(target), evidence, {
+          contentType: JSON_TYPE,
+          ifMatch: "*",
+        });
+        if (!alreadyMoved) await storage.delete(url, { ifMatch: etag });
         return target;
       });
     },
     importCommunicationRules(input) {
       const snapshot = structuredClone(input);
       return mutate(async () => {
-        const filename = `${pkgId("agent-memory", ownerWebId, "communication-rules").slice(9)}.trig`;
+        const refused = await options.loadRefused();
+        // A refusal covers an address for good, so an import after one needs an address of its own.
+        let filename = memoryFileName(ownerWebId, "communication-rules");
+        for (let next = 2; refused.has(new URL(filename, pending).href); next++)
+          filename = memoryFileName(ownerWebId, `communication-rules-${next}`);
         const previous = await existing(filename);
         if (previous) return previous;
         if (!/^[a-f0-9]{40}$/i.test(snapshot.commit))

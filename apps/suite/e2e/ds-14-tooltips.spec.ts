@@ -3,12 +3,14 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, type TestInfo, test } from "@playwright/test";
+import { fadedIn } from "./axe-results";
 
 test.beforeEach(async ({ page }) => {
   await page.clock.install();
 });
 
 async function accessible(page: Page) {
+  await fadedIn(page);
   const result = await new AxeBuilder({ page }).analyze();
   expect(
     result.violations.filter((item) => item.impact === "serious" || item.impact === "critical"),
@@ -69,6 +71,8 @@ async function reflow(page: Page) {
 }
 
 test("launcher trigger, close, drag and boundary move tooltips", async ({ page }, info) => {
+  // Eight tooltips, each checked for accessibility and pictured.
+  test.slow();
   await page.goto("/dev/components/app-launcher");
   // Modal content hides its trigger from role queries while it remains in the DOM.
   const trigger = page.locator('button[data-slot="app-launcher-trigger"][aria-label="Apps"]');
@@ -91,6 +95,13 @@ test("launcher trigger, close, drag and boundary move tooltips", async ({ page }
     ["Move Permissions down", "move-down-disabled"],
   ] as const) {
     const control = page.getByRole("button", { name: label, exact: true });
+    // Reaching a hidden row scrolls the panel, which closes the tooltip: step off and back on.
+    await tabTo(page, control);
+    await expect(async () => {
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      await expect(page.getByRole("tooltip")).toHaveText(label, { timeout: 1000 });
+    }).toPass();
     await tooltip(page, info, control, label, name);
     if (name?.endsWith("disabled")) {
       await expect(control).toHaveAttribute("aria-disabled", "true");
@@ -131,9 +142,13 @@ test("rail brand, pinned current link and More keep their navigation semantics",
   await reflow(page);
 });
 
-test("Back, shell toggles, pane close and sheet close tooltips", async ({ page }, info) => {
+test("Back, shell toggles and pane close tooltips; a sheet closes with one Escape", async ({
+  page,
+}, info) => {
   await page.goto("/dev/components/top-bar");
   await expect(page).toHaveTitle("My Drive · Drive · Solid Suite");
+  // The sidebar's state is read below, and settles once the page is ready.
+  await expect(page.locator("html[data-fixtures-hydrated]")).toHaveCount(1);
   const narrow = (info.project.use.viewport?.width ?? 1280) < 1024;
   if ((info.project.use.viewport?.width ?? 1280) < 768) {
     const back = page.getByRole("link", { name: "Back to fixtures" });
@@ -145,6 +160,10 @@ test("Back, shell toggles, pane close and sheet close tooltips", async ({ page }
     ["Toggle details pane", "details-toggle"],
   ] as const) {
     const toggle = page.getByRole("button", { name: label, exact: true });
+    // The server doesn't know the width, so whether the panel is open settles once scripts run,
+    // and only then is there a tooltip.
+    await tabTo(page, toggle);
+    await expect(page.getByRole("tooltip")).toHaveText(label);
     const expanded = await toggle.getAttribute("aria-expanded");
     const controls = await toggle.getAttribute("aria-controls");
     await tooltip(page, info, toggle, label, name);
@@ -155,11 +174,10 @@ test("Back, shell toggles, pane close and sheet close tooltips", async ({ page }
       await page.keyboard.press("Enter");
       const closeLabel = name === "sidebar-toggle" ? "Close drive sections" : "Close details";
       const close = page.getByRole("button", { name: closeLabel, exact: true });
-      await expect(close).toBeFocused();
-      await tooltip(page, info, close, closeLabel, `${name}-sheet-close`);
       await expect(close).toHaveAttribute("data-slot", "shell-sheet-close");
       await tabTo(page, close);
-      await page.keyboard.press("Enter");
+      await expect(page.getByRole("tooltip")).toHaveCount(0);
+      await page.keyboard.press("Escape");
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(toggle).toBeFocused();
     }

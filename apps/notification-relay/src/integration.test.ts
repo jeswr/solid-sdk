@@ -40,7 +40,7 @@ test("memory LWS change -> signed webhook -> HTTP relay -> native EventSource ->
   const relay = createRelay({
     publicUrl: relayUrl,
     allowInsecureLoopback: true,
-    verifyIdToken: async () => ({ subject: "alice", expiresAt: Date.now() + 60_000 }),
+    verifyIdToken: async () => ({ subject: "alice", expiresAt: epoch + 60_000 }),
     fetch: async () => Response.json(document),
     now: () => epoch,
   });

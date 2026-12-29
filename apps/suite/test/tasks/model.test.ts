@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { Writer } from "n3";
 import { describe, expect, it } from "vitest";
 import {
@@ -236,6 +237,53 @@ describe("RDF model interoperability", () => {
     ).toEqual({ completed: 1, total: 2 });
     expect(taskDetails(taskUrl, new Store())).toBeUndefined();
   });
+  it("shows and edits a foreign task whose only non-conformance is its title (int6 pr502 F4)", async () => {
+    const prefixes = `@prefix wf: <http://www.w3.org/2005/01/wf/flow#> .
+      @prefix dct: <http://purl.org/dc/terms/> .
+      @prefix dc: <http://purl.org/dc/elements/1.1/> .`;
+    for (const [title, expected] of [
+      ['dct:title "Pay rent"@en', "Pay rent"],
+      ['dc:title "Pay rent"', "Pay rent"],
+    ] as const) {
+      const dataset = await parse(
+        taskUrl,
+        `${prefixes} <#it> a wf:Task, wf:Open ; ${title} ; wf:assignee <${webId}> .`,
+      );
+      const size = dataset.size;
+      const details = taskDetails(taskUrl, dataset);
+      expect(details).toMatchObject({ title: expected, state: "open", assignee: webId });
+      expect(dataset.size).toBe(size); // the stored document is never rewritten by a read
+      expect(new TaskItem(`${taskUrl}#it`, dataset, DataFactory).title).toBe(expected);
+    }
+    // Absent, blank, repeated or non-literal titles stay unreadable; so does a non-task.
+    for (const body of [
+      "<#it> a wf:Task .",
+      '<#it> a wf:Task ; dct:title "  "@en .',
+      '<#it> a wf:Task ; dct:title "A"@en, "B"@en .',
+      "<#it> a wf:Task ; dc:title <https://example.org/t> .",
+      '<#it> dc:title "Not a task" .',
+    ]) {
+      const dataset = await parse(taskUrl, `${prefixes} ${body}`);
+      expect(taskDetails(taskUrl, dataset)).toBeUndefined();
+      if (body.includes("wf:Task"))
+        expect(new TaskItem(`${taskUrl}#it`, dataset, DataFactory).title).toBeUndefined();
+    }
+    // Editing writes a conforming title through the generated setter.
+    const dataset = await parse(taskUrl, `${prefixes} <#it> a wf:Task ; dc:title "Old" .`);
+    const task = new TaskItem(`${taskUrl}#it`, dataset, DataFactory);
+    task.title = "New";
+    expect(task.title).toBe("New");
+    expect(taskDetails(taskUrl, dataset)?.title).toBe("New");
+    // The old `dc:title` follows the edit instead of keeping the stale text (lane5 part 2).
+    const legacy = [...node(task.id, dataset).nodes("http://purl.org/dc/elements/1.1/title")];
+    expect(legacy.map((term) => term.value)).toEqual(["New"]);
+    // A task that never had one does not gain it.
+    const plain = await parse(taskUrl, `${prefixes} <#it> a wf:Task ; dct:title "Old" .`);
+    new TaskItem(`${taskUrl}#it`, plain, DataFactory).title = "New";
+    expect(node(`${taskUrl}#it`, plain).nodes("http://purl.org/dc/elements/1.1/title").size).toBe(
+      0,
+    );
+  });
 });
 describe("validation and pure helpers", () => {
   it("rejects every Turtle IRIREF-forbidden byte before constructing extension terms", () => {
@@ -442,6 +490,40 @@ describe("completion roll-forward", () => {
       process.env.TZ = previousZone;
     }
   });
+  // A daily task ten days late had to be completed ten times before it left Overdue.
+  it.each([
+    // Early: the next one is not brought forward or repeated.
+    ["2026-12-26", "2026-12-24T17:00", "2026-12-27"],
+    ["2026-12-24", "2026-12-24T17:00", "2026-12-25"],
+    // Late: today's is still to do.
+    ["2026-12-23", "2026-12-24T17:00", "2026-12-24"],
+    ["2026-12-14", "2026-12-24T17:00", "2026-12-24"],
+  ])("moves an all-day repeat due %s and done %s on to %s", (allDay, done, next) => {
+    const data: TaskDetails = {
+      ...details,
+      allDay,
+      dueDate: new Date(`${allDay}T00:00`),
+      recurrence: { frequency: "DAILY" },
+    };
+    expect(planCompletion(data, taskUrl, new Date(done)).original.allDay).toBe(next);
+  });
+  it("keeps a late repeat's own days and time, and ends one whose last day has gone", () => {
+    const data: TaskDetails = {
+      ...details,
+      dueDate: new Date("2026-12-01T18:00"),
+      recurrence: { frequency: "DAILY", interval: 3 },
+      reminders: [{ offset: "-PT1H" }],
+    };
+    const done = (at: string, recurrence = data.recurrence) =>
+      planCompletion({ ...data, recurrence }, taskUrl, new Date(at));
+    // Every third day from the 1st: the 22nd has passed, the 25th has not.
+    expect(done("2026-12-24T17:00").original.dueDate).toEqual(new Date("2026-12-25T18:00"));
+    expect(done("2026-12-25T17:00").original.dueDate).toEqual(new Date("2026-12-25T18:00"));
+    expect(done("2026-12-25T18:00").original.dueDate).toEqual(new Date("2026-12-28T18:00"));
+    const ended = done("2026-12-24T17:00", { frequency: "DAILY", until: "2026-12-10" });
+    expect(ended.original.state).toBe("closed");
+    expect(ended.copy).toBeUndefined();
+  });
   it("keeps the intended time after completing across a DST gap", () => {
     const data: TaskDetails = {
       ...details,
@@ -449,9 +531,9 @@ describe("completion roll-forward", () => {
       recurrence: { frequency: "DAILY" },
       reminders: [{ time: new Date(2026, 2, 28, 0, 30) }, { offset: "-PT1H" }],
     };
-    const first = planCompletion(data, taskUrl, now).original;
+    const first = planCompletion(data, taskUrl, data.dueDate as Date).original;
     expect(first.dueDate).toEqual(new Date(2026, 2, 30, 1, 30));
-    const second = planCompletion(first, taskUrl, now).original;
+    const second = planCompletion(first, taskUrl, first.dueDate as Date).original;
     expect(second.dueDate).toEqual(new Date(2026, 2, 31, 1, 30));
     const times = computeFireTimes(taskUrl, second.dueDate, second.reminders ?? []);
     expect(times.map((time) => time.at)).toEqual([
@@ -480,7 +562,8 @@ describe("completion roll-forward", () => {
       const result = planCompletion(
         { ...data, reminders: [{ time: absolute }, { offset: "-PT1H" }] },
         taskUrl,
-        now,
+        // Done on the day itself.
+        new Date(`${allDay}T12:00:00Z`),
       );
       const expectedDay = allDay.replace(/01$/, "02");
       expect(result.original.allDay).toBe(expectedDay);

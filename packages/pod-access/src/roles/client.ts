@@ -1,34 +1,48 @@
+// AUTHORED-BY Codex GPT-6.3-Astra
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // Conditional apply, inherited ACL copying and lockout guard adapted from Drive
 // sharing/apply.ts (Codex), branch claude/project-thread-okz5l7.
 import type { Term } from "@rdfjs/types";
 import { Store } from "n3";
 import { serialize } from "../rdf.js";
 import type { Mode } from "../types.js";
+import { type Announcement, announceable, deliver, requireNotifier } from "./announce.js";
 import { roleError } from "./errors.js";
-import { load, request, requireOk, type Snapshot } from "./http.js";
+import { load, request, requireOk, type Snapshot, scoped } from "./http.js";
 import { modesToRole, rolesToModes } from "./mapping.js";
 import {
+  addWacRule,
   agentKey,
   appendAcp,
   detachAcp,
+  dropInertAcp,
+  heldByCopyOnly,
   MATERIALIZED_FROM,
   materialize,
   properties,
+  pruneAcp,
   readPolicy,
   removeAcpAgent,
   replaceWac,
+  retainWacPrincipals,
   subjectAgent,
 } from "./rdf.js";
+import { hasSecuringMark, markSecuring } from "./seal.js";
 import type {
+  AccessModesSnapshot,
   AgentRef,
   GrantMutationOptions,
   GrantSnapshot,
+  PrincipalModes,
   Role,
   RoleGrant,
   RolesOptions,
+  ScopedGrantSelection,
+  ScopedGrantSnapshot,
   SetGrantsOptions,
   SetGrantsResult,
 } from "./types.js";
@@ -181,7 +195,8 @@ export async function planMoveGrants(
     ownUrl: destination.ownUrl,
   });
 }
-function validators(snapshot: Snapshot) {
+/** Internal: what must be unchanged between planning a write and making it. */
+export function validators(snapshot: Snapshot) {
   return [
     snapshot.resource,
     snapshot.model,
@@ -197,6 +212,34 @@ function version(snapshot: Snapshot, options: RolesOptions, comments?: Snapshot)
     validators(snapshot),
     comments ? validators(comments) : null,
   ]) as GrantSnapshot["version"];
+}
+/**
+ * Read every principal's raw modes, including principals whose modes map to no role (Append
+ * only, Write without Read, Control without edit), which `readGrants` omits. `resource` is the
+ * effective policy of the resource itself: its own document, else the nearest ancestor's
+ * inherited (`acl:default`) rules. For a container URL, `members` is what its members inherit:
+ * its own member-scope rules, else the same inherited rules; it is empty for other resources.
+ * Conditional policies are refused, as in `readGrants`. `governedBy` names whose access document
+ * applies, so a caller can tell inherited access from a resource's own. The version token equals
+ * the one `readGrants` returns for the same options, so it can guard a later `setGrants`.
+ */
+export async function readAccessModes(
+  url: string,
+  options: RolesOptions,
+): Promise<AccessModesSnapshot> {
+  const snapshot = await load(url, options);
+  const comments = options.commentsContainer
+    ? await load(options.commentsContainer, options)
+    : undefined;
+  const list = (rows: Map<string, Row>): PrincipalModes[] =>
+    [...rows.values()].map((row) => ({ agent: row.agent, modes: [...row.modes].sort() }));
+  return {
+    url,
+    resource: list(rows(snapshot)),
+    members: url.endsWith("/") ? list(rows(snapshot, snapshot.documents, true)) : [],
+    governedBy: snapshot.model === "acp" ? url : (snapshot.documents[0]?.resource ?? null),
+    version: version(snapshot, options, comments),
+  };
 }
 /** Read roles and an opaque serialisable token covering discovery, absence and source ETags. */
 export async function readGrants(url: string, options: RolesOptions): Promise<GrantSnapshot> {
@@ -237,6 +280,12 @@ interface Write {
   etag: string | null;
   body: string;
   snapshot: Snapshot;
+  /**
+   * The document keeps the caller's own Control and takes nothing from the folders above, so a
+   * change there can't make this write wrong, although on ACP their rules still add to it. Its
+   * precondition covers the document itself.
+   */
+  standsAlone?: boolean;
 }
 function editableRows(snapshot: Snapshot): Map<string, Row> {
   return rows(
@@ -244,20 +293,53 @@ function editableRows(snapshot: Snapshot): Map<string, Row> {
     snapshot.own ? [snapshot.own] : snapshot.model === "wac" ? snapshot.documents : [],
   );
 }
+function initialPolicy(snapshot: Snapshot, ownOnly = false): Store {
+  const source = snapshot.documents[0];
+  return snapshot.model === "wac" && source && !ownOnly
+    ? materialize(source.dataset, source.resource, snapshot.resource, source.url)
+    : new Store();
+}
 async function plan(
   snapshot: Snapshot,
   desired: Map<string, Row>,
   options: GrantMutationOptions & Pick<SetGrantsOptions, "ownOnly">,
   agent?: AgentRef,
+  securing = false,
+  /** Give this row a rule of its own beside the ones it holds, without changing its access. */
+  own?: Row,
 ): Promise<Write | undefined> {
   const before = options.ownOnly && !snapshot.own ? new Map<string, Row>() : editableRows(snapshot);
   const keys = new Set([...before.keys(), ...desired.keys()]);
   const changes = [...keys].filter(
     (key) => !sameModes(before.get(key)?.modes ?? new Set(), desired.get(key)?.modes ?? new Set()),
   );
+  // A WAC seal must also drop principal-less or scope-less rules that earlier edits (or other
+  // tools) left behind, even when no row changes, or the document never verifies as owner-only.
+  // An ACP seal likewise drops allow policies that can match nobody.
+  const sealed = options.ownOnly && snapshot.own;
+  const residue =
+    sealed &&
+    (snapshot.model === "wac"
+      ? retainWacPrincipals(
+          new Store([...sealed.dataset]),
+          [...desired.values()].map((row) => row.agent),
+          snapshot.ownUrl,
+        )
+      : dropInertAcp(
+          new Store([...sealed.dataset]),
+          snapshot.resource,
+          snapshot.ownUrl,
+          options.implementation ?? "css",
+          folderScope(snapshot, options),
+        ));
+  // The securing mark goes into the same write as the policy, so no state has one without the other.
+  const unmarked =
+    securing &&
+    !(snapshot.own && hasSecuringMark(snapshot.own.dataset, snapshot.own.url, options.webId));
   // Moves must also preserve an existing empty own ACR. An empty ACP selection still
   // inherits controls; WAC's empty selection is refused by the lockout check below.
-  if (!changes.length && !(options.ownOnly && !snapshot.own)) return undefined;
+  if (!changes.length && !residue && !(options.ownOnly && !snapshot.own) && !unmarked && !own)
+    return undefined;
   const me = agentKey({ type: "webid", id: options.webId });
   // Require direct, independently established management; public/group/client access
   // must not be the only safeguard against the caller locking themselves out.
@@ -289,12 +371,9 @@ async function plan(
         document.url,
         "A source ETag is required to change sharing",
       );
-  const source = snapshot.documents[0];
   const dataset = snapshot.own
     ? new Store([...snapshot.own.dataset])
-    : snapshot.model === "wac" && source && !options.ownOnly
-      ? materialize(source.dataset, source.resource, snapshot.resource, source.url)
-      : new Store();
+    : initialPolicy(snapshot, options.ownOnly);
   if (snapshot.model === "wac") {
     for (const key of changes) {
       const row = desired.get(key) ?? (before.get(key) as Row);
@@ -304,8 +383,26 @@ async function plan(
         row.agent,
         [...(desired.get(key)?.modes ?? [])],
         folderScope(snapshot, options),
+        undefined,
+        snapshot.ownUrl,
       );
     }
+    if (own)
+      addWacRule(
+        dataset,
+        snapshot.resource,
+        own.agent,
+        own.modes,
+        folderScope(snapshot, options) ? ["accessTo", "default"] : ["accessTo"],
+      );
+    // Sealing replaces own access with exactly the desired principals: no other principal
+    // class (public or authenticated Append included) and no rule left without a principal.
+    if (options.ownOnly)
+      retainWacPrincipals(
+        dataset,
+        [...desired.values()].map((row) => row.agent),
+        snapshot.ownUrl,
+      );
   } else {
     const selected = agent
       ? [agent]
@@ -323,6 +420,15 @@ async function plan(
           folderScope(snapshot, options),
         );
     else detachAcp(dataset, snapshot.resource, snapshot.ownUrl, options.implementation ?? "css");
+    // The folder path edits changed principals only; a seal also drops inert policies.
+    if (options.ownOnly)
+      dropInertAcp(
+        dataset,
+        snapshot.resource,
+        snapshot.ownUrl,
+        options.implementation ?? "css",
+        folderScope(snapshot, options),
+      );
     appendAcp(
       dataset,
       snapshot.resource,
@@ -336,6 +442,7 @@ async function plan(
       folderScope(snapshot, options),
     );
   }
+  if (securing) markSecuring(dataset, snapshot.ownUrl, options.webId);
   // Re-read generated RDF through the same strict role policy boundary before persistence.
   const emitted = readPolicy(
     dataset,
@@ -368,13 +475,25 @@ async function plan(
     snapshot,
   };
 }
+/**
+ * What sealing a resource asks first. One that was just created has no access document of its
+ * own, so its folder decides next: its headers are asked for along with the resource's.
+ */
+function above(url: string, { root }: SetGrantsOptions) {
+  if (root === undefined || url === root) return [];
+  scoped(url, root);
+  const folder = new URL(url.endsWith("/") ? ".." : ".", url).href;
+  return [url, folder].map((url) => ({ method: "HEAD" as const, url }));
+}
 async function prepare(
   url: string,
   grants: RoleGrant[],
   options: SetGrantsOptions,
   baseline?: Snapshot,
+  announce?: (announcement: Announcement) => void,
 ): Promise<Write[]> {
-  const snapshot = baseline ?? (await load(url, options));
+  const snapshot =
+    baseline ?? (await load(url, options, options.ownOnly ? above(url, options) : []));
   const comments = options.commentsContainer
     ? await load(options.commentsContainer, options)
     : undefined;
@@ -394,6 +513,16 @@ async function prepare(
   const current =
     options.ownOnly && !snapshot.own ? new Map<string, Row>() : editableRows(snapshot);
   const projected = project(snapshot, options, comments);
+  // SDK-APP-07: a selected WebID whose effective role on this resource changes is announced
+  // (after the batch's writes, and only if this URL's writes complete).
+  if (announce)
+    for (const grant of grants)
+      if (
+        !grant.inherited &&
+        announceable(grant.agent, options.webId) &&
+        !projected.some((g) => agentKey(g.agent) === agentKey(grant.agent) && g.role === grant.role)
+      )
+        announce({ url, agent: grant.agent.id, role: grant.role });
   const inherited = projected.filter((g) => g.inherited);
   const explicit = new Set(grants.filter((g) => !g.inherited).map((g) => agentKey(g.agent)));
   const desired = new Map<string, Row>();
@@ -480,7 +609,9 @@ async function prepare(
     desired.set(agentKey(grant.agent), { agent: grant.agent, modes: values });
   }
   // A richer explicit policy cannot silently disappear through a lossy role projection.
-  for (const row of current.values())
+  // A seal (ownOnly) drops every principal outside the selection by design, so a principal
+  // whose raw modes map to no role (Append only) is removed rather than refused.
+  for (const row of options.ownOnly ? [] : current.values())
     if (
       role(
         row,
@@ -492,8 +623,18 @@ async function prepare(
     )
       throw roleError("unsupported", url, "Partial permissions need a richer policy model");
   const writes: Write[] = [];
-  const resourceWrite = await plan(snapshot, desired, options);
-  if (resourceWrite) writes.push(resourceWrite);
+  const resourceWrite = await plan(
+    snapshot,
+    desired,
+    options,
+    undefined,
+    options.securing === true,
+  );
+  if (resourceWrite) {
+    const me = agentKey({ type: "webid", id: options.webId });
+    if (options.ownOnly && desired.get(me)?.modes.has("control")) resourceWrite.standsAlone = true;
+    writes.push(resourceWrite);
+  }
   if (comments) {
     const next = editableRows(comments);
     for (const key of new Set([...current.keys(), ...desired.keys()])) {
@@ -531,7 +672,10 @@ async function prepare(
       else row.modes.delete("append");
       next.set(key, row);
     }
-    const commentWrite = await plan(comments, next, options);
+    // A seal covers the selected resource only. In the comments container only the commenter
+    // rows computed above change: a commenter the selection drops loses Append there, and
+    // every principal that held no commenter role on the selected resource is kept.
+    const commentWrite = await plan(comments, next, { ...options, ownOnly: false });
     if (commentWrite) writes.push(commentWrite);
   }
   return writes;
@@ -539,31 +683,56 @@ async function prepare(
 /**
  * Full-set explicit role diff. Preflight every URL before any write; lockout and
  * unsupported metadata reject the batch. Other failures are reported per URL.
- * notify/message are recorded only; SDK-APP-07 will deliver notifications.
+ * With `notify`, new or changed WebID roles on applied URLs are announced after all writes.
  */
 export async function setGrants(
   urls: string[],
   grants: RoleGrant[],
   options: SetGrantsOptions,
 ): Promise<SetGrantsResult> {
+  const mutation = { ...options };
+  if (mutation.expected) mutation.expected = { ...mutation.expected };
+  requireNotifier(mutation);
+  const selected = grants.map(copyGrant);
   const seen = new Set<string>();
-  for (const grant of grants) {
-    validateMetadata(grant);
+  for (const grant of selected) {
     const key = `${agentKey(grant.agent)}:${grant.inherited}:${grant.inherited ? grant.source : ""}`;
     if (seen.has(key)) throw roleError("invalid-response", "", "Duplicate role grant");
     seen.add(key);
   }
-  return applyBatch(urls, options, (url) => prepare(url, grants, options));
+  return applyBatch(urls, mutation, (url, announcements) =>
+    prepare(url, selected, mutation, undefined, (a) => announcements.push(a)),
+  );
+}
+/** Deliver the batch's announcements once every write has run; failures stay values. */
+async function announced(
+  result: SetGrantsResult,
+  announcements: Announcement[],
+  options: GrantMutationOptions,
+): Promise<SetGrantsResult> {
+  if (options.notify !== true) return result;
+  const deliveries = await deliver(announcements, result.applied, options);
+  result.notification.deliveries = deliveries;
+  result.notification.delivered =
+    deliveries.length > 0 && deliveries.every((d) => d.result.delivered);
+  return result;
 }
 function validateMetadata(grant: RoleGrant): void {
   if (grant.expiresAt !== undefined || grant.purpose !== undefined)
     throw roleError("unsupported", "", "WAC/ACP cannot express expiresAt or purpose");
+}
+/** Bind role and recipient before the first read. No mutable metadata is supported. */
+function copyGrant(input: RoleGrant): RoleGrant {
+  const grant = { ...input, agent: { ...input.agent } };
+  validateMetadata(grant);
+  return grant;
 }
 async function prepareAgent(
   url: string,
   agent: AgentRef,
   options: GrantMutationOptions,
   grant?: RoleGrant,
+  announcements: Announcement[] = [],
 ): Promise<Write[]> {
   const snapshot = await load(url, options);
   requireFolderScope(snapshot, options);
@@ -586,14 +755,21 @@ async function prepareAgent(
     )
       throw roleError("unsupported", url, "Identity is unsupported by this access model");
     const order: Role[] = ["viewer", "commenter", "editor", "manager"];
-    if (beforeRole && order.indexOf(beforeRole) >= order.indexOf(grant.role)) return [];
+    const held = !!beforeRole && order.indexOf(beforeRole) >= order.indexOf(grant.role);
+    const own = snapshot.model === "wac" ? snapshot.own : undefined;
+    if (held && !(options.ownRule && own)) return [];
     const mapped = rolesToModes(grant.role, options.kind ?? "resource", {
       ...options,
       model: snapshot.model,
     });
-    const modes = new Set(current.get(key)?.modes);
-    for (const mode of mapped.resource) modes.add(mode);
-    if (mapped.acr.length) modes.add("control");
+    const given = new Set(mapped.resource);
+    if (mapped.acr.length) given.add("control");
+    if (held && own) {
+      if (!heldByCopyOnly(new Store([...own.dataset]), snapshot.resource, agent, given)) return [];
+      const kept = await plan(snapshot, current, options, agent, false, { agent, modes: given });
+      return [kept as Write];
+    }
+    const modes = new Set([...(current.get(key)?.modes ?? []), ...given]);
     desired.set(key, { agent, modes });
   } else {
     if (
@@ -612,6 +788,24 @@ async function prepareAgent(
   const writes: Write[] = [];
   const write = await plan(snapshot, desired, options, agent);
   if (write) writes.push(write);
+  const inheritedComments =
+    !grant && comments
+      ? rows(
+          comments,
+          comments.documents.filter((doc) => doc !== comments.own),
+        ).get(key)
+      : undefined;
+  // Only a resource role removed by this call warrants a resource notice. A retry that
+  // just cleans up an orphan comments permission must not announce a second removal.
+  if (!grant && write && beforeRole && announceable(agent, options.webId))
+    announcements.push({
+      url,
+      agent: agent.id,
+      role: beforeRole,
+      scope: folderScope(snapshot, options) ? "folder-and-contents" : "resource",
+      outcome: "removed",
+      ...(inheritedComments && { inheritedComments: true }),
+    });
   if (
     comments &&
     (grant?.role === "commenter" ||
@@ -623,15 +817,7 @@ async function prepareAgent(
     const modes = new Set(previous?.modes);
     if (grant) modes.add("append");
     else {
-      if (
-        rows(
-          comments,
-          comments.documents.filter((doc) => doc !== comments.own),
-        )
-          .get(key)
-          ?.modes.has("append")
-      )
-        return writes;
+      if (inheritedComments?.modes.has("append")) return writes;
       if (modes.has("write"))
         throw roleError(
           "unsupported",
@@ -644,16 +830,26 @@ async function prepareAgent(
     const commentWrite = await plan(comments, next, options, agent);
     if (commentWrite) writes.push(commentWrite);
   }
+  // Announced only when this call adds or raises the agent's role.
+  if (grant && writes.length && announceable(agent, options.webId))
+    announcements.push({ url, agent: agent.id, role: grant.role });
   return writes;
 }
-/** Add/raise one principal only. Replays at an equal or higher role perform no write. */
+/**
+ * Add/raise one principal only. Replays at an equal or higher role perform no write, except the
+ * one direct rule that `ownRule` asks for.
+ */
 export async function addGrant(
   urls: string[],
   grant: RoleGrant,
   options: GrantMutationOptions,
 ): Promise<SetGrantsResult> {
-  validateMetadata(grant);
-  return applyBatch(urls, options, (url) => prepareAgent(url, grant.agent, options, grant));
+  const mutation = { ...options };
+  const selected = copyGrant(grant);
+  requireNotifier(mutation);
+  return applyBatch(urls, mutation, (url, announcements) =>
+    prepareAgent(url, selected.agent, mutation, selected, announcements),
+  );
 }
 /**
  * Plan `addGrant` for each URL without writing: throws the first refusal (`owner-lockout`,
@@ -674,13 +870,385 @@ export async function removeGrant(
   agent: AgentRef,
   options: GrantMutationOptions,
 ): Promise<SetGrantsResult> {
-  return applyBatch(urls, options, (url) => prepareAgent(url, agent, options));
+  requireNotifier(options);
+  const principal = { ...agent };
+  const mutation = { ...options };
+  return applyBatch(urls, mutation, (url, announcements) =>
+    prepareAgent(url, principal, mutation, undefined, announcements),
+  );
+}
+type Scope = "folder" | "contents";
+const SCOPES: readonly Scope[] = ["folder", "contents"];
+interface CommentScope {
+  /** Only on this exact folder, Read + Append for a person means Commenter. Never on members. */
+  readonly commentFolder?: string;
+}
+type ScopedEdit = GrantMutationOptions & CommentScope & { expected?: ScopedGrantSnapshot };
+
+function requireScopedFolder(url: string, options: RolesOptions & CommentScope): void {
+  if (options.kind !== "folder" || !url.endsWith("/"))
+    throw roleError("unsupported", url, "Folder and contents roles apply only to folders");
+  if (options.commentFolder !== undefined && options.commentFolder !== url)
+    throw roleError("unsupported", url, "The selected comments folder must be the target");
+  if ((options.implementation ?? "css") !== "css" || options.commentsContainer !== undefined)
+    throw roleError(
+      "unsupported",
+      url,
+      "Folder and contents roles support only the CSS dialect without a comments container",
+    );
+}
+/** Only the two exact modes can represent a comment grant. */
+function scopedRole(
+  row: Row,
+  snapshot: Snapshot,
+  options: RolesOptions & CommentScope,
+  scope: Scope,
+) {
+  if (
+    scope === "folder" &&
+    options.commentFolder &&
+    row.agent.type === "webid" &&
+    row.modes.size === 2 &&
+    row.modes.has("read") &&
+    row.modes.has("append")
+  )
+    return "commenter";
+  return role(row, snapshot.model, options);
+}
+function scopedVersion(snapshot: Snapshot, options: RolesOptions & CommentScope) {
+  const token = version(snapshot, options);
+  return options.commentFolder
+    ? (JSON.stringify([token, options.commentFolder]) as typeof token)
+    : token;
+}
+/** Project one scope from the folder's rules and the governing ancestor rules. */
+function projectScope(
+  snapshot: Snapshot,
+  options: RolesOptions & CommentScope,
+  scope: Scope,
+): RoleGrant[] {
+  const members = scope === "contents";
+  const effective = rows(snapshot, snapshot.documents, members);
+  return snapshot.documents.flatMap((document) =>
+    [...rows(snapshot, [document], members)].flatMap(([key, row]) => {
+      const projected = scopedRole(effective.get(key) as Row, snapshot, options, scope);
+      if (projected === undefined) return [];
+      return [
+        {
+          agent: row.agent,
+          role: projected,
+          inherited: document.resource !== snapshot.resource,
+          source: document.url,
+        },
+      ];
+    }),
+  );
+}
+/**
+ * Read a folder's roles separately for the folder and for its contents. Unlike `readGrants`,
+ * a folder whose two scopes differ is shown rather than refused (`partial-scope`).
+ */
+export async function readScopedGrants(
+  url: string,
+  options: RolesOptions & CommentScope,
+): Promise<ScopedGrantSnapshot> {
+  options = { ...options };
+  requireScopedFolder(url, options);
+  const snapshot = await load(url, options);
+  return {
+    url,
+    folder: projectScope(snapshot, options, "folder"),
+    contents: projectScope(snapshot, options, "contents"),
+    version: scopedVersion(snapshot, options),
+  };
+}
+function desiredScope(
+  snapshot: Snapshot,
+  options: ScopedEdit,
+  scope: Scope,
+  grants: readonly RoleGrant[],
+): { current: Map<string, Row>; desired: Map<string, Row> } {
+  const members = scope === "contents";
+  const current = snapshot.own ? rows(snapshot, [snapshot.own], members) : editableRows(snapshot);
+  const projected = projectScope(snapshot, options, scope);
+  const explicit = new Set(grants.filter((g) => !g.inherited).map((g) => agentKey(g.agent)));
+  const desired = new Map<string, Row>();
+  for (const grant of grants) {
+    const key = agentKey(grant.agent);
+    if (grant.inherited) {
+      if (
+        !projected.some(
+          (g) =>
+            g.inherited &&
+            agentKey(g.agent) === key &&
+            g.role === grant.role &&
+            g.source === grant.source,
+        )
+      )
+        throw roleError(
+          "inherited-grant",
+          snapshot.resource,
+          "Inherited grants must be changed at their governing document",
+        );
+      const retained = current.get(key);
+      if (retained && !explicit.has(key)) desired.set(key, retained);
+      continue;
+    }
+    const previous = current.get(key);
+    // An unchanged selection keeps its exact raw modes.
+    if (
+      previous &&
+      projected.some((g) => !g.inherited && agentKey(g.agent) === key && g.role === grant.role)
+    ) {
+      desired.set(key, previous);
+      continue;
+    }
+    if (snapshot.model === "wac" && grant.agent.type === "app")
+      throw roleError("unsupported", snapshot.resource, "WAC cannot express app identities");
+    if (snapshot.model === "acp" && grant.agent.type === "group")
+      throw roleError("unsupported", snapshot.resource, "ACP groups require a membership snapshot");
+    // CSS dialect: a manager's Control is a resource mode, never a separate ACR grant.
+    const modes =
+      grant.role === "commenter"
+        ? (["read", "append"] as const)
+        : rolesToModes(grant.role, "folder", { ...options, model: snapshot.model }).resource;
+    desired.set(key, { agent: grant.agent, modes: new Set(modes) });
+  }
+  // A richer explicit policy cannot silently disappear through a lossy role projection.
+  for (const [key, row] of current)
+    if (
+      scopedRole(row, snapshot, options, scope) === undefined &&
+      !sameModes(row.modes, desired.get(key)?.modes ?? new Set())
+    )
+      throw roleError(
+        "unsupported",
+        snapshot.resource,
+        "Partial permissions need a richer policy model",
+      );
+  return { current, desired };
+}
+async function prepareScoped(
+  url: string,
+  selection: ScopedGrantSelection,
+  options: ScopedEdit,
+  announcements: Announcement[],
+): Promise<Write[]> {
+  requireScopedFolder(url, options);
+  if (options.commentFolder && !options.expected)
+    throw roleError(
+      "precondition-required",
+      url,
+      "Read and verify the comments folder before editing",
+    );
+  const snapshot = await load(url, options);
+  if (
+    options.expected !== undefined &&
+    (options.expected.url !== url || options.expected.version !== scopedVersion(snapshot, options))
+  )
+    throw roleError("conflict", url, "Grant snapshot is stale or does not cover this URL");
+  const own = snapshot.own;
+  // A first Commenter needs a folder-only grant. WAC inherits a copy of the governing
+  // defaults. ACP keeps its live inheritance. Both create conditionally, like plan().
+  if (
+    !own &&
+    !(options.commentFolder && selection.folder.some((g) => !g.inherited && g.role === "commenter"))
+  )
+    throw roleError(
+      "unsupported",
+      url,
+      "This folder inherits its access; give it its own sharing before setting separate contents access",
+    );
+  const plans = {
+    folder: desiredScope(snapshot, options, "folder", selection.folder),
+    contents: desiredScope(snapshot, options, "contents", selection.contents),
+  };
+  const empty = new Set<Mode>();
+  const changed = [
+    ...new Set(SCOPES.flatMap((s) => [...plans[s].current.keys(), ...plans[s].desired.keys()])),
+  ].filter((key) =>
+    SCOPES.some(
+      (s) =>
+        !sameModes(
+          plans[s].current.get(key)?.modes ?? empty,
+          plans[s].desired.get(key)?.modes ?? empty,
+        ),
+    ),
+  );
+  if (!changed.length) return [];
+  // The caller must keep direct Control on both the folder and its contents (or inherit it).
+  const me = agentKey({ type: "webid", id: options.webId });
+  const inherited =
+    snapshot.model === "acp"
+      ? rows(
+          snapshot,
+          snapshot.documents.filter((d) => d !== own),
+        )
+      : new Map<string, Row>();
+  if (
+    !inherited.get(me)?.modes.has("control") &&
+    SCOPES.some((s) => !plans[s].desired.get(me)?.modes.has("control"))
+  )
+    throw roleError(
+      "owner-lockout",
+      url,
+      "Cannot remove your own manager/Control access from the folder or its contents",
+    );
+  const validEtag = (etag: string | null): boolean =>
+    etag !== null && /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/.test(etag);
+  for (const document of snapshot.documents)
+    if (!validEtag(document.etag))
+      throw roleError(
+        "precondition-required",
+        document.url,
+        "A source ETag is required to change sharing",
+      );
+  const dataset = own ? new Store([...own.dataset]) : initialPolicy(snapshot);
+  const agentOf = (key: string): AgentRef =>
+    (
+      plans.folder.desired.get(key) ??
+      plans.contents.desired.get(key) ??
+      plans.folder.current.get(key) ??
+      (plans.contents.current.get(key) as Row)
+    ).agent;
+  const modesOf = (scope: Scope, key: string) => plans[scope].desired.get(key)?.modes ?? empty;
+  if (snapshot.model === "wac") {
+    for (const key of changed)
+      replaceWac(
+        dataset,
+        url,
+        agentOf(key),
+        [...modesOf("folder", key)],
+        true,
+        [...modesOf("contents", key)],
+        snapshot.ownUrl,
+      );
+  } else {
+    for (const key of changed)
+      removeAcpAgent(dataset, url, snapshot.ownUrl, agentOf(key), "css", true);
+    const both: Row[] = [];
+    const folderOnly: Row[] = [];
+    const contentsOnly: Row[] = [];
+    for (const key of changed) {
+      const folder = modesOf("folder", key);
+      const contents = modesOf("contents", key);
+      if (folder.size && sameModes(folder, contents))
+        both.push({ agent: agentOf(key), modes: folder });
+      else {
+        if (folder.size) folderOnly.push({ agent: agentOf(key), modes: folder });
+        if (contents.size) contentsOnly.push({ agent: agentOf(key), modes: contents });
+      }
+    }
+    for (const [selected, members] of [
+      [both, true],
+      [folderOnly, false],
+      [contentsOnly, "only"],
+    ] as const)
+      if (selected.length) appendAcp(dataset, url, snapshot.ownUrl, selected, "css", members);
+    // A change that only removes access appends nothing, so prune its detached policies here.
+    pruneAcp(dataset);
+  }
+  // Re-read generated RDF through the same strict role policy boundary before persistence.
+  const emitted = {
+    url: snapshot.ownUrl,
+    resource: snapshot.resource,
+    model: snapshot.model,
+    dataset,
+    policy: readPolicy(dataset, snapshot.resource, snapshot.ownUrl, snapshot.model, "css"),
+    etag: null,
+  };
+  const reread = { ...snapshot, documents: [emitted] };
+  for (const scope of SCOPES) {
+    const after = rows(reread, [emitted], scope === "contents");
+    const desired = plans[scope].desired;
+    for (const key of new Set([...after.keys(), ...desired.keys()]))
+      if (!sameModes(after.get(key)?.modes ?? empty, desired.get(key)?.modes ?? empty))
+        throw roleError(
+          "invalid-response",
+          snapshot.ownUrl,
+          "Serialized roles differ from the plan",
+        );
+    if (options.notify !== true) continue;
+    for (const key of changed) {
+      const agent = agentOf(key);
+      const before = plans[scope].current.get(key);
+      const next = after.get(key);
+      if (
+        !announceable(agent, options.webId) ||
+        sameModes(before?.modes ?? empty, next?.modes ?? empty)
+      )
+        continue;
+      // Project direct and ancestor modes separately. The role on a displayed inherited
+      // row includes the direct contribution that this edit may just have removed.
+      const remaining = !next && inherited.get(key);
+      const inheritedRole = remaining && scopedRole(remaining, snapshot, options, scope);
+      const previousRole = before && next && scopedRole(before, snapshot, options, scope);
+      announcements.push({
+        url,
+        agent: agent.id,
+        scope,
+        // desiredScope refuses changes to unprojectable direct rules.
+        role: scopedRole((next ?? before) as Row, snapshot, options, scope) as Role,
+        outcome: previousRole ? "changed" : next ? "granted" : remaining ? "inherited" : "removed",
+        ...(previousRole && { previousRole }),
+        ...(inheritedRole && { inheritedRole }),
+      });
+    }
+  }
+  return [
+    {
+      resource: snapshot.resource,
+      url: snapshot.ownUrl,
+      etag: own?.etag ?? null,
+      body: await serialize(dataset),
+      snapshot,
+    },
+  ];
+}
+/**
+ * Set a folder's full role sets for the folder and for its contents separately. The folder must
+ * have its own policy except when adding the first Commenter to a verified commentFolder.
+ * The caller keeps Control on both scopes. With `expected` (from
+ * `readScopedGrants`), any change since that read is a `conflict`. Unrelated rules are kept.
+ */
+export async function setScopedGrants(
+  url: string,
+  selection: ScopedGrantSelection,
+  options: ScopedEdit,
+): Promise<SetGrantsResult> {
+  requireNotifier(options);
+  if ("securing" in options || "ownOnly" in options)
+    throw roleError("unsupported", url, "Scoped edits do not accept securing or ownOnly");
+  // Bind the validated recipients and baseline to this edit before the first read.
+  const selected: ScopedGrantSelection = { folder: [], contents: [] };
+  for (const scope of SCOPES) {
+    const seen = new Set<string>();
+    for (const input of selection[scope]) {
+      const grant = copyGrant(input);
+      // Only individual people can post to the designated folder. Never give
+      // Append on its contents, or to a group or a general audience.
+      if (
+        grant.role === "commenter" &&
+        !grant.inherited &&
+        !(options.commentFolder === url && scope === "folder" && grant.agent.type === "webid")
+      )
+        throw roleError("unsupported", url, "Folder and contents roles cannot grant Commenter");
+      const id = `${agentKey(grant.agent)}:${grant.inherited}:${grant.inherited ? grant.source : ""}`;
+      if (seen.has(id)) throw roleError("invalid-response", url, "Duplicate role grant");
+      seen.add(id);
+      selected[scope].push(grant);
+    }
+  }
+  const mutation = { ...options, ...(options.expected && { expected: { ...options.expected } }) };
+  return applyBatch([url], mutation, (target, announcements) =>
+    prepareScoped(target, selected, mutation, announcements),
+  );
 }
 async function applyBatch(
   urls: string[],
   options: GrantMutationOptions,
-  prepareUrl: (url: string) => Promise<Write[]>,
+  prepareUrl: (url: string, announcements: Announcement[]) => Promise<Write[]>,
 ): Promise<SetGrantsResult> {
+  const announcements: Announcement[] = [];
   const result: SetGrantsResult = {
     applied: [],
     failed: [],
@@ -693,7 +1261,7 @@ async function applyBatch(
   const plans: { url: string; writes: Write[] }[] = [];
   for (const url of new Set(urls)) {
     try {
-      plans.push({ url, writes: await prepareUrl(url) });
+      plans.push({ url, writes: await prepareUrl(url, announcements) });
     } catch (error) {
       if (
         typeof error === "object" &&
@@ -708,7 +1276,10 @@ async function applyBatch(
   for (const { url, writes } of plans) {
     try {
       for (const write of writes) {
-        const latest = await load(write.resource, options);
+        // One write of its own: reading all of it again first would only repeat the request before.
+        if (write.standsAlone && writes.length === 1 && plans.length === 1) continue;
+        // Read all of it again, at once: what governs the resource is known by now.
+        const latest = await load(write.resource, options, write.snapshot.asked);
         if (JSON.stringify(validators(latest)) !== JSON.stringify(validators(write.snapshot)))
           throw roleError("conflict", url, "Governing access changed before apply");
       }
@@ -728,5 +1299,5 @@ async function applyBatch(
       result.failed.push({ url, error });
     }
   }
-  return result;
+  return announced(result, announcements, options);
 }

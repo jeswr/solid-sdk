@@ -27,6 +27,28 @@ describe("vocab helpers", () => {
     expect(accessModeName("https://example.com/unknown")).toBeUndefined();
   });
 
+  it("covers the published sector and subsector routes", () => {
+    expect([...KNOWN_SECTOR_SLUGS].sort()).toEqual([
+      "bookmarks",
+      "collectibles",
+      "contacts",
+      "core",
+      "drawing",
+      "environment",
+      "equine",
+      "finance",
+      "futures",
+      "health",
+      "health/diet",
+      "identity",
+      "media",
+      "scheduling",
+      "social",
+    ]);
+  });
+  it("resolves Core at its own published route", () => {
+    expect(sectorIri("core")).toBe("https://jeswr.org/ns/core");
+  });
   it("builds sector IRIs from known slugs", () => {
     expect(sectorIri("identity")).toBe("https://jeswr.org/ns/sectors/identity");
     expect(KNOWN_SECTOR_SLUGS).toContain("health");

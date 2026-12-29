@@ -9,6 +9,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@jeswr/suite-ui";
+import { Clock, FileText, Plus, Star, Trash2, Users } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useState } from "react";
 export function Hint({ text, children }: { text: string | undefined; children: ReactNode }) {
@@ -29,35 +30,33 @@ export function Hint({ text, children }: { text: string | undefined; children: R
 export function DocsSidebar({ filter = "all" }: { filter?: string }) {
   return (
     <div className="docs-sidebar">
-      <h2>
-        <AppIcon app="docs" size={32} decorative />
-        Docs
-      </h2>
       <Button asChild>
-        <Link href="/docs/new">＋ New document</Link>
+        <Link href="/docs/new">
+          <Plus size={16} aria-hidden="true" /> New document
+        </Link>
       </Button>
       <nav aria-label="Documents">
         <Link href="/docs" aria-current={filter === "all" ? "page" : undefined}>
+          <FileText size={18} aria-hidden="true" />
           All documents
         </Link>
         <Link href="/docs?filter=recent" aria-current={filter === "recent" ? "page" : undefined}>
+          <Clock size={18} aria-hidden="true" />
           Recent
         </Link>
         <Link href="/docs?filter=starred" aria-current={filter === "starred" ? "page" : undefined}>
+          <Star size={18} aria-hidden="true" />
           Starred
         </Link>
-        <Hint text="Coming soon">
-          <Button variant="ghost" disabled>
-            Shared with me
-          </Button>
-        </Hint>
-        <Link href="/drive/trash">Trash</Link>
+        <Link href="/shared?app=docs">
+          <Users size={18} aria-hidden="true" />
+          Shared with me
+        </Link>
+        <Link href="/drive/trash">
+          <Trash2 size={18} aria-hidden="true" />
+          Trash
+        </Link>
       </nav>
-      <p className="docs-sidebar-note">
-        Your words.
-        <br />
-        Your space.
-      </p>
     </div>
   );
 }

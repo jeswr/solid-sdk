@@ -14,16 +14,18 @@
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Loader2, MessagesSquare, Send } from "lucide-react";
-import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { useChat } from "@/components/use-chat";
 import { useResourceNotifications } from "@/components/use-resource-notifications";
 import { PeoplePicker } from "@/components/people-picker";
 import { EmptyState, ErrorState } from "@/components/states";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Button,
+  Input,
+  Label,
+  Skeleton,
+  toast,
+} from "@jeswr/suite-ui";
 import { chatContainerUrl } from "@/lib/chat";
 import { sendNotification } from "@/lib/notify-send";
 import { safeLinkHref } from "@/lib/pod-scope";
@@ -139,7 +141,7 @@ function ChatView({ containerUrl }: { containerUrl: string }) {
 }
 
 function StartChat() {
-  const { webId, activeStorage, podFetch } = useSession();
+  const { webId, activeStorage, profile, podFetch } = useSession();
   const router = useRouter();
   const [name, setName] = useState("");
   const [contacts, setContacts] = useState<string[]>([]);
@@ -164,6 +166,7 @@ function StartChat() {
         sendNotification({
           recipientWebId: recipient,
           actorWebId: webId,
+          ownStorageRoots: profile?.storages ?? [activeStorage],
           type: "Invite",
           summary: `${name.trim()} — chat invite`,
           object: container,

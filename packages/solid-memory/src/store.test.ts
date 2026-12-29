@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { RedirectRefusedError } from "@jeswr/guarded-fetch";
 import { describe, expect, it } from "vitest";
 import type { MemoryData } from "./memory.js";
 import { serializeMemory } from "./memory.js";
@@ -170,6 +171,72 @@ describe("get", () => {
 });
 
 describe("update", () => {
+  it.each([
+    "forget",
+    "create",
+  ])("does not overwrite a concurrent %s after the pre-read", async (change) => {
+    const { fetchImpl } = makePod();
+    const writer = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
+    const url =
+      change === "forget" ? (await writer.create({ text: "first" })).url : `${CONTAINER}new`;
+    const racing = new MemoryStore({
+      container: CONTAINER,
+      fetch: async (input, init) => {
+        const response = await fetchImpl(input, init);
+        if (init?.method === "GET") {
+          if (change === "forget") await writer.forget(url);
+          else await writer.update(url, { text: "other" });
+        }
+        return response;
+      },
+    });
+    await expect(racing.update(url, { text: "stale" })).rejects.toThrow(/412/);
+    expect((await writer.search({})).map((item) => item.text)).toEqual(
+      change === "forget" ? [] : ["other"],
+    );
+    if (change === "forget")
+      expect((await writer.get(url))?.data.invalidatedAt).toBeInstanceOf(Date);
+  });
+
+  it.each(["*", '"future"'])("rejects an unmet %s before the write can race", async (ifMatch) => {
+    const { fetchImpl } = makePod();
+    const writer = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
+    const url =
+      ifMatch === "*" ? `${CONTAINER}missing` : (await writer.create({ text: "first" })).url;
+    const methods: string[] = [];
+    const client = new MemoryStore({
+      container: CONTAINER,
+      fetch: async (input, init) => {
+        methods.push(init?.method ?? "GET");
+        return fetchImpl(input, init);
+      },
+    });
+    await expect(client.update(url, { text: "stale" }, { ifMatch })).rejects.toThrow(/412/);
+    expect(methods).toEqual(["GET"]);
+  });
+
+  it.each([
+    null,
+    'W/"weak"',
+    "*",
+    '"a","b"',
+  ])("refuses an invalid tombstone version %s", async (etag) => {
+    const { fetchImpl } = makePod();
+    const writer = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
+    const { url } = await writer.create({ text: "first" });
+    const unversioned = new MemoryStore({
+      container: CONTAINER,
+      fetch: async (input, init) => {
+        const res = await fetchImpl(input, init);
+        if (etag === null) res.headers.delete("etag");
+        else res.headers.set("etag", etag);
+        return res;
+      },
+    });
+    await expect(unversioned.update(url, { text: "stale" })).rejects.toThrow(/ETag/);
+    expect((await writer.get(url))?.data.text).toBe("first");
+  });
+
   it("bumps dct:modified and persists", async () => {
     const { store, fetchImpl } = makePod();
     const s = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
@@ -820,6 +887,18 @@ describe("redirect refusal (credential-exfiltration guard)", () => {
     const s = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
     await expect(s.get(resourceUrl)).rejects.toThrow(/opaque redirect/);
     await expect(s.delete(resourceUrl)).rejects.toThrow(/refused/);
+  });
+
+  it("refuses through the shared guarded-fetch wrapper (RedirectRefusedError cause)", async () => {
+    const { fetchImpl } = makeRedirectingPod();
+    const s = new MemoryStore({ container: CONTAINER, fetch: fetchImpl });
+    const error = await s.get(resourceUrl).then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).cause).toBeInstanceOf(RedirectRefusedError);
+    expect((error as Error).message).not.toContain("evil.example");
   });
 
   it("refuses every 3xx status, not just 302", async () => {

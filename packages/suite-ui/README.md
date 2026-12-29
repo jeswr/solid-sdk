@@ -1,12 +1,18 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 # @jeswr/suite-ui
 
 Normative tokens from `01-design-system` §2.1–2.7 and Amendment 2026-10-25. Import `styles/tokens.css`,
 `styles/theme.css` (Tailwind v4), `styles/density.css`, `styles/components.css`,
 and `styles/collections.css`, in that order. Set `.dark` for dark
 mode and `data-density="comfortable|compact"` for density. Coarse pointers force
-comfortable rows and 44px controls. Reduced motion zeros motion durations.
+comfortable rows and 44px controls. Under `prefers-reduced-motion: reduce` the duration tokens
+become 0ms and nothing moves; overlays (dialogs, sheets, menus, popovers, tooltips, toasts and the
+shell scrim) appear with an 80ms opacity fade instead (§2.6). That media query also defines
+`--duration-fade: 80ms`; write `opacity var(--duration-fade, var(--duration-base))` for a fade
+of your own that should shorten, not vanish, under reduced motion.
 
 `tokens` exports the typed inventory, including both themes and compact values.
 `fonts` exports `onest`, `sourceSerif`, and `sourceCode` for Next.js root layouts;
@@ -21,6 +27,21 @@ parity test guard changes. Run `pnpm check:tokens` and `pnpm check:contrast` at 
 workspace root. `--input` supplies form control boundaries with at least 3:1 contrast
 against `--background` and `--surface` in both themes. `--border-strong` remains
 the decorative border token. Warning text on `--warning` meets 4.5:1 in both themes.
+
+### Apps that keep their own palette
+
+An app may keep its shadcn colour tokens (`--background`, `--card`, `--primary`, …).
+Import `tokens.css`, `theme.css`, `density.css` and `components.css` first, then define
+the app palette after them, then map the suite-only tokens onto it under `:root, .dark`:
+`--surface` (card), `--surface-2` (muted), `--surface-3` (secondary), `--foreground-muted`
+(muted foreground), `--primary-soft` / `--primary-soft-foreground` (accent) and
+`--font-ui` (the app font). The type, spacing, density and motion scales and the
+component radii stay the suite's; an app's own `@theme` radius overrides apply only to
+its utility classes. `components.css` is unlayered, so it beats Tailwind utilities: a
+call site that needs a narrower input or a borderless trigger marks the class
+important (`w-16!`, `border-transparent!`). Issues and Pod Manager use this seam; see
+their `globals.css`. The app's own `--input` colour sets control borders, so keep it at
+3:1 against the background to meet the boundary contrast the components assume.
 
 ## DS-08 date and time inputs
 
@@ -39,6 +60,9 @@ A complete single-date phrase is required; ranges and leftovers are rejected.
 Pass `referenceDate` for a deterministic clock; otherwise it is frozen at mount.
 Local wall-time editing follows the host timezone. The caller supplies the account
 locale and handles account timezone conversion. Remount on account changes.
+For a value in a zone the caller owns, pass `wallClock`: `dateTime` is then the wall
+clock written as a UTC instant, shown and read without the host zone, so the host's
+clock changes cannot move a typed time. Text that names a zone is rejected in this mode.
 Invalid drafts are announced and never emitted. Empty input emits `null`.
 `initialText` restores a draft; it is interpreted immediately and emitted on edits.
 
@@ -67,9 +91,15 @@ All data and selected values are controlled props. Callbacks report user intent;
 never fetch, write permissions, resolve email remotely or compute protocol grants.
 
 `PeoplePicker` takes a contacts snapshot, query/value callbacks and a `useProfile(webId)` hook.
+Its optional `label` and `addLabel` props supply distinct input and action labels for group recipients.
+Enter chooses the highlighted person or the only visible match for a typed name. When names
+match several people, use the arrow keys to choose. Escape dismisses suggestions.
 Pass the SDK hook from the consuming integration. Email entries resolve only against the supplied
 contacts; unresolved emails ask for an Account ID. Profile names override contact names and the
-Account ID remains visible. `RoleSelect.options` accepts a disabled flag and required reason per
+Account ID remains visible. Enter chooses a single matching name in the open list.
+For several matches, use the arrows or click. A previous highlight that disappears
+during a profile update is never replaced with a different person. The picker leaves
+the decision to share to its caller. `RoleSelect.options` accepts a disabled flag and required reason per
 role; `DurationChips` accepts the same pair for its entire group. Custom dates are ISO date strings.
 
 `sharingGrantPolicy` and its `SharingGrantRestrictions` contract are available from
@@ -97,13 +127,20 @@ load `@jeswr/suite-ui/styles/sign-in.css` after the token, theme, density and co
 styles. Tailwind consumers must scan this package's source, as for the primitives.
 
 Remembered `recentAccounts` open a single account list. “Use another account” moves to
-WebID entry and provider pills; Back restores focus to that row. With no accounts the
+account ID (WebID) entry and provider pills; Back restores focus to that row. With no accounts the
 sign-in step opens directly. `defaultView` (`"accounts"` or `"sign-in"`) sets only the initial view.
 `accountsTitle` defaults to “Choose an account”; `title` applies to sign-in (default “Sign in”).
 `subtitle` is optional. Pass ordered `providers` (home first), `recentProviders`, and
 `onWebId`, `onProvider`, `onCustomProvider`, `onAccount` callbacks. Forms submit trimmed,
-non-empty strings, including provider URLs pasted into WebID. The host owns validation,
+non-empty strings, including provider URLs pasted into WebID. An email address is
+answered in the card and never reaches `onWebId`. The host owns other validation,
 authentication and history; the card has no auth dependency or network transport.
+
+Pass `newcomer` (what to offer someone without an account, such as a demo; `null` counts) to
+lead the sign-in step with a “New here?” part that links to every provider's `signUpUrl`, or to
+its issuer where none is given. Without it the footer keeps one “Get a pod” link.
+`Explainer`, `SignUpLinks` and `useSignInText` give other sign-in pages the same sheet, links
+and words.
 
 Provider pills show `label ?? name`; `description` is deprecated and no longer displayed.
 `PROVIDER_BRANDS` maps issuer origins to colours and bundled Solid / Inrupt logos.
@@ -118,7 +155,7 @@ and “Signing in…” on the matching account, provider or form. Keys are prov
 issuer URL), account WebID or submitted form input. Supply `onCancel` for cancellation.
 `error` stays with the last action: on accounts, under the submitted input, or above
 providers. `allowCustomProvider={false}` hides custom entry; `defaultCustomProviderOpen`
-sets its initial expansion. `webIdHelpHref` replaces the WebID explanation sheet with
+sets its initial expansion. `webIdHelpHref` replaces the account ID explanation sheet with
 a native link for an absolute HTTP(S) URL or a single-slash local path. Footer links
 keep 44px targets and are disabled while pending; host `footer` content becomes inert.
 
@@ -138,7 +175,9 @@ The shadcn source provenance and MIT notice are in [THIRD_PARTY_NOTICES.md](THIR
 
 `components/ui/` contains the §5 shadcn/Radix primitives, Command (cmdk), Calendar
 (react-day-picker 9), Form (react-hook-form + Zod), Toast (`Toaster` / `toast`, sonner),
-and Resizable. Controls inherit `--control-h` / `--control-h-sm`; focus is a 2px ring
+Resizable and Card. `Card` (`size="default" | "sm"`) is a `bg-card` surface with a
+`--border` ring; `CardHeader`, `CardTitle`, `CardDescription`, `CardAction`,
+`CardContent` and `CardFooter` share its `--card-spacing` padding. Controls inherit `--control-h` / `--control-h-sm`; focus is a 2px ring
 with a 2px offset. Menus, dialogs and sheets use the suite surface/elevation tokens.
 
 Keep `CommandEmpty` inside `CommandList`. It renders the no-match message as a disabled
@@ -157,6 +196,15 @@ logos, letter fallback on absence/error); native `Kbd`; labelled live `StatusDot
 `CountBadge count` (nonnegative safe integers, visible zero, 99+ cap, full accessible count).
 App/file icons can be `decorative` beside existing text. File metadata takes precedence
 over filename fallback; unknown JSON is not assumed to be JSON-LD.
+
+`PresenceAvatars people max size labels` stacks the people viewing or editing an item
+(`{ id: webId, name, image?, activity?: "viewing" | "editing" }`). It renders a labelled list,
+one entry per WebID (editing wins over viewing); past `max` (default 4) the last slot becomes
+"+N" and screen readers hear every hidden name. Each avatar's ring uses the collaborator
+colour: `presenceHue(webId)` hashes the WebID (FNV-1a) onto the 15 original app hues, and
+`presenceColour(webId)` returns its `var(--presence-<hue>)` for cursors and selections.
+The suite language provider supplies counts, activities and localized lists of overflow names.
+English is the default. Pass any subset of `labels` to override those defaults.
 
 The dev-only host exposes `/dev/components/primitives`, `/dev/components/atoms`, and
 individual component routes linked from `/dev/components`. `ds-02-components.spec.ts`
@@ -179,7 +227,12 @@ Pass the façade's category to `ErrorState error={category}` or
 01 §9 copy/action map. Supply `actions` keyed by recovery action, with callbacks or
 native-link destinations. Access requests additionally require `accessRequests={true}`.
 Reauth retains a skeleton; the host supplies session/conflict dialogs via callbacks
-and `children`. Retry stays disabled until `retryAfterMs` expires. Keep each classified
+and `children`. Supply optional `body` for user-facing guidance. It describes the alert and
+renders between the heading and the recovery controls. Links in the body come first in Tab
+order. Existing `children` still follow recovery. The SDK's `classifyError` owns classification.
+Keep exception messages, URLs from exceptions and diagnostics out of the body. The provider
+translates titles and recovery names while the exported English maps remain stable.
+Retry stays disabled until `retryAfterMs` expires. Keep each classified
 error object stable between rerenders and replace it for each new error occurrence,
 including repeated errors with the same category and delay. Report links must
 be supplied with redacted context; this component never reads raw exceptions.
@@ -220,7 +273,8 @@ removes just those keys when all are selected. Plain row/card click replaces sel
 checkbox/Space toggles; Shift extends a range in displayed order. Arrow keys and j/k move
 focus, Shift extends selection, Home/End jump, Cmd/Ctrl+A selects visible items, Escape clears,
 Enter calls `onOpen`, and Alt+Enter calls `onDetails`. FileGrid's vertical arrows follow its
-responsive column count. One item per collection is in the Tab sequence. Table headers expose
+responsive column count. One row/card per collection is in the Tab sequence; a custom
+DataTable renderer may also include the active row's action controls (see below). Table headers expose
 sorting, draggable resize handles (also Left/Right keys) and a Columns visibility disclosure.
 Wide table columns scroll inside the table region without widening the page.
 
@@ -230,6 +284,48 @@ Loading uses skeletons, refreshing retains content, offline without cached items
 and zero items use first-use or `filterQuery` empty states (`emptyAction` / `onClearFilters`).
 Hosts render their refresh progress in TopBar and can supply session/conflict dialogs as error actions.
 Fixtures: `/dev/components/data-table` and `/dev/components/file-grid` in `apps/suite`.
+
+### Drive adoption
+
+The existing API and defaults remain supported. All additions below are optional;
+import `DataTableSorting`, `DataTableRowContext` and `DataTableRowProps` from the package root.
+The DataTable fixture's **Use listing options** switch demonstrates the integration.
+
+| DataTable API | Drive code it replaces in `components/file-browser.tsx` / `components/drive.css` |
+| --- | --- |
+| `sorting`, `onSortingChange` | Bind `prefs.sort` to `[{ id: key, desc: dir === "desc" }]`, and map callback values back to preferences; replaces separate header sort state and provides `aria-sort` only on the currently sorted sortable header. Sorting uses a single key (`enableMultiSort: false`), including Shift-click; pass at most one entry. An empty array means input order. Omit both for local sorting. Controlled sorting without a callback displays read-only headers. |
+| `manualSorting` | Retains the order from `viewItems` (folders first), Recent or Shared. Headers still report/emit controlled sorting. Use nonsortable columns for fixed-order listings. Filtering and storage reads stay in Drive. |
+| `selection={useSelection(...)}` | Replaces listing click/range/toggle branches and the generic selection-reducer UI binding. Supports controlled `selectedKeys` / `onSelectionChange`. IDs survive filtering; explicitly clear on folder navigation and prune removed IDs according to app policy. |
+| `selectionFollowsFocus` | Replaces `step`'s plain-arrow selection update. Default arrows move focus only; opt in for Drive's selection-following arrows and Home/End. Cmd/Ctrl+(Up, Down, Home, End) moves focus without replacing selection, so Space can build a non-contiguous selection. Cmd/Ctrl+Left/Right stays with the browser. Shift extends in displayed order; Enter opens; Alt+Enter shows details. |
+| `showSelectionCheckboxes={false}` | Removes the checkbox column for Drive's row-only selection; keyboard and Cmd/Ctrl/Shift gestures remain available. Default is `true`. |
+| `openOnDoubleClick` | Replaces row `onDoubleClick` opening. Default is `false` (the default name button opens on click). When enabled, an uncustomised first cell becomes text, so clicking the name selects and double-clicking opens. `getRowProps().onClick` can handle mobile activation and prevent default selection. Custom interactive descendants own their actions. |
+| `DataColumn.visibleFrom` | Replaces `.drv-col-owner`, `.drv-col-modified`, `.drv-col-size` and `.drv-col-location` hiding rules using **collection viewport** pixels. Drive's browser-width breakpoints `1024`/`768` map to smaller collection widths; compute them from the surrounding layout as described below. User visibility choices survive resizing; the first user-enabled column is a fallback if every column would be hidden. Width-hidden choices have an accessible description. Keep the primary name column always visible. |
+| `DataColumn.render(item, context?)` | Replaces `isActive` / `isSelected` cell plumbing. The table always supplies `{ active, selected }`; the parameter is optional for source compatibility. Render native links and action buttons with `tabIndex={context?.active ? 0 : -1}` so only the active row's controls join the Tab sequence. Existing one-argument renderers work unchanged. |
+| `getRowProps(item, context)` | Replaces generic row drag handlers, drop attributes/classes and app shortcut handlers. Return native `draggable`, `onDragStart/End/Over/Leave`, `onDrop`, `onContextMenu`, etc. `data-drop={true}` gets the shared target outline. The app validates drag payloads, permissions and operations, accepts drags with `preventDefault()`, and supplies a keyboard alternative. Row click/double-click/keydown callbacks skip interactive descendants; callbacks run before built-in behavior and may prevent it. Key handlers can consume app shortcuts. Every row handler ignores portalled targets outside the row's DOM. Table focus and virtual layout stay table-owned. |
+| `renderRow(item, row)` | Replaces `ItemShell`'s wrapping of table rows. Wrap the supplied row in a Radix `ContextMenu` / `ContextMenuTrigger asChild` and retain that row. Put the overflow menu in a nonsortable custom column. Portalled menu events do not select or open rows. |
+| `showColumnOptions={false}`, `resizableColumns={false}` | Removes the built-in Columns disclosure and resize handles when Drive owns that toolbar. Defaults remain `true`. |
+| `stickyHeader` | Shared sticky header is enabled by default; `false` lets it scroll away. Row height already follows inherited `--row-h` and density changes, replacing hard-coded `.drv-table td` heights. |
+| `state`, `filterQuery`, `emptyAction`, `onClearFilters`, `onRetry` | Existing shared loading/empty/filtered/error/offline surfaces replace `LoadingList` and generic state branches. Refreshing retains rows. Drive still supplies its copy, recovery actions and permission-specific banners. |
+
+Compute a collection threshold as `browser width - rail - persistent sidebar - persistent
+details - horizontal shell padding - horizontal app padding` (and subtract any other
+insets). For example, with the current ShellFrame and `.drv-page` at 1024px, a 56px rail,
+264px sidebar, closed details and two layers of 24px inline padding give
+`1024 - 56 - 264 - 2*24 - 2*24 = 608px`. At 768px the sidebar is a sheet, giving
+`768 - 56 - 0 - 2*24 - 2*24 = 616px`. Opening details or changing chrome changes these
+numbers, so fixed collection thresholds cannot reproduce browser-width rules across
+every layout. The fixture's 1024/768 values demonstrate collection thresholds, not
+Drive's browser breakpoints. Hiding `thead` below a width is not provided; Drive must
+retain its own header-hiding rule if it needs that behavior.
+
+`getRowProps` supports row attributes and CSS; `style` must not set `display` or
+`position`. The type omits `onClickCapture`, `onKeyDownCapture`, `onFocusCapture`,
+`onContextMenuCapture` and `onPointerDownCapture`. The table reserves the virtual row's height,
+transform, grid tracks, key, accessible label, selection and roving tab stop. A wrapper
+must preserve the supplied native row and forward its ref/events through `asChild`;
+avoid extra DOM between `tbody` and `tr`. App-specific shortcuts, starred controls,
+Drive drag-token validation, upload planning, focus after dialogs and account/folder
+selection policy remain with the consumer. No Drive source is changed here.
 
 ## DS-07 editing and navigation
 
@@ -297,9 +393,14 @@ The owning app supplies parsed typed data through `typedView={<TypedView ... />}
 preview never parses or displays raw data files. Unsupported types and failed media keep a
 local download action. Image zoom (100–400%) supports +/−, arrow-key panning and pointer drag.
 Text/Markdown offers rendered/raw views for blobs up to 1 MiB; larger files keep the download action. Markdown HTML is ignored, unsafe link schemes are
-removed, and remote image requests are suppressed. Object URLs are revoked on replacement
+removed, and remote image requests are suppressed. The download link never carries an active
+type, and SVG is shown from a `data:` URL (see "Blob URLs"). Object URLs are revoked on replacement
 and unmount. Supply blobs already read through the SDK; this package makes no network reads.
 The host owns preview navigation, metadata retrieval, headings and the enclosing dialog.
+
+`SafeMarkdown` provides the same safe rendering for app content. Its optional
+`linkTarget="_blank"` opens links with `rel="noopener noreferrer"` to protect unsaved work.
+Omitting `linkTarget` keeps ordinary link navigation, including in `PreviewPane`.
 
 All three accept `state` (`ready`, `loading`, `empty`, `filtered-empty` with `query`,
 `error` with a classified `SurfaceError`) and an `onAction` recovery callback. They do not
@@ -318,7 +419,8 @@ native disclosure. Bind that prop to Settings › Advanced, never to the resourc
 
 `TypedView` and `TypedRendererProps` accept an optional `resolveImage: ImageResolver`,
 `(url: string, signal: AbortSignal) => Promise<string | undefined>`. Supply a stable resolver
-that reads through the authenticated SDK and returns an object URL. Contacts, tracks and
+that reads through the authenticated SDK and returns an object URL, or the SVG `data:` URL that
+`imageBlobUrl` makes; a `data:` URL in the data itself is rejected. Contacts, tracks and
 photos show a placeholder while resolving, after rejection/undefined/unsafe output, and
 after image load errors. Reads are aborted on URL/resolver changes and unmount; late
 results are ignored. The caller owns object URL creation, caching and revocation, including
@@ -351,8 +453,8 @@ registry. Each registry entry supplies its native navigation path and optional C
 `NEXT_PUBLIC_SHOW_BACKLOG_APPS === "1"` and can be passed explicitly by the host shell.
 Visible backlog apps retain the launcher's separate Coming soon group.
 The desktop rail is 56px from 768px; the mobile bar uses Home, Drive, Docs, Tasks and More.
-Bell, offline and account controls are named slots on `AppRail`; the account menu itself
-belongs to the shell lane.
+The bell, offline and account controls are named slots on `AppRail`. The host controls
+which sessions and notifications appear there.
 
 Wrap navigation in `RailPreferencesProvider` with the active account's preference value,
 update callback, loading/save state, classified error and retry callback. Components consume
@@ -397,6 +499,11 @@ Shell close buttons, shortcuts and sheet dismissal update that controlled state;
 the saved details preference is ignored. Explicitly opened app details take priority
 over the sidebar sheet on narrow viewports.
 
+A long form on a phone keeps its Save row in view, above the keyboard, when that row has the
+`data-form-actions` attribute: `<div data-form-actions>`, or `<DialogFooter data-form-actions>`.
+Put `autoFocus` on the field that people fill first. The app sets `--keyboard-inset` on `<html>` to
+the height that the keyboard covers; without it the row sticks to the bottom of the page.
+
 Supply rich details through `ShellFrame.details.children`, for example:
 
 ```tsx
@@ -432,6 +539,11 @@ Import `CapabilityProvider`, `CapabilityGate`, `OfflinePill` (also named `SyncSt
 or the package root. Import `@jeswr/suite-ui/styles/sync.css` after the shared component CSS.
 All sync state comes from a `SyncSnapshot` prop; these components do not start network requests.
 `SyncSheet` accepts optional `locale` and `now` props for locale-aware dates and a fixed clock.
+`SyncSnapshot.unreadable` lists records an outbox can neither show nor send (solid-offline's
+quarantined records), by ID and whether each was a conflict. The sheet lists them under
+"Can't be synced", and `syncStatus` counts them after conflicts. With an `onDiscard(id)` prop
+each gets a Discard button; the sheet only reports the request, so the caller confirms it and
+offers undo before deleting anything.
 
 Provide capabilities with `<CapabilityProvider capabilities={capabilities}>`.
 Missing capabilities are unsupported. Gate children must be controls that forward native
@@ -442,3 +554,158 @@ wraps such controls: transparent while online; offline it disables them and expl
 keyboard- and pointer-reachable tooltip (default `OFFLINE_REASON`, "You're offline. This needs a
 connection."). Its trigger is a span, so it stays focusable inside a disabled fieldset. `ConflictDialog` calls `onChoose`
 with `mine`, `theirs` or `both`; the caller applies the choice and controls when it closes.
+
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+### Smart chips
+
+`Chip` renders a `ChipRef` with its kind icon, resolves live metadata through an injected
+callback, and exposes a hover/focus card with owner and an Open link. Unreadable references
+keep their stored label and link directly to the IRI with a lock icon. `ChipPicker` supplies
+a debounced combobox/listbox with arrows, Enter, Escape, composition handling and cancelled
+search fencing. Import the existing components stylesheet; both components use suite tokens.
+
+<!-- AUTHORED-BY Claude Opus 5.6 -->
+### Blob URLs
+
+A blob: URL opened on its own is a page of the app's origin. `@jeswr/suite-ui/blob-url` has no
+React dependency and decides the published type, so a server's or sender's type never does:
+
+| Use | Function | Publishes |
+| --- | --- | --- |
+| `download` link | `downloadBlobUrl(blob)` | known passive types as they are; everything else, HTML and SVG included, as `application/octet-stream` |
+| `<img>`, any image | `await imageBlobUrl(blob)` | pixel formats as they are; SVG and others as a `data:` URL |
+| `<img>`, pixels only | `rasterBlobUrl(blob)` | pixel formats; throws otherwise |
+| `<audio>`, `<video>` | `mediaBlobUrl(blob)` | audio and video types; throws otherwise |
+| PDF viewer | `pdfBlobUrl(blob)` | always `application/pdf` |
+
+A refused type throws `BlobTypeError`. Untyped bytes stay untyped. The caller revokes the URL.
+
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+Import chip UI from `@jeswr/suite-ui/chips`: `Chip`, `ChipPicker`, `ChipTextarea`,
+`ChipPickerAnchor`, `ChipText` and `ChipEditorTools`. This subpath imports only the SDK's dependency-free
+`chips/core` leaf; the root UI barrel does not load chip code. Pass a `search(query, signal)`
+callback to composers. Rich editors provide a `ChipEditorAdapter` for query/subscription,
+focus and insertion. `Chip` defers metadata until hover/focus unless `resolveOnMount` is
+explicitly set for an own-pod resource. Textarea blur handlers always run; Escape restores
+composer focus, while Tab or outside focus closes the picker without refocusing.
+
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+### Template gallery
+
+`TemplateGallery` presents built-in and pod templates in a responsive dialog. Pass
+`items`, `onChoose`, `open` and `onOpenChange`; each item has `id`, `name`, `category`,
+`source` (`builtin` or `user`) and optional description, app and preview. Category and
+source filters, native buttons, arrow/Home/End navigation, loading/error/retry states
+and optional `onDelete` are included. `busy` disables choices and dismissal while the
+caller creates an item. Load `styles/components.css` for token-based light/dark styles.
+
+Navigation's built-in app names and `SignInCard` controls use the shared
+`I18nProvider` from `@jeswr/suite-i18n/react`. Standalone use defaults to English;
+explicit host app names and sign-in titles remain authoritative.
+
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+Navigation chrome (launcher, customise panel, loading and empty states, landmarks) is
+translated the same way. The host must share one `@jeswr/suite-i18n` copy with suite-ui,
+or these components fall back to English. `DirectionProvider` and `useDirection` re-export
+Radix's direction context: wrap the app in `<DirectionProvider dir={dir(locale)}>` so menus,
+popovers and the launcher grid's arrow keys follow RTL. Shell, navigation and sign-in styles
+use logical properties; add `suite-rtl-mirror` to a directional icon to flip it under
+`[dir="rtl"]`.
+
+
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
+## Controlled panels and search
+
+Import these components and their prop types from `@jeswr/suite-ui`. Load the token, theme,
+density and component styles above. `ShareDialog` also needs `styles/sharing.css`.
+All eight take `PanelProps`. Omit `state` for ready content, pass empty arrays for an empty
+view, and use `{ status: "loading" }` for the first load. A classified failure replaces the
+rows and uses the same error and recovery contract as `ContentSurfaceState`, including
+`retryAfterMs`. Keep that state object stable for each occurrence. Keep content mounted
+during refresh. Supply `readOnly` as `true` or a translated explanation. The host enforces
+permissions, chooses available callbacks, confirms destructive actions and owns pending
+writes. Give each item a stable ID unique within its list or group.
+
+```tsx
+<DocumentOutline
+  headings={headings}
+  currentId={currentId}
+  onSelect={focusEditorHeading}
+  state={outlineState}
+/>
+<GlobalSearch
+  open={searchOpen} onOpenChange={setSearchOpen}
+  query={query} onQueryChange={setQuery}
+  groups={groups} seeAllHref={searchPage}
+  compact={smallScreen}
+  scope={{ app: appName, active: scoped, onToggle: toggleScope }}
+/>
+```
+
+### Search and commands
+
+- `GlobalSearch` accepts ordered `GlobalSearchGroup[]`. Results carry a title, native
+  `href`, optional decorative icon, parent, modified text and source. The list shows up to
+  five safe links per group. Arrows cycle through them and the optional See all link.
+  Enter activates the highlighted option or See all. When neither is available, the host
+  can handle Enter. Empty queries show up to eight unique `recent` searches.
+  `onClearRecent` reports a request to clear them. A local result shows
+  the saved-copy footer. Pass `onDismissLocalHint` while the storage explanation is due.
+  `compact` renders a search trigger and modal sheet. Use `inputRef` for host focus shortcuts.
+  The scope button stays labeled “In {app}” and exposes the filter state through
+  `aria-pressed`. Clicking it or pressing Cmd/Ctrl+Shift+F in the input calls
+  `scope.onToggle`. The host owns the 250 ms search debounce, cancellation,
+  stale-result protection and account history.
+- `CommandPalette` accepts ordered groups of actions and native destinations, including
+  recents. Each item has a label, optional keywords, icon and shortcut hint. The query is
+  controlled while cmdk owns filtering and keyboard highlighting. Selection requests close.
+  The caller decides when to clear the query and handles Cmd/Ctrl+K in its shortcut manager.
+  Read-only mode leaves destinations available and disables commands.
+- Both take `open`, `onOpenChange`, `query` and `onQueryChange`. Links accept HTTP(S) or
+  single-slash local paths. Call `event.preventDefault()` in a link selection callback when
+  intercepting for the host router. Modified clicks keep browser behavior.
+
+### Documents and discussion
+
+- `DocumentOutline` takes flat headings with levels 1–6. `currentId` tracks the current
+  location independently of keyboard focus. `onSelect(id)` asks the editor to move there.
+- `CommentThread` shows one root message followed by replies. Pass a `label` to distinguish
+  threads, optional quote selection and copy callbacks, per-message edit/delete callbacks,
+  `resolved` and `onResolveChange`. The controlled `composer` receives draft changes and
+  submits the original text. Blank drafts cannot submit. The host clears successful drafts.
+- `VersionHistoryPanel` takes ordered versions with host-formatted times, optional group
+  headings and a current marker. `selectedId` controls preview selection. Compare, restore
+  and copy receive that version's ID. The caller performs diffs, naming and confirmation.
+  The outline and history use a single row tab stop with Up/Down and Home/End.
+
+### Accounts, notifications and sharing
+
+- `AccountSwitcher` shows the active account card, other accounts and optional copy, remove,
+  add and sign-out actions. `onSwitch(id)` reports the intended account. The host owns the
+  active ID, session lifetime and footer links.
+- `NotificationsTray` takes Today/Earlier items with optional inline actions, links, and a
+  controlled unread count (defaults to the number of unread items). Changes announce the
+  full count even when the badge shows 99+. Plain link activation calls `onSelect(item, event)`
+  and requests close. Call `event.preventDefault()` to route in the host. Modified clicks
+  keep browser behavior. `onAction(id, actionId)`, `onDismiss(id)` and `onMarkAllRead`
+  report intent. Dismissal moves focus when the caller removes the focused row.
+  The host owns grouping dates, polling and read status.
+- `ShareDialog` takes the resource name, summary, people with access, optional invitation and
+  general audience. Supply controlled `PeoplePicker`, `RoleSelect` and `DurationChips` props
+  in the invitation and each editable row. The host supplies role lists, disabled reasons,
+  notification/message and purpose fields according to capabilities. Owners and inherited
+  rows are static. `saving` closes open role menus and blocks edits while preserving picker
+  state. Focus returns to the previous control unless the user moved it. `readOnly` retains the
+  access list and Copy link. For offline or denied writes pass the relevant explanation.
+  The host supplies the link to its copy handler, persists changes, and may decline a close
+  request during a save.
+
+All overlays use controlled `open` and `onOpenChange`. The account and notification
+popovers include their triggers. The palette and share dialog accept a `trigger` element
+and also work with external openers. Pass dates, activity text and dynamic labels already
+localized. Use the host's `I18nProvider`, document direction and `DirectionProvider` for RTL.
+
+For real layout and contrast checks from this package, run `node test/panels.browser.mjs`
+after building suite-i18n. The script uses the workspace's existing Playwright, esbuild and
+Tailwind tooling to render the package fixtures in memory. Set `CHROMIUM_PATH` when the
+browser executable is outside Playwright's normal cache.

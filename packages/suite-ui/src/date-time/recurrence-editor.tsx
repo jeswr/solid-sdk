@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
+import { useDateLocale } from "@jeswr/suite-i18n/react";
 import { useEffect, useId, useRef, useState } from "react";
 import { isDate } from "./date-value.js";
 import {
@@ -14,7 +15,8 @@ import {
 
 export interface RecurrenceEditorProps {
   label?: string;
-  locale: string;
+  /** Defaults to the suite's date locale (`useDateLocale`). */
+  locale?: string | undefined;
   value: RecurrenceRule | null;
   onChange: (rule: RecurrenceRule | null) => void;
   /** Initial due date; omitted BY parts otherwise default to the caller's DTSTART. */
@@ -97,12 +99,14 @@ export function recurrenceSummary(rule: RecurrenceRule | null, locale: string): 
 
 export function RecurrenceEditor({
   label = "Repeat",
-  locale,
+  locale: localeProp,
   value,
   onChange,
   startDate,
   disabled = false,
 }: RecurrenceEditorProps) {
+  const suiteLocale = useDateLocale();
+  const locale = localeProp ?? suiteLocale;
   const id = useId();
   const signature = JSON.stringify(value);
   const emitted = useRef(signature);

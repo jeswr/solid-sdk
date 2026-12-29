@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 5.5
 import { type ReactNode, Suspense } from "react";
 import { PodSessionProvider } from "@/lib/session/pod-session";
+import { AppSessionGuard } from "@/shell/app-frame";
 import { DocumentSkeleton } from "./common";
 import { DocsWorkspace } from "./docs-workspace";
 
@@ -11,10 +12,12 @@ export function DocsShell({ children }: { children: ReactNode }) {
     // hydrated: a session resolving above a boundary whose code is still loading makes it
     // hydrate the ready workspace against the server's loading markup (a mismatch).
     <Suspense fallback={<DocumentSkeleton />}>
-      <PodSessionProvider>
-        <DocsWorkspace />
-        {children}
-      </PodSessionProvider>
+      <AppSessionGuard>
+        <PodSessionProvider>
+          <DocsWorkspace />
+          {children}
+        </PodSessionProvider>
+      </AppSessionGuard>
     </Suspense>
   );
 }

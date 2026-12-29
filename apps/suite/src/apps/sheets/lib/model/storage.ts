@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, refuseRedirects } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { serialize } from "@jeswr/rdf-serialize";
 import {
   httpIri,
@@ -18,11 +19,12 @@ import {
   type WorkbookMetadata,
   workbookLayout,
 } from "@jeswr/solid-sheets";
-import { ContainerDataset } from "@solid/object";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { DataFactory } from "n3";
 import { validateCommentSnapshot } from "../comments/anchors";
+import { readCappedText } from "../versions/capped";
 import { type Column, csvToGrid, type Grid, gridToCsv } from "./grid";
-import { type Snapshot, serializeSnapshot } from "./snapshot";
+import { assertSnapshot, type Snapshot, serializeSnapshot } from "./snapshot";
 
 export type Precondition =
   | { ifMatch: string; ifNoneMatch?: never }
@@ -60,16 +62,24 @@ function preconditionHeaders(condition: Precondition): Record<string, string> {
  * Resource-level I/O only. The later hook owns save scheduling, container creation,
  * multi-resource partial-save recovery, Type Index discovery and conflict resolution.
  */
-export function createSheetStorage(fetch: typeof globalThis.fetch, podRoot: string) {
+export function createSheetStorage(
+  fetch: typeof globalThis.fetch,
+  podRoot: string,
+  /** The largest answer to read, for a pod whose owner is not the reader. */
+  maxBytes = Number.POSITIVE_INFINITY,
+) {
   const scopedFetch = createPodScopedFetch(httpIri(podRoot), { fetch: refuseRedirects(fetch) });
   async function read(url: string, accept: string): Promise<Stored<string>> {
     const response = await scopedFetch(url, { headers: { Accept: accept }, cache: "no-store" });
     if (!response.ok) throw new SheetStorageError(response.status, response.headers.get("etag"));
-    const user = /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(response.headers.get("wac-allow") ?? "");
+    const allow = wacAllowOf(response.headers);
     return {
-      value: await response.text(),
+      value:
+        maxBytes === Number.POSITIVE_INFINITY
+          ? await response.text()
+          : await readCappedText(response, maxBytes),
       etag: response.headers.get("etag"),
-      ...(user && !/\bwrite\b/i.test(user[1] as string) ? { readOnly: true } : {}),
+      ...(allow && !allow.write ? { readOnly: true } : {}),
     };
   }
   async function write(
@@ -90,7 +100,7 @@ export function createSheetStorage(fetch: typeof globalThis.fetch, podRoot: stri
     async listContainer(url: string) {
       const result = await read(url, "text/turtle");
       const dataset = await parseRdf(result.value, "text/turtle", { baseIRI: url });
-      return [...(new ContainerDataset(dataset, DataFactory).container?.contains ?? [])];
+      return containedResources(dataset, url);
     },
     async deleteResource(url: string, condition?: Precondition): Promise<void> {
       const response = await scopedFetch(url, {
@@ -171,7 +181,7 @@ export function createSheetStorage(fetch: typeof globalThis.fetch, podRoot: stri
         snapshot.charts !== undefined
           ? (await import("../charts/spec")).validateChartSnapshot(snapshot)
           : snapshot;
-      serializeSnapshot(value);
+      assertSnapshot(value);
       return { ...result, value };
     },
     async saveSnapshot(container: string, snapshot: Snapshot, condition: Precondition) {

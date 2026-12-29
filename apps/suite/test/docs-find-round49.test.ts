@@ -50,10 +50,9 @@ async function fixture(
   editor.on("transaction", ({ transaction }) => {
     if (transaction.scrolledIntoView) scroll();
   });
-  let revision = 0;
   function Harness() {
     const [open, setOpen] = useState(true);
-    return open ? createElement(FindBar, { editor, revision, close: () => setOpen(false) }) : null;
+    return open ? createElement(FindBar, { editor, close: () => setOpen(false) }) : null;
   }
   const render = () =>
     act(async () => root.render(createElement(TooltipProvider, null, createElement(Harness))));
@@ -76,7 +75,6 @@ async function fixture(
       });
     },
     async refresh() {
-      revision++;
       await render();
     },
     async destroy() {

@@ -8,6 +8,7 @@ import { createFetchPodWriter } from "../core/pod-writer.js";
 import {
   createMemoryPod,
   fixtureFetch,
+  ownerOnlyFixtureChecks,
   TEST_POD_ROOT,
   TEST_PROFILE_DOC,
   TEST_WEBID,
@@ -55,6 +56,7 @@ function setup() {
   const pod = createMemoryPod();
   const podFetch = vi.fn(pod.fetch);
   const podWriter = createFetchPodWriter({
+    ...ownerOnlyFixtureChecks,
     adapterId: "google-contacts",
     webId: TEST_WEBID,
     profileDocumentUrl: TEST_PROFILE_DOC,
@@ -170,7 +172,8 @@ describe("Google Contacts synchronization", () => {
     const onState = vi.fn();
     podFetch.mockImplementation(async (input, init) =>
       String(input) === INDEX && init?.method === "PUT"
-        ? new Response(null, { status: 503 })
+        ? // Busy for longer than an import waits.
+          new Response(null, { status: 503, headers: { "retry-after": "3600" } })
         : pod.fetch(input, init),
     );
     await expect(

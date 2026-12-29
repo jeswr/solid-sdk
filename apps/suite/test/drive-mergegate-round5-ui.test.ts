@@ -53,6 +53,7 @@ import {
 } from "../src/apps/drive/components/views";
 import { DriveProvider } from "../src/apps/drive/state/drive-context";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
+import { openSharedLayer, watchLayers } from "../src/shell/lib/back-layer";
 
 const ROOT = "https://pod.example/alice/";
 const BOB = "https://pod.example/bob/";
@@ -110,6 +111,8 @@ beforeEach(() => {
     new Blob(["Readable public content"], { type: "text/plain" }),
   );
   http.mockResolvedValue(new Response(null, { status: 404 }));
+  // Foreign owner discovery is credential-free: it goes over the global fetch, not the session.
+  vi.stubGlobal("fetch", (...args: Parameters<typeof fetch>) => http(...args));
 });
 it("never attributes an undiscoverable foreign owner to Alice in Details or the listing", async () => {
   const view = await mount(
@@ -124,7 +127,7 @@ it("never attributes an undiscoverable foreign owner to Alice in Details or the 
   );
   expect(fact(view.host, "Owner")).toBe("Unknown");
   expect([...view.host.querySelectorAll(".drv-col-owner")].map((cell) => cell.textContent)).toEqual(
-    ["Owner", "Unknown", "Me"],
+    ["Owner", "Unknown", "You"],
   );
   await click(
     [...view.host.querySelectorAll("button")].find(
@@ -229,9 +232,9 @@ it("disables foreign Rename, Move and Trash in Starred, including keyboard and d
   expect(view.host.querySelector('[aria-label="Move to…"]')?.getAttribute("aria-disabled")).toBe(
     "true",
   );
-  expect(
-    view.host.querySelector('[aria-label="Move to trash"]')?.getAttribute("aria-disabled"),
-  ).toBe("true");
+  expect(view.host.querySelector('[aria-label="Delete"]')?.getAttribute("aria-disabled")).toBe(
+    "true",
+  );
   await key(row, "F2");
   expect(ui.dialog).toBeUndefined();
   await key(row, "m");
@@ -313,7 +316,7 @@ it("clears foreign owner labels on selection changes and ignores late discovery"
   const view = await mount(details(foreign));
   expect(fact(view.host, "Owner")).toBe("Unknown");
   await view.render(details(own));
-  expect(fact(view.host, "Owner")).toBe("Me");
+  expect(fact(view.host, "Owner")).toBe("You");
   await act(async () =>
     pending.resolve(
       new Response(null, {
@@ -321,7 +324,7 @@ it("clears foreign owner labels on selection changes and ignores late discovery"
       }),
     ),
   );
-  expect(fact(view.host, "Owner")).toBe("Me");
+  expect(fact(view.host, "Owner")).toBe("You");
   await click(
     [...view.host.querySelectorAll("button")].find(
       (button) => button.textContent === "Show technical details",
@@ -352,5 +355,48 @@ it("records foreign opens in the listing preview dialog without recording own ne
   await key(document.body, "ArrowRight");
   expect(stored()).toHaveLength(1);
   await act(async () => ui.setPreview(undefined));
+  await view.unmount();
+});
+
+it("closes the preview on Back, and lets its unsaved work or a link inside decide", async () => {
+  const { BackLayerProvider } = await import("@jeswr/suite-ui");
+  watchLayers();
+  let ui!: ReturnType<typeof useDriveUi>;
+  function Modal() {
+    ui = useDriveUi();
+    return h(PreviewDialog);
+  }
+  const wait = () => act(() => new Promise((resolve) => setTimeout(resolve, 30)));
+  const back = async () => {
+    window.history.back();
+    await wait();
+  };
+  const view = await mount(h(BackLayerProvider, { value: openSharedLayer }, wrap(h(Modal))));
+  const address = window.location.href;
+  const open = async () => {
+    await act(async () => ui.setPreview({ items: [own], index: 0 }));
+    await wait();
+    expect(ui.preview).toBeDefined();
+  };
+  await open();
+  await back();
+  expect(ui.preview).toBeUndefined();
+  expect(window.location.href).toBe(address);
+
+  await open();
+  let stay = true;
+  let release!: () => void;
+  await act(async () => {
+    release = ui.registerPreviewGuard(() => !stay);
+  });
+  await back();
+  expect(ui.preview).toBeDefined();
+  await act(async () => expect(ui.leavePreview()).toBe(false));
+  expect(ui.preview).toBeDefined();
+  stay = false;
+  await act(async () => expect(ui.leavePreview()).toBe(true));
+  expect(ui.preview).toBeUndefined();
+  release();
+  await wait();
   await view.unmount();
 });

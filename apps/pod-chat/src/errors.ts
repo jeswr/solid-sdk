@@ -13,6 +13,42 @@ export class PodChatError extends Error {
   }
 }
 
+/**
+ * A Pod-Chat container is not the owner's alone (or its access could not be
+ * read), so the store refuses to write chat data into it. A container this
+ * store just created is made owner-only first; one that already existed is
+ * only verified, never rewritten, so access someone set on purpose is kept.
+ */
+export class NotOwnerOnlyError extends PodChatError {
+  constructor(
+    readonly url: string,
+    options?: ErrorOptions,
+  ) {
+    super(
+      `Refusing to store chat data in ${url}: other people may be able to read or change it. Make the folder private to you, then try again.`,
+      options,
+    );
+    this.name = "NotOwnerOnlyError";
+  }
+}
+
+/**
+ * The private Type Index could not be shown to be the owner's alone (shared, public, or its
+ * access unreadable), so Pod Chat did not record there where the rooms are kept.
+ */
+export class TypeIndexNotPrivateError extends PodChatError {
+  constructor(
+    readonly url: string,
+    options?: ErrorOptions,
+  ) {
+    super(
+      `Chat keeps a list of where your rooms are in ${url}, and other people may be able to see that file. Make it private to you, then try again.`,
+      options,
+    );
+    this.name = "TypeIndexNotPrivateError";
+  }
+}
+
 /** A resource could not be written (non-2xx PUT). `status === 412` = precondition. */
 export class ResourceWriteError extends PodChatError {
   constructor(

@@ -1,15 +1,21 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, EmptyState, LoadingSkeleton, renderAsync } from "@jeswr/suite-ui";
 import { type ReactNode, type Ref, useEffect } from "react";
+import { setDocumentTitle } from "../../../../shell/lib/document-title";
 import { flatRows } from "../../lib/views/project-groups";
 import type { TaskView } from "../../lib/views/types";
 import { openAddTask } from "../../state/add-focus";
 import { TaskListFocus } from "../../state/list-focus";
 import { useTasks } from "../../state/tasks-context";
+import { useViewSearch } from "../../state/view-search";
 import { BulkToolbar } from "../bulk-toolbar";
 import { LabelFilterBar } from "../label-filter-bar";
 import { TaskList } from "../task-list";
+import { UnreadTasks, useUnreadTasks } from "../unread-tasks";
+import { NoTaskMatches } from "../view-search";
+import { ViewToolsSlot } from "../view-tools";
 import { ProjectError } from "./project-error";
 /** Shared state handling; smart-view bodies stay in their own replaceable files. */
 export function CrossProjectView({
@@ -40,8 +46,10 @@ export function CrossProjectView({
   headingRef?: Ref<HTMLHeadingElement>;
 }) {
   const tasks = useTasks();
+  const unread = useUnreadTasks();
+  const { query } = useViewSearch();
   useEffect(() => {
-    document.title = `${title} · Tasks · Solid Suite`;
+    setDocumentTitle(`${title} · Tasks · Solid Suite`);
   }, [title]);
   const failures = Object.entries(tasks.tasks).filter(([, load]) => load.status === "error");
   const loading =
@@ -56,11 +64,15 @@ export function CrossProjectView({
           <h1 ref={headingRef} tabIndex={-1}>
             {title}
           </h1>
-          <span className="tsk-count">
-            {count}
-            <span className="tsk-sr-only"> tasks</span>
-          </span>
+          {/* Nothing is known to be zero until every project has loaded. */}
+          {(count > 0 || !loading) && (
+            <span className="tsk-count">
+              {count}
+              <span className="tsk-sr-only"> tasks</span>
+            </span>
+          )}
           {actions}
+          <ViewToolsSlot />
         </div>
         {subtitle && <p className="tsk-date-subtitle">{subtitle}</p>}
       </header>
@@ -87,7 +99,12 @@ export function CrossProjectView({
           loading && rows.length === 0 ? <LoadingSkeleton preset="list" count={8} /> : undefined,
         children: (
           <>
-            {!loading && !rows.length && !failures.length && emptyTitle ? (
+            {unread && !(query && !rows.length) && (
+              <UnreadTasks empty={!rows.length} add={() => openAddTask()} />
+            )}
+            {!loading && !rows.length && !failures.length && query ? (
+              <NoTaskMatches />
+            ) : !loading && !rows.length && !failures.length && !unread && emptyTitle ? (
               <EmptyState
                 icon={emptyIcon}
                 title={emptyTitle}

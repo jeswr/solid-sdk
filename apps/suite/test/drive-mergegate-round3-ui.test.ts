@@ -15,7 +15,10 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: mocks.toast,
 }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("../src/apps/drive/state/drive-context", () => ({ useDrive: () => drive }));
 
@@ -64,6 +67,11 @@ it.each([
   await act(async () => actions.copyLink(item));
   expect(navigator.clipboard.writeText).toHaveBeenCalledOnce();
   expect(mocks.toast).toHaveBeenLastCalledWith("Link copied", { description: "Access unknown" });
+  // Only Drive's page finds out whether another person's file is the presentation it looks like.
+  await act(async () => actions.copyLink({ ...item, app: "slides" }));
+  expect(navigator.clipboard.writeText).toHaveBeenLastCalledWith(
+    expect.stringContaining("/drive/p/"),
+  );
 });
 
 it.each([
@@ -151,7 +159,16 @@ it.each([
     value: { writeText: vi.fn() },
   });
   await act(async () => actions.copyLink(item));
-  expect(mocks.toast).toHaveBeenLastCalledWith("Link copied", { description: label });
+  // 04-drive §4.13: only a link confirmed private says so, and offers Share.
+  expect(mocks.toast).toHaveBeenLastCalledWith(
+    "Link copied",
+    label === "Only you"
+      ? {
+          description: "Only you can open this link",
+          action: { label: "Share", onClick: expect.any(Function) },
+        }
+      : { description: label },
+  );
 });
 
 it("Details clears stale private access on selection and ignores a late policy response", async () => {

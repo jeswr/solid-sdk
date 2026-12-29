@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (workspace import edits) -->
 
 # @jeswr/solid-listening
@@ -100,8 +101,43 @@ await writeOwnerOnlyAcl(
 );
 ```
 
-`parseScrobble` returns `undefined` for anything that is not a usable scrobble (no
-played work, an untitled track, or no valid played-at instant), and its
+A document that holds many scrobbles (a monthly history shard, say) cannot use the
+one-per-resource `#it`/`#track`/… fragments. `addScrobble(dataset, iris, data)` describes
+one scrobble at caller-chosen subjects. It reads the five IRIs once and requires distinct,
+safe absolute IRIs. One scratch store holds the generated composite for validation before
+the first live write. The facade remaps node links and preserves the generated terms, so
+`addScrobble(store, scrobbleNodeIris(url), data)` adds exactly the quads of
+`buildScrobble(url, data)`.
+
+The caller's dataset receives one subject match per used node, at most five. Match time
+depends on the dataset's indexes. Plays can share identical recording descriptions.
+The writer leaves matching descriptions untouched and rejects differences in graph,
+predicate, datatype, language or lexical value before adding any quads. Even an extra
+provenance statement counts as a difference. For annotated pod data, build into a
+fresh store and merge the result afterwards.
+
+```ts
+import { addScrobble } from "@jeswr/solid-listening";
+import { Store } from "n3";
+
+const shard = new Store();
+const base = "https://alice.pod/listening/2026-07.ttl#play-1";
+addScrobble(
+  shard,
+  {
+    event: base,
+    track: `${base}-track`,
+    artist: `${base}-artist`,
+    album: `${base}-album`,
+    instant: `${base}-instant`,
+  },
+  { trackTitle: "Teardrop", artistName: "Massive Attack", playedAt: new Date() },
+);
+```
+
+`parseScrobble` reads the conventional fragments only. It returns `undefined` for
+anything that is not a usable scrobble (no played work, an untitled track, or no valid
+played-at instant), and its
 untrusted-input hardening drops a hostile / malformed field (a non-http(s)
 listener IRI, a malformed date/number literal) rather than aborting the parse.
 
@@ -129,9 +165,11 @@ never edited here.
 
 ## Public API
 
-`./` (main — **browser-safe, no `node:*`**): `Scrobble`, `Track`, `Artist`,
-`Album`, `PlayedAtInstant`, `ScrobbleData`, `scrobbleSubject`,
-`scrobbleNodeIris`, `buildScrobble`, `serializeScrobble`, `storeToTurtle`,
+`./` (main — **browser-safe, no `node:*`**): the Suite Music library facade
+`libraryTypeQuads`, `libraryFieldQuads`, `LIBRARY_CO_TYPES`, `LIBRARY_MEDIA` (and its
+`LibraryView` / `LibraryField` / `LibraryValue` types); `Scrobble`, `Track`, `Artist`,
+`Album`, `PlayedAtInstant`, `ScrobbleData`, `ScrobbleNodeIris`, `scrobbleSubject`,
+`scrobbleNodeIris`, `buildScrobble`, `addScrobble`, `serializeScrobble`, `storeToTurtle`,
 `parseScrobble`, `parseScrobbleTtl`, `isHttpIri`; the owner-only ACL helpers
 `buildOwnerOnlyAcl`, `writeOwnerOnlyAcl`, `aclUrlFor`; and the reused vocab
 constants/builders (`MEDIA`, `PLAYBACK_EVENT_CLASS`, `MEDIA_PLAYED_WORK`,
@@ -157,17 +195,26 @@ pnpm exec turbo run lint build typecheck test --filter=@jeswr/solid-listening
 
 `src/generated/` is committed; `dist/` is built fresh and never committed here. The
 drift test (`test/codegen.test.ts`) regenerates into a temporary directory and fails on
-any byte difference, and the workspace `check:codegen` guard requires it. Edit the
-`codegen/` inputs, never the generated files; for a deliberate input change pass
-`--update-lock` to the codegen command and review the lock diff.
+any byte difference, and the workspace `check:codegen` guard requires it. Never
+edit the generated files. To change the model, change it in Concord and run
+`pnpm run concord pull <release>`, or edit the `fields` in `codegen/concord.json` and run
+`pnpm run concord sync`; then pass `--update-lock` to the codegen command and review the
+lock diff.
 
-The codegen input profile (`codegen/media.shapes.ttl`) is the media sector's five
-scrobble shapes, with three deliberate projections documented in its header: the ISRC
-`sh:pattern` and the unprojected `media:playedVia` shape are left out (the generator
-has no reviewed guard for them, and no earlier model enforced them), and
-`media:playedWork` is narrowed to `sh:class media:Track`, matching
-`listening.shacl.ttl`. The published `listening.shacl.ttl` keeps the ISRC pattern (it
-never constrained `playedVia`).
+The model is a release of the Music library and listening ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from the Solid Media & Activity
+vocabulary, its core, schema.org, FOAF, Dublin Core or OWL-Time, and the ontology says only
+which of them this package's files need, and in what form. Rules the sector grades SHOULD or MAY are
+advice in the release too.
+
+The scrobble rules are the media sector's five scrobble shapes, with three deliberate differences. The
+ISRC pattern and the unprojected `media:playedVia` shape are left out: the generator has no reviewed
+guard for them, and no earlier model enforced them. `media:playedWork` is narrowed to `media:Track`,
+matching `listening.shacl.ttl`. The published `listening.shacl.ttl` keeps the ISRC pattern (it never
+constrained `playedVia`).
 
 ### Exact divergences from the July package
 
@@ -186,6 +233,101 @@ git-pinned runtime `8c7f78e`), `parseScrobble` differs as follows, pinned in
 - A track typed with a class that the same document declares `rdfs:subClassOf
   media:Track` is accepted (SHACL `sh:class` semantics). Field values are still read only
   from the scrobble's own `#track` node.
+
+The public scrobble writer drops negative fractional milliseconds before truncating.
+The low-level `Track` and `PlayedAtInstant` views use the same XSD writers as the
+generated model. Small decimals now use plain decimal notation, and expanded years
+use XSD spelling. Assigning `NaN`, `Infinity` or `-Infinity` to `Track.durationSeconds`
+now throws `RangeError` and leaves the previous value intact. Assign `undefined` to
+clear it. `buildScrobble` continues to omit non-finite durations. The view behaviour
+is covered by `test/compatibility.test.ts`.
+
+## Suite Music library
+
+The Suite Music app (`apps/suite`, `src/apps/music/lib/model`) writes its library and
+listening history through this package's generated **flat** entities `LibraryTrack`,
+`LibraryArtist`, `LibraryAlbum`, `LibraryPlaylist` and `Listen` (one subject per
+track/artist/album/playlist/play, many per document), plus the scrobble composite's
+`playedAt` node for play instants. The same Concord release describes both,
+the library under the jeswr.org addresses. Compared with the sector's shapes:
+
+- The schema.org mirrors (below) and the app's own fields are added: `schema:url`, `schema:image`,
+  `schema:contentUrl`, `schema:lyrics`, `schema:track` and `schema:endTime`. Artists, albums and
+  playlists also accept the `byArtist`, `performedByArtist`, `url` and `image` fields.
+- The classes of linked things are not checked, because they are often in other documents.
+- The ISRC pattern is left out and the field is optional advice. `Listen` leaves out `onAccount`,
+  `playedVia`, `completionFraction` and `loved`, which the app does not write on a play, and has one
+  `core:hadParticipant`.
+- Links are not limited to `http(s)`: the app checks that itself and keeps addresses exactly as given.
+  Titles and other text are kept exactly too (`sanitizeText: false`).
+- `loved` is on a library track; the sector's shapes put it on a play only.
+- Playlist entries (blank `schema:ListItem` nodes) are not described: generated wrappers address named
+  subjects only.
+
+- **IRIs.** The app's on-pod IRIs are kept exactly: the jeswr.org sector namespace
+  (`https://jeswr.org/ns/sectors/media#`, `https://jeswr.org/ns/core#`) it has always
+  written, plus schema.org (`https://schema.org/`). The scrobble composite keeps the
+  w3id.org identifiers described above.
+- **Dual writes.** The app writes each sector term together with a schema.org mirror
+  (`dct:title` + `schema:name`, `media:performedByArtist` + `schema:byArtist`,
+  `media:playedWork` + `schema:object`, `core:atTime` + `schema:startTime`, …). Each is
+  its own canonical field; read aliases would be migrated away on write.
+- **Facade** (`src/library.ts`): `libraryTypeQuads(view, subject)` stamps the sector
+  class and its schema.org co-type (`LIBRARY_CO_TYPES`); `libraryFieldQuads(view,
+  subject, field, value)` returns the quads one generated field writes, throwing
+  `RangeError` when the model rejects a defined value. Writes run on a scratch store
+  and return quads, so the app validates a value before it touches the live dataset and
+  clears the field's legacy predicates itself. Singleton writes go straight to the
+  generated setter without reading the empty field. The runtime skips its
+  alias-migration audit (and its 10,000-read budget) for a model
+  without aliases, so a generated wrapper also writes directly to a large live dataset
+  (pinned in `test/library.test.ts`).
+- `Listen.msPlayed` uses the generator's exact `xsd:integer` mapping (`"decimal": "exact"`
+  in `codegen/codegen.config.json`): its value is the integer's lexical string, so a
+  value above `Number.MAX_SAFE_INTEGER` keeps every digit (sst-342a). The composite
+  `Scrobble.msPlayed` keeps the number mapping and its public `number` type.
+
+What stays in the app, because the generator cannot express it:
+
+- **Tolerant reads** of foreign and legacy data: Music Ontology (`mo:`), Pod Music's
+  `http://schema.org/` connector data, w3id.org media terms, untyped or language-tagged
+  literals, literal or blank-node artist/album references, ISO `schema:duration`,
+  `"1"` as a loved flag, and first-valid-value-wins over repeated values. The runtime
+  reads one exact datatype per field and drops ambiguous values; aliases are capped at
+  four and are migrated away on write.
+- **Playlist entries**: blank `schema:ListItem` nodes with `schema:position` and
+  `schema:item`. The generator's ordered collections (federation-codegen README,
+  "Ordered collections") cover this `{ position, value }` encoding, but they mint and
+  require named same-document items and reject blank-node items, so adopting them would
+  change the playlist documents the app has always written.
+- **Instant allocation**: reusing a play's private instant and detaching shared ones.
+- **Alias clearing**: before a write the app clears the edited field's legacy predicates.
+
+### Exact divergences in the app's writes
+
+Pinned in `apps/suite/test/music/compatibility.test.ts`:
+
+- `media:durationSeconds` uses the shortest round-trip decimal spelling (`0.1`), not 21
+  significant digits (`0.100000000000000005551`). The value read back is unchanged.
+- A date after year 9999 (or before year 0) is written as a valid `xsd:dateTime`
+  (`20000-01-01T00:00:00.000Z`) instead of JavaScript's expanded-year form
+  (`+020000-…`). The app's reader parses dates with `Date`, so it skips such a play.
+- `media:msPlayed` above 64 digits (`1e64` milliseconds and more) is rejected with the
+  app's `InvalidMusicError` before any change; the old writer wrote every digit. Smaller
+  integers, including those above `Number.MAX_SAFE_INTEGER`, are still written exactly.
+- Negative zero durations are written as `"0"` (previously `"-0"`); the value read back
+  is the same.
+- An IRI containing DEL or any C1 control character (U+007F to U+009F, which includes
+  U+0085 NEXT LINE), as a value or a subject, is rejected where the old writer accepted
+  it: `RangeError` for a value, `TypeError` for a subject.
+- A blank-node subject is rejected by the generated wrapper with `TypeError`, for a
+  write and also for a clearing write (`undefined`), because the wrapper is built before
+  the value is examined. The old code wrote to a blank node. No app path produces one.
+- A value of the wrong JavaScript type (`isrc = 5`, `loved = "yes"`) is rejected with
+  `RangeError`; the old writer emitted `"5"^^xsd:integer` and `"yes"^^xsd:boolean`.
+
+The package pins the last three, and the year rule for both `startTime` and `endTime`,
+in `test/library.test.ts`.
 
 ## License
 

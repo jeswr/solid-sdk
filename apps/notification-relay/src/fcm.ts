@@ -6,11 +6,11 @@ export interface FcmMessage {
   message: {
     token: string;
     data: { p: string };
-    android: { priority: "HIGH"; ttl: "86400s" };
+    android: { priority: "HIGH"; ttl: `${number}s` };
   };
 }
-export function buildFcmMessage(token: string, p: string): FcmMessage {
-  return { message: { token, data: { p }, android: { priority: "HIGH", ttl: "86400s" } } };
+export function buildFcmMessage(token: string, p: string, ttlSeconds = 86_400): FcmMessage {
+  return { message: { token, data: { p }, android: { priority: "HIGH", ttl: `${ttlSeconds}s` } } };
 }
 export interface FcmOptions {
   projectId: string;

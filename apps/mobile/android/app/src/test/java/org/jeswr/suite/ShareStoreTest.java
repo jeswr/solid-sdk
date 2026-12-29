@@ -310,6 +310,27 @@ public class ShareStoreTest {
     }
 
     @Test
+    public void aBrokenBatchDoesNotHideHealthyPendingShares() throws Exception {
+        String healthy = storeOne(1).id;
+        for (String broken : Arrays.asList("count=broken", "count=0", "count=21", "count=1",
+                "count=1\n0.kind=file\n0.size=broken", "count=1\n0.kind=file\n0.size=-1",
+                "count=1\n0.kind=file\n0.size=0", "count=1\n0.kind=text", "count=1\n0.kind=unknown")) {
+            String id = storeOne(5).id;
+            File dir = new File(root, id);
+            java.nio.file.Files.write(new File(dir, "batch.properties").toPath(),
+                    ("receivedAt=5\n" + broken + "\n").getBytes(StandardCharsets.UTF_8));
+            List<ShareStore.Batch> pending = store.pending();
+            assertEquals(broken, 1, pending.size());
+            assertEquals(healthy, pending.get(0).id);
+            assertFalse(dir.exists());
+        }
+        String id = store.store(Collections.singletonList(file("f", new byte[]{1,2})), 6).id;
+        java.nio.file.Files.write(new File(new File(root, id), "item-0").toPath(), new byte[]{1});
+        assertEquals(1, store.pending().size());
+        assertFalse(new File(root, id).exists());
+    }
+
+    @Test
     public void dropsCorruptManifests() throws Exception {
         String id = storeOne(5).id;
         java.nio.file.Files.write(new File(new File(root, id), "batch.properties").toPath(),
@@ -343,6 +364,11 @@ public class ShareStoreTest {
         assertEquals("shared-file", ShareStore.sanitiseName(" .. "));
         assertEquals("a_b_c", ShareStore.sanitiseName("a/b\\c"));
         assertEquals("x_y", ShareStore.sanitiseName("x\u0000y"));
+        // Java trims only ASCII spaces; the e2e mirror (bundled-checks.ts nativeShareName) pins
+        // the same vectors, so Unicode spaces survive on both sides (sst-tp82 L9).
+        assertEquals("a b", ShareStore.sanitiseName(" . a b  "));
+        assertEquals("\u00a0name\u00a0", ShareStore.sanitiseName("\u00a0name\u00a0"));
+        assertEquals("\u2028x\ufeff", ShareStore.sanitiseName(".\u2028x\ufeff"));
         assertEquals(255, ShareStore.sanitiseName(new String(new char[300]).replace('\0', 'n')).length());
         assertEquals("image/png", ShareStore.sanitiseMime("IMAGE/PNG"));
         assertEquals("application/octet-stream", ShareStore.sanitiseMime("text/html; charset=utf-8"));

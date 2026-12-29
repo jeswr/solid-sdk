@@ -23,7 +23,14 @@ describe("legacy fetch construction through the public factory", () => {
     const store = new SolidDocStore({ container: ROOT, fetch });
     expect((await store.getDoc("doc.a.json"))?.body).toBe("hello");
     expect((await store.getDoc("doc.a.json"))?.etag).toBe('"e"');
-    expect(calls.filter(({ init }) => init?.method === "HEAD")).toHaveLength(1);
+    // One HEAD of the root serves both discovery and the capability probe, whose OPTIONS answer
+    // carries no access-control link (sst-2c9b).
+    expect(
+      calls.filter(({ init }) => init?.method === "HEAD" || init?.method === "OPTIONS"),
+    ).toEqual([
+      { url: ROOT, init: expect.objectContaining({ method: "HEAD" }) },
+      { url: ROOT, init: expect.objectContaining({ method: "OPTIONS" }) },
+    ]);
     expect(calls.filter(({ init }) => init?.method === "GET")).toHaveLength(2);
     expect(
       calls.every(({ url, init }) => url.startsWith(ROOT) && init?.redirect === "manual"),
@@ -71,7 +78,10 @@ describe("legacy fetch construction through the public factory", () => {
       expect(descriptionCalls).toHaveLength(2);
       expect(new Headers(descriptionCalls[0]?.[1]?.headers).has("if-none-match")).toBe(false);
       expect(new Headers(descriptionCalls[1]?.[1]?.headers).get("if-none-match")).toBe(etag);
+      // One HEAD serves both discovery and the capability probe (sst-2c9b), and neither the
+      // revalidating nor the cached store repeats it.
       expect(fetch.mock.calls.filter(([, init]) => init?.method === "HEAD")).toHaveLength(1);
+      expect(fetch.mock.calls.filter(([, init]) => init?.method === "OPTIONS")).toHaveLength(1);
       expect(fetch.mock.calls.filter(([url]) => String(url) === document)).toHaveLength(3);
       expect(fetch.mock.calls.every(([, init]) => init?.redirect === "manual")).toBe(true);
     } finally {
@@ -79,7 +89,7 @@ describe("legacy fetch construction through the public factory", () => {
     }
   });
 
-  it("refuses cross-origin discovery without following a pod-controlled link", async () => {
+  it("never follows a pod-controlled link to a description on another origin", async () => {
     const base = "https://rxdb-poisoned.example/items/";
     const calls: string[] = [];
     const fetch: typeof globalThis.fetch = async (input) => {
@@ -91,7 +101,9 @@ describe("legacy fetch construction through the public factory", () => {
       });
     };
     const store = new SolidDocStore({ container: base, fetch });
-    await expect(store.getDoc("doc.a.json")).rejects.toThrow();
-    expect(calls).toEqual([base]);
+    // The container counts as one without a description, and only its own origin is ever asked.
+    await expect(store.getDoc("doc.a.json")).resolves.toMatchObject({ body: "" });
+    expect(calls).toContain(`${base}doc.a.json`);
+    expect(calls.filter((url) => !url.startsWith("https://rxdb-poisoned.example/"))).toEqual([]);
   });
 });

@@ -1,32 +1,22 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
+import { expect, type Page } from "@playwright/test";
+import {
+  accessible,
+  cardAction,
+  contactCount as count,
+  navigateContacts as navigation,
+  contactRow as row,
+  searchContacts,
+  test,
+} from "./helpers";
 
-const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
-const count = (page: Page) => page.locator(".con-list-heading").getByRole("status");
 const trashItem = (page: Page, name: string) =>
   page.getByRole("list", { name: "Trash", exact: true }).getByRole("listitem", { name });
-async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Contacts · Solid Suite");
-  const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  expect(result.violations).toEqual([]);
-}
-async function navigation(page: Page, name: RegExp) {
-  if ((page.viewportSize()?.width ?? 1280) < 1024) {
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-    await page
-      .getByRole("dialog", { name: "Navigation", exact: true })
-      .getByRole("link", { name })
-      .click();
-    await expect(page.getByRole("dialog", { name: "Navigation", exact: true })).toBeHidden();
-  } else
-    await page
-      .getByRole("complementary", { name: "Contacts navigation", exact: true })
-      .getByRole("link", { name })
-      .click();
-}
+
 async function open(page: Page) {
   await page.goto("/contacts");
   await expect(count(page)).toHaveText("40 contacts");
@@ -35,11 +25,8 @@ async function deleteContact(page: Page, name: string, remaining: number) {
   await row(page, name).press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByRole("heading", { name })).toBeVisible();
-  await detail.getByRole("button", { name: "Delete", exact: true }).click();
-  const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText("It moves to Trash, where you can restore it for 30 days.");
-  await dialog.getByRole("button", { name: "Delete contact", exact: true }).click();
-  await expect(count(page)).toHaveText(`${remaining} contacts`);
+  await cardAction(page, "Delete");
+  await expect(count(page)).toHaveText(remaining === 1 ? "1 contact" : `${remaining} contacts`);
   await expect(page.locator(".con-save")).toHaveText("");
 }
 async function openTrash(page: Page) {
@@ -51,7 +38,7 @@ async function openTrash(page: Page) {
 test("a deleted contact moves to Trash and is restored with its labels", async ({ page }) => {
   await open(page);
   await deleteContact(page, "Ada Fern", 39);
-  await expect(page.getByText("Contact moved to Trash", { exact: true })).toBeVisible();
+  await expect(page.getByText("Deleted 'Ada Fern'", { exact: true })).toBeVisible();
   await openTrash(page);
   const item = trashItem(page, "Ada Fern");
   await expect(item).toContainText(/Deleted \w{3} \d{1,2}, \d{4} · Family/);
@@ -63,9 +50,7 @@ test("a deleted contact moves to Trash and is restored with its labels", async (
   await expect(trashItem(page, "Ada Fern")).toBeVisible();
   await navigation(page, /^All contacts/);
   await expect(count(page)).toHaveText("39 contacts");
-  const search = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
-  await search.fill("Ada Fern");
-  await search.press("Enter");
+  await searchContacts(page, "Ada Fern");
   await expect(page.getByRole("heading", { name: "No matches", exact: true })).toBeVisible();
   await navigation(page, /^Family/);
   await expect(row(page, "Ada Fern")).toHaveCount(0);
@@ -140,7 +125,11 @@ test("Undo after delete restores from Trash", async ({ page }) => {
   await deleteContact(page, "Bea Linden", 39);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(row(page, "Bea Linden")).toBeVisible();
-  await expect(row(page, "Bea Linden")).toContainText("Book club");
+  await row(page, "Bea Linden").press("Enter");
+  await expect(
+    page.getByRole("button", { name: "Remove label Book club", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await expect(page.locator(".con-save")).toHaveText("");
   await openTrash(page);
   await expect(page.getByRole("heading", { name: "Trash is empty", exact: true })).toBeVisible();

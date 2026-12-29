@@ -54,7 +54,7 @@ before(async () => {
         });
   });
 });
-after(() => api.close());
+after(() => api?.close());
 
 function managerFor(source) {
   const resources = new CredentialBoundary([`${api.url}/`], { allowInsecureHttp: true });

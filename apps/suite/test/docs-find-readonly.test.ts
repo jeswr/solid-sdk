@@ -21,11 +21,7 @@ it("keeps Find available but hides replacement controls in a view-only document"
   try {
     await act(async () =>
       root.render(
-        createElement(
-          TooltipProvider,
-          null,
-          createElement(FindBar, { editor, revision: 0, close: vi.fn() }),
-        ),
+        createElement(TooltipProvider, null, createElement(FindBar, { editor, close: vi.fn() })),
       ),
     );
     expect(host.querySelectorAll("input:not([type=checkbox])")).toHaveLength(1);
@@ -55,11 +51,7 @@ it.each([
   try {
     await act(async () =>
       root.render(
-        createElement(
-          TooltipProvider,
-          null,
-          createElement(FindBar, { editor, revision: 0, close: vi.fn() }),
-        ),
+        createElement(TooltipProvider, null, createElement(FindBar, { editor, close: vi.fn() })),
       ),
     );
     const inputs = host.querySelectorAll<HTMLInputElement>("input:not([type=checkbox])");

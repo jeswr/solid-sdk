@@ -1,0 +1,60 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-32)",
+  "vectors": [
+    {
+      "value": {
+        "z": {
+          "β": false,
+          "a": [true, null, 0.1]
+        },
+        "a": "“日本語” é"
+      },
+      "key": "sha-256:005943c0573bb8c449d41d840560321ad8039a001c5186418d7a16737c9bfb08"
+    },
+    {
+      "value": {
+        "": 1e21,
+        "𐀀": -42,
+        "A": -1e-7
+      },
+      "key": "sha-256:168556154e76374529782da4b7bdca3d9ae342639801b8bee9c9da5ab11b7261"
+    },
+    {
+      "value": {},
+      "key": "sha-256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "value": [],
+      "key": "sha-256:4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    {
+      "value": {
+        "z": 1,
+        "toJSON": "ordinary data",
+        "a": true
+      },
+      "canonical": "{\"z\":1,\"toJSON\":\"ordinary data\",\"a\":true}",
+      "key": "sha-256:6f79a75580d42d1492507d4a6d09d679cd25e09bbcecb9328dd52953e142d5f0"
+    },
+    {
+      "value": "\ud800",
+      "canonical": "\"\\ud800\"",
+      "key": "sha-256:8c0c59dd0d275aadcd462a5fe12eb352cbdfeaf961eae4f85a4660521df7d2f5"
+    },
+    {
+      "value": {
+        "a\"toJSON": 1,
+        "z": "\ud800"
+      },
+      "canonical": "{\"a\\\"toJSON\":1,\"z\":\"\\ud800\"}",
+      "key": "sha-256:ecf26c4324a0e7fd7ad5ece74e937be8e377da19106d9f1765b1911a9beb1fcd"
+    },
+    {
+      "repeat": {
+        "text": "é",
+        "count": 100000
+      },
+      "key": "sha-256:2d673d025a47f54858f3bbcff3dbed0e9583fa51ea0354b50664c4f58f3b345f"
+    }
+  ]
+}

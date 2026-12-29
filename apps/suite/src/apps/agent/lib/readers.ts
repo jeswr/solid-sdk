@@ -1,9 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 
 import { type Approval, readApprovalClaims } from "@jeswr/agent-mandate/approval";
 import { type ControlStatementClaims, readControlClaims } from "@jeswr/agent-mandate/control";
-import type { ConversationTurn, InboundMessage, PodRecord, RecordType } from "@jeswr/agent-model";
+import type {
+  ActionProposal,
+  ConversationTurn,
+  InboundMessage,
+  PodRecord,
+  RecordType,
+  Transmission,
+} from "@jeswr/agent-model";
 import { type AgentClient, AgentReadError, isLoaded, type Loaded, type Row } from "./client";
 import {
   type Collection,
@@ -52,6 +60,10 @@ async function records<T extends RecordType>(
   type: T,
   category: "display" | "trust" | "turns" = "display",
   skip: string[] = [],
+  {
+    known = [],
+    wanted = [],
+  }: { known?: Loaded<Extract<PodRecord, { type: T }>>[]; wanted?: readonly string[] } = {},
 ) {
   const all = (await client.list(container)).filter((m) => !m.container && !skip.includes(m.url));
   const selected =
@@ -64,9 +76,18 @@ async function records<T extends RecordType>(
             ? (a, b) => b.url.localeCompare(a.url, "en", { numeric: true })
             : undefined,
         );
+  // A long listing is cut short, but never a record that something on screen points at.
+  const chosen = new Set(selected.members.map((m) => m.url));
+  const members = [
+    ...selected.members,
+    ...all.filter((m) => wanted.includes(m.url) && !chosen.has(m.url)),
+  ];
+  const settled = new Map(known.map((row) => [row.url, row]));
   return collection(
     newest(
-      await mapBounded(selected.members, (m) => attempt(m.url, () => client.read(m.url, type))),
+      await mapBounded(members, (m) =>
+        attempt(m.url, async () => settled.get(m.url) ?? (await client.read(m.url, type))),
+      ),
     ),
     {
       ...selected,
@@ -89,8 +110,25 @@ export const readDescriptors = (client: AgentClient) =>
   records(client, client.paths.descriptors, "channel-capability", "display", [
     client.paths.agentIntroduction,
   ]);
-export const readProposals = (client: AgentClient) =>
-  records(client, client.paths.proposals, "action-proposal");
+/**
+ * What the agent asks to do. A timed refresh passes what it read last, and requests that can no
+ * longer change are not read again. `wanted` requests are read however long the listing is.
+ */
+export const readProposals = (
+  client: AgentClient,
+  previous: Row<ActionProposal>[] = [],
+  wanted: readonly string[] = [],
+) =>
+  records(client, client.paths.proposals, "action-proposal", "display", [], {
+    known: previous
+      .filter(isLoaded<ActionProposal>)
+      .filter(
+        ({ record }) =>
+          ["sent", "denied", "failed", "expired"].includes(record.state) ||
+          Date.parse(record.validUntil) <= Date.now(),
+      ),
+    wanted,
+  });
 export type DisplayApproval = Approval & {
   createdAt: string;
   verification: Verification;
@@ -196,8 +234,11 @@ export async function readControl(
     { ...selected, incompleteMessage: "Too many control records to check" },
   );
 }
-export const readOutbox = (client: AgentClient) =>
-  records(client, client.paths.outbox, "transmission", "trust");
+/** What was sent. A timed refresh reads again only what isn't known to have gone. */
+export const readOutbox = (client: AgentClient, previous: Row<Transmission>[] = []) =>
+  records(client, client.paths.outbox, "transmission", "trust", [], {
+    known: previous.filter(isLoaded<Transmission>).filter(({ record }) => record.status === "sent"),
+  });
 export async function readMandateCurrent(client: AgentClient) {
   const row = await optional(() => client.read(client.paths.mandatesCurrent, "mandate-reference"));
   const rows = row ? [row] : [];
@@ -207,6 +248,8 @@ export interface Heartbeat {
   id: string;
   at: string;
   state?: "running" | "paused" | "stopped";
+  /** The newest account change the agent had read, one for each changed account. */
+  applied: readonly string[];
 }
 export async function readHeartbeat(client: AgentClient): Promise<Row<Heartbeat>[]> {
   const doc = await optional(() => client.graph(client.paths.heartbeat));
@@ -223,11 +266,33 @@ export async function readHeartbeat(client: AgentClient): Promise<Row<Heartbeat>
       record: {
         id: client.paths.heartbeat,
         at,
+        applied: [...node.iris(`${AGENT}appliedControl`)],
         ...(state === "running" || state === "paused" || state === "stopped" ? { state } : {}),
       },
       verified: "unchecked",
     },
   ];
+}
+const STEPS = ["looking", "remembering", "proposing", "writing"] as const;
+/** What the agent is doing for the message it is answering. */
+export interface AnswerProgress {
+  /** The message. */
+  answering: string;
+  step: (typeof STEPS)[number];
+  /** The answer as far as it is written. */
+  text: string;
+}
+/** Undefined while there is nothing to show, and null for an agent that never says. */
+export async function readProgress(
+  client: AgentClient,
+): Promise<AnswerProgress | undefined | null> {
+  const doc = await optional(() => client.graph(client.paths.progress));
+  if (!doc) return null;
+  const node = metadataNode(doc.dataset, client.paths.progress);
+  const [answering] = node.iris(`${AGENT}answering`);
+  const step = STEPS.find((known) => known === node.text(`${AGENT}step`));
+  if (!answering || !step) return undefined;
+  return { answering, step, text: node.text(`${AGENT}partialReply`) ?? "" };
 }
 export interface Triage {
   primary: string | undefined;
@@ -312,6 +377,19 @@ export async function readInbox(
     newest: false,
   });
 }
+/** Every account's messages together, newest first, keeping what is known about completeness. */
+export async function readInboxes(
+  client: AgentClient,
+  bindings: readonly string[],
+): Promise<Collection<InboxMessage>> {
+  const inboxes = await Promise.all(bindings.map((binding) => readInbox(client, binding)));
+  return collection(newest(inboxes.flat()), {
+    total: inboxes.reduce((sum, inbox) => sum + inbox.total, 0),
+    truncated: inboxes.some((inbox) => inbox.truncated),
+    totalIsLowerBound: inboxes.some((inbox) => inbox.totalIsLowerBound === true),
+  });
+}
+
 export interface Conversation {
   id: string;
   title: string;

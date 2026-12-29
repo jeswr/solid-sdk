@@ -10,6 +10,7 @@ import {
   serializeRelationship,
   transition,
 } from "./upgrade-state.js";
+import { CANONICAL_AGENTIC_NS, LEGACY_AGENTIC_NS } from "./vocab.js";
 
 const PERSON = "urn:agentic:person:c2xhY2s6VDpV";
 const WEBID = "https://bob.example/profile/card#me";
@@ -353,6 +354,26 @@ describe("serialize / parse round-trip (pod persistence)", () => {
   it("returns undefined for an unknown/blank state document (fail-closed)", () => {
     expect(parseRelationship("", "https://alice.example/rel/bob.ttl")).toBeUndefined();
     expect(parseRelationship("<x> <y> <z> .", "https://alice.example/rel/bob.ttl")).toBeUndefined();
+  });
+
+  it("reads a relationship document respelled in the canonical agentic namespace (sst-ild.12)", async () => {
+    const s = toCardDiscovered();
+    const turtle = await serializeRelationship(s, Resource);
+    expect(turtle).toContain(LEGACY_AGENTIC_NS);
+    const canonical = turtle.split(LEGACY_AGENTIC_NS).join(CANONICAL_AGENTIC_NS);
+    expect(canonical).not.toContain(LEGACY_AGENTIC_NS);
+    expect(parseRelationship(canonical, Resource)).toEqual(s);
+    expect(parseRelationship(turtle, Resource)).toEqual(s);
+  });
+
+  it("rejects a document whose relationshipState differs across the two spellings", async () => {
+    const s = toCardDiscovered();
+    const turtle = await serializeRelationship(s, Resource);
+    const conflicting = `${turtle}\n<${Resource}#it> <${CANONICAL_AGENTIC_NS}relationshipState> <${CANONICAL_AGENTIC_NS}Aborted> .\n`;
+    expect(parseRelationship(conflicting, Resource)).toBeUndefined();
+    // The same value under both spellings collapses and still parses.
+    const agreeing = `${turtle}\n<${Resource}#it> <${CANONICAL_AGENTIC_NS}relationshipState> <${CANONICAL_AGENTIC_NS}CardDiscovered> .\n`;
+    expect(parseRelationship(agreeing, Resource)).toEqual(s);
   });
 
   it("refuses to serialise to an unsafe resource URL", async () => {

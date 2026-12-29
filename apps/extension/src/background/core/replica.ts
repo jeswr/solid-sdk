@@ -119,6 +119,10 @@ export interface ReplicaByteCache {
  */
 const IGNORE_VARY: CacheQueryOptions = { ignoreVary: true };
 
+/** When this worker last wrote each resource, counted in writes: a replica lives for one request. */
+const lastWrite = new Map<string, number>();
+let writes = 0;
+
 /** Build the request headers the egress should carry, with the conditional header merged in. */
 function withConditional(
   headers: Record<string, string>,
@@ -126,19 +130,6 @@ function withConditional(
 ): Record<string, string> {
   if (conditional === null) return headers;
   return { ...headers, [conditional.name]: conditional.value };
-}
-
-/**
- * Reconstruct a servable Response from cached bytes + the stored metadata's status/headers.
- * `bodyless` (a HEAD request) drops the body so a HEAD response carries NO entity body (Low #5)
- * — the cache stores the GET representation, but a HEAD must reply headers/status only.
- */
-function responseFromCache(bytes: Response, meta: ReplicaMetadata, bodyless: boolean): Response {
-  const headers = new Headers(bytes.headers);
-  if (meta.etag && !headers.has('etag')) headers.set('etag', meta.etag);
-  if (meta.contentType && !headers.has('content-type'))
-    headers.set('content-type', meta.contentType);
-  return new Response(bodyless ? null : bytes.body, { status: meta.status, headers });
 }
 
 /**
@@ -201,34 +192,35 @@ export class SharedReplica {
     const keyReq = replicaKeyRequest(scope, url, varyKey);
     const metaKey = computeReplicaKey(scope, url, varyKey);
 
-    // No WebID / no grant-scope ⇒ un-keyable ⇒ never cache: a plain authenticated egress.
-    if (keyReq === null || metaKey === null) {
-      const {
-        response,
-        nonce: n,
-        url: finalUrl,
-      } = await this.cfg.egress.fetch(url, method, headers, null, nonce);
-      return {
-        response: isHead ? bodylessForHead(response) : response,
-        fromCache: false,
-        nonce: n,
-        url: finalUrl,
-      };
-    }
-
-    const cachedBytes = await this.cfg.cache.match(keyReq, IGNORE_VARY);
-    const meta = await this.cfg.db.getMetadata(metaKey);
+    // Respect caller conditions and ranges. Never use a caller's 304 to confirm our own
+    // bytes. A complete 200 still supplies the latest ETag for the next write.
+    const conditionalRead = Object.keys(headers).some((name) => /^(?:if-|range$)/i.test(name));
+    const cachedBytes =
+      keyReq && !conditionalRead ? await this.cfg.cache.match(keyReq, IGNORE_VARY) : undefined;
+    const meta = metaKey && !conditionalRead ? await this.cfg.db.getMetadata(metaKey) : undefined;
 
     // Conditional revalidation: carry the cached ETag so a 304 confirms the provisional body.
     const conditional =
-      cachedBytes && meta?.etag ? { name: 'If-None-Match', value: meta.etag } : null;
+      meta?.etag && cachedBytes?.headers.get('etag') === meta.etag
+        ? { name: 'If-None-Match', value: meta.etag }
+        : null;
     const reqHeaders = withConditional(headers, conditional);
 
+    const before = writes;
     const {
       response,
       nonce: serverNonce,
       url: finalUrl = url,
     } = await this.cfg.egress.fetch(url, method, reqHeaders, null, nonce);
+
+    const live = () => ({
+      response: isHead ? bodylessForHead(response) : response,
+      fromCache: false,
+      nonce: serverNonce,
+      url: finalUrl,
+    });
+    const storeGet =
+      method.toUpperCase() === 'GET' && (conditionalRead ? response.status === 200 : response.ok);
 
     // Redirect aliases are never replica keys: bytes belong ONLY to the final, gated URL.
     // Always gate a direct lookup too (above). A revoked target cannot be reached through
@@ -236,30 +228,27 @@ export class SharedReplica {
     if (finalUrl !== url) {
       const finalDecision = await this.cfg.gate(finalUrl, method);
       if ('deny' in finalDecision) return { deny: finalDecision.deny };
-      if (cachedBytes || meta) await this.invalidate(metaKey, keyReq);
-      if (response.ok && method.toUpperCase() === 'GET') {
+      if (keyReq && metaKey && (cachedBytes || meta)) await this.invalidate(metaKey, keyReq);
+      if (storeGet) {
         const finalScope = { webId: this.cfg.webId, grantScope: finalDecision.grantScope };
         const finalKey = computeReplicaKey(finalScope, finalUrl, varyKey);
         const finalRequest = replicaKeyRequest(finalScope, finalUrl, varyKey);
         if (finalKey !== null && finalRequest !== null)
-          await this.store(finalScope, finalUrl, varyKey, finalKey, finalRequest, response);
+          await this.store(finalScope, finalUrl, varyKey, finalKey, finalRequest, response, before);
       }
-      return {
-        response: isHead ? bodylessForHead(response) : response,
-        fromCache: false,
-        nonce: serverNonce,
-        url: finalUrl,
-      };
+      return live();
     }
 
-    // 304 Not Modified: the provisional cached body is confirmed fresh — serve it, touch it.
-    // For a HEAD, serve the headers/status only (no cached body — Low #5).
-    if (response.status === 304 && cachedBytes && meta) {
-      await this.commit(() => this.cfg.db.putMetadata({ ...meta, fetchedAt: Date.now() }));
+    // No identity or no grant scope means the request cannot be keyed.
+    if (keyReq === null || metaKey === null) return live();
+
+    // The ETag matched the bytes we actually read. Do not write back the old metadata:
+    // another request may have replaced or invalidated the entry while we waited.
+    if (response.status === 304 && conditional && cachedBytes) {
       return {
         // Cache.match already supplies an independent response. A tee here would leave an
         // unread branch that prevents relay cancellation from reaching the cached stream.
-        response: responseFromCache(cachedBytes, meta, isHead),
+        response: isHead ? bodylessForHead(cachedBytes) : cachedBytes,
         fromCache: true,
         nonce: serverNonce,
       };
@@ -267,8 +256,8 @@ export class SharedReplica {
 
     // 2xx: replace the shared replica bytes + metadata FROM the pod's response (never-stale).
     // Only a GET has a body to cache; a HEAD never reaches store() (so no body is persisted).
-    if (response.status >= 200 && response.status < 300 && method.toUpperCase() === 'GET') {
-      const stored = await this.store(scope, url, varyKey, metaKey, keyReq, response);
+    if (storeGet) {
+      const stored = await this.store(scope, url, varyKey, metaKey, keyReq, response, before);
       return { response: stored, fromCache: false, nonce: serverNonce };
     }
 
@@ -324,6 +313,7 @@ export class SharedReplica {
       body,
       nonce,
     );
+    lastWrite.set(url, ++writes);
 
     // On a 2xx write, the cached copy is stale. A DELETE drops the entry; a PUT/PATCH/POST
     // re-fetches lazily on the next read (we do not trust the write response body as the new
@@ -353,10 +343,13 @@ export class SharedReplica {
     metaKey: string,
     keyReq: Request,
     response: Response,
+    before: number,
   ): Promise<Response> {
     // Clone BEFORE any await so the caller's live body is preserved even if the persist throws.
     const toStore = response.clone();
     await this.commit(async () => {
+      // A write overtook this read. Its ETag may be out of date, and would refuse the next write.
+      if ((lastWrite.get(url) ?? 0) > before) return;
       try {
         // Store the clone UN-mutated under the key.
         await this.cfg.cache.put(keyReq, toStore);

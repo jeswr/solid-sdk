@@ -1,0 +1,19 @@
+// AUTHORED-BY Claude Opus 5.6
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // The tests compare the native projects with files elsewhere in the repository; a cached pass
+    // would hide a change to one of them.
+    "test": {
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/suite-ui/src/tokens.ts",
+        "$TURBO_ROOT$/apps/suite/public/icon.svg",
+        "$TURBO_ROOT$/apps/suite/src/app/**/page.tsx",
+        "$TURBO_ROOT$/apps/suite/src/apps/tasks/components/tasks-app.tsx",
+        "$TURBO_ROOT$/.github/workflows/mobile*.yml"
+      ]
+    }
+  }
+}

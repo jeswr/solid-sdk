@@ -106,24 +106,79 @@ for (const file of ctxFiles) {
     fail("no @context key");
     continue;
   }
-  // Expand a sample instance that uses the context — this exercises the whole
-  // context through the jsonld processor and catches a malformed term mapping.
-  const sample = {
-    "@context": doc["@context"],
-    type: doc["@context"]["@context"] ? undefined : undefined,
-  };
+  // An id-only instance may expand to zero nodes without an error.
+  const example = {
+    "context.jsonld": ["App", "https://jeswr.org/ns/fed#App"],
+    "fedcon-context.jsonld": ["Admission", "https://jeswr.org/fedcon#Admission"],
+    "fedreg-context.jsonld": ["Registry", "https://jeswr.org/ns/fedreg#Registry"],
+    "task-context.jsonld": ["Task", "http://www.w3.org/2005/01/wf/flow#Task"],
+  }[file];
+  if (!example) {
+    fail(`Missing expansion example for ${file}`);
+    continue;
+  }
   try {
-    // Build a tiny instance referencing terms common to both contexts.
-    const instance = { "@context": doc["@context"], id: "https://example.org/x" };
-    if (doc["@context"].Task) instance.type = "Task";
-    if (doc["@context"].App) instance.type = "App";
+    const [type, expected] = example;
+    const instance = { "@context": doc["@context"], id: "https://example.org/x", type };
     if (doc["@context"].title) instance.title = "sample";
     const expanded = await jsonld.expand(instance);
-    ok(`@context expands cleanly (${expanded.length} expanded node(s))`);
+    if (
+      expanded.length !== 1 ||
+      expanded[0]["@id"] !== instance.id ||
+      expanded[0]["@type"]?.[0] !== expected
+    )
+      fail(`Expected one ${expected} node with its original identifier`);
+    else ok(`${type} expands to ${expected}`);
   } catch (err) {
     fail(`context expansion failed: ${err.message}`);
   }
-  void sample;
+}
+
+// Check generated identity terms alongside the standard id keyword alias.
+{
+  const context = JSON.parse(
+    readFileSync(join(ROOT, "docs/sectors/identity-context.jsonld"), "utf8"),
+  );
+  const ns = "https://jeswr.org/ns/sectors/identity#";
+  const [node] = await jsonld.expand({
+    ...context,
+    id: "urn:example:name",
+    type: "LegalName",
+    additionalName: "Ash",
+  });
+  if (
+    node?.["@id"] !== "urn:example:name" ||
+    node["@type"]?.[0] !== ns + "LegalName" ||
+    node[ns + "additionalName"]?.[0]?.["@value"] !== "Ash"
+  )
+    fail("Identity context lost the subject, class or additional name");
+  else ok("Identity terms and the id alias expand together");
+}
+
+// Exercise the README's actual federation terms offline, using its client_id as the base.
+{
+  const readme = readFileSync(join(ROOT, "README.md"), "utf8");
+  const example = JSON.parse(readme.split("```json")[1].split("```")[0]);
+  const context = JSON.parse(readFileSync(join(ROOT, "context.jsonld"), "utf8"));
+  const [node] = await jsonld.expand({ ...example, ...context }, { base: example.client_id });
+  const access = node?.["https://jeswr.org/ns/fed#access"]?.map((item) => item["@id"]) ?? [];
+  const acl = "http://www.w3.org/ns/auth/acl#";
+  if (access.length !== 2 || !access.includes(acl + "Read") || !access.includes(acl + "Write"))
+    fail("README access modes must expand to the ACL Read and Write IRIs");
+  else ok("README access modes expand to ACL IRIs");
+}
+
+{
+  const index = readFileSync(join(ROOT, "docs/index.html"), "utf8");
+  for (const route of ["health/diet", "environment"]) {
+    for (const suffix of [".ttl", "-context.jsonld", ".html"]) {
+      if (!index.includes(`href="sectors/${route}${suffix}"`))
+        fail(`Missing sector link for ${route}${suffix}`);
+    }
+  }
+  const core = readFileSync(join(ROOT, "docs/core.html"), "utf8");
+  if (!core.includes('href="http://purl.org/nemo/gufo#"'))
+    fail("Core must link to its gUFO import");
 }
 
 // -----------------------------------------------------------------------------

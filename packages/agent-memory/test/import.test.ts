@@ -35,9 +35,45 @@ it("imports once with explicit owner attribution and pinned revision, then recal
     }),
   ).toEqual(proposal);
   expect(queue).not.toHaveBeenCalled();
-  expect((await h.storage.list(CONTAINER)).items.filter((e) => e.kind === "resource")).toHaveLength(
-    1,
+  expect(
+    (await h.storage.list(CONTAINER)).items
+      .filter((e) => e.kind === "resource")
+      .map((e) => e.url)
+      .sort(),
+  ).toEqual([proposal.target, `${proposal.target}.approval.json`]);
+});
+it("recovers the original pending rules after an interrupted approval evidence write", async () => {
+  const h = await harness();
+  const item = await h.memory.importCommunicationRules(input);
+  const approval = await h.sign(item);
+  const write = vi.spyOn(h.storage, "write").mockRejectedValueOnce(new Error("offline"));
+  await expect(h.memory.approveRemember(item.id, approval)).rejects.toThrow("offline");
+  write.mockRestore();
+  expect(await (await h.storage.read(item.target)).text()).toBe(item.trig);
+  expect(await h.memory.recall(QUERY)).toEqual([]);
+  const queueApproval = vi.fn();
+  const restarted = createAgentMemory({ ...h.options, queueApproval });
+  expect(await restarted.importCommunicationRules({ ...input, commit: "b".repeat(40) })).toEqual(
+    item,
   );
+  expect(queueApproval).toHaveBeenCalledExactlyOnceWith(item);
+  await restarted.approveRemember(item.id, approval);
+  expect(await restarted.recall(QUERY)).toHaveLength(2);
+  await restarted.importCommunicationRules(input);
+  expect(queueApproval).toHaveBeenCalledOnce();
+});
+it("preserves conflicting pending and copied rules without requeueing", async () => {
+  const h = await harness();
+  const item = await h.memory.importCommunicationRules(input);
+  await h.storage.create(CONTAINER, `${item.trig}\n# changed\n`, {
+    name: item.target.split("/").at(-1),
+    contentType: "application/trig",
+  });
+  const queueApproval = vi.fn();
+  const restarted = createAgentMemory({ ...h.options, queueApproval });
+  await expect(restarted.importCommunicationRules(input)).rejects.toThrow("Conflicting");
+  expect(queueApproval).not.toHaveBeenCalled();
+  expect(await (await h.storage.read(item.id)).text()).toBe(item.trig);
 });
 it("deduplicates concurrent imports across instances and requeues pending imports after restart", async () => {
   const h = await harness();
@@ -142,4 +178,24 @@ it("keeps imported nanopub identifiers distinct across owners and import agents"
       ...agentImport.nanopublications,
     ]).size,
   ).toBe(6);
+});
+it("gives an import after a refused one an address of its own", async () => {
+  const refused = new Set<string>();
+  const h = await harness({ loadRefused: async () => refused });
+  const first = await h.memory.importCommunicationRules(input);
+  await h.memory.approveRemember(first.id, await h.sign(first));
+  refused.add(first.id);
+  expect(await h.memory.recall(QUERY)).toEqual([]);
+  const second = await h.memory.importCommunicationRules(input);
+  expect(second.id).not.toBe(first.id);
+  await h.memory.approveRemember(second.id, await h.sign(second));
+  expect((await h.memory.recall(QUERY)).map(({ resource }) => resource)).toEqual([
+    second.target,
+    second.target,
+  ]);
+  // Still once per owner, and another refusal moves it on again.
+  expect((await h.memory.importCommunicationRules(input)).id).toBe(second.id);
+  refused.add(second.id);
+  const third = await h.memory.importCommunicationRules(input);
+  expect([first.id, second.id]).not.toContain(third.id);
 });

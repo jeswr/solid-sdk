@@ -1,0 +1,59 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "schema": "agent-trace/0.1",
+  "scenario": {
+    "id": "library-hold",
+    "title": "A hold at the fictional Juniper Lantern Library",
+    "steps": {
+      "1": "Ask for a library hold.",
+      "2": "Confirm the pickup branch.",
+      "3": "Reply to the confirmation."
+    }
+  },
+  "configuration": {
+    "id": "errand-library-demo",
+    "layers": {
+      "transport": "fictional-library-desk",
+      "library-hold": "juniper-hold-rules"
+    }
+  },
+  "agents": [
+    {
+      "id": "reed-agent",
+      "name": "Reed’s agent",
+      "actsFor": "reed",
+      "role": "Arrange a fictional library hold"
+    }
+  ],
+  "parties": [{ "id": "reed", "name": "Reed" }],
+  "generated": { "commit": "fictional", "core": "fixture" },
+  "events": [
+    {
+      "seq": 1,
+      "step": 1,
+      "agent": "reed-agent",
+      "part": "principal",
+      "kind": "principal-instruction",
+      "caption": "Reed asks for a library hold.",
+      "chat": { "who": "principal", "text": "Could you put the field guide on hold?" }
+    },
+    {
+      "seq": 2,
+      "step": 2,
+      "agent": "reed-agent",
+      "part": "outbound-gate",
+      "kind": "ask-principal",
+      "caption": "The agent asks Reed which branch to use.",
+      "chat": { "who": "agent", "text": "Should I use the Lantern branch?" }
+    },
+    {
+      "seq": 3,
+      "step": 3,
+      "agent": "reed-agent",
+      "part": "principal",
+      "kind": "principal-reply",
+      "caption": "Reed names the pickup branch.",
+      "chat": { "who": "principal", "text": "Yes, the Lantern branch, please." }
+    }
+  ]
+}

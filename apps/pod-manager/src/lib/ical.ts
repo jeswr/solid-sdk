@@ -27,7 +27,7 @@
  */
 import type { CalendarEvent } from "./calendar.js";
 import { type Task, type TaskPriority, priorityFromIcal, priorityToIcal } from "./tasks.js";
-import { foldContentLine } from "./line-fold.js";
+import { foldContentLine, splitContentLine } from "./line-fold.js";
 
 const PRODID = "-//Solid Pod Manager//EN";
 
@@ -140,18 +140,6 @@ function unfold(text: string): string[] {
 /** Emit a `NAME:value` property line, escaped + folded. */
 function prop(name: string, value: string): string {
   return foldContentLine(`${name}:${escapeText(value)}`);
-}
-
-/** Split a content line into its property name, parameter segment, and value. */
-function splitLine(line: string): { name: string; params: string; value: string } | undefined {
-  const idx = line.indexOf(":");
-  if (idx < 0) return undefined;
-  const namePart = line.slice(0, idx);
-  const value = line.slice(idx + 1);
-  const segs = namePart.split(";");
-  const name = segs[0].trim().toUpperCase();
-  const params = segs.slice(1).join(";").toUpperCase();
-  return { name, params, value };
 }
 
 // ── export ─────────────────────────────────────────────────────────────────
@@ -341,7 +329,7 @@ export function importICal(text: string): ParsedICal {
   let dateOnlyHere = false;
 
   for (const line of unfold(text)) {
-    const parsed = splitLine(line);
+    const parsed = splitContentLine(line);
     if (!parsed) continue;
     const { name, params, value } = parsed;
 
@@ -386,9 +374,9 @@ export function importICal(text: string): ParsedICal {
       // TZID / VALUE=DATE on a date property: the value is zone-qualified or
       // all-day. Both are imported best-effort and flagged for a UI warning.
       if (name === "DTSTART" || name === "DTEND" || name === "DUE") {
-        if (params.includes("TZID=")) tzHere = true;
+        if (params.has("TZID")) tzHere = true;
         // VALUE=DATE exactly (not VALUE=DATE-TIME): an all-day date.
-        if (/(?:^|;)VALUE=DATE(?:;|$)/.test(params)) dateOnlyHere = true;
+        if (params.get("VALUE")?.toUpperCase() === "DATE") dateOnlyHere = true;
       }
       if (!bag.has(name)) bag.set(name, value); // first occurrence wins
     }

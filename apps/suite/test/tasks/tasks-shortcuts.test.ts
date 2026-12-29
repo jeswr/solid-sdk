@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it } from "vitest";
 import { selectionReducer } from "../../src/apps/tasks/state/selection";
 import { tasksCommand, viewModeShortcut } from "../../src/apps/tasks/state/shortcuts";
@@ -12,14 +13,18 @@ describe("Tasks shortcuts", () => {
     ["Enter", { type: "open" }],
     [" ", { type: "select" }],
     ["x", { type: "select" }],
-    ["e", { type: "edit" }],
+    ["e", { type: "complete" }],
+    ["F2", { type: "edit" }],
     ["Escape", { type: "clear" }],
     ["d", { type: "due" }],
     ["l", { type: "labels" }],
     ["r", { type: "repeat" }],
+    ["a", { type: "add" }],
+    ["s", { type: "section" }],
+    ["v", { type: "project" }],
     ["Delete", { type: "delete" }],
     ["Backspace", { type: "delete" }],
-    ["t", { type: "reschedule", days: 0 }],
+    ["t", { type: "due" }],
     ["m", { type: "reschedule", days: 1 }],
     ["w", { type: "reschedule", days: 7 }],
     ...[1, 2, 3, 4].map((level): [string, { type: string; level: number }] => [
@@ -27,8 +32,26 @@ describe("Tasks shortcuts", () => {
       { type: "priority", level },
     ]),
   ])("maps %s", (key, expected) => expect(tasksCommand({ key: key as string })).toEqual(expected));
-  it("completes a nonempty selection; ignores composing/editable/modifier keys and unrelated shortcuts", () => {
-    expect(tasksCommand({ key: "e" }, true)).toEqual({ type: "complete" });
+  it("nests with Ctrl and a bracket or Alt+Shift and an arrow, never with Tab", () => {
+    for (const [key, outdent] of [
+      ["]", false],
+      ["[", true],
+    ] as const) {
+      expect(tasksCommand({ key, ctrlKey: true })).toEqual({ type: "nest", outdent });
+      expect(tasksCommand({ key })).toBeUndefined();
+    }
+    for (const [key, outdent] of [
+      ["ArrowRight", false],
+      ["ArrowLeft", true],
+    ] as const)
+      expect(tasksCommand({ key, altKey: true, shiftKey: true })).toEqual({
+        type: "nest",
+        outdent,
+      });
+    expect(tasksCommand({ key: "Tab" })).toBeUndefined();
+    expect(tasksCommand({ key: "Tab", shiftKey: true })).toBeUndefined();
+  });
+  it("ignores composing/editable/modifier keys and unrelated shortcuts", () => {
     for (const input of [
       { key: "e", editable: true },
       { key: "e", isComposing: true },

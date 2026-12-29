@@ -13,14 +13,16 @@
  */
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { createFetchPodWriter, createSourceAuth } from "@jeswr/pod-connectors";
-import { useCallback, useRef, useState } from "react";
-import { NoStorageError } from "@/lib/errors";
-import { authorize } from "@/lib/integrations/core/oauth";
 import {
-  type ImportReport,
-  runImport,
-} from "@/lib/integrations/core/import-runner";
+  createFetchPodWriter,
+  createSessionPrivateDestinationChecks,
+  createSourceAuth,
+} from "@jeswr/pod-connectors";
+import { useCallback, useRef, useState } from "react";
+import { BASE_PATH } from "@/lib/base-path";
+import { NoStorageError } from "@/lib/errors";
+import { type ImportReport, runImport } from "@/lib/integrations/core/import-runner";
+import { authorize, OAUTH_CALLBACK_PATH } from "@/lib/integrations/core/oauth";
 import { getToken, setToken } from "@/lib/integrations/core/token-store";
 import type { ImportProgress, IntegrationAdapter } from "@/lib/integrations/core/types";
 import { isLive } from "@/lib/integrations/registry";
@@ -57,7 +59,12 @@ export function useConnect(adapter: IntegrationAdapter | undefined) {
       let token = getToken(adapter.metadata.id);
       if (live && !token && adapter.oauth) {
         setState({ phase: "authorizing" });
-        token = await authorize(adapter.metadata.id, adapter.oauth, sourceFetch);
+        token = await authorize(
+          adapter.metadata.id,
+          adapter.oauth,
+          sourceFetch,
+          new URL(`${BASE_PATH}${OAUTH_CALLBACK_PATH}`, location.origin).href,
+        );
         setToken(adapter.metadata.id, token);
       }
 
@@ -70,12 +77,18 @@ export function useConnect(adapter: IntegrationAdapter | undefined) {
           profileDocumentUrl: profile.profileDocumentUrl,
           podRoot,
           fetch: podFetch,
+          ...createSessionPrivateDestinationChecks({
+            fetch: podFetch,
+            storageUrl: podRoot,
+            webId,
+          }),
         }),
         mode: live ? "live" : "demo",
-        sourceAuth: live ? createSourceAuth(adapter.metadata.id, adapter, token, sourceFetch) : undefined,
+        sourceAuth: live
+          ? createSourceAuth(adapter.metadata.id, adapter, token, sourceFetch)
+          : undefined,
         cursor: cursorRef.current,
-        onProgress: (progress) =>
-          setState((s) => ({ ...s, phase: "importing", progress })),
+        onProgress: (progress) => setState((s) => ({ ...s, phase: "importing", progress })),
       });
       cursorRef.current = report.cursor;
       setState({ phase: "done", report });

@@ -1,10 +1,21 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.2-Sol
+// AUTHORED-BY Claude Opus 5.5
+import { matchesGlob } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitest/config";
+import { DurationSequencer } from "./vitest.sequencer";
+import { externalWorkspaceDists } from "./vitest.workspace-deps";
 
 // Recurrence fixtures exercise browser-local calendar arithmetic over UK DST changes.
 process.env.TZ = "Europe/London";
+/** A pull request's run (scripts/check-plan.mjs) measures only the files it changed. */
+const covered = process.env.SUITE_COVERED?.split(" ").map((path) =>
+  path.replace("apps/suite/", ""),
+);
+const coveredOf = (include: string[]) =>
+  covered?.filter((path) => include.some((pattern) => matchesGlob(path, pattern))) ?? include;
 export default defineConfig({
   // Match Next's Yjs singleton when testing the workspace persistence provider.
   resolve: {
@@ -15,26 +26,75 @@ export default defineConfig({
   },
   test: {
     environment: "node",
-    server: { deps: { inline: ["@jeswr/y-solid"] } },
+    server: {
+      deps: {
+        inline: ["@jeswr/y-solid"],
+        // Load workspace packages no test mocks into as plain Node modules; see
+        // vitest.workspace-deps.ts.
+        external: externalWorkspaceDists(
+          fileURLToPath(new URL(".", import.meta.url)),
+          fileURLToPath(new URL("../../packages", import.meta.url)),
+        ),
+      },
+    },
     include: ["test/**/*.test.{ts,mjs}", "test/**/*.test.tsx"],
-    setupFiles: ["test/drive-locks.setup.ts", "test/setup-web-crypto.ts"],
+    setupFiles: [
+      "test/drive-locks.setup.ts",
+      "test/setup-web-crypto.ts",
+      "test/settle-imports.setup.ts",
+    ],
+    // CI shards (SUITE_TEST_SHARD) split the files by measured duration; see the sequencer.
+    sequence: { sequencer: DurationSequencer },
     // CI safety net: budget tests run slowly under v8 coverage on shared runners (SUITE-T2 bounds them properly).
     testTimeout: 30_000,
     coverage: {
       enabled: true,
       provider: "v8",
-      include: [
+      include: coveredOf([
+        "src/lib/profile/**/*.ts",
+        "src/lib/other-pods/agreements.ts",
+        "src/apps/bookmarks/lib/**/*.ts",
+        "src/apps/bookmarks/state/*.{ts,tsx}",
+        "src/apps/forms/lib/**/*.ts",
+        "src/apps/forms/state/**/*.{ts,tsx}",
+        "src/apps/journal/lib/**/*.ts",
+        "src/apps/journal/state/**/*.{ts,tsx}",
+        "src/apps/journal/demo/**/*.ts",
+        "src/apps/recipes/lib/**/*.ts",
+        "src/apps/recipes/state/*.{ts,tsx}",
+        "src/apps/media/lib/**/*.ts",
+        "src/apps/media/state/**/*.ts",
+        "src/apps/events/lib/**/*.ts",
+        "src/apps/events/state/**/*.{ts,tsx}",
+        "src/apps/places/lib/**/*.ts",
+        "src/apps/places/state/**/*.ts",
+        "src/apps/trips/lib/**/*.ts",
+        "src/apps/trips/state/**/*.ts",
+        "src/apps/publish/lib/**/*.ts",
+        "src/apps/publish/state/*.{ts,tsx}",
+        "src/apps/ask/lib/**/*.ts",
+        "src/apps/ask/state/**/*.{ts,tsx}",
         "src/apps/agent/lib/**/*.ts",
+        "src/apps/slides/lib/**/*.ts",
+        "src/apps/slides/state/**/*.{ts,tsx}",
+        "src/apps/wallet/lib/**/*.ts",
+        "src/apps/wallet/state/**/*.{ts,tsx}",
+        "src/apps/whiteboard/lib/**/*.ts",
+        "src/apps/whiteboard/state/**/*.ts",
         "src/shell/lib/**/*.ts",
+        "src/shell/settings/assistants/*.ts",
         "src/shell/sync/connection-state.ts",
+        "src/shell/sync/offline-provider.tsx",
         "src/shell/search/local-source.ts",
         "src/shell/notifications/pod-source.ts",
         "src/shell/registration/{demo-backend,types}.ts",
+        "src/shell/groups/foreign-files.ts",
         "src/apps/tasks/lib/model/**/*.ts",
         "src/apps/tasks/lib/share/**/*.ts",
         "src/apps/tasks/state/preferences-reducer.ts",
         "src/apps/tasks/lib/detail/**/*.ts",
         "src/apps/tasks/lib/views/**/*.ts",
+        "src/apps/tasks/lib/issues/**/*.ts",
         "src/apps/tasks/lib/format/**/*.ts",
         "src/apps/calendar/lib/model/**/*.ts",
         "src/apps/calendar/state/*.{ts,tsx}",
@@ -61,12 +121,18 @@ export default defineConfig({
         "src/apps/sheets/lib/model/**/*.ts",
         "src/apps/sheets/lib/comments/**/*.ts",
         "src/apps/sheets/components/cell-comments.tsx",
+        "src/apps/sheets/components/sheets-states.tsx",
         "src/apps/sheets/lib/autosave.ts",
         "src/apps/sheets/lib/pending-saves.ts",
         "src/apps/sheets/lib/sharing.ts",
+        "src/apps/sheets/lib/routes.ts",
+        "src/shell/pickers/{choices,list-keys,pick,sources}.ts",
         "src/shell/share/verified-wac-adapter.ts",
+        "src/shell/share/dependent-adapter.ts",
         "src/apps/sheets/hooks/use-workbook.ts",
         "src/apps/sheets/lib/engine/**/*.ts",
+        "src/apps/sheets/lib/hyperlinks.ts",
+        "src/apps/sheets/lib/collaboration/**/*.ts",
         "src/apps/photos/lib/library/**/*.ts",
         "src/apps/docs/lib/diff/**/*.ts",
         "src/apps/docs/lib/find/**/*.ts",
@@ -92,7 +158,7 @@ export default defineConfig({
         "src/apps/calendar/lib/quickadd/**/*.ts",
         "src/apps/mail/lib/mime/**/*.ts",
         "src/apps/drive/lib/sharing/**/*.ts",
-        "src/apps/drive/components/share-dialog.tsx",
+        "src/apps/drive/components/drive-share.tsx",
         "src/apps/drive/components/text-preview.tsx",
         "src/apps/drive/lib/upload/**/*.ts",
         "src/apps/chat/lib/text/**/*.ts",
@@ -108,26 +174,37 @@ export default defineConfig({
         "src/apps/photos/lib/albums/**/*.ts",
         "src/apps/notes/lib/**/*.ts",
         "src/apps/notes/components/{share-note,shared-note}.tsx",
+        "src/components/open-with-account.tsx",
+        "src/components/native-offline-notice.tsx",
+        "src/shell/settings/native-unlock.tsx",
         "src/apps/notes/lib/organise/**/*.ts",
         "src/apps/notes/lib/convert/**/*.ts",
         "src/apps/notes/lib/keep/**/*.ts",
         "src/apps/notes/state/pending-drafts.ts",
+        "src/apps/notes/components/notes-states.tsx",
         "src/lib/order/**/*.ts",
+        "src/lib/offline/**/*.ts",
         "src/apps/tasks/lib/lists/**/*.ts",
         "src/apps/tasks/lib/tree/**/*.ts",
+        "src/apps/tasks/lib/projects/**/*.ts",
         "src/lib/search/**/*.ts",
         "src/apps/docs/lib/anchoring/**/*.ts",
         "src/apps/docs/lib/markdown/**/*.ts",
         "src/apps/docs/lib/outline/**/*.ts",
         "src/apps/drive/lib/files/**/*.ts",
-        "src/apps/sheets/lib/engine/**/*.ts",
+        "src/apps/drive/lib/find/**/*.ts",
         "src/apps/sheets/lib/refs/**/*.ts",
+        "src/apps/sheets/lib/print/**/*.ts",
         "src/apps/sheets/lib/structure/**/*.ts",
         "src/apps/sheets/lib/csv/**/*.ts",
         "src/apps/sheets/lib/xlsx/**/*.ts",
         "src/apps/sheets/lib/format/**/*.ts",
         "src/apps/sheets/lib/condformat/**/*.ts",
         "src/apps/sheets/lib/charts/**/*.ts",
+        "src/apps/sheets/lib/pivot/**/*.ts",
+        "src/apps/sheets/lib/data/{choice-colours,choices,duplicates,names,spills,split,stats}.ts",
+        "src/apps/sheets/components/chart-layer.tsx",
+        "src/apps/sheets/components/chart-svg.tsx",
         "src/apps/sheets/components/chart-workspace.tsx",
         "src/apps/sheets/components/sheet-data-menus.tsx",
         "src/apps/calendar/lib/layout/**/*.ts",
@@ -163,12 +240,19 @@ export default defineConfig({
         "src/apps/money/lib/holdings/**/*.ts",
         "src/apps/drive/lib/list/**/*.ts",
         "src/apps/drive/lib/retention/**/*.ts",
+        "src/apps/drive/lib/versions/**/*.ts",
+        "src/apps/drive/components/version-history.tsx",
+        "src/apps/drive/state/versions.ts",
+        "src/apps/drive/state/shared-inbox.ts",
         "src/apps/drive/lib/activity/**/*.ts",
         "src/apps/drive/lib/model/**/*.ts",
         "src/apps/mail/lib/threading/**/*.ts",
         "src/apps/mail/lib/quotes/**/*.ts",
         "src/lib/demo-pod/{pod,seed,seed-home,binaries}.ts",
+        "src/lib/browser-node-crypto.ts",
         "src/lib/refs.ts",
+        "src/lib/chat-invitation-room.ts",
+        "src/lib/account-id-set.ts",
         "src/lib/route-params.ts",
         "src/lib/native/**/*.ts",
         "src/lib/urls.ts",
@@ -177,23 +261,38 @@ export default defineConfig({
         "src/apps/drive/lib/view/**/*.ts",
         "src/apps/drive/lib/open-with/**/*.ts",
         "src/apps/drive/state/open-with-docs.ts",
+        "src/apps/drive/state/open-with-sheets.ts",
+        "src/apps/drive/state/open-with.ts",
+        "src/apps/drive/components/open-with-button.tsx",
         "src/apps/mail/lib/address/**/*.ts",
         "src/apps/music/lib/data/**/*.ts",
         "src/apps/health/lib/data/**/*.ts",
         "src/apps/money/lib/data/**/*.ts",
         "src/apps/photos/lib/data/**/*.ts",
         "src/apps/sheets/lib/workbook/**/*.ts",
+        "src/apps/sheets/lib/versions/**/*.ts",
         "src/lib/session/extension-pod-session.ts",
-      ],
+        "src/shell/session/extension-backend.ts",
+        "src/apps/insights/lib/**/*.ts",
+        "src/apps/insights/sources/**/*.ts",
+        "src/apps/insights/state/**/*.{ts,tsx}",
+      ]),
       exclude: ["src/apps/contacts/state/**/*.tsx"],
       reporter: ["text", "json", "json-summary"],
-      thresholds: {
-        perFile: true,
-        statements: 100,
-        branches: 100,
-        functions: 100,
-        lines: 100,
-      },
+      // A CI shard (SUITE_TEST_SHARD=<index>/<count>) runs part of the files, so it only
+      // records coverage in its blob report; the gate's suite-coverage job merges the
+      // shards (`vitest --merge-reports`) and applies these thresholds to the whole.
+      ...(process.env.SUITE_TEST_SHARD
+        ? {}
+        : {
+            thresholds: {
+              perFile: true,
+              statements: 100,
+              branches: 100,
+              functions: 100,
+              lines: 100,
+            },
+          }),
     },
   },
 });

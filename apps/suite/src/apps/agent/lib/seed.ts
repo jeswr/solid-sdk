@@ -1,13 +1,33 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { issueApproval } from "@jeswr/agent-mandate/approval";
+import { issueControlStatement } from "@jeswr/agent-mandate/control";
+import {
+  approvalEvidenceUrl,
+  memoryApprovalExpiry,
+  prepareOwnerMemory,
+  writeMemoryEvidence,
+} from "@jeswr/agent-memory/contract";
 import { digestOf, type PodRecord, recordToTurtle } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { serialize } from "@jeswr/rdf-serialize";
 import { type KeyPair, publishVerificationMethod } from "@jeswr/solid-vc";
 import { Store } from "n3";
+import { LINKS, longDay, storyDates } from "../../../lib/demo-pod/story/facts";
 import { type AuditEntry, auditHeadToTurtle, auditToTurtle, sealAudit } from "./audit";
+import { chipText } from "./chips";
 import { demoAccountHash, demoMandateFiles } from "./demo-mandate";
+import {
+  addressLine,
+  COURIER,
+  type DemoMessage,
+  type DemoPerson,
+  demoMessages,
+  emailPreview,
+  letter,
+  personNamed,
+} from "./demo-people";
 import { AGENT, metadataNode, PROV, RDF } from "./paths";
 
 /**
@@ -24,6 +44,9 @@ export interface DemoSeedFile {
 const ROOT = "https://alice.demo.pod/";
 const BASE = `${ROOT}agent/`;
 const OWNER = `${ROOT}profile/card#me`;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
 // Publicly known P-256 test scalar 1. ONLY for the synthetic alice.demo.pod seed;
 // never persisted in the device keystore or used by the production signing path.
 const DEMO_PUBLIC_JWK = {
@@ -64,6 +87,8 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: "email",
       state: "connected",
       read: true,
+      // The demo agent writes from this account, and follows these switches.
+      send: true,
     },
     {
       slug: "graph-mail",
@@ -72,6 +97,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: "email",
       state: "setup-required",
       read: true,
+      send: false,
     },
     {
       slug: "matrix",
@@ -80,14 +106,16 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: "matrix",
       state: "none",
       read: false,
+      send: false,
     },
     {
       slug: "conflict",
       provider: "gmail",
-      label: "Imported account",
+      label: "Old Gmail account",
       channel: "email",
       state: "error",
       read: false,
+      send: false,
     },
   ] as const;
   for (const config of configs)
@@ -99,7 +127,12 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       channel: config.channel,
       bindingState: config.state,
       channelHandleHash: demoAccountHash(config.slug),
-      restrictions: { read: config.read, triage: config.read, draft: false, send: false },
+      restrictions: {
+        read: config.read,
+        triage: config.read,
+        draft: config.send,
+        send: config.send,
+      },
       inventory: {
         channelHandles:
           config.slug === "conflict"
@@ -126,86 +159,114 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       credentialState: binding === "gmail" ? "connected" : "setup-required",
       lastIngest: at(-45_000),
     });
-  const subjects = [
-    "Project catch-up",
-    "Calendar invitation",
-    "Weekly notes",
-    "Welcome to the team",
-  ];
-  for (let i = 0; i < 4; i++) {
-    const binding = i === 3 ? "graph-mail" : "gmail";
+  const dates = storyDates(now);
+  const messages = demoMessages(dates);
+  const dana = messages.find(({ slug }) => slug === "message-1") as DemoMessage;
+  const courier = messages.find(({ from }) => from === COURIER) as DemoMessage;
+  for (const { slug, account: binding, from, minutesAgo, subject, text, meeting } of messages)
     records.push({
       ...exampleRecords["inbound-message"],
-      id: id(`inbox/${binding}/${binding}/message-${i}.ttl`),
+      id: id(`inbox/${binding}/${binding}/${slug}.ttl`),
       binding,
-      channelHandleHash: `salted-demo-${binding}`,
-      subject: subjects[i] as string,
-      text:
-        i === 1
-          ? "Let's meet tomorrow at 14:00. <b>This is plain text.</b>"
-          : `Demo message: ${subjects[i]}.`,
-      receivedAt: at(-(i + 1) * 60_000),
-      structuredPart:
-        i === 1
+      channelHandleHash: from.hash,
+      subject,
+      text,
+      receivedAt: at(-minutesAgo * MINUTE),
+      // The sender's own claim about who they are. It is shown, never relied on.
+      structuredPart: [
+        { from: addressLine(from) },
+        ...(meeting
           ? [
               {
                 type: "text/calendar",
-                name: "Project catch-up",
-                start: at(86_400_000),
-                end: at(90_000_000),
-                location: "Meeting room",
-              },
-              {
-                type: "text/html",
-                value:
-                  '<b>HTML alternative</b><img src="https://example.invalid/pixel" alt="Tracking pixel">',
+                name: meeting.name,
+                start: new Date(`${meeting.day}T${meeting.start}:00`).toISOString(),
+                end: new Date(`${meeting.day}T${meeting.end}:00`).toISOString(),
+                location: meeting.location,
               },
             ]
-          : [],
+          : []),
+      ],
     });
-  }
-  for (const [conversation, texts] of [
-    [
-      "welcome",
-      [
-        "Plan my week",
-        "I can help you prepare your week.",
-        "Draft a reply to the catch-up",
-        "I've prepared a reply for your approval.",
+  const bob = personNamed("Bob") as DemoPerson;
+  const Preference = "I prefer afternoon meetings";
+  const conversations = [
+    {
+      slug: "welcome",
+      startedAt: -55 * MINUTE,
+      turns: [
+        ["owner", "Plan my week"],
+        [
+          "agent",
+          `These are the days to plan around:\n\n• ${chipText(LINKS.review)} on ${longDay(dates.review)} at 14:00. The map labels are the last thing to finish before it.\n• ${chipText(LINKS.launch)} on ${longDay(dates.launch)} at 10:00.\n• ${chipText(LINKS.openDay)} on ${longDay(dates.openDay)}, from 10:00.\n\nI would keep the morning before the review free for ${chipText(LINKS.labelsTask)}.`,
+        ],
+        ["owner", "Can you answer Dana about the helpers' meeting?"],
+        [
+          "agent",
+          "Here is a reply that says yes to the time and to the posters. Nothing is sent until you approve it.",
+          "send-reply",
+        ],
       ],
-    ],
-    [
-      "preferences",
-      [
-        "Remember my meeting preference",
-        "I'll ask before remembering that you prefer afternoon meetings.",
+    },
+    {
+      slug: "preferences",
+      startedAt: -25 * MINUTE,
+      turns: [
+        ["owner", `/remember ${Preference}`],
+        [
+          "agent",
+          "I will remember that once you approve it. Then I can use it when I plan your days.",
+        ],
       ],
-    ],
-  ] as const) {
-    texts.forEach((text, index) => {
+    },
+    {
+      slug: "map-labels",
+      startedAt: -DAY - 4 * MINUTE,
+      turns: [
+        ["owner", "Tell Bob the map labels look right on my phone"],
+        ["agent", "Here is a short message to Bob.", "previous-reply"],
+        ["agent", "Sent to Bob. This is a demo, so nothing left your browser.", "previous-reply"],
+      ],
+    },
+  ] as const;
+  for (const { slug, startedAt, turns } of conversations)
+    turns.forEach(([role, text, proposal], index) => {
       records.push({
         ...exampleRecords["conversation-turn"],
-        id: id(`conversations/${conversation}/${index}.ttl`),
-        conversation: id(`conversations/${conversation}/`),
-        attributedTo: index % 2 === 0 ? OWNER : id("#agent"),
-        role: index % 2 === 0 ? "owner" : "agent",
+        id: id(`conversations/${slug}/${index}.ttl`),
+        conversation: id(`conversations/${slug}/`),
+        attributedTo: role === "agent" ? id("#agent") : OWNER,
+        role,
         text,
-        createdAt: at(-600_000 + index * 60_000),
-        refersToProposal: index === 3 ? [id("proposals/send-reply.ttl")] : [],
+        createdAt: at(startedAt + index * MINUTE),
+        refersToProposal: proposal ? [id(`proposals/${proposal}.ttl`)] : [],
       });
     });
-  }
-  for (const [index, slug] of ["send-reply", "remember-preference", "prohibited-send"].entries()) {
+  const proposal = (
+    slug: string,
+    options: {
+      conversation: string;
+      createdAt: number;
+      validUntil: number;
+      summary: string;
+      preview: string;
+      recipient: DemoPerson;
+      prohibited?: boolean;
+      state?: "proposed" | "sent";
+    },
+  ) => {
     const intent = {
       ...exampleRecords["action-proposal"].intent,
-      conversation: id("conversations/welcome/"),
+      conversation: id(`conversations/${options.conversation}/`),
       binding: "gmail",
-      action: `${AGENT}${index === 1 ? "Remember" : "SendMessage"}`,
-      recipientHash: index === 2 ? `sha256:${"a".repeat(64)}` : demoAccountHash("gmail"),
+      action: `${AGENT}SendMessage`,
+      recipientHash: options.recipient.hash,
       parameters: {
-        summary: subjects[index] as string,
-        approvalRule: "Ask before sending to another person or saving a preference",
-        prohibited: index === 2,
+        summary: options.summary,
+        approvalRule: "Ask before sending to another person",
+        prohibited: options.prohibited === true,
+        // Signed with the terms, so an approval covers exactly the words the owner read.
+        previewDigest: digestOf(options.preview),
       },
       termsDigest: "",
     };
@@ -214,17 +275,52 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       ...exampleRecords["action-proposal"],
       id: id(`proposals/${slug}.ttl`),
       intent,
-      renderedPreview:
-        index === 0
-          ? "Subject: Re: Project catch-up\nTo: My own account\n\nThanks for the invitation. Tomorrow at 14:00 works for me.\n\n— Alice"
-          : index === 1
-            ? "Remember: I prefer afternoon meetings."
-            : "Send a message to a recipient outside the permitted accounts.",
-      createdAt: at(-120_000 + index * 1000),
-      validUntil: at(86_400_000),
-      state: "proposed",
+      renderedPreview: options.preview,
+      createdAt: at(options.createdAt),
+      validUntil: at(options.validUntil),
+      state: options.state ?? "proposed",
     });
-  }
+    return intent.termsDigest;
+  };
+  proposal("send-reply", {
+    conversation: "welcome",
+    createdAt: -52 * MINUTE,
+    validUntil: DAY,
+    summary: "Reply to Dana about the helpers' meeting",
+    recipient: dana.from,
+    preview: emailPreview(
+      dana.from,
+      `Re: ${dana.subject}`,
+      letter(dana.from, dana.reply as string),
+    ),
+  });
+  proposal("prohibited-send", {
+    conversation: "welcome",
+    createdAt: -80 * MINUTE,
+    validUntil: DAY,
+    summary: "Reply to the Merewick Courier, who are not on your list",
+    recipient: COURIER,
+    prohibited: true,
+    preview: emailPreview(
+      COURIER,
+      `Re: ${courier.subject}`,
+      "Hello,\n\nThank you for writing. We will share the visitor numbers at the launch.\n\nAlice",
+    ),
+  });
+  const bobPreview = emailPreview(
+    bob,
+    "The map labels",
+    letter(bob, "The labels look right on my phone now. Thank you for moving them so quickly."),
+  );
+  const previousTerms = proposal("previous-reply", {
+    conversation: "map-labels",
+    createdAt: -DAY - 3 * MINUTE,
+    validUntil: -HOUR,
+    summary: "Tell Bob the map labels look right",
+    recipient: bob,
+    preview: bobPreview,
+    state: "sent",
+  });
   const mandate = {
     ...exampleRecords["mandate-reference"],
     id: id("mandates/demo.ttl"),
@@ -242,30 +338,22 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
     underMandate: mandate.credential,
     underApproval: id("approvals/previous-reply.trig"),
     status: "sent",
-    startedAt: at(-3_600_000),
-    endedAt: at(-3_599_000),
-  });
-  records.push({
-    ...exampleRecords["control-statement"],
-    id: id("control/resume.ttl"),
-    kind: "Resume",
-    restrictions: undefined,
-    attributedTo: OWNER,
-    createdAt: at(-3_800_000),
-    expires: at(86_400_000),
+    wireDigest: digestOf(bobPreview),
+    startedAt: at(-DAY - 2.5 * MINUTE),
+    endedAt: at(-DAY - 2.4 * MINUTE),
   });
   const audit: AuditEntry[] = [];
   let prev = "sha-256:genesis";
   for (let seq = 1; seq <= 12; seq++) {
     const kinds = [
       "ingest",
-      "model-call",
+      "conversation",
       "proposal",
       "decision",
       "approval-seen",
       "control",
       "mandate-change",
-      "model-call",
+      "conversation",
       "ingest",
       "ingest",
       "transmission",
@@ -273,7 +361,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
     ] as const;
     const kind = kinds[seq - 1] as (typeof kinds)[number];
     const connected = [3, 4, 5, 11, 12].includes(seq);
-    const entry = sealAudit(seq, at(-3_600_000 + seq * 60_000), prev, {
+    const entry = sealAudit(seq, at(-DAY - 12 * MINUTE + seq * 45_000), prev, {
       type: kind,
       id:
         seq === 3
@@ -294,9 +382,7 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
             receipt: "urn:demo:activity:12",
           }
         : {}),
-      ...(seq === 11
-        ? { status: "sent" as const, recipientHashes: [`sha256:${"a".repeat(64)}`] }
-        : {}),
+      ...(seq === 11 ? { status: "sent" as const, recipientHashes: [bob.hash] } : {}),
     });
     audit.push(entry);
     prev = entry.hash;
@@ -315,12 +401,67 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
       {
         id: id("approvals/previous-reply.trig"),
         approves: id("proposals/previous-reply.ttl"),
-        termsDigest: exampleRecords.approval.termsDigest,
+        termsDigest: previousTerms,
         decision: "approve",
         expires: at(86_400_000),
       },
       await demoApprovalKey(),
-      new Date(at(-3_700_000)),
+      new Date(at(-DAY - 3 * MINUTE + 10_000)),
+    ),
+    contentType: "application/trig",
+    modified: now,
+  });
+  // One thing it has asked to remember, and one that Alice told it before.
+  const remember = (fact: string, source: string, minutesAgo: number) =>
+    prepareOwnerMemory({
+      ownerWebId: OWNER,
+      agentId: id("card#agent"),
+      container: id("memory/"),
+      source,
+      fact,
+      batchId: `demo-${minutesAgo}`,
+      now: new Date(now - minutesAgo * MINUTE),
+    });
+  const asked = await remember(Preference, id("conversations/preferences/0.ttl"), 25);
+  const told = 3 * 24 * 60 + 47;
+  const known = await remember("I travel by train where I can", id("memory/"), told);
+  const evidence = approvalEvidenceUrl(known.target);
+  const memoryFile = (url: string, body: string, contentType: string) =>
+    files.push({ path: url.slice(ROOT.length), body, contentType, modified: now });
+  memoryFile(asked.pending, asked.trig, "application/trig");
+  memoryFile(known.target, known.trig, "application/trig");
+  memoryFile(
+    evidence,
+    writeMemoryEvidence({
+      id: evidence,
+      document: await issueApproval(
+        {
+          id: evidence,
+          approves: known.pending,
+          termsDigest: known.termsDigest,
+          decision: "approve",
+          expires: memoryApprovalExpiry(new Date(now)),
+        },
+        await demoApprovalKey(),
+        new Date(at(-told * MINUTE)),
+      ),
+    }),
+    "application/json",
+  );
+  // Signed like the owner's own, so that Activity can check it.
+  const resumed = -DAY - HOUR;
+  files.push({
+    path: "agent/control/resume.trig",
+    body: await issueControlStatement(
+      {
+        id: id("control/resume.trig"),
+        kind: "Resume",
+        attributedTo: OWNER,
+        createdAt: at(resumed),
+        expires: at(DAY),
+      },
+      await demoApprovalKey(),
+      new Date(at(resumed)),
     ),
     contentType: "application/trig",
     modified: now,
@@ -361,12 +502,13 @@ export async function buildAgentSeed(now: number): Promise<DemoSeedFile[]> {
     node.setIri(`${RDF}type`, `${AGENT}Heartbeat`);
     node.setText(`${PROV}generatedAtTime`, at(-30_000));
   });
-  await metadata("inbox/gmail/gmail/message-1.triage.ttl", (node) => {
-    node.setIri(`${RDF}type`, `${AGENT}TriageAssessment`);
-    node.setIri(`${PROV}wasDerivedFrom`, id("inbox/gmail/gmail/message-1.ttl"));
-    node.setText(`${AGENT}primaryClass`, "meeting");
-    node.setText(`${AGENT}urgency`, "normal");
-    node.setText(`${AGENT}confidence`, "0.99");
-  });
+  for (const { slug, account: binding, triage } of messages)
+    await metadata(`inbox/${binding}/${binding}/${slug}.triage.ttl`, (node) => {
+      node.setIri(`${RDF}type`, `${AGENT}TriageAssessment`);
+      node.setIri(`${PROV}wasDerivedFrom`, id(`inbox/${binding}/${binding}/${slug}.ttl`));
+      node.setText(`${AGENT}primaryClass`, triage);
+      node.setText(`${AGENT}urgency`, "normal");
+      node.setText(`${AGENT}confidence`, "0.99");
+    });
   return files;
 }

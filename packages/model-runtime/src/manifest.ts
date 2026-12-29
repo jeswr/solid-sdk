@@ -1,6 +1,9 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /**
  * The compiled shape-manifest — the runtime's ONLY input schema, and the
  * data-not-code boundary (design §7.1/§7.2). A manifest is pure data: flag / enum
@@ -14,8 +17,30 @@
  * different runtime major is rejected rather than mis-interpreted.
  */
 
-import { literalMapper } from "./datatypes.js";
-import { isSafeAbsoluteIri, isTurtlePrefixName } from "./guards.js";
+import {
+  type DecimalMapping,
+  exactDecimalWithinBounds,
+  expandDatatype,
+  fieldLiteralMapper,
+  isExactDecimalLexical,
+  isExactIntegerLexical,
+  XSD,
+} from "./datatypes.js";
+import {
+  httpIriOrUndefined,
+  isSafeAbsoluteIri,
+  isTurtlePrefixName,
+  matchesStringPattern,
+  STRING_PATTERNS,
+  type StringPattern,
+  withinLengthBounds,
+} from "./guards.js";
+import {
+  type EntityInvariant,
+  type HasValueConstraint,
+  validateEntityInvariants,
+  validateHasValue,
+} from "./invariants.js";
 
 /** The manifest schema version this runtime interprets. */
 export const MANIFEST_VERSION = 1 as const;
@@ -32,16 +57,17 @@ const CAP = {
   prefixes: 256,
   string_len: 4096,
   in_values: 1024,
-  // A composite manifest nests two levels deeper than a flat one
-  // (entities → nodes → fields → guards → value), so this bounds that shape with
-  // headroom while staying a small recursion-bomb guard.
-  default_object_depth: 10,
+  // Allow the independently checked 16-atom / four-logical-level invariant grammar
+  // inside a composite node. Unknown nested payloads still fail the closed key checks.
+  default_object_depth: 32,
   /** Nodes per composite entity (root + sub-nodes). */
   nodes_per_composite: 64,
 } as const;
 
 /** Per-field guard flags — all pure data (enums / booleans), no computation. */
 export interface ManifestFieldGuards {
+  /** Ontology-derived closed IRI enum: exact membership; invalid writes throw TypeError. */
+  iriEnum?: true;
   /** Filter + canonicalise IRI values through the http(s)-only lexical filter. */
   iriScheme?: "http-https" | "https";
   /** Closed SHACL prefix pattern, checked on the original RDF IRI before normalization. */
@@ -64,14 +90,35 @@ export interface ManifestFieldGuards {
   maxInclusive?: number;
   /** Minimum string length (`sh:minLength`) — a shorter string value is dropped. */
   minLength?: number;
+  /** Maximum number of Unicode code points in optional text (`sh:maxLength`). */
+  maxLength?: number;
   /** Singleton non-blank string: a blank (whitespace-only / empty) value is dropped. */
   nonBlank?: boolean;
+  /**
+   * Closed string pattern projected from a reviewed `sh:pattern` (`upper-alpha-3` ⇐
+   * exactly `^[A-Z]{3}$`, `time-of-day` ⇐ a 24-hour `HH:MM`) on an `xsd:string` literal field.
+   * A value outside it is dropped.
+   */
+  stringPattern?: StringPattern;
 }
 
 /** A literal scalar a manifest may carry (default value / `sh:in` member). */
 export type ManifestScalar = string | number | boolean;
 
+/** Ordered item-node encoding. Scalar keys on the field constrain its ONE item value. */
+export interface ManifestOrdered {
+  itemClass: string;
+  position: string;
+  value: string;
+  minPosition?: number;
+  severity: "Violation" | "Warning" | "Info";
+}
+
+/** Bounded independently of the manifest's field and enum inventories. */
+export const MAX_ORDERED_ITEMS = 256;
+
 export interface ManifestField {
+  hasValue?: HasValueConstraint;
   /** The JS/TS accessor name (allowlisted charset, reserved-name-checked). */
   name: string;
   /** The full predicate IRI. */
@@ -85,19 +132,28 @@ export interface ManifestField {
    * carries NO data value in the flat projection; it only drives the graph-walk (build
    * writes the link triple to the sub-node's fragment IRI; parse follows it, enforcing
    * the sub-node's own guards). It may carry only `requiredFailClosed` (the cross-node
-   * MUST) — never a datatype / collection / enum / default.
+   * MUST) — never a datatype / collection / enum / default. `either` holds a link or an
+   * `xsd:string`, surfaced as `{ iri }` or `{ text }`: IRI guards act on its links, text
+   * guards on its text, and it carries no datatype, enum or default.
    */
-  kind: "iri" | "literal" | "nested";
+  kind: "iri" | "literal" | "nested" | "either";
   /** For a `nested` field: the name of the target sub-node within the composite. */
   node?: string;
   /** Nested link's sh:class, checked through rdf:type/rdfs:subClassOf* in the DATA graph. */
   hasClass?: string;
   /** True when the source link has sh:class but no sh:node; its target must match exactly. */
   classOnly?: true;
-  /** Present ⇒ the field is a live set; absent ⇒ a single value. */
-  collection?: "set";
+  /** Set ⇒ live set; ordered ⇒ replacing array snapshot; absent ⇒ singleton. */
+  collection?: "set" | "ordered";
+  ordered?: ManifestOrdered;
   /** Datatype IRI (or `xsd:` shorthand) — required for a literal field. */
   datatype?: string;
+  /**
+   * Opt-in literal mapping. `"exact"` (only on an `xsd:decimal` or plain `xsd:integer`
+   * field) surfaces the value as its exact lexical STRING instead of a JS number;
+   * absent ⇒ the default number mapping.
+   */
+  decimal?: DecimalMapping;
   minCount?: number;
   maxCount?: number;
   /** A literal default value applied on read/build (data, never computed). */
@@ -112,6 +168,7 @@ export interface ManifestField {
 }
 
 export interface ManifestEntity {
+  invariants?: EntityInvariant[];
   /** The entity name (also the generated Wrapper / TS type base name). */
   name: string;
   /** Discriminator — a FLAT (single-node) entity. Absent is treated as `"flat"`. */
@@ -133,6 +190,7 @@ export interface ManifestEntity {
  * one incoming link; the graph is acyclic and spans every node).
  */
 export interface ManifestNode {
+  invariants?: EntityInvariant[];
   /** The node name — unique within the composite; referenced by `nested` fields. */
   name: string;
   /** The `rdf:type` IRI(s) this node is stamped with / recognised by. */
@@ -262,6 +320,7 @@ function assertKnownKeys(obj: Record<string, unknown>, allowed: Set<string>, wha
 }
 
 const GUARD_KEYS = new Set<string>([
+  "iriEnum",
   "iriScheme",
   "iriPattern",
   "requiredFailClosed",
@@ -273,9 +332,12 @@ const GUARD_KEYS = new Set<string>([
   "minInclusive",
   "maxInclusive",
   "minLength",
+  "maxLength",
   "nonBlank",
+  "stringPattern",
 ]);
 const FIELD_KEYS = new Set<string>([
+  "hasValue",
   "name",
   "predicate",
   "aliasPredicates",
@@ -284,7 +346,9 @@ const FIELD_KEYS = new Set<string>([
   "hasClass",
   "classOnly",
   "collection",
+  "ordered",
   "datatype",
+  "decimal",
   "minCount",
   "maxCount",
   "default",
@@ -294,6 +358,7 @@ const FIELD_KEYS = new Set<string>([
   "guards",
 ]);
 const ENTITY_KEYS = new Set<string>([
+  "invariants",
   "name",
   "kind",
   "typeIris",
@@ -302,7 +367,14 @@ const ENTITY_KEYS = new Set<string>([
   "fields",
 ]);
 const COMPOSITE_ENTITY_KEYS = new Set<string>(["name", "kind", "root", "nodes"]);
-const NODE_KEYS = new Set<string>(["name", "typeIris", "aliasTypeIris", "fragment", "fields"]);
+const NODE_KEYS = new Set<string>([
+  "invariants",
+  "name",
+  "typeIris",
+  "aliasTypeIris",
+  "fragment",
+  "fields",
+]);
 const ROOT_KEYS = new Set<string>(["manifestVersion", "runtime", "prefixes", "entities"]);
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -331,6 +403,10 @@ function validateGuards(raw: unknown): ManifestFieldGuards {
   if (!isObject(raw)) fail("field.guards must be an object");
   assertKnownKeys(raw, GUARD_KEYS, "field.guards");
   const g: ManifestFieldGuards = {};
+  if (raw.iriEnum !== undefined) {
+    if (raw.iriEnum !== true) fail("field.guards.iriEnum must be true when present");
+    g.iriEnum = true;
+  }
   if (raw.iriScheme !== undefined) {
     if (raw.iriScheme !== "http-https" && raw.iriScheme !== "https") {
       fail('field.guards.iriScheme must be "http-https" or "https"');
@@ -369,7 +445,20 @@ function validateGuards(raw: unknown): ManifestFieldGuards {
   }
   if (raw.minLength !== undefined)
     g.minLength = checkCount(raw.minLength, "field.guards.minLength");
+  if (raw.maxLength !== undefined) {
+    g.maxLength = checkCount(raw.maxLength, "field.guards.maxLength");
+    if (!Number.isSafeInteger(g.maxLength)) fail("field.guards.maxLength must be a safe integer");
+    if ((g.minLength ?? 0) > g.maxLength) fail("field.guards.minLength exceeds maxLength");
+  }
   if (raw.nonBlank !== undefined) g.nonBlank = checkBoolean(raw.nonBlank, "field.guards.nonBlank");
+  if (raw.stringPattern !== undefined) {
+    const pattern = STRING_PATTERNS.find((known) => known === raw.stringPattern);
+    if (pattern === undefined)
+      return fail(
+        `field.guards.stringPattern must be one of ${STRING_PATTERNS.map((p) => `"${p}"`).join(", ")}`,
+      );
+    g.stringPattern = pattern;
+  }
   return g;
 }
 
@@ -389,9 +478,12 @@ function validateNestedField(
   const node = checkString(raw.node, "field.node (required for a nested field)");
   if (!NAME_RE.test(node)) fail(`field.node "${node}" is not a valid node name`);
   for (const forbidden of [
+    "hasValue",
     "aliasPredicates",
     "datatype",
+    "decimal",
     "collection",
+    "ordered",
     "maxCount",
     "default",
     "defaultNow",
@@ -428,6 +520,37 @@ function validateNestedField(
   return field;
 }
 
+/** A link-or-text field: only what both of its kinds of value have a reviewed reading of. */
+function validateEitherField(
+  raw: Record<string, unknown>,
+  name: string,
+  predicate: string,
+): ManifestField {
+  const keys = new Set(["name", "predicate", "aliasPredicates", "kind", "collection"]);
+  for (const key of ["minCount", "maxCount", "guards"]) keys.add(key);
+  assertKnownKeys(raw, keys, "link-or-text field");
+  const field: ManifestField = { name, predicate, kind: "either" };
+  if (raw.aliasPredicates !== undefined)
+    field.aliasPredicates = validateAliases(
+      raw.aliasPredicates,
+      [predicate],
+      "field.aliasPredicates",
+    );
+  if (raw.collection !== undefined) {
+    if (raw.collection !== "set") fail('a link-or-text field.collection must be "set"');
+    field.collection = "set";
+  }
+  if (raw.minCount !== undefined) field.minCount = checkCount(raw.minCount, "field.minCount");
+  if (raw.maxCount !== undefined) field.maxCount = checkCount(raw.maxCount, "field.maxCount");
+  if ((field.minCount ?? 0) > (field.maxCount ?? Number.POSITIVE_INFINITY))
+    fail(`field.minCount (${field.minCount}) exceeds field.maxCount (${field.maxCount})`);
+  field.guards = validateGuards(raw.guards);
+  const allowed = ["iriScheme", "iriPattern", "requiredFailClosed", "sanitizeText"];
+  allowed.push("minLength", "nonBlank");
+  assertKnownKeys({ ...field.guards }, new Set(allowed), "link-or-text field.guards");
+  return field;
+}
+
 function validateField(raw: unknown, seenNames: Set<string>, allowNested = false): ManifestField {
   if (!isObject(raw)) fail("field must be an object");
   assertKnownKeys(raw, FIELD_KEYS, "field");
@@ -447,16 +570,20 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   if (raw.node !== undefined) fail("field.node is only allowed on a nested field");
   if (raw.hasClass !== undefined) fail("field.hasClass is only allowed on a nested field");
   if (raw.classOnly !== undefined) fail("field.classOnly is only allowed on a nested field");
+  if (raw.kind === "either") return validateEitherField(raw, name, predicate);
   if (raw.kind !== "iri" && raw.kind !== "literal") {
-    fail('field.kind must be "iri", "literal", or "nested"');
+    fail('field.kind must be "iri", "literal", "either", or "nested"');
   }
   const kind = raw.kind;
 
-  let collection: "set" | undefined;
+  let collection: "set" | "ordered" | undefined;
   if (raw.collection !== undefined) {
-    if (raw.collection !== "set") fail('field.collection must be "set" when present');
-    collection = "set";
+    if (raw.collection !== "set" && raw.collection !== "ordered")
+      fail('field.collection must be "set" or "ordered" when present');
+    collection = raw.collection;
   }
+  if (collection !== "ordered" && raw.ordered !== undefined)
+    fail("field.ordered requires an ordered collection");
 
   let datatype: string | undefined;
   if (kind === "literal") {
@@ -474,7 +601,44 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
     );
   }
   if (collection) field.collection = collection;
+  if (collection === "ordered") {
+    if (!isObject(raw.ordered)) fail("ordered collection requires field.ordered");
+    const o = raw.ordered;
+    assertKnownKeys(
+      o,
+      new Set(["itemClass", "position", "value", "minPosition", "severity"]),
+      "field.ordered",
+    );
+    const itemClass = checkIri(o.itemClass, "field.ordered.itemClass");
+    const position = checkIri(o.position, "field.ordered.position");
+    const value = checkIri(o.value, "field.ordered.value");
+    const reserved = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
+    if (new Set([predicate, position, value, reserved]).size !== 4)
+      fail("ordered predicates must be distinct and exclude rdf:type");
+    if (!["Violation", "Warning", "Info"].includes(o.severity as string))
+      fail("field.ordered.severity must be Violation, Warning, or Info");
+    field.ordered = {
+      itemClass,
+      position,
+      value,
+      severity: o.severity as ManifestOrdered["severity"],
+    };
+    if (o.minPosition !== undefined) {
+      if (!Number.isSafeInteger(o.minPosition) || (o.minPosition as number) > 1)
+        fail("field.ordered.minPosition must be a safe integer no greater than 1");
+      field.ordered.minPosition = o.minPosition as number;
+    }
+    for (const key of ["aliasPredicates", "default", "defaultNow", "materializeDefault"])
+      if (raw[key] !== undefined) fail(`ordered field cannot carry ${key}`);
+  }
   if (datatype) field.datatype = datatype;
+  if (raw.decimal !== undefined) {
+    if (raw.decimal !== "exact") fail('field.decimal must be "exact" when present');
+    const exactDatatype = kind === "literal" ? expandDatatype(datatype as string) : undefined;
+    if (exactDatatype !== `${XSD}decimal` && exactDatatype !== `${XSD}integer`)
+      fail("field.decimal requires an xsd:decimal or xsd:integer literal field");
+    field.decimal = "exact";
+  }
 
   if (raw.minCount !== undefined) field.minCount = checkCount(raw.minCount, "field.minCount");
   if (raw.maxCount !== undefined) field.maxCount = checkCount(raw.maxCount, "field.maxCount");
@@ -485,6 +649,12 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   ) {
     fail(`field.minCount (${field.minCount}) exceeds field.maxCount (${field.maxCount})`);
   }
+  // An ordered field above the item cap could never be read or written.
+  if (
+    field.collection === "ordered" &&
+    ((field.minCount ?? 0) > MAX_ORDERED_ITEMS || (field.maxCount ?? 0) > MAX_ORDERED_ITEMS)
+  )
+    fail(`ordered field.minCount / field.maxCount must not exceed ${MAX_ORDERED_ITEMS}`);
 
   if (raw.default !== undefined) field.default = checkScalar(raw.default, "field.default");
   if (raw.defaultNow !== undefined)
@@ -503,15 +673,60 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
 
   field.guards = validateGuards(raw.guards);
   const g = field.guards;
-  const datatypeMapper = kind === "literal" ? literalMapper(datatype as string) : undefined;
+  if (collection === "ordered") {
+    for (const key of ["trim", "dropBlank", "sortOnRead", "emptyStringDrop", "iriEnum"] as const)
+      if (g[key] !== undefined) fail(`ordered field cannot carry ${key}`);
+  }
+  if (g.iriEnum !== undefined) {
+    if (kind !== "iri" || !field.in?.length) fail("iriEnum requires a non-empty IRI enumeration");
+    if (new Set(field.in).size !== field.in.length) fail("iriEnum requires distinct members");
+    if (g.trim === true || g.dropBlank === true)
+      fail("iriEnum cannot trim or drop supplied values");
+    if (field.default !== undefined && !field.in.includes(field.default))
+      fail("iriEnum default must be an enum member");
+    // A member the scheme guard filters would pass the enum write check and then be
+    // dropped, clearing the field instead of throwing. Every member must survive it.
+    if (g.iriScheme !== undefined)
+      for (const member of field.in) {
+        const iri = httpIriOrUndefined(member);
+        if (iri === undefined || (g.iriScheme === "https" && !iri.startsWith("https:")))
+          fail("iriEnum members must satisfy the iriScheme guard");
+      }
+  }
+  const datatypeMapper =
+    kind === "literal" ? fieldLiteralMapper(datatype as string, field.decimal) : undefined;
   const jsType = datatypeMapper?.jsType ?? "string";
   if (g.iriScheme !== undefined && kind !== "iri") fail("iriScheme requires an IRI field");
   if (g.iriPattern !== undefined && kind !== "iri") fail("iriPattern requires an IRI field");
+  if (g.maxLength !== undefined) {
+    if (
+      kind !== "literal" ||
+      expandDatatype(datatype as string) !== `${XSD}string` ||
+      collection !== undefined ||
+      field.maxCount !== 1 ||
+      (field.minCount ?? 0) > 0 ||
+      g.requiredFailClosed ||
+      raw.hasValue !== undefined
+    )
+      fail("maxLength requires an optional xsd:string singleton");
+    const fits = (v: unknown) =>
+      typeof v === "string" && withinLengthBounds(v, g.minLength, g.maxLength);
+    if (field.default !== undefined && !fits(field.default))
+      fail("field.default must satisfy minLength and maxLength");
+    if (field.in?.some((member) => !fits(member)))
+      fail("field.in members must satisfy minLength and maxLength");
+  }
   for (const key of ["minLength", "nonBlank", "trim", "dropBlank"] as const) {
     if (g[key] !== undefined && jsType !== "string") fail(`${key} requires string values`);
   }
   for (const key of ["minInclusive", "maxInclusive"] as const) {
-    if (g[key] !== undefined && jsType !== "number") fail(`${key} requires numeric values`);
+    if (g[key] === undefined) continue;
+    // An exact decimal is compared as a lexical against the bound's decimal spelling, so
+    // only a bound with an exact spelling (a safe integer) has a reviewed projection.
+    if (field.decimal !== undefined) {
+      if (!Number.isSafeInteger(g[key]))
+        fail(`${key} on an exact decimal field must be a safe integer`);
+    } else if (jsType !== "number") fail(`${key} requires numeric values`);
   }
   for (const key of ["trim", "dropBlank", "sortOnRead"] as const) {
     if (g[key] !== undefined && collection !== "set") fail(`${key} requires a set field`);
@@ -523,6 +738,62 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
   }
   if (g.sanitizeText !== undefined && datatypeMapper?.lexicalValid !== undefined) {
     fail("sanitizeText is not applied to a datatype with strict lexical validation");
+  }
+  if (
+    g.stringPattern !== undefined &&
+    (kind !== "literal" ||
+      field.decimal !== undefined ||
+      expandDatatype(datatype as string) !== `${XSD}string`)
+  )
+    fail("stringPattern requires an xsd:string literal field");
+  // The pattern validates the raw value: a guard that rewrites it first (trim, blank
+  // dropping, sanitization) would make build accept what a read of the same pod term rejects.
+  if (g.stringPattern !== undefined) {
+    for (const key of ["trim", "dropBlank", "sanitizeText"] as const) {
+      if (g[key] !== undefined) fail(`stringPattern cannot be combined with ${key}`);
+    }
+    // A default or enum member outside the pattern could never be read or written: the
+    // guard would silently drop it, so the manifest is rejected instead.
+    const pattern = g.stringPattern;
+    const matches = (v: unknown) => typeof v === "string" && matchesStringPattern(pattern, v);
+    if (field.default !== undefined && !matches(field.default))
+      fail("field.default must match the field's stringPattern");
+    if (field.in?.some((member) => !matches(member)))
+      fail("field.in members must match the field's stringPattern");
+  }
+  if (field.decimal !== undefined) {
+    // The exact mapping has no reviewed exact enum / text-guard projection: fail closed
+    // rather than interpret a numeric member or a text guard against a decimal lexical.
+    if (field.in !== undefined) fail("field.in is not supported on an exact decimal field");
+    // hasValue and ordered collections (added independently of the exact mapping) compare
+    // and rewrite values through the default number mapper: reject the combination until
+    // an exact projection for them is reviewed.
+    if (raw.hasValue !== undefined) fail("hasValue is not supported on an exact decimal field");
+    if (collection === "ordered")
+      fail("an ordered collection is not supported on an exact decimal field");
+    for (const key of [
+      "minLength",
+      "nonBlank",
+      "trim",
+      "dropBlank",
+      "emptyStringDrop",
+      "sanitizeText",
+    ] as const) {
+      if (g[key] !== undefined) fail(`${key} is not supported on an exact decimal field`);
+    }
+    const integer = expandDatatype(datatype as string) === `${XSD}integer`;
+    if (
+      field.default !== undefined &&
+      !(integer ? isExactIntegerLexical : isExactDecimalLexical)(field.default)
+    )
+      fail(
+        `an exact decimal field.default must be an exact ${integer ? "integer" : "decimal"} lexical string`,
+      );
+    if (
+      field.default !== undefined &&
+      !exactDecimalWithinBounds(field.default, g.minInclusive, g.maxInclusive)
+    )
+      fail("an exact decimal field.default must satisfy the field's bounds");
   }
   if (g.emptyStringDrop !== undefined && collection === "set")
     fail("emptyStringDrop requires a singleton");
@@ -541,6 +812,7 @@ function validateField(raw: unknown, seenNames: Set<string>, allowNested = false
     });
     if (field.default !== undefined) checkIri(field.default, "field.default");
   }
+  if (raw.hasValue !== undefined) field.hasValue = validateHasValue(raw.hasValue, field);
   return field;
 }
 
@@ -619,6 +891,8 @@ function validateTypeAliases(entities: AnyManifestEntity[]): void {
   }
   for (const node of nodes) {
     for (const field of node.fields) {
+      if (field.ordered && aliases.has(field.ordered.itemClass))
+        fail(`ordered field "${field.name}" item class is a type alias removed by migration`);
       if (field.hasClass !== undefined && aliases.has(field.hasClass)) {
         fail(
           `composite nested field "${field.name}" sh:class ${field.hasClass} is a target type alias removed by migration`,
@@ -667,6 +941,7 @@ function validateEntity(raw: Record<string, unknown>): ManifestEntity {
     ...(raw.aliasTypeIris !== undefined
       ? { aliasTypeIris: validateAliases(raw.aliasTypeIris, typeIris, "entity.aliasTypeIris") }
       : {}),
+    ...(raw.invariants !== undefined ? { invariants: raw.invariants as EntityInvariant[] } : {}),
     subject: { convention },
     fields,
   };
@@ -703,6 +978,7 @@ function validateNode(raw: unknown, seenFieldNames: Set<string>): ManifestNode {
       ? { aliasTypeIris: validateAliases(raw.aliasTypeIris, typeIris, "node.aliasTypeIris") }
       : {}),
     fragment,
+    ...(raw.invariants !== undefined ? { invariants: raw.invariants as EntityInvariant[] } : {}),
     fields,
   };
 }
@@ -852,6 +1128,7 @@ export function validateManifest(input: unknown): ModelManifest {
 
   validatePredicateAliases(entities);
   validateTypeAliases(entities);
+  validateEntityInvariants(entities);
 
   return {
     manifestVersion: MANIFEST_VERSION,

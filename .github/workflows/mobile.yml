@@ -1,5 +1,6 @@
 # AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY GPT-5.6 Codex
+# AUTHORED-BY Claude Opus 5.6
 # Cloud builds of the iOS and Android shells (solid-suite-planning specs/mobile/DESIGN.md D8).
 # Unsigned builds; iOS policy tests exercise Debug and Release configurations.
 name: mobile
@@ -11,15 +12,13 @@ on:
       - "packages/suite-native/**"
       - ".github/workflows/mobile.yml"
       - ".github/scripts/mobile-lock-scope.py"
+      # The bundled iOS step builds its policy with addCsp (sst-fe8d).
+      - "apps/suite/scripts/csp-hashes.mjs"
       - "pnpm-lock.yaml"
-  push:
-    branches: [main]
-    paths:
-      - "apps/mobile/**"
-      - "packages/suite-native/**"
-      - ".github/workflows/mobile.yml"
-      - ".github/scripts/mobile-lock-scope.py"
-      - "pnpm-lock.yaml"
+  # Every night, for what other changes break.
+  schedule:
+    - cron: "8 6 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -37,6 +36,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       run: ${{ steps.scope.outputs.run }}
+      bundled: ${{ steps.scope.outputs.bundled }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,12 +47,26 @@ jobs:
         run: |
           if [ "$EVENT" != "pull_request" ]; then
             echo "run=true" >> "$GITHUB_OUTPUT"
+            echo "bundled=true" >> "$GITHUB_OUTPUT"
             exit 0
+          fi
+          # The iOS bundled-origin security step (build-time CSP, capacitor://localhost, hostile
+          # device files) runs on a PR whenever the diff touches the iOS shell, the bundled config
+          # or CSP sources, or the step's own scripts; any git error also means it runs.
+          if ! git diff --quiet --no-renames HEAD^1 HEAD -- apps/mobile/ios \
+            apps/mobile/capacitor.config.ts apps/mobile/src/config.ts apps/mobile/src/www.ts \
+            apps/mobile/scripts/prepare-www.ts apps/mobile/e2e/ios-bundled.mjs \
+            apps/mobile/e2e/bundled-checks.ts apps/mobile/e2e/ios-e2e.mjs \
+            apps/suite/scripts/csp-hashes.mjs .github/workflows/mobile.yml; then
+            echo "bundled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "bundled=false" >> "$GITHUB_OUTPUT"
           fi
           # HEAD is the PR merge commit; its first parent is the base. Any difference under the
           # mobile paths, or any git error, means the native jobs run.
           if ! git diff --quiet --no-renames HEAD^1 HEAD -- apps/mobile packages/suite-native \
-            .github/workflows/mobile.yml .github/scripts/mobile-lock-scope.py; then
+            apps/suite/scripts/csp-hashes.mjs .github/workflows/mobile.yml \
+            .github/scripts/mobile-lock-scope.py; then
             echo "run=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
@@ -80,10 +94,33 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: pnpm install --frozen-lockfile
+      # prepare-www imports the built @jeswr/suite-native (shared migration-plan validator).
+      - run: pnpm turbo run build --filter=@jeswr/app-mobile^...
       - run: pnpm --filter @jeswr/app-mobile run sync:android
       - name: Gradle lint, unit tests, debug APK
         working-directory: apps/mobile/android
         run: ./gradlew --no-daemon --stacktrace lint testDebugUnitTest assembleDebug
+      # Nothing else runs R8, so a missing keep rule would otherwise first show in a store build.
+      # Capacitor finds these classes by name or annotation; each must survive under its own name.
+      - name: Unsigned release APK (R8)
+        working-directory: apps/mobile/android
+        run: |
+          ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx3g assembleRelease
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          test -f "$apk" || { ls app/build/outputs/apk/release; echo "No unsigned release APK"; exit 1; }
+          unzip -p "$apk" 'classes*.dex' > "$RUNNER_TEMP/release.dex"
+          for class in org/jeswr/suite/MainActivity org/jeswr/suite/ShortcutActivity \
+            org/jeswr/suite/SuiteAuthSessionPlugin org/jeswr/suite/SuitePushPlugin \
+            org/jeswr/suite/SuiteShareIntakePlugin org/jeswr/suite/SuiteShareStagingPlugin \
+            org/jeswr/suite/SuiteFilesPlugin org/jeswr/suite/SuiteSecureStorePlugin \
+            com/getcapacitor/plugin/SystemBars com/getcapacitor/annotation/CapacitorPlugin \
+            com/capacitorjs/plugins/app/AppPlugin com/capacitorjs/plugins/share/SharePlugin; do
+            grep -aqF "L$class;" "$RUNNER_TEMP/release.dex" || { echo "R8 removed or renamed $class"; exit 1; }
+          done
+      # Test-only app for the real-suite emulator run; compiled here so a break shows on every PR.
+      - name: Build the e2e share sender
+        working-directory: apps/mobile/android
+        run: ./gradlew --no-daemon --stacktrace -p ../e2e/share-sender assembleDebug
       - uses: actions/upload-artifact@v4
         with:
           name: solid-suite-debug-apk
@@ -121,6 +158,8 @@ jobs:
           distribution: temurin
           java-version: 21
       - run: pnpm install --frozen-lockfile
+      # prepare-www imports the built @jeswr/suite-native (shared migration-plan validator).
+      - run: pnpm turbo run build --filter=@jeswr/app-mobile^...
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -215,6 +254,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # prepare-www imports the built @jeswr/suite-native (shared migration-plan validator).
+      - run: pnpm turbo run build --filter=@jeswr/app-mobile^...
       - run: pnpm --filter @jeswr/app-mobile run sync:ios
       - name: Simulator compile (no signing)
         working-directory: apps/mobile/ios/App
@@ -293,7 +334,10 @@ jobs:
     needs: scope
     if: ${{ !cancelled() && !(needs.scope.result == 'success' && needs.scope.outputs.run == 'false') }}
     runs-on: macos-15
-    timeout-minutes: 45
+    # The bundled step below adds a second cap sync and xcodebuild test; a pull request that
+    # does not touch its surface (scope output `bundled`) skips it and keeps the shorter bound
+    # (sst-tp82). A failed scope job runs it.
+    timeout-minutes: ${{ needs.scope.outputs.bundled == 'false' && 45 || 75 }}
     env:
       SUITE_URL: http://localhost:4173
       MOBILE_DEBUG: "1"
@@ -314,6 +358,8 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # prepare-www imports the built @jeswr/suite-native (shared migration-plan validator).
+      - run: pnpm turbo run build --filter=@jeswr/app-mobile^...
       - name: Select an available iPhone simulator
         id: simulator
         run: |
@@ -341,7 +387,7 @@ jobs:
               print(f"udid={udid}", file=output)
           PY
       - name: Pre-boot the iPhone simulator
-        timeout-minutes: 6
+        timeout-minutes: 9
         env:
           SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
         run: |
@@ -354,6 +400,16 @@ jobs:
             if (!String(error.stderr).includes('current state: Booted')) throw error;
           }
           execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { timeout: 240000, stdio: 'inherit' });
+          // The fixture test's foreign link opens Safari. Its first launch on a fresh simulator
+          // (data migration, first-run setup) once kept the app from reactivating within
+          // XCUITest's launch timeout (sst-3090), so pay that cost here. Best effort only.
+          try {
+            execFileSync('xcrun', ['simctl', 'launch', udid, 'com.apple.mobilesafari'], { timeout: 120000, stdio: 'inherit' });
+            execFileSync('sleep', ['10']);
+            execFileSync('xcrun', ['simctl', 'terminate', udid, 'com.apple.mobilesafari'], { timeout: 30000, stdio: 'inherit' });
+          } catch (error) {
+            console.log(`Safari warm-up skipped: ${error.message}`);
+          }
           JS
       - name: Sync the fixture origin into the Debug iOS shell
         run: pnpm --filter @jeswr/app-mobile run sync:ios
@@ -361,6 +417,16 @@ jobs:
         env:
           TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}
         run: node apps/mobile/e2e/ios-e2e.mjs
+      # MOB-P3c / MOB-07b: re-sync the Debug shell in bundled mode with a fixture export and probe
+      # capacitor://localhost (startup features, build-time CSP, hostile device files). It runs even
+      # when the remote fixture step failed (once a simulator was selected), so both verdicts reach
+      # the log. It costs ~8-15 macOS minutes, so pull requests run it only when the scope job
+      # finds the iOS/bundled surface changed (sst-tp82).
+      - name: Exercise the bundled origin with hostile local files
+        if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.scope.outputs.bundled != 'false' }}
+        env:
+          TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}
+        run: node apps/mobile/e2e/ios-bundled.mjs
       - if: failure()
         uses: actions/upload-artifact@v4
         with:

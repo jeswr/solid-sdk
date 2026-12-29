@@ -20,6 +20,10 @@ exclusive temporary file inside the store, fsync and atomic rename. The store cr
 validated atomic discipline for host-only records in `vault/` (maximum 64 KiB serialized).
 Callers such as agent-vault encrypt secret-bearing records before supplying them here.
 
+`putPodClient` and `podClient` keep one Solid server token (id and secret) for one WebID in
+`clients/pod.json`. The server that issued it can delete it at any time. A provider key typed
+at a private prompt, rather than read with `op`, is stored with `credentialRef: "prompt"`.
+
 Register client records with `putClient`, then a profile with `putProfile`. Profiles require
 `provider`, `account` (the exact address verified at consent), `connectionId` (registry id),
 `purpose: read | send` and `resource: mail | calendar | teams`. Use `login(deps, name, { onUrl })`
@@ -58,6 +62,15 @@ Token files support anthropic, openai, slack, matrix, discord, telegram, bluesky
 Provision each purpose separately. The same token value is never automatically reused for
 another purpose. Tokens with an expiry refuse after expiry; static API/bot tokens can omit it.
 Telegram personal-account MTProto is deferred.
+
+`./slack` exposes `createSlackTokenProvider({ store, account, socketAccount })` for one
+workspace. Provision the user token (`xoxp`) separately under `account` for read and
+send, even if the workspace permits only one installation. Put the Socket Mode app
+token (`xapp`) under the distinct `socketAccount` read record. The channel-facing
+`read({id})`, `send({id})` and `socket({id})` all require the pinned workspace account ID.
+Give the reader only `read` and `socket`. The executor supplies `tokens.read` to
+`createSlackSend` for history lookup and the separate `io.tokens.send` grant to
+`transmit` for posting. The executor never needs the Socket Mode grant.
 
 `./matrix` adds explicit provisioned-device import without reading the real registry or
 logging tokens. `importMatrixDevice({ store, file, account, purpose, expected })` accepts

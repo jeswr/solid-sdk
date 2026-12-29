@@ -12,7 +12,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check .",
     "test": "vitest run",
-    "test:e2e": "vitest run test/css.e2e.test.ts test/connectors.e2e.test.ts",
+    "test:e2e": "vitest run test/css.e2e.test.ts test/connectors.e2e.test.ts test/everyday.e2e.test.ts test/everyday-requests.e2e.test.ts test/everyday-acp.e2e.test.ts",
     "test:e2e:connectors": "vitest run test/connectors.e2e.test.ts",
     "start": "node dist/index.js"
   },
@@ -23,15 +23,29 @@
     "@jeswr/solid-mcp": "workspace:*",
     "@solid/object": "^0.6.0",
     "n3": "^2.1.1",
-    "@jeswr/pod-auth": "workspace:*"
+    "@jeswr/pod-auth": "workspace:*",
+    "@jeswr/mcp-connections": "workspace:*",
+    "@jeswr/pkg-memory": "workspace:*"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@modelcontextprotocol/sdk": "^1.31.0",
     "@solid/community-server": "8.0.0-alpha.3",
     "@types/n3": "^1.26.1",
     "@biomejs/biome": "^2.5.1",
     "typescript": "^6.0.3",
-    "vitest": "^4.1.9",
-    "@types/node": "^25.9.2"
+    "vitest": "^4.1.12",
+    "@types/node": "^25.9.2",
+    "@jeswr/ldp-container": "workspace:*",
+    "@jeswr/pod-access": "workspace:*",
+    "@jeswr/rdf-serialize": "workspace:*",
+    "@jeswr/solid-bookmark": "workspace:*",
+    "@jeswr/solid-docs": "workspace:*",
+    "@jeswr/solid-scheduling": "workspace:*",
+    "@jeswr/solid-task-model": "workspace:*",
+    "@jeswr/storage-client": "workspace:*",
+    "@jeswr/suite-groups": "workspace:*",
+    "@jeswr/suite-sdk": "workspace:*",
+    "@jeswr/suite-ui": "workspace:*",
+    "@jeswr/suite-vocab": "workspace:*"
   }
 }

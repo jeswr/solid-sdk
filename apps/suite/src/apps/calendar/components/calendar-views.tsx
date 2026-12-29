@@ -1,22 +1,48 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
   EmptyState,
-  ErrorState,
   LoadingSkeleton,
   Popover,
   PopoverContent,
   PopoverTrigger,
   renderAsync,
+  toast,
 } from "@jeswr/suite-ui";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
-import { type CSSProperties, type KeyboardEvent, useEffect, useRef, useState } from "react";
-import { layoutAllDayEvents, layoutTimeGrid, monthGrid } from "../lib/layout";
+import { useRouter, useSearchParams } from "next/navigation";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { dateLocale } from "@/lib/dates";
+import { useHorizontalStep } from "@/lib/horizontal-step";
+import { movedOn } from "@/shell/focus-keeper";
+import { layoutAllDayEvents, layoutTimeGrid } from "../lib/layout";
 import { useCalendarState, useCalendars, useEventsInRange } from "../state/calendar-context";
 import { columnAt, dayDistance, PX_PER_MINUTE, pointerMinutes } from "../state/drag";
+import {
+  layoutMonth,
+  monthBarLabel,
+  monthEventRange,
+  monthRangeLabel,
+} from "../state/month-layout";
+import { findEvent, findReturnPlace, savedPlace } from "../state/return-focus";
+import { type SearchDay, searchEvents } from "../state/search";
+import { secondZoneColumn, useSecondZone } from "../state/second-zone";
+import { type DueTask, useDueTasks } from "../state/task-due";
+import { clockLabel, localZone } from "../state/time-zone";
 import {
   addDays,
   addMonths,
@@ -25,14 +51,19 @@ import {
   calendarHref,
   dateKey,
   eventTime,
+  isReadOnly,
   localDate,
   type Occurrence,
   occursOn,
+  openingMinute,
   projectTimed,
+  recurrenceSummary,
+  spansDays,
   stepDate,
   visibleRange,
 } from "../state/view";
-import { CreateCalendar, useCalendarNavigation } from "./calendar-app";
+import { useCalendarNavigation } from "./calendar-app";
+import { CalendarEmptyRange, CalendarFirstRun, CalendarLoadError } from "./calendar-states";
 import {
   type ActiveDrag,
   CalendarDragProvider,
@@ -41,27 +72,63 @@ import {
   useEventDrag,
 } from "./event-drag";
 import { useCalendarEditing } from "./event-editor";
+import { HostedNotice } from "./hosted-events";
+import { DayTasks, TaskChip, TasksNotice } from "./task-chips";
 
+/** Scrolls to an event only when some of it is out of sight, past the hours and the days. */
+function bringIntoSight(target: HTMLElement) {
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const behavior = still ? "auto" : "smooth";
+  const at = target.getBoundingClientRect();
+  const edges = (selector: string) =>
+    document.querySelector<HTMLElement>(selector)?.getBoundingClientRect();
+  const page = edges("#main-content");
+  const bottom = Math.min(page?.bottom ?? window.innerHeight, window.innerHeight);
+  const grid = target.closest<HTMLElement>(".cal-time-scroll");
+  if (!grid) {
+    if (at.top < (page?.top ?? 0) || at.bottom > bottom)
+      target.scrollIntoView({ block: "center", inline: "nearest", behavior });
+    return;
+  }
+  // The grid alone moves, so that a phone's dates and views stay where they are.
+  const area = grid.getBoundingClientRect();
+  const left = edges(".cal-time-scroll .cal-hour-gutter")?.right ?? area.left;
+  const top = edges(".cal-time-scroll .cal-all-day")?.bottom ?? area.top;
+  const low = Math.min(area.bottom, bottom);
+  // The all-day row is always in sight.
+  const hidden = !target.closest(".cal-all-day") && (at.top < top || at.bottom > low);
+  const down = hidden ? Math.min(at.top - top, (at.top + at.bottom - top - low) / 2) : 0;
+  const across = at.left < left ? at.left - left : Math.max(0, at.right - area.right);
+  if (down || across) grid.scrollBy({ top: down, left: across, behavior });
+}
 export function EventButton({
   event,
   style,
   className = "",
   tabIndex,
   compact = false,
+  accessibleName,
   day,
   drag,
   resizable = false,
+  note,
+  chip = false,
 }: {
   event: Occurrence;
   style?: CSSProperties;
   className?: string;
   tabIndex?: number;
   compact?: boolean;
+  accessibleName?: string;
   day?: () => HTMLElement | undefined;
   /** Pointer drag handlers; the keyboard alternative is the Edit dialog. */
   drag?: DragSourceProps | undefined;
   /** Show the bottom-edge resize grip (the final segment of a timed event). */
   resizable?: boolean;
+  /** Said after the time, such as how a series in search results repeats. */
+  note?: string | undefined;
+  /** One line in the month: when it starts, then what it is. */
+  chip?: boolean;
 }) {
   const { openEvent } = useCalendarState();
   return (
@@ -70,22 +137,31 @@ export function EventButton({
       type="button"
       className={`cal-event ${className}`}
       data-occurrence={event.id}
-      style={{ ...style, borderInlineStartColor: event.calendar.colour }}
+      style={{ ...style, "--cal-colour": event.calendar.colour } as CSSProperties}
       tabIndex={tabIndex}
       title={`${event.data.name} · ${eventTime(event.data)} · ${event.calendar.title}`}
-      aria-label={`${event.data.name}, ${eventTime(event.data)}, ${event.calendar.title}`}
+      aria-label={
+        accessibleName ??
+        `${event.data.name}, ${eventTime(event.data)}, ${event.calendar.title}${note ? `, ${note}` : ""}`
+      }
       onClick={(e) => openEvent(event, e.currentTarget, day?.())}
     >
       <span className="cal-event-title">
-        {event.data.name}
+        {chip && <span className="cal-chip-time">{eventTime(event.data).split("–")[0]} </span>}
+        <bdi>{event.data.name}</bdi>
         {compact && `, ${eventTime(event.data).split("–")[0]}`}
       </span>
+      {/* Separates the title from the time in the button's text, as its aria-label does. */}
+      {!compact && " "}
       {!compact && (
         <span className="cal-event-time">
           {eventTime(event.data)} · {event.calendar.title}
+          {note && ` · ${note}`}
         </span>
       )}
-      {resizable && <span className="cal-resize-handle" aria-hidden="true" />}
+      {resizable && !isReadOnly(event.calendar) && (
+        <span className="cal-resize-handle" aria-hidden="true" />
+      )}
     </button>
   );
 }
@@ -107,42 +183,72 @@ function DragGhost({
       style={{ ...style, "--cal-ghost": drag.occurrence.calendar.colour } as CSSProperties}
     >
       <span className="cal-event-title">
-        {drag.occurrence.data.name}
+        <bdi>{drag.occurrence.data.name}</bdi>
         {compact && `, ${time.split("–")[0]}`}
       </span>
       {!compact && <span className="cal-event-time">{time}</span>}
     </div>
   );
 }
-function MonthView({ events }: { events: Occurrence[] }) {
+/** ", 2 events, 1 task" after a day's name; nothing for an empty day. */
+function countLabel(events: number, tasks: number): string {
+  const count = (n: number, thing: string) => (n ? `, ${n} ${thing}${n === 1 ? "" : "s"}` : "");
+  return count(events, "event") + count(tasks, "task");
+}
+function MonthView({ events, tasks }: { events: Occurrence[]; tasks: DueTask[] }) {
+  const horizontal = useHorizontalStep();
   const { date, navigate, weekStart } = useCalendarNavigation();
   const editing = useCalendarEditing();
   const value = localDate(date);
-  const grid = monthGrid(value.getFullYear(), value.getMonth() + 1, weekStart);
   const [focused, setFocused] = useState(date);
+  const [agendaDay, setAgendaDay] = useState(date);
+  const [phone, setPhone] = useState(false);
   const root = useRef<HTMLTableElement>(null);
   const [limit, setLimit] = useState(2);
-  const { focusRequest, selected, closeEvent } = useCalendarState();
+  const year = value.getFullYear();
+  const month = value.getMonth() + 1;
+  // Not on every render: focus moves and each pointer move of a drag re-render this view.
+  const weeks = useMemo(
+    () => layoutMonth(events, year, month, weekStart, limit, tasks),
+    [events, year, month, weekStart, limit, tasks],
+  );
+  const { focusRequest, selected, closeEvent, savedEvent } = useCalendarState();
   const drag = useEventDrag();
   const ghost = drag?.active?.surface === "month" ? drag.active : undefined;
   // The month cell under the pointer; dragging keeps the time of day and the event's span.
+  const dayAt = (x: number, y: number) =>
+    [...(root.current?.querySelectorAll<HTMLElement>("[data-day]") ?? [])].find((cell) => {
+      const rect = cell.getBoundingClientRect();
+      return x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom;
+    })?.dataset.day;
   const monthOrigin =
-    (from: string): DragOrigin =>
-    () =>
-    (x, y) => {
-      const cell = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-day]");
-      const day = cell && root.current?.contains(cell) ? cell.dataset.day : undefined;
-      return day ? { days: dayDistance(from, day), minutes: 0 } : undefined;
+    (fallback: string): DragOrigin =>
+    (x0, y0) => {
+      const from = dayAt(x0, y0) ?? fallback;
+      return (x, y) => {
+        const day = dayAt(x, y);
+        return day ? { days: dayDistance(from, day), minutes: 0 } : undefined;
+      };
     };
-  useEffect(() => {
+  // Before the first paint: a phone must never show (or expose to assistive technology) the
+  // desktop grid's bars and chips, even for one frame (PR 616 review F10).
+  useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    const observer = new ResizeObserver(() => {
+    const resize = () => {
+      const compact = window.innerWidth < 640;
       const height = element.querySelector(".cal-month-day")?.getBoundingClientRect().height ?? 100;
-      setLimit(window.innerWidth < 640 ? 2 : Math.max(2, Math.floor((height - 68) / 28)));
-    });
+      setPhone(compact);
+      setLimit(compact ? 2 : Math.max(2, Math.floor((height - 62) / 26)));
+    };
+    resize();
+    const observer = new ResizeObserver(resize);
     observer.observe(element);
-    return () => observer.disconnect();
+    window.addEventListener("resize", resize);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", resize);
+    };
   }, []);
   useEffect(() => {
     const request = focusRequest.current;
@@ -154,13 +260,89 @@ function MonthView({ events }: { events: Occurrence[] }) {
         focusRequest.current = undefined;
       }
     } else setFocused(date);
+    setAgendaDay(date);
   }, [date, focusRequest]);
+  // A phone lists one day under the month: the day of an event just saved is the one to list.
+  useEffect(() => {
+    if (savedEvent) setAgendaDay(dateKey(savedEvent.start));
+  }, [savedEvent]);
+  /** Backward traversal leaves the grid: a continued bar earlier in the DOM must not trap it. */
+  function leaveGridBackwards(cell: HTMLElement) {
+    const table = root.current;
+    if (!table) return false;
+    const earlierBar = [
+      ...(cell.closest("tr")?.querySelectorAll<HTMLElement>("button.cal-month-bar") ?? []),
+    ].some((bar) => bar.tabIndex === 0 && !cell.contains(bar));
+    if (!earlierBar) return false;
+    const before = [
+      ...document.querySelectorAll<HTMLElement>(
+        "a[href], button, input, select, textarea, summary, [tabindex]",
+      ),
+    ].filter(
+      (element) =>
+        element.tabIndex >= 0 &&
+        !(element as HTMLButtonElement).disabled &&
+        !table.contains(element) &&
+        !element.contains(table) &&
+        table.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_PRECEDING,
+    );
+    // Walk back to the nearest element that really takes focus (hidden, inert and collapsed
+    // ones silently ignore focus()); only claim the key when focus moved.
+    for (let index = before.length - 1; index >= 0; index--) {
+      const candidate = before[index] as HTMLElement;
+      candidate.focus();
+      if (document.activeElement === candidate) return true;
+    }
+    if (before.length) return false;
+    (document.activeElement as HTMLElement | null)?.blur();
+    return true;
+  }
   function onKey(event: KeyboardEvent, key: string) {
+    if (
+      event.key === "Tab" &&
+      event.shiftKey &&
+      !phone &&
+      event.target === event.currentTarget &&
+      leaveGridBackwards(event.currentTarget as HTMLElement)
+    ) {
+      event.preventDefault();
+      return;
+    }
+    if (
+      event.key === "Tab" &&
+      !phone &&
+      (event.target instanceof HTMLButtonElement ||
+        (event.target as HTMLElement).classList.contains("cal-task"))
+    ) {
+      const cell = root.current?.querySelector<HTMLElement>(`[data-day="${focused}"]`);
+      const bars = [
+        ...(cell?.closest("tr")?.querySelectorAll<HTMLButtonElement>("button.cal-month-bar") ?? []),
+      ].filter((button) => button.tabIndex === 0);
+      const buttons: HTMLElement[] = [
+        ...bars,
+        ...(cell?.querySelectorAll<HTMLElement>(".cal-month-chip, .cal-task, .cal-more") ?? []),
+      ];
+      const index = buttons.indexOf(event.target as HTMLElement);
+      // Portal content keeps its own focus scope.
+      if (index < 0) return;
+      const next = buttons[index + (event.shiftKey ? -1 : 1)];
+      if (next) {
+        event.preventDefault();
+        next.focus();
+      } else if (event.shiftKey) {
+        event.preventDefault();
+        cell?.focus();
+      } else if (key !== focused) {
+        // Start native forward traversal after the focused day, skipping its earlier bar.
+        cell?.focus();
+      }
+      return;
+    }
     if (event.target instanceof HTMLButtonElement || event.target instanceof HTMLAnchorElement)
       return;
     let next: string;
-    if (event.key === "ArrowRight") next = addDays(key, 1);
-    else if (event.key === "ArrowLeft") next = addDays(key, -1);
+    const step = horizontal(event.key);
+    if (step) next = addDays(key, step);
     else if (event.key === "ArrowDown") next = addDays(key, 7);
     else if (event.key === "ArrowUp") next = addDays(key, -7);
     else if (event.key === "Home")
@@ -169,7 +351,22 @@ function MonthView({ events }: { events: Occurrence[] }) {
       next = addDays(key, 6 - ((localDate(key).getDay() - weekStart + 7) % 7));
     else if (event.key === "PageUp" || event.key === "PageDown")
       next = stepDate("month", key, event.key === "PageUp" ? -1 : 1);
-    else if (event.key === "Enter") {
+    else if (event.key === "Tab" && !event.shiftKey && !phone) {
+      // A continued bar lives in its first cell; Tab must also reach it from later days.
+      const week = weeks.find((week) => key >= week.startDate && key < addDays(week.startDate, 7));
+      const bar = week?.bars.find((bar) => occursOn(bar.event.data, key));
+      const first =
+        bar &&
+        root.current
+          ?.querySelector(`[data-day="${key}"]`)
+          ?.closest("tr")
+          ?.querySelector<HTMLButtonElement>(`button[data-occurrence="${CSS.escape(bar.id)}"]`);
+      if (first) {
+        event.preventDefault();
+        first.focus();
+      }
+      return;
+    } else if (event.key === "Enter") {
       event.preventDefault();
       editing?.openQuick(key, addDays(key, 1), event.currentTarget as HTMLElement);
       return;
@@ -188,111 +385,322 @@ function MonthView({ events }: { events: Occurrence[] }) {
       navigate(next, "month");
     }
   }
+  const agendaLabel = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "full" }).format(
+    localDate(agendaDay),
+  );
+  const dayTasks = tasks.filter((task) => dateKey(task.due) === agendaDay);
   return (
-    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: this table implements the ARIA grid keyboard pattern
-    <table ref={root} role="grid" className="cal-month" aria-label="Month calendar">
-      <tbody>
-        <tr className="cal-weekdays">
-          {(grid[0] ?? []).map((cell) => (
-            <th scope="col" key={cell.date}>
-              {new Intl.DateTimeFormat("en-GB", { weekday: "short" }).format(localDate(cell.date))}
-            </th>
-          ))}
-        </tr>
-        {grid.map((week) => (
-          <tr className="cal-month-week" key={week.map((cell) => cell.date).join()}>
-            {week.map((cell) => {
-              const dayEvents = events.filter((e) => occursOn(e.data, cell.date));
-              const target = ghost && occursOn(ghost.preview, cell.date);
-              const label = new Intl.DateTimeFormat("en-GB", { dateStyle: "full" }).format(
-                localDate(cell.date),
-              );
-              return (
-                <td
-                  // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: focusable cell in an interactive ARIA grid
-                  role="gridcell"
-                  key={cell.date}
-                  className="cal-month-day"
-                  data-outside={!cell.inMonth || undefined}
-                  data-today={cell.date === dateKey(new Date()) || undefined}
-                  data-day={cell.date}
-                  data-drop-target={target || undefined}
-                  tabIndex={cell.date === focused ? 0 : -1}
-                  aria-label={label}
-                  onFocus={() => setFocused(cell.date)}
-                  onKeyDown={(event) => onKey(event, cell.date)}
-                  onClick={(event) => {
-                    if (event.target === event.currentTarget)
-                      editing?.openQuick(cell.date, addDays(cell.date, 1), event.currentTarget);
-                  }}
-                >
-                  <Link
-                    tabIndex={-1}
-                    href={calendarHref("day", cell.date)}
-                    className="cal-day-number"
-                    aria-label={`Open ${label}`}
+    <>
+      <table
+        ref={root}
+        // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: this table implements the ARIA grid keyboard pattern
+        role="grid"
+        className="cal-month"
+        aria-label="Month calendar"
+        style={{ "--cal-weeks": weeks.length } as CSSProperties}
+      >
+        <tbody>
+          <tr className="cal-weekdays">
+            {(weeks[0]?.days ?? []).map((cell) => (
+              <th scope="col" key={cell.date}>
+                {new Intl.DateTimeFormat(dateLocale(), { weekday: "short" }).format(
+                  localDate(cell.date),
+                )}
+              </th>
+            ))}
+          </tr>
+          {weeks.map((week) => (
+            <tr className="cal-month-week" key={week.startDate}>
+              {week.days.map((cell) => {
+                const dayEvents = cell.events;
+                const target = ghost && occursOn(ghost.preview, cell.date);
+                const label = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "full" }).format(
+                  localDate(cell.date),
+                );
+                return (
+                  <td
+                    // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: focusable cell in an interactive ARIA grid
+                    role="gridcell"
+                    key={cell.date}
+                    className="cal-month-day"
+                    style={{ "--cal-bar-lanes": cell.barLanes } as CSSProperties}
+                    data-outside={!cell.inMonth || undefined}
+                    data-today={cell.date === dateKey(new Date()) || undefined}
+                    data-day={cell.date}
+                    aria-selected={phone ? cell.date === agendaDay : undefined}
+                    // On desktop the cell is named by its date and how much is on it, not by every
+                    // bar and chip. The phone layout keeps the content name of "Show events".
+                    aria-label={
+                      phone ? undefined : label + countLabel(dayEvents.length, cell.due.length)
+                    }
+                    data-drop-target={target || undefined}
+                    tabIndex={cell.date === focused ? 0 : -1}
+                    onFocus={(event) => {
+                      const bar = week.bars.find(
+                        (bar) => bar.id === (event.target as HTMLElement).dataset.occurrence,
+                      );
+                      if (
+                        !bar ||
+                        !occursOn(bar.event.data, focused) ||
+                        focused < week.startDate ||
+                        focused >= addDays(week.startDate, 7)
+                      ) {
+                        setFocused(cell.date);
+                        if (phone && event.target === event.currentTarget) setAgendaDay(cell.date);
+                      }
+                    }}
+                    onKeyDown={(event) => onKey(event, cell.date)}
+                    onClick={(event) => {
+                      if (event.target === event.currentTarget) {
+                        if (phone) setAgendaDay(cell.date);
+                        else
+                          editing?.openQuick(cell.date, addDays(cell.date, 1), event.currentTarget);
+                      }
+                    }}
                   >
-                    {cell.dayOfMonth}
-                  </Link>
-                  {dayEvents.slice(0, limit).map((event) => (
-                    <EventButton
-                      key={event.id}
-                      event={event}
-                      className="cal-month-chip"
-                      tabIndex={focused === cell.date ? 0 : -1}
-                      drag={drag?.source(event, "month", monthOrigin(cell.date))}
-                    />
-                  ))}
-                  {target && <DragGhost drag={ghost} />}
-                  {dayEvents.length > limit && (
-                    <Popover>
-                      <PopoverTrigger asChild>
-                        <button
-                          type="button"
-                          className="cal-more"
-                          tabIndex={focused === cell.date ? 0 : -1}
-                          aria-label={`${dayEvents.length - limit} more events on ${label}`}
-                        >{`+${dayEvents.length - limit} more`}</button>
-                      </PopoverTrigger>
-                      <PopoverContent
-                        className="cal-overflow"
-                        aria-label={`Events on ${label}`}
-                        onInteractOutside={(event) => {
-                          if (selected) event.preventDefault();
-                        }}
-                        onEscapeKeyDown={(event) => {
-                          if (selected) {
-                            event.preventDefault();
-                            closeEvent();
-                          }
+                    <span className="sr-only">{label}</span>
+                    {phone ? (
+                      <button
+                        type="button"
+                        className="cal-month-open"
+                        tabIndex={-1}
+                        aria-controls="cal-month-agenda"
+                        onClick={(event) => {
+                          setAgendaDay(cell.date);
+                          setFocused(cell.date);
+                          // The address follows, so New event, Back and a reload use this day.
+                          if (cell.inMonth && cell.date !== date) navigate(cell.date);
+                          // Keep focus on the grid cell, where the arrow keys work; this
+                          // button is not a keyboard stop and ignores them.
+                          event.currentTarget.closest<HTMLElement>("td")?.focus();
                         }}
                       >
-                        <h2>{label}</h2>
-                        <Link href={calendarHref("day", cell.date)}>Open day</Link>
-                        {dayEvents.map((event) => (
+                        {/* Named by its content so the visible day number stays part of the accessible name. */}
+                        <span className="sr-only">Show events on {label}</span>
+                        <span className="cal-day-number" aria-hidden="true">
+                          {cell.dayOfMonth}
+                        </span>
+                        <span className="cal-month-dots" aria-hidden="true">
+                          {dayEvents.slice(0, 3).map((event) => (
+                            <span
+                              key={event.id}
+                              className="cal-month-dot"
+                              style={{ backgroundColor: event.calendar.colour }}
+                            />
+                          ))}
+                          {cell.due.length > 0 && <span className="cal-month-dot cal-task-dot" />}
+                        </span>
+                        <span className="sr-only">
+                          {countLabel(dayEvents.length, cell.due.length)}
+                        </span>
+                      </button>
+                    ) : (
+                      <Link
+                        tabIndex={-1}
+                        href={calendarHref("day", cell.date)}
+                        className="cal-day-number"
+                        aria-label={`Open ${label}`}
+                      >
+                        {cell.dayOfMonth}
+                      </Link>
+                    )}
+                    {!phone &&
+                      week.bars
+                        .filter((bar) => bar.column === cell.column)
+                        .map((bar) => (
+                          <EventButton
+                            key={bar.id}
+                            event={bar.event}
+                            accessibleName={`${monthBarLabel(bar.event.data)}, ${bar.event.calendar.title}`}
+                            className={`cal-month-bar${bar.continuesBefore ? " cal-continues-before" : ""}${bar.continuesAfter ? " cal-continues-after" : ""}`}
+                            style={
+                              {
+                                "--cal-bar-span": bar.span,
+                                "--cal-event-lane": bar.lane,
+                              } as CSSProperties
+                            }
+                            tabIndex={
+                              occursOn(bar.event.data, focused) &&
+                              focused >= week.startDate &&
+                              focused < addDays(week.startDate, 7)
+                                ? 0
+                                : -1
+                            }
+                            day={() =>
+                              root.current?.querySelector<HTMLElement>(`[data-day="${focused}"]`) ??
+                              undefined
+                            }
+                            drag={drag?.source(bar.event, "month", monthOrigin(cell.date))}
+                          />
+                        ))}
+                    {!phone && (
+                      <div className="cal-month-timed">
+                        {cell.timed.map((event) => (
                           <EventButton
                             key={event.id}
                             event={event}
-                            day={() =>
-                              root.current?.querySelector<HTMLElement>(
-                                `[data-day="${cell.date}"]`,
-                              ) ?? undefined
-                            }
+                            className="cal-month-chip"
+                            chip
+                            tabIndex={focused === cell.date ? 0 : -1}
+                            drag={drag?.source(event, "month", monthOrigin(cell.date))}
                           />
                         ))}
-                      </PopoverContent>
-                    </Popover>
-                  )}
-                </td>
-              );
-            })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
+                        {cell.tasks.map((task) => (
+                          <TaskChip
+                            key={task.url}
+                            task={task}
+                            tabIndex={focused === cell.date ? 0 : -1}
+                          />
+                        ))}
+                      </div>
+                    )}
+                    {target && <DragGhost drag={ghost} />}
+                    {cell.hidden > 0 && !phone && (
+                      <Popover>
+                        <PopoverTrigger asChild>
+                          <button
+                            type="button"
+                            className="cal-more"
+                            tabIndex={focused === cell.date ? 0 : -1}
+                            aria-label={`${cell.hidden} more ${cell.due.length > cell.tasks.length ? "events and tasks" : "events"} on ${label}`}
+                          >{`+${cell.hidden} more`}</button>
+                        </PopoverTrigger>
+                        <PopoverContent
+                          className="cal-overflow"
+                          aria-label={`Events on ${label}`}
+                          onInteractOutside={(event) => {
+                            if (selected) event.preventDefault();
+                          }}
+                          onEscapeKeyDown={(event) => {
+                            if (selected) {
+                              event.preventDefault();
+                              closeEvent();
+                            }
+                          }}
+                        >
+                          <h2>{label}</h2>
+                          <Link href={calendarHref("day", cell.date)}>Open day</Link>
+                          {dayEvents.map((event) => (
+                            <EventButton
+                              key={event.id}
+                              event={event}
+                              day={() =>
+                                root.current?.querySelector<HTMLElement>(
+                                  `[data-day="${cell.date}"]`,
+                                ) ?? undefined
+                              }
+                            />
+                          ))}
+                          {cell.due.map((task) => (
+                            <TaskChip key={task.url} task={task} />
+                          ))}
+                        </PopoverContent>
+                      </Popover>
+                    )}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {phone && (
+        <section
+          id="cal-month-agenda"
+          className="cal-month-agenda"
+          aria-label={`Events on ${agendaLabel}`}
+        >
+          <h2 aria-live="polite">{agendaLabel}</h2>
+          {events
+            .filter((event) => occursOn(event.data, agendaDay))
+            .map((event) => (
+              <EventButton
+                key={event.id}
+                event={event}
+                // Mirrors the visible "time · calendar" text so the name contains it; the range follows.
+                accessibleName={`${event.data.name}, ${eventTime(event.data)} · ${event.calendar.title}, ${monthRangeLabel(event.data)}`}
+                day={() =>
+                  root.current?.querySelector<HTMLElement>(`[data-day="${agendaDay}"]`) ?? undefined
+                }
+              />
+            ))}
+          {dayTasks.map((task) => (
+            <TaskChip key={task.url} task={task} />
+          ))}
+          {!dayTasks.length && !events.some((event) => occursOn(event.data, agendaDay)) && (
+            <p className="cal-muted">Nothing planned</p>
+          )}
+          <Link href={calendarHref("day", agendaDay)}>Open day</Link>
+        </section>
+      )}
+    </>
   );
 }
-function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day" }) {
+const longDay = (day: string) =>
+  new Intl.DateTimeFormat(dateLocale(), { weekday: "long", day: "numeric", month: "long" }).format(
+    localDate(day),
+  );
+const slotTime = (slot: number) =>
+  `${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`;
+/**
+ * Drag over empty half-hours to choose a new event's length. Mouse and pen only: on touch the
+ * same movement scrolls. A press without a drag stays a click, which opens an hour.
+ */
+function useSlotDrag(finish: (day: string, from: number, to: number, anchor: HTMLElement) => void) {
+  const [range, setRange] = useState<{ day: string; from: number; to: number }>();
+  const stop = useRef<() => void>(undefined);
+  useEffect(() => () => stop.current?.(), []);
+  return {
+    range,
+    begin: (event: ReactPointerEvent<HTMLElement>, day: string, slot: number) => {
+      if (event.button !== 0 || event.pointerType === "touch" || !event.isPrimary) return;
+      const anchor = event.currentTarget;
+      const y0 = event.clientY;
+      let current: { day: string; from: number; to: number } | undefined;
+      const move = (next: PointerEvent) => {
+        if (!current && Math.abs(next.clientY - y0) < 8) return;
+        // Measured from the pressed cell, which moves with the grid when it scrolls.
+        const offset = next.clientY - anchor.getBoundingClientRect().top;
+        const other = Math.max(0, Math.min(47, slot + Math.floor(offset / 24)));
+        current = { day, from: Math.min(slot, other), to: Math.max(slot, other) };
+        setRange(current);
+      };
+      const end = (chosen: boolean) => {
+        stop.current?.();
+        setRange(undefined);
+        if (chosen && current && current.to > current.from)
+          finish(current.day, current.from, current.to, anchor);
+      };
+      const up = () => end(true);
+      const cancel = () => end(false);
+      const key = (pressed: globalThis.KeyboardEvent) => {
+        if (pressed.key === "Escape") cancel();
+      };
+      stop.current = () => {
+        removeEventListener("pointermove", move);
+        removeEventListener("pointerup", up);
+        removeEventListener("pointercancel", cancel);
+        removeEventListener("keydown", key);
+      };
+      addEventListener("pointermove", move);
+      addEventListener("pointerup", up);
+      addEventListener("pointercancel", cancel);
+      addEventListener("keydown", key);
+    },
+  };
+}
+/** Rows of the all-day band, and how many tasks a day shows in it. */
+const BAND_ROW = 26;
+const DAY_TASKS = 3;
+function TimeView({
+  events,
+  tasks,
+  view,
+}: {
+  events: Occurrence[];
+  tasks: DueTask[];
+  view: "week" | "day";
+}) {
   const { date, navigate, weekStart } = useCalendarNavigation();
   const editing = useCalendarEditing();
   const openSlot = (day: string, slot: number, anchor: HTMLElement) => {
@@ -300,6 +708,13 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     start.setMinutes(slot * 30);
     editing?.openQuick(start, new Date(+start + 3600000), anchor);
   };
+  const slotDrag = useSlotDrag((day, from, to, anchor) => {
+    const start = localDate(day);
+    start.setMinutes(from * 30);
+    const end = localDate(day);
+    end.setMinutes((to + 1) * 30);
+    editing?.openQuick(start, end, anchor);
+  });
   const range = visibleRange(view, date, weekStart);
   const count = view === "week" ? 7 : 1;
   const days = Array.from({ length: count }, (_, i) => addDays(range.from, i));
@@ -312,25 +727,43 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     })),
     count,
   );
-  const allDay = events.filter((e) => typeof e.data.start === "string");
+  /** What a half-hour of the grid is taken by. */
+  const eventsAt = (day: number, slot: number) =>
+    projected
+      .filter((e) => e.day === day && e.startMinute < (slot + 1) * 30 && e.endMinute > slot * 30)
+      .map((e) => e.event.data.name);
+  const allDay = events.filter((e) => spansDays(e.data));
   const bars = layoutAllDayEvents(
-    allDay.map((event) => ({
-      id: event.id,
-      startDate: event.data.start as string,
-      endDate:
-        typeof event.data.end === "string"
-          ? event.data.end
-          : addDays(event.data.start as string, 1),
-    })),
+    allDay.map((event) => ({ id: event.id, ...monthEventRange(event.data) })),
     range.from,
     count,
+  );
+  // A day's tasks go under its own events, so a long event elsewhere does not push them down.
+  const bands = days.map((day, index) => ({
+    day,
+    lanes: bars.bars.reduce(
+      (lanes, bar) =>
+        bar.column <= index && index < bar.column + bar.span
+          ? Math.max(lanes, bar.lane + 1)
+          : lanes,
+      0,
+    ),
+    tasks: tasks.filter((task) => dateKey(task.due) === day),
+  }));
+  const bandRows = Math.max(
+    1,
+    ...bands.map(({ lanes, tasks: due }) => lanes + Math.min(due.length, DAY_TASKS)),
   );
   const [focus, setFocus] = useState({ day: date, slot: 14 });
   const [eventMode, setEventMode] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
-  const scrolled = useRef(false);
   const grid = useRef<HTMLDivElement>(null);
-  const { focusRequest } = useCalendarState();
+  const { focusRequest, session } = useCalendarState();
+  const [secondZone] = useSecondZone(session.webId);
+  // The column follows the selected day; a clock change elsewhere in the week is noted.
+  const second = secondZoneColumn(days, date, secondZone);
+  const secondHours = second?.hours;
+  const gutter = secondHours ? 96 : 48;
   const drag = useEventDrag();
   const ghost = drag?.active && drag.active.surface !== "month" ? drag.active : undefined;
   const ghostSegments =
@@ -340,16 +773,7 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
   const ghostBar =
     ghost?.surface === "all-day"
       ? layoutAllDayEvents(
-          [
-            {
-              id: ghost.occurrence.id,
-              startDate: ghost.preview.start as string,
-              endDate:
-                typeof ghost.preview.end === "string"
-                  ? ghost.preview.end
-                  : addDays(ghost.preview.start as string, 1),
-            },
-          ],
+          [{ id: ghost.occurrence.id, ...monthEventRange(ghost.preview) }],
           range.from,
           count,
         ).bars[0]
@@ -376,14 +800,16 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     const timer = setInterval(() => setNow(new Date()), 60000);
     return () => clearInterval(timer);
   }, []);
-  useEffect(() => {
-    const first = events
-      .filter((e) => e.data.start instanceof Date)
-      .map((e) => (e.data.start as Date).getHours());
-    if (scrolled.current) return;
-    scrolled.current = true;
-    if (scroll.current) scroll.current.scrollTop = Math.min(7, ...first) * 48;
-  }, [events]);
+  // Open near now, or near the first event, with the chosen day in sight on a narrow screen.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: only the first layout is scrolled; later changes keep the person's place
+  useLayoutEffect(() => {
+    const element = scroll.current;
+    if (!element) return;
+    element.scrollTop = openingMinute(events, days, new Date()) * PX_PER_MINUTE;
+    const column = columns()[days.indexOf(date)];
+    if (column && element.scrollWidth > element.clientWidth)
+      element.scrollLeft = days.indexOf(date) * column.width;
+  }, []);
   useEffect(() => {
     const request = focusRequest.current;
     if (request?.view === view) {
@@ -436,36 +862,66 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     <div
       ref={scroll}
       className={`cal-time-scroll cal-time-${view}`}
+      style={{ "--cal-gutter": `${gutter}px` } as CSSProperties}
       onFocusCapture={(event) => {
-        if ((event.target as HTMLElement).closest("button.cal-event")) setEventMode(true);
+        const target = event.target as HTMLElement;
+        if (!target.closest("button.cal-event")) return;
+        setEventMode(true);
+        // Tab goes on through this event's own day, however the event came to have focus.
+        const day = target.closest<HTMLElement>("[data-event-day]")?.dataset.eventDay;
+        if (day) setFocus((current) => (current.day === day ? current : { ...current, day }));
       }}
       onBlurCapture={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setEventMode(false);
       }}
     >
-      <div className="cal-time-content" style={{ minWidth: count * 88 + 48 }}>
+      <div className="cal-time-content" style={{ minWidth: count * 88 + gutter }}>
         <div
           className="cal-time-header"
-          style={{ gridTemplateColumns: `48px repeat(${count}, minmax(88px, 1fr))` }}
+          style={{ gridTemplateColumns: `${gutter}px repeat(${count}, minmax(88px, 1fr))` }}
         >
-          <span className="cal-zone" title={Intl.DateTimeFormat().resolvedOptions().timeZone}>
-            Time
-          </span>
+          {second ? (
+            <span
+              className="cal-zone cal-two-zones"
+              {...(second.note ? { title: second.note } : {})}
+            >
+              <span className="sr-only">{second.label}</span>
+              <span className="cal-second-name" title={secondZone} aria-hidden="true">
+                {second.names[0]}
+              </span>
+              <span title={localZone()} aria-hidden="true">
+                {second.names[1]}
+              </span>
+              {second.short && (
+                <span className="cal-zone-note" aria-hidden="true">
+                  {second.short}
+                </span>
+              )}
+            </span>
+          ) : (
+            <span className="cal-zone" title={localZone()}>
+              Time
+            </span>
+          )}
           {days.map((day) => (
             <Link
               key={day}
               href={calendarHref("day", day)}
               aria-current={day === dateKey(now) ? "date" : undefined}
             >
-              {new Intl.DateTimeFormat("en-GB", { weekday: "short", day: "numeric" }).format(
-                localDate(day),
-              )}
+              {/* The space keeps the link's name in words: "Wed 23". */}
+              <span className="cal-weekday">
+                {new Intl.DateTimeFormat(dateLocale(), { weekday: "short" }).format(
+                  localDate(day),
+                )}{" "}
+              </span>
+              <span className="cal-header-number">{localDate(day).getDate()}</span>
             </Link>
           ))}
         </div>
         <div className="cal-all-day">
           <span className="cal-gutter-label">All day</span>
-          <div className="cal-all-day-events" style={{ height: Math.max(32, bars.laneCount * 30) }}>
+          <div className="cal-all-day-events" style={{ height: bandRows * BAND_ROW + 4 }}>
             <div
               className="cal-all-day-slots"
               style={{ gridTemplateColumns: `repeat(${count}, 1fr)` }}
@@ -474,7 +930,9 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                 <button
                   type="button"
                   key={day}
-                  aria-label={`Create all-day event on ${day}`}
+                  data-all-day={day}
+                  data-today={day === dateKey(now) || undefined}
+                  aria-label={`New all-day event on ${longDay(day)}`}
                   onClick={(event) => editing?.openQuick(day, addDays(day, 1), event.currentTarget)}
                 />
               ))}
@@ -490,20 +948,36 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                   style={{
                     left: `${bar.left * 100}%`,
                     width: `${bar.width * 100}%`,
-                    top: bar.lane * 30,
+                    top: bar.lane * BAND_ROW + 2,
                   }}
                   drag={drag?.source(event, "all-day", allDayOrigin)}
                 />
               );
             })}
+            {bands.map(
+              (band, index) =>
+                band.tasks.length > 0 && (
+                  <div
+                    key={band.day}
+                    className="cal-day-tasks"
+                    style={{
+                      left: `${(index / count) * 100}%`,
+                      width: `${100 / count}%`,
+                      top: band.lanes * BAND_ROW + 2,
+                    }}
+                  >
+                    <DayTasks tasks={band.tasks} day={longDay(band.day)} limit={DAY_TASKS} />
+                  </div>
+                ),
+            )}
             {ghost && ghostBar && (
               <DragGhost
                 drag={ghost}
                 style={{
                   left: `${ghostBar.left * 100}%`,
                   width: `${ghostBar.width * 100}%`,
-                  top: 0,
-                  height: 26,
+                  top: 2,
+                  height: BAND_ROW - 2,
                 }}
               />
             )}
@@ -513,7 +987,15 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
           <div className="cal-hour-gutter" aria-hidden="true">
             {Array.from({ length: 24 }, (_, hour) => (
               <span key={String(hour)} style={{ top: hour * 48 }}>
-                {String(hour).padStart(2, "0")}:00
+                {secondHours && (
+                  <span className="cal-second-hour">
+                    {clockLabel(secondHours[hour]?.time ?? "")}
+                    {secondHours[hour]?.dayOffset ? (
+                      <sup>{secondHours[hour].dayOffset > 0 ? "+1" : "−1"}</sup>
+                    ) : null}
+                  </span>
+                )}
+                <span>{clockLabel(slotTime(hour * 2))}</span>
               </span>
             ))}
           </div>
@@ -527,7 +1009,7 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
             <tbody>
               {Array.from({ length: 48 }, (_, slot) => (
                 <tr className="cal-slot-row" key={String(slot)}>
-                  {days.map((day) => (
+                  {days.map((day, index) => (
                     <td
                       // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: focusable cell in an interactive ARIA grid
                       role="gridcell"
@@ -535,13 +1017,18 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                       className="cal-slot"
                       data-slot={`${day}:${slot}`}
                       tabIndex={!eventMode && focus.day === day && focus.slot === slot ? 0 : -1}
-                      aria-label={`${new Intl.DateTimeFormat("en-GB", { weekday: "long", day: "numeric", month: "long" }).format(localDate(day))}, ${String(Math.floor(slot / 2)).padStart(2, "0")}:${slot % 2 ? "30" : "00"}`}
+                      aria-label={[
+                        longDay(day),
+                        clockLabel(slotTime(slot)),
+                        ...eventsAt(index, slot),
+                      ].join(", ")}
                       onFocus={() => {
                         setFocus({ day, slot });
                         setEventMode(false);
                       }}
                       onKeyDown={(event) => move(event, day, slot)}
                       onClick={(event) => openSlot(day, slot, event.currentTarget)}
+                      onPointerDown={(event) => slotDrag.begin(event, day, slot)}
                     />
                   ))}
                 </tr>
@@ -553,7 +1040,12 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
             style={{ gridTemplateColumns: `repeat(${count}, minmax(88px, 1fr))` }}
           >
             {days.map((day, index) => (
-              <div className="cal-event-day" data-event-day={day} key={day}>
+              <div
+                className="cal-event-day"
+                data-event-day={day}
+                data-today={day === dateKey(now) || undefined}
+                key={day}
+              >
                 {placements
                   .filter((p) => p.day === index)
                   .map((placement) => {
@@ -578,6 +1070,18 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
                       />
                     );
                   })}
+                {slotDrag.range?.day === day && (
+                  <div
+                    className="cal-drag-ghost"
+                    aria-hidden="true"
+                    style={{
+                      top: slotDrag.range.from * 24,
+                      height: (slotDrag.range.to - slotDrag.range.from + 1) * 24,
+                    }}
+                  >
+                    New event
+                  </div>
+                )}
                 {ghost &&
                   ghostSegments
                     .filter((segment) => segment.day === index)
@@ -610,27 +1114,27 @@ function TimeView({ events, view }: { events: Occurrence[]; view: "week" | "day"
     </div>
   );
 }
-function Agenda({
+export function Agenda({
   events,
+  tasks,
   from,
   to,
   incomplete,
 }: {
   events: Occurrence[];
+  tasks: DueTask[];
   from: string;
   to: string;
   incomplete: boolean;
 }) {
-  const groups = agendaGroups(events, from, to);
+  const groups = agendaGroups(events, from, to, tasks);
   return (
     <div className="cal-agenda">
-      {groups.length === 0 && !incomplete && (
-        <EmptyState title="No events" body="There are no events in this date range." />
-      )}
-      {groups.map(({ day, events: dayEvents }) => (
-        <section key={day}>
+      {groups.length === 0 && !incomplete && <CalendarEmptyRange from={from} to={to} />}
+      {groups.map(({ day, events: dayEvents, tasks: dayTasks }) => (
+        <section key={day} data-today={day === dateKey(new Date()) || undefined}>
           <h2>
-            {new Intl.DateTimeFormat("en-GB", {
+            {new Intl.DateTimeFormat(dateLocale(), {
               weekday: "long",
               day: "numeric",
               month: "long",
@@ -639,41 +1143,142 @@ function Agenda({
           {dayEvents.map((event) => (
             <EventButton key={event.id} event={event} />
           ))}
+          {dayTasks.map((task) => (
+            <TaskChip key={task.url} task={task} />
+          ))}
         </section>
       ))}
     </div>
   );
 }
-export function CalendarScreen({ view }: { view: CalendarView }) {
+const NO_TASKS: DueTask[] = [];
+const NO_EVENTS: Occurrence[] = [];
+export function CalendarScreen({
+  view,
+  background = false,
+}: {
+  view: CalendarView;
+  /** Behind the editor, where it never takes focus. */
+  background?: boolean;
+}) {
   const { date, weekStart } = useCalendarNavigation();
   const [agendaDays, setAgendaDays] = useState(30);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new anchor resets pagination
   useEffect(() => setAgendaDays(30), [date]);
   const range = visibleRange(view, date, weekStart, agendaDays);
   const calendars = useCalendars();
+  const { shared, hosted, returnPlace, savedEvent, setSavedEvent, prefs, setPrefs } =
+    useCalendarState();
   const state = useEventsInRange(range.from, range.to);
+  const root = useRef<HTMLDivElement>(null);
+  // Back from the editor: on to the event, or to its day and time, unless the person has moved on.
+  // A frame later, because the month first measures itself and then may show less.
+  useEffect(() => {
+    if (background || !returnPlace.current || state.status !== "ready") return;
+    const frame = requestAnimationFrame(() => {
+      const place = returnPlace.current;
+      returnPlace.current = undefined;
+      if (movedOn() && document.activeElement?.id !== "main-content") return;
+      const target = place && root.current && findReturnPlace(root.current, place);
+      // An event just saved is brought into sight below, all of it.
+      if (target) target.focus({ preventScroll: Boolean(savedEvent && target.dataset.occurrence) });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [background, returnPlace, savedEvent, state.status]);
+  // An event just saved is shown where it is, or the message about it says how to get there.
+  const router = useRouter();
+  useEffect(() => {
+    if (background || !savedEvent || state.status !== "ready") return;
+    const frame = requestAnimationFrame(() => {
+      if (!root.current) return;
+      const place = savedPlace(savedEvent, range, prefs.hidden);
+      if (place === "gone") {
+        setSavedEvent(undefined);
+        return;
+      }
+      const event = findEvent(root.current, savedEvent);
+      if (event || place === "here") {
+        const { name, start } = savedEvent;
+        const loaded = state.events.some(
+          ({ data }) => data.name === name && +new Date(data.start) === +new Date(start),
+        );
+        // Still on its way into the view.
+        if (!event && !loaded) return;
+        // A full day of the month has it behind "+2 more".
+        const target = event ?? findReturnPlace(root.current, savedEvent);
+        if (target) {
+          bringIntoSight(target);
+          if (savedEvent.asked) {
+            target.focus({ preventScroll: true });
+            // The message it was asked from hands focus back to where it was as it loses it.
+            if (document.activeElement !== target) target.focus({ preventScroll: true });
+          }
+        }
+        setSavedEvent(undefined);
+        return;
+      }
+      // Asked for from the message: the view is on its way there.
+      if (savedEvent.asked) return;
+      const show = () => setSavedEvent({ ...savedEvent, at: Date.now(), asked: true });
+      const hidden = place === "hidden";
+      const { invite, inviteNote } = savedEvent;
+      setSavedEvent(undefined);
+      toast(hidden ? "Event saved in a hidden calendar" : "Event saved", {
+        description: savedEvent.when,
+        duration: 10_000,
+        // An event in sight has the same offer in its details.
+        ...(invite && {
+          cancel: {
+            label: "Invite",
+            onClick: () => {
+              router.push(invite);
+              if (inviteNote) toast(inviteNote, { duration: 10_000 });
+            },
+          },
+        }),
+        action: {
+          label: hidden ? "Show calendar" : "View",
+          onClick: () => {
+            if (hidden)
+              setPrefs((current) => ({
+                ...current,
+                hidden: current.hidden.filter((url) => url !== savedEvent.calendar),
+              }));
+            router.push(calendarHref(view, dateKey(savedEvent.start)));
+            show();
+          },
+        },
+      });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [background, savedEvent, setSavedEvent, state, range, prefs.hidden, setPrefs, router, view]);
+  const due = useDueTasks(range.from, range.to);
+  const tasks = due.status === "ready" ? due.tasks : NO_TASKS;
   return (
     <CalendarDragProvider>
-      <div className="cal-screen">
+      <div className="cal-screen" ref={root}>
         <CalendarWarnings state={state} />
+        <TasksNotice state={due} retry={due.retry} />
+        <HostedNotice />
         {renderAsync({
           loading: (calendars.status === "loading" ||
             (calendars.status === "ready" && state.status === "loading")) && (
             <LoadingSkeleton preset="grid" label="Loading events" />
           ),
           error:
-            calendars.status === "error" || state.status === "error" ? (
-              <ErrorState error="unreachable" actions={{ retry: calendars.reload }} />
+            calendars.status === "error" ? (
+              <CalendarLoadError error={calendars.error} retry={state.reload} />
+            ) : state.status === "error" ? (
+              <CalendarLoadError error={state.error} retry={state.reload} />
             ) : undefined,
           empty:
             calendars.status === "ready" &&
             calendars.calendars.length === 0 &&
+            calendars.imported.length === 0 &&
+            shared.rows.length === 0 &&
+            !hosted.calendar &&
             !calendars.warnings.length ? (
-              <EmptyState
-                title="Your calendar starts here"
-                body="Create a calendar to keep your events together."
-                primaryAction={<CreateCalendar />}
-              />
+              <CalendarFirstRun date={date} view={view} />
             ) : undefined,
           children: () =>
             state.status === "ready" && (
@@ -682,11 +1287,12 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
                   {state.events.length} events loaded
                 </div>
                 {view === "month" ? (
-                  <MonthView events={state.events} />
+                  <MonthView events={state.events} tasks={tasks} />
                 ) : view === "agenda" ? (
                   <>
                     <Agenda
                       events={state.events}
+                      tasks={tasks}
                       from={range.from}
                       to={range.to}
                       incomplete={Boolean(state.warnings.length)}
@@ -700,7 +1306,12 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
                     </Button>
                   </>
                 ) : (
-                  <TimeView key={`${view}:${range.from}`} events={state.events} view={view} />
+                  <TimeView
+                    key={`${view}:${range.from}`}
+                    events={state.events}
+                    tasks={tasks}
+                    view={view}
+                  />
                 )}
               </>
             ),
@@ -709,64 +1320,97 @@ export function CalendarScreen({ view }: { view: CalendarView }) {
     </CalendarDragProvider>
   );
 }
+/** One status region for every calendar that failed, with one Retry (PR 616 review F8). */
 function CalendarWarnings({ state }: { state: ReturnType<typeof useEventsInRange> }) {
+  if (state.status !== "ready" || !state.warnings.length) return null;
   return (
-    state.status === "ready" &&
-    state.warnings.map((warning, index) => (
-      <div className="cal-warning" role="status" key={String(index)}>
-        {warning.title}.{" "}
-        <Button variant="ghost" onClick={state.reload}>
-          Retry
-        </Button>
-      </div>
-    ))
+    <div className="cal-warning" role="status">
+      {[...new Set(state.warnings.map((warning) => warning.title))].map((title) => (
+        <p key={title}>{title}.</p>
+      ))}
+      <p>Some events may be missing. Check your connection and try again.</p>
+      <Button variant="ghost" onClick={state.reload}>
+        Retry
+      </Button>
+    </div>
   );
 }
 export function CalendarSearch() {
   const params = useSearchParams();
   const { date } = useCalendarNavigation();
-  const q = params.get("q")?.trim().toLocaleLowerCase() ?? "";
+  const q = params.get("q")?.trim() ?? "";
   const from = addMonths(date, -6);
   const to = addMonths(date, 6);
   const state = useEventsInRange(from, to);
-  const format = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium" });
-  const matches =
-    state.status === "ready"
-      ? state.events.filter((e) =>
-          [e.data.name, e.data.location, e.data.description].some((v) =>
-            v?.toLocaleLowerCase().includes(q),
-          ),
-        )
-      : [];
+  const format = new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium" });
+  const dayFormat = new Intl.DateTimeFormat(dateLocale(), {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+  const events = state.status === "ready" ? state.events : NO_EVENTS;
+  const found = useMemo(() => searchEvents(events, q, new Date()), [events, q]);
+  const days = (heading: string, groups: SearchDay[]) =>
+    groups.length > 0 && (
+      <section>
+        <h2>{heading}</h2>
+        {groups.map(({ day, events }) => (
+          <div className="cal-search-day" key={day}>
+            <h3>{dayFormat.format(localDate(day)).replace(",", "")}</h3>
+            <div>
+              {events.map((event) => (
+                <EventButton
+                  key={event.id}
+                  event={event}
+                  note={
+                    event.data.recurrence
+                      ? recurrenceSummary(event.data.recurrence)
+                      : monthRangeLabel(event.data).includes("–")
+                        ? monthRangeLabel(event.data)
+                        : undefined
+                  }
+                />
+              ))}
+            </div>
+          </div>
+        ))}
+      </section>
+    );
+  if (!q)
+    return (
+      <p className="cal-search-results">
+        Search for an event by its name, its place or what its description says.
+      </p>
+    );
   return (
     <div className="cal-search-results">
-      <p>
-        Searching events from {format.format(localDate(from))} to {format.format(localDate(to))}
-      </p>
       <CalendarWarnings state={state} />
+      <HostedNotice />
       {renderAsync({
         loading: state.status === "loading" && <LoadingSkeleton />,
         error: state.status === "error" && (
-          <ErrorState error="unreachable" actions={{ retry: state.reload }} />
+          <CalendarLoadError error={state.error} retry={state.reload} />
         ),
-        empty: state.status === "ready" && !state.warnings.length && !matches.length && (
-          <EmptyState variant="no-results" query={q} />
+        empty: state.status === "ready" && !state.warnings.length && !found.count && (
+          <EmptyState variant="no-results" query={q} headingLevel={2} />
         ),
         children: (
           <>
-            <p role="status">{matches.length} results loaded</p>
+            <p role="status">
+              {found.count} {found.count === 1 ? "event" : "events"} found
+            </p>
             {state.status === "ready" && Boolean(state.warnings.length) && (
               <p>Search results may be incomplete.</p>
             )}
-            {matches.map((event) => (
-              <div key={event.id}>
-                <p>{format.format(localDate(dateKey(event.data.start)))}</p>
-                <EventButton event={event} />
-              </div>
-            ))}
+            {days("Coming up", found.upcoming)}
+            {days("Earlier", found.earlier)}
           </>
         ),
       })}
+      <p className="cal-muted">
+        Searching events from {format.format(localDate(from))} to {format.format(localDate(to))}
+      </p>
     </div>
   );
 }

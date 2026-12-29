@@ -38,6 +38,14 @@ describe("buffered N3 parsing", () => {
     expect(quad?.graph.value).toBe(graph);
   });
 
+  it("honors cancellation between synchronous parsing and promise settlement", async () => {
+    const controller = new AbortController();
+    const pending = parseRdf('<urn:s> <urn:p> "x" .', "text/turtle", { signal: controller.signal });
+    const reason = new Error("superseded");
+    controller.abort(reason);
+    await expect(pending).rejects.toBe(reason);
+  });
+
   it("keeps structured errors for malformed buffered Turtle", async () => {
     await expect(
       parseRdf("not valid turtle .", "text/turtle", { baseIRI: "https://pod.example/doc" }),

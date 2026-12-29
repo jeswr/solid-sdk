@@ -2,9 +2,12 @@
 import { googlePhotosAdapter } from "@jeswr/pod-connectors/adapters/google-photos";
 import { demoImport, TEST_POD_ROOT } from "@jeswr/pod-connectors/testing";
 import { describe, expect, it } from "vitest";
-import { listLibrary, saveKeywords } from "../src/apps/photos/lib/data/library";
+import { listLibrary, savePhotoChanges } from "../src/apps/photos/lib/data/library";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
+
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
 
 const ROOT = TEST_POD_ROOT;
 const SOURCE = `${ROOT}integrations/google-photos/media/`;
@@ -32,7 +35,7 @@ async function setup() {
   return {
     pod,
     requests,
-    io: photoDataStorage(fetch, ROOT),
+    io: photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly }),
     intercept: (value: typeof intercept) => {
       intercept = value;
     },
@@ -59,21 +62,25 @@ describe("Google Photos read-only source", () => {
     expect(library.failures).toEqual([]);
     expect(library.items.map((photo) => photo.name)).toEqual([
       "Native photo",
+      "VID_1003.mp4",
       "IMG_4822.heic",
       "IMG_4821.jpg",
     ]);
     expect(library.groups.map((group) => group.key)).toEqual([
       "2026-11-01",
+      "2026-05-22",
       "2026-05-21",
       "2026-05-20",
     ]);
     const imported = library.items.filter((photo) => photo.source === "google-photos");
-    expect(imported).toHaveLength(2);
+    expect(imported).toHaveLength(3);
     for (const photo of imported) {
       expect(photo).toMatchObject({ url: DOCUMENT, readOnly: true });
-      await expect(saveKeywords(s.io, photo, ["unchanged"])).rejects.toThrow("read-only");
+      await expect(savePhotoChanges(s.io, photo, { keywords: ["unchanged"] })).rejects.toThrow(
+        "read-only",
+      );
     }
-    expect(imported[1]?.exif).toMatchObject({ pixelWidth: 4032, pixelHeight: 3024 });
+    expect(imported[2]?.exif).toMatchObject({ pixelWidth: 4032, pixelHeight: 3024 });
     expect(
       s.requests.every(
         (request) =>
@@ -90,18 +97,29 @@ describe("Google Photos read-only source", () => {
       body: "invalid RDF",
     });
     const partial = await listLibrary(s.io);
-    expect(partial.items).toHaveLength(2);
+    expect(partial.items).toHaveLength(3);
     expect(partial.failures.map((failure) => failure.url)).toEqual([`${SOURCE}broken.ttl`]);
     s.intercept((url) => (url === SOURCE ? new Response(null, { status: 403 }) : undefined));
     expect((await listLibrary(s.io)).failures).toMatchObject([
       { url: SOURCE, error: { status: 403 } },
     ]);
     const missing = createDemoPod({ root: ROOT });
-    expect(await listLibrary(photoDataStorage(missing.fetch, ROOT))).toEqual({
+    expect(
+      await listLibrary(photoDataStorage(missing.fetch, ROOT, { verifyDestination: ownerOnly })),
+    ).toEqual({
       items: [],
       failures: [],
       groups: [],
     });
+  });
+  it("raises a failed import listing only after the user's own photos were read", async () => {
+    const { io, requests } = await setup();
+    const googlePhotos = {
+      ...(io.googlePhotos as NonNullable<typeof io.googlePhotos>),
+      listPhotos: () => Promise.reject(new Error("import unavailable")),
+    };
+    await expect(listLibrary({ ...io, googlePhotos })).rejects.toThrow("import unavailable");
+    expect(requests.map(({ url }) => url)).toContain(`${io.root}items/`);
   });
   it.each([
     SOURCE,

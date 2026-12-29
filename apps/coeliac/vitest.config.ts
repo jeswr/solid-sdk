@@ -8,6 +8,9 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
+    // `@jeswr/solid-offline/react` would otherwise load its own React 18 dev copy (Next
+    // aliases React to its bundled copy in the build, so only tests need this).
+    dedupe: ["react", "react-dom"],
   },
   test: {
     environment: "jsdom",

@@ -2,6 +2,14 @@
 import type { CategoryRule, ImportedTransaction } from "./types";
 import { compareAmounts, parseAmount } from "./values";
 
+const WORD = /[\p{L}\p{M}\p{N}]/u;
+/** True when `words` stands on its own in `text`: "rent" is in "Rent, May" but not in "Trent". */
+function holdsWords(text: string, words: string): boolean {
+  for (let at = text.indexOf(words); at >= 0; at = text.indexOf(words, at + 1))
+    if (!WORD.test(text[at - 1] ?? "") && !WORD.test(text[at + words.length] ?? "")) return true;
+  return false;
+}
+
 function matchesDescription(
   value: string,
   matcher: NonNullable<CategoryRule["description"]>,
@@ -9,6 +17,8 @@ function matchesDescription(
   const haystack = matcher.caseSensitive ? value : value.toLowerCase();
   const needle = matcher.caseSensitive ? matcher.value : matcher.value.toLowerCase();
   switch (matcher.match) {
+    case "word":
+      return holdsWords(haystack, needle);
     case "contains":
       return haystack.includes(needle);
     case "equals":
@@ -59,6 +69,7 @@ export function categoriseTransactions(
         return false;
       return true;
     });
-    return rule ? { ...transaction, category: rule.category } : { ...transaction };
+    if (!rule) return { ...transaction };
+    return { ...transaction, category: rule.category, ...(rule.guess && { suggested: true }) };
   });
 }

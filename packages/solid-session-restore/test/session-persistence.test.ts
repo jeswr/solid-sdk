@@ -158,6 +158,21 @@ describe("indexedDbAvailable", () => {
     expect(indexedDbAvailable()).toBe(false);
   });
 
+  it("is false when the browser denies access to the factory", () => {
+    Object.defineProperty(globalThis, "indexedDB", {
+      configurable: true,
+      get() {
+        throw new DOMException("Storage unavailable", "SecurityError");
+      },
+    });
+    expect(indexedDbAvailable()).toBe(false);
+  });
+
+  it.each([null, {}, { open: false }])("is false for an unusable factory %j", (value) => {
+    Object.defineProperty(globalThis, "indexedDB", { configurable: true, value });
+    expect(indexedDbAvailable()).toBe(false);
+  });
+
   it("is true when an IndexedDB exists", () => {
     (globalThis as { indexedDB?: unknown }).indexedDB =
       new FakeIDBFactory() as unknown as IDBFactory;

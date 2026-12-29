@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { buildReply, htmlSafeJson } from "./reply.js";
 
@@ -128,5 +130,30 @@ describe("htmlSafeJson", () => {
     expect(out).toContain("\\u2029");
     // Still valid JSON, and parses back to the original value.
     expect(JSON.parse(out)).toEqual({ a: "</x> \u0026\u2028\u2029" });
+  });
+});
+
+describe("buildReply wire golden (sst-ild.12 phase 1: no byte changes)", () => {
+  it("emits byte-identical JSON-LD for a fixed input", async () => {
+    const built = await buildReply({
+      inReplyTo: RAW,
+      dateSent: "2026-07-05T09:12:00Z",
+      sender: "https://agent.example/#me",
+      offeredTimes: [
+        { name: "Call", startTime: "2026-07-08T14:00:00Z", endTime: "2026-07-08T14:30:00Z" },
+        { startTime: "2026-07-09T10:00:00Z" },
+      ],
+    });
+    const golden = readFileSync(
+      new URL("./fixtures/wire/reply.golden.txt", import.meta.url),
+      "utf8",
+    );
+    // The fixture itself is pinned, so a regenerated golden shows up as a hash change.
+    expect(createHash("sha256").update(golden, "utf8").digest("hex")).toBe(
+      "6efcf432a903c307838dedc5006c8b35fbbacc60cde1a6bac461cbb80c7246f8",
+    );
+    expect(built.mimePart.body).toBe(golden);
+    expect(golden).toContain('"agentic": "https://w3id.org/jeswr/agentic#"');
+    expect(golden).not.toContain("jeswr.org/ns/agentic");
   });
 });

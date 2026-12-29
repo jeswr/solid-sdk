@@ -1,0 +1,173 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix journal: <https://jeswr.org/ns/journal#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/journal> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/journal/0.1.0> ;
+    owl:versionInfo "0.1.0" ;
+    dcterms:title "Journal"@en ;
+    dcterms:description "Private personal writing with standard CreativeWork metadata."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Journal. Version 0.1.0. https://jeswr.org/ns/journal" ;
+    dcterms:issued "2026-12-23"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-23"^^xsd:date ;
+    vann:preferredNamespacePrefix "journal" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/journal#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+<http://schema.org/CreativeWork> a owl:Class ;
+    rdfs:label "creative work"@en .
+
+journal:Entry a owl:Class ;
+    rdfs:label "Journal entry"@en ;
+    skos:definition "A creative work that is a person's private dated journal entry."@en ;
+    rdfs:subClassOf <http://schema.org/CreativeWork> ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/dateCreated> ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/dateModified> ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/headline> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/keywords> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/locationCreated> ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/image> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/articleBody> ;
+            owl:allValuesFrom journal:NonBlankText ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/articleBody> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/dateCreated> ;
+            owl:cardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/dateModified> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/headline> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://schema.org/locationCreated> ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/journal> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "journal-2#1" .
+
+#################################################################
+### Object properties
+#################################################################
+
+<http://schema.org/image> a owl:ObjectProperty ;
+    rdfs:label "image"@en .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+<http://schema.org/articleBody> a owl:DatatypeProperty ;
+    rdfs:label "article body"@en .
+
+<http://schema.org/dateCreated> a owl:DatatypeProperty ;
+    rdfs:label "date created"@en .
+
+<http://schema.org/dateModified> a owl:DatatypeProperty ;
+    rdfs:label "date modified"@en .
+
+<http://schema.org/headline> a owl:DatatypeProperty ;
+    rdfs:label "headline"@en .
+
+<http://schema.org/keywords> a owl:DatatypeProperty ;
+    rdfs:label "keywords"@en .
+
+<http://schema.org/locationCreated> a owl:DatatypeProperty ;
+    rdfs:label "location created"@en .
+
+journal:mood a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "mood"@en ;
+    skos:definition "How the writer felt when they wrote the entry."@en ;
+    rdfs:domain journal:Entry ;
+    rdfs:range journal:Mood ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/journal> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "journal-2#1" .
+
+journal:weather a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "weather"@en ;
+    skos:definition "The weather when the entry was written, in the writer's words."@en ;
+    rdfs:domain journal:Entry ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/journal> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "journal-2#1" .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:created a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:modified a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:title a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+journal:Mood a rdfs:Datatype ;
+    rdfs:label "mood value"@en ;
+    skos:definition "A name for how the writer felt."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:oneOf ( "awful" "bad" "okay" "good" "great" ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/journal> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "journal-2#1" .
+
+journal:NonBlankText a rdfs:Datatype ;
+    rdfs:label "non-blank text"@en ;
+    skos:definition "Text with at least one visible character."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:pattern "[\\s\\S]*\\S[\\s\\S]*" ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/journal> ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:provenance "journal-2#1" .

@@ -1,16 +1,10 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.6
 "use client";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-  IconButton,
-} from "@jeswr/suite-ui";
 import type { Editor } from "@tiptap/react";
-import { Table2 } from "lucide-react";
+/** Each command's name, what it does, and whether it can't be used with this selection. */
 export function tableCommands(editor: Editor) {
-  const actions: readonly [string, () => void][] = [
+  const actions: readonly [string, () => void, disabled?: boolean][] = [
     [
       "Add row above",
       () => {
@@ -48,9 +42,29 @@ export function tableCommands(editor: Editor) {
       },
     ],
     [
+      "Merge cells",
+      () => {
+        editor.chain().focus().mergeCells().run();
+      },
+      !editor.can().mergeCells(),
+    ],
+    [
+      "Split cell",
+      () => {
+        editor.chain().focus().splitCell().run();
+      },
+      !editor.can().splitCell(),
+    ],
+    [
       "Toggle header row",
       () => {
         editor.chain().focus().toggleHeaderRow().run();
+      },
+    ],
+    [
+      "Toggle header column",
+      () => {
+        editor.chain().focus().toggleHeaderColumn().run();
       },
     ],
     [
@@ -61,23 +75,4 @@ export function tableCommands(editor: Editor) {
     ],
   ];
   return actions;
-}
-export function TableActions({ editor }: { editor: Editor }) {
-  const actions = tableCommands(editor);
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <IconButton label="Table actions" variant="ghost">
-          <Table2 aria-hidden="true" />
-        </IconButton>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent>
-        {actions.map(([label, run]) => (
-          <DropdownMenuItem key={label} onSelect={run}>
-            {label}
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
 }

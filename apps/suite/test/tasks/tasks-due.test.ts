@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+import "./en-gb-reader";
 import { describe, expect, it } from "vitest";
 import { dueDate, formatDue, isOverdue, localDay } from "../../src/apps/tasks/lib/format/due";
 

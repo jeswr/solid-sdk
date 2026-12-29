@@ -1,0 +1,43 @@
+@prefix schema: <https://schema.org/>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<https://pod.example/creative/assets/sunset#it> a schema:ImageObject;
+    prov:wasDerivedFrom <https://pod.example/creative/assets/sketch#it>;
+    prov:wasGeneratedBy <https://pod.example/creative/assets/sunset#run>;
+    schema:contentSize "1.2 MB";
+    schema:contentUrl <https://pod.example/creative/files/sunset.png>;
+    schema:creator <https://alice.example/profile/card#me>;
+    schema:dateCreated "2026-06-15T09:41:07.000Z"^^xsd:dateTime;
+    schema:description "A red fox at sunset.";
+    schema:encodingFormat "image/png";
+    schema:height 768;
+    schema:isBasedOn <https://pod.example/creative/assets/sketch#it>;
+    schema:keywords "ai", "sunset";
+    schema:name "Sunset fox";
+    schema:thumbnail <https://pod.example/creative/assets/sunset#thumbnail>;
+    schema:width 1024.
+<https://pod.example/creative/assets/sunset#run> a prov:Activity;
+    prov:endedAtTime "2026-06-15T09:41:00.000Z"^^xsd:dateTime;
+    prov:startedAtTime "2026-06-15T09:40:00.000Z"^^xsd:dateTime;
+    prov:used <https://pod.example/creative/assets/sketch#it>, <https://pod.example/creative/assets/sunset#prompt>, <https://pod.example/creative/assets/sunset#setting-1>, <https://pod.example/creative/assets/sunset#setting-2>;
+    prov:wasAssociatedWith <https://alice.example/profile/card#me>, <https://pod.example/creative/assets/sunset#model>.
+<https://pod.example/creative/assets/sunset#thumbnail> a schema:ImageObject;
+    schema:contentUrl <https://pod.example/creative/files/sunset-thumb.webp>;
+    schema:encodingFormat "image/webp";
+    schema:height 96;
+    schema:width 128.
+<https://pod.example/creative/assets/sunset#prompt> a schema:CreativeWork, prov:Entity;
+    schema:text "a red fox at sunset, oil painting".
+<https://pod.example/creative/assets/sunset#setting-1> a schema:PropertyValue;
+    schema:propertyID "seed";
+    schema:value "18446744073709551615".
+<https://pod.example/creative/assets/sunset#setting-2> a schema:PropertyValue;
+    schema:propertyID "steps";
+    schema:value "30".
+<https://pod.example/creative/assets/sunset#model> a schema:SoftwareApplication, prov:SoftwareAgent;
+    schema:name "Flux Pro";
+    schema:identifier "flux-pro-1.1";
+    schema:provider <https://bfl.ai/>;
+    schema:softwareVersion "1.1".

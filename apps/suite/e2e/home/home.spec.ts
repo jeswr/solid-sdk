@@ -6,12 +6,13 @@ import { seedDemoSession } from "../demo-session";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
-async function ready(page: Page, path = "/home") {
+async function ready(
+  page: Page,
+  path = "/home",
+  title: string | RegExp = /^Good (morning|afternoon|evening), Alice$/,
+) {
   await page.goto(path);
-  // The shell owns the page's h1 ("Home"); the app's own title is the next level.
-  await expect(
-    page.getByRole("heading", { level: 2, name: /^Good (morning|afternoon|evening), Alice$/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: title })).toBeVisible();
   await expect(page.getByRole("status", { name: "Loading your data", exact: true })).toBeHidden();
 }
 async function accessible(page: Page) {
@@ -24,15 +25,24 @@ async function accessible(page: Page) {
 
 test("Home greets Alice, shows identity, music provenance and app sections", async ({ page }) => {
   await ready(page);
+  // Today comes first: the seed always has events for the day.
+  const today = page.getByRole("region", { name: "Today", exact: true });
+  await expect(today.getByRole("heading", { name: "Events", exact: true })).toBeVisible();
+  await expect(today.getByRole("link", { name: "Open Tasks", exact: true })).toHaveAttribute(
+    "href",
+    "/tasks/today",
+  );
   await expect(page.getByRole("region", { name: "Your pod", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Alice Wilder", exact: true })).toBeVisible();
-  await expect(page.getByText("Your storage doesn't report a limit")).toBeVisible();
-  // The demo pod shares Work with Bob, health data with MaraCoach and one photo publicly.
+  await expect(page.getByText("(no limit reported)")).toBeVisible();
+  // The demo pod shares Work with Bob, health data with MaraCoach, one photo publicly,
+  // hosts the NoteNest app's public Client ID document and logo, and has a public-read
+  // groups folder, counted once with its contents (sst-5zxj).
   await expect(
-    page.getByRole("link", { name: "1 app and 1 person have access", exact: true }),
+    page.getByRole("link", { name: "2 apps and 1 person have access", exact: true }),
   ).toHaveAttribute("href", "/permissions");
   await expect(
-    page.getByText("Anyone with the link can see 1 item", { exact: true }),
+    page.getByText("Anyone with the link can see 4 items", { exact: true }),
   ).toBeVisible();
   await accessible(page);
   await page.keyboard.press("6");
@@ -67,7 +77,9 @@ test("Home greets Alice, shows identity, music provenance and app sections", asy
     "/docs",
   );
   const notes = page.getByRole("list", { name: "Notes items", exact: true });
-  await expect(notes.getByText("Added by you")).toBeVisible();
+  // Only what came from elsewhere says so.
+  await expect(notes.getByRole("listitem").first()).toBeVisible();
+  await expect(notes.getByText("Added by you")).toHaveCount(0);
   const docs = page.getByRole("list", { name: "Documents items", exact: true });
   const launch = docs.getByRole("listitem", { name: "Launch plan", exact: true });
   await expect(
@@ -84,7 +96,7 @@ test("Home greets Alice, shows identity, music provenance and app sections", asy
 });
 
 test("empty domains offer the appropriate actions", async ({ page }) => {
-  await ready(page, "/home/mobility");
+  await ready(page, "/home/mobility", "Mobility");
   await expect(page.getByRole("heading", { name: "Nothing here yet" })).toBeVisible();
   await expect(page.getByRole("link", { name: "Connect a service", exact: true })).toHaveAttribute(
     "href",
@@ -121,7 +133,7 @@ test("keys 1–9 navigate domains and ignore modifiers and text inputs", async (
     "socials",
   ].entries()) {
     await page.keyboard.press(String(key + 1));
-    await expect(page).toHaveURL(domain === "personal" ? "/home" : `/home/${domain}`);
+    await expect(page).toHaveURL(`/home/${domain}`);
   }
   await page.keyboard.press("Alt+2");
   await expect(page).toHaveURL("/home/socials");
@@ -149,13 +161,12 @@ test("the shortcut preference disables and re-enables character navigation", asy
 
 test("URL filters, card menus, source links and keyboard opening", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await ready(page, "/home/documents?types=notes");
+  await ready(page, "/home/documents?types=notes", "Documents");
   await expect(page.getByRole("list", { name: "Notes items", exact: true })).toBeVisible();
   await expect(page.getByRole("list", { name: "Files items", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Documents", exact: true }).click();
   await expect(page).toHaveURL(/types=docs%2Cnotes/);
-  await page.goBack();
-  await ready(page, "/home/media");
+  await ready(page, "/home/media", "Media");
   await page.getByRole("button", { name: "More actions for Caroline", exact: true }).click();
   const route = `/home/media/i/${encodeRef("https://alice.demo.pod/integrations/spotify/caroline.ttl")}`;
   await expect(page.getByRole("menuitem", { name: "Open", exact: true })).toHaveAttribute(
@@ -183,7 +194,7 @@ test("URL filters, card menus, source links and keyboard opening", async ({ page
 });
 
 test("offline keeps the last loaded cards", async ({ page, context }) => {
-  await ready(page, "/home/media");
+  await ready(page, "/home/media", "Media");
   await expect(
     page.getByRole("list", { name: "Music items", exact: true }).getByRole("listitem"),
   ).toHaveCount(3);
@@ -198,16 +209,16 @@ test("offline keeps the last loaded cards", async ({ page, context }) => {
 });
 
 test("an offline cold open explains that storage needs a connection", async ({ page }) => {
-  await ready(page, "/home/media");
+  await ready(page, "/home/media", "Media");
   // Reload the app with an offline signal while leaving navigation/assets available to the harness.
   // The demo pod, like any pod, is unreachable offline and this tab has read nothing yet.
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
   });
-  await ready(page, "/home/media");
-  const pod = page.getByRole("region", { name: "Your pod", exact: true });
-  await expect(pod.getByText("Storage is unavailable offline", { exact: true })).toBeVisible();
-  await expect(page.getByText("Reconnect to load your data.", { exact: true })).toBeVisible();
+  await ready(page, "/home/media", "Media");
+  await expect(
+    page.getByText("You're offline. This page isn't saved on this device.", { exact: true }),
+  ).toBeVisible();
   await expect(page.getByText("Can't reach your storage", { exact: true })).toHaveCount(0);
   await expect(page.getByRole("list", { name: "Music items", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Add manually", exact: true })).toBeDisabled();
@@ -215,7 +226,7 @@ test("an offline cold open explains that storage needs a connection", async ({ p
 });
 
 test("live changes from another app update cards without skeletons", async ({ page, context }) => {
-  await ready(page, "/home/documents");
+  await ready(page, "/home/documents", "Documents");
   await expect(page.getByRole("list", { name: "Files items", exact: true })).toBeVisible();
   await page.evaluate(() => {
     const observer = new MutationObserver(() => {
@@ -233,7 +244,7 @@ test("live changes from another app update cards without skeletons", async ({ pa
   const drive = await context.newPage();
   await drive.goto("/drive");
   await expect(
-    drive.getByRole("heading", { level: 2, name: "My Drive", exact: true }),
+    drive.getByRole("heading", { level: 1, name: "My Drive", exact: true }),
   ).toBeVisible();
   await drive.getByTestId("drive-upload-input").setInputFiles({
     name: "Live update.txt",

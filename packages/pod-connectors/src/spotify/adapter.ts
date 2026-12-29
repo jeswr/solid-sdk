@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2 (play ids use the normalised track id)
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
-import { RunBudget, type RunLimits } from "../core/budget.js";
+import type { RunLimits } from "../core/budget.js";
 import { IntegrationSyncError } from "../core/errors.js";
 import { arr, optionalDate, optionalNumber, optionalText, SkipCounter } from "../core/safe.js";
 import type {
@@ -43,6 +44,7 @@ interface TrackItem {
 /** Each import has an independent shared source budget; hosts may supply custom limits. */
 export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
   return {
+    limits: limits && { ...limits },
     vocabMap,
     metadata: {
       id: "spotify",
@@ -64,6 +66,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
       scopes: SCOPES,
       tokenExchange: "public",
     },
+    apiOrigins: ["https://api.spotify.com"],
     fixtures: () => SPOTIFY_FIXTURES,
     createSourceAuth(config, token, sourceFetch) {
       return createSpotifySourceAuth({
@@ -73,7 +76,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
       });
     },
     async import(ctx: ImportContext): Promise<ImportOutcome> {
-      const budget = new RunBudget("spotify", limits);
+      const budget = ctx.budget;
       const documents: NormalisedDoc[] = [];
       const skipped = new SkipCounter();
       const checkpoint = parseCursor(ctx.cursor);
@@ -92,6 +95,8 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
           forClass,
           writeMode: merge ? "merge" : "replace",
           ...(carriedForward?.length ? { carriedForward } : {}),
+          // Spotify recalculates the top lists; a song leaving one is not lost.
+          ...(slug.startsWith("music/top-") ? { recomputed: true } : {}),
         });
       };
       const track = (value: SpotifyTrack | null | undefined, slug: string, ds: Store) => {
@@ -129,17 +134,17 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
         if (kind === "track") media.types.add(`${MEDIA}Track`);
         media.types.add(`${MEDIA}CreativeWork`);
         media.title = rec.name ?? id;
-        return iri;
+        return { iri, id, kind };
       };
       const tracks = async (slug: string, path: string, wrapped = false) => {
         const ds = new Store();
-        for await (const page of pages<SpotifyTrack & TrackItem>(ctx, `${API}${path}`, budget))
+        for await (const page of pages<SpotifyTrack & TrackItem>(ctx, `${API}${path}`))
           for (const item of arr(page.items)) track(wrapped ? item?.track : item, slug, ds);
         stage(slug, ds, CLASSES.MusicRecording);
       };
       const artists = async (slug: string, path: string, followed = false) => {
         const ds = new Store();
-        for await (const page of pages<Artist>(ctx, `${API}${path}`, budget, (json) =>
+        for await (const page of pages<Artist>(ctx, `${API}${path}`, (json) =>
           followed ? json.artists : json,
         )) {
           for (const value of arr(page.items)) {
@@ -183,6 +188,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
 
       ctx.progress({ label: "Fetching playlists and items…", done: 2, total: 4 });
       const user = await spotifyJson<{ id?: string }>(ctx.api, `${API}/me`, budget, ctx.signal);
+      budget.items(1);
       const userId = optionalText(user?.id);
       const slug = "music/playlists.ttl";
       const ds = new Store();
@@ -197,11 +203,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
         );
       const partialPlaylists =
         ctx.scopes !== undefined && PLAYLIST_SCOPES.some((scope) => !ctx.scopes?.includes(scope));
-      for await (const page of pages<SpotifyPlaylist>(
-        ctx,
-        `${API}/me/playlists?limit=50`,
-        budget,
-      )) {
+      for await (const page of pages<SpotifyPlaylist>(ctx, `${API}/me/playlists?limit=50`)) {
         for (const value of arr(page.items)) {
           const id = optionalText(value?.id);
           if (!value || !id) {
@@ -236,7 +238,6 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
             for await (const items of pages<TrackItem>(
               ctx,
               `${API}/playlists/${encodeURIComponent(id)}/items?limit=50&additional_types=track,episode`,
-              budget,
             )) {
               for (const item of arr(items.items)) {
                 position++;
@@ -245,7 +246,7 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
                 const iri = `${ctx.resolve(slug)}#playlist-${encodeURIComponent(id)}-item-${position}`;
                 const entry = new MediaThing(iri, contents, DataFactory);
                 entry.types.add(`${SCHEMA}ListItem`);
-                entry.item = work;
+                entry.item = work.iri;
                 entry.position = position;
                 collection.entries.add(iri);
               }
@@ -286,7 +287,6 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
       for await (const page of pages<TrackItem>(
         ctx,
         `${API}/me/player/recently-played?limit=50${query}`,
-        budget,
       )) {
         for (const item of arr(page.items)) {
           const date = optionalDate(item?.played_at);
@@ -297,7 +297,9 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
           if (checkpoint?.direction === "after" && date.getTime() <= checkpoint.time) continue;
           const work = track(item?.track, historySlug, history);
           if (!work) continue;
-          const id = `${encodeURIComponent(item?.track?.id ?? "")}-${date.getTime()}`;
+          // The play is named by the id its track is named by: trimmed, like the track IRI.
+          const trackId = encodeURIComponent(work.id);
+          const id = `${trackId}-${date.getTime()}`;
           const event = new MediaThing(
             `${ctx.resolve(historySlug)}#play-${id}`,
             history,
@@ -306,8 +308,8 @@ export function createSpotifyAdapter(limits?: RunLimits): IntegrationAdapter {
           event.types.add(`${MEDIA}PlaybackEvent`);
           event.types.add(`${SCHEMA}ListenAction`);
           event.identifier = id;
-          event.sourceUrl = `https://open.spotify.com/${item?.track?.type === "episode" ? "episode" : "track"}/${encodeURIComponent(item?.track?.id ?? "")}`;
-          event.playedWork = work;
+          event.sourceUrl = `https://open.spotify.com/${work.kind}/${trackId}`;
+          event.playedWork = work.iri;
           event.playedVia = "https://open.spotify.com/";
           const instantIri = `${ctx.resolve(historySlug)}#time-${date.getTime()}`;
           event.atTime = instantIri;

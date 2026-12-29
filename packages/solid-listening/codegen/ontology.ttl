@@ -1,0 +1,196 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/music 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/music> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/music/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/music/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/music/0.1.0>;
+    <http://purl.org/dc/terms/title> "Music library and listening"@en;
+    <http://purl.org/dc/terms/description> "What the Suite Music app keeps in a person’s Solid pod: tracks, artists, albums, playlists and plays, and the listening history they import. The terms come from the Solid Media & Activity vocabulary and its core, schema.org, FOAF, Dublin Core and OWL-Time. This says which of them a file that follows this profile has, and in what form."@en;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Music library and listening. Version 1.0.0. https://jeswr.org/ns/profiles/music";
+    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "music";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/music#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:DatatypeProperty;
+    rdfs:label "title"@en.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<http://www.w3.org/2006/time#Instant> a owl:Class;
+    rdfs:label "Instant"@en.
+<https://jeswr.org/ns/core#Agent> a owl:Class;
+    rdfs:label "Agent"@en.
+<https://jeswr.org/ns/core#Event> a owl:Class;
+    rdfs:label "Event"@en.
+<https://jeswr.org/ns/core#InformationResource> a owl:Class;
+    rdfs:label "Information resource"@en.
+<https://jeswr.org/ns/sectors/media#Album> a owl:Class;
+    rdfs:label "Album"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/core#InformationResource>.
+<https://schema.org/name> a owl:DatatypeProperty;
+    rdfs:label "name (schema.org)"@en.
+<https://jeswr.org/ns/sectors/media#performedByArtist> a owl:ObjectProperty;
+    rdfs:label "performed by artist"@en.
+<https://schema.org/byArtist> a owl:ObjectProperty;
+    rdfs:label "by artist"@en.
+<https://schema.org/image> a owl:ObjectProperty;
+    rdfs:label "image"@en.
+<https://schema.org/track> a owl:ObjectProperty;
+    rdfs:label "track (schema.org)"@en.
+<https://schema.org/url> a owl:ObjectProperty;
+    rdfs:label "URL"@en.
+<http://www.w3.org/ns/shacl#severity> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<https://w3id.org/jeswr/sectors/media#Album> a owl:Class;
+    rdfs:label "Album (older address)"@en;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource>.
+<https://w3id.org/jeswr/sectors/media#Artist> a owl:Class;
+    rdfs:label "Artist (older address)"@en;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#Agent>.
+<http://xmlns.com/foaf/0.1/name> a owl:DatatypeProperty;
+    rdfs:label "name"@en.
+<https://jeswr.org/ns/sectors/media#Artist> a owl:Class;
+    rdfs:label "Artist"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Agent>.
+<http://www.w3.org/2006/time#inXSDDateTime> a owl:DatatypeProperty;
+    rdfs:label "in XSD date-time"@en.
+<https://w3id.org/jeswr/sectors/media#PlaybackEvent> a owl:Class;
+    rdfs:label "Playback event (older address)"@en;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#Event>.
+<https://w3id.org/jeswr/sectors/media#loved> a owl:DatatypeProperty;
+    rdfs:label "loved (older address)"@en.
+<https://w3id.org/jeswr/sectors/media#completionFraction> a owl:DatatypeProperty;
+    rdfs:label "completion fraction (older address)"@en.
+<https://jeswr.org/ns/profiles/music#CompletionFractionRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "share played"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music>;
+    <http://purl.org/dc/terms/provenance> "music-library-and-listening#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "How much of the work was played, from 0 (none) to 1 (all of it)."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#decimal>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minInclusive> "0"^^<http://www.w3.org/2001/XMLSchema#decimal> ] [ <http://www.w3.org/2001/XMLSchema#maxInclusive> "1"^^<http://www.w3.org/2001/XMLSchema#decimal> ])
+].
+<https://w3id.org/jeswr/sectors/media#msPlayed> a owl:DatatypeProperty;
+    rdfs:label "ms played (older address)"@en.
+<https://jeswr.org/ns/profiles/music#MsPlayedRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "time in milliseconds"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music>;
+    <http://purl.org/dc/terms/provenance> "music-library-and-listening#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "A whole number of milliseconds, not negative."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#integer>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minInclusive> 0 ])
+].
+<https://jeswr.org/ns/sectors/media#PlaybackEvent> a owl:Class;
+    rdfs:label "Playback event"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/core#Event>.
+<https://schema.org/endTime> a owl:DatatypeProperty;
+    rdfs:label "end time"@en.
+<https://schema.org/startTime> a owl:DatatypeProperty;
+    rdfs:label "start time"@en.
+<https://schema.org/agent> a owl:ObjectProperty;
+    rdfs:label "agent (schema.org)"@en.
+<https://schema.org/object> a owl:ObjectProperty;
+    rdfs:label "object"@en.
+<https://jeswr.org/ns/sectors/media#msPlayed> a owl:DatatypeProperty;
+    rdfs:label "ms played"@en.
+<https://jeswr.org/ns/core#atTime> a owl:ObjectProperty;
+    rdfs:label "at time"@en.
+<https://jeswr.org/ns/sectors/media#playedWork> a owl:ObjectProperty;
+    rdfs:label "played work"@en.
+<https://w3id.org/jeswr/core#atTime> a owl:ObjectProperty;
+    rdfs:label "at time (older address)"@en.
+<https://w3id.org/jeswr/sectors/media#playedWork> a owl:ObjectProperty;
+    rdfs:label "played work (older address)"@en.
+<https://w3id.org/jeswr/sectors/media#Track> a owl:Class;
+    rdfs:label "Track (older address)"@en;
+    rdfs:subClassOf <https://w3id.org/jeswr/sectors/media#MusicRecording>.
+<https://w3id.org/jeswr/core#hadParticipant> a owl:ObjectProperty;
+    rdfs:label "had participant (older address)"@en.
+<https://w3id.org/jeswr/core#Agent> a owl:Class;
+    rdfs:label "Agent (older address)"@en.
+<https://w3id.org/jeswr/sectors/media#onAccount> a owl:ObjectProperty;
+    rdfs:label "on account (older address)"@en.
+<https://w3id.org/jeswr/sectors/media#MediaAccount> a owl:Class;
+    rdfs:label "Media account (older address)"@en.
+<https://jeswr.org/ns/core#hadParticipant> a owl:ObjectProperty;
+    rdfs:label "had participant"@en.
+<https://jeswr.org/ns/sectors/media#Playlist> a owl:Class;
+    rdfs:label "Playlist"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/core#InformationResource>.
+<https://w3id.org/jeswr/sectors/media#durationSeconds> a owl:DatatypeProperty;
+    rdfs:label "duration seconds (older address)"@en.
+<https://jeswr.org/ns/profiles/music#DurationSecondsRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "length in seconds"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music>;
+    <http://purl.org/dc/terms/provenance> "music-library-and-listening#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "A length in seconds, not negative."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#decimal>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minInclusive> "0"^^<http://www.w3.org/2001/XMLSchema#decimal> ])
+].
+<https://w3id.org/jeswr/sectors/media#inAlbum> a owl:ObjectProperty;
+    rdfs:label "in album (older address)"@en.
+<https://w3id.org/jeswr/sectors/media#performedByArtist> a owl:ObjectProperty;
+    rdfs:label "performed by artist (older address)"@en.
+<https://jeswr.org/ns/sectors/media#Track> a owl:Class;
+    rdfs:label "Track"@en;
+    rdfs:subClassOf <https://jeswr.org/ns/sectors/media#MusicRecording>.
+<https://jeswr.org/ns/sectors/media#loved> a owl:DatatypeProperty;
+    rdfs:label "loved"@en.
+<https://jeswr.org/ns/sectors/media#isrc> a owl:DatatypeProperty;
+    rdfs:label "isrc"@en.
+<https://schema.org/duration> a owl:DatatypeProperty;
+    rdfs:label "duration"@en.
+<https://jeswr.org/ns/sectors/media#inAlbum> a owl:ObjectProperty;
+    rdfs:label "in album"@en.
+<https://schema.org/contentUrl> a owl:ObjectProperty;
+    rdfs:label "content URL"@en.
+<https://schema.org/inAlbum> a owl:ObjectProperty;
+    rdfs:label "in album (schema.org)"@en.
+<https://schema.org/lyrics> a owl:ObjectProperty;
+    rdfs:label "lyrics"@en.
+<https://jeswr.org/ns/sectors/media#durationSeconds> a owl:DatatypeProperty;
+    rdfs:label "duration seconds"@en.
+<https://jeswr.org/ns/profiles/music#TitleRange> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "title text"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/music>;
+    <http://purl.org/dc/terms/provenance> "music-library-and-listening#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "A title with at least one visible character."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:onDatatype <http://www.w3.org/2001/XMLSchema#string>;
+  owl:withRestrictions ([ <http://www.w3.org/2001/XMLSchema#minLength> "1"^^<http://www.w3.org/2001/XMLSchema#nonNegativeInteger> ] [ <http://www.w3.org/2001/XMLSchema#pattern> "[\\s\\S]*\\S[\\s\\S]*" ])
+].
+<https://w3id.org/jeswr/sectors/media#isrc> a owl:DatatypeProperty;
+    rdfs:label "isrc (older address)"@en.
+<https://jeswr.org/ns/sectors/media#MusicRecording> a owl:Class;
+    rdfs:label "Music recording"@en.
+<https://w3id.org/jeswr/core#Event> a owl:Class;
+    rdfs:label "Event (older address)"@en.
+<https://w3id.org/jeswr/core#InformationResource> a owl:Class;
+    rdfs:label "Information resource (older address)"@en.
+<https://w3id.org/jeswr/sectors/media#MusicRecording> a owl:Class;
+    rdfs:label "Music recording (older address)"@en.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.

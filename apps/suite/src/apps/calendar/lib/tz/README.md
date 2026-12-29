@@ -17,9 +17,9 @@ Offsets are local minus UTC; all calculations use the supplied instant, includin
 
 The supported subset is Gregorian years 2000–2099, whole seconds, wall strings exactly
 `YYYY-MM-DDTHH:mm:ss`, and named zones recognised by Intl (including UTC and IANA aliases).
-Both the wall time and instant must lie within that range. The inverse exhaustively
-matches all minute offsets within ±14 hours, covering modern IANA offsets without
-assuming the size of DST changes. Historic dates, leap seconds, fractional seconds,
+Both the wall time and instant must lie within that range. The inverse
+matches every offset that the zone uses within ±14 hours of the wall time, found by
+looking once per hour, so it never assumes the size of DST changes. Historic dates, leap seconds, fractional seconds,
 floating/default zones and numeric offset zone identifiers are rejected. Results depend
 on the installed runtime's timezone database; there is no bundled database or cache.
 
@@ -48,7 +48,7 @@ series' explicit overlap choice. EXDATEs do not reduce COUNT. Rule membership us
 Gregorian wall time, so 09:00 remains 09:00 across DST. COUNT membership that encounters
 an intervening gap is rejected with `nonexistent-time`; it is never silently miscounted.
 Shared COUNT prefixes are checked once per series, with converted wall times reused
-across exceptions and the selection. Each plan permits at most 128 exhaustive inverse
+across exceptions and the selection. Each plan permits at most 128 inverse
 timezone conversions in total across the original series, replacement and selection,
 including rules without COUNT. Plans exceeding this work limit fail closed with
 `invalid-series`; the budget and caches are local to each call.

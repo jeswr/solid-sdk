@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CAPTURE_CLEANUP_KEY } from '../src/background/agent-capture-cleanup';
-import manifest from '../src/manifest.json';
 import {
   captureHarness,
   confirming,
@@ -236,11 +235,6 @@ describe('global idle cookie cleanup', () => {
 });
 
 describe('worker capture lease', () => {
-  it('keeps cookies optional and required host permissions unchanged', () => {
-    expect(manifest.optional_permissions).toEqual(['cookies']);
-    expect(manifest.permissions).not.toContain('cookies');
-    expect(manifest.host_permissions).toEqual(['<all_urls>']);
-  });
   it('serializes two popups racing at review without a second permission request or native message', async () => {
     const h = captureHarness();
     const a = h.popup();

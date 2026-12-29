@@ -1,0 +1,1024 @@
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { beforeEach, expect, it, vi } from "vitest";
+import { keepEntry, waiting } from "../src/apps/health/lib/browser/pending";
+import type { DiaryEntry } from "../src/apps/health/lib/data/diary";
+import { doseRange, loadDoses, logDoses } from "../src/apps/health/lib/data/doses";
+import { createGoalStore } from "../src/apps/health/lib/data/goals";
+import { loadRecords, type RecordDraft, saveRecord } from "../src/apps/health/lib/data/records";
+import { createHealthDataStore } from "../src/apps/health/lib/data/store";
+import { localZone, shift } from "../src/apps/health/lib/diary-time";
+import { timeLabel } from "../src/apps/health/lib/format";
+import { createDemoPod } from "../src/lib/demo-pod/pod";
+import type { PodSession } from "../src/lib/session/pod-session";
+import { act, click, deferred, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
+
+vi.mock("../src/apps/health/components/health-app", () => ({ useMeasurement: () => vi.fn() }));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(""),
+  usePathname: () => "/health",
+  useRouter: () => ({ replace: vi.fn() }),
+}));
+// Radix portals must be imported after the DOM harness installs document.
+const { HealthProvider, useHealth } = await import("../src/apps/health/state/health-context");
+const { WaitingToSend } = await import("../src/apps/health/state/device-log");
+const { MedicationToday } = await import("../src/apps/health/components/medication-today");
+const { RecordsView } = await import("../src/apps/health/components/records-view");
+const { MetricView } = await import("../src/apps/health/components/metric-view");
+const { DiarySheet } = await import("../src/apps/health/components/diary-sheet");
+const { RecordSheet } = await import("../src/apps/health/components/record-sheet");
+const { GoalsSheet } = await import("../src/apps/health/components/goals-sheet");
+const { WeekBars } = await import("../src/apps/health/components/summary-charts");
+const { Dashboard } = await import("../src/apps/health/components/dashboard");
+
+const ROOT = "https://medication-ui.test/";
+const OWNER = `${ROOT}profile#me`;
+const NOW = new Date();
+beforeEach(() => {
+  vi.stubGlobal("matchMedia", window.matchMedia);
+});
+const draft = (partial: Partial<RecordDraft> = {}): RecordDraft => ({
+  name: "Example pill",
+  dose: "1 tablet",
+  note: "",
+  date: "2026-01-01",
+  // Due from the first minute of the day, so it is never "later" whenever this runs.
+  times: ["00:00"],
+  timeZone: localZone(),
+  frequency: "daily",
+  ...partial,
+});
+async function setup(
+  transform: (
+    input: RequestInfo | URL,
+    init: RequestInit | undefined,
+    next: typeof globalThis.fetch,
+  ) => Promise<Response> = (input, init, next) => next(input, init),
+) {
+  const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
+  const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+  const session: PodSession = {
+    mode: "demo",
+    webId: OWNER,
+    displayName: "Alice",
+    storageUrl: ROOT,
+    fetch: (input, init) => transform(input, init, pod.fetch),
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  const add = (kind: "medications" | "conditions", id: string, partial?: Partial<RecordDraft>) =>
+    saveRecord(store, OWNER, kind, id, draft(partial), { create: true }, NOW);
+  return { pod, store, session, add };
+}
+async function eventually(assert: () => unknown) {
+  await vi.waitFor(
+    async () => {
+      await act(async () => {});
+      await assert();
+    },
+    { timeout: 5000 },
+  );
+}
+function button(name: string, root: ParentNode = document) {
+  const found = [...root.querySelectorAll("button")].find(
+    (element) => (element.getAttribute("aria-label") ?? element.textContent?.trim()) === name,
+  );
+  if (!found) throw new Error(`Missing button: ${name}`);
+  return found;
+}
+async function fill(selector: string, value: string) {
+  const input = document.querySelector<HTMLInputElement>(selector);
+  if (!input) throw new Error(`Missing field: ${selector}`);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+}
+const submit = () =>
+  act(async () =>
+    document
+      .querySelector('[role="dialog"] form')
+      ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+  );
+
+it("logs or skips yesterday's evening dose at midnight without answering today's", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const now = new Date("2026-11-01T00:10Z");
+    vi.setSystemTime(now);
+    const { store, session, add } = await setup();
+    await add("medications", "pill", { times: ["19:00"] });
+    const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+    await eventually(() => expect(view.host.textContent).toContain("1 not logged yesterday"));
+    const time = timeLabel(new Date("2026-10-31T19:00Z"));
+    const late = (label: string) => button(`${label} Example pill, Yesterday, ${time}`, view.host);
+    const takenAt = new Date();
+    await click(late("Taken"));
+    await eventually(() => expect(document.activeElement).toBe(late("Undo")));
+    const saved = () => loadDoses(store, doseRange(now));
+    await eventually(async () =>
+      expect(await saved()).toMatchObject([
+        {
+          outcome: "taken",
+          scheduledAt: new Date("2026-10-31T19:00Z"),
+          at: takenAt,
+        },
+      ]),
+    );
+    expect(view.host.textContent).toContain("1 later today");
+    await click(late("Undo"));
+    await eventually(async () => expect(await saved()).toEqual([]));
+    await click(late("Skip"));
+    await eventually(async () =>
+      expect(await saved()).toMatchObject([
+        {
+          outcome: "skipped",
+          scheduledAt: new Date("2026-10-31T19:00Z"),
+        },
+      ]),
+    );
+    expect(button("Taken Example pill", view.host)).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("logs a due dose in one tap, takes it back and skips it, keeping focus in the row", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => expect(view.host.textContent).toContain("1 to take now"));
+  expect(view.host.querySelector(".hlt-dose")?.textContent).toContain("1 tablet · Due at");
+  await click(button("Taken Example pill", view.host));
+  await eventually(() => expect(view.host.textContent).toContain("All done for today"));
+  expect(document.activeElement).toBe(button("Undo Example pill", view.host));
+  const logged = () => loadDoses(store, doseRange(new Date()));
+  await eventually(async () =>
+    expect(await logged()).toMatchObject([{ outcome: "taken", scheduledAt: shift(new Date(), 0) }]),
+  );
+  await eventually(() => click(button("Undo Example pill", view.host)));
+  await eventually(async () => expect(await logged()).toEqual([]));
+  await eventually(() => expect(view.host.textContent).toContain("1 to take now"));
+  await click(button("Skip Example pill", view.host));
+  await eventually(async () => expect(await logged()).toMatchObject([{ outcome: "skipped" }]));
+  await eventually(() => expect(view.host.textContent).toContain("Skipped (due at"));
+});
+
+it("takes a tap back while it is still being saved, but not on the second half of a double tap", async () => {
+  const release = deferred<void>();
+  let held = false;
+  let writes = 0;
+  const { store, session, add } = await setup(async (input, init, next) => {
+    if (init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input)) && !held) {
+      held = true;
+      await release.promise;
+    }
+    if (held && init?.method === "PUT") writes++;
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Taken Example pill", view.host));
+  const tap = (name: string) =>
+    act(async () => {
+      button(name, view.host).dispatchEvent(
+        new window.MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }),
+      );
+    });
+  await tap("Taken Example pill");
+  await tap("Undo Example pill");
+  expect(view.host.textContent).toContain("All done for today");
+  await eventually(() => expect(held).toBe(true));
+  // A deliberate press later is queued behind the first write.
+  await click(button("Undo Example pill", view.host));
+  expect(view.host.textContent).toContain("1 to take now");
+  await act(async () => release.resolve());
+  // Both the dose and its removal reached the pod.
+  await eventually(() => expect(writes).toBeGreaterThanOrEqual(2));
+  await eventually(async () => expect(await loadDoses(store, doseRange(new Date()))).toEqual([]));
+  expect(view.host.textContent).toContain("1 to take now");
+});
+
+it("acts on a click right after a key press, which can't be half of a double tap", async () => {
+  const { session, add } = await setup();
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Taken Example pill", view.host));
+  // A key press on a button arrives as a click with a count of 0.
+  const press = (name: string, detail: 0 | 1) =>
+    act(async () => {
+      button(name, view.host).dispatchEvent(
+        new window.MouseEvent("click", { bubbles: true, cancelable: true, detail }),
+      );
+    });
+  await press("Taken Example pill", 1);
+  await press("Undo Example pill", 0);
+  await press("Skip Example pill", 1);
+  expect(view.host.textContent).toContain("Skipped (due at");
+});
+
+it("puts the row back when a dose couldn't be saved", async () => {
+  const { store, session, add } = await setup(async (input, init, next) =>
+    init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))
+      ? new Response(null, { status: 500 })
+      : next(input, init),
+  );
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Taken Example pill", view.host));
+  await click(button("Taken Example pill", view.host));
+  await eventually(() => expect(view.host.textContent).toContain("1 to take now"));
+  expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
+});
+
+it("keeps a dose offline only by choice and shows that it has yet to reach the pod", async () => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  const connection = async (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  const saved = () => loadDoses(store, doseRange(new Date()));
+  await eventually(() => button("Taken Example pill", view.host));
+  try {
+    await connection(false);
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(await saved()).toEqual([]);
+    await click(button("Undo Example pill", view.host));
+    await eventually(() => button("Taken Example pill", view.host));
+    await click(button("Skip Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    expect(await saved()).toEqual([]);
+    await connection(true);
+    await eventually(async () => expect(await saved()).toMatchObject([{ outcome: "skipped" }]));
+    await eventually(() => expect(view.host.textContent).not.toContain("Waiting to send"));
+  } finally {
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
+it.each([
+  "daily",
+  "none",
+] as const)("keeps an offline dose of 5 mg for review without crediting its 10 mg replacement (%s)", async (frequency) => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill", { frequency, dose: "5 mg" });
+  const [before] = await loadRecords(store, "medications");
+  if (!before?.etag) throw new Error("Missing prescription");
+  const entry = {
+    type: "dose" as const,
+    id: `dose-${crypto.randomUUID()}`,
+    statement: before.iri,
+    name: before.name,
+    etag: before.etag,
+    outcome: "taken" as const,
+    at: NOW.toISOString(),
+    scheduledAt: frequency === "daily" ? shift(NOW, 0).toISOString() : null,
+  };
+  keepEntry(session, entry);
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    { ...before, dose: "10 mg" },
+    { etag: before.etag },
+    NOW,
+  );
+  function Summary() {
+    const { device, clock } = useHealth();
+    return h("div", null, h(MedicationToday), h(WaitingToSend, { device, clock }));
+  }
+  try {
+    const view = await mount(h(HealthProvider, { session, children: h(Summary) }));
+    await eventually(() => expect(view.host.textContent).toContain("The medicine changed"));
+    await eventually(() => expect(view.host.textContent).toContain("10 mg"));
+    expect(waiting(session).entries).toEqual([entry]);
+    expect(await loadDoses(store, doseRange(NOW))).toEqual([]);
+    const expected = frequency === "daily" ? "1 to take now" : "No dose logged";
+    expect(view.host.textContent).toContain(expected);
+    await view.unmount();
+    const list = await mount(
+      h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+    );
+    await eventually(() => expect(list.host.textContent).toContain("10 mg"));
+    await eventually(() =>
+      expect(list.host.textContent).toContain(frequency === "daily" ? "Due today" : expected),
+    );
+    expect(list.host.textContent).not.toContain("Last taken");
+  } finally {
+    localStorage.clear();
+  }
+});
+
+it.each([
+  "daily",
+  "none",
+] as const)("flags the saved 5 mg dose for review if the medicine changed during sync (%s)", async (frequency) => {
+  let change: (() => Promise<void>) | undefined;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (change && init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      await change();
+      change = undefined;
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill", { frequency, dose: "5 mg" });
+  const [before] = await loadRecords(store, "medications");
+  if (!before?.etag) throw new Error("Missing prescription");
+  const entry = {
+    type: "dose" as const,
+    id: `dose-${crypto.randomUUID()}`,
+    statement: before.iri,
+    name: before.name,
+    etag: before.etag,
+    outcome: "taken" as const,
+    at: NOW.toISOString(),
+    scheduledAt: frequency === "daily" ? shift(NOW, 0).toISOString() : null,
+  };
+  keepEntry(session, entry);
+  change = async () => {
+    await saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      { ...before, dose: "10 mg" },
+      { etag: entry.etag },
+      NOW,
+    );
+  };
+  const screen = () => mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  try {
+    const view = await screen();
+    await eventually(() => expect(waiting(session).entries).toEqual([]));
+    await eventually(() => expect(view.host.textContent).toContain("10 mg"));
+    expect(await loadDoses(store, doseRange(NOW))).toHaveLength(1);
+    await view.unmount();
+    const reloaded = await screen();
+    await eventually(() => expect(reloaded.host.textContent).toContain("10 mg"));
+    expect(reloaded.host.textContent).toContain(
+      frequency === "none" ? "Last taken" : "All done for today",
+    );
+    expect(reloaded.host.textContent).toContain("5 mg");
+    expect(reloaded.host.textContent).toContain("Review");
+  } finally {
+    localStorage.clear();
+  }
+});
+
+it("abandons a queued Undo if its device copy disappears during a write conflict", async () => {
+  let writes = 0;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (init?.method === "PUT" && /\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      writes++;
+      if (writes === 1) {
+        localStorage.clear();
+        return new Response(null, { status: 412 });
+      }
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const dose = {
+    id: `dose-${crypto.randomUUID()}`,
+    statement: `${ROOT}health/medications/pill.ttl#it`,
+    outcome: "taken" as const,
+    at: NOW,
+    scheduledAt: shift(NOW, 0),
+  };
+  await logDoses(store, OWNER, [dose]);
+  keepEntry(session, {
+    ...dose,
+    type: "dose",
+    name: "Example pill",
+    etag: '"previous"',
+    at: dose.at.toISOString(),
+    scheduledAt: dose.scheduledAt.toISOString(),
+  });
+  function Screen() {
+    const { device, clock, saving } = useHealth();
+    return h(
+      "div",
+      { "data-saving": saving },
+      h(MedicationToday),
+      h(WaitingToSend, { device, clock }),
+    );
+  }
+  const view = await mount(h(HealthProvider, { session, children: h(Screen) }));
+  await eventually(() => expect(view.host.textContent).toContain("The medicine changed"));
+  await click(button("Undo Example pill", view.host));
+  await eventually(() => {
+    expect(writes).toBeGreaterThan(0);
+    expect(view.host.querySelector("[data-saving]")?.getAttribute("data-saving")).toBe("0");
+  });
+  expect(writes).toBe(1);
+  expect(await loadDoses(store, doseRange(NOW))).toMatchObject([{ outcome: "taken" }]);
+  await eventually(() => button("Undo Example pill", view.host));
+});
+
+it("undoes a dose on the pod even if its local receipt couldn't be cleared", async () => {
+  const { session, store, add } = await setup();
+  await add("medications", "pill");
+  const dose = {
+    id: `dose-${crypto.randomUUID()}`,
+    statement: `${ROOT}health/medications/pill.ttl#it`,
+    outcome: "taken" as const,
+    at: new Date(),
+    scheduledAt: shift(new Date(), 0),
+  };
+  await logDoses(store, OWNER, [dose]);
+  // A prior upload went through, then the prescription changed before the retry.
+  keepEntry(session, {
+    ...dose,
+    type: "dose",
+    name: "Example pill",
+    etag: '"previous"',
+    at: dose.at.toISOString(),
+    scheduledAt: dose.scheduledAt.toISOString(),
+  });
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Undo Example pill", view.host));
+  expect(view.host.textContent).not.toContain("Waiting to send");
+  await click(button("Undo Example pill", view.host));
+  await eventually(() => expect(waiting(session).entries).toEqual([]));
+  await eventually(async () => expect(await loadDoses(store, doseRange(new Date()))).toEqual([]));
+  await eventually(() => button("Taken Example pill", view.host));
+});
+
+it.each([
+  "undo during send",
+  "await refresh",
+] as const)("never offers a duplicate dose after reconnecting – %s", async (action) => {
+  const release = deferred<void>();
+  const refreshed = deferred<void>();
+  let putting = false;
+  let reading = false;
+  const { session, store, add } = await setup(async (input, init, next) => {
+    if (/\/doses\/\d{4}-\d{2}\.ttl$/.test(String(input))) {
+      if (init?.method === "PUT" && !putting) {
+        putting = true;
+        await release.promise;
+      } else if (putting && (init?.method ?? "GET") === "GET" && action === "await refresh") {
+        reading = true;
+        await refreshed.promise;
+      }
+    }
+    return next(input, init);
+  });
+  await add("medications", "pill");
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  const connection = (online: boolean) =>
+    act(async () => {
+      Object.defineProperty(navigator, "onLine", { configurable: true, value: online });
+      window.dispatchEvent(new Event(online ? "online" : "offline"));
+    });
+  try {
+    await eventually(() => button("Taken Example pill", view.host));
+    await connection(false);
+    await click(button("Taken Example pill", view.host));
+    await eventually(() => click(button("Keep on this device")));
+    await eventually(() => expect(view.host.textContent).toContain("Waiting to send"));
+    await connection(true);
+    await eventually(() => expect(putting).toBe(true));
+    if (action === "undo during send") {
+      await click(button("Undo Example pill", view.host));
+      expect(view.host.textContent).toContain("1 to take now");
+      await act(async () => release.resolve());
+      await eventually(() => expect(localStorage.length).toBe(0));
+      await eventually(async () =>
+        expect(await loadDoses(store, doseRange(new Date()))).toEqual([]),
+      );
+    } else {
+      await act(async () => release.resolve());
+      await eventually(() => expect(reading).toBe(true));
+      await eventually(() => expect(view.host.textContent).not.toContain("Waiting to send"));
+      expect(view.host.textContent).toContain("All done for today");
+      expect(button("Undo Example pill", view.host)).toBeDefined();
+      await act(async () => refreshed.resolve());
+      await eventually(async () =>
+        expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1),
+      );
+    }
+  } finally {
+    await act(async () => {
+      release.resolve();
+      refreshed.resolve();
+    });
+    await connection(true);
+    Reflect.deleteProperty(navigator, "onLine");
+  }
+});
+
+it("says where to find dose times and never promises a notification", async () => {
+  const { session } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(view.host.textContent).toContain("No medicines yet"));
+  expect(view.host.textContent).toContain("Health doesn't send notifications");
+  expect(view.host.textContent).not.toMatch(/remind/i);
+  await click(button("Add medicine", view.host));
+  const sheet = document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(sheet.textContent).toContain("Dose time");
+  expect(sheet.textContent).toContain("Health doesn't send notifications");
+  expect(sheet.textContent).not.toMatch(/remind/i);
+});
+
+it("logs an as-needed medicine from the summary, gives the last time and lets me undo", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "as-needed", { frequency: "none" });
+  await add("medications", "stopped", {
+    frequency: "none",
+    name: "Stopped",
+    endDate: "2026-01-02",
+  });
+  await add("medications", "future", { frequency: "none", name: "Future", date: "2099-01-02" });
+  const at = new Date(Date.now() - 2 * 3600_000);
+  const statement = `${ROOT}health/medications/as-needed.ttl#it`;
+  await logDoses(store, OWNER, [
+    { id: "earlier", at, statement, scheduledAt: null, outcome: "taken" },
+    { id: "skipped", at: new Date(), statement, scheduledAt: null, outcome: "skipped" },
+  ]);
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => expect(view.host.textContent).toContain("Last taken 2 h ago"));
+  expect(view.host.textContent).toContain(timeLabel(at));
+  expect(view.host.textContent).not.toMatch(/Stopped|Future|Nothing to take/);
+  const log = () => button("Log a dose of Example pill", view.host);
+  const doubleTap = () => {
+    log().dispatchEvent(new window.MouseEvent("click", { bubbles: true, detail: 1 }));
+  };
+  await act(async () => {
+    doubleTap();
+    doubleTap();
+  });
+  const saved = () => loadDoses(store, doseRange(new Date()));
+  await eventually(async () => expect(await saved()).toHaveLength(3));
+  expect(view.host.textContent).toContain("Last taken just now");
+  await click(button("Undo last dose of Example pill", view.host));
+  await eventually(async () => expect(await saved()).toHaveLength(2));
+  expect(view.host.textContent).toContain("Last taken 2 h ago");
+  expect(document.activeElement).toBe(log());
+  const list = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => expect(list.host.textContent).toContain("Last taken 2 h ago"));
+});
+
+it("shows adherence and history for one medication, and logs a dose taken as needed", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "pill");
+  await add("medications", "spray", { name: "Example spray", dose: "", frequency: "none" });
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Example pill", view.host));
+  await eventually(() =>
+    expect(view.host.textContent).toContain("No dose logged in the last 60 days"),
+  );
+  await click(button("Example pill", view.host));
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  // Nothing has been logged, so nothing is shown as missed.
+  expect(dialog().textContent).not.toContain("Not logged");
+  const today = new Date().toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  await eventually(() => click(button(`Mark as taken, ${today}`, dialog())));
+  await eventually(() =>
+    expect(dialog().textContent).toContain("1 of 1 dose taken in the last 7 days"),
+  );
+  await click(button("Close", dialog()));
+  await click(button("Example spray", view.host));
+  await eventually(() => click(button("Log a dose now", dialog())));
+  await eventually(() => expect(dialog().textContent).toContain("Last taken just now"));
+  await eventually(async () =>
+    expect(
+      (await loadDoses(store, doseRange(new Date()))).filter(
+        ({ scheduledAt }) => scheduledAt === null,
+      ),
+    ).toHaveLength(1),
+  );
+});
+
+it("asks before deleting a record, and refuses when it changed elsewhere since it was opened", async () => {
+  const { store, session, add } = await setup();
+  await add("conditions", "asthma", { name: "Asthma", frequency: "none" });
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "conditions" }) }),
+  );
+  await eventually(() => button("Asthma", view.host));
+  await click(button("Asthma", view.host));
+  await click(button("Edit condition"));
+  const [opened] = await loadRecords(store, "conditions");
+  await saveRecord(
+    store,
+    OWNER,
+    "conditions",
+    "asthma",
+    draft({ name: "Asthma, mild", frequency: "none" }),
+    { etag: opened?.etag as string },
+    NOW,
+  );
+  await click(button("Delete"));
+  expect(await loadRecords(store, "conditions")).toHaveLength(1);
+  await click(button("Delete Asthma for good"));
+  await eventually(() =>
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+      "It may have changed elsewhere",
+    ),
+  );
+  expect((await loadRecords(store, "conditions")).map(({ name }) => name)).toEqual([
+    "Asthma, mild",
+  ]);
+  await click(button("Cancel"));
+  await eventually(() => button("Asthma, mild", view.host));
+  await click(button("Asthma, mild", view.host));
+  await click(button("Edit condition"));
+  await click(button("Delete"));
+  await click(button("Delete Asthma, mild for good"));
+  await eventually(async () => expect(await loadRecords(store, "conditions")).toEqual([]));
+  await eventually(() => expect(view.host.textContent).toContain("No conditions yet"));
+});
+
+it("sets daily goals from the summary and refuses impossible ones", async () => {
+  const { store, session } = await setup();
+  await store.addObservation("walk", {
+    kind: "steps",
+    value: 2000,
+    at: shift(new Date(), 0),
+    source: "Manual entry",
+  });
+  const view = await mount(h(HealthProvider, { session, children: h(Dashboard) }));
+  await eventually(() => expect(button("Set goals", view.host).disabled).toBe(false));
+  await click(button("Set goals", view.host));
+  await fill("#hlt-goal-steps", "12.5");
+  await fill("#hlt-goal-hours", "7");
+  await fill("#hlt-goal-minutes", "75");
+  await submit();
+  const dialog = document.querySelector('[role="dialog"]')?.textContent;
+  expect(dialog).toContain("Enter a whole number from 500 to 100,000.");
+  expect(dialog).toContain("with minutes under 60");
+  await fill("#hlt-goal-steps", "8000");
+  await fill("#hlt-goal-minutes", "30");
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  await eventually(() => expect(view.host.textContent).toContain("6,000 to go to 8,000"));
+  expect(await createGoalStore(store).read()).toEqual({ steps: 8000, sleep: 27000 });
+  const progress = view.host.querySelector('[role="progressbar"][aria-label="Steps goal"]');
+  expect(progress?.getAttribute("aria-valuenow")).toBe("25");
+});
+
+it("keeps a goal somebody changed elsewhere, with what was typed here, until it is replaced knowingly", async () => {
+  const { store, session } = await setup();
+  const elsewhere = createGoalStore(store);
+  await elsewhere.save({ steps: 8000 }, { create: true });
+  const view = await mount(h(HealthProvider, { session, children: h(Dashboard) }));
+  await eventually(() => expect(button("Goals", view.host).disabled).toBe(false));
+  // Nothing walked yet isn't the same as nothing recorded.
+  await eventually(() => button("Add steps", view.host));
+  expect(view.host.querySelector('[aria-label="Steps goal"]')).toBeNull();
+  await click(button("Goals", view.host));
+  await elsewhere.save({ steps: 12000, sleep: 28800 }, (await elsewhere.load()).version);
+  await fill("#hlt-goal-steps", "8,500");
+  await submit();
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  await eventually(() =>
+    expect(dialog().textContent).toContain(
+      "changed somewhere else to 12,000 steps a day and 8 h of sleep a night",
+    ),
+  );
+  expect(document.querySelector<HTMLInputElement>("#hlt-goal-steps")?.value).toBe("8,500");
+  expect(await elsewhere.read()).toEqual({ steps: 12000, sleep: 28800 });
+  await click(button("Use the newer goals", dialog()));
+  expect(document.querySelector<HTMLInputElement>("#hlt-goal-steps")?.value).toBe("12000");
+  expect(document.querySelector<HTMLInputElement>("#hlt-goal-hours")?.value).toBe("8");
+  await fill("#hlt-goal-steps", "10,000");
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await elsewhere.read()).toEqual({ steps: 10000, sleep: 28800 });
+});
+
+it("says which medication can't be timed, and keeps the others on both pages", async () => {
+  const { pod, session, add } = await setup();
+  await add("medications", "pill");
+  await add("medications", "lost", { name: "Example drops" });
+  await add("medications", "odd", { name: "Example patch" });
+  const rewrite = async (id: string, from: string | RegExp, to: string) => {
+    const url = `${ROOT}health/medications/${id}.ttl`;
+    const body = await (await pod.fetch(url)).text();
+    expect(body).toMatch(from);
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: body.replace(from, to),
+    });
+  };
+  await rewrite("lost", `"${localZone()}"`, '"Not/AZone"');
+  await rewrite("odd", '"P1D"', '"P2D"');
+  const today = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button("Taken Example pill", today.host));
+  expect(today.host.textContent).toMatch(/Example drops.*Couldn't work out today's time/);
+  expect(today.host.textContent).toMatch(/Example patch.*Schedule not supported here/);
+  expect(today.host.textContent).not.toContain("Nothing to take today");
+  const page = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Example pill", page.host));
+  expect(page.host.textContent).toContain("Couldn't work out today's time");
+  await click(button("Example patch", page.host));
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+  expect(dialog().textContent).toContain("Schedule not supported here");
+  expect(dialog().textContent).not.toContain("As needed");
+  await eventually(() => click(button("Edit medicine", dialog())));
+  const schedule = document.querySelector<HTMLSelectElement>("#hlt-frequency");
+  expect(schedule?.value).toBe("other");
+  expect(document.querySelector("#hlt-time")).toBeNull();
+});
+
+it("says that deleting a medication takes its logged doses, and does so", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "pill");
+  await logDoses(store, OWNER, [
+    {
+      id: "one",
+      statement: `${ROOT}health/medications/pill.ttl#it`,
+      outcome: "taken",
+      scheduledAt: shift(new Date(), 0),
+      at: new Date(),
+    },
+  ]);
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Example pill", view.host));
+  await click(button("Example pill", view.host));
+  await click(button("Edit medicine"));
+  await click(button("Delete"));
+  expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1);
+  await click(button("Delete Example pill and its logged doses for good"));
+  await eventually(async () => expect(await loadRecords(store, "medications")).toEqual([]));
+  expect(await loadDoses(store, doseRange(new Date()))).toEqual([]);
+});
+
+it("gives the highest and lowest reading itself, not a day's average", async () => {
+  const { store, session } = await setup();
+  const day = shift(new Date(), -1);
+  for (const [id, value, hour] of [
+    ["morning", 60, 8],
+    ["evening", 90, 20],
+  ] as const)
+    await store.addObservation(id, {
+      kind: "heartRate",
+      value,
+      at: new Date(day.getTime() + hour * 3_600_000),
+      source: "Watch",
+    });
+  for (const [id, value, hour] of [
+    ["walk", 3000, 8],
+    ["errand", 2000, 18],
+  ] as const)
+    await store.addObservation(id, {
+      kind: "steps",
+      value,
+      at: new Date(day.getTime() + hour * 3_600_000),
+      source: "Watch",
+    });
+  const stats = (host: ParentNode) =>
+    [...host.querySelectorAll(".hlt-stats .hlt-stat")].map((stat) =>
+      [...stat.children].map((child) => child.textContent).join(": "),
+    );
+  const heart = await mount(
+    h(HealthProvider, { session, children: h(MetricView, { metric: "heartRate" }) }),
+  );
+  await eventually(() =>
+    expect(stats(heart.host)).toEqual(["Average: 75 bpm", "Lowest: 60 bpm", "Highest: 90 bpm"]),
+  );
+  // A total only means something for a whole day, and says so.
+  const steps = await mount(
+    h(HealthProvider, { session, children: h(MetricView, { metric: "steps" }) }),
+  );
+  await eventually(() =>
+    expect(stats(steps.host)).toEqual([
+      "Daily average: 5,000 steps",
+      "Lowest day: 5,000 steps",
+      "Highest day: 5,000 steps",
+    ]),
+  );
+});
+
+it("marks a night that met its goal exactly", async () => {
+  const seconds = 8 * 3600 + 10 * 60;
+  const view = await mount(
+    h(WeekBars, {
+      days: [{ day: "2026-11-10", value: seconds / 3600 - Number.EPSILON * 8 }],
+      kind: "sleep",
+      now: new Date("2026-11-10T12:00:00Z"),
+      goal: seconds / 3600,
+    }),
+  );
+  expect(view.host.querySelector('.hlt-bar[data-reached="true"]')).not.toBeNull();
+});
+
+it("won't log a meal again from a form with unsaved changes", async () => {
+  const { session } = await setup();
+  const entry = {
+    kind: "meal",
+    url: `${ROOT}health/diary/a.ttl`,
+    etag: '"1"',
+    at: new Date("2026-11-10T08:00:00Z"),
+    foods: ["Oats"],
+    ingredients: "",
+    tags: ["breakfast"],
+    note: "",
+  } as unknown as DiaryEntry;
+  const onRepeat = vi.fn();
+  await mount(
+    h(HealthProvider, {
+      session,
+      children: h(DiarySheet, { kind: "meal", entry, onClose: () => {}, onRepeat }),
+    }),
+  );
+  await eventually(() => button("Log this meal again now"));
+  expect(button("Log this meal again now").disabled).toBe(false);
+  await fill("#hlt-diary-tags", "breakfast, at work");
+  expect(button("Log this meal again now").disabled).toBe(true);
+  expect(document.body.textContent).toContain("Save your changes first");
+  await fill("#hlt-diary-tags", "breakfast");
+  await click(button("Log this meal again now"));
+  expect(onRepeat).toHaveBeenCalledOnce();
+});
+
+it("takes several dose times, and refuses the same one twice", async () => {
+  const { store, session } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Add medicine", view.host));
+  await click(button("Add medicine", view.host));
+  await fill("#hlt-record-name", "Example pill");
+  const labels = () =>
+    [...document.querySelectorAll('[role="dialog"] input[type="time"]')].map((input) =>
+      input.getAttribute("aria-label"),
+    );
+  expect(labels()).toEqual([null]);
+  await click(button("Add another time"));
+  expect(labels()).toEqual(["Dose time 1", "Dose time 2"]);
+  const second = document.querySelector<HTMLInputElement>("#hlt-time-2");
+  expect(second?.value).toBe("20:00");
+  expect(document.activeElement).toBe(second);
+  await fill("#hlt-time-2", "08:00");
+  await submit();
+  await eventually(() =>
+    expect(document.querySelector("#hlt-time-2-error")?.textContent).toContain(
+      "is already in the list",
+    ),
+  );
+  expect(document.activeElement).toBe(second);
+  expect(await loadRecords(store, "medications")).toEqual([]);
+  await fill("#hlt-time-2", "21:00");
+  await eventually(() => expect(document.querySelector("#hlt-time-2-error")?.textContent).toBe(""));
+  for (let more = 0; more < 4; more++) await click(button("Add another time"));
+  // Six is as many as the form offers.
+  expect(() => button("Add another time")).toThrow();
+  for (let extra = 6; extra > 2; extra--) await click(button(`Remove dose time ${extra}`));
+  expect(document.activeElement).toBe(button("Add another time"));
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadRecords(store, "medications")).toMatchObject([{ times: ["08:00", "21:00"] }]);
+  const clock = (time: string) =>
+    new Date(`2001-01-01T${time}:00`).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  await eventually(() =>
+    expect(view.host.textContent).toContain(`Every day at ${clock("08:00")} and ${clock("21:00")}`),
+  );
+});
+
+it("saves a medicine taken as needed whatever its hidden times say", async () => {
+  const { store, session } = await setup();
+  const view = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Add medicine", view.host));
+  await click(button("Add medicine", view.host));
+  await fill("#hlt-record-name", "Example spray");
+  await click(button("Add another time"));
+  await fill("#hlt-time-2", "08:00");
+  const schedule = document.querySelector("#hlt-frequency") as HTMLSelectElement;
+  await act(async () => {
+    schedule.value = "none";
+    schedule.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // Save used to do nothing and say nothing: the wrong time was no longer on screen.
+  await submit();
+  await eventually(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+  expect(await loadRecords(store, "medications")).toMatchObject([
+    { frequency: "none", times: ["08:00"] },
+  ]);
+});
+
+it("tells two doses of one medicine on the same day apart by their times", async () => {
+  const { store, session, add } = await setup();
+  await add("medications", "pill", { times: ["00:00", "00:01"] });
+  await add("medications", "other", { name: "Other pill" });
+  const clock = (minute: number) =>
+    new Date(shift(new Date(), 0).getTime() + minute * 60_000).toLocaleTimeString(undefined, {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+  const view = await mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+  await eventually(() => button(`Skip Example pill, ${clock(1)}`, view.host));
+  // Due once today, so its name is enough.
+  button("Taken Other pill", view.host);
+  await click(button(`Taken Example pill, ${clock(1)}`, view.host));
+  await eventually(() => button(`Undo Example pill, ${clock(1)}`, view.host));
+  button(`Taken Example pill, ${clock(0)}`, view.host);
+  await eventually(async () =>
+    expect(await loadDoses(store, doseRange(new Date()))).toMatchObject([
+      { scheduledAt: new Date(shift(new Date(), 0).getTime() + 60_000) },
+    ]),
+  );
+  await view.unmount?.();
+  const records = await mount(
+    h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }),
+  );
+  await eventually(() => button("Example pill", records.host));
+  await click(button("Example pill", records.host));
+  const today = new Date().toLocaleDateString(undefined, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
+  await eventually(() => button(`Undo ${today}, ${clock(1)}`));
+  button(`Mark as taken, ${today}, ${clock(0)}`);
+});
+
+const question = () => document.querySelector('[role="alertdialog"]')?.textContent ?? "";
+it("asks before a changed record, goal or symptom is thrown away", async () => {
+  const { session } = await setup();
+  for (const [form, field, typed, title] of [
+    [
+      h(RecordSheet, { kind: "conditions", onClose: vi.fn() }),
+      "#hlt-record-name",
+      "Asthma",
+      "Discard this condition?",
+    ],
+    [
+      h(GoalsSheet, {
+        stored: { goals: {}, version: { create: true } },
+        load: vi.fn(),
+        save: vi.fn(),
+        onClose: vi.fn(),
+      }),
+      "#hlt-goal-hours",
+      "8",
+      "Discard your changes?",
+    ],
+    [
+      h(DiarySheet, { kind: "symptom", onClose: vi.fn() }),
+      "#hlt-diary-duration",
+      "30",
+      "Discard this symptom?",
+    ],
+  ] as const) {
+    const onClose = form.props.onClose as unknown as ReturnType<typeof vi.fn>;
+    const view = await mount(h(HealthProvider, { session, children: form }));
+    await eventually(() => button("Cancel"));
+    await click(button("Cancel"));
+    expect(onClose).toHaveBeenCalledOnce();
+    await fill(field, typed);
+    await click(button("Cancel"));
+    await eventually(() => expect(question()).toContain(title));
+    expect(onClose).toHaveBeenCalledOnce();
+    await click(button("Discard"));
+    expect(onClose).toHaveBeenCalledTimes(2);
+    await view.unmount();
+  }
+});
+
+it("refuses a diary entry in the future", async () => {
+  const { session } = await setup();
+  const onClose = vi.fn();
+  await mount(
+    h(HealthProvider, { session, children: h(DiarySheet, { kind: "symptom", onClose }) }),
+  );
+  await eventually(() => button("Save symptom"));
+  await fill("#hlt-diary-at", `${new Date().getFullYear() + 1}-06-01T09:30`);
+  await submit();
+  expect(document.querySelector("#hlt-diary-at-error")?.textContent).toBe(
+    "Choose a time that has passed.",
+  );
+  expect(onClose).not.toHaveBeenCalled();
+});

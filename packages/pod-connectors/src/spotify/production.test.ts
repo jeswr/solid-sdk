@@ -2,13 +2,20 @@
 import type { DatasetCore } from "@rdfjs/types";
 import { DataFactory, Store, Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { RunBudget } from "../core/budget.js";
 import { IntegrationSyncError, RateLimitedError } from "../core/errors.js";
 import { fixtureFetch } from "../core/fixture-fetch.js";
 import { runImport } from "../core/import-runner.js";
 import { buildAuthorizationUrl } from "../core/oauth.js";
 import { createFetchPodWriter } from "../core/pod-writer.js";
 import { PROV } from "../core/provenance.js";
-import { createMemoryPod, TEST_POD_ROOT, TEST_PROFILE_DOC, TEST_WEBID } from "../core/testing.js";
+import {
+  createMemoryPod,
+  ownerOnlyFixtureChecks,
+  TEST_POD_ROOT,
+  TEST_PROFILE_DOC,
+  TEST_WEBID,
+} from "../core/testing.js";
 import type { ConnectorState, ImportContext, NormalisedDoc } from "../core/types.js";
 import { MusicPlaylist } from "../core/vocab.js";
 import { spotifyAdapter } from "./adapter.js";
@@ -36,6 +43,7 @@ function writer(pod = createMemoryPod()) {
     profileDocumentUrl: TEST_PROFILE_DOC,
     podRoot: TEST_POD_ROOT,
     fetch: pod.fetch,
+    ...ownerOnlyFixtureChecks,
   });
 }
 async function imported(
@@ -57,6 +65,7 @@ async function imported(
 function context(api: typeof fetch): ImportContext {
   return {
     api,
+    budget: new RunBudget("spotify"),
     resolve: (slug) => `${ROOT}${slug}`,
     read: async () => undefined,
     write: async (doc) => ({ ...doc, url: `${ROOT}${doc.slug}` }),
@@ -682,6 +691,33 @@ describe("Spotify playlist permissions", () => {
     );
     expect(report.skipped).toBeUndefined();
   });
+
+  // AUTHORED-BY Claude Fable 5.2
+  it("carries forward only stored playlist roots, not other nodes typed as playlists", async () => {
+    const pod = createMemoryPod();
+    await run(playlists(["mine", "shared"], [track("s", "S")]), pod);
+    const elsewhere = `${Playlists}#elsewhere`;
+    const foreign = "https://other.example/list";
+    const stored = pod.get(Playlists) ?? "";
+    const put = await pod.fetch(Playlists, {
+      method: "PUT",
+      headers: { "content-type": "text/turtle" },
+      body: `${stored}\n<${elsewhere}> a <${SCHEMA}MusicPlaylist> ; <${SCHEMA}name> "Elsewhere" .\n<${foreign}> a <${SCHEMA}MusicPlaylist> .\n_:anonymous a <${SCHEMA}MusicPlaylist> .\n`,
+    });
+    expect(put.ok).toBe(true);
+    expect(pod.dataset(Playlists).match(nn(elsewhere)).size).toBe(2);
+    await run(playlists(["shared"], [track("s", "S")]), pod, withoutPrivate);
+    const ds = pod.dataset(Playlists);
+    expect(new MusicPlaylist(`${Playlists}#playlist-mine`, ds, DataFactory).name).toBe("Mine");
+    expect(ds.match(nn(elsewhere)).size).toBe(0);
+    expect(ds.match(nn(foreign)).size).toBe(0);
+    expect(
+      [...ds.match(null, TYPE, nn(`${SCHEMA}MusicPlaylist`))].map((quad) => quad.subject.value),
+    ).toEqual(
+      expect.arrayContaining([`${Playlists}#playlist-mine`, `${Playlists}#playlist-shared`]),
+    );
+    expect(ds.match(null, TYPE, nn(`${SCHEMA}MusicPlaylist`)).size).toBe(2);
+  });
 });
 
 describe("Spotify API failures", () => {
@@ -692,7 +728,7 @@ describe("Spotify API failures", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(json({}, 429, { "retry-after": retryAfter }))
       .mockResolvedValueOnce(json({ items: [] }));
-    const promise = spotifyJson(api, `${API}/me/tracks`);
+    const promise = spotifyJson(api, `${API}/me/tracks`, new RunBudget("spotify"));
     await vi.advanceTimersByTimeAsync(1999);
     expect(api).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(1);
@@ -702,9 +738,9 @@ describe("Spotify API failures", () => {
   it("bounds retries and surfaces malformed Retry-After", async () => {
     vi.useFakeTimers();
     const api = vi.fn<typeof fetch>(async () => json({}, 429, { "retry-after": "0" }));
-    const outcome = expect(spotifyJson(api, `${API}/me/tracks`)).rejects.toBeInstanceOf(
-      RateLimitedError,
-    );
+    const outcome = expect(
+      spotifyJson(api, `${API}/me/tracks`, new RunBudget("spotify")),
+    ).rejects.toBeInstanceOf(RateLimitedError);
     await vi.runAllTimersAsync();
     await outcome;
     expect(api).toHaveBeenCalledTimes(4);
@@ -713,6 +749,7 @@ describe("Spotify API failures", () => {
         spotifyJson(
           async () => json({}, 429, header ? { "retry-after": header } : {}),
           `${API}/me/tracks`,
+          new RunBudget("spotify"),
         ),
       ).rejects.toBeInstanceOf(RateLimitedError);
   });
@@ -720,7 +757,12 @@ describe("Spotify API failures", () => {
     vi.useFakeTimers();
     const controller = new AbortController();
     const api = vi.fn<typeof fetch>(async () => json({}, 429, { "retry-after": "3600" }));
-    const pending = spotifyJson(api, `${API}/me/tracks`, undefined, controller.signal);
+    const pending = spotifyJson(
+      api,
+      `${API}/me/tracks`,
+      new RunBudget("spotify"),
+      controller.signal,
+    );
     pending.catch(() => {});
     await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
     controller.abort(new Error("cancelled"));
@@ -734,7 +776,7 @@ describe("Spotify API failures", () => {
       return json({}, 429, { "retry-after": "3600" });
     });
     await expect(
-      spotifyJson(api, `${API}/me/tracks`, undefined, controller.signal),
+      spotifyJson(api, `${API}/me/tracks`, new RunBudget("spotify"), controller.signal),
     ).rejects.toThrow("cancelled");
     expect(api).toHaveBeenCalledTimes(1);
   });
@@ -746,7 +788,7 @@ describe("Spotify API failures", () => {
       .fn<typeof fetch>()
       .mockResolvedValueOnce(json({}, 429, { "retry-after": "1" }))
       .mockResolvedValueOnce(json({ items: [] }));
-    const promise = spotifyJson(api, `${API}/me/tracks`, undefined, signal);
+    const promise = spotifyJson(api, `${API}/me/tracks`, new RunBudget("spotify"), signal);
     await vi.advanceTimersByTimeAsync(1000);
     expect(await promise).toEqual({ items: [] });
     expect(remove).toHaveBeenCalledWith("abort", expect.any(Function));
@@ -772,7 +814,9 @@ describe("Spotify API failures", () => {
   });
   it.each([401, 403, 500, 503])("surfaces %s without unbounded retries", async (status) => {
     const api = vi.fn<typeof fetch>(async () => json({}, status));
-    await expect(spotifyJson(api, `${API}/me/tracks`)).rejects.toMatchObject({ status });
+    await expect(
+      spotifyJson(api, `${API}/me/tracks`, new RunBudget("spotify")),
+    ).rejects.toMatchObject({ status });
     expect(api).toHaveBeenCalledTimes(1);
   });
   it.each([
@@ -804,3 +848,66 @@ async function sortedTurtle(dataset: DatasetCore): Promise<string> {
   // N-Triples is a Turtle subset; canonical order makes mapping diffs stable.
   return `${lines.trim().split("\n").sort().join("\n")}\n`;
 }
+
+it("caps a hostile Retry-After at the remaining wall-clock budget", async () => {
+  vi.useFakeTimers();
+  const budget = new RunBudget("spotify", { maxDurationMs: 10 });
+  const api = vi.fn<typeof fetch>(async () => json({}, 429, { "retry-after": "2147483" }));
+  const pending = spotifyJson(api, `${API}/me/tracks`, budget);
+  const failure = expect(pending).rejects.toMatchObject({
+    name: "RunBudgetExceededError",
+    resource: "duration",
+  });
+  await vi.advanceTimersByTimeAsync(10);
+  await failure;
+  expect(api).toHaveBeenCalledOnce();
+});
+
+// AUTHORED-BY Claude Fable 5.2
+describe("Spotify sparse artists and incremental plays", () => {
+  it("counts artist rows that are null or have no id as skipped, keeping the rest", async () => {
+    const api = source((url) =>
+      url.pathname === "/v1/me/top/artists"
+        ? json({ items: [null, { name: "No Id" }, { id: "kept", name: "Kept Artist" }] })
+        : undefined,
+    );
+    const baseline = await imported();
+    const { pod, report } = await imported(api);
+    expect((report.skipped ?? 0) - (baseline.report.skipped ?? 0)).toBe(6);
+    const written = pod
+      .urls()
+      .filter((url) => url.includes("top-artists"))
+      .map((url) => pod.get(url))
+      .join("\n");
+    expect(written).toContain("Kept Artist");
+    expect(written).not.toContain("No Id");
+  });
+
+  it("drops plays at or before an after-cursor and links an episode play to its episode page", async () => {
+    const checkpoint = Date.parse("2026-10-25T12:00:00Z");
+    const played = (offset: number, track: unknown) => ({
+      track,
+      played_at: new Date(checkpoint + offset).toISOString(),
+    });
+    const episode = { id: "ep1", name: "Synthetic Episode", type: "episode" };
+    const api = source((url) => {
+      if (!url.pathname.endsWith("recently-played")) return undefined;
+      expect(url.searchParams.get("after")).toBe(String(checkpoint));
+      return json({
+        items: [
+          played(-1000, TOP_TRACKS.items?.[0]),
+          played(0, TOP_TRACKS.items?.[0]),
+          played(1000, episode),
+        ],
+      });
+    });
+    const { pod, report } = await imported(api, `after:${checkpoint}`);
+    expect(report.cursor).toBe(`after:${checkpoint + 1000}`);
+    const doc = `${ROOT}music/recently-played.ttl`;
+    const ds = pod.dataset(doc);
+    const events = ds.getSubjects(TYPE, nn(`${MEDIA}PlaybackEvent`), null);
+    expect(events.map((event) => event.value)).toEqual([`${doc}#play-ep1-${checkpoint + 1000}`]);
+    expect(pod.get(doc)).toContain("https://open.spotify.com/episode/ep1");
+    expect(ds.match(nn(`${doc}#episode-ep1`), TYPE, nn(`${SCHEMA}PodcastEpisode`)).size).toBe(1);
+  });
+});

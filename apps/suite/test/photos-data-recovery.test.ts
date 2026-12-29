@@ -1,15 +1,16 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+import { buildPhoto } from "@jeswr/solid-photos";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
-import { scenes } from "../src/apps/photos/demo/images";
 import { browserEncoder, LocationStripError } from "../src/apps/photos/lib/browser/encoder";
 import { createAlbum, createAlbumWriter } from "../src/apps/photos/lib/data/albums";
-import { createKeywordWriter, listLibrary } from "../src/apps/photos/lib/data/library";
+import { createPhotoWriter, listLibrary } from "../src/apps/photos/lib/data/library";
 import { photoDataStorage } from "../src/apps/photos/lib/data/storage";
 import {
-  emptyTrash,
   listTrash,
   purgePhoto,
+  purgePhotos,
   restorePhoto,
   resumeTrash,
   trashPhoto,
@@ -18,6 +19,10 @@ import { uploadFiles } from "../src/apps/photos/lib/data/upload";
 import { buildTrash, type ImageEncoder, RestoreReceipt } from "../src/apps/photos/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { animatedPng } from "./photos/animated-png";
+import { scenes } from "./photos-scenes";
+
+/** These tests exercise storage, not owner-only policy: every destination passes. */
+const ownerOnly = async () => true;
 
 const ROOT = "https://recovery.demo.pod/";
 const NOW = "2026-11-01T12:00:00.000Z";
@@ -54,9 +59,11 @@ function setup() {
     if (committedError !== undefined) return new Response(null, { status: committedError });
     return response;
   };
-  const io = photoDataStorage(fetch, ROOT);
+  const io = photoDataStorage(fetch, ROOT, { verifyDestination: ownerOnly });
   const upload = (id = "photo", now = NOW, changes = {}) =>
     uploadFiles(io, [{ name: "photo.png", original: png, ...changes }], {
+      verifyDestination: async () => true,
+      confirmWrite: async () => true,
       encoder,
       stripLocation: true,
       now,
@@ -247,6 +254,8 @@ describe("Photos recovery regressions", () => {
     const s = setup();
     const original = animatedPng();
     const options = {
+      verifyDestination: async () => true,
+      confirmWrite: async () => true,
       encoder: { ...encoder, stripLocation: browserEncoder.stripLocation },
       stripLocation: true,
       now: NOW,
@@ -336,9 +345,9 @@ describe("Photos recovery regressions", () => {
   it("propagates this client's successful keyword revisions while rejecting external edits", async () => {
     const s = setup();
     const original = await photo(s);
-    const write = createKeywordWriter(s.io);
-    const first = await write(original, ["garden"]);
-    const second = await write(original, ["garden", "rose", "rose"]);
+    const write = createPhotoWriter(s.io);
+    const first = await write(original, { keywords: ["garden"] });
+    const second = await write(original, { keywords: ["garden", "rose", "rose"] });
     expect(second.etag).not.toBe(first.etag);
     expect((await s.io.loadPhoto(original.url)).photo?.keywords).toEqual(["garden", "rose"]);
     const external = await s.io.savePhoto(
@@ -346,17 +355,17 @@ describe("Photos recovery regressions", () => {
       { ...second, name: "Elsewhere" },
       { etag: second.etag as string },
     );
-    await expect(write(original, ["stale"])).rejects.toMatchObject({ status: 412 });
+    await expect(write(original, { keywords: ["stale"] })).rejects.toMatchObject({ status: 412 });
     expect((await s.io.loadPhoto(original.url)).photo?.name).toBe("Elsewhere");
-    await write({ ...second, name: "Elsewhere", etag: external.etag }, ["retry"]);
+    await write({ ...second, name: "Elsewhere", etag: external.etag }, { keywords: ["retry"] });
   });
   it("reads back missing keyword PUT validators only for an unchanged saved document", async () => {
     const s = setup();
     const original = await photo(s);
     s.noEtag.add(`PUT ${original.url}`);
-    const write = createKeywordWriter(s.io);
-    await write(original, ["one"]);
-    await write(original, ["one", "two"]);
+    const write = createPhotoWriter(s.io);
+    await write(original, { keywords: ["one"] });
+    await write(original, { keywords: ["one", "two"] });
     expect((await s.io.loadPhoto(original.url)).photo?.keywords).toEqual(["one", "two"]);
     for (const missing of [false, true]) {
       const current = (await listLibrary(s.io)).items[0];
@@ -373,7 +382,9 @@ describe("Photos recovery regressions", () => {
             { etag: (await s.io.read(url)).etag as string },
           );
       });
-      await expect(createKeywordWriter(s.io)(current, ["conflict"])).rejects.toMatchObject({
+      await expect(
+        createPhotoWriter(s.io)(current, { keywords: ["conflict"] }),
+      ).rejects.toMatchObject({
         status: 412,
       });
     }
@@ -385,7 +396,7 @@ describe("Photos recovery regressions", () => {
     s.afterPut(async (url) => {
       if (url === original.url) s.noEtag.add(`GET ${original.url}`);
     });
-    await expect(createKeywordWriter(s.io)(original, ["one"])).rejects.toThrow("ETag");
+    await expect(createPhotoWriter(s.io)(original, { keywords: ["one"] })).rejects.toThrow("ETag");
   });
   it("reuses a trash operation after a failed tombstone and failed cleanup, leaving one restorable record", async () => {
     const s = setup();
@@ -419,7 +430,10 @@ describe("Photos recovery regressions", () => {
     for (let attempt = 0; attempt < 2; attempt++) {
       expect(await restorePhoto(s.io, copy)).toMatchObject({ ok: false });
       expect(await purgePhoto(s.io, copy)).toMatchObject({ ok: false });
-      expect(await emptyTrash(s.io)).toEqual({ purged: [], failures: [] });
+      expect(await purgePhotos(s.io, [copy])).toMatchObject({
+        purged: [],
+        failures: [{ url: copy }],
+      });
       expect((await s.io.read(copy)).etag).toBe(etag);
     }
     s.fail.clear();
@@ -494,7 +508,9 @@ describe("Photos recovery regressions", () => {
     expect((await s.upload("other"))[0]?.ok).toBe(true);
     const other = `${s.io.root}items/other.ttl`;
     expect((await trashPhoto(s.io, other, "other-move", ACTOR, NOW)).ok).toBe(true);
-    expect(await emptyTrash(s.io)).toEqual({
+    expect(
+      await purgePhotos(s.io, [`${s.io.root}.trash/other-move.ttl`, `${s.io.root}.trash/gone.ttl`]),
+    ).toEqual({
       purged: [`${s.io.root}.trash/other-move.ttl`],
       failures: [],
     });
@@ -511,6 +527,46 @@ describe("Photos recovery regressions", () => {
     s.lost.clear();
     expect((await trashPhoto(s.io, original.url, "move", ACTOR, NOW)).ok).toBe(true);
     expect((await restorePhoto(s.io, `${s.io.root}.trash/move.ttl`)).ok).toBe(true);
+  });
+  it("refuses to save over a restore receipt it cannot read instead of dropping it (int6 pr531 F6)", async () => {
+    const s = setup();
+    const original = await photo(s);
+    // Two distinct receipts: the reader returns undefined for an ambiguous value.
+    const dataset = buildPhoto(original.url, original);
+    new RestoreReceipt(`${original.url}#it`, dataset, DataFactory).restoreActivity =
+      `${s.io.root}.trash/a.ttl#restore-a`;
+    const second = new Store();
+    new RestoreReceipt(`${original.url}#it`, second, DataFactory).restoreActivity =
+      `${s.io.root}.trash/b.ttl#restore-b`;
+    dataset.addQuads([...second]);
+    const written = await s.io.write(original.url, dataset, { etag: original.etag as string });
+    await expect(
+      s.io.savePhoto(
+        original.url,
+        { ...original, name: "Edited" },
+        {
+          etag: written.etag as string,
+        },
+      ),
+    ).rejects.toThrow("restore record");
+    const kept = await s.io.read(original.url);
+    expect(kept.etag).toBe(written.etag);
+    // A single readable receipt is still carried over on save.
+    const single = buildPhoto(original.url, original);
+    new RestoreReceipt(`${original.url}#it`, single, DataFactory).restoreActivity =
+      `${s.io.root}.trash/a.ttl#restore-a`;
+    const rewritten = await s.io.write(original.url, single, { etag: kept.etag as string });
+    await s.io.savePhoto(
+      original.url,
+      { ...original, name: "Edited" },
+      {
+        etag: rewritten.etag as string,
+      },
+    );
+    const saved = await s.io.read(original.url);
+    expect(
+      new RestoreReceipt(`${original.url}#it`, saved.dataset, DataFactory).restoreActivity,
+    ).toBe(`${s.io.root}.trash/a.ttl#restore-a`);
   });
   it("fences unrelated, changed and claimed recovery records", async () => {
     for (const scenario of ["actor", "url", "state", "changed", "tombstone", "legacy"]) {
@@ -567,6 +623,8 @@ describe("Photos recovery regressions", () => {
     expect(
       (
         await uploadFiles(s.io, [{ name: "photo.png", original: png }], {
+          verifyDestination: async () => true,
+          confirmWrite: async () => true,
           encoder,
           stripLocation: false,
           now: NOW,
@@ -604,9 +662,9 @@ describe("Photos recovery regressions", () => {
     s.fail.clear();
     expect((await s.upload())[0]).toMatchObject({ ok: false, error: { status: 412 } });
     expect(await (await s.pod.fetch(url)).text()).toBe("replacement");
-    expect(await s.io.ownsBinary(url)).toBe(false);
+    expect(await s.io.ownedBinary(url)).toBeNull();
     s.io.createdBinaries.delete(url);
-    expect(await s.io.ownsBinary(url)).toBe(false);
+    expect(await s.io.ownedBinary(url)).toBeNull();
   });
   it("retains partial uploads when a validator check fails", async () => {
     const s = setup();

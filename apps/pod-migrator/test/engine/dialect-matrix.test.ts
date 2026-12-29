@@ -1,9 +1,10 @@
+// AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { createRequire, registerHooks } from "node:module";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
-import { ACL, ACP, FOAF, RDF, RdfNode, serialize } from "../../src/engine/rdf.js";
+import { ACL, ACP, FOAF, RDF, serialize } from "../../src/engine/rdf.js";
 import { readAcp } from "../../src/engine/systems/acp.js";
 import type { Mode } from "../../src/engine/types.js";
 import { acceptedTargets, rejectedTargets, targetFixture } from "./allowlist-fixtures.js";
@@ -281,10 +282,7 @@ async function fixture(
     const root = n(source.acl(resource));
     root.add(`${ACP}${scope}`, "urn:matrix:control");
     n("urn:matrix:control").add(`${ACP}apply`, rule.value);
-    rule.add(
-      `${ACP}allow`,
-      (construct === "acp-modes" || source.implementation === "ess" ? ACP : ACL) + mode,
-    );
+    rule.add(`${ACP}allow`, (construct === "acp-modes" ? ACP : ACL) + mode);
     rule.add(`${ACP}allOf`, matcher.value);
     matcher.add(
       `${ACP}agent`,
@@ -379,7 +377,7 @@ async function fixture(
         n("urn:matrix:control").add(`${ACP}apply`, denial.value);
         denial.add(
           `${ACP}deny`,
-          (source.implementation === "ess" ? ACP : ACL) +
+          ACL +
             (construct === "deny-append"
               ? "Append"
               : construct === "deny-write"
@@ -392,7 +390,7 @@ async function fixture(
         );
         if (construct.startsWith("deny-except-")) denial.add(`${ACP}noneOf`, excluded.value);
         if (construct === "deny-append" || construct === "deny-write")
-          rule.add(`${ACP}allow`, `${source.implementation === "ess" ? ACP : ACL}Write`);
+          rule.add(`${ACP}allow`, `${ACL}Write`);
       }
     }
     if (
@@ -405,8 +403,8 @@ async function fixture(
         ...dataset.match(DataFactory.namedNode(rule.value), DataFactory.namedNode(`${ACP}allow`)),
       ])
         dataset.delete(q);
-      rule.add(`${ACP}allow`, `${ACP}Read`);
-      rule.add(`${ACP}allow`, `${ACP}Write`);
+      rule.add(`${ACP}allow`, `${ACL}Read`);
+      rule.add(`${ACP}allow`, `${ACL}Write`);
       for (const q of [
         ...dataset.match(
           DataFactory.namedNode(root.value),
@@ -592,3 +590,5 @@ describe.each(dialects)("existing-target matrix: %s", (dialect) => {
     });
   });
 });
+
+import { RdfNode } from "./rdf-node.js";

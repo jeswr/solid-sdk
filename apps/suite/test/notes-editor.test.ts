@@ -1,13 +1,51 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 import { readFileSync } from "node:fs";
 import { Editor, type JSONContent } from "@tiptap/react";
-import { describe, expect, it } from "vitest";
-import "./drive-ui-dom";
+import { describe, expect, it, vi } from "vitest";
 import { notesExtensions } from "../src/apps/notes/editor/extensions";
 import { NoteColour } from "../src/apps/notes/lib/model/prefs";
 import { taskListHtml } from "../src/apps/notes/lib/ui/capture";
 import { toggleChecklistItem } from "../src/apps/notes/lib/ui/checklist";
+import { act, h, key, mount } from "./drive-ui-dom";
+
+it.each([
+  "rtl",
+  "ltr",
+] as const)("follows the toolbar in %s, including the last one that can be used", async (dir) => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  const { NoteToolbar } = await import("../src/apps/notes/components/note-toolbar");
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: notesExtensions(),
+  });
+  const view = await mount(
+    h(DirectionProvider, { dir }, h(NoteToolbar, { editor, onLink: vi.fn(), announce: vi.fn() })),
+  );
+  try {
+    const buttons = view.host.querySelectorAll<HTMLButtonElement>('[role="toolbar"] button');
+    const first = buttons.item(0);
+    const second = buttons.item(1);
+    // Undo, redo and an empty menu can't be used yet, so the arrows pass them.
+    const last = [...buttons]
+      .filter((item) => !item.disabled && item.getAttribute("aria-disabled") !== "true")
+      .at(-1);
+    await act(() => first.focus());
+    const forward = dir === "rtl" ? "ArrowLeft" : "ArrowRight";
+    await key(first, forward);
+    expect(document.activeElement).toBe(second);
+    await key(second, "End");
+    expect(document.activeElement).toBe(last);
+    await key(last as HTMLButtonElement, forward);
+    expect(document.activeElement).toBe(first);
+    await key(first, dir === "rtl" ? "ArrowRight" : "ArrowLeft");
+    expect(document.activeElement).toBe(last);
+  } finally {
+    await view.unmount();
+    editor.destroy();
+  }
+});
 
 it("loads capture HTML and card checkbox edits into the Notes editor profile", () => {
   const html = taskListHtml([
@@ -30,6 +68,29 @@ it("loads capture HTML and card checkbox edits into the Notes editor profile", (
     editor.commands.setContent("<h1>One</h1><h2>Two</h2><h3>Three</h3><h4>Four</h4>");
     expect(editor.getHTML()).toContain("<h3>Three</h3>");
     expect(editor.getHTML()).not.toContain("<h4>");
+  } finally {
+    editor.destroy();
+  }
+});
+it("names each checkbox by its own words, with the names of linked items", () => {
+  const editor = new Editor({
+    element: document.createElement("div"),
+    extensions: notesExtensions(),
+    content: taskListHtml([
+      { text: "Buy fruit", checked: false },
+      { text: "Apples", checked: false, indent: 1 },
+      { text: "", checked: false },
+    ]),
+  });
+  try {
+    editor.commands.insertContentAt(editor.state.doc.content.size - 3, {
+      type: "chip",
+      attrs: { kind: "document", href: "https://pod.example/docs/a.ttl", label: "Shopping plan" },
+    });
+    const names = [...editor.view.dom.querySelectorAll("input[type=checkbox]")].map((box) =>
+      box.getAttribute("aria-label"),
+    );
+    expect(names).toEqual(["Buy fruit", "Apples", "Shopping plan"]);
   } finally {
     editor.destroy();
   }
@@ -78,11 +139,23 @@ describe("note palette", () => {
     function resolve(value: string, tokens: Record<string, string>): Lch {
       const variable = /^var\((--[\w-]+)\)$/.exec(value);
       if (variable) return resolve(tokens[variable[1] as string] as string, tokens);
-      const mix = /^color-mix\(in oklch, (.+) ([\d.]+)%, (.+)\)$/.exec(value);
+      const mix = /^color-mix\(in (oklch|oklab), (.+) ([\d.]+)%, (.+)\)$/.exec(value);
       if (mix) {
-        const a = resolve(mix[1] as string, tokens);
-        const b = resolve(mix[3] as string, tokens);
-        const weight = Number(mix[2]) / 100;
+        const a = resolve(mix[2] as string, tokens);
+        const b = resolve(mix[4] as string, tokens);
+        const weight = Number(mix[3]) / 100;
+        if (mix[1] === "oklab") {
+          const point = ([l, c, h]: Lch) => {
+            const angle = (h * Math.PI) / 180;
+            return [l, c * Math.cos(angle), c * Math.sin(angle)] as Lch;
+          };
+          const from = point(a);
+          const to = point(b);
+          const [l, x, y] = from.map(
+            (channel, index) => channel * weight + (to[index] as number) * (1 - weight),
+          ) as Lch;
+          return [l, Math.hypot(x, y), ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360];
+        }
         // CSS polar interpolation: powerless hues borrow the other hue; otherwise
         // take the shorter arc, wrapping through zero when necessary.
         if (a[1] === 0) a[2] = b[2];
@@ -121,4 +194,17 @@ describe("note palette", () => {
       }
     }
   });
+});
+
+it("keeps Done and Close in what the phone shows when it moves the page up", () => {
+  const css = ["notes.css", "drawing/drawing.css"].map((name) =>
+    readFileSync(new URL(`../src/apps/notes/components/${name}`, import.meta.url), "utf8"),
+  );
+  // A height that leaves room for the keyboard also leaves out what the phone moved off the top.
+  const sizes = css.flatMap((text) => text.match(/[^;{}]*--keyboard-inset[^;]*;/g) ?? []);
+  expect(sizes).toHaveLength(6);
+  for (const size of sizes) expect(size).toContain("--keyboard-offset");
+  expect(css[0]).toMatch(
+    /\.notes-dialog\[data-note-colour\] \{[^}]*\n {4}top: var\(--keyboard-offset, 0px\);/,
+  );
 });

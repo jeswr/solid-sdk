@@ -1,0 +1,51 @@
+{
+  "fields": {
+    "http://schema.org/EmailMessage": {
+      "http://schema.org/headline": "subjectLine",
+      "http://schema.org/text": "body",
+      "http://schema.org/articleBody": "bodyHtml",
+      "http://schema.org/sender": "sender",
+      "http://schema.org/toRecipient": "to",
+      "http://schema.org/ccRecipient": "cc",
+      "http://schema.org/bccRecipient": "bcc",
+      "https://jeswr.org/ns/profiles/mail#replyTo": "replyTo",
+      "http://schema.org/dateSent": "dateSent",
+      "http://schema.org/dateReceived": "dateReceived",
+      "http://schema.org/dateRead": "dateRead",
+      "https://jeswr.org/ns/profiles/mail#snoozedUntil": "snoozedUntil",
+      "http://schema.org/isPartOf": "partOfThread",
+      "http://schema.org/replyToUrl": "inReplyTo",
+      "http://schema.org/encoding": "encoding",
+      "http://schema.org/identifier": "identifier",
+      "http://rdfs.org/sioc/ns#has_container": "folderIris",
+      "http://schema.org/messageAttachment": "attachments"
+    },
+    "http://schema.org/Conversation": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://schema.org/hasPart": "messageIris"
+    },
+    "http://schema.org/Collection": {
+      "http://purl.org/dc/terms/title": "title",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://schema.org/hasPart": "messageIris"
+    },
+    "http://schema.org/MediaObject": {
+      "http://schema.org/contentSize": "size",
+      "http://schema.org/name": "name",
+      "http://schema.org/encodingFormat": "contentType"
+    },
+    "https://jeswr.org/ns/profiles/mail#MailSettings": {
+      "https://jeswr.org/ns/profiles/mail#signature": "signature"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/mail",
+    "version": "1.1.0",
+    "sha256": {
+      "ontology.ttl": "8aeae3bd94ad20353f8a4e83bda7d381292a0ddefb316097cc7ec74afd08e74b",
+      "ontology.shacl.ttl": "5431e5e0a24c414ea0bd4559e29fa8fb08845676d6bb107622b9df44b3e8d856"
+    }
+  }
+}

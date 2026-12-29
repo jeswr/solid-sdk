@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 "use client";
@@ -16,8 +17,8 @@ export function UploadDock() {
   const active = tasks.filter((task) => task.status === "queued" || task.status === "uploading");
   const done = tasks.filter((task) => task.status === "done");
   const failed = tasks.filter((task) => task.status === "failed");
-  const reported = useRef(new Set<string>());
   const reportedFailures = useRef(new Set<string>());
+  const reportedWarnings = useRef(new Set<string>());
   const toggle = useRef<HTMLButtonElement>(null);
   const dock = useRef<HTMLElement>(null);
   const restoreFocus = useRef<(() => void) | undefined>(undefined);
@@ -39,18 +40,7 @@ export function UploadDock() {
     restore?.();
   });
 
-  // "Uploaded {n} files" once a batch settles.
-  useEffect(() => {
-    if (active.length > 0) return;
-    const fresh = done.filter((task) => !reported.current.has(task.id));
-    if (fresh.length === 0) return;
-    for (const task of fresh) reported.current.add(task.id);
-    const [first] = fresh;
-    toast.success(
-      fresh.length === 1 && first ? `Uploaded ${first.name}` : `Uploaded ${fresh.length} files`,
-    );
-  }, [active.length, done]);
-
+  // The dock says itself that a batch is complete: a message as well would cover the files.
   useEffect(() => {
     const current = new Set(failed.map((task) => task.id));
     for (const id of reportedFailures.current)
@@ -61,6 +51,18 @@ export function UploadDock() {
       toast.error(`Couldn't upload ${task.name}: ${task.error ?? "Upload failed"}`);
     }
   }, [failed]);
+
+  // One notice per batch of large files (04-drive §4.1.6); the uploads carry on.
+  useEffect(() => {
+    const fresh = tasks.filter((task) => task.warning && !reportedWarnings.current.has(task.id));
+    if (fresh.length === 0) return;
+    for (const task of fresh) reportedWarnings.current.add(task.id);
+    const [first] = fresh;
+    toast(first?.warning as string, {
+      description:
+        fresh.length === 1 ? first?.name : `${fresh.length} files are larger than 100 MB`,
+    });
+  }, [tasks]);
 
   if (tasks.length === 0) return null;
   const progress =
@@ -108,6 +110,9 @@ export function UploadDock() {
               <span className="drv-dock-name">
                 {task.name}
                 {task.error ? <span className="drv-dock-error">{task.error}</span> : null}
+                {task.warning && (task.status === "queued" || task.status === "uploading") ? (
+                  <span className="drv-dock-error">{task.warning}</span>
+                ) : null}
                 {task.status === "skipped" ? <span className="drv-dock-error">Skipped</span> : null}
                 {task.status === "conflict" ? (
                   <span className="drv-dock-error">Waiting for your choice</span>

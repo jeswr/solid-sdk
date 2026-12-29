@@ -3,11 +3,14 @@
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { describe, expect, it, vi } from "vitest";
+import { ContactsModel } from "../src/apps/contacts/lib/model";
 import { openDocument, saveDocument } from "../src/apps/contacts/lib/model/intent";
 import { ContactsWriteError, PartialWriteError } from "../src/apps/contacts/lib/model/transport";
+import type { QueuedDeleteToken } from "../src/apps/contacts/state/controller";
 import { ContactsController } from "../src/apps/contacts/state/controller";
 import { type DeleteToken, IntentRunner, newIntent } from "../src/apps/contacts/state/intents";
 import { type Intent, IntentJournal } from "../src/apps/contacts/state/journal";
+import { PrivateContainerError } from "../src/lib/private-container-error";
 import {
   ALICE,
   BOOK,
@@ -15,6 +18,7 @@ import {
   GROUPS,
   INDEX,
   MemoryIntentStorage,
+  MemoryPod,
   PEOPLE,
   PM,
   ROOT,
@@ -41,7 +45,7 @@ async function harness(webId = WEBID) {
   );
   const storage = new MemoryIntentStorage();
   const errors = vi.fn();
-  const deleted = vi.fn<(token: DeleteToken) => void>();
+  const deleted = vi.fn<(token: DeleteToken | QueuedDeleteToken) => void>();
   const fresh = () =>
     new ContactsController(pod.fetch, ROOT, webId, errors, () => storage, deleted);
   const controller = fresh();
@@ -81,7 +85,8 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     });
     expect(journalAtFirstWrite?.person?.turtle).toContain("urn:uuid:");
     expect(pod.files.has(destination)).toBe(true);
-    expect(controller.getSnapshot().status).toBe("error");
+    ready(controller);
+    expect(controller.getSnapshot().unfinished).toEqual(["“Mira”"]);
     pod.fail = undefined;
     const reopened = fresh();
     expect(reopened.getSnapshot().status).toBe("loading");
@@ -204,17 +209,22 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     expect(pod.writes.filter((write) => write.method === "DELETE")).toEqual([]);
     expect(storage.length).toBe(0);
     expect(deleted).not.toHaveBeenCalled();
-    expect(errors).toHaveBeenCalledOnce();
-    expect(errors).toHaveBeenCalledWith(
-      expect.stringContaining("unfinished operation was stopped"),
-    );
-    const writes = pod.writes.length;
+    // A record of making the address book, from an earlier version, stops nothing: the book is
+    // there, and listing it for other apps is tried again without a word.
+    const reported = kind === "book" ? 0 : 1;
+    expect(errors).toHaveBeenCalledTimes(reported);
+    if (reported)
+      expect(errors).toHaveBeenCalledWith(
+        expect.stringContaining("unfinished operation was stopped"),
+      );
+    const contacts = () => pod.writes.filter(({ url }) => url !== INDEX).length;
+    const writes = contacts();
     await reopened.refresh();
     const again = fresh();
     await again.refresh();
     ready(again);
-    expect(pod.writes).toHaveLength(writes);
-    expect(errors).toHaveBeenCalledOnce();
+    expect(contacts()).toBe(writes);
+    expect(errors).toHaveBeenCalledTimes(reported);
   });
 
   it("releases nested partial-write conflicts during a mutation without replaying or showing a second toast", async () => {
@@ -294,15 +304,16 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
       return url === ALICE && method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
     };
     await expect(controller.delete(`${ALICE}#this`)).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().unfinished).toEqual(["“Alice”"]);
     expect(intents()[0]).toMatchObject({
       phase: "rollback",
       completed: ["trash", FRIENDS, "index"],
     });
-    // A second mount must stay in error while the repair still cannot finish.
+    // A second mount says so too while the repair still cannot finish.
     const reopened = fresh();
     await reopened.refresh();
-    expect(reopened.getSnapshot().status).toBe("error");
+    ready(reopened);
+    expect(reopened.getSnapshot().unfinished).toEqual(["“Alice”"]);
     pod.fail = undefined;
     const recovered = fresh();
     await recovered.refresh();
@@ -328,7 +339,7 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     });
     const deletion = controller.delete(`${ALICE}#this`);
     await update;
-    const token = await deletion;
+    const token = (await deletion) as DeleteToken;
     expect(token.person.turtle).toContain("Saved immediately before deletion");
     expect(stale?.data.note).not.toBe("Saved immediately before deletion");
     const reopened = fresh();
@@ -358,7 +369,8 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     const deletion = controller.delete(`${ALICE}#this`);
     await update;
     await expect(deletion).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    ready(controller);
+    expect(controller.getSnapshot().unfinished).toEqual(["“Alice”"]);
     expect(storage.length).toBe(1);
     pod.fail = undefined;
     const reopened = fresh();
@@ -388,7 +400,8 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     expect(pending).toMatchObject({ kind: "migrate", source: { url: PM } });
     const reopened = fresh();
     await reopened.refresh();
-    expect(reopened.getSnapshot().status).toBe("error");
+    ready(reopened);
+    expect(reopened.getSnapshot().unfinished).toEqual(["“Pat Morgan”"]);
     expect(intents()[0]?.destination).toBe(pending.destination);
     pod.fail = undefined;
     await reopened.refresh();
@@ -411,21 +424,28 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     PREFS,
     PROFILE,
   ])("resumes address-book bootstrap failed at %s across a fresh controller", async (failedUrl) => {
-    const { controller, pod, fresh, storage } = await harness();
+    const { controller, pod, fresh, storage, errors } = await harness();
     for (const url of [BOOK, PEOPLE, GROUPS, INDEX]) pod.files.delete(url);
     pod.seed(PROFILE, "");
     await controller.refresh();
     pod.fail = (url, method) =>
       url === failedUrl && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
-    await expect(controller.createBook()).rejects.toThrow();
-    expect(storage.length).toBe(1);
+    // The book itself is needed; listing it for other apps can wait for the next visit.
+    const book = failedUrl === GROUPS || failedUrl === BOOK;
+    if (book) await expect(controller.createBook()).rejects.toThrow();
+    else await controller.createBook();
+    // Nothing is kept on the device: what the pod holds says how far it got.
+    expect(storage.length).toBe(0);
+    expect(errors).toHaveBeenCalledTimes(book ? 1 : 0);
     const peopleEtag = pod.files.get(PEOPLE)?.etag;
     pod.fail = undefined;
     const reopened = fresh();
     await reopened.refresh();
     ready(reopened);
+    if (book) await reopened.createBook();
     expect(reopened.getSnapshot().data.book?.url).toBe(BOOK);
-    expect(reopened.getSnapshot().data.registrationPending).toBe(false);
+    await vi.waitFor(() => expect(reopened.getSnapshot().data.registrationPending).toBe(false));
+    expect(errors).toHaveBeenCalledTimes(book ? 1 : 0);
     expect(pod.files.get(PEOPLE)?.etag).toBe(peopleEtag);
     expect(pod.files.get(PROFILE)?.body).toContain("preferencesFile");
     expect(pod.files.get(INDEX)?.body).toContain("contacts-");
@@ -505,14 +525,16 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     expect(storage.length).toBe(0);
   });
 
-  it("registers an existing book, and retains transport-confirmed partial steps", async () => {
+  it("leaves an existing book as it is, and retains transport-confirmed partial steps", async () => {
     const { controller, storage, pod } = await harness();
     const journal = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
     const runner = new IntentRunner(controller.model, WEBID, vi.fn());
     const intent = newIntent("book", BOOK, INDEX);
     journal.put(intent);
+    const written = pod.writes.length;
     await runner.run(journal, intent);
-    expect(pod.files.get(INDEX)?.body).toContain("contacts-");
+    expect(pod.writes).toHaveLength(written);
+    expect(storage.length).toBe(0);
     const plan = await controller.model.planContact(
       await controller.model.loadAddressBook(),
       { name: "Mira" },
@@ -529,6 +551,19 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     await expect(runner.run(journal, create)).rejects.toBeInstanceOf(PartialWriteError);
     expect(journal.list()[0]?.completed).toContain(plan.document.url);
     await runner.run(journal, journal.list()[0] as Intent);
+    expect(storage.length).toBe(0);
+  });
+
+  it("makes the address book that an earlier version had begun, also when a list it made is gone", async () => {
+    const pod = new MemoryPod();
+    pod.seed(PROFILE, "<#me> <https://example.org/p> <https://example.org/o> .");
+    const storage = new MemoryIntentStorage();
+    const journal = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
+    const intent = newIntent("book", BOOK, INDEX);
+    intent.completed = [PEOPLE];
+    journal.put(intent);
+    await new IntentRunner(new ContactsModel(pod.fetch, ROOT), WEBID, vi.fn()).run(journal, intent);
+    expect([PEOPLE, GROUPS, BOOK].every((url) => pod.files.has(url))).toBe(true);
     expect(storage.length).toBe(0);
   });
 
@@ -577,7 +612,7 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
     otherDelete.completed = ["done", "rolled-back"];
     journal.put(otherDelete);
     journal.put(newIntent("delete", BOOK, ALICE, { person, labels: [FRIENDS] }));
-    const token = await controller.delete(`${ALICE}#this`);
+    const token = (await controller.delete(`${ALICE}#this`)) as DeleteToken;
     journal.put(irrelevant);
     const otherRestore = newIntent("restore", BOOK, "other");
     otherRestore.completed = ["done"];
@@ -664,6 +699,58 @@ describe("Contacts durable intent recovery across controller lifetimes", () => {
         (write) => write.method === "PUT" && write.headers.get("if-none-match") === "*",
       ),
     ).toHaveLength(1);
+    expect(storage.length).toBe(0);
+  });
+
+  it("opens the list with an unfinished change its folder may not take yet", async () => {
+    const { controller, pod, fresh, errors, storage } = await harness();
+    pod.fail = (url, method) =>
+      url === PEOPLE && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
+    await expect(controller.create({ name: "Mira" })).rejects.toThrow();
+    pod.fail = undefined;
+    errors.mockClear();
+    const reopened = fresh();
+    vi.spyOn(reopened.model.transport, "commit").mockRejectedValue(
+      new PartialWriteError([], new PrivateContainerError("Contacts", "Make the folder private.")),
+    );
+    await reopened.refresh();
+    ready(reopened);
+    expect(errors).toHaveBeenCalledWith("Make the folder private.");
+    // Kept, and finished once the folder may be saved to.
+    expect(storage.length).toBe(1);
+    await fresh().refresh();
+    expect(storage.length).toBe(0);
+  });
+
+  it("starts no change while the pod can't say whether its folder is private", async () => {
+    const { pod, storage, errors } = await harness();
+    const controller = new ContactsController(
+      pod.fetch,
+      ROOT,
+      WEBID,
+      errors,
+      () => storage,
+      () => {},
+      null,
+      null,
+      async () => new Response(null, { status: 503 }),
+    );
+    await controller.refresh();
+    const writes = pod.writes.length;
+    await expect(controller.create({ name: "Mira" })).rejects.toMatchObject({ status: 503 });
+    expect(pod.writes).toHaveLength(writes);
+    expect(storage.length).toBe(0);
+  });
+
+  it("leaves the address book unlisted when a nested write to its index is refused", async () => {
+    const { controller, storage } = await harness();
+    const journal = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
+    vi.spyOn(controller.model.transport, "read").mockRejectedValue(
+      new PartialWriteError([], new ContactsWriteError(403, INDEX, null)),
+    );
+    vi.spyOn(controller.model, "loadAddressBook").mockResolvedValue({} as never);
+    const runner = new IntentRunner(controller.model, WEBID, vi.fn());
+    await runner.run(journal, newIntent("book", BOOK, INDEX));
     expect(storage.length).toBe(0);
   });
 });

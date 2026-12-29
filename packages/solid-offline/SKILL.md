@@ -1,10 +1,11 @@
 ---
 name: solid-offline
-description: Use when implementing or changing the solid-offline service-worker cache, proactive warmer, StorageClient reads, pod-notifications invalidation, app-shell precache, WebID-scoped storage, logout purge, status surface, or React offline hooks.
+description: Use when implementing or changing the solid-offline service-worker cache, proactive warmer, StorageClient reads, pod-notifications invalidation, app-shell precache, WebID-scoped storage, logout purge, status surface, React offline hooks, or durable compound intent journals.
 ---
 <!-- AUTHORED-BY Codex GPT-5 -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- // AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
 
 # Work with `@jeswr/solid-offline`
 
@@ -45,6 +46,14 @@ those decisions in apps. The default worker delivery remains SWR for compatibili
 Create/start only after commit. `usable()` must include the live account and session
 version, not just rendered state. Check around every await and never fallback from
 session errors, aborts, HTTP failures or explicit freshness to cached success.
+The one exception is `savedOnly()`, for a session opened without a network: reads are answered
+from the device (HEADs and `no-store` reads included) and every change is refused unsent. It
+ends for good when the network is first seen. Before the first write after that, the access
+documents that were answered from the device are asked for again: apps remember access checks, and
+an outdated one must not let a write through. If one changed, `onOutdated` fires and the cache
+refuses writes: replace the session and its `fetch`. Call `start()` when `savedOnly()` ends.
+A cache that replaces another within one session takes it as `after`. `retire()` when the app
+closes: requests still finish, and later ones still work.
 `start()` owns root and bounded hot-resource subscriptions; invoke again on reconnect
 if setup failed. `notify(frame)`/`resync()` also accept externally owned notifications.
 Relay `updated` events to session subscribers. `close()` fences permanently and retains
@@ -74,7 +83,7 @@ stores too; never serve their abandoned bytes. The new namespace starts empty.
 - Never cache auth, token, OIDC, notification-subscription, WebSocket-upgrade, opaque, `private`, or `no-store` responses.
 - Cache response bytes only for GET. Treat HEAD as a network passthrough that may confirm existing
   metadata freshness when its ETag matches; never pass a HEAD request to `Cache.put()` and never let
-  it replace or evict a cached GET body. Keep the bounded negative-cache behavior for 403/404 GETs.
+  it replace a cached GET body, or evict one unless the server answered it with 403, 404 or 410. Keep the bounded negative-cache behavior for 403/404 GETs.
 - Respect `Vary`; normalize supported RDF reads to the canonical accept value without collapsing genuinely different variants.
 - On an online hit, serve immediately and conditionally revalidate. A `304` refreshes metadata; a changed `200` replaces bytes and broadcasts an update.
 - Tag readable in-scope pod GET responses with `X-Solid-Offline-Cache`, exported as
@@ -88,6 +97,11 @@ stores too; never serve their abandoned bytes. The new namespace starts empty.
 - Treat notification `state`/ETag equality as a fast no-op, not a universal correctness assumption. Reconcile after disconnects.
 - Bound warming by resource count, bytes, depth, and concurrency. Acknowledge the worker budget session before intercepted StorageClient reads, retain HEAD size evidence, and validate streams before Cache.put; never retry guarded failures outside the budget. Prune unreadable subtrees and avoid eager caching of large binary bodies.
 - Keep app-shell caches versioned and separate from pod-data caches. Cache only explicitly declared public shell URLs.
+- `vitest.config.ts` requires 100% statement, branch, function and line coverage for `src/`
+  (`worker.ts`, `index.ts` and `types.ts` excluded). Cover new branches with real tests; delete
+  provably unreachable defensive code instead of ignoring it. A `v8 ignore` is allowed only where
+  removal would weaken a guard, with a one-line reason (two exist: n3's writer error callback and
+  the React hook's window guard).
 
 ## Status and React integration
 
@@ -136,7 +150,10 @@ Run the package and full workspace gates. For an intentional public API change, 
 
 Import `createOutbox`, `withOutbox` and the `Outbox`, `OutboxItem`, `ConflictRecord`,
 `QueueingStorageClient` types from `@jeswr/solid-offline/outbox`. Construct one outbox per
-active WebID, optionally injecting `idb` and `now`. Await `outbox.ready` before reading the
+active WebID, optionally injecting `idb` and `now`. An application that must not share the
+default queue passes `namespace` (`/^[a-z][a-z0-9.-]{0,63}$/`, else `TypeError` before storage
+opens): it gets its own database, BroadcastChannel and replay lock for that WebID, and its
+replay/retry/purge never touch other queues' records. Await `outbox.ready` before reading the
 initial synchronous `pending()` and `conflicts()` snapshots. Queue bodies live only in the
 separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously returns a copy.
 
@@ -156,8 +173,11 @@ separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously re
   against the remaining node budget before enumeration; reject hidden/symbol properties.
   Reject lossy values, accessors, sparse arrays, class instances and cycles before enqueue/online
   delivery. Snapshot assertions before asynchronous work and serialize the validated copy once
-  at enqueue into a canonical JSON string for IndexedDB. On every hydration, check the stored
-  string's UTF-8 byte length (at most 16 KiB) before `JSON.parse`, then revalidate the parsed value
+  at enqueue into a canonical JSON string for IndexedDB. On every hydration, read only the stored
+  envelope's `tag` and `assertions` by name (never enumerate its keys), reject a tag longer than
+  64 characters before the pattern runs (defence in depth; the anchored pattern already stops by
+  the 65th character), and check the stored assertion string's UTF-8 byte
+  length (at most 16 KiB) before `JSON.parse`, then revalidate the parsed value
   with the same depth, value-count and byte budgets. Fail closed on legacy object-valued
   assertions, since no guarded records have shipped. Invalid records become failed and cannot
   be delivered by retry or resolution.
@@ -202,16 +222,59 @@ separate IndexedDB queue; `localBody(conflictId)` (or item ID) asynchronously re
   ETag or generated create-only copy name. Delegate context is `{ storage, signal }`, using the
   underlying client and a signal cancelled on close. Use that raw client to avoid recursive
   delivery. Delegate replay failures follow storage classification; failed resolution retains
-  its conflict. `pending()` exposes only a defensive read-only `guard.tag`, never assertions.
+  its conflict. `pending()` exposes only a defensive read-only `guard.tag`, never assertions,
+  and omits an invalid stored tag. `pending()` and `conflicts()` copy the documented
+  `OutboxItem` and `ConflictRecord` fields by name and type, never enumerating (or exposing other
+  keys of) a stored record, and omit an optional value of an unexpected type rather than return
+  it. Hydration (and every send) fails an item whose required field (`id`, `op`, `url`,
+  `status`, finite non-negative `size`/`createdAt`) is invalid, with `invalid stored item`; an
+  unknown status becomes `failed` and stays listed, and any other such item is withheld from
+  `pending()`. `resolve(id, 'mine' | 'both')` refuses such an item (`'theirs'` discards it). A
+  conflict with any invalid field, or whose item is invalid, is withheld from `conflicts()`.
+- Withheld records are quarantined: `quarantinedRecords(outbox)` lists
+  `{ id: 'invalid:<key>', itemId?, conflict, invalid: true }` with nothing else from the record
+  body; envelopes whose `item` is missing or not an object are set aside unread and unmutated, so
+  hydration and valid writes continue. `retry()` skips invalid items. `discardQuarantined(outbox,
+  id)` deletes one, sending nothing. A quarantined conflict still holds its URL (fail closed) until
+  discarded or resolved with `'theirs'`; `'mine'`/`'both'` reject. Never surface quarantined
+  bodies or read other fields of a quarantined record.
+- Stored `body`, `ifMatch`, `keepalive`, `createOptions` and `deleteOptions` are copied field by
+  field and type-checked before dispatch; unknown option keys are dropped and a wrong type fails
+  the item (`invalid stored request options`). `createOptions.exactUrl` is the bound destination
+  of an exact create; keep-both copies drop it and create by name. Hydration rebinds older
+  container-bound exact creates only for a canonical direct child of the stored container with
+  the matching kind. Replay checks the destination policy against the persisted child URL.
 - Queued RDF keeps the requested Turtle or expanded, context-free JSON-LD format; named
   graphs require JSON-LD. Rebuild validated RDF/JS fields before N3 Writer; never trust private
   IDs, unsafe IRIs, language tags or prefix mappings. Omit queued Turtle prefixes. Generated create names stay stable for replay. Use named StorageClient
   creates for conflict copies so Solid sends `If-None-Match: *`; never unconditional overwrites.
 - Replay one item at a time in creation order with FIFO ties and recorded validators. Network
-  failure returns the item to waiting and stops. A 412 persists a conflict and holds the same
+  failure or a passed deadline (`sendTimeout`, default 60 s plus 1 s per 32 KB) returns the item to
+  waiting and stops. A 412 persists a conflict and holds the same
   URL while other URLs proceed. Other failures become failed items with readable errors.
   `retry(id?)` uses the decorated client or latest replay client. Per-item progress is only
   `(0, size)` and successful `(size, size)`; streaming progress is deferred.
+- Only sending and conflict resolution take the queue lock. Never make `enqueue` or `discard` wait
+  for it: a hung request would then keep a person's change from being stored.
+- To delete an emptied queue's database, hold the queue lock and then `outboxStoreLock(name)`, and
+  look inside again under both. The queue lock alone does not keep `enqueue` out.
+- An unanswered send is ambiguous. Its repeat may meet its own effect as a 412, so the outbox
+  compares the stored bytes and media type before recording a conflict, for unguarded items only;
+  delegates check their own outcome. Never resend an unguarded create whose name the server picks
+  after an unclear result: it is failed until `retry(id)`. Two queued changes keep their own validators: do not chain ETags.
+- Pass `automaticRetry: true` when the application does not schedule its own passes: 408, 429 and
+  5xx (except 501/507) then stay waiting and a timer resends after Retry-After or a backoff. Show a waiting
+  item's `error`; after a day of refusals it is failed. Without the option they are failed at once,
+  until `retry(id)`.
+- A delegate's `ctx.storage` ends with `ctx.signal`. Pass `ctx.signal` to every other request the
+  delegate makes: the queue moves on at the deadline, and a request that survives it could still
+  write a change that was discarded or sent again.
+- `enqueue` accepts `initialStatus: 'waiting' | 'failed'` (default waiting; other values throw
+  `TypeError` before storing). A failed intent is skipped by replay until `retry(id)`.
+  `discard(id)` takes an item ID (a conflict ID matches nothing) and deletes the intent in any
+  status, clearing a conflict from `conflicts()`. It skips the replay lock, so an in-flight
+  replay, retry or mine/both request elsewhere may still complete; status saves skip records
+  that no longer exist, so a late failure never resurrects it and a late success is a no-op.
 - `resolve(id, 'mine')` must freshly HEAD and use its ETag (never wildcard when absent).
   `theirs` drops local state; `both` creates binary `-conflict-<ms>` or RDF ` (copy)` siblings
   before the extension. Failed resolution retains local bytes. Keep-both rejects deletes.
@@ -235,3 +298,30 @@ Test outbox behavior over fake-indexeddb and fake StorageClients with no network
 ordering, durable failures/conflicts, resolution validators and create-only copy headers,
 progress, per-WebID isolation, cross-tab refresh, opt-in behavior and logout races. Update the
 API report after rebuilding both new entry points.
+
+## Durable compound intent journals
+
+Use `DurableJournal`, `browserIntentStorage`, `withJournalLock` and `IntentStorage` from
+`@jeswr/solid-offline/journal` for application-owned multi-document recovery. Keep domain
+codecs, pod-scope checks, conditional writes, replay and compensation in the application.
+The journal entry has no React, worker or authenticated transport dependency.
+
+- Supply an unambiguous prefix containing the encoded active account and normalized pod or
+  collection URL. Decode and validate the version and both identities inside each record too.
+  IDs form per-operation keys; `startedAt` determines replay order. Revive only known date fields.
+- Checkpoint with `put` before each pod write. `put` returns true for durable persistence and
+  false for memory fallback. Remove records only after confirmed completion or compensation.
+  Never persist credentials. Read-cache logout cleanup does not retire compound intents.
+- Preserve shared fallback state across provider remounts. Synchronize observed deletions,
+  including null reads and deletions learned after a quota failure. Do not reload a stale
+  persistent checkpoint over dirty memory or discard a never-persisted record merely because
+  storage lacks it. Corrupt observed records must fail decoding rather than revive older data.
+- Storage failure warns once per prefix. Unreadable storage leaves only the last observed
+  snapshot; reload durability is unavailable. Inject a lazy `() => IntentStorage` for tests.
+- Wrap foreground and recovery work in `journal.lock`. `withJournalLock(key, work)` also
+  coordinates a legacy handoff across pod namespaces. Copy all valid records durably before
+  removing the old source; stop migration/replay if put returns false. Use stable imported IDs
+  and retain newer checkpoints on retry. Preserve unrelated pods and reject mixed-scope records.
+- Test external deletion followed by storage failure, partial observations, quota failures,
+  dirty checkpoints, corrupt records, remounts and concurrency. The journal file must retain
+  100% statement, branch, function and line coverage. Rebuild and regenerate the API report.

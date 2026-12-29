@@ -80,11 +80,7 @@ function statusIri(status: MembershipStatusName): string {
  */
 export function buildMembershipCredential(input: IssueMembershipInput): Credential {
   const { claim } = input;
-  // The subject node is the membership record. Its `id` is the membership IRI; the
-  // `assertedBy` claim is NOT written into the subject (it is the issuer — writing
-  // it twice risks divergence) — instead `assertedBy` IS the issuer, and we ALSO
-  // record it as an explicit signed claim so a reader sees the authority without
-  // having to know the VC issuer convention.
+  // The authority is both the credential issuer and an explicit membership claim.
   const subject: CredentialSubject = {
     id: claim.app, // the membership is ABOUT the app (its client_id)
     [FEDTRUST_FEDERATION]: claim.federation,
@@ -97,7 +93,7 @@ export function buildMembershipCredential(input: IssueMembershipInput): Credenti
   };
   const credential: Credential = {
     issuer: claim.assertedBy,
-    type: ["MembershipCredential"],
+    type: [FEDTRUST_MEMBERSHIP_CREDENTIAL],
     credentialSubject: subject,
     ...(claim.id !== undefined ? { id: claim.id } : {}),
     ...(claim.validFrom !== undefined ? { validFrom: claim.validFrom } : {}),
@@ -119,17 +115,8 @@ export function buildMembershipCredential(input: IssueMembershipInput): Credenti
 export async function issueMembershipCredential(
   input: IssueMembershipInput,
 ): Promise<VerifiableCredential> {
-  // Map the FEDTRUST credential type to its absolute IRI by passing it as an
-  // absolute IRI in `type` so solid-vc keeps it verbatim (its bare-name homing
-  // would route an unqualified `MembershipCredential` under the solid-vc namespace,
-  // not fedtrust — so we qualify it explicitly).
-  const credential = buildMembershipCredential(input);
-  const qualified: Credential = {
-    ...credential,
-    type: [FEDTRUST_MEMBERSHIP_CREDENTIAL],
-  };
   return issue({
-    credential: qualified,
+    credential: buildMembershipCredential(input),
     key: input.key,
     suite: suiteForKey(input.key),
     ...(input.created !== undefined ? { options: { created: input.created } } : {}),

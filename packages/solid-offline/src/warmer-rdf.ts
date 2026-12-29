@@ -1,3 +1,4 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
 /**
  * Pure RDF helpers for the proactive warmer (P2, §3).
@@ -236,7 +237,7 @@ export function aclFromLinkHeader(base: string, linkHeader?: string | null): str
     const m = part.match(/<([^>]+)>\s*;\s*(.*)/);
     if (!m) continue;
     const target = m[1];
-    const params = m[2]?.toLowerCase() ?? '';
+    const params = (m[2] as string).toLowerCase();
     if (target && /rel\s*=\s*"?acl"?/.test(params)) {
       return absolutize(target, base);
     }
@@ -245,17 +246,25 @@ export function aclFromLinkHeader(base: string, linkHeader?: string | null): str
 }
 
 /**
- * Parse a `WAC-Allow` header into the modes granted to `user` / `public`.
+ * The modes a `WAC-Allow` header grants to `user` / `public`, as {@link parseWacAllow} returns them.
  *
- * Example: `WAC-Allow: user="read write", public="read"`.
- * The warmer reads this on listings to decide whether a child subtree is worth
- * descending into (no read ⇒ prune without even attempting a 403).
+ * @deprecated Use `wacUserAllow` or `wacAllowOf` from `@jeswr/storage-client`.
  */
 export interface WacAllow {
   user: Set<string>;
   public: Set<string>;
 }
 
+/**
+ * Parse a `WAC-Allow` header into the modes granted to `user` / `public`.
+ *
+ * Example: `WAC-Allow: user="read write", public="read"`.
+ *
+ * @deprecated The warmer no longer reads WAC-Allow (a successful GET establishes readability and a
+ * refused fetch prunes). This raw parse keeps no notion of whether `user` describes the signed-in
+ * agent; to learn what the caller may do, use `wacUserAllow` or `wacAllowOf` from
+ * `@jeswr/storage-client`, which treat an anonymous-looking header as unknown.
+ */
 export function parseWacAllow(header?: string | null): WacAllow {
   const result: WacAllow = { user: new Set(), public: new Set() };
   if (!header) return result;
@@ -263,8 +272,8 @@ export function parseWacAllow(header?: string | null): WacAllow {
   const re = /(\w+)\s*=\s*"([^"]*)"/g;
   let m: RegExpExecArray | null = re.exec(header);
   while (m !== null) {
-    const group = m[1]?.toLowerCase();
-    const modes = (m[2] ?? '').toLowerCase().split(/\s+/).filter(Boolean);
+    const group = (m[1] as string).toLowerCase();
+    const modes = (m[2] as string).toLowerCase().split(/\s+/).filter(Boolean);
     if (group === 'user') for (const mode of modes) result.user.add(mode);
     else if (group === 'public') for (const mode of modes) result.public.add(mode);
     m = re.exec(header);
@@ -272,7 +281,13 @@ export function parseWacAllow(header?: string | null): WacAllow {
   return result;
 }
 
-/** True if the (authenticated) user is granted read on a resource per WAC-Allow. */
+/**
+ * True unless WAC-Allow shows neither `user` nor `public` granting read; true when the header is
+ * absent. A deliberately permissive "worth trying" test, never a denial of write or append.
+ *
+ * @deprecated Unused by the warmer. Use `wacAllowOf` from `@jeswr/storage-client` for what the
+ * caller may do.
+ */
 export function userCanRead(header?: string | null): boolean {
   const wac = parseWacAllow(header);
   // No header → unknown; let the BFS attempt the fetch (a 403 then prunes).

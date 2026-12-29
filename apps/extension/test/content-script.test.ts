@@ -46,7 +46,14 @@ it('stamps origin and activation in ISOLATED, ignoring page-supplied authority a
   for (const [message] of sendMessage.mock.calls)
     expect(message).toMatchObject({ stampedOrigin: 'https://ungranted.example' });
   expect(sendMessage.mock.calls[2][0]).toMatchObject({ userActivated: false });
+  post('SOLID_LOGIN');
+  expect(sendMessage.mock.lastCall?.[0]).toMatchObject({
+    origin: 'https://ungranted.example',
+    userActivated: false,
+  });
   activation.isActive = true;
+  post('SOLID_LOGIN');
+  expect(sendMessage.mock.lastCall?.[0]).toMatchObject({ userActivated: true });
   post('SOLID_REQUEST_ACCESS');
   expect(sendMessage.mock.lastCall?.[0]).toMatchObject({
     stampedOrigin: 'https://ungranted.example',
@@ -57,9 +64,66 @@ it('stamps origin and activation in ISOLATED, ignoring page-supplied authority a
   post('SOLID_FORMFILL_PREVIEW');
   post('SOLID_FORMFILL_DECISION');
   post('SOLID_FORMFILL_TRIGGER');
+  post('SOLID_FORMFILL_CHECK');
   post('SOLID_ORIGIN_GRANT_PROFILE');
   post('SOLID_ORIGIN_GRANT_REVOKE');
+  post('SOLID_GET_PENDING_LOGIN');
+  post('SOLID_LOGIN_DECISION');
+  post('SOLID_PROVIDER_WINDOW');
   expect(sendMessage).not.toHaveBeenCalled();
+});
+
+it('keeps just the provider window marker across redirects and answers only the worker for this origin', async () => {
+  const origin = 'https://pods.example';
+  const marker = `#:~:solid-window=${crypto.randomUUID()}`;
+  dom = new JSDOM('', { url: `${origin}/sign-in/` });
+  const addListener = vi.fn();
+  vi.stubGlobal('window', dom.window);
+  vi.stubGlobal('chrome', { runtime: { id: 'ext', onMessage: { addListener } } });
+  const currentEntry = { url: `${origin}/sign-in/?state=private${marker}` };
+  Object.assign(dom.window, { navigation: { currentEntry } });
+  vi.resetModules();
+  await import('../src/content/content-script');
+  expect(JSON.stringify(dom.window.sessionStorage)).not.toContain('private');
+  currentEntry.url = `${origin}/login/`;
+  dom.reconfigure({ url: currentEntry.url });
+  vi.resetModules();
+  await import('../src/content/content-script');
+  const receive = addListener.mock.lastCall?.[0];
+  const reply = vi.fn();
+  const message = { type: 'SOLID_PROVIDER_WINDOW', origin, marker };
+  receive(message, { id: 'other' }, reply);
+  receive({ ...message, origin: 'https://other.example' }, { id: 'ext' }, reply);
+  receive({ ...message, marker: `#:~:solid-window=${crypto.randomUUID()}` }, { id: 'ext' }, reply);
+  expect(reply).not.toHaveBeenCalledWith(true);
+  receive(message, { id: 'ext' }, reply);
+  expect(reply).toHaveBeenLastCalledWith(true);
+  expect(dom.window.sessionStorage.length).toBe(0);
+});
+
+it('still handles worker messages if the provider has disabled storage', async () => {
+  dom = new JSDOM('', { url: 'https://pods.example/' });
+  const addListener = vi.fn();
+  vi.stubGlobal('window', dom.window);
+  vi.stubGlobal('chrome', { runtime: { id: 'ext', onMessage: { addListener } } });
+  const marker = `#:~:solid-window=${crypto.randomUUID()}`;
+  Object.assign(dom.window, {
+    navigation: { currentEntry: { url: dom.window.location.href + marker } },
+  });
+  Object.defineProperty(dom.window, 'sessionStorage', {
+    get: () => {
+      throw new Error('Disabled');
+    },
+  });
+  vi.resetModules();
+  await import('../src/content/content-script');
+  const reply = vi.fn();
+  addListener.mock.calls[0][0](
+    { type: 'SOLID_PROVIDER_WINDOW', origin: dom.window.location.origin, marker },
+    { id: 'ext' },
+    reply,
+  );
+  expect(reply).not.toHaveBeenCalledWith(true);
 });
 
 it.each([
@@ -224,4 +288,46 @@ it.each([
     }),
     'https://granted.example',
   );
+});
+
+it.each([
+  'closed',
+  'missing',
+  'throw',
+])('correlates bridge failures when the port is %s', async (failure) => {
+  const { sendMessage, posted, post } = await bodyBridge();
+  if (failure === 'closed')
+    Object.assign(chrome.runtime, { lastError: { message: 'internal detail' } });
+  sendMessage.mockImplementation((_message, callback) => {
+    if (failure === 'throw') throw new Error('internal detail');
+    callback?.(failure === 'missing' ? undefined : { ok: true });
+  });
+  for (const type of [
+    'SOLID_FETCH_REQUEST',
+    'SOLID_REQUEST_ACCESS',
+    'SOLID_LIST_GRANTS',
+    'SOLID_DISCONNECT',
+    'SOLID_REVOKE_GRANT',
+    'SOLID_RESOLVE_CLASS',
+    'SOLID_LOGIN',
+    'SOLID_LOGOUT',
+  ]) {
+    posted.mockClear();
+    const action = type === 'SOLID_LOGIN' || type === 'SOLID_LOGOUT';
+    const id = action ? { actionId: type } : { requestId: type };
+    post({ type, ...id });
+    expect(posted).toHaveBeenCalledTimes(1);
+    expect(posted).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...id,
+        type: action
+          ? 'SOLID_ACTION_RESPONSE'
+          : type === 'SOLID_FETCH_REQUEST'
+            ? 'SOLID_FETCH_RESPONSE'
+            : 'SOLID_ACCESS_RESPONSE',
+        error: 'Extension worker unavailable',
+      }),
+      dom.window.location.origin,
+    );
+  }
 });

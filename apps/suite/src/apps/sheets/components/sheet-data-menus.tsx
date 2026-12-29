@@ -1,172 +1,156 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@jeswr/suite-ui";
-import { useEffect, useState } from "react";
+import { type Ref, useCallback, useEffect, useState } from "react";
+import { useLook } from "../hooks/use-look";
+import { behindWindow, typedElsewhere, useSheetShortcuts } from "../hooks/use-shortcuts";
+import { commandMenus } from "../lib/command-menus";
 import type { SheetEngine } from "../lib/contract";
-import { columnToIndex } from "../lib/refs/notation";
+import { FIND_KEYS, onMac, pressed } from "../lib/shortcuts";
+import { FormatDialog, type FormatDialogName } from "./format-panels";
+import { MenuBar, type MenuEntry, type NamedMenu } from "./menu-bar";
+import { ShortcutsDialog } from "./shortcuts-dialog";
+import { SortDialog } from "./sort-dialog";
 
-export function DataMenus({ engine, locked }: { engine: SheetEngine | null; locked: boolean }) {
+export type { MenuEntry } from "./menu-bar";
+
+/**
+ * The editor's menus: one bar on a wide screen, one button on a phone. The toolbar holds what a
+ * person reaches for most; every other command is here, by name.
+ */
+export function DataMenus({
+  engine,
+  locked,
+  viewOnly = false,
+  comments = true,
+  file = [],
+  insert = [],
+  view = [],
+  data = [],
+  compact = false,
+  fileDisabled = false,
+  fileTrigger,
+}: {
+  engine: SheetEngine | null;
+  locked: boolean;
+  /** For good: the list of shortcuts holds only a reader's. */
+  viewOnly?: boolean;
+  /** Whether this person can comment. */
+  comments?: boolean;
+  /** The editor's own entries: File, side panels to show, and what else to insert. */
+  file?: MenuEntry[];
+  view?: MenuEntry[];
+  insert?: MenuEntry[];
+  data?: MenuEntry[];
+  /** While the spreadsheet is opening or a File command runs. */
+  fileDisabled?: boolean;
+  /** A phone: one menu holds them all. */
+  compact?: boolean;
+  /** Where focus returns after a dialog that File opened. */
+  fileTrigger?: Ref<HTMLButtonElement>;
+}) {
   const [sorting, setSorting] = useState(false);
-  const [scope, setScope] = useState<"range" | "sheet">("range");
-  const [column, setColumn] = useState("A");
   const [ascending, setAscending] = useState(true);
-  const [header, setHeader] = useState(true);
-  const [filtered, setFiltered] = useState(false);
-  const [error, setError] = useState<string>();
+  const openSort = useCallback((first = true) => {
+    setAscending(first);
+    setSorting(true);
+  }, []);
+  useEffect(
+    () => engine?.onSortRequest?.((request) => openSort(request.ascending)),
+    [engine, openSort],
+  );
   useEffect(() => {
     if (!engine) return;
-    const refresh = () => setFiltered(engine.hasFilter?.() ?? false);
-    refresh();
-    const values = engine.onValuesChange?.(refresh);
-    const selection = engine.onSelection?.(refresh);
-    return () => {
-      values?.();
-      selection?.();
-    };
-  }, [engine]);
-  useEffect(() => {
-    if (!engine) return;
+    const mac = onMac();
     const shortcut = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-      if (!["h", "f"].includes(event.key.toLowerCase())) return;
+      const find = pressed(FIND_KEYS, event, mac);
+      const link = pressed("Mod+K", event, mac);
+      if (!find && !link && !pressed("Mod+F", event, mac)) return;
+      const target = event.target instanceof Element ? event.target : undefined;
       // Find in the grid; preserve browser Find outside the spreadsheet canvas.
-      if (
-        event.key.toLowerCase() === "f" &&
-        !(event.target instanceof Element && event.target.closest(".sht-univer"))
-      )
-        return;
+      if (!find && !target?.closest(".sht-univer")) return;
+      if (link && target && typedElsewhere(target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      void engine.findReplace?.();
+      if (link) {
+        if (!locked) void engine.editLink?.();
+      } else if (!behindWindow()) void engine.findReplace?.();
     };
     document.addEventListener("keydown", shortcut, true);
     return () => document.removeEventListener("keydown", shortcut, true);
-  }, [engine]);
+  }, [engine, locked]);
+  const look = useLook(engine);
+  const [format, setFormat] = useState<FormatDialogName>();
+  const [help, setHelp] = useState(false);
+  useSheetShortcuts(engine, { locked, help: () => setHelp(true) });
+  const commands = commandMenus({
+    engine,
+    look,
+    locked,
+    view,
+    insert,
+    format: setFormat,
+    help: () => setHelp(true),
+  });
+  const menus: NamedMenu[] = [
+    { name: "File", entries: file },
+    ...commands.slice(0, -1),
+    {
+      name: "Data",
+      entries: [
+        {
+          label: "Sort range",
+          run: () => openSort(),
+          disabled: locked,
+        },
+        {
+          label: look?.filtered ? "Remove filter" : "Create a filter",
+          run: () => engine?.toggleFilter?.(),
+        },
+        { label: "Clear filter", run: () => engine?.clearFilter?.(), disabled: !look?.filtered },
+        null,
+        ...data,
+        ...(data.length > 0 ? [null] : []),
+        {
+          label: "Data validation…",
+          run: () => engine?.run?.("dataValidation"),
+          disabled: locked,
+          inGrid: true,
+        },
+      ],
+    },
+    ...commands.slice(-1),
+  ];
   return (
     <>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" disabled={!engine}>
-            Data
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem
-            disabled={locked}
-            onSelect={() => {
-              setError(undefined);
-              setSorting(true);
-            }}
-          >
-            Sort range
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            onSelect={async () => {
-              await engine?.toggleFilter?.();
-              setFiltered(engine?.hasFilter?.() ?? false);
-            }}
-          >
-            {filtered ? "Remove filter" : "Create a filter"}
-          </DropdownMenuItem>
-          <DropdownMenuItem disabled={!filtered} onSelect={() => void engine?.clearFilter?.()}>
-            Clear filter
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <Button variant="ghost" disabled={!engine}>
-            Edit
-          </Button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent>
-          <DropdownMenuItem onSelect={() => void engine?.findReplace?.()}>
-            Find and replace
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <Dialog open={sorting} onOpenChange={setSorting}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Sort range</DialogTitle>
-            <DialogDescription>
-              Sort cell contents by a column. Comments and chart ranges stay at their cell
-              addresses.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="sht-data-options"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (locked) return;
-              try {
-                const index = columnToIndex(column.toUpperCase());
-                const result = engine?.sortRange?.({
-                  scope,
-                  column: index - 1,
-                  ascending,
-                  header,
-                });
-                if (!result) throw new Error("Sort unavailable");
-                if (result.status === "blocked") setError(result.reason);
-                else setSorting(false);
-              } catch {
-                setError("Select a range with data and enter a column within it.");
-              }
-            }}
-          >
-            <label htmlFor="sht-sort-scope">Sort</label>
-            <select
-              id="sht-sort-scope"
-              value={scope}
-              onChange={(event) => setScope(event.target.value as "range" | "sheet")}
-            >
-              <option value="range">Selected range</option>
-              <option value="sheet">Whole sheet</option>
-            </select>
-            <label htmlFor="sht-sort-column">Column</label>
-            <input
-              id="sht-sort-column"
-              value={column}
-              onChange={(event) => setColumn(event.target.value)}
-              placeholder="A"
-            />
-            <label htmlFor="sht-sort-direction">Order</label>
-            <select
-              id="sht-sort-direction"
-              value={ascending ? "asc" : "desc"}
-              onChange={(event) => setAscending(event.target.value === "asc")}
-            >
-              <option value="asc">A–Z</option>
-              <option value="desc">Z–A</option>
-            </select>
-            <label>
-              <input
-                type="checkbox"
-                checked={header}
-                onChange={(event) => setHeader(event.target.checked)}
-              />
-              Data has a header row
-            </label>
-            {error && <p role="alert">{error}</p>}
-            <Button type="submit" disabled={locked}>
-              Sort
-            </Button>
-          </form>
-        </DialogContent>
-      </Dialog>
+      <MenuBar
+        menus={menus}
+        engine={engine}
+        compact={compact}
+        fileDisabled={fileDisabled}
+        fileTrigger={fileTrigger}
+      />
+      <FormatDialog
+        open={format}
+        onClose={() => setFormat(undefined)}
+        engine={engine}
+        look={look}
+      />
+      <ShortcutsDialog
+        open={help}
+        onOpenChange={setHelp}
+        onClosed={() => engine?.focus?.()}
+        viewOnly={viewOnly}
+        comments={comments}
+      />
+      <SortDialog
+        open={sorting}
+        onOpenChange={setSorting}
+        engine={engine}
+        locked={locked}
+        ascending={ascending}
+      />
     </>
   );
 }

@@ -15,9 +15,15 @@
  */
 
 import type { GateResult } from "./gate.js";
-import { formatMoney, type Money } from "./money.js";
+import { formatMoney, type Money, scaleFromCents } from "./money.js";
 import { isSpendingRule, type SpendingRule } from "./rules.js";
-import { defaultDraft, describeRule, raisedAmounts, suggestedAmounts } from "./summary.js";
+import {
+  defaultDraft,
+  describeRule,
+  exceededLimit,
+  raisedAmounts,
+  suggestedAmounts,
+} from "./summary.js";
 import type {
   ApprovalRequest,
   CheckLine,
@@ -34,10 +40,26 @@ import type {
 } from "./types.js";
 
 export const APPROVAL_TTL_MS = 10 * 60_000;
-/** Above this a purchase never gets a standing option (the profile's single-action ceiling). */
+/**
+ * Above this a purchase never gets a standing option (the profile's single-action ceiling).
+ * Stated in two-digit minor units (500 major units); `standingCeiling` scales it per currency.
+ */
 export const STANDING_CEILING_MINOR = 50_000;
-/** Below this a reversible purchase from a known store is confirmed with a tap. */
+/** Below this (50 major units, scaled by `tapCeiling`) a reversible purchase from a known store is confirmed with a tap. */
 export const TAP_CEILING_MINOR = 5_000;
+
+/**
+ * The standing ceiling in `currency`: the same number of major units in every currency
+ * (no exchange rates), so $500, €500, ¥500 or 500 KWD. Unknown currencies throw.
+ */
+export function standingCeiling(currency: string): Money {
+  return { minor: scaleFromCents(STANDING_CEILING_MINOR, currency), currency };
+}
+
+/** The tap-to-confirm ceiling in `currency`, in major units like `standingCeiling`. */
+export function tapCeiling(currency: string): Money {
+  return { minor: scaleFromCents(TAP_CEILING_MINOR, currency), currency };
+}
 
 export interface BuildContext {
   readonly id: string;
@@ -60,13 +82,14 @@ function itemsText(a: PurchaseAction): string {
   return names.length <= 2 ? names.join(" and ") : `${names.length} items`;
 }
 
+function itemFacts(a: PurchaseAction): Fact[] {
+  return a.items.map((item) => ({
+    label: "Item",
+    value: `${item.qty > 1 ? `${item.qty} × ` : ""}${item.name}${item.variant ? `, ${item.variant}` : ""}`,
+  }));
+}
 function purchaseFacts(a: PurchaseAction): Fact[] {
-  const facts: Fact[] = [{ label: "Store", value: a.recipient.name }];
-  for (const item of a.items)
-    facts.push({
-      label: "Item",
-      value: `${item.qty > 1 ? `${item.qty} × ` : ""}${item.name}${item.variant ? `, ${item.variant}` : ""}`,
-    });
+  const facts: Fact[] = [{ label: "Store", value: a.recipient.name }, ...itemFacts(a)];
   const subtotal = a.items.reduce((s, i) => s + i.price.minor * i.qty, 0);
   facts.push({
     label: "Price",
@@ -82,7 +105,7 @@ function purchaseFacts(a: PurchaseAction): Fact[] {
 }
 
 function purchaseConfirm(a: PurchaseAction): Confirm {
-  return a.total.minor < TAP_CEILING_MINOR &&
+  return a.total.minor < tapCeiling(a.total.currency).minor &&
     (a.reversibility === "reversible" || a.reversibility === "refundable") &&
     a.recipient.established !== "not-established"
     ? "tap"
@@ -94,8 +117,9 @@ export function standingWithheld(a: PurchaseAction, declined: number): string | 
   if (a.origin === "content")
     return "This came from page content, so it can only be approved once.";
   if (a.reversibility === "irreversible") return "This cannot be undone, so I will ask every time.";
-  if (a.total.minor > STANDING_CEILING_MINOR)
-    return `Purchases over ${formatMoney({ minor: STANDING_CEILING_MINOR, currency: a.total.currency })} always need your OK.`;
+  const ceiling = standingCeiling(a.total.currency);
+  if (a.total.minor > ceiling.minor)
+    return `Purchases over ${formatMoney(ceiling)} always need your OK.`;
   if (a.recipient.established === "not-established")
     return `A limit can be set once ${a.recipient.name} is confirmed.`;
   if (declined >= 2)
@@ -107,6 +131,7 @@ function meterFrom(gate: GateResult, total: Money): MeterState | undefined {
   const spend = gate.spend;
   if (!spend || spend.outcome === "no-rule") return undefined;
   const u = spend.usage;
+  if (u.used.currency !== total.currency) return undefined;
   return {
     ruleId: u.rule.id,
     label: describeRule(u.rule).replace(/^your /, ""),
@@ -150,18 +175,42 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
     origin: a.origin,
     ...(withheld ? { standingWithheldReason: withheld } : {}),
   };
-  if (gate.kind === "limit-exceeded" && gate.spend?.outcome === "exceeds" && meter) {
+  if (gate.kind === "limit-exceeded" && gate.spend?.outcome === "exceeds") {
+    const once: OfferedResponse = {
+      id: "once",
+      type: "approve-once",
+      label: "Just this once",
+      role: "primary",
+      confirm: "hold",
+    };
+    if (!meter) {
+      return {
+        ...common,
+        kind: "limit-exceeded",
+        title: `Buy ${itemsText(a)} for ${formatMoney(a.total)}?`,
+        facts: purchaseFacts(a),
+        standingWithheldReason: "A limit in a different currency cannot cover this purchase.",
+        offered: [once, DENY],
+      };
+    }
     const rule = gate.spend.usage.rule;
+    const display = exceededLimit(gate.spend);
     const needed =
       rule.kind === "per-purchase" ? a.total.minor : gate.spend.usage.used.minor + a.total.minor;
-    const over = Math.max(0, needed - rule.limit.minor);
-    const suggested = raisedAmounts(rule.limit, needed);
+    const over = (display.kind === "per-purchase" ? a.total.minor : needed) - display.limit.minor;
+    const raiseLimit = needed > rule.limit.minor;
+    const raiseCap = rule.perPurchaseMax && a.total.minor > rule.perPurchaseMax.minor;
+    const suggested = raiseLimit ? raisedAmounts(rule.limit, needed) : [rule.limit.minor];
     const raise: OfferedResponse | undefined = withheld
       ? undefined
       : {
           id: "raise-limit",
           type: "raise-limit",
-          label: "Raise limit",
+          label: raiseCap
+            ? raiseLimit
+              ? "Raise limit and per-purchase cap"
+              : "Raise per-purchase cap"
+            : "Raise limit",
           role: "standing",
           confirm: "hold",
           replacesRuleId: rule.id,
@@ -171,30 +220,27 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
             limit: { minor: suggested[0] as number, currency: rule.limit.currency },
             scope: rule.scope,
             ...(rule.period ? { period: rule.period } : {}),
-            ...(rule.perPurchaseMax && rule.perPurchaseMax.minor >= a.total.minor
-              ? { perPurchaseMax: rule.perPurchaseMax }
+            ...(rule.perPurchaseMax
+              ? { perPurchaseMax: raiseCap ? a.total : rule.perPurchaseMax }
               : {}),
             ...(rule.expiresAt ? { expiresAt: rule.expiresAt } : {}),
           },
         };
     const left = Math.max(0, rule.limit.minor - gate.spend.usage.used.minor);
     const plainReason =
-      rule.kind === "per-purchase"
-        ? `Your limit is ${formatMoney(rule.limit)} for each purchase.`
+      display.kind === "per-purchase"
+        ? `Your limit is ${formatMoney(display.limit)} for each purchase.`
         : `${formatMoney({ minor: left, currency: rule.limit.currency })} of your limit is left${rule.kind === "budget" ? ` this ${rule.period}` : ""}.`;
     return {
       ...common,
       plainReason,
       kind: "limit-exceeded",
-      title: `This goes over ${describeRule(rule)}${over > 0 ? ` by ${formatMoney({ minor: over, currency: a.total.currency })}` : ""}`,
+      title: `This goes over ${describeRule(display)} by ${formatMoney({ minor: over, currency: a.total.currency })}`,
       facts: [
-        ...a.items.map((i) => ({
-          label: "Item",
-          value: `${i.name}${i.variant ? `, ${i.variant}` : ""}`,
-        })),
+        ...itemFacts(a),
         { label: "Total", value: formatMoney(a.total) },
-        ...(rule.kind === "per-purchase"
-          ? [{ label: "Your limit", value: `${formatMoney(rule.limit)} per purchase` }]
+        ...(display.kind === "per-purchase"
+          ? [{ label: "Your limit", value: `${formatMoney(display.limit)} per purchase` }]
           : [
               {
                 label: `Used ${rule.kind === "budget" ? `this ${rule.period}` : "so far"}`,
@@ -208,17 +254,7 @@ function purchaseRequest(a: PurchaseAction, gate: GateResult, ctx: BuildContext)
             ]),
       ],
       meter,
-      offered: [
-        {
-          id: "once",
-          type: "approve-once",
-          label: "Just this once",
-          role: "primary",
-          confirm: "hold",
-        },
-        ...(raise ? [raise] : []),
-        DENY,
-      ],
+      offered: [once, ...(raise ? [raise] : []), DENY],
     };
   }
   const known = a.recipient.history.purchases;
@@ -410,7 +446,7 @@ export function checkResponse(
       !isSpendingRule(rule) ||
       action.type !== "purchase" ||
       rule.limit.currency !== action.total.currency ||
-      rule.limit.minor > STANDING_CEILING_MINOR * 10
+      rule.limit.minor > standingCeiling(rule.limit.currency).minor * 10
     )
       return { ok: false, reason: "invalid-limit" };
     return { ok: true, offered, rule };

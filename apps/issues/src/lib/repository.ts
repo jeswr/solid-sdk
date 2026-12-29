@@ -1,8 +1,11 @@
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
+import { listedResources } from "@jeswr/pod-access";
+import { wacAllowOf } from "@jeswr/storage-client";
 import { canonicalizeTaskDataset } from "./canonical-vocab";
 import { Store, DataFactory, Writer } from "n3";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
 import {
   Issue,
   Tracker,
@@ -185,13 +188,16 @@ function dirOf(url: string): string {
   return url.slice(0, url.lastIndexOf("/") + 1);
 }
 
+/**
+ * Whether WAC-Allow lets the caller change the issue; true when it doesn't say. `user` describes
+ * whoever sent the request, and the auth-patched fetch sends credentials only after a 401, so a
+ * public issue is answered to an anonymous request (CSS: user="read",public="read", even to the
+ * owner). A missing write/append is a denial only when `user` grants a mode beyond `public`,
+ * which proves an identified requester; otherwise the server decides when we save.
+ */
 function wacAllowsWrite(response: Response): boolean {
-  const header = response.headers.get("wac-allow");
-  if (!header) return true;
-  const user = /user\s*=\s*"([^"]*)"/i.exec(header);
-  if (!user) return true;
-  const modes = user[1].toLowerCase().split(/\s+/);
-  return modes.includes("write") || modes.includes("append");
+  const allow = wacAllowOf(response.headers);
+  return allow === null || allow.write || allow.append;
 }
 
 function serialize(dataset: DatasetCore): Promise<string> {
@@ -202,9 +208,10 @@ function serialize(dataset: DatasetCore): Promise<string> {
   );
 }
 
-function issueSubject(dataset: DatasetCore, docUrl: string): string {
+/** The issue's subject: the first IRI typed `wf:Task`. Pod data is untrusted, so a blank-node task is skipped (its label is not an IRI). */
+export function issueSubject(dataset: DatasetCore, docUrl: string): string {
   for (const q of dataset.match(null, DataFactory.namedNode(rdf("type")), DataFactory.namedNode(wf("Task")))) {
-    return q.subject.value;
+    if (q.subject.termType === "NamedNode") return q.subject.value;
   }
   return `${docUrl}${ISSUE_FRAGMENT}`;
 }
@@ -545,22 +552,30 @@ export class Repository {
     if (!res.ok && res.status !== 205) throw new WriteError(url, res.status);
   }
 
-  /** List every issue in the container (newest first), plus whether new issues can be created. */
-  async list(): Promise<{ issues: IssueRecord[]; canCreate: boolean }> {
-    let memberUrls: string[];
-    let canCreate = true;
+  /** Every issue document in the container, read now; [] while the container does not exist. */
+  async memberUrls(): Promise<string[]> {
+    return (await this.members())?.urls ?? [];
+  }
+
+  private async members(): Promise<{ urls: string[]; canCreate: boolean } | undefined> {
     try {
       const { dataset, response } = await fetchRdf(this.containerUrl, opts(this.fetchImpl));
-      canCreate = wacAllowsWrite(response);
-      const container = new ContainerDataset(dataset, DataFactory).container;
-      memberUrls = [...(container?.contains ?? [])]
+      const urls = listedResources(dataset, this.containerUrl)
         .filter((r) => !r.isContainer)
         .map((r) => r.id)
-        .filter((id) => id !== this.containerUrl && id.endsWith(".ttl"));
+        .filter((id) => id.endsWith(".ttl"));
+      return { urls, canCreate: wacAllowsWrite(response) };
     } catch (e) {
-      if (e instanceof RdfFetchError && e.status === 404) return { issues: [], canCreate: true }; // not created yet
+      if (e instanceof RdfFetchError && e.status === 404) return undefined; // not created yet
       throw e;
     }
+  }
+
+  /** List every issue in the container (newest first), plus whether new issues can be created. */
+  async list(): Promise<{ issues: IssueRecord[]; canCreate: boolean }> {
+    const members = await this.members();
+    if (!members) return { issues: [], canCreate: true };
+    const { urls: memberUrls, canCreate } = members;
 
     // Custom-field definitions live in the tracker config; a collaborator
     // without config access still sees the issues, just without field values.
@@ -772,13 +787,16 @@ export class Repository {
     if ("estimate" in patch) issue.estimate = patch.estimate;
     if ("rank" in patch) issue.rank = patch.rank;
     if ("blockedBy" in patch && patch.blockedBy) {
+      // `clear()` removes every stored object of the predicate, including members
+      // the guarded live set does not surface (urn: IRIs, literals); deleting the
+      // iterated members would leave those behind (int6 pr502 F7).
       const set = issue.blockedBy;
-      for (const b of [...set]) set.delete(b);
+      set.clear();
       for (const b of patch.blockedBy) set.add(b);
     }
     if ("relatesTo" in patch && patch.relatesTo) {
       const set = issue.relatesTo;
-      for (const r of [...set]) set.delete(r);
+      set.clear();
       for (const r of patch.relatesTo) set.add(r);
     }
     if (patch.fields) {

@@ -34,9 +34,12 @@ Add federation metadata to a Solid Client Identifier Document:
   "client_id": "https://app.example/clientid.jsonld",
   "type": "App",
   "sector": "https://jeswr.org/ns/sectors/scheduling#sector",
-  "access": ["Read", "Write"]
+  "access": ["acl:Read", "acl:Write"]
 }
 ```
+
+The identity sector uses `id:` in Turtle and `identity:` in generated JSON-LD contexts.
+The JSON-LD `id` keyword alias identifies the subject.
 
 ## Key artifacts
 
@@ -83,6 +86,16 @@ The script checks the 17 existing namespace entries, their legacy predecessor
 fields, local artifact filenames and all 51 live Turtle/HTML/JSON-LD URLs. Its
 TSV output can be attached to the integration review. Registry edits and
 production deployment remain with the portfolio maintainer.
+
+## Changelog
+
+### Unreleased
+
+The identity JSON-LD context now uses `identity:` for the sector namespace, leaving
+`id` as the alias for `@id`. Compact terms such as `fullName` now expand to
+`https://jeswr.org/ns/sectors/identity#fullName`. If you stored data expanded with
+the old context, check for IRIs such as `id:fullName` and re-expand the original
+compact documents with the corrected context. The Turtle prefix remains `id:`.
 
 ## Links
 

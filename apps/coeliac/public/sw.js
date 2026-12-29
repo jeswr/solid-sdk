@@ -1,6 +1,7 @@
 /*
  * Coeliac Diary — app-shell offline service worker.
  * AUTHORED-BY Claude Fable 5
+ * AUTHORED-BY Claude Opus 5.5
  *
  * Delivers cross-app UX invariant #3 (instant offline load): a reopen while
  * offline paints the real app shell from cache instead of the browser's
@@ -29,11 +30,10 @@
  * — a drift-guard test fails the build if they diverge.
  */
 
-const SHELL_CACHE_VERSION = "v1";
+const SHELL_CACHE_VERSION = "v2";
 const SHELL_CACHE_NAME = `coeliac-shell-${SHELL_CACHE_VERSION}`;
 const SHELL_CACHE_PREFIX = "coeliac-shell-";
 const APP_SHELL_ROUTES = [
-  "/",
   "/log",
   "/symptoms",
   "/insights",
@@ -43,7 +43,7 @@ const APP_SHELL_ROUTES = [
   "/knowledge/research",
   "/community",
 ];
-const SHELL_FALLBACK_ROUTE = "/";
+const SHELL_FALLBACK_ROUTE = "/log";
 
 /**
  * Fail-closed cacheability check: only store OK, non-opaque, same-origin
@@ -52,7 +52,7 @@ const SHELL_FALLBACK_ROUTE = "/";
  * origin, its (opaque/cross-origin) response is never written to the shell cache.
  */
 function isCacheableResponse(response) {
-  if (!response || !response.ok) return false;
+  if (!response?.ok) return false;
   const type = response.type;
   if (type === "opaque" || type === "opaqueredirect" || type === "cors") return false;
   if (response.url) {
@@ -100,11 +100,16 @@ async function handleNavigation(request) {
   try {
     const fresh = await self.fetch(request);
     // Cache successful navigations (public shells) for exact-route offline use.
-    if (isCacheableResponse(fresh)) {
+    if (isCacheableResponse(fresh) && new URL(request.url).pathname !== "/") {
       cache.put(request, fresh.clone()).catch(() => undefined);
     }
     return fresh;
   } catch {
+    // `/` only hands people on to the suite, so it is never cached. Offline, send it to the
+    // fallback route's own URL rather than paint that route's shell under `/` (sst-sljm F8).
+    if (new URL(request.url).pathname === "/") {
+      return Response.redirect(new URL(SHELL_FALLBACK_ROUTE, self.location.origin).href, 302);
+    }
     const exact = await cache.match(request, { ignoreSearch: true });
     if (exact) return exact;
     const fallback = await cache.match(SHELL_FALLBACK_ROUTE);
@@ -153,7 +158,7 @@ self.addEventListener("activate", (event) => {
 // privacy requirement — private pod data was never cached here — but it keeps the
 // cache tidy across account switches on a shared device.
 self.addEventListener("message", (event) => {
-  const data = event && event.data;
+  const data = event?.data;
   if (data && data.type === "purge-shell") {
     event.waitUntil(self.caches.delete(SHELL_CACHE_NAME));
   }

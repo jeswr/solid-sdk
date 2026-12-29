@@ -9,7 +9,7 @@ import { createSessionVault } from "./vault.js";
 
 vi.mock("node:fs/promises", async (original) => {
   const actual = await original<typeof fs>();
-  return { ...actual, open: vi.fn(actual.open) };
+  return { ...actual, open: vi.fn(actual.open), rm: vi.fn(actual.rm) };
 });
 
 import { FileVaultStore, KvVaultStore, MemoryVaultStore } from "./vault-stores.js";
@@ -22,6 +22,30 @@ afterEach(() => {
 });
 
 describe("authenticated session vault", () => {
+  it.each([
+    "get",
+    "compareAndSwap",
+  ] as const)("retries transient retirement %s outages", async (method) => {
+    const store = new MemoryVaultStore();
+    const vault = createSessionVault({ key: KEY, store });
+    await vault.put("id", secret);
+    const outage = new Error("temporary outage");
+    vi.spyOn(store, method).mockRejectedValueOnce(outage).mockRejectedValueOnce(outage);
+    await vault.delete("id");
+    expect(await store.get("id")).toBe("deleted");
+  });
+  it("bounds deletion contention", async () => {
+    const store = new MemoryVaultStore();
+    const vault = createSessionVault({ key: KEY, store });
+    await vault.put("id", secret);
+    let attempts = 0;
+    const swap = vi.spyOn(store, "compareAndSwap").mockImplementation(async () => {
+      if (++attempts > 8) throw new Error("unbounded deletion");
+      return false;
+    });
+    await expect(vault.delete("id")).rejects.toThrow("Vault retirement failed");
+    expect(swap).toHaveBeenCalledTimes(8);
+  });
   it("requires a canonical 256-bit key, including env configuration", async () => {
     vi.stubEnv("MCP_VAULT_KEY", undefined);
     for (const key of [undefined, "", "invalid", Buffer.alloc(31).toString("base64"), `${KEY}\n`])
@@ -94,7 +118,10 @@ describe("authenticated session vault", () => {
     expect(await vault.compareAndSwap("id", undefined, secret)).toBe(false);
     vi.spyOn(store, "get").mockRejectedValue(new Error("offline"));
     await expect(vault.get("id")).rejects.toThrow("offline");
-    await expect(vault.delete("id")).rejects.toThrow("offline");
+    await expect(vault.delete("id")).rejects.toMatchObject({
+      message: "Vault retirement failed",
+      cause: { message: "offline" },
+    });
   });
   it("retries retirement across credential updates and concurrent retirement", async () => {
     for (const competingRetirement of [false, true]) {
@@ -123,6 +150,22 @@ describe("authenticated session vault", () => {
 });
 
 describe("file ciphertext store", () => {
+  it("still releases the file lock if temporary cleanup fails", async () => {
+    const directory = await fs.mkdtemp(join(tmpdir(), "mcp-vault-"));
+    try {
+      const store = new FileVaultStore(directory);
+      const cleanup = vi.mocked(fs.rm).mockRejectedValueOnce(new Error("cleanup failed"));
+      await expect(store.compareAndSwap("id", undefined, "first")).rejects.toThrow(
+        "cleanup failed",
+      );
+      expect(cleanup).toHaveBeenCalledWith(expect.stringMatching(/\.tmp$/), { force: true });
+      expect((await fs.readdir(directory)).filter((name) => name.endsWith(".lock"))).toEqual([]);
+      expect(await store.compareAndSwap("id", "first", "second")).toBe(true);
+    } finally {
+      await fs.rm(directory, { recursive: true, force: true });
+    }
+  });
+
   it("persists across instances, restricts modes, hashes paths and handles CAS contention", async () => {
     const directory = await fs.mkdtemp(join(tmpdir(), "mcp-vault-"));
     try {
@@ -236,8 +279,12 @@ describe("Upstash REST ciphertext store", () => {
       fetcher.mockResolvedValueOnce(Response.json(body));
       await expect(store.get("id")).rejects.toThrow("Vault KV request failed");
     }
-    fetcher.mockResolvedValueOnce(new Response("fixture-private-error", { status: 302 }));
+    const cancel = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+    fetcher.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status: 302 }));
     await expect(store.get("id")).rejects.toThrow("Vault KV request failed");
+    expect(cancel).toHaveBeenCalledOnce();
     fetcher.mockResolvedValueOnce(Response.json({ result: {} }));
     await expect(store.get("id")).rejects.toThrow("Invalid vault KV result");
     fetcher.mockResolvedValueOnce(Response.json({ result: 2 }));

@@ -1,10 +1,13 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 /**
  * Pure self-registration rules (02-suite-shell §8.2): the username rules shown
- * beside the field, the display name prefilled from the username, the
+ * beside the field, the username suggested from the person's name, the
  * username status line, and an advisory password strength. The only password
  * requirement is length; there are no composition rules.
  */
+
+import { defaultText, type RegistrationText } from "../registration/english";
 
 export const USERNAME_MIN = 3;
 export const USERNAME_MAX = 30;
@@ -45,40 +48,71 @@ export function isValidUsername(username: string): boolean {
 }
 
 /** The first rule a username breaks, in plain words; null when it is valid. */
-export function usernameProblem(username: string): string | null {
-  if (username.length === 0) return "Choose a username.";
-  if (username.length < USERNAME_MIN) return `Use at least ${USERNAME_MIN} characters.`;
-  if (username.length > USERNAME_MAX) return `Use ${USERNAME_MAX} characters or fewer.`;
-  if (!ALLOWED.test(username)) return "Use only lowercase letters, numbers and hyphens.";
-  if (!EDGES.test(username)) return "Start and end with a letter or number.";
+export function usernameProblem(
+  username: string,
+  t: RegistrationText = defaultText,
+): string | null {
+  if (username.length === 0) return t("missingUsername");
+  if (username.length < USERNAME_MIN) return t("min", { min: USERNAME_MIN });
+  if (username.length > USERNAME_MAX) return t("max", { max: USERNAME_MAX });
+  if (!ALLOWED.test(username)) return t("allowed");
+  if (!EDGES.test(username)) return t("edges");
   return null;
 }
 
-/** "sam-river-2" → "Sam River 2": a starting point the person can edit. */
-export function displayNameFromUsername(username: string): string {
-  return username
-    .split("-")
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+/** How many usernames are tried for one name before the person is asked to choose. */
+export const USERNAME_ATTEMPTS = 5;
+
+/**
+ * "Zoë O'Neil" → "zoe-oneil", then "zoe-oneil-2" when that is taken: a username the person can
+ * keep or change. Empty when their name leaves too little to make one from.
+ */
+export function suggestUsername(name: string, attempt = 1): string {
+  const suffix = attempt > 1 ? `-${attempt}` : "";
+  const base = name
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[\p{M}'’]/gu, "")
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-/u, "")
+    .slice(0, USERNAME_MAX - suffix.length)
+    .replace(/-$/u, "");
+  return base.length < USERNAME_MIN ? "" : `${base}${suffix}`;
 }
 
-export type UsernameCheck = "idle" | "checking" | "available" | "taken" | "error";
+/** What an email field in a browser accepts, with a full domain. Providers refuse other letters. */
+const EMAIL =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/iu;
+
+/** The email address problem; null when it can be used. The provider decides whether it exists. */
+export function emailProblem(email: string, t: RegistrationText = defaultText): string | null {
+  const address = email.trim();
+  if (!address) return t("missingEmail");
+  return address.length <= 254 && EMAIL.test(address) ? null : t("invalidEmail");
+}
+
+export type UsernameCheck = "idle" | "checking" | "available" | "taken" | "unknown" | "error";
 
 /** The live status line under the username field. */
-export function usernameStatus(username: string, check: UsernameCheck): string {
+export function usernameStatus(
+  username: string,
+  check: UsernameCheck,
+  t: RegistrationText = defaultText,
+): string {
   if (username.length === 0) return "";
-  const problem = usernameProblem(username);
+  const problem = usernameProblem(username, t);
   if (problem) return problem;
   switch (check) {
     case "checking":
-      return `Checking whether ${username} is free…`;
+      return t("checking", { username });
     case "available":
-      return `${username} is available.`;
+      return t("available", { username });
     case "taken":
-      return `${username} is taken. Try another username.`;
+      return t("taken", { username });
+    case "unknown":
+      return t("unknown", { username });
     case "error":
-      return "We couldn't check this username. You can still try to create your account.";
+      return t("checkError");
     case "idle":
       return "";
   }
@@ -132,4 +166,29 @@ export function passwordStrength(
   )
     score = 1;
   return { score, label: LABELS[score], acceptable: true };
+}
+
+/**
+ * The password problem to show before anything is sent; null when it can be
+ * used. Length is the requirement; providers also trim spaces at the ends, so
+ * those are refused rather than silently changed.
+ */
+export function passwordProblem(
+  password: string,
+  t: RegistrationText = defaultText,
+): string | null {
+  if ([...password].length < PASSWORD_MIN) return t("min", { min: PASSWORD_MIN });
+  if (password.trim() !== password) return t("trim");
+  return null;
+}
+
+/** The name problem; null when it can be used. Control characters are refused. */
+export function displayNameProblem(
+  displayName: string,
+  t: RegistrationText = defaultText,
+): string | null {
+  if (displayName.trim().length === 0) return t("missingName");
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is refused.
+  if (/[\u0000-\u001f\u007f-\u009f]/u.test(displayName)) return t("nameCharacters");
+  return null;
 }

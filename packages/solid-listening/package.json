@@ -1,6 +1,7 @@
 {
   "name": "@jeswr/solid-listening",
   "version": "0.1.0",
+  "securityCritical": false,
   "description": "The media-sector listening-history / scrobble RDF model (the data model a Web Scrobbler\u2192Solid fork writes one-per-play to a pod) \u2014 a media:PlaybackEvent referencing a media:Track/Artist/Album, reusing the @jeswr/solid-federation-vocab media sector (mints nothing), with typed accessors, a SHACL shape, an owner-only ACL helper, and fedcon:Proposal candidates for the sector gaps real scrobble data surfaced.",
   "type": "module",
   "license": "MIT",
@@ -51,7 +52,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/media.ontology.ttl --shapes codegen/media.shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "lint": "biome check src scripts test codegen/codegen.config.json package.json",
     "lint:fix": "biome check --write src scripts test codegen/codegen.config.json package.json",
     "typecheck": "tsc --noEmit",
@@ -68,6 +70,7 @@
     "@rdfjs/types": "^2.0.1"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@biomejs/biome": "^2.0.0",
     "@jeswr/federation-codegen": "workspace:*",
     "@rdfjs/types": "^2.0.1",
@@ -76,7 +79,7 @@
     "@zazuko/env-node": "^3.1.0",
     "rdf-validate-shacl": "^0.6.5",
     "typescript": "^5",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=20"

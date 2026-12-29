@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 /**
  * The app's ONE way to GET, serialise, write and delete pod RDF — composed
@@ -27,14 +28,14 @@ export const REVALIDATE_HEADERS = { 'cache-control': 'no-cache' } as const;
  * contract as `fetchRdf` (errors propagate as `RdfFetchError`; keep the
  * returned `etag` for conditional writes).
  *
- * @param fetchImpl - test-only override; **omit in production** so the
- *   auth-patched global fetch runs.
+ * @param fetchImpl - authenticated transport; omit for unauthenticated global fetch.
  */
-export function freshRdf(url: string, fetchImpl?: typeof fetch): ReturnType<typeof fetchRdf> {
-  return fetchRdf(
-    url,
-    fetchImpl ? { fetch: fetchImpl, headers: REVALIDATE_HEADERS } : { headers: REVALIDATE_HEADERS },
-  );
+export function freshRdf(
+  url: string,
+  fetchImpl?: typeof fetch,
+  signal?: AbortSignal,
+): ReturnType<typeof fetchRdf> {
+  return fetchRdf(url, { fetch: fetchImpl, headers: REVALIDATE_HEADERS, signal });
 }
 
 /** Serialise an in-memory dataset to Turtle (promisified `n3.Writer`). */
@@ -57,7 +58,7 @@ export interface WriteResourceOptions {
   etag?: string | null;
   /** Send `If-None-Match: *` — create only, never overwrite (412 if it exists). */
   createOnly?: boolean;
-  /** Test-only override; **omit in production** so the auth-patched global runs. */
+  /** Authenticated transport; omit for unauthenticated global fetch. */
   fetchImpl?: typeof fetch;
   /** Optional Turtle prefix map for readable documents. */
   prefixes?: Record<string, string>;
@@ -99,7 +100,7 @@ export async function writeResource(
  * only an auth/other failure that would also block the item write propagates.
  *
  * @param containerUrl - the container URL (must end in `/`).
- * @param fetchImpl - test-only override; **omit in production** so auth runs.
+ * @param fetchImpl - authenticated transport; omit for unauthenticated global fetch.
  */
 export async function ensureContainer(
   containerUrl: string,
@@ -118,7 +119,7 @@ export async function ensureContainer(
     },
     body: '',
   };
-  const res = fetchImpl ? await fetchImpl(url, init) : await fetch(url, init);
+  const res = await (fetchImpl ?? fetch)(url, init);
   // Created (2xx); already present (412 under If-None-Match:*); or a server that
   // disallows PUT-on-container (405) / reports a conflict (409) — all mean "the
   // container is/▸will be there". A genuine auth/other failure surfaces on the
@@ -147,7 +148,7 @@ export async function readResource(
  */
 export async function deleteResource(url: string, fetchImpl?: typeof fetch): Promise<void> {
   const init: RequestInit = { method: 'DELETE' };
-  const res = fetchImpl ? await fetchImpl(url, init) : await fetch(url, init);
+  const res = await (fetchImpl ?? fetch)(url, init);
   if (res.ok || res.status === 404 || res.status === 410) return;
   throw new ResourceDeleteError(url, res.status);
 }

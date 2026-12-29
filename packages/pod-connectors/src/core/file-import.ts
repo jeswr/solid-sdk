@@ -15,7 +15,7 @@
  * overwrite, type-index registration, the WrittenDoc/category report — is
  * identical to the OAuth runner.
  *
- * Security: the uploaded file is fully untrusted. We only decode UTF-8 input
+ * Security: the uploaded file is fully untrusted. We only decode text
  * (the parser never `eval`s, never builds a URL to fetch with the user's auth);
  * parsed values become inert RDF literals. We cap the file size and the number
  * of rows so a hostile or accidental multi-GB export can't exhaust memory or
@@ -23,9 +23,15 @@
  * container under the user's pod root (the slug-escape guard below).
  */
 import { abortablePodWriter, unlessAborted } from "./abort.js";
-import { IntegrationSyncError } from "./errors.js";
+import {
+  DamagedExportError,
+  IntegrationSyncError,
+  NothingToImportError,
+  PrivateDestinationError,
+} from "./errors.js";
 import type { ImportReport } from "./import-runner.js";
-import { createImportSession } from "./import-session.js";
+import { createImportSession, type StoredRecordOptions } from "./import-session.js";
+import { type PageSession, pagedContext } from "./paged.js";
 import type {
   BinaryDoc,
   ConnectorStateOptions,
@@ -64,18 +70,21 @@ export interface ImportFile {
 
 /** What a file-import adapter hands the runner to write (mirrors the OAuth ctx). */
 export interface FileImportContext {
+  /** Host-owned checkpoint for adapters that support bounded file batches. */
+  readonly cursor?: string;
   /** Importing user's WebID, supplied by the host's PodWriter. */
   readonly webId?: string;
   /** Resolve a slug to the absolute pod URL it will be written at (for fragment IRIs). */
   resolve(slug: string): string;
   /** Read existing RDF, retaining write preconditions (as on ImportContext). */
   read: ImportContext["read"];
+  releaseRead?: ImportContext["releaseRead"];
   /** Serialise + PUT a normalised document into the pod. */
   write(doc: NormalisedDoc, conditions?: WriteConditions): Promise<WrittenDoc>;
   /** Store a non-RDF resource (see `ImportContext.writeBinary`). */
   writeBinary(doc: BinaryDoc): Promise<WrittenBinary>;
   /** Delete a resource (see `ImportContext.remove`). */
-  remove(slug: string): Promise<void>;
+  remove: ImportContext["remove"];
   /** Report progress to the UI. */
   progress(p: ImportProgress): void;
   /** Count a malformed or oversized source record omitted by the adapter. */
@@ -84,6 +93,8 @@ export interface FileImportContext {
   readonly maxRows: number;
   /** The run's cancellation signal (see `RunFileImportOptions.signal`). */
   readonly signal?: AbortSignal;
+  /** For `pagedContext`, not for adapters. */
+  readonly pages?: PageSession;
 }
 
 /**
@@ -98,6 +109,11 @@ export interface FileImportAdapter {
    * about the files the adapter actually reads, including supported archives.
    */
   readonly accept: string;
+  /**
+   * The adapter's documents are lists that can outgrow one document (years of messages or
+   * viewings): `ctx` keeps each in as many pages as it needs. See `paged.ts`.
+   */
+  readonly paged?: boolean;
   /** Adapter enforces streaming byte caps itself; bypass the whole-upload cap. */
   readonly streaming?: boolean;
   /**
@@ -117,12 +133,15 @@ export interface FileImportAdapter {
   importFile(file: ImportFile, ctx: FileImportContext): Promise<void | FileImportOutcome>;
 }
 
-export interface FileImportOutcome extends Pick<ImportOutcome, "skipped"> {
+export interface FileImportOutcome extends Pick<ImportOutcome, "skipped" | "cursor" | "errors"> {
   readonly unsupported?: readonly string[];
+  /** Fixed diagnostics for bounded or partial file imports. */
+  readonly warnings?: readonly string[];
 }
 
-export interface RunFileImportOptions extends ConnectorStateOptions {
+export interface RunFileImportOptions extends ConnectorStateOptions, StoredRecordOptions {
   adapter: FileImportAdapter;
+  cursor?: string;
   file: ImportFile;
   podWriter: PodWriter;
   onProgress?: (p: ImportProgress) => void;
@@ -131,9 +150,10 @@ export interface RunFileImportOptions extends ConnectorStateOptions {
    * aborts, the runner starts no further Pod read or write, progress report, Type Index
    * registration or provenance write, and rejects with its reason. The check runs at the
    * PodWriter boundary, immediately before each port call, so a cancel during a pending read
-   * still stops the write that follows. Pass the same signal to `createFetchPodWriter`. A
-   * cancelled run reports an error state that advances nothing, even when the cancel lands
-   * while the final provenance write is in flight (that write may still complete).
+   * still stops the write that follows. Pass the same signal to `createFetchPodWriter`.
+   * A cancelled run advances no state. Dispatched private writes finish and run confirmation
+   * before observing cancellation. A refusal still gets independent cleanup and reports the
+   * privacy error.
    */
   signal?: AbortSignal;
 }
@@ -171,55 +191,69 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
   let skipped = 0;
   try {
     let removed = false;
-    const outcome = await adapter.importFile(file, {
+    const context: FileImportContext = {
       webId: opts.podWriter.webId,
       maxRows: MAX_ROWS,
+      cursor: opts.cursor ?? opts.state?.cursor,
       resolve: (slug) => opts.podWriter.resolve(slug),
       progress: (p) => {
         signal?.throwIfAborted();
         opts.onProgress?.(p);
       },
       read: checked(session.read),
+      releaseRead: session.releaseRead,
       skip: () => skipped++,
       write: checked(session.write),
       writeBinary: checked(session.writeBinary),
-      remove: checked(async (slug: string) => {
-        await session.remove(slug);
+      remove: checked(async (...args: Parameters<ImportContext["remove"]>) => {
+        await session.remove(...args);
         removed = true;
       }),
       signal,
-    });
+      pages: session.pages,
+    };
+    const outcome = await adapter.importFile(file, adapter.paged ? pagedContext(context) : context);
+    await session.waitForPrivateWrites();
     signal?.throwIfAborted();
     skipped += outcome?.skipped ?? 0;
     if (
       session.written.length === 0 &&
       !removed &&
       !outcome?.skipped &&
-      !outcome?.unsupported?.length
+      !outcome?.unsupported?.length &&
+      !outcome?.warnings?.length &&
+      !outcome?.cursor
     ) {
-      throw new IntegrationSyncError(
-        id,
-        "No importable records were found in that file. Double-check you selected the right export file.",
-      );
+      throw new NothingToImportError(id);
     }
-    const { indexUrl } = await podWriter.registerType(session.registrations());
+    const { indexUrl } = await session.registerTypes();
     signal?.throwIfAborted();
     await session.finish();
     // A cancel during the final provenance write is still a cancel: never report success.
     signal?.throwIfAborted();
-    const state = session.state({ skipped });
+    const state = session.state({ skipped, cursor: outcome?.cursor });
     opts.onState?.(state);
     return {
       adapterId: id,
       mode: "live",
       written: session.written,
+      records: session.records(),
       categories: [...new Set(session.written.map((w) => w.category))],
       indexUrl,
       skipped: skipped || undefined,
       state,
       unsupported: outcome?.unsupported,
+      warnings: outcome?.warnings,
+      cursor: state.cursor,
+      errors: outcome?.errors,
     };
   } catch (error) {
+    try {
+      await session.waitForPrivateWrites();
+    } catch (refusal) {
+      session.release();
+      throw refusal;
+    }
     // Partial writes already link to this run. Record it when storage is available and the
     // run was not cancelled, preserving the original failure if the provenance write fails.
     // A cancelled run starts no further Pod I/O (documented on RunImportOptions.signal).
@@ -227,17 +261,29 @@ export async function runFileImport(opts: RunFileImportOptions): Promise<ImportR
     else
       try {
         await session.finish();
-      } catch {
-        /* Original failure takes priority. */
+      } catch (provenanceError) {
+        // A refused provenance write can expose data even when the adapter already failed.
+        if (
+          provenanceError instanceof PrivateDestinationError &&
+          provenanceError.phase === "after-write"
+        )
+          throw provenanceError;
       }
+    if (error instanceof PrivateDestinationError && error.phase === "after-write") throw error;
     opts.onState?.(session.state());
     // A cancel can surface as an adapter or write error; callers match the abort reason.
-    throw signal?.aborted ? signal.reason : error;
+    if (signal?.aborted) throw signal.reason;
+    if (error instanceof DamagedExportError)
+      throw new IntegrationSyncError(
+        id,
+        "This file is damaged, or it didn't finish downloading. Get it again, then add the new one.",
+        { cause: error },
+      );
+    throw error;
   }
 }
 
+/** Only ever given the 64 MiB limit or a larger upload size. */
 function formatBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${Math.round(bytes / (1024 * 1024))} MB`;
 }

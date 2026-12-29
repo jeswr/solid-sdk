@@ -40,6 +40,7 @@ export interface StorageErrorInit {
   retryable?: boolean;
   retryAfterMs?: number | null;
   feature?: keyof Features;
+  committedUrl?: string;
   cause?: unknown;
   message?: string;
 }
@@ -57,6 +58,13 @@ export class StorageError extends Error {
   readonly retryAfterMs: number | null;
   /** For 'unsupported'. */
   readonly feature?: keyof Features;
+  /**
+   * Set only when a POST create committed but its verification HEAD could not observe the
+   * new resource (transport failure, 5xx, 429, 401 or 403). The URL is scoped to the storage
+   * and passed the lexical auxiliary screen, but its kind, parent and auxiliary evidence are
+   * unverified: HEAD it before use, and never retry the POST, which would create a duplicate.
+   */
+  readonly committedUrl?: string;
 
   constructor(code: StorageErrorCode, init: StorageErrorInit) {
     super(
@@ -74,6 +82,7 @@ export class StorageError extends Error {
     this.retryable = init.retryable ?? (code === "network" || code === "rate-limited");
     this.retryAfterMs = init.retryAfterMs ?? null;
     if (init.feature !== undefined) this.feature = init.feature;
+    if (init.committedUrl !== undefined) this.committedUrl = init.committedUrl;
   }
 }
 
@@ -176,7 +185,10 @@ export function toStorageError(
 }
 
 /** Read at most MAX_PROBLEM_BYTES of an error body, only for JSON media types. */
-export async function readErrorBody(response: Response): Promise<string | undefined> {
+export async function readErrorBody(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
   const mediaType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
   if (mediaType !== "application/problem+json" && mediaType !== "application/json") {
     // Never await a cancel: on a tee'd (cloned) body it settles only once the sibling is consumed.
@@ -187,19 +199,25 @@ export async function readErrorBody(response: Response): Promise<string | undefi
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
+  const cancel = () => void reader.cancel(signal?.reason).catch(() => undefined);
+  signal?.addEventListener("abort", cancel, { once: true });
   try {
+    if (signal?.aborted) cancel();
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
       if (size > MAX_PROBLEM_BYTES) {
-        void reader.cancel().catch(() => undefined);
+        cancel();
         return undefined;
       }
       chunks.push(value);
     }
   } catch {
     return undefined;
+  } finally {
+    signal?.removeEventListener("abort", cancel);
+    reader.releaseLock();
   }
   const bytes = new Uint8Array(size);
   let offset = 0;
@@ -216,6 +234,7 @@ export async function storageErrorFrom(
   url: string,
   response: Response,
   now: number = Date.now(),
+  signal?: AbortSignal,
 ): Promise<StorageError> {
-  return toStorageError(method, url, response, await readErrorBody(response), now);
+  return toStorageError(method, url, response, await readErrorBody(response, signal), now);
 }

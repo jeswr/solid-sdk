@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { Worker } from "node:worker_threads";
 import { describe, expect, it } from "vitest";
@@ -69,21 +70,40 @@ describe("public export boundary", () => {
     }
   });
 
-  it("keeps reader classes private and exposes only the two request error classes", async () => {
+  it("keeps reader classes private and exposes only the documented request error classes", async () => {
     await checkBuiltExports(`
       assert.equal(typeof access.createAccessClient, "function");
       assert.ok(entries.length > 0);
       const roles = await load("@jeswr/pod-access/roles");
       assert.deepEqual(Object.keys(roles).sort(),
-        ["addGrant", "grantsWithRoles", "isRoleError", "modesToRole", "movePreservingAccess", "readGrants", "removeGrant", "rolesToModes", "setGrants"].sort());
+        [
+          "addGrant", "ensurePrivateContainerAccess", "grantsWithRoles", "isGrantableTarget",
+          "isRoleError", "isSealed", "isSecuring", "modesToRole", "movePreservingAccess",
+          "readAccessModes", "readGrants", "readScopedGrants", "removeCopiedGrants", "removeGrant",
+          "rolesToModes", "sealAccess", "sealDataset", "setGrants", "setScopedGrants", "unsealAccess",
+          "verifyPrivateDemoAccess", "decideLwsRequest", "dismissLwsRequest", "listLwsRequests", "readLwsRequest",
+          "MAX_LWS_REQUESTS", "MATERIALIZED_FROM",
+          "readLwsGrants", "setLwsGrants",
+        ].sort());
       assert.equal(roles.modesToRole(["read"], "resource"), "viewer");
+      const requests = await load("@jeswr/pod-access/requests-solid");
+      assert.deepEqual(Object.keys(requests).sort(), [
+        "ACCM", "ACL", "DCT", "DPV", "FOAF", "LDP", "ODRL", "PIM", "PROV", "RDF", "RDFS", "SOLID", "XSD",
+        "AccessRequestError", "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "MAX_REQUEST_TEXT", "MixedRequestError", "RequestControlDocumentError", "RequestConflictError",
+        "UnsupportedAccessModelError", "accessModel", "accmAliases", "auditClassApprovals", "MAX_AUDIT_RECORDS", "accmTerm", "canonicalizeAccmDataset",
+        "decide", "deny", "denyUnreadable", "deriveGrantId", "isMixedRequest", "listRequests", "previewDecision", "recordsRefused", "requestsInbox",
+        "publicHttpsUrl", "publicTransport", "requireStrongEtag", "roleFor",
+        "MAX_PURPOSE_LENGTH", "MAX_RECEIPT_RECORDS", "MAX_RECORD_READS", "MAX_REQUEST_TARGETS",
+        "readGrantsWithReceipts", "request", "requestTurtle",
+        "PROJECTION_VERSION", "RequestTargetMissingError", "requestedResources",
+      ].sort());
       for (const entry of entries) {
         assert.equal("RdfNode" in entry, false);
         assert.equal("PolicyTooComplex" in entry, false);
         assert.equal("copyDataset" in entry, false);
         for (const [name, value] of Object.entries(entry)) {
           if (typeof value !== "function") continue;
-          if (["UnsupportedAccessModelError", "RequestConflictError"].includes(name)) {
+          if (["UnsupportedAccessModelError", "RequestConflictError", "DecisionPreviewConflictError", "ApprovalRevokedError", "AccessRequestError", "RequestTargetMissingError", "MixedRequestError", "RequestControlDocumentError"].includes(name)) {
             assert.ok(value.prototype instanceof Error);
             continue;
           }
@@ -127,7 +147,7 @@ describe("public export boundary", () => {
         '<#policy> <' + access.ACP + 'allow> <' + vocabulary + 'Read>; <' + access.ACP +
         'allOf> <#matcher>. <#matcher> <' + access.ACP + 'agent> <' + access.ACP + 'PublicAgent>.';
       const css = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
-      const ess = await parseRdf(acpTurtle(access.ACP), "text/turtle", { baseIRI: acrUrl });
+      const ess = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
       const fixtures = [
         { dataset: wac, reader: access.readWac, url: aclUrl, dialect: "css" },
         { dataset: css, reader: access.readAcp, url: acrUrl, dialect: "css" },
@@ -217,7 +237,7 @@ describe("public export boundary", () => {
         '<#policy> <' + access.ACP + 'allow> <' + vocabulary + 'Read>; <' + access.ACP +
         'allOf> <#matcher>. <#matcher> <' + access.ACP + 'agent> <' + access.ACP + 'PublicAgent>.';
       const css = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
-      const ess = await parseRdf(acpTurtle(access.ACP), "text/turtle", { baseIRI: acrUrl });
+      const ess = await parseRdf(acpTurtle(access.ACL), "text/turtle", { baseIRI: acrUrl });
       const read = () => [false, true].flatMap(target => [
         access.readWac(wac, resource, aclUrl, "css", target),
         access.readAcp(css, resource, acrUrl, "css", target),

@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mkdir, readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
@@ -19,6 +20,8 @@ const secondDemoAccount = {
   webId: "https://example.org/rowan/profile#me",
   storageUrl: "https://example.org/rowan/",
 };
+// A failed change stays unsent: the demo outbox treats any reconnect as syncing
+// "pending" items, which raced the active account's sign-out assertions.
 const pendingOutbox = JSON.stringify({
   pending: [
     {
@@ -26,13 +29,22 @@ const pendingOutbox = JSON.stringify({
       label: "Rename a file",
       where: "My Drive",
       queuedAt: "2026-11-01T12:00:00Z",
-      state: "pending",
+      state: "failed",
     },
   ],
   conflicts: [],
 });
 
 async function accessible(page: Page) {
+  // Text that is still fading in has less contrast than it ends with.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter(({ effect }) => effect?.getComputedTiming().endTime !== Number.POSITIVE_INFINITY)
+        .map(({ finished }) => finished),
+    ),
+  );
   const result = await new AxeBuilder({ page }).analyze();
   expect(
     result.violations.filter(
@@ -105,9 +117,9 @@ test("rail and TopBar account menu copies the Account ID and links to account ac
     "href",
     "/signin?add=1&next=%2Fsearch%3Fq%3Dproject",
   );
-  await expect(dialog.getByRole("link", { name: "Manage your account" })).toHaveAttribute(
+  await expect(dialog.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute(
     "href",
-    "/settings/account",
+    "/settings",
   );
   await expect(dialog.getByRole("link", { name: "Report a problem" })).toHaveAttribute(
     "rel",
@@ -182,6 +194,26 @@ test("sign out of all accounts returns to welcome", async ({ page }) => {
   expect(await page.evaluate(() => localStorage.getItem("suite.outbox.v1.test-second-demo"))).toBe(
     pendingOutbox,
   );
+});
+
+test("signing out clears saved pages and an offline visit doesn't bring the cache back", async ({
+  page,
+  context,
+}) => {
+  const pages = () =>
+    page.evaluate(async () =>
+      (await caches.keys()).filter((name) => name.startsWith("suite-pages-")),
+    );
+  await page.goto("/search");
+  await expect.poll(pages).toHaveLength(1);
+  const dialog = await menu(page);
+  await dialog.getByRole("button", { name: "Sign out of all accounts", exact: true }).click();
+  await expect(page).toHaveURL(/\/welcome$/);
+  await expect.poll(pages).toEqual([]);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  expect(await pages()).toEqual([]);
 });
 
 test("signing out one account clears its history and keeps unsent changes", async ({ page }) => {
@@ -267,11 +299,15 @@ test("desktop notifications need the account's own opt-in, saved per account", a
 
 for (const [section, title] of [
   ["account", "Account"],
+  ["legacy", "Recovery & legacy"],
   ["appearance", "Appearance"],
+  ["groups", "Groups & family"],
   ["storage", "Storage"],
+  ["export", "Export"],
   ["notifications", "Notifications"],
   ["offline", "Offline"],
   ["shortcuts", "Shortcuts"],
+  ["assistants", "Assistants"],
   ["advanced", "Advanced"],
 ] as const) {
   test(`settings ${section} has one heading and responsive section navigation`, async ({
@@ -279,13 +315,23 @@ for (const [section, title] of [
   }, info) => {
     await page.goto(`/settings/${section}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    // The section's own controls load after its heading, and a scrollable main is keyboard
+    // reachable only through an enabled control: audit the loaded page, not its placeholder.
+    // A disclosure's summary counts: on a demo account Storage has no other control.
+    await expect(
+      page
+        .locator("#main-content")
+        .locator("a, button:enabled, input:enabled, select:enabled, textarea:enabled, summary")
+        .filter({ visible: true })
+        .first(),
+    ).toBeVisible();
     await capture(page, `settings-${section}`, info.project.name);
     if ((page.viewportSize()?.width ?? 1280) < 1024)
       await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
     const sidebar = page
       .getByRole("navigation", { name: "Settings sections", exact: true })
       .filter({ visible: true });
-    await expect(sidebar.getByRole("link")).toHaveCount(7);
+    await expect(sidebar.getByRole("link")).toHaveCount(12);
     await expect(sidebar.getByRole("link", { name: title, exact: true })).toHaveAttribute(
       "aria-current",
       "page",
@@ -316,7 +362,9 @@ test("storage capabilities match the demo defaults", async ({ page }) => {
         .getByRole("row")
         .filter({ has: page.getByRole("rowheader", { name: feature, exact: true }) })
         .getByRole("cell"),
-    ).toHaveText(feature === "Trash" || feature === "Move" ? "Yes" : "No");
+    ).toHaveText(
+      ["Access requests", "Trash", "Link sharing", "Move"].includes(feature) ? "Yes" : "No",
+    );
   }
   await expect(page.getByText(/used \(no limit reported\)/)).toBeVisible();
 });
@@ -387,9 +435,18 @@ test("downloaded diagnostics contain no Account IDs or storage URLs", async ({ p
   expect(data).not.toMatch(/https?:|%3a/iu);
 });
 
-test("settings redirects to account and reflows at 320px", async ({ page }, info) => {
+test("settings lists its sections on a phone and opens account on a desktop", async ({
+  page,
+}, info) => {
   await page.setViewportSize({ width: 320, height: 900 });
   await page.goto("/settings");
+  const list = page.locator("#main-content").getByRole("navigation", { name: "Settings sections" });
+  await expect(list.getByRole("link")).toHaveCount(12);
+  await capture(page, "settings-320", info.project.name);
+  await list.getByRole("link", { name: "Storage", exact: true }).click();
+  await expect(page).toHaveURL(/\/settings\/storage$/);
+  await page.getByRole("link", { name: "All settings", exact: true }).click();
+  await expect(list).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 900 });
   await expect(page).toHaveURL(/\/settings\/account$/);
-  await capture(page, "settings-account-320", info.project.name);
 });

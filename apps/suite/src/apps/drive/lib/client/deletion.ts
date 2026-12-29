@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY Codex GPT-6
 
+import { isStrongEtag } from "../../../../lib/strong-etag";
 import {
   type CommitChecks,
   type CommitEffects,
@@ -7,6 +9,7 @@ import {
   type ResourceAssertion,
 } from "./commit";
 import { type DeletionRequest, deletionLedger, protectionLedger } from "./protection-ledger";
+import { isCheckedTag } from "./server-gaps";
 
 export type DeleteOutcome = "done" | "not-performed" | "unknown";
 const refusedRequests = new WeakSet<Error>();
@@ -65,7 +68,17 @@ export function deletionControl(http: typeof fetch, error: (status: number, url:
       const response = await http(record.source, { method: "HEAD", cache: "no-store" });
       if (response.status === 404 || response.status === 410) return "done";
       const etag = response.headers.get("etag");
-      if (response.ok && record.etag && etag && !etag.startsWith("W/") && etag !== record.etag)
+      // A changed strong version defeats an outstanding If-Match. With a
+      // weak source the bridge may have sent an unconditional DELETE, which
+      // can still remove a replacement. Only absence settles that request.
+      if (
+        response.ok &&
+        isStrongEtag(record.etag ?? null) &&
+        !isCheckedTag(record.etag) &&
+        isStrongEtag(etag) &&
+        !isCheckedTag(etag) &&
+        etag !== record.etag
+      )
         return "not-performed";
     } catch {
       // A lost read cannot establish completion. Keep the independent record.
@@ -137,10 +150,14 @@ export function deletionControl(http: typeof fetch, error: (status: number, url:
     // Compensations are already disarmed, even if this persistence now fails.
     await retire(record, true);
   };
-  const recheck = async (root: string): Promise<readonly string[]> => {
+  const recheck = async (
+    root: string,
+    onRecheck?: (url: string) => void,
+  ): Promise<readonly string[]> => {
     const unresolved = new Set<string>();
     for (const record of await pending.records()) {
       if (!record.source.startsWith(root)) continue;
+      onRecheck?.(record.source);
       if ((await reread(record)) === "unknown") unresolved.add(record.source);
       else await retire(record);
     }

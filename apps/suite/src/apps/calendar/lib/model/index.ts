@@ -1,9 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
+// The event model, recurrence and validation are shared with the assistant server.
+export * from "@jeswr/solid-scheduling/events";
 export * from "./helpers";
 export * from "./ical";
 export * from "./io";
-export * from "./rdf";
-export * from "./recurrence";
-export * from "./types";
-export * from "./validation";

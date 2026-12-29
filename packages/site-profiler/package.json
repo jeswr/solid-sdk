@@ -2,6 +2,7 @@
   "name": "@jeswr/site-profiler",
   "version": "0.1.0",
   "private": true,
+  "securityCritical": true,
   "description": "Semantic agent browser: learns a website once (crawl, forms, scripts, demonstrations) and writes a site model of schema.org actions mapped to the site's own HTTP calls.",
   "type": "module",
   "license": "MIT",

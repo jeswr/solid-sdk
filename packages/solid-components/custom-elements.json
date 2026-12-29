@@ -174,6 +174,19 @@
               }
             },
             {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\"",
+              "inheritedFrom": {
+                "name": "AbstractFormElement",
+                "module": "src/components/form-base.ts"
+              }
+            },
+            {
               "kind": "method",
               "name": "mergeSaveCallback",
               "privacy": "protected",
@@ -529,6 +542,20 @@
             },
             {
               "kind": "field",
+              "name": "onRequestAccess",
+              "privacy": "public",
+              "type": {
+                "text": "((error: AccessDeniedError) => void) | undefined"
+              },
+              "description": "AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in \"Request access\" affordance. When\nset and the read failed with an AccessDeniedError, the error view adds a\n`request-access` button that calls this with that error (for example to run\n`requestAccessAfterDenial` in the click's user gesture). Unset, the error view is\nunchanged and nothing is requested.",
+              "default": "undefined",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "field",
               "name": "#readToken",
               "privacy": "private",
               "type": {
@@ -581,6 +608,21 @@
                 }
               },
               "description": "Read `src` through a DataController, classify any failure, drop a superseded result.",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "#requestAction",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult | typeof nothing"
+                }
+              },
+              "description": "The opt-in Request access button: only for a denied read with a handler set.",
               "inheritedFrom": {
                 "name": "AbstractReadElement",
                 "module": "src/components/shared.ts"
@@ -883,6 +925,20 @@
             },
             {
               "kind": "field",
+              "name": "onRequestAccess",
+              "privacy": "public",
+              "type": {
+                "text": "((error: AccessDeniedError) => void) | undefined"
+              },
+              "description": "AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in \"Request access\" affordance. When\nset and the read failed with an AccessDeniedError, the error view adds a\n`request-access` button that calls this with that error (for example to run\n`requestAccessAfterDenial` in the click's user gesture). Unset, the error view is\nunchanged and nothing is requested.",
+              "default": "undefined",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "field",
               "name": "#readToken",
               "privacy": "private",
               "type": {
@@ -920,6 +976,21 @@
                 }
               },
               "description": "Read `src` through a DataController, classify any failure, drop a superseded result.",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "#requestAction",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult | typeof nothing"
+                }
+              },
+              "description": "The opt-in Request access button: only for a denied read with a handler set.",
               "inheritedFrom": {
                 "name": "AbstractReadElement",
                 "module": "src/components/shared.ts"
@@ -1137,6 +1208,19 @@
               },
               "description": "Resolver options forwarded to the §9 pre-fetch (max bytes / timeout / test stub).",
               "default": "undefined",
+              "inheritedFrom": {
+                "name": "AbstractFormElement",
+                "module": "src/components/form-base.ts"
+              }
+            },
+            {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\"",
               "inheritedFrom": {
                 "name": "AbstractFormElement",
                 "module": "src/components/form-base.ts"
@@ -1553,6 +1637,20 @@
             },
             {
               "kind": "field",
+              "name": "onRequestAccess",
+              "privacy": "public",
+              "type": {
+                "text": "((error: AccessDeniedError) => void) | undefined"
+              },
+              "description": "AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in \"Request access\" affordance. When\nset and the read failed with an AccessDeniedError, the error view adds a\n`request-access` button that calls this with that error (for example to run\n`requestAccessAfterDenial` in the click's user gesture). Unset, the error view is\nunchanged and nothing is requested.",
+              "default": "undefined",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "field",
               "name": "#readToken",
               "privacy": "private",
               "type": {
@@ -1605,6 +1703,21 @@
                 }
               },
               "description": "Read `src` through a DataController, classify any failure, drop a superseded result.",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "#requestAction",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult | typeof nothing"
+                }
+              },
+              "description": "The opt-in Request access button: only for a denied read with a handler set.",
               "inheritedFrom": {
                 "name": "AbstractReadElement",
                 "module": "src/components/shared.ts"
@@ -1751,6 +1864,15 @@
               },
               "description": "Resolver options forwarded to the §9 pre-fetch (max bytes / timeout / test stub).",
               "default": "undefined"
+            },
+            {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\""
             },
             {
               "kind": "method",
@@ -2197,6 +2319,20 @@
             },
             {
               "kind": "field",
+              "name": "onRequestAccess",
+              "privacy": "public",
+              "type": {
+                "text": "((error: AccessDeniedError) => void) | undefined"
+              },
+              "description": "AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in \"Request access\" affordance. When\nset and the read failed with an AccessDeniedError, the error view adds a\n`request-access` button that calls this with that error (for example to run\n`requestAccessAfterDenial` in the click's user gesture). Unset, the error view is\nunchanged and nothing is requested.",
+              "default": "undefined",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "field",
               "name": "#readToken",
               "privacy": "private",
               "type": {
@@ -2249,6 +2385,21 @@
                 }
               },
               "description": "Read `src` through a DataController, classify any failure, drop a superseded result.",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "#requestAction",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult | typeof nothing"
+                }
+              },
+              "description": "The opt-in Request access button: only for a denied read with a handler set.",
               "inheritedFrom": {
                 "name": "AbstractReadElement",
                 "module": "src/components/shared.ts"
@@ -2500,6 +2651,20 @@
             },
             {
               "kind": "field",
+              "name": "onRequestAccess",
+              "privacy": "public",
+              "type": {
+                "text": "((error: AccessDeniedError) => void) | undefined"
+              },
+              "description": "AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in \"Request access\" affordance. When\nset and the read failed with an AccessDeniedError, the error view adds a\n`request-access` button that calls this with that error (for example to run\n`requestAccessAfterDenial` in the click's user gesture). Unset, the error view is\nunchanged and nothing is requested.",
+              "default": "undefined",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "field",
               "name": "#readToken",
               "privacy": "private",
               "type": {
@@ -2552,6 +2717,21 @@
                 }
               },
               "description": "Read `src` through a DataController, classify any failure, drop a superseded result.",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "#requestAction",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult | typeof nothing"
+                }
+              },
+              "description": "The opt-in Request access button: only for a denied read with a handler set.",
               "inheritedFrom": {
                 "name": "AbstractReadElement",
                 "module": "src/components/shared.ts"
@@ -2771,6 +2951,16 @@
               },
               "default": "0",
               "description": "A monotonically increasing token so a stale save can't flip a newer one's state."
+            },
+            {
+              "kind": "method",
+              "name": "#resetSave",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "void"
+                }
+              }
             },
             {
               "kind": "method",
@@ -3164,6 +3354,16 @@
             },
             {
               "kind": "field",
+              "name": "onRequestAccess",
+              "privacy": "public",
+              "type": {
+                "text": "((error: AccessDeniedError) => void) | undefined"
+              },
+              "description": "AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in \"Request access\" affordance. When\nset and the read failed with an AccessDeniedError, the error view adds a\n`request-access` button that calls this with that error (for example to run\n`requestAccessAfterDenial` in the click's user gesture). Unset, the error view is\nunchanged and nothing is requested.",
+              "default": "undefined"
+            },
+            {
+              "kind": "field",
               "name": "#readToken",
               "privacy": "private",
               "type": {
@@ -3260,6 +3460,17 @@
                 }
               ],
               "description": "Render the parsed model once `status === \"ready\"` (the subject graph in `graph`)."
+            },
+            {
+              "kind": "method",
+              "name": "#requestAction",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult | typeof nothing"
+                }
+              },
+              "description": "The opt-in Request access button: only for a denied read with a handler set."
             }
           ],
           "attributes": [
@@ -3822,6 +4033,19 @@
               }
             },
             {
+              "kind": "field",
+              "name": "saveStatus",
+              "type": {
+                "text": "SaveStatus"
+              },
+              "privacy": "protected",
+              "default": "\"idle\"",
+              "inheritedFrom": {
+                "name": "AbstractFormElement",
+                "module": "src/components/form-base.ts"
+              }
+            },
+            {
               "kind": "method",
               "name": "valuesTransform",
               "privacy": "protected",
@@ -4192,6 +4416,20 @@
             },
             {
               "kind": "field",
+              "name": "onRequestAccess",
+              "privacy": "public",
+              "type": {
+                "text": "((error: AccessDeniedError) => void) | undefined"
+              },
+              "description": "AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in \"Request access\" affordance. When\nset and the read failed with an AccessDeniedError, the error view adds a\n`request-access` button that calls this with that error (for example to run\n`requestAccessAfterDenial` in the click's user gesture). Unset, the error view is\nunchanged and nothing is requested.",
+              "default": "undefined",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "field",
               "name": "#readToken",
               "privacy": "private",
               "type": {
@@ -4244,6 +4482,21 @@
                 }
               },
               "description": "Read `src` through a DataController, classify any failure, drop a superseded result.",
+              "inheritedFrom": {
+                "name": "AbstractReadElement",
+                "module": "src/components/shared.ts"
+              }
+            },
+            {
+              "kind": "method",
+              "name": "#requestAction",
+              "privacy": "private",
+              "return": {
+                "type": {
+                  "text": "TemplateResult | typeof nothing"
+                }
+              },
+              "description": "The opt-in Request access button: only for a denied read with a handler set.",
               "inheritedFrom": {
                 "name": "AbstractReadElement",
                 "module": "src/components/shared.ts"
@@ -4577,6 +4830,30 @@
           "declaration": {
             "name": "NotFoundError",
             "module": "./errors.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "canRequestAccess",
+          "declaration": {
+            "name": "canRequestAccess",
+            "module": "./request-access.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "RequestAccessUnavailableError",
+          "declaration": {
+            "name": "RequestAccessUnavailableError",
+            "module": "./request-access.js"
+          }
+        },
+        {
+          "kind": "js",
+          "name": "requestAccessAfterDenial",
+          "declaration": {
+            "name": "requestAccessAfterDenial",
+            "module": "./request-access.js"
           }
         },
         {

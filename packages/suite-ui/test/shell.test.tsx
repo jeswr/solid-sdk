@@ -1,6 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { I18nProvider } from "@jeswr/suite-i18n/react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
@@ -37,6 +40,7 @@ const sections = [
 const update = vi.fn();
 function Frame({
   initial = defaultShellPreferences,
+  hasSidebar = true,
   hasDetails = true,
   sidebarContent,
   detailsContent,
@@ -44,6 +48,7 @@ function Frame({
   controlledDetails,
 }: {
   initial?: ShellPreferences;
+  hasSidebar?: boolean;
   hasDetails?: boolean;
   sidebarContent?: ReactNode;
   detailsContent?: ReactNode;
@@ -62,12 +67,16 @@ function Frame({
         actions: <button type="button">Upload</button>,
         account: <button type="button">Account</button>,
       }}
-      sidebar={{
-        label: "Drive sections",
-        header: <h2>Drive</h2>,
-        footer: sidebarContent,
-        sections,
-      }}
+      sidebar={
+        hasSidebar
+          ? {
+              label: "Drive sections",
+              header: <h2>Drive</h2>,
+              footer: sidebarContent,
+              sections,
+            }
+          : null
+      }
       {...(hasDetails
         ? {
             details: {
@@ -115,8 +124,8 @@ beforeEach(() => {
   );
   desktop = true;
   update.mockClear();
-  vi.stubGlobal("matchMedia", () => ({
-    matches: desktop,
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: desktop && query !== "(hover: none)",
     addEventListener: (_: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
   }));
@@ -125,6 +134,21 @@ afterEach(() => {
   cleanup();
   listeners.clear();
   vi.unstubAllGlobals();
+});
+
+it.each([true, false])("omits the sidebar and its shortcut with desktop = %s", (wide) => {
+  desktop = wide;
+  const { container } = render(
+    <Frame hasSidebar={false} initial={{ sidebarOpen: true, detailsOpen: false }} />,
+  );
+  expect(container.querySelector(".suite-sidebar-slot")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Toggle sidebar", hidden: true })).toBeNull();
+  expect(fireEvent.keyDown(document, { key: "[" })).toBe(true);
+  expect(update).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { hidden: true })).toBeNull();
+
+  fireEvent.keyDown(document, { key: "]" });
+  expect(update).toHaveBeenCalledWith({ sidebarOpen: true, detailsOpen: true });
 });
 async function accessible() {
   const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
@@ -142,8 +166,8 @@ describe("shell layout", () => {
     // An app can open details programmatically while a saved sidebar sheet is active.
     fireEvent.click(show);
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Details" }), { key: "[" });
+    expect(screen.getByRole("dialog", { name: "Budget" })).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "Budget" }), { key: "[" });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "Drive sections" })).toBeTruthy();
     expect(show.getAttribute("aria-pressed")).toBe("false");
@@ -191,27 +215,53 @@ describe("shell layout", () => {
   it.each([
     "sidebar",
     "details",
-  ])("shows the %s sheet close tooltip and restores toggle focus", async (region) => {
+  ])("closes the %s sheet with one Escape and restores toggle focus", async (region) => {
     desktop = false;
     render(<Frame />);
     const user = userEvent.setup();
     const toggle = screen.getByRole("button", {
       name: region === "sidebar" ? "Toggle sidebar" : "Toggle details pane",
     });
+    const find = () =>
+      screen.getByRole("button", {
+        name: region === "sidebar" ? "Close drive sections" : "Close details",
+      });
+    // Focus starts on the page the person is on, or on Close where the sheet lists no pages.
+    const first = () =>
+      region === "sidebar" ? screen.getByRole("link", { current: "page" }) : find();
     await user.click(toggle);
-    const close = screen.getByRole("button", {
-      name: region === "sidebar" ? "Close drive sections" : "Close details",
-    });
-    await waitFor(() => expect(document.activeElement).toBe(close));
-    expect(close.dataset.slot).toBe("shell-sheet-close");
-    expect((await screen.findByRole("tooltip")).textContent).toBe(
-      region === "sidebar" ? "Close drive sections" : "Close details",
-    );
-    await accessible();
+    await waitFor(() => expect(document.activeElement).toBe(first()));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(document.activeElement).toBe(toggle);
     await user.keyboard("{Enter}");
+    await waitFor(() => expect(document.activeElement).toBe(first()));
+    const close = find();
+    expect(close.dataset.slot).toBe("shell-sheet-close");
+    // Reached with the keyboard, Close has no tooltip either: it would take the Escape.
+    await user.tab();
+    close.focus();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    await accessible();
+    await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(toggle);
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+  // AUTHORED-BY Claude Opus 5.6
+  it("titles the phone details sheet after its content, once", async () => {
+    desktop = false;
+    render(<Frame controlledDetails initial={{ sidebarOpen: false, detailsOpen: false }} />);
+    fireEvent.click(screen.getByRole("button", { name: "Show app details" }));
+    const sheet = screen.getByRole("dialog", { name: "Budget" });
+    expect(within(sheet).getAllByRole("heading", { name: "Budget" })).toHaveLength(1);
+    expect(within(sheet).queryByRole("heading", { name: "Details" })).toBeNull();
+    expect(within(sheet).getByRole("complementary", { name: "Budget" })).toBeTruthy();
+    expect(within(sheet).getAllByRole("button", { name: "Close details" })).toHaveLength(1);
+    await accessible();
   });
   it("provides landmarks, one content title and the document title", async () => {
     render(<Frame />);
@@ -451,7 +501,7 @@ describe("shell layout", () => {
       for (const listener of listeners) listener();
     });
     const sheet = screen.getByRole("dialog", {
-      name: region === "sidebar" ? "Drive sections" : "Details",
+      name: region === "sidebar" ? "Drive sections" : "Budget",
     });
     await waitFor(() => expect(sheet.contains(document.activeElement)).toBe(true));
     expect(update).not.toHaveBeenCalled();
@@ -473,17 +523,29 @@ describe("shell layout", () => {
     await accessible();
     fireEvent.keyDown(document.activeElement ?? drawer, { key: "]" });
     expect(screen.queryByRole("dialog", { name: "Drive sections" })).toBeNull();
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Budget" })).toBeTruthy();
     await accessible();
-    // The auto-focused close control opens a tooltip, which owns the first Escape.
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Details" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() =>
       expect(document.activeElement).toBe(
         screen.getByRole("button", { name: "Toggle details pane" }),
       ),
+    );
+  });
+  it("sends focus to the page, not the toggle, when navigation closes the drawer (#620 F2)", async () => {
+    desktop = false;
+    render(<Frame />);
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    fireEvent.click(screen.getByRole("link", { name: "Work" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement?.id).toBe("main-content"));
+    // A drawer the person closes still returns focus to its toggle.
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close drive sections" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Toggle sidebar" })),
     );
   });
   // AUTHORED-BY Claude Opus 5.5
@@ -501,7 +563,7 @@ describe("shell layout", () => {
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "]" });
     expect(update).toHaveBeenLastCalledWith({ sidebarOpen: false, detailsOpen: true });
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
-    expect(screen.getByRole("dialog", { name: "Details" })).toBeTruthy();
+    expect(screen.getByRole("dialog", { name: "Budget" })).toBeTruthy();
     expect(sidebarToggle.getAttribute("aria-expanded")).toBe("false");
     expect(detailsToggle.getAttribute("aria-expanded")).toBe("true");
     await accessible();
@@ -510,8 +572,6 @@ describe("shell layout", () => {
     desktop = false;
     render(<Frame initial={{ sidebarOpen: true, detailsOpen: true }} />);
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    expect(screen.queryByRole("tooltip")).toBeNull();
-    fireEvent.keyDown(screen.getByRole("dialog", { name: "Drive sections" }), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(update).toHaveBeenLastCalledWith({ sidebarOpen: false, detailsOpen: false });
     await waitFor(() =>
@@ -645,4 +705,61 @@ it("validates saved preferences without accepting malformed fields", () => {
     detailsOpen: true,
   });
   expect(shellDocumentTitle("Budget", "Docs")).toBe("Budget · Docs · Solid Suite");
+});
+it("reserves the fixed tab bar's height in the phone tab-bar row (sst-ig5t)", () => {
+  // jsdom has no layout; the 375px Playwright check lives in the suite app. The bar is
+  // position: fixed (navigation.css), so without a min-height the grid row is only its 1px
+  // border and the bar covers the end of main (Chat's Join room button, composers).
+  const shell = readFileSync("src/styles/shell.css", "utf8");
+  const phone = shell.slice(shell.indexOf("@media (max-width: 767px)"));
+  const start = phone.indexOf(".suite-tabbar-slot {");
+  const rule = phone.slice(start, phone.indexOf("}", start));
+  expect(rule).toMatch(/box-sizing: border-box;/);
+  expect(rule).toMatch(/min-height: calc\(56px \+ env\(safe-area-inset-bottom\)\);/);
+  const nav = readFileSync("src/styles/navigation.css", "utf8");
+  expect(nav).toMatch(
+    /\.suite-bottom-tabs \{\n {2}position: fixed;[^}]*height: calc\(56px \+ env\(safe-area-inset-bottom\)\);/,
+  );
+});
+
+it("names the frame's buttons in the person's language and still returns focus to them", async () => {
+  desktop = false;
+  render(
+    <I18nProvider locale="de">
+      <Frame />
+    </I18nProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Seitenleiste ein- oder ausblenden" })).toBeTruthy();
+  const toggle = screen.getByRole("button", { name: "Detailbereich ein- oder ausblenden" });
+  fireEvent.click(toggle);
+  expect(screen.getByRole("button", { name: "Details schließen" })).toBeTruthy();
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+  await waitFor(() => expect(document.activeElement).toBe(toggle));
+});
+
+// A question over the details on a phone used to go together with them on a quick Escape.
+it("hands an Escape to what has just opened over the sheet", async () => {
+  desktop = false;
+  render(<Frame />);
+  fireEvent.click(screen.getByRole("button", { name: "Toggle details pane" }));
+  // Radix knows nothing of this one, as of a real one in its first moment.
+  const question = document.createElement("div");
+  question.setAttribute("role", "alertdialog");
+  question.dataset.state = "open";
+  document.body.append(question);
+  const heard = vi.fn();
+  question.addEventListener("keydown", (event) => heard(event.key));
+  const pressEscape = () => fireEvent.keyDown(document.body, { key: "Escape" });
+  pressEscape();
+  await waitFor(() => expect(heard).toHaveBeenCalledWith("Escape"));
+  expect(document.querySelector(".suite-sheet")).toBeTruthy();
+  // Gone before its turn comes: the key goes nowhere else.
+  heard.mockClear();
+  pressEscape();
+  question.remove();
+  await new Promise((resolve) => requestAnimationFrame(resolve));
+  expect(heard).not.toHaveBeenCalled();
+  expect(document.querySelector(".suite-sheet")).toBeTruthy();
+  pressEscape();
+  await waitFor(() => expect(document.querySelector(".suite-sheet")).toBeNull());
 });

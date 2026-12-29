@@ -92,6 +92,7 @@ const MALFORMED_DATETIMES = [
   "2020-02-30T00:00:00Z", // V8 ROLLS OVER to Mar 1 — a silently wrong value
   "2020-13-01T00:00:00Z", // month out of range
   "2020-01-01T25:00:00Z", // hour out of range
+  `2020-01-01T24:00:00.${"0".repeat(330)}1Z`,
   "2020-01-01T24:30:00Z", // 24: requires zero minutes/seconds
   "2020-01-01T12:60:00Z", // minute out of range
   "2020-01-01T12:00:61Z", // second out of range (no leap seconds in XSD)

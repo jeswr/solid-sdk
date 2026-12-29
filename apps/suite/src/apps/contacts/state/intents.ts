@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+
+import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { ContactsModel } from "../lib/model/book";
-import { registerAddressBook } from "../lib/model/discovery";
 import {
   absentOr,
   discardCreated,
@@ -14,10 +16,12 @@ import {
   openDocument,
   personLink,
   type SavedDocument,
+  saveDocument,
 } from "../lib/model/intent";
-import { ContactsWriteError, PartialWriteError } from "../lib/model/transport";
+import { ContactsWriteError, PartialWriteError, rootCause } from "../lib/model/transport";
+import { trashContainer, trashDocument } from "../lib/model/trash";
 import type { Intent, IntentJournal, MergeDuplicate } from "./journal";
-import { ensureBook, ensurePrivateIndex } from "./recovery";
+import { ensureBook } from "./recovery";
 
 export interface DeleteToken {
   person: SavedDocument;
@@ -34,6 +38,50 @@ export class IntentConflictError extends ContactsWriteError {
     this.cause = cause;
   }
 }
+const MAY_PASS = [401, 408, 409, 412, 429];
+/**
+ * Why a write can't succeed however often it is tried, or undefined when it may: the pod answered
+ * with a refusal that lasts, its storage is full, or the document is over its size limit.
+ */
+export function refusalReason(error: unknown): string | undefined {
+  const cause = rootCause(error);
+  if (cause instanceof RangeError) return "it is more than your address book can hold.";
+  if (!(cause instanceof ContactsWriteError || cause instanceof RdfFetchError)) return undefined;
+  const { status } = cause;
+  if (status === 507) return "your storage is full.";
+  if (status === undefined || status < 400 || status >= 500 || MAY_PASS.includes(status))
+    return undefined;
+  return status === 403
+    ? "you don't have permission to change this address book."
+    : "your storage refused it.";
+}
+/** The person an operation is about, or the address book itself. */
+export async function intentName(intent: Intent): Promise<string> {
+  const person = intent.person ?? intent.people?.[0];
+  const name = person && (await openDocument(person)).data.name;
+  const others = (intent.people?.length ?? 1) - 1;
+  if (name && others) return `“${name}” and ${others} more`;
+  return name ? `“${name}”` : "Your address book";
+}
+const REFUSED: Record<Intent["kind"], string> = {
+  book: "wasn't created",
+  create: "wasn't added",
+  delete: "wasn't deleted",
+  import: "couldn't be added",
+  merge: "wasn't merged",
+  migrate: "wasn't moved",
+  restore: "wasn't restored",
+};
+/** An operation was refused for good before any of it was saved, so it is not tried again. */
+export class IntentRefusedError extends Error {
+  /** Why, as a sentence of its own. */
+  readonly reason: string;
+  constructor(name: string, kind: Intent["kind"], reason: string, cause: unknown) {
+    super(`${name} ${REFUSED[kind]}: ${reason}`, { cause });
+    this.reason = reason.charAt(0).toUpperCase() + reason.slice(1);
+    this.name = "IntentRefusedError";
+  }
+}
 export function newIntent(
   kind: Intent["kind"],
   bookUrl: string,
@@ -41,7 +89,15 @@ export function newIntent(
   details: Partial<
     Pick<
       Intent,
-      "person" | "source" | "trash" | "labels" | "destinations" | "duplicates" | "selection"
+      | "person"
+      | "people"
+      | "photos"
+      | "source"
+      | "trash"
+      | "labels"
+      | "destinations"
+      | "duplicates"
+      | "selection"
     >
   > = {},
 ): Intent {
@@ -71,8 +127,12 @@ export class IntentRunner {
     try {
       await this.replay(journal, intent);
     } catch (error) {
-      let cause = error;
-      while (cause instanceof PartialWriteError) cause = cause.cause;
+      const cause = rootCause(error);
+      const reason = refusalReason(cause);
+      if (reason && !intent.completed.length && !intent.repairs.length) {
+        journal.remove(intent);
+        throw new IntentRefusedError(await intentName(intent), intent.kind, reason, cause);
+      }
       if (!(cause instanceof ContactsWriteError && cause.status === 412)) throw error;
       if (intent.kind === "delete" && intent.phase === "reconcile") {
         // Try the existing non-destructive repair once. A conflicting repair must not block loading.
@@ -108,7 +168,25 @@ export class IntentRunner {
         if (touched.has(`remove:${url}:${label}`))
           await membership(this.model, intent.bookUrl, label, `${url}#this`, true);
       }
+      // The contact survives, so the copy we may have put in the trash must not.
+      if (touched.has(`trash:${url}`))
+        await discardCreated(this.model, duplicate.trash as SavedDocument);
     }
+  }
+  /** The trash copies a merge makes, kept in its record so a replay adopts the same documents. */
+  private async planTrash(journal: IntentJournal, intent: Intent): Promise<void> {
+    const duplicates = intent.duplicates as MergeDuplicate[];
+    if (duplicates.every((duplicate) => duplicate.trash)) return;
+    for (const duplicate of duplicates) {
+      const url = new URL(`${crypto.randomUUID()}.ttl`, trashContainer(intent.bookUrl)).href;
+      const dataset = trashDocument(url, await openDocument(duplicate.person), {
+        deletedAt: new Date(),
+        labels: duplicate.labels.map((label) => `${label}#this`),
+        deletedBy: this.webId,
+      });
+      duplicate.trash = await saveDocument({ url, etag: null, dataset });
+    }
+    journal.put(intent);
   }
   private async replay(journal: IntentJournal, intent: Intent): Promise<void> {
     const checkpoint = (step: string) => {
@@ -128,17 +206,11 @@ export class IntentRunner {
     try {
       if (!intent.completed.includes("done")) {
         if (intent.kind === "book") {
+          // Left by an earlier version: address books are made without a record now.
           await step("book", async () => {
             if (!(await absentOr(() => this.model.loadAddressBook(intent.bookUrl))))
               await ensureBook(this.model, this.webId, checkpoint);
           });
-          // Re-read the pointers even if bootstrapping was confirmed before a reload.
-          const index = await ensurePrivateIndex(this.model, this.webId, checkpoint);
-          intent.destination = index;
-          journal.put(intent);
-          await step("registration", () =>
-            registerAddressBook(this.model, index, checkpoint, intent.bookUrl),
-          );
         } else {
           const saved = intent.person as SavedDocument;
           const person = await openDocument(saved);
@@ -187,7 +259,14 @@ export class IntentRunner {
               await step("delete", () => ensureDeleted(this.model, saved));
             }
           } else if (intent.kind === "merge") {
-            // Merged primary first, then its labels, then each duplicate's labels, index and RDF.
+            // Copy first: nothing changes until every duplicate is safely in the trash. Then the
+            // merged primary, its labels, and each duplicate's labels, index and RDF.
+            await this.planTrash(journal, intent);
+            for (const { person: copy, trash } of intent.duplicates as MergeDuplicate[])
+              if (!intent.completed.includes(`delete:${copy.url}`))
+                await step(`trash:${copy.url}`, () =>
+                  ensureCreated(this.model, trash as SavedDocument),
+                );
             await step("person", () => ensureReplaced(this.model, saved));
             await step("index", () => personLink(this.model, intent.bookUrl, person, true));
             for (const label of intent.labels)
@@ -206,6 +285,15 @@ export class IntentRunner {
               await step(`delete:${url}`, () => ensureDeleted(this.model, duplicate.person));
             }
           } else {
+            // A discarded add whose person write may not have landed: finish it only if it did.
+            if (
+              intent.abandoned &&
+              !intent.completed.length &&
+              !(await absentOr(() => this.model.loadContact(saved.url)))
+            ) {
+              journal.remove(intent);
+              return;
+            }
             await step("person", () => ensurePerson(this.model, saved));
             const current = await this.model.loadContact(saved.url);
             await step("index", () => personLink(this.model, intent.bookUrl, current, true));

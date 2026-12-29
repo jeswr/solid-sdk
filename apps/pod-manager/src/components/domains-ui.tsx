@@ -7,11 +7,13 @@
  * their own honest affordances instead of a generic error).
  */
 import { CheckCircle2, Copy, Globe, LoaderCircle, type LucideIcon } from "lucide-react";
-import { toast } from "sonner";
 import { useSession } from "@/components/session-provider";
 import { EmptyState, ErrorState } from "@/components/states";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import {
+  Badge,
+  Button,
+  toast,
+} from "@jeswr/suite-ui";
 import {
   bindingBadge,
   describeState,

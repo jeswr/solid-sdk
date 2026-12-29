@@ -11,7 +11,11 @@ Browser-safe consent core for a consumer agent (security-critical, private).
   mismatches and responses that were not offered are refused. The caller accepts each request once.
 - Spending rules (`checkSpend`, `ruleUsage`) come in three kinds: per purchase, a weekly or
   monthly budget (UTC), and an allowance. The most specific covering rule wins. Money is
-  kept in integer minor units. Raised rules retain every previous rule ID in `supersedes` and
+  kept in integer minor units whose exponent comes from a committed ISO 4217 table
+  (`minorUnitDigits`, `toMinor`, `toMajor`), never from the runtime's `Intl` data; codes
+  without an ISO 4217 minor unit are rejected. The profile's fixed thresholds (standing and
+  tap ceilings, limit chips, the one-million cap) are the same number of major units in
+  every currency: $500, ¥500 or 500 KWD; there is no exchange-rate conversion. Raised rules retain every previous rule ID in `supersedes` and
   preserve the original `createdAt`, so budget usage and allowance lifetimes continue across raises.
 - Device-signed records (`signRecord` / `verifyRecord`): compact JWS ES256 over RFC 8785
   canonical JSON, signed with a non-extractable WebCrypto key. There are three record

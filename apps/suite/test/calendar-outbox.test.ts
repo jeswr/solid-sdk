@@ -2,6 +2,8 @@
 import { expect, it, vi } from "vitest";
 import {
   createEventOutbox,
+  isNetworkUnavailable,
+  networkUnavailable,
   type OutboxStorage,
   outboxKey,
 } from "../src/apps/calendar/state/outbox";
@@ -383,4 +385,105 @@ it("rejects dependent intents without dropping unrelated queued resources", asyn
   fail(failure);
   await Promise.all([rejected, other]);
   expect(send).toHaveBeenCalledTimes(2);
+});
+
+it("holds writes for another storage of the same WebID until Calendar opens there", async () => {
+  const storage = store();
+  const offline = async () => {
+    throw new TypeError("Calendar network unavailable");
+  };
+  const at = (storageUrl: string, send: (w: EventWrite) => Promise<unknown>) => {
+    const changed = vi.fn();
+    const box = createEventOutbox(
+      web,
+      storage,
+      send,
+      changed,
+      (item) => {
+        if (!item.url.startsWith(storageUrl))
+          throw new TypeError("Event is outside your calendars");
+      },
+      { storageUrl, fetch: vi.fn(), warn: vi.fn(), notice: vi.fn() },
+    );
+    return { box, changed };
+  };
+  const queued = () =>
+    JSON.parse(storage.getItem(outboxKey(web)) ?? "{}").writes.map((item: EventWrite) => item.url);
+  await at("https://pod.example/", offline).box.save(write);
+
+  // The other storage neither lists nor sends it, and its own writes go out beside it.
+  const other = { ...write, url: "https://other.example/calendar/work/f.ttl" };
+  const sent = vi.fn(async (_write: EventWrite) => {});
+  const second = at("https://other.example/", sent);
+  second.box.restore();
+  expect(second.changed).toHaveBeenLastCalledWith([], false);
+  await second.box.flush();
+  await second.box.save(other);
+  expect(sent.mock.calls.map(([item]) => item.url)).toEqual([other.url]);
+  expect(queued()).toEqual([write.url]);
+
+  const back = vi.fn(async (_write: EventWrite) => {});
+  await at("https://pod.example/", back).box.flush();
+  expect(back.mock.calls.map(([item]) => item.url)).toEqual([write.url]);
+  expect(queued()).toEqual([]);
+});
+it("takes back a deletion that waits, and not one that is on its way", async () => {
+  const gone: EventWrite = { kind: "delete", url: write.url, etag: '"1"' };
+  let online = false;
+  let finish!: () => void;
+  const send = vi.fn(async () => {
+    if (!online) throw new TypeError("Calendar network unavailable");
+    await new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+  });
+  const { box, changed } = setup(store(), send);
+  expect(box.withdrawal(write.url)).toBeUndefined();
+  await box.save(gone);
+  const withdraw = box.withdrawal(write.url);
+  expect(withdraw?.()).toBe(true);
+  expect(changed).toHaveBeenLastCalledWith([], true);
+  expect(withdraw?.()).toBe(false);
+  await box.save(gone);
+  const late = box.withdrawal(write.url);
+  online = true;
+  const sending = box.flush();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+  expect(late?.()).toBe(false);
+  finish();
+  await sending;
+  expect(box.withdrawal(write.url)).toBeUndefined();
+});
+it("knows nothing of an event's versions once it is deleted, so one put back can be changed", async () => {
+  // This pod names a version by what the event says: put back, it has its old version again.
+  const answers = ['"moved"', null, '"again"'];
+  const seen: EventWrite[] = [];
+  const box = createEventOutbox(
+    web,
+    store(),
+    async (sent) => {
+      seen.push({ ...sent });
+      return answers.shift();
+    },
+    () => {},
+    () => {},
+  );
+  const { data } = write;
+  await box.save({ kind: "update", url: write.url, etag: '"was"', data });
+  await box.save({ kind: "delete", url: write.url, etag: '"moved"' });
+  for (const etag of ['"was"', '"moved"'])
+    expect(await box.resolve(write.url, etag, false)).toBe(etag);
+  await box.save({
+    kind: "update",
+    url: write.url,
+    etag: await box.resolve(write.url, '"moved"', false),
+    data,
+  });
+  expect(seen.at(-1)).toMatchObject({ kind: "update", etag: '"moved"' });
+});
+it("knows a lost connection by the failure itself or by what it was caused by", () => {
+  expect(isNetworkUnavailable(networkUnavailable())).toBe(true);
+  expect(isNetworkUnavailable(new Error("Read", { cause: networkUnavailable() }))).toBe(true);
+  for (const other of [new TypeError("x"), new Error("Read", { cause: "x" }), undefined])
+    expect(isNetworkUnavailable(other)).toBe(false);
 });

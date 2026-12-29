@@ -23,7 +23,8 @@ import { test, expect } from "@playwright/test";
 import { createCssAccount, type CssAccount } from "./css-account";
 import { loginThroughPopup } from "./helpers";
 
-const BASE = "http://localhost:3099";
+// CSS port mirrors E2E_CSS_PORT (see playwright.config.ts / global-setup.ts).
+const BASE = `http://localhost:${process.env.E2E_CSS_PORT ?? "3099"}`;
 
 /** DPoP-authenticated fetch from the account fixture's client credentials. */
 function authedFetch(acct: CssAccount): typeof fetch {

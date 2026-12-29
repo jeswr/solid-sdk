@@ -1,17 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6
 "use client";
-import {
-  Button,
-  EmptyState,
-  ErrorState,
-  formatBytes,
-  IconButton,
-  LoadingSkeleton,
-} from "@jeswr/suite-ui";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
+import { Button, EmptyState, formatBytes, IconButton, LoadingSkeleton } from "@jeswr/suite-ui";
 import { HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
+import { AppHeading } from "@/shell/app-frame";
 import type { LibraryPhoto } from "../lib/data/library";
 import {
   createBinarySizer,
@@ -20,13 +16,15 @@ import {
   type UsageSource,
 } from "../lib/data/usage";
 import { usePhotos } from "../state/photos-context";
+import { LibraryFailure } from "./library-state";
 import { PhotoImage } from "./photo-image";
+import { mediaLabel, VideoBadge } from "./video-badge";
 
 /** Rows shown before "Show more"; the list is largest first. */
 const PAGE = 25;
 type Measured =
   | { status: "loading" }
-  | { status: "error" }
+  | { status: "error"; failure: ErrorCategory }
   | { status: "ready"; library: UsageReport; trash: UsageReport };
 
 export function StorageScreen() {
@@ -35,7 +33,7 @@ export function StorageScreen() {
   const [measured, setMeasured] = useState<Measured>({ status: "loading" });
   const [shown, setShown] = useState(PAGE);
   const [refreshing, setRefreshing] = useState(false);
-  /** Row to focus after its predecessor moves to trash; null focuses the list heading. */
+  /** Row to focus after its predecessor is deleted; null focuses the list heading. */
   const [focusAfter, setFocusAfter] = useState<string | null>();
   const list = useRef<HTMLElement>(null);
   const sizer = useMemo(
@@ -74,8 +72,9 @@ export function StorageScreen() {
       .then(([library, trash]) => {
         if (!controller.signal.aborted) setMeasured({ status: "ready", library, trash });
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setMeasured({ status: "error" });
+      .catch((error: unknown) => {
+        if (!controller.signal.aborted)
+          setMeasured({ status: "error", failure: classifyError(error) });
       })
       .finally(() => {
         if (!controller.signal.aborted) setRefreshing(false);
@@ -97,16 +96,19 @@ export function StorageScreen() {
 
   if (state.status === "loading" || (ready && measured.status === "loading"))
     return <LoadingSkeleton preset="list" label="Calculating storage…" />;
-  if (state.status === "error" || measured.status === "error")
+  const failure =
+    state.status === "error"
+      ? state.failure
+      : measured.status === "error"
+        ? measured.failure
+        : undefined;
+  if (failure)
     return (
       <div className="pho-page">
-        <h1>Storage</h1>
-        <ErrorState
-          error="unreachable"
-          actions={{
-            retry: () =>
-              state.status === "error" ? void state.refresh() : setAttempt((n) => n + 1),
-          }}
+        <AppHeading>Storage</AppHeading>
+        <LibraryFailure
+          failure={failure}
+          retry={() => (state.status === "error" ? void state.refresh() : setAttempt((n) => n + 1))}
         />
       </div>
     );
@@ -118,7 +120,7 @@ export function StorageScreen() {
     <div className="pho-page pho-storage">
       <header className="pho-page-header">
         <div className="pho-header-text">
-          <h1>Storage</h1>
+          <AppHeading>Storage</AppHeading>
           <p>See what takes up space in your pod and free some up.</p>
         </div>
         <div className="pho-header-actions">
@@ -149,13 +151,13 @@ export function StorageScreen() {
           <div>
             <dt>Library</dt>
             <dd>
-              {formatBytes(library.totalBytes)} · {plural(library.storedCount, "photo")}
+              {formatBytes(library.totalBytes)} · {plural(library.storedCount, "item")}
             </dd>
           </div>
           <div>
             <dt>Trash</dt>
             <dd>
-              {formatBytes(trash.totalBytes)} · {plural(trash.storedCount, "photo")}
+              {formatBytes(trash.totalBytes)} · {plural(trash.storedCount, "item")}
               {trash.storedCount > 0 && (
                 <>
                   {" · "}
@@ -174,19 +176,19 @@ export function StorageScreen() {
         )}
         {library.incompleteCount + trash.incompleteCount > 0 && (
           <p className="pho-storage-note" role="status">
-            Couldn't measure {plural(library.incompleteCount + trash.incompleteCount, "photo")}.
+            Couldn't measure {plural(library.incompleteCount + trash.incompleteCount, "item")}.
             Totals may be low.
           </p>
         )}
       </section>
       <section aria-labelledby="pho-largest" ref={list}>
         <h2 id="pho-largest" tabIndex={-1}>
-          Largest photos
+          Largest photos and videos
         </h2>
         {stored.length === 0 ? (
           <EmptyState
-            title="No photos in your pod yet"
-            body="Photos you upload appear here, largest first."
+            title="No photos or videos in your pod yet"
+            body="Photos and videos you upload appear here, largest first."
           />
         ) : (
           <>
@@ -199,9 +201,16 @@ export function StorageScreen() {
                     <Link
                       className="pho-storage-thumb"
                       href={`/photos/p/${encodeRef(photo.ref)}?from=%2Fphotos`}
-                      aria-label={`Open ${photo.name}`}
+                      aria-label={`Open ${mediaLabel(photo)}`}
                     >
-                      <PhotoImage url={photo.thumbnailUrl ?? photo.contentUrl} name={photo.name} />
+                      <PhotoImage
+                        url={
+                          photo.thumbnailUrl ??
+                          (photo.kind === "video" ? undefined : photo.contentUrl)
+                        }
+                        name={photo.name}
+                      />
+                      <VideoBadge photo={photo} />
                     </Link>
                     <div className="pho-storage-name">
                       <span>{photo.name}</span>
@@ -214,7 +223,7 @@ export function StorageScreen() {
                     {!photo.readOnly && (
                       <IconButton
                         variant="ghost"
-                        label={`Move ${photo.name} to trash`}
+                        label={`Delete ${photo.name}`}
                         data-trash-for={item.key}
                         onClick={(event) => {
                           // Keep keyboard users in the list once this row disappears. A mouse

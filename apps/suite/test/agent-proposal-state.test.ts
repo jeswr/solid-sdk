@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import type { ActionProposal, Transmission } from "@jeswr/agent-model";
+import { type ActionProposal, shownProposalDigest, type Transmission } from "@jeswr/agent-model";
 import { exampleRecords } from "@jeswr/agent-model/testing";
 import { describe, expect, it } from "vitest";
 import { type ProposalCardState, proposalCardState } from "../src/apps/agent/lib/proposal-state";
@@ -14,6 +14,7 @@ const approval: DisplayApproval = {
   ...exampleRecords.approval,
   approves: proposal.id,
   termsDigest: proposal.intent.termsDigest,
+  shownDigest: shownProposalDigest(proposal),
   createdAt: new Date(NOW - 1000).toISOString(),
   expires: new Date(NOW + 5000).toISOString(),
   verification: "verified",
@@ -60,6 +61,16 @@ describe("inline proposal display state", () => {
       expected: "pending",
     },
     { name: "old terms", approvals: [{ ...approval, termsDigest: "old" }], expected: "renew" },
+    {
+      name: "approval of another text",
+      approvals: [{ ...approval, shownDigest: "other" }],
+      expected: "renew",
+    },
+    {
+      name: "denial of another text",
+      approvals: [{ ...approval, shownDigest: "other", decision: "deny" }],
+      expected: "denied",
+    },
     {
       name: "old terms past deadline",
       approvals: [{ ...approval, termsDigest: "old" }],

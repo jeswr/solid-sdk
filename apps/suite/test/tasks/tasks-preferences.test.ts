@@ -29,9 +29,12 @@ describe("Tasks preferences", () => {
     ).toEqual({
       sharedProjects: [],
       favourites: [],
+      boardGrouping: {},
       sort: { inbox: "name" },
+      groupBy: {},
       viewMode: { home: "board" },
       collapsedSections: ["one"],
+      collapsedProjects: [],
       sidebar: { labelsOpen: false, projectsOpen: false },
       showCompletedInProject: true,
       weekStart: "monday",

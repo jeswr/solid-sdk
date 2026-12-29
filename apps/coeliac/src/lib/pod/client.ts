@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { createPodScopedFetch } from "@jeswr/guarded-fetch";
 import { createPodClient, type StorageClient } from "@jeswr/storage-client";
+import { discoveryScopedFetch } from "@jeswr/storage-client/helpers";
 
 /** Tests inject a client directly; sessions resolve it lazily to allow offline login. */
 export type PodStorage = StorageClient | (() => Promise<StorageClient>);
@@ -21,10 +21,13 @@ export class UnsupportedStorageError extends Error {
 
 /** One shared client per session. Failed discovery can be retried on reconnect. */
 export function createSessionStorage(fetch: typeof globalThis.fetch, root: string): PodStorage {
-  const guarded = createPodScopedFetch(root, { fetch });
   let pending: Promise<StorageClient> | undefined;
   return () => {
-    pending ??= createPodClient({ fetch: guarded, storage: root })
+    if (pending) return pending;
+    // The description of a pod kept under a path sits at the server's origin.
+    const scope = discoveryScopedFetch(root, fetch);
+    pending = createPodClient({ fetch: scope.fetch, storage: root })
+      .finally(scope.confine)
       .then(({ storage }) => {
         if (storage.protocol !== "solid") throw new UnsupportedStorageError();
         return storage;

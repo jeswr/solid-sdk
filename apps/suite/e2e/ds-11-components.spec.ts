@@ -136,6 +136,8 @@ test("native drag-drop of two files plus a folder with nested and empty entries"
   page,
 }, info) => {
   await page.goto("/dev/components/drop-zone-overlay");
+  // React repeats a "dragenter" from before hydration once it is ready, here after the drop.
+  await expect(page.locator("html[data-fixtures-hydrated]")).toHaveCount(1);
   // DataTransferItem entry APIs are browser-owned and not writable on synthetic File items.
   // A native DataTransfer carries the two files; the folder item supplies the browser entry contract.
   await page.evaluate(() => {
@@ -208,6 +210,9 @@ test("file and folder pickers provide a keyboard upload alternative", async ({ p
   await mkdir(join(folderPath, "Nested"), { recursive: true });
   await writeFile(join(folderPath, "notes.txt"), "Project notes");
   await writeFile(join(folderPath, "Nested", "nested.txt"), "Nested notes");
+  // Chromium opens no folder dialog in a window narrower than 400 pixels.
+  const viewport = page.viewportSize();
+  if (viewport && viewport.width < 400) await page.setViewportSize({ ...viewport, width: 420 });
   const folderChooser = page.waitForEvent("filechooser");
   await page.getByRole("button", { name: "Upload folder" }).focus();
   await page.keyboard.press("Enter");
@@ -261,10 +266,9 @@ test("directory traversal shows a loading state before dispatch", async ({ page 
         new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: transfer }),
       );
   });
-  await expect(page.getByRole("region", { name: "Upload to Project notes" })).toHaveAttribute(
-    "aria-busy",
-    "true",
-  );
+  await expect(
+    page.locator(".su-drop-zone").filter({ hasText: "Drop to upload to Project notes" }),
+  ).toHaveAttribute("aria-busy", "true");
   await expect(page.getByRole("button", { name: "Upload files" })).toBeDisabled();
   await screenshot(page, "drop-reading", info.project.name);
   await page.evaluate(() => (window as unknown as { finishDrop: () => void }).finishDrop());

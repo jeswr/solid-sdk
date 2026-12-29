@@ -10,7 +10,7 @@ Canonical fetch + parse helpers for Solid RDF resources. Pure ESM, Node ≥24.
 
 `parseRdf` dispatches a body
 (string or `ReadableStream<Uint8Array>`) on its `Content-Type`.
-Stream bodies feed chunks straight into an `N3.Store`; already-buffered
+N3-family stream bodies feed chunks straight into an `N3.Store`; already-buffered
 Turtle, N-Triples, N-Quads and TriG strings use n3's synchronous parser
 and settle without waiting for stream lifecycle events. `fetchRdf` orchestrates
 an HTTP GET + parse and returns the dataset alongside the response
@@ -100,6 +100,15 @@ wrapped as parse errors; an aborted signal still throws its original reason.
 `onQuad` observes validated quads in document order, including duplicates, for
 readers whose preference ties depend on source order. Store iteration can reorder
 them. Discard observations if a later budget check, insertion, or callback fails.
+`incremental: true` lexes through N3's event input so budgets apply token by
+token instead of after the whole body has been tokenised; use it for untrusted or
+large local input.
+
+The default parser also accepts `factory` (an RDF/JS term factory) and
+`storeFactory` (returning a fresh empty N3 Store). Matching factories let callers
+retain term spelling through parsing and store reads without a second parse.
+Construction budgets still wrap the supplied factory; discard a custom store on
+failure. Both hooks work with `parseRdfSync` and are ignored when using `engine`.
 
 `ParseRdfOptions` and `FetchRdfOptions` accept these finite, nonnegative integer
 limits (`maxContextConcurrency` must be positive). Increase them explicitly for
@@ -114,15 +123,21 @@ larger trusted resources. Exceeding a budget rejects with `RdfFetchError`
 | `maxTermLength` | 1 MiB (1,048,576 characters) | Each expanded term value, including IRI, literal, graph and datatype values. |
 | `maxTotalTermLength` | 64 MiB (67,108,864 characters) | Aggregate constructed term characters and aggregate term values across quads (each bounded independently), including repeats, datatype IRIs and language tags. |
 | `maxContextRequests` | 32 | Context load attempts per parse after coalescing in-flight duplicates, including nested contexts. |
+| `maxContextTerms` | 8,000,000 | Terms copied while applying JSON-LD contexts. Each nested, listed or scoped context counts its own terms and the ones it inherits. |
 | `maxContextConcurrency` | 4 | Simultaneous context loads per parse; excess requests queue. |
 
 Character budgets count JavaScript UTF-16 code units, rather than UTF-8 bytes.
 Term construction and quad budgets run inside the parser's data factory before
-terms enter expansion buffers or quads enter the dataset. JSON depth is checked on
-raw text before each chunk reaches the JSON-LD parser, preserving string and escape
-state across chunks. The context helper checks raw text while reading, before
+expanded terms are retained or quads enter the dataset. JSON depth is checked on
+raw text while buffering, preserving string and escape state across chunks. The context helper checks raw text while reading, before
 `JSON.parse`; custom-loader results are copied into plain JSON data (own enumerable properties only) with the depth checked during the copy, and the parser receives only that copy.
-These limits do not provide a general CPU budget.
+Applying many JSON-LD contexts pauses regularly, so timers and an abort signal can run
+in between. Text that n3 rejects costs time in proportion to its length. These limits do
+not provide a general CPU budget.
+
+Blank node labels only have meaning within one document. Each parse gives them nodes of
+their own, in JSON-LD as in the N3 family, so datasets from separate documents can be
+combined. Do not rely on a parsed blank node keeping the label it had in the document.
 
 ### JSON-LD remote contexts
 
@@ -213,7 +228,8 @@ Fetch and parse failures throw `RdfFetchError`; cancellation throws the abort re
 fields so callers can branch without string-matching the message. Its optional
 `code` identifies `PARSE_LIMIT` or `REDIRECT` failures. Error messages, `.url` and
 nested causes redact URL userinfo, query and fragment; successful response
-metadata retains the actual final URL. Safe causes retain their identity:
+metadata retains the actual final URL. A message longer than 16 KiB, which may quote the
+body, is cut at the word before that length. Safe causes retain their identity:
 
 
 ```ts
@@ -236,7 +252,26 @@ try {
 | `application/n-triples`   | `n3`                         |
 | `application/n-quads`     | `n3`                         |
 | `application/trig`        | `n3`                         |
-| `application/ld+json`     | `jsonld-streaming-parser`    |
+| `application/ld+json`     | JSON-LD expansion             |
+
+JSON-LD uses a local implementation of the JSON-LD 1.1 Expansion Algorithm and
+emits RDF quads from the expanded document. `jsonld-context-parser` processes
+contexts. `canonicalize` serializes `@json` literals. Map containers, scoped contexts,
+property indexes and named graphs are covered by regression tests. `@direction`
+is preserved in RDF 1.2 literals; numbers and booleans stay undirected.
+Language maps use only their term's explicit direction, as the previous reader did.
+JSON-LD-star is outside JSON-LD 1.1: `@annotation` is ignored like other unknown
+keywords, and a node as `@id` is refused.
+Conflicting `@index` values on the same node are accepted: `@index` has no RDF output.
+Each occurrence emits its triples; the returned dataset deduplicates them.
+
+JSON-LD bodies are buffered under `maxBytes` and `maxJsonDepth`, then read with
+`JSON.parse`. The last duplicate JSON key wins. Quads arrive after the whole body
+has been read. An array of graphs in a `@graph` and `@index` container with an
+index property is now accepted. Empty nodes in graph containers keep their links.
+Empty bodies and bodies containing only JSON whitespace give an empty dataset.
+Malformed JSON is reported when the body ends, without quoting the body in errors. A stalled body ends on the caller's
+abort, deadline or byte limit. Turtle streaming is unchanged.
 
 Anything else throws. We deliberately do not pull in `rdf-parse`: it
 ships every RDF serialisation we don't need for Solid and complicates

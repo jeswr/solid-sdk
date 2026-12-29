@@ -1,6 +1,7 @@
 <!-- AUTHORED-BY GPT-5.6 Codex -->
 <!-- AUTHORED-BY Codex GPT-6 -->
-# Mobile native WebView fixture harness (MOB-07a / MOB-07b)
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+# Mobile native WebView end-to-end harnesses (MOB-07)
 
 iOS secure-store accepted residual (S4/S9): a commit after the final generation check but before Capacitor's queued JavaScript delivery may expose an already unlocked value to the allowed same-origin replacement document's `Capacitor.fromNative` wrapper; S9 cancels prompts and does not withdraw unlocked values.
 
@@ -113,6 +114,14 @@ Checks require explicit evidence and exit nonzero on failure:
   batch and its matching event (if the document survives) may arrive; after acknowledging it,
   the inbox and listener history must be empty. This cannot pass because the file is missing
   or because an activity disappeared before processing.
+- `/early-read.html` is opened eight times. It reads the secure store from its first script until
+  750 ms after its first drawing, and no read may fail. Every other
+  time a page that never uses the bridge comes first. The app cancels the outgoing page's reads
+  when a page is replaced; cancelling the new page's own read showed people "Your session ended"
+  right after signing in (sst-5rq8).
+- The same page then reads while the driver sends the app four intents, in three rounds. Android
+  pauses a running activity to hand it a link, a share or a notification tap, and that pause must
+  not cancel a read that needs no unlock prompt: it showed "Your session ended" too.
 - `/navigation.html` tries `location.assign` to the foreign origin. After a bounded two-second
   observation window, the driver requires that same navigation document and suite origin to
   survive, including after foregrounding the app. An external browser may open as designed.
@@ -165,7 +174,12 @@ SUITE_URL=http://localhost:4173 MOBILE_DEBUG=1 pnpm --filter @jeswr/app-mobile r
 TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' node apps/mobile/e2e/ios-e2e.mjs
 ```
 
-The destination can also be the driver's first argument. Custom fixture ports use the same
+The destination can also be the driver's first argument. If XCUITest reports its own app launch
+timeout (`Failed to launch|activate org.jeswr.suite: Timed out attempting to launch app`), the
+driver reruns the test once on a fresh result bundle and records `launchRetry` in the report; any
+other failure is final. CI also launches Safari once after the simulator boots, because the
+foreign-navigation step opens it and its first launch on a fresh simulator is slow (sst-3090).
+Custom fixture ports use the same
 `E2E_PORT` / `E2E_IFRAME_PORT` settings and require syncing the matching `SUITE_URL` first.
 `sync:ios` runs `prepare-www.ts` before Capacitor sync, writes `WKAppBoundDomains` to the suite
 hostname, and generates `NSAppTransportSecurity/NSAllowsLocalNetworking` **only** when
@@ -247,21 +261,314 @@ xcresulttool execution require that macOS CI run; Linux host tests cannot verify
 **iOS share-in via another app's share sheet is deferred:** XCUITest cannot reliably drive
 another application's share sheet into this Share Extension. This lane does not simulate
 share-in through a debug bridge. `report-ios.json` records `shareIn` and `shareListener` as
-`deferred`, separately from the MOB-06-dependent real-suite scenario below. A subscription
+`deferred`, separately from the real-suite Android scenario below. A subscription
 request alone never establishes native listener registration or delivery.
 
-## Real-suite follow-up
+## Real-suite Android scenario (MOB-07, sst-8wx.7)
 
-The MOB-07 work tracked by **sst-8wx.7** retains the MOB-06-dependent real sign-in and
-authenticated pod read check. This fixture run explicitly records it as `deferred`, never
-as passing. The phase boundary is the fixture driver's exit and cleanup: add a following CI
-step that syncs/builds/installs a **separate debug build** whose SUITE_URL serves the real
-suite, then runs a dedicated real-suite scenario driver with its own report. Fixture globals
-must not be assumed there. Keep the fixture checks running independently.
+`android-real-suite.mjs` runs separately from the fixture drivers and writes
+`artifacts/report-real-suite.json`. It builds and installs a **separate debug APK** from the
+real native export. It never assumes fixture globals or inserts sessions/tokens into the
+WebView. The fixture report's legacy real-suite deferral describes that fixture's scope;
+this scenario supplies the separate integration evidence.
 
-The follow-up must seed a pinned local CSS instance, drive the real suite's native sign-in
-through the Custom Tab and scheme callback, and read a private pod resource through the
-suite's authenticated fetch. First assert an anonymous 401/403 for that resource and then
-assert the exact authenticated body. Wire readiness and result evidence through a dedicated
-scenario function, with login timeout as a failure. Do not emulate successful sign-in with
-fixture JavaScript, pass credentials/tokens through CDP logs, or label this run a sign-in test.
+Requires Node 24, pnpm, OpenSSL, Java 21, Android SDK 36/build-tools 36.0.0 and a **disposable,
+booted API 35 google_apis x86_64 emulator with Chrome and adb root**. The driver clears both
+Chrome and suite app data and selects Chrome as the default browser. `ANDROID_SERIAL` selects
+the emulator; otherwise exactly one connected device must be a booted emulator. Ports
+**8443**, **9223** and **9224** must be free. No Playwright/browser download or new dependency
+is needed: Custom Tab automation uses Chrome's on-device DevTools socket.
+
+From the workspace root:
+
+```sh
+pnpm install --frozen-lockfile
+pnpm exec turbo run build --filter='@jeswr/app-suite^...'
+ANDROID_SERIAL=emulator-5554 node apps/mobile/e2e/android-real-suite.mjs
+```
+
+The driver owns eighteen scenarios, each with bounded readiness/result waits and a report
+entry. It runs 8 to 10 before sign-in, 11 and 14 after the Drive read, then 6, 7, 12 and 13.
+Scenarios 8 to 14 cover bundled mode, hostile local files and PDF handoff (P3 E4–E6, §6).
+Scenarios 15 to 17 cover intent deep links and notification taps (sst-gths). Scenario 18, the
+last to run, starts the signed-in app again with no network and no route to the pod: the private
+file it showed before must still open, exactly.
+
+1. Start the existing **CSS 7.2.0** pin from `tools/storage-conformance`, isolated using the web
+   suite's Components.js dependency-closure approach. Its in-memory backend listens on a private
+   temporary Unix socket behind a TLS listener bound only to **127.0.0.1:8443**. Seed a fresh
+   account, password login and pod through the same CSS account controls as `shell-css`, with
+   CSS's own profile templates providing name and storage links. Host-only client credentials
+   arrange private text and a fresh one-page PDF. Verify both bodies exactly and require
+   anonymous **401/403** for each.
+   Serve `mobileClientIdDocument` at its exact local HTTPS client ID, dereferenceable by CSS.
+2. Build the real `build:native` export with `NEXT_PUBLIC_APP_BASE_URL=https://localhost`,
+   `NEXT_PUBLIC_PUBLIC_SUITE_URL=https://127.0.0.1:8443`, and
+   `NEXT_PUBLIC_CLIENT_ID_URL=https://127.0.0.1:8443/.well-known/solid-client-id-mobile.jsonld`.
+   CSS uses the IP literal because bundled builds refuse every other `localhost` origin.
+   Sync with `SUITE_MODE=bundled MOBILE_DEBUG=1`, verify no remote `server.url`, compile
+   `assembleDebug`, and retain a separate APK in the private temporary directory. No production
+   defaults change; the existing `org.jeswr.suite:/oauth/callback` scheme remains registered.
+3. Reverse 8443 through adb, install that APK, clear the suite's data and launch its real
+   `https://localhost` WebView. Only its PID's DevTools socket is selected. The app is bundled;
+   no fixture HTTP server participates.
+4. Submit the suite's WebID form. Observe the actual Chrome Custom Tab activity, drive CSS's
+   real email/password and consent forms through **the Custom Tab's CDP**, and wait for the
+   signed-in Home greeting from the suite's ready PodSession. CSS's outgoing scheme redirect must contain code/state/iss;
+   only a boolean is retained. The signed-in app and subsequent private read establish completion
+   of the native callback/token exchange; the suite's own driver validates state and issuer.
+   Require CSS to have fetched the Client ID Document. A login timeout **fails**, with no skip.
+5. Assert anonymous denial again, then open the actual Drive file preview route. Its production
+   `client.read()` goes through `PodSession.fetch`; read `.drv-preview-text` over CDP and compare
+   **the complete body exactly**, including newline and Unicode. No token is extracted.
+6. Send a unique `ACTION_SEND` text, including shell metacharacters, and require exactly that
+   item on `/share` with “Save to Suite” and the controls that render only for a ready
+   signed-in ShareSession. Discard through the UI.
+7. Ask the test-only sender app (`e2e/share-sender`, package `org.jeswr.suite.e2e.sharesender`)
+   to share a PDF of a random length. The sender writes the bytes into its own cache, sends
+   `ACTION_SEND` with a `content://` URI from its own non-exported provider and a read grant,
+   then finishes. Require the sender's "share started" log line, then the exact name, MIME type
+   and byte count in the signed-in `/share` screen (the shared-item list renders only after its
+   session is ready). Discard through the UI. No pod save is triggered.
+
+   adb cannot play the sender: a read grant attached by `am start` comes from the shell, and
+   MediaProvider refuses the suite's read of a MediaStore row shared that way. The sender is its
+   own small Gradle project, built with the shipped project's wrapper
+   (`./gradlew -p ../e2e/share-sender assembleDebug` from `android/`, which needs `ANDROID_HOME`
+   set), and is never part of the suite's APK. The `mobile.yml` Android job compiles it too. The driver installs it for the run and uninstalls it afterwards.
+8. **Bundled origin** (before sign-in): on the cold-loaded `/signin` page, require
+   `isSecureContext`, `crypto.subtle`, `navigator.locks` and IndexedDB, no update screen, and a
+   build-time CSP `<meta>` with `frame-src 'none'`, `object-src 'none'`, no bare `'self'` and no
+   device-file or any-origin source in `script-src`/`worker-src`/`style-src`. The driver installs
+   a `securitypolicyviolation` recorder with `Page.addScriptToEvaluateOnNewDocument` (directive and
+   blocked origin only) and then re-navigates, so the recorder sees that load and every later
+   one, but not the very first launch document; startup must record no violation.
+9. **Hostile local files (MOB-07b, before sign-in).** `run-as` stages `hostile.html`,
+   `hostile.svg`, a `hostile.js` script/stylesheet polyglot, `hostile.css` and a PNG control in
+   the app's cache, plus hostile HTML in the cache folder the app's own `FileProvider` exposes
+   (`pdf_preview`), reached as
+   `https://localhost/_capacitor_content_/org.jeswr.suite.fileprovider/pdf_preview/…`. The shared
+   probe (`bundled-checks.ts`, evaluated over CDP) loads each file through
+   `https://localhost/_capacitor_file_/…` and the content URI: the PNG must load as an image and
+   fetch with 200 (so the refusals are not vacuous); HTML, SVG, JS, CSS and the content URI must
+   not be served to `fetch`; HTML, SVG and the content URI must not load in an iframe, and
+   main-frame navigations to them must leave the same document in place, re-checked once more
+   after a final settling wait; `hostile.js` must not run as a classic script, module or worker,
+   and neither it nor `hostile.css` may apply as a stylesheet. Encoded traversal paths (`%2F`,
+   `%5C`, `%00`) must reach the resolver's 404, and the dotted route `/tasks/l/work.2026/` must be
+   served as HTML. The probe runs twice: once under the page's CSP, and once with CDP
+   `Page.setBypassCSP` enabled (after a re-navigation, disabled again in `finally`) so every
+   request reaches `SuiteWebViewClient`. The second pass must record no CSP violation, so its
+   refusals come from the native sub-frame 403 and media-only MIME filter alone.
+10. **Offline cold start** (before sign-in). Remove the 8443 reverse (confirmed absent from
+    `adb reverse --list`), enable airplane mode (confirmed by `airplane_mode_on`), clear the
+    app's data and launch it. From `/` the bundle must open `/signin` by itself
+    (`apps/suite/src/shell/phone/entry.tsx`) and show the WebID sign-in card (its form present)
+    and the spec's "You're offline. Connect to sign in." copy, with no update screen and no CSP
+    violation.
+    The WebView must report `navigator.onLine === false`, and `no-cors` fetches of
+    `https://example.com/` and the pod origin must both fail. The driver then turns airplane
+    mode off, restores the reverse and returns to `/signin` before sign-in.
+11. **Client navigation from the Drive deep link** (after the Drive read, whose
+    `Page.navigate` to `/drive/p/<ref>` stands in for a deep link): mark the document, follow the
+    preview's back link (a Next `Link`), then `history.back()`. Both must change the route in the
+    same document and render their destination; the deep-link document must record no CSP
+    violation.
+12. **Hostile staged share (MOB-07b).** The sender app shares hostile HTML under the display
+    name `../../../files/<evil>.html`; the native inbox must record it as one sanitised segment
+    (`ShareStore.sanitiseName`), keep only `<batch>/item-N` and `batch.properties` under
+    `cache/share`, and no file anywhere in the app's data may carry the evil name. The probe of
+    scenario 9 runs again with the staged item added: it must not be served to `fetch`, framed or
+    navigated to. `readChunk` must return the exact first 16 bytes and four-byte tail, with EOF
+    only on the latter. Traversal batch IDs, bad indices and a negative offset must be
+    rejected. The batch is discarded through the UI.
+13. **Refused share sources (MOB-07b).** Four shares carry a text sentinel each: the sender's own
+    non-exported provider **without** a grant (another app's `content://`), `file://` into the
+    suite's staged cache file, the suite's own `FileProvider` backed by a second staged file, and a
+    user-qualified `content://0@…` authority. The debug receiver logs one fixed outcome line per
+    handled share (tag `SuiteShareReceiver`, `share refused` or `share stored`); the driver waits
+    for four outcomes and requires all four refused, so no refused request is still in flight. A
+    control text share follows, and the inbox, read through the real
+    `SuiteShareIntake.getPending`, must hold exactly the control batch and no sentinel.
+14. **Open PDF in Drive (sst-drm4).** Open the private PDF by its Drive URL and click
+    **Open PDF**. The standalone share-sender APK also registers a test viewer for
+    `ACTION_VIEW` with `application/pdf`. It checks the suite FileProvider URI, read-only
+    grant and one page through Android's `PdfRenderer`. The host compares the byte count and
+    SHA-256 from the viewer's private receipt with this run's seed. The WebView must stay in
+    the same document, keep `frame-src 'none'`, have no frames and record no CSP violation.
+    On the disposable emulator (user 0), the driver queries PDF handlers with a dummy
+    content URI and temporarily disables competing viewer activities. It requires the test
+    viewer to be the sole match before clicking. Drive sends the implicit intent and the
+    grant. The driver restores the previous component settings in `finally` and verifies
+    the handler list, even on a receipt timeout. A failed restore fails the run. If the
+    driver is killed during this step, discard the AVD.
+15. **Warm VIEW deep link (sst-gths).** The shell's `MainActivity` has a custom-scheme filter
+    for `org.jeswr.suite.link://open/<path>` (claimed HTTPS App Links wait for the production
+    domain, MOB-P5). `DeepLink.java` opens only a validated path at the app's own origin; the
+    vectors in `test/vectors/deep-links.json` run in both `DeepLinkTest.java` and the driver's
+    mirror. From `/drive/my/` the driver sends four refused links whose host still matches the
+    filter (a `//` authority path, user info, an encoded dot segment, a fragment) and one to
+    another host, which must not resolve at all, then the Drive preview link through
+    `am start -W -a VIEW` (implicit, `BROWSABLE`). The preview must render the exact private body
+    and the path trail must show only the folder and the preview.
+16. **Notification taps (sst-gths).** The driver sends the intent the push service and the
+    renewal reminder put in their notifications (explicit `MainActivity`, `CLEAR_TOP |
+    SINGLE_TOP`, `suite-push:` data, routing extras) and reads the native launch slot through
+    the real `SuitePush.consumeLaunchRoute`. An unknown registration and the renewal tap must
+    both yield `/notifications`; a forged registration id or topic index must record nothing; the
+    WebView document must not reload. This build has no push relay, so the suite's own
+    `PushLaunch` stays inert and the slot is the driver's to read; the JavaScript routing is
+    covered by the suite's unit tests.
+17. **Cold VIEW deep link (sst-gths).** Force-stop the app and start it with the preview link:
+    `MainActivity.load` must start at that path at `https://localhost`. Whether the restored
+    account also read the body is recorded, not required. It runs last because it replaces the
+    app process.
+
+Each run creates a two-day localhost certificate and private key outside the repository. Node
+trusts that certificate through `NODE_EXTRA_CA_CERTS`. The debug APK temporarily includes that
+single certificate as a debug trust anchor. Chrome's test command line bypasses certificate
+errors only for that certificate's SHA-256 SPKI; it does not disable web security or OAuth
+validation. This tests native auth with a local TLS service, not public CA deployment.
+The driver restores the original iOS plist, Capacitor Gradle files/config and Android debug
+network policy in `finally`, removes its temporary trust resource, forwards/reverse, Chrome
+flags, the sender app, CSS server and temporary key/APK directory, and stops both apps. It also
+deletes the diagnostics-enabled export (`apps/suite/www`, `www-bundled` and the Android
+`assets/public` copy) once the APK is built. A pod server that exits mid-run fails the current
+step as "Pod server exited unexpectedly" (exit code or signal), not as a timeout.
+It leaves the chosen browser and cleared app data on the disposable emulator.
+
+Reports contain public evidence and fixed failure labels only. CSS/subprocess output and CDP
+console/network events are never printed. Credentials enter only CSS's actual system-browser
+form. CDP never returns protocol values and the report omits them.
+Android's `serverEvidence` is a login snapshot. The `pdfViewer` diagnostics record
+whether the viewer was found, how many other handlers matched, whether isolation succeeded,
+whether a receipt arrived and whether the handlers were restored. The receipt must still
+pass the separate PDF checks. Failure logcat is
+redacted before writing `artifacts/logcat-real-suite.txt`: URLs keep scheme, host and path but
+lose userinfo, query and fragment, UUIDs are masked, and lines naming tokens or credentials or
+holding the run's disposable secrets are removed. CSP violation sources are origins or browser
+keywords only. The run constants live in `real-suite-checks.ts`, so `--collect-logcat` never
+loads CSS, and only CSS's own (node-fetch) client document reads count as evidence. The independent
+`.github/workflows/mobile-real-suite.yml` uses the existing KVM/SDK/AVD setup and action versions,
+runs on pull requests that change `apps/mobile`, `packages/suite-native` or the workflow, on
+main pushes that also cover `apps/suite`, `packages/pod-auth` and the lockfile, and by manual
+dispatch. It uploads the report, emulator log and sanitized logcat, and collects logcat when the
+50-minute run step fails or the job is cancelled.
+
+If a local run is killed before its cleanup, uninstall the sender with
+`adb uninstall org.jeswr.suite.e2e.sharesender` (the next run removes a stale `tcp:8443` reverse
+itself) and restore `android/app/src/debug/res/xml/network_security_config.xml`
+with `git checkout`; the trust anchor `android/app/src/debug/res/raw/mob07_ca.crt` is gitignored.
+The sender's `e2e/share-sender/build` and `.gradle` directories are gitignored.
+The existing `mobile.yml` fixture job remains independent and unchanged.
+
+Host-only checks:
+
+```sh
+pnpm --filter @jeswr/app-mobile test
+node --check apps/mobile/e2e/android-real-suite.mjs
+node --check apps/mobile/e2e/real-suite-server.mjs
+# Starts/seeds/verifies CSS and shuts down, without an APK or sign-in claim:
+node apps/mobile/e2e/android-real-suite.mjs --seed-only
+```
+
+`--seed-only` records `status: "seed-only"`, never an end-to-end pass. It still requires local
+socket/listener permission. The host tests cover fail-closed login/private-body verdicts, share
+intent arguments/quoting, signed-in share DOM verdicts, report completion and log redaction;
+`test/bundled-checks.test.ts` covers every bundled verdict and runs the injected probe in a
+`node:vm` page that refuses every hostile load.
+
+This lane proves the native browser leg, scheme return, authenticated private pod read and
+Android text/file intake, and on Android the bundled-mode properties of scenarios 8 to 14,
+**only when its emulator run passes**. Host tests and seed-only runs
+cannot establish those properties. It does not prove refresh/restore across process death,
+secure-store biometric behavior (covered separately by the fixture), saving incoming shares to
+a pod, file byte identity after intake, share-out/chooser UX, public TLS deployment, physical
+devices, iOS sign-in or iOS share-sheet intake. Those limitations remain explicit.
+
+## iOS bundled origin (MOB-P3c, MOB-07b)
+
+`ios-bundled.mjs` is the smallest iOS bundled-mode check; it runs in the `ios-e2e` job after the
+remote fixture. It writes a fixture export (a probe page, a 404 page, a `/tasks/l/[label]`
+placeholder, a real route manifest, a `build-info.json` with no predecessor origins, and the real
+CSP from `apps/suite/scripts/csp-hashes.mjs`), stages the same hostile files as the Android lane in
+a host temporary directory, and syncs the Debug shell with `SUITE_MODE=bundled MOBILE_DEBUG=1
+SUITE_EXPORT_DIR=<export>`. `AppUITests/FixtureTests/testBundledOrigin` launches the app, which
+serves the page through `SuiteSchemeHandler` at `capacitor://localhost` with **no fixture server**;
+the page runs the shared `bundled-checks.ts` probe against `capacitor://localhost/_capacitor_file_<host path>`
+and publishes its result in the `e2e-result` textarea. The UI test attaches it as
+`e2e-bundled.json`; the host applies the platform-feature, CSP and hostile-file verdicts and writes
+`artifacts/report-ios-bundled.json`. The driver snapshots the shell files the sync rewrites
+(`Info.plist`, `capacitor.config.json` and `public/`) and restores them exactly afterwards. The
+workflow runs this step only when the simulator-selection step succeeded.
+
+```sh
+TEST_DESTINATION='platform=iOS Simulator,id=<simulator UDID>' node apps/mobile/e2e/ios-bundled.mjs
+```
+
+The staged files live on the host because a simulator app process can read host paths; the PNG
+control must load through the device-file path, so a sandboxed simulator fails the check rather
+than passing it vacuously. The CSP here belongs to the fixture. The separate command below
+collects its own policy and violation evidence from the real exported pages.
+
+## Real-suite iOS simulator
+
+Run `ios-real-suite.mjs` locally on a Mac with Xcode 26+, an available English iPhone
+simulator (iOS 16+), Node 24, pnpm, OpenSSL and free loopback port 8443. Use the workspace
+root with dependencies installed. The command uses ad-hoc simulator signing for Keychain
+and App Group access. It needs no Apple account, provisioning profile or store credentials.
+The existing CI fixture command is unchanged.
+
+Build the workspace dependencies and prepare the iOS export once. Skip the second command
+when the matching native export already exists. The Android real-suite command builds its
+own export and removes `apps/suite/www`, so run iOS first or keep a separate copy.
+
+```sh
+pnpm exec turbo run build --filter='@jeswr/app-suite^...' --filter='@jeswr/app-mobile^...' --concurrency=1
+PREDECESSOR_ORIGINS='[]' NEXT_PUBLIC_APP_BASE_URL=capacitor://localhost \
+  NEXT_PUBLIC_PUBLIC_SUITE_URL=https://127.0.0.1:8443 \
+  NEXT_PUBLIC_CLIENT_ID_URL=https://127.0.0.1:8443/.well-known/solid-client-id-mobile.jsonld \
+  NEXT_PUBLIC_DEV_FIXTURES=0 NEXT_PUBLIC_SUITE_DEMO=0 \
+  pnpm --filter @jeswr/app-suite run build:native
+xcrun simctl list devices available
+TEST_DESTINATION='platform=iOS Simulator,id=<available iPhone UDID>' node apps/mobile/e2e/ios-real-suite.mjs
+```
+
+The UDID selects a model and runtime. The driver creates a fresh simulator and trusts a
+temporary test root only there. `SUITE_EXPORT_DIR` can name an absolute export directory
+(default `apps/suite/www`, relative paths resolve under `apps/mobile`). The driver checks
+the native settings, route manifest, HTML policies and script hashes before and after
+`sync:ios`. It leaves the source export alone. A Debug simulator build with `SUITE_REAL_E2E`
+adds a main-frame document-start observer from a separate resource in the synced app.
+It uses the normal scheme handler, plugins and bridge guards. The exported HTML and CSP
+stay unchanged.
+
+The test uses four launches of the same app on that simulator.
+
+1. Block HTTP(S) and WebSockets in WebKit before the cold launch. Require signed-out Drive,
+   the WebID form and a failed uncached fetch of the live loopback client document.
+2. Relaunch online and require the same request to succeed. Use the suite's WebID form,
+   ASWebAuthenticationSession, CSS password and consent screens, and scheme callback.
+   Check the exact private text in Drive at a deep URL, follow the folder link, then go
+   back and check the restored preview in the same document. Click **Open PDF**. Inspect
+   the visible Quick Look controller's current file, check its path, size and SHA-256,
+   then close it through `SuiteFiles.pdfClear`. Require both private GETs after callback,
+   no frame, no document replacement during the handoff and no CSP violation.
+3. Stage a batch with the extension's App Group store. Check that a file URL passed as
+   a link, a URL with user information and a missing file leave no partial batch. Check
+   the accepted file's sanitized name, 512 KiB read cap, exact tail, EOF, invalid offsets,
+   traversal and bad indices through the real plugin. Discard once in the signed-in
+   share UI and verify the old batch is unreadable.
+4. Restart and require signed-in Drive with an empty inbox and no replay.
+
+The driver writes `apps/mobile/e2e/artifacts/report-ios-real-suite.json` and exits nonzero
+on startup, evidence or cleanup failure. It deletes the simulator, TLS material, login
+file and raw XCTest results and restores the synced shell. Run one driver at a time.
+Host checks from `apps/mobile` are `pnpm exec vitest run test/ios-real-suite.test.ts
+test/pdf-handoff.test.ts --maxWorkers=1`. They use simulated platform results. Only a
+passing native run establishes the corresponding platform evidence.
+
+The simulator exercises WebKit network blocking, a WebView URL and App Group staging.
+Whole-device airplane mode, inbound OS links, the system share sheet, uploading the item,
+predecessor-origin migration, physical-device entitlements and distribution signing need
+separate checks. Keep `PREDECESSOR_ORIGINS='[]'` for this disposable login scenario.

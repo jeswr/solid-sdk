@@ -253,14 +253,31 @@ export class GraphBuilder {
   /**
    * Mint a fresh blank node, link it `(subject, predicate, _:b)`, and return a
    * {@link NodeRef} to the new blank node (so subsequent writes target it
-   * unambiguously as a blank, never as an IRI).
+   * unambiguously as a blank, never as an IRI). The link goes in the default graph,
+   * or in the named graph `graph`.
    */
-  linkBlankNode(subject: NodeRef | string, predicate: string): NodeRef {
+  linkBlankNode(subject: NodeRef | string, predicate: string, graph?: NodeRef): NodeRef {
     const s = this.subjectTerm(normalize(subject));
-    const blank = BlankNodeFrom.string(undefined, this.factory) as unknown as Term;
+    const node = this.blankNode();
+    const o = this.subjectTerm(node);
     const p = NamedNodeFrom.string(escapeIri(predicate), this.factory);
-    this.store.add(this.factory.quad(s as never, p as never, blank as never) as Quad);
-    return { kind: "blank", value: (blank as { value: string }).value };
+    const g = graph === undefined ? undefined : this.subjectTerm(graph);
+    this.store.add(this.factory.quad(s as never, p as never, o as never, g as never) as Quad);
+    return node;
+  }
+
+  /** A fresh blank node that nothing refers to yet. */
+  blankNode(): NodeRef {
+    const blank = BlankNodeFrom.string(undefined, this.factory) as unknown as Term;
+    return { kind: "blank", value: blank.value };
+  }
+
+  /** Copy default-graph quads into the named graph `graph`. */
+  addGraph(graph: NodeRef, quads: Iterable<Quad>): void {
+    const g = this.subjectTerm(graph);
+    for (const { subject, predicate, object } of quads) {
+      this.store.add(this.factory.quad(subject, predicate, object, g as never) as Quad);
+    }
   }
 
   /** The underlying store (a DatasetCore). */

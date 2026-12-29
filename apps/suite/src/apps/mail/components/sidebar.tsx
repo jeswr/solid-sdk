@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -14,7 +15,6 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
-  toast,
 } from "@jeswr/suite-ui";
 import {
   Archive,
@@ -24,6 +24,7 @@ import {
   Pencil,
   Plus,
   Send,
+  Settings,
   ShieldAlert,
   Star,
   Tag,
@@ -34,7 +35,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
-import { mailErrorMessage } from "../lib/client";
+import { sessionToast } from "@/lib/session/session-toast";
+import { type FolderView, mailErrorMessage } from "../lib/client";
 import { useAccounts, useFolders, useMail } from "../state/mail-context";
 import { MailAsync } from "./async";
 
@@ -47,13 +49,24 @@ const ICONS = {
   spam: ShieldAlert,
   trash: Trash2,
 };
+/** Only new mail in the Inbox asks for attention; elsewhere a count is quiet. */
+function FolderCount({ folder }: { folder: FolderView }) {
+  if (!folder.unread) return null;
+  if (folder.key === "inbox") return <CountBadge count={folder.unread} />;
+  return (
+    <span className="mail-muted">
+      {folder.unread}
+      <span className="sr-only"> unread</span>
+    </span>
+  );
+}
 export function MailSidebar() {
   const folders = useFolders();
   const accounts = useAccounts();
-  const { account, setAccount, client, invalidate } = useMail();
+  const { account, setAccount, client, invalidate, session } = useMail();
+  const notify = sessionToast(session);
   const pathname = useRoutePathname();
   const router = useRouter();
-  const reasonId = useId();
   const titleId = useId();
   const [open, setOpen] = useState(false);
   const [title, setTitle] = useState("");
@@ -61,17 +74,12 @@ export function MailSidebar() {
   const [saving, setSaving] = useState(false);
   return (
     <div className="mail-sidebar">
-      <div>
-        <Button asChild aria-describedby={reasonId}>
-          <Link href="/mail/compose">
-            <Pencil size={18} aria-hidden="true" />
-            Compose
-          </Link>
-        </Button>
-        <p id={reasonId} className="mail-muted">
-          Drafts save to your pod. Sending needs a connected mail account.
-        </p>
-      </div>
+      <Button asChild>
+        <Link href="/mail/compose">
+          <Pencil size={18} aria-hidden="true" />
+          Compose
+        </Link>
+      </Button>
       {accounts.status === "error" ? (
         <Button variant="ghost" onClick={accounts.retry}>
           Retry accounts
@@ -116,8 +124,8 @@ export function MailSidebar() {
                           aria-current={pathname === `/mail/${folder.key}` ? "page" : undefined}
                         >
                           <Icon size={18} aria-hidden="true" />
-                          <span>{folder.title}</span>
-                          {folder.unread > 0 && <CountBadge count={folder.unread} />}
+                          <span dir="auto">{folder.title}</span>
+                          <FolderCount folder={folder} />
                         </Link>
                       </li>
                     );
@@ -152,8 +160,8 @@ export function MailSidebar() {
                         }
                       >
                         <Tag size={18} aria-hidden="true" />
-                        <span>{folder.title}</span>
-                        {folder.unread > 0 && <CountBadge count={folder.unread} />}
+                        <span dir="auto">{folder.title}</span>
+                        <FolderCount folder={folder} />
                       </Link>
                     </li>
                   ))}
@@ -169,6 +177,14 @@ export function MailSidebar() {
       >
         <Upload size={18} aria-hidden="true" />
         Import mail
+      </Link>
+      <Link
+        className="mail-nav-item"
+        href="/mail/settings"
+        aria-current={pathname === "/mail/settings" ? "page" : undefined}
+      >
+        <Settings size={18} aria-hidden="true" />
+        Mail settings
       </Link>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent>
@@ -187,7 +203,7 @@ export function MailSidebar() {
                 setTitle("");
               } catch (cause) {
                 setError(mailErrorMessage(cause));
-                toast.error(mailErrorMessage(cause));
+                notify.error(mailErrorMessage(cause));
               } finally {
                 setSaving(false);
               }
@@ -195,6 +211,7 @@ export function MailSidebar() {
           >
             <label htmlFor={titleId}>Label name</label>
             <Input
+              dir="auto"
               id={titleId}
               autoFocus
               value={title}

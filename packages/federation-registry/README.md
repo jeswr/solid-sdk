@@ -13,6 +13,7 @@ membership. Use a trusted signature layer for that decision.
 Readers accept canonical `https://jeswr.org/ns/` and legacy `https://w3id.org/jeswr/`
 vocabulary terms. Canonical properties take precedence per field; builders write canonical
 terms. Resource identifiers and caller-supplied spec-version IRIs retain their identity.
+`acceptsSpec` also preserves immutable `urn:concept:` snapshot identifiers.
 
 ## Install
 
@@ -21,6 +22,9 @@ npm install github:jeswr/federation-registry#main
 ```
 
 Requires Node.js 24 or newer.
+
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
 
 ## Minimal usage
 

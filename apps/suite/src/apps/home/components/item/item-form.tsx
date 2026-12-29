@@ -3,7 +3,8 @@
 "use client";
 import { Button } from "@jeswr/suite-ui";
 import type { DatasetCore, Term } from "@rdfjs/types";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { warnBeforeLeaving } from "@/shell/lib/leave-warning";
 import type { FieldSpec } from "../../lib/forms/field-types";
 import {
   FieldValidationError,
@@ -44,6 +45,10 @@ export function ItemForm({
     ),
   );
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const dirty = fields.some(
+    (field) => values[field.id] !== (blank ? "" : inputValue(dataset, subject, field)),
+  );
+  useEffect(() => (dirty ? warnBeforeLeaving() : undefined), [dirty]);
   return (
     <form
       className="hm-item-form"

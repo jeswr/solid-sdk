@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { h, mount } from "./drive-ui-dom";
 
@@ -52,4 +53,15 @@ it.each([
   navigation.query = query;
   await mount(h(routes.NativeCalendarIndex));
   expect(navigation.replace).toHaveBeenLastCalledWith(`/calendar/week${query ? `?${query}` : ""}`);
+});
+
+it("opens the default view chosen in Calendar settings", async () => {
+  localStorage.setItem("suite:calendar:default-view", "agenda");
+  navigation.query = "d=2026-11-02";
+  try {
+    await mount(h(routes.NativeCalendarIndex));
+    expect(navigation.replace).toHaveBeenLastCalledWith("/calendar/agenda?d=2026-11-02");
+  } finally {
+    localStorage.removeItem("suite:calendar:default-view");
+  }
 });

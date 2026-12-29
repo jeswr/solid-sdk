@@ -4,16 +4,20 @@ import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { ChatWriter, normalizeChatAccount } from "@jeswr/solid-chat-interop";
 import { createChatPodPort, createCliFetch, loadCliConfig } from "@jeswr/solid-mcp";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
+import { randomBytes } from "crypto";
+// biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { homedir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { join, resolve } from "path";
 import { discoverRollouts } from "./discovery.js";
+import { ownerIdentityKey, storedIdentityKey } from "./identity-key.js";
 import { isIgnored, queueDirectory, readRegular } from "./io.js";
 import {
   conversationAccount,
   digest,
   parseClaudeTranscript,
   parseCodexTranscript,
+  parseTimestamp,
   record,
 } from "./parsers.js";
 import { enqueue, replay, sequenceConversation } from "./queue.js";
@@ -37,10 +41,9 @@ export interface CaptureOptions {
 }
 
 function timestamp(value: string): number {
-  if (!/^\d{4}-\d\d-\d\dT.*(?:Z|[+-]\d\d:\d\d)$/.test(value)) throw new Error("Invalid since");
-  const result = Date.parse(value);
-  if (!Number.isFinite(result)) throw new Error("Invalid since");
-  return result;
+  const stamp = parseTimestamp(value);
+  if (!stamp) throw new Error("Invalid since");
+  return Date.parse(stamp);
 }
 
 async function hookInput(input: AsyncIterable<string | Uint8Array>, signal: AbortSignal) {
@@ -93,6 +96,8 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
     ...(account === undefined ? {} : { account: digest(["chat-account-v1", account]) }),
   };
   const directory = await queueDirectory(home);
+  const { webId } = config;
+  let identityKey = await storedIdentityKey(directory, webId, signal);
   const httpTransport =
     options.fetch ??
     createNodeGuardedFetch({
@@ -139,10 +144,10 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
     signal.throwIfAborted();
     try {
       const text = await readRegular(path, signal);
-      const parsed =
-        command === "claude"
-          ? parseClaudeTranscript(text, path, { account })
-          : parseCodexTranscript(text, path, { account });
+      const parse = command === "claude" ? parseClaudeTranscript : parseCodexTranscript;
+      const read = (key: Uint8Array) => parse(text, path, { account, identityKey: key });
+      // Until the opt-out checks pass, nothing is stored: a throwaway key reads the project.
+      let { legacyMessageIds, ...parsed } = read(identityKey ?? randomBytes(32));
       if (
         command === "codex" &&
         notify["thread-id"] !== undefined &&
@@ -155,12 +160,17 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
         (await isIgnored(parsed.projectDirectories, signal))
       )
         continue;
+      if (!identityKey) {
+        identityKey = await ownerIdentityKey(directory, webId, signal);
+        ({ legacyMessageIds, ...parsed } = read(identityKey));
+      }
       parsed.projectDirectories = [...new Set([...projects, ...parsed.projectDirectories])];
       parsed.conversation = await sequenceConversation(
         directory,
         target,
         parsed.conversation,
         signal,
+        legacyMessageIds,
       );
       parsed.conversation.messages = parsed.conversation.messages.filter(
         (m) => Date.parse(m.createdAt) > since,
@@ -175,10 +185,26 @@ async function capture(args: string[], options: CaptureOptions, signal: AbortSig
   if (command === "claude") await replay(directory, target, save, signal);
 }
 
+/** A hook never runs longer than this; `budgetMs` can only shorten it. */
+const MAX_HOOK_BUDGET_MS = 10000;
+
 /** Run a hook silently within at most ten seconds; every failure resolves to exit status zero. */
-export async function runCapture(args: string[], options: CaptureOptions = {}): Promise<0> {
+export function runCapture(args: string[], options: CaptureOptions = {}): Promise<0> {
+  return runCaptureWithin(args, options, MAX_HOOK_BUDGET_MS);
+}
+
+/**
+ * Test seam (not exported from the package entry): `runCapture` with a different default and
+ * maximum budget, so fixture uploads through the real chat port are not cut short on a loaded
+ * runner. Production hooks always go through `runCapture`'s ten-second cap.
+ */
+export async function runCaptureWithin(
+  args: string[],
+  options: CaptureOptions,
+  maxBudgetMs: number,
+): Promise<0> {
   const controller = new AbortController();
-  const budget = Math.min(10000, Math.max(0, options.budgetMs ?? 10000));
+  const budget = Math.min(maxBudgetMs, Math.max(0, options.budgetMs ?? maxBudgetMs));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>((done) => {
     timer = setTimeout(() => {

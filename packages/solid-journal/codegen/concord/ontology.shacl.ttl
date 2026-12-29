@@ -1,0 +1,62 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix journal: <https://jeswr.org/ns/journal#> .
+@prefix journalsh: <https://jeswr.org/ns/journal/shapes#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/journal/shapes> a owl:Ontology ;
+    rdfs:label "SHACL shapes derived from Journal"@en ;
+    dcterms:source <https://jeswr.org/ns/journal/0.1.0> .
+
+#################################################################
+### Shapes
+#################################################################
+
+journalsh:EntryShape a sh:NodeShape ;
+    sh:codeIdentifier "Entry" ;
+    sh:name "Journal entry"@en ;
+    sh:property [ sh:codeIdentifier "articleBody" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:path <http://schema.org/articleBody> ;
+            sh:pattern "^([\\s\\S]*\\S[\\s\\S]*)$" ] ,
+        [ sh:codeIdentifier "dateCreated" ;
+            sh:maxCount 1 ;
+            sh:minCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <http://schema.org/dateCreated> ] ,
+        [ sh:codeIdentifier "dateModified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path <http://schema.org/dateModified> ] ,
+        [ sh:codeIdentifier "headline" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://schema.org/headline> ] ,
+        [ sh:codeIdentifier "image" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path <http://schema.org/image> ] ,
+        [ sh:codeIdentifier "keywords" ;
+            sh:datatype xsd:string ;
+            sh:path <http://schema.org/keywords> ] ,
+        [ sh:codeIdentifier "locationCreated" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path <http://schema.org/locationCreated> ] ,
+        [ sh:codeIdentifier "mood" ;
+            sh:datatype xsd:string ;
+            sh:in ( "awful" "bad" "okay" "good" "great" ) ;
+            sh:maxCount 1 ;
+            sh:path journal:mood ] ,
+        [ sh:codeIdentifier "weather" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path journal:weather ] ;
+    sh:targetClass journal:Entry .

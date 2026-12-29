@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { StorageError } from "@jeswr/storage-client";
 import { expect, test, vi } from "vitest";
 import { storageCases } from "./cases.js";
@@ -46,6 +47,7 @@ test.each([
       status: "pass",
       feature,
       reason: null,
+      evidence: { state: "unknown" },
     });
     expect(report.results).toContainEqual({
       test: id,
@@ -155,15 +157,18 @@ test.each([
     await expect(probe(target)).rejects.toThrow("Missing trash probe route");
 });
 
-test("SQ-8 reuses the exact SC run functions, requirements and absence checks", async () => {
+test("SQ-8 reuses the SC scenario factories, requirements and absence checks", async () => {
   for (const [index, item] of sq8Cases.entries()) {
     expect(item.id).toMatch(/^SQ-8-(TRASH|VERSIONS)-/);
-    expect(item.run).toBe(optionalServiceCases[index]?.run);
-    expect(item.checks).toBe(optionalServiceCases[index]?.checks);
-    expect(item.requires).toBe(optionalServiceCases[index]?.requires);
+    expect(item.run.toString()).toBe(optionalServiceCases[index]?.run.toString());
+    expect(item.checks).toEqual(optionalServiceCases[index]?.checks);
+    expect(item.requires).toEqual(optionalServiceCases[index]?.requires);
   }
-  const report = await runTarget(memoryTarget("solid"), sq8Cases);
-  expect(report.results.some((row) => row.status === "fail")).toBe(false);
+  // Running both groups on one target must not collide on their fixture folders.
+  const report = await runTarget(memoryTarget("solid"), [...optionalServiceCases, ...sq8Cases]);
+  expect(report.results.filter((row) => row.status === "fail")).toEqual([]);
+  for (const id of [...optionalServiceCases, ...sq8Cases].map((item) => item.id))
+    expect(report.results.find((row) => row.test === id)?.status).toBe("pass");
 });
 
 test.each([
@@ -224,7 +229,13 @@ test("memory LWS move roles skip only after proving move absence", async () => {
   if (!features) throw new Error("Missing features");
   const item = scenario("SC-ROLES-movePreservingAccess");
   expect(await evaluateCase(item, target, features)).toEqual([
-    { test: `${item.id}:absence:move`, status: "pass", feature: "move", reason: null },
+    {
+      test: `${item.id}:absence:move`,
+      status: "pass",
+      feature: "move",
+      reason: null,
+      evidence: { state: features.move.state },
+    },
     { test: item.id, status: "skip", feature: "move", reason: "target-lacks:move" },
   ]);
 });

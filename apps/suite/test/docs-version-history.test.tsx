@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // @vitest-environment jsdom
 import { Editor, getSchema, type JSONContent } from "@tiptap/react";
 import { prosemirrorJSONToYDoc, yDocToProsemirrorJSON, yUndoPluginKey } from "@tiptap/y-tiptap";
@@ -15,9 +16,12 @@ import {
   within,
 } from "../../../packages/suite-ui/node_modules/@testing-library/react";
 import { VersionAction, VersionHistory } from "../src/apps/docs/components/version-history";
+import * as copying from "../src/apps/docs/editor/copy";
 import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import type { DocumentPersistence } from "../src/apps/docs/editor/persistence";
-import { suggestionKey } from "../src/apps/docs/lib/editor/suggestions";
+import { readPageSetup, writePageSetup } from "../src/apps/docs/lib/editor/page-setup";
+import { marginsOf, sheetPixels } from "../src/apps/docs/lib/editor/paper";
+import { suggestionKey, suggestions } from "../src/apps/docs/lib/editor/suggestions";
 import { ResourceReadError } from "../src/apps/docs/lib/model/errors";
 import { type DocumentVersion, DocumentVersionStore } from "../src/apps/docs/lib/model/versions";
 
@@ -120,6 +124,8 @@ afterEach(() => {
 const button = (name: string | RegExp) => screen.getByRole("button", { name });
 async function select() {
   await waitFor(() => expect(button(/First draft/)).toBeTruthy());
+  // The label and the date stay separate words in the entry's accessible name.
+  expect(button(/First draft/).textContent).toMatch(/^First draft \S/);
   fireEvent.click(button(/First draft/));
   await screen.findByRole("textbox", { name: "Version preview" });
 }
@@ -255,6 +261,45 @@ it("keeps a naming failure inside its dialog and clears it when the dialog close
 });
 
 // AUTHORED-BY Claude Opus 5.5
+it("previews, copies and restores the selected paper and undoes it with the words", async () => {
+  const past = snapshot();
+  const page = { paper: "a5", landscape: true as const, ...marginsOf(10), header: "Route" };
+  const current = { paper: "letter", ...marginsOf(25.4), footer: "Report" };
+  writePageSetup(past, page);
+  writePageSetup(runtime.doc, current);
+  runtime.doc.getMap("page").set("later", "preserved");
+  load.mockResolvedValueOnce(past);
+  const copy = vi
+    .spyOn(copying, "copyDocument")
+    .mockResolvedValue({ url: "copy" } as Awaited<ReturnType<typeof copying.copyDocument>>);
+  const view = render(<Harness />);
+  await select();
+  const scale = view.container.querySelector<HTMLElement>(".docs-page-scale");
+  expect(scale?.style.getPropertyValue("--docs-sheet-width")).toBe(`${sheetPixels(page).width}px`);
+  expect(readPageSetup(runtime.doc)).toEqual(current);
+  await act(async () => fireEvent.click(button("Make a copy")));
+  expect(copy).toHaveBeenCalledWith(
+    runtime.store,
+    runtime.stored,
+    runtime.session,
+    expect.objectContaining({ type: "doc" }),
+    { page },
+  );
+  const updates: Uint8Array[] = [];
+  runtime.doc.on("update", (update: Uint8Array) => updates.push(update));
+  fireEvent.click(button("Restore this version"));
+  fireEvent.click(button("Restore"));
+  await waitFor(() => expect(editor.getText()).toBe("Old content"));
+  expect(readPageSetup(runtime.doc)).toEqual(page);
+  expect(updates).toHaveLength(1);
+  expect(runtime.doc.getMap("page").get("later")).toBe("preserved");
+  editor.commands.undo();
+  expect(editor.getText()).toBe("Live content");
+  expect(readPageSetup(runtime.doc)).toEqual(current);
+  editor.commands.redo();
+  expect(readPageSetup(runtime.doc)).toEqual(page);
+});
+
 it("records a restore as its own undo step, so undo returns the replaced content intact", async () => {
   render(<Harness />);
   await select();
@@ -311,7 +356,7 @@ it.each([
 it("retains cached rows on offline failure, reports access errors and closes with Escape or Back", async () => {
   render(<Harness />);
   await screen.findByText("Unknown author");
-  expect(screen.getByText("https://bob.example/#me")).toBeTruthy();
+  expect(screen.getByText("bob.example")).toBeTruthy();
   fireEvent.keyDown(window, { key: "Escape" });
   list.mockRejectedValueOnce(new ResourceReadError(resource, 403));
   fireEvent.click(button("History"));
@@ -338,6 +383,21 @@ it("shows identity and malformed snapshot failures without modifying live state"
   await waitFor(() =>
     expect(screen.getByRole("alert").textContent).toContain("identity is unavailable"),
   );
+});
+
+it("keeps changes made while the pre-restore version is saving", async () => {
+  render(<Harness />);
+  await select();
+  create.mockImplementationOnce(async () => {
+    writePageSetup(runtime.doc, { header: "Arrived while saving" });
+    return version;
+  });
+  fireEvent.click(button("Restore this version"));
+  fireEvent.click(button("Restore"));
+  await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("document changed"));
+  expect(readPageSetup(runtime.doc)).toEqual({ header: "Arrived while saving" });
+  expect(editor.getText()).toBe("Live content");
+  expect(runtime.flush).not.toHaveBeenCalled();
 });
 
 it("aborts restore on safety snapshot failure or lost connectivity", async () => {
@@ -485,5 +545,17 @@ it("restores a version as-is while suggesting mode is on (never blocked or turne
   fireEvent.click(button("Restore this version"));
   fireEvent.click(button("Restore"));
   await waitFor(() => expect(editor.getText()).toBe("Old content"));
-  expect(JSON.stringify(editor.getJSON())).not.toContain("suggestion");
+  expect(suggestions(editor.state.doc)).toEqual([]);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("exposes each version author's WebID to assistive technology, not only on hover", async () => {
+  render(<Harness />);
+  await screen.findByText("First draft");
+  const bob = "https://bob.example/#me";
+  const label = document.querySelector(`[title="${bob}"]`) as HTMLElement;
+  expect(label.getAttribute("aria-description")).toBe(bob);
+  expect(document.querySelector(`[title="${webId}"]`)?.getAttribute("aria-description")).toBe(
+    webId,
+  );
 });

@@ -15,6 +15,7 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
 import { AgentWorkspaceProvider, useAgentWorkspace } from "../../../agent/lib/hooks";
 import {
   type ApprovalKeyRow,
@@ -25,9 +26,10 @@ import {
 } from "../../../agent/lib/key-admin";
 import { useHomeSession } from "../home-app";
 
-const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeZone: "UTC" });
+const dateFormat = () =>
+  new Intl.DateTimeFormat(dateLocale(), { dateStyle: "medium", timeZone: "UTC" });
 const created = (row: ApprovalKeyRow) =>
-  `Added ${dateFormat.format(new Date(`${row.created}T00:00:00Z`))}`;
+  `Added ${dateFormat().format(new Date(`${row.created}T00:00:00Z`))}`;
 
 function impactText(impact: RevocationImpact) {
   const lines = [
@@ -129,9 +131,9 @@ function KeyList() {
   const hasDeviceKey = Array.isArray(rows) && rows.some((row) => row.thisDevice);
   return (
     <section className="hm-permission-about hm-signing-keys" aria-labelledby="signing-keys">
-      <h3 id="signing-keys" ref={heading} tabIndex={-1}>
+      <h2 id="signing-keys" ref={heading} tabIndex={-1}>
         Signing keys
-      </h3>
+      </h2>
       <p className="hm-permission-muted">
         Each device you approve your agent's actions from has its own key. Revoke a key for a device
         you no longer use.

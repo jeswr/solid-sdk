@@ -1,9 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
-import { Button } from "@jeswr/suite-ui";
+import { Button, EmptyState } from "@jeswr/suite-ui";
 import { FileUp, History, LockKeyhole } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import { formatDay } from "@/lib/dates";
+import { AppHeading } from "@/shell/app-frame";
 import {
   planScrobbleImport,
   readScrobbleFiles,
@@ -11,18 +13,13 @@ import {
   saveErrorMessage,
   scrobbleErrorMessage,
 } from "../lib/data/scrobbles";
+import { localDay } from "../lib/words";
 import { useMusic } from "../state/music-context";
-import { MusicSurface } from "./music-app";
+import { MusicSurface } from "./music-states";
 
 const count = (value: number, noun: string) =>
-  `${value.toLocaleString("en")} ${noun}${value === 1 ? "" : "s"}`;
-const day = (date: Date) =>
-  date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  `${value.toLocaleString()} ${noun}${value === 1 ? "" : "s"}`;
+const day = (date: Date) => formatDay(localDay(date));
 /** Let the browser paint the busy state before synchronous parsing starts. */
 const nextFrame = () =>
   new Promise<void>((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
@@ -98,6 +95,27 @@ function Importer() {
     }
   }
 
+  const picker = (
+    <div className="mus-import-pick">
+      <label htmlFor={inputId}>Choose export files</label>
+      <input
+        ref={target}
+        id={inputId}
+        type="file"
+        multiple
+        accept=".csv,.json,.jsonl,text/csv,application/json"
+        disabled={!library}
+        aria-describedby={error ? errorId : undefined}
+        onChange={(event) => {
+          const files = event.target.files;
+          void choose(files).finally(() => {
+            event.target.value = "";
+          });
+        }}
+      />
+    </div>
+  );
+
   return (
     <section className="mus-import" aria-labelledby="mus-import-title">
       <span className="mus-import-icon">
@@ -117,28 +135,25 @@ function Importer() {
           <strong>Last.fm:</strong> a .csv file with artist, album, track and timestamp columns.
         </li>
       </ul>
-      {phase.name === "idle" && (
-        <div className="mus-import-pick">
-          <label htmlFor={inputId}>Choose export files</label>
-          <input
-            ref={target}
-            id={inputId}
-            type="file"
-            multiple
-            accept=".csv,.json,.jsonl,text/csv,application/json"
-            disabled={!library}
-            aria-describedby={error ? errorId : undefined}
-            onChange={(event) => {
-              const files = event.target.files;
-              void choose(files).finally(() => {
-                event.target.value = "";
-              });
-            }}
+      {phase.name === "idle" &&
+        (!music.snapshot?.history.length &&
+        !music.snapshot?.failures?.some((failure) => failure.area === "history") ? (
+          <EmptyState
+            title="No listening history yet"
+            body="Import your Last.fm or ListenBrainz exports to collect your listening history here."
+            primaryAction={picker}
           />
-        </div>
-      )}
+        ) : (
+          picker
+        ))}
       {phase.name === "reading" && (
-        <p ref={target} tabIndex={-1} className="mus-import-preview">
+        <p
+          ref={target}
+          tabIndex={-1}
+          className="mus-import-preview"
+          role="status"
+          aria-label="Reading your export"
+        >
           Reading your export…
         </p>
       )}
@@ -156,16 +171,16 @@ function Importer() {
           <dl>
             <div>
               <dt>Songs in your library</dt>
-              <dd>{phase.plan.matched.toLocaleString("en")}</dd>
+              <dd>{phase.plan.matched.toLocaleString()}</dd>
             </div>
             <div>
               <dt>Kept by name</dt>
-              <dd>{phase.plan.unmatched.toLocaleString("en")}</dd>
+              <dd>{phase.plan.unmatched.toLocaleString()}</dd>
             </div>
             {phase.plan.skipped.length > 0 && (
               <div>
                 <dt>Rows skipped</dt>
-                <dd>{phase.plan.skipped.length.toLocaleString("en")}</dd>
+                <dd>{phase.plan.skipped.length.toLocaleString()}</dd>
               </div>
             )}
           </dl>
@@ -190,7 +205,7 @@ function Importer() {
       )}
       {phase.name === "saving" && (
         <div className="mus-import-preview">
-          <p ref={target} tabIndex={-1}>
+          <p ref={target} tabIndex={-1} role="status" aria-label="Saving your listens">
             {phase.total ? `Saving month ${phase.done} of ${phase.total}…` : "Saving your listens…"}
           </p>
           <progress
@@ -251,15 +266,15 @@ function Importer() {
 }
 
 export function ScrobbleImport() {
+  const music = useMusic();
   return (
     <>
       <header className="mus-page-header">
         <div>
-          <p className="mus-eyebrow">Your library</p>
-          <h1>Import listening history</h1>
+          <AppHeading tabIndex={-1}>Import listening history</AppHeading>
         </div>
       </header>
-      <MusicSurface>
+      <MusicSurface area="all" hasData={!!music.snapshot && !music.snapshot.libraryError}>
         <Importer />
       </MusicSurface>
     </>

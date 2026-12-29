@@ -1,5 +1,8 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { readFileSync } from "node:fs";
 import type { NextConfig } from "next";
+import { normaliseOrigin } from "./src/lib/app-origin";
 
 // Static-export deploy (Caddy `file_server` on a subdomain) vs. the default
 // server build (Vercel / `next start`, used by the e2e harness).
@@ -14,6 +17,7 @@ import type { NextConfig } from "next";
 // `next build && next start` (the Playwright e2e webServer) keeps working —
 // `output: "export"` is INCOMPATIBLE with `next start`, so it must stay opt-in.
 const staticExport = process.env.APP_STATIC_EXPORT === "1";
+const suiteOrigin = process.env.SUITE_ORIGIN?.trim();
 
 /**
  * The build version attached to feedback diagnostics (the FeedbackButton's
@@ -41,19 +45,31 @@ function buildVersion(): string {
 const baseConfig: NextConfig = {
   // Bake the build version into the client bundle so the FeedbackButton can
   // attach it to issue diagnostics without a runtime lookup.
-  env: { NEXT_PUBLIC_APP_VERSION: buildVersion() },
+  env: {
+    NEXT_PUBLIC_APP_VERSION: buildVersion(),
+    NEXT_PUBLIC_SUITE_ORIGIN: suiteOrigin ? normaliseOrigin(suiteOrigin) : "",
+  },
 };
 
 const nextConfig: NextConfig = staticExport
   ? {
       ...baseConfig,
       output: "export",
+      // Served from a sub-path on GitHub Pages (jeswr.github.io/solid-sdk/issues/):
+      // scripts/build-pages.mjs sets NEXT_PUBLIC_BASE_PATH. Unset, the app is at the root.
+      ...(process.env.NEXT_PUBLIC_BASE_PATH?.replace(/\/+$/, "")
+        ? { basePath: process.env.NEXT_PUBLIC_BASE_PATH.replace(/\/+$/, "") }
+        : {}),
       // Caddy `file_server` serves `/foo` → `/foo/index.html`; trailing-slash
       // routing makes Next emit that directory layout so links resolve on disk.
       trailingSlash: true,
       // No Next.js image optimisation server in a static export.
       images: { unoptimized: true },
     }
-  : baseConfig;
+  : // No server-side redirect: `SuiteRedirect` (src/components/suite-redirect.tsx) redirects `/`
+    // to the suite on every deploy. A Next redirect appends the whole incoming query and cannot
+    // filter it, and it cannot see the tracker this origin remembered or the hash (sst-qff9,
+    // sst-0dnv 581-F6).
+    baseConfig;
 
 export default nextConfig;

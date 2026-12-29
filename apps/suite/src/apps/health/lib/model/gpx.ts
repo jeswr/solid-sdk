@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol — ported from apps/pod-health/src/gpx.ts
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
+// AUTHORED-BY Claude Opus 5.6
 //
 // GPX → RDF — parse a GPX 1.1 track document into a typed ph:Workout + its
 // ordered ph:RoutePoint route, written through the @rdfjs/wrapper model (never
@@ -9,13 +10,17 @@
 // GPX is XML rather than RDF. Use the existing saxes dependency to resolve
 // element namespaces and decode XML text before mapping through typed accessors.
 
+import type { Term } from "@rdfjs/types";
 import { DataFactory, Store } from "n3";
 import { SaxesParser } from "saxes";
+import { Details } from "./metrics.js";
 import type { ActivityType, RoutePoint, Workout } from "./model.js";
 import { HealthDocument } from "./model.js";
 
 /** Mean Earth radius in metres (haversine). */
 const EARTH_RADIUS_M = 6_371_000;
+/** A track name is a title, however much text a file puts there. */
+const NAME_LENGTH = 200;
 
 /** A single parsed GPX track point, before it is written to RDF. */
 export interface GpxTrackPoint {
@@ -86,6 +91,11 @@ interface GpxFrame {
  * single segment.
  */
 export function parseGpxSegments(gpx: string): GpxTrackPoint[][] {
+  return parseGpx(gpx).segments;
+}
+/** The segments, and what the person or their watch called the first named track. */
+function parseGpx(gpx: string): { segments: GpxTrackPoint[][]; name: string | undefined } {
+  let name: string | undefined;
   const parser = new SaxesParser({ xmlns: true });
   const stack: GpxFrame[] = [];
   const segments: GpxTrackPoint[][] = [];
@@ -127,6 +137,7 @@ export function parseGpxSegments(gpx: string): GpxTrackPoint[][] {
       const segment = stack.findLast((ancestor) => ancestor.segment !== undefined)?.segment;
       (segment ?? loose).push(frame.point);
     }
+    if (frame.name === "name" && parent?.name === "trk") name ??= frame.text.trim() || undefined;
     if (parent?.point !== undefined) {
       if (frame.name === "ele") {
         const elevation = toNumber(frame.text.trim());
@@ -142,7 +153,7 @@ export function parseGpxSegments(gpx: string): GpxTrackPoint[][] {
   // Preserve support for tracks without explicit segment wrappers.
   if (segments.length === 0 && loose.length > 0) segments.push(loose);
 
-  return segments;
+  return { segments, name };
 }
 
 /**
@@ -202,12 +213,14 @@ export function routeDistanceMetres(
  * preserving GPX order.
  */
 export function gpxToWorkout(gpx: string, options: GpxToWorkoutOptions): ParsedGpxWorkout {
-  const segments = parseGpxSegments(gpx);
+  const { segments, name } = parseGpx(gpx);
   const trackPoints = segments.flat();
   const document = new HealthDocument(new Store(), DataFactory);
 
   const workout = document.mintWorkout(options.workoutIri);
   workout.activityType = options.activityType ?? "Run";
+  if (name !== undefined)
+    new Details(workout as Term, document, DataFactory).name = name.slice(0, NAME_LENGTH);
   if (options.patient !== undefined) workout.patient = options.patient;
 
   const pointIri = options.pointIri ?? ((i: number): string => `${options.workoutIri}/point/${i}`);

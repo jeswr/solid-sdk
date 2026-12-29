@@ -1,5 +1,6 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 package org.jeswr.suite;
 
 import static org.junit.Assert.*;
@@ -108,6 +109,34 @@ public class SecureStoreOperationsTest {
         assertTrue(prompts.isEmpty()); assertEquals(0, crypto.prepares); assertEquals(1, crypto.opens);
     }
 
+    @Test public void aReadWithoutAPromptSurvivesThePauseThatDeliversALink() throws Exception {
+        operations.foreground(true); store.set("a", "ungated", false, 1);
+        Result before = admitRead("before", "a"); dispatch.run();
+        operations.foreground(false); serial.run();
+        assertEquals(List.of("ungated:2"), before.events);
+        // Admitted while paused, and dispatched after the app is back.
+        Result during = admitRead("during", "a"); operations.foreground(true); dispatch.run(); serial.run(); main.run();
+        assertEquals(List.of("ungated:2"), during.events); assertTrue(prompts.isEmpty());
+        // The record became gated meanwhile: no prompt for a read from before the pause.
+        Result gated = admitRead("gated", "a"); store.set("a", "secret", true, 2);
+        operations.foreground(false); operations.foreground(true); dispatch.run(); serial.run(); main.run();
+        assertEquals(List.of("cancelled"), gated.events); assertTrue(prompts.isEmpty());
+    }
+
+    /**
+     * Per-grant keys rely on this (sst-zwes): a new grant's first write reads its own, still empty,
+     * key while other grants' keys are gated. Neither an absent nor a removed key may prompt.
+     */
+    @Test public void emptyKeysBesideGatedRecordsResolveWithoutPrompts() throws Exception {
+        operations.foreground(true);
+        store.set("grant-old", "superseded", true, 0); store.remove("grant-old");
+        Result absent = admitRead("absent", "grant-2");
+        Result removed = admitRead("removed", "grant-old");
+        dispatch.run(); serial.run(); main.run();
+        assertEquals(List.of("null:0"), absent.events); assertEquals(List.of("null:2"), removed.events);
+        assertTrue(prompts.isEmpty()); assertEquals(0, crypto.prepares); assertEquals(0, crypto.opens);
+    }
+
     @Test public void readAdmittedInTheBackgroundCannotPromptAfterResume() {
         Result result = admitRead("read", "a"); operations.foreground(true);
         dispatch.run(); serial.run(); main.run();
@@ -128,6 +157,62 @@ public class SecureStoreOperationsTest {
         assertEquals(List.of("secret:1"), replacement.events);
         assertEquals(1, crypto.opens);
         assertEquals("cancelled", assertThrows(SecureStoreException.class, () -> operations.takeReadTicket("read", "a")).code);
+    }
+
+    /** sst-5rq8: the page-started signal is posted, so a new page may already be reading. */
+    @Test public void aNewPagesOwnReadSurvivesItsLatePageStartedSignal() {
+        operations.foreground(true);
+        operations.navigation(); operations.document(); main.run();
+        Result outgoing = admitRead("old", "a");
+        operations.document();
+        Result own = admitRead("new", "a");
+        operations.navigation();
+        dispatch.run(); serial.run(); main.run();
+        assertEquals(List.of("cancelled"), outgoing.events);
+        prompts.get(0).callback.success("authorized"); serial.run(); main.run();
+        assertEquals(List.of("secret:1"), own.events); assertEquals(1, prompts.size());
+        // The late signal was used up: the next page change cancels as usual, in either order.
+        Result next = admitRead("next", "a"); dispatch.run(); serial.run(); main.run();
+        operations.navigation(); main.run();
+        assertEquals(List.of("cancelled"), next.events); assertEquals(1, prompts.get(1).cancels);
+    }
+
+    @Test public void aNewPagesOwnReadSurvivesAfterPagesThatNeverUsedTheBridge() {
+        operations.foreground(true);
+        // The offline page sends no message, and a failed load may add a signal of its own.
+        operations.navigation(); operations.navigation();
+        for (int page = 0; page < 3; page++) {
+            operations.document();
+            Result own = admitRead("read", "a");
+            operations.navigation();
+            dispatch.run(); serial.run(); main.run();
+            prompts.get(page).callback.success("authorized"); serial.run(); main.run();
+            assertEquals(List.of("secret:1"), own.events);
+        }
+    }
+
+    @Test public void aNewPagesReadsSurviveWhenItsPageStartedSignalComesFirst() {
+        operations.foreground(true);
+        for (int page = 0; page < 3; page++) {
+            Result outgoing = admitRead("read", "a");
+            operations.navigation(); operations.document();
+            int before = prompts.size();
+            Result own = admitRead("read", "a");
+            dispatch.run(); serial.run(); main.run();
+            assertEquals(List.of("cancelled"), outgoing.events);
+            prompts.get(before).callback.success("authorized"); serial.run(); main.run();
+            assertEquals(List.of("secret:1"), own.events);
+        }
+    }
+
+    @Test public void aNewDocumentsFirstMessageCancelsAReadStartedAfterPageStarted() {
+        // Older WebViews report page started before the old page is gone; it may read once more.
+        operations.foreground(true);
+        operations.navigation();
+        Result outgoing = admitRead("read", "a"); dispatch.run(); serial.run(); main.run();
+        operations.document(); main.run();
+        prompts.get(0).callback.success("late"); serial.run(); main.run();
+        assertEquals(List.of("cancelled"), outgoing.events); assertEquals(0, crypto.opens);
     }
 
     @Test public void missingOrMismatchedAdmissionRejectsBeforeCryptoOrPrompt() {
@@ -298,7 +383,9 @@ public class SecureStoreOperationsTest {
                 case "remove": operations.remove("a"); break;
                 default: operations.clear();
             }
-            assertEquals("cancelled", assertThrows(SecureStoreException.class, () -> operations.check(ticket)).code);
+            // A pause ends only the reads that need a prompt, which is known once the record is read.
+            if (!cause.equals("background"))
+                assertEquals("cancelled", assertThrows(SecureStoreException.class, () -> operations.check(ticket)).code);
             Result result = new Result(); operations.begin(store, store.beginGet("a"), ticket, result); main.run();
             assertEquals(cause, List.of("cancelled"), result.events); assertTrue(prompts.isEmpty());
         }

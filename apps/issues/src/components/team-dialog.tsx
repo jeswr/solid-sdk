@@ -1,20 +1,20 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import { Repository } from "@/lib/repository";
 import { usePeople } from "@/lib/people";
 import { PersonAvatar } from "@/components/person";
 import {
+  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from "@/components/ui/dialog";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+  Input,
+  Label,
+  toast,
+} from "@jeswr/suite-ui";
 import { Loader2, UserPlus, Users, X } from "lucide-react";
 
 /**
@@ -93,7 +93,7 @@ export function TeamDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md sm:w-md!">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Users className="size-4" aria-hidden /> Team members
@@ -140,6 +140,9 @@ export function TeamDialog({
                     <PersonAvatar webId={webId} className="size-8" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{person?.name ?? "…"}</span>
+                      {person?.organization && (
+                        <span className="block truncate text-xs text-muted-foreground">{person.organization}</span>
+                      )}
                       <span className="block truncate text-xs text-muted-foreground">{webId}</span>
                     </span>
                     <Button

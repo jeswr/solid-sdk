@@ -1,13 +1,17 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { DataFactory, parse } from "../../src/apps/tasks/lib/model/rdf";
 import { type StoredProject, TaskStore } from "../../src/apps/tasks/lib/model/store";
 import { TaskItem } from "../../src/apps/tasks/lib/model/task";
 import { TaskTracker } from "../../src/apps/tasks/lib/model/tracker";
-import { createDemoPod, type DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { createDemoPod } from "../../src/lib/demo-pod/pod";
 import { buildDemoSeed, DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/seed";
 import { encodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
+import { savedPod } from "../demo-storage";
 
 const now = new Date("2026-11-02T10:00:00Z");
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -30,6 +34,8 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__board-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 
 async function seed(
@@ -95,49 +101,13 @@ async function seed(
     },
   );
 }
-async function durablePod(page: Page) {
-  const snapshot = await page.evaluate(async (root) => {
-    const snapshot = await new Promise<DemoPodSnapshot>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onerror = () => reject(request.error);
-      request.onsuccess = () => {
-        const db = request.result;
-        const read = db.transaction("pods").objectStore("pods").get(root);
-        read.onsuccess = () => {
-          resolve(read.result.snapshot);
-          db.close();
-        };
-        read.onerror = () => {
-          reject(read.error);
-          db.close();
-        };
-      };
-    });
-    return {
-      ...snapshot,
-      resources: snapshot.resources.map(
-        ([url, resource]) => [url, { ...resource, body: Array.from(resource.body) }] as const,
-      ),
-    };
-  }, DEMO_ROOT);
-  return createDemoPod({
-    root: DEMO_ROOT,
-    snapshot: {
-      ...snapshot,
-      resources: snapshot.resources.map(([url, resource]) => [
-        url,
-        { ...resource, body: new Uint8Array(resource.body) },
-      ]),
-    },
-  });
-}
 async function readTask(page: Page, url: string) {
-  const response = await (await durablePod(page)).fetch(url);
+  const response = await (await savedPod(page)).fetch(url);
   expect(response.ok).toBe(true);
   return new TaskItem(`${url}#it`, await parse(url, await response.text()), DataFactory);
 }
 async function readTracker(page: Page, url: string) {
-  const response = await (await durablePod(page)).fetch(url);
+  const response = await (await savedPod(page)).fetch(url);
   expect(response.ok).toBe(true);
   return new TaskTracker(`${url}#this`, await parse(url, await response.text()), DataFactory);
 }
@@ -165,7 +135,16 @@ const cardFor = (scope: Page | Locator, title: string) =>
 const toastFor = (page: Page, message: string) =>
   page.locator("[data-sonner-toast]").filter({ hasText: message });
 const dndLive = (page: Page) => page.locator('[id^="DndLiveRegion"]');
-const layout = (page: Page) => page.getByRole("radiogroup", { name: "Project layout" });
+/** Desktop shows a List/Board switch beside the heading; phones keep it in the ⋯ menu. */
+async function chooseLayout(page: Page, name: "List" | "Board") {
+  if ((page.viewportSize()?.width ?? 0) >= 768) {
+    const layout = page.getByRole("radiogroup", { name: "Project layout" });
+    await layout.getByRole("radio", { name, exact: true }).click();
+    return;
+  }
+  await page.getByRole("button", { name: "More options", exact: true }).click();
+  await page.getByRole("menuitem", { name: `View as ${name.toLowerCase()}`, exact: true }).click();
+}
 
 /**
  * Drag a row by its gutter handle with the mouse. On a narrow page the gutter sits off-screen,
@@ -253,7 +232,7 @@ test("scenario 5: sections, drag into a section, the board, Move to section and 
   await accessible(page);
 
   // The board shows a column per section; the toggle is remembered for the project.
-  await layout(page).getByRole("radio", { name: "Board", exact: true }).click();
+  await chooseLayout(page, "Board");
   await expect(page).toHaveURL(`/tasks/p/${encodeRef(home)}/board`);
   const doingColumn = page.getByRole("region", { name: "Doing", exact: true });
   await expect(cardFor(doingColumn, "Pay rent")).toBeVisible();
@@ -286,6 +265,11 @@ test("scenario 5: sections, drag into a section, the board, Move to section and 
       );
     }),
   ).toBe(true);
+  // On a narrow page the submenu opens to the left and lower down. The pointer has to travel
+  // there as a hand moves it: a jump reads as leaving the menu, which closes the submenu.
+  const place = await doneItem.boundingBox();
+  if (!place) throw new Error("The section choices are not laid out");
+  await page.mouse.move(place.x + place.width / 2, place.y + place.height / 2, { steps: 15 });
   await doneItem.click();
   await expect(
     cardFor(page.getByRole("region", { name: "Done", exact: true }), "Pay rent"),
@@ -298,7 +282,7 @@ test("scenario 5: sections, drag into a section, the board, Move to section and 
     .toEqual([true, false]);
 
   // Back to the list; Alt+↓ swaps the two unsectioned rows and rewrites schema:position.
-  await layout(page).getByRole("radio", { name: "List", exact: true }).click();
+  await chooseLayout(page, "List");
   await expect(page).toHaveURL(`/tasks/p/${encodeRef(home)}`);
   const water = rowFor(page, "Water plants");
   await water.focus();
@@ -349,20 +333,17 @@ test("scenario 9: Shift+↓ selects three, bulk P1, bulk Delete with one Undo", 
 
   await selectThree();
   await bulkAction(page, "Delete");
-  const confirm = page.getByRole("alertdialog");
-  await expect(confirm).toContainText("Delete 3 tasks? This can't be undone.");
-  await confirm.getByRole("button", { name: "Delete", exact: true }).click();
   for (const title of ["Alpha", "Bravo", "Charlie"]) await expect(rowFor(page, title)).toBeHidden();
   await expect(rowFor(page, "Delta")).toBeVisible();
   // Nothing is removed from the Pod until the single Undo window closes.
-  for (const url of urls) expect((await (await durablePod(page)).fetch(url)).status).toBe(200);
+  for (const url of urls) expect((await (await savedPod(page)).fetch(url)).status).toBe(200);
   await toastFor(page, "Deleted 3 tasks")
     .getByRole("button", { name: "Undo", exact: true })
     .click();
   for (const title of ["Alpha", "Bravo", "Charlie", "Delta"])
     await expect(rowFor(page, title)).toBeVisible();
   await page.clock.fastForward(9000);
-  for (const url of urls) expect((await (await durablePod(page)).fetch(url)).status).toBe(200);
+  for (const url of urls) expect((await (await savedPod(page)).fetch(url)).status).toBe(200);
   expect((await readTask(page, urls[0] as string)).priority).toBe("high");
   await accessible(page);
 });

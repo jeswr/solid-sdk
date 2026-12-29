@@ -8,6 +8,7 @@ node_modules/
 dist/
 
 coverage/
+/packages/*/etc/.*.api.expected.md
 *.tsbuildinfo
 *.log
 .vitest/
@@ -19,6 +20,7 @@ coverage/
 
 # AUTHORED-BY Codex GPT-6.1-Sol — local MCPB preparation artifacts
 /packages/solid-mcp/packaging/out/
+.vitest-reports/
 
 # AUTHORED-BY Claude Opus 5.5 — local evaluator reference, never a TS dependency
 /.webarena-verified-ref/

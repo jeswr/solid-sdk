@@ -16,6 +16,8 @@ export type RegistrationErrorCode =
   | "registration-closed"
   | "invalid-username"
   | "invalid-display-name"
+  | "invalid-email"
+  | "email-taken"
   | "unsafe-control"
   | "invalid-response"
   | "registration-failed"
@@ -37,7 +39,7 @@ export interface RegistrationCreated {
   podUrl?: string;
   webId?: string;
   profile?: true;
-  /** CSS requires an email-shaped login ID; this reserved address is not a recovery email. */
+  /** What the person signs in with: their email, or `<username>@registration.invalid` without one. */
   loginId?: string;
   signInHint?: Readonly<{ issuer: string }>;
 }
@@ -62,6 +64,12 @@ export interface RegistrationRequest {
   username: string;
   displayName: string;
   password: string;
+  /**
+   * The address the person signs in with at the provider, and where it can send a password reset.
+   * It is sent only to the provider's password control. Without it the login ID is made from the
+   * username under a reserved name, which receives no mail.
+   */
+  email?: string;
 }
 export interface RegistrationOperationOptions {
   signal?: AbortSignal;
@@ -87,7 +95,12 @@ export interface Registration {
 
 const validUsername = (name: string) =>
   typeof name === "string" && name.length >= 3 && name.length <= 30 && !/[^a-z0-9-]/u.test(name);
+/** One address as a sign-in form takes it. The provider decides whether it accepts the rest. */
+const validEmail = (email: unknown): email is string =>
+  typeof email === "string" && email.length <= 254 && /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u.test(email);
 type Json = Record<string, unknown>;
+/** The server could not answer now, which says nothing about what was asked. */
+class UnansweredError extends RegistrationError {}
 function object(value: unknown): Json {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Json)
@@ -122,6 +135,16 @@ export function createRegistration(options: RegistrationOptions): Registration {
     const pod = new URL(`${name}/`, `${host.replace(/\/+$/, "")}/`).href;
     return { pod, webId: `${pod}profile/card#me` };
   };
+  /** The same name as a hostname of its own, as servers with a subdomain per pod give it. */
+  const ownHost = (name: string): RegistrationPreview | undefined => {
+    const pod = new URL(previewUrls(name).pod);
+    pod.pathname = pod.pathname.slice(0, -`${name}/`.length);
+    const hostname = `${name}.${pod.hostname}`;
+    pod.hostname = hostname;
+    // An IP address has no hostnames below it, and the assignment leaves it as it was.
+    if (pod.hostname !== hostname) return undefined;
+    return { pod: pod.href, webId: `${pod.href}profile/card#me` };
+  };
   const control = (document: Json, group: string, key: string): string => {
     const value = object(object(document.controls)[group])[key];
     if (typeof value !== "string" || value.length === 0)
@@ -140,7 +163,7 @@ export function createRegistration(options: RegistrationOptions): Registration {
     signal: AbortSignal | undefined,
     body?: Json,
     accepted?: () => void,
-    passwordEnrollment = false,
+    duplicateLogin?: "email-taken" | "username-taken",
   ): Promise<Json> => {
     signal?.throwIfAborted();
     const jsonFetch = boundedDocumentFetch(async (input, init) => {
@@ -162,23 +185,27 @@ export function createRegistration(options: RegistrationOptions): Registration {
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
+    if (response.status === 429 || response.status >= 500)
+      throw new UnansweredError("registration-failed", "account");
     if (!response.ok) {
       // CSS 7 wraps pod-name conflicts as 400. Re-probe instead of parsing server error text.
       // The name was validated locally, so a 400 is a conflict unless the pod is visibly absent.
       if (
         response.status === 400 &&
         typeof body?.name === "string" &&
-        (await checkUsername(body.name, { signal })) !== "available"
+        ((await probe(previewUrls(body.name).pod, signal)) !== "available" ||
+          (await takenAtOwnHost(body.name, signal)))
       )
         throw new RegistrationError("username-taken", "pod");
       // The local password policy already passed, so a 400 from password enrollment means the
-      // derived login ID exists: the name was registered before, even if HEAD said "unknown".
+      // login ID exists: that email has an account, or (for an ID derived from the username) the
+      // name was registered before, even if HEAD said "unknown".
       // CSS 7 needs a login method before pod creation, and removes the login-less account
       // this leaves after 30 minutes, so retries never accumulate password-bearing duplicates.
       const code =
-        response.status === 409
-          ? "username-taken"
-          : response.status === 400 && passwordEnrollment
+        duplicateLogin && [400, 409].includes(response.status)
+          ? duplicateLogin
+          : response.status === 409
             ? "username-taken"
             : [403, 404, 405].includes(response.status)
               ? "registration-closed"
@@ -187,19 +214,16 @@ export function createRegistration(options: RegistrationOptions): Registration {
     }
     return object(await response.json());
   };
-  const checkUsername: Registration["checkUsername"] = async (name, opts) => {
-    if (!validUsername(name)) return "invalid";
+  const probe = async (
+    pod: string,
+    signal: AbortSignal | undefined,
+  ): Promise<UsernameAvailability> => {
     try {
-      opts?.signal?.throwIfAborted();
-      const response = await publicFetch(previewUrls(name).pod, {
-        method: "HEAD",
-        credentials: "omit",
-        signal: opts?.signal,
-      });
-      opts?.signal?.throwIfAborted();
+      signal?.throwIfAborted();
+      const response = await publicFetch(pod, { method: "HEAD", credentials: "omit", signal });
+      signal?.throwIfAborted();
       void response.body?.cancel().catch(() => {});
-      if (response.redirected || (response.url !== "" && response.url !== previewUrls(name).pod))
-        throw new Error();
+      if (response.redirected || (response.url !== "" && response.url !== pod)) throw new Error();
       if (response.status === 404) return "available";
       if (response.ok) return "taken";
       if (response.status === 401 || response.status === 403) return "unknown";
@@ -208,6 +232,41 @@ export function createRegistration(options: RegistrationOptions): Registration {
       throw new RegistrationError("registration-failed", "check");
     }
   };
+  /** A pod with a hostname of its own shows only there. A name that does not resolve is free. */
+  const takenAtOwnHost = async (name: string, signal: AbortSignal | undefined) => {
+    const own = ownHost(name);
+    return (
+      own !== undefined && (await probe(own.pod, signal).catch(() => "available")) !== "available"
+    );
+  };
+  /**
+   * An attempt that enrolled this email and then got no pod (the name was taken, the connection
+   * dropped) left an account behind, so the email reads as taken ever after. The provider's own
+   * login says whether it is this person's: with the same password, and while the account has no
+   * pod, registration goes on from there. Any other answer leaves the email taken; no answer (a
+   * dropped connection, a busy server) proves nothing, so that fails as such and can be retried.
+   */
+  const resume = async (
+    login: string,
+    credentials: { email: string; password: string },
+    signal: AbortSignal | undefined,
+  ) => {
+    try {
+      const token = authorization(await json(login, "", signal, credentials));
+      const document = await json(api!.href, token, signal);
+      const pod = control(document, "account", "pod");
+      const webId = control(document, "account", "webId");
+      const { pods } = await json(pod, token, signal);
+      const none = typeof pods === "object" && pods !== null && Object.keys(pods).length === 0;
+      return none ? { token, pod, webId } : undefined;
+    } catch (error) {
+      signal?.throwIfAborted();
+      if (!(error instanceof RegistrationError) || error instanceof UnansweredError) throw error;
+      return undefined;
+    }
+  };
+  const checkUsername: Registration["checkUsername"] = async (name, opts) =>
+    validUsername(name) ? probe(previewUrls(name).pod, opts?.signal) : "invalid";
   return {
     methods: Object.freeze(["password"]),
     previewUrls,
@@ -240,18 +299,20 @@ export function createRegistration(options: RegistrationOptions): Registration {
       };
       try {
         // Snapshot caller fields within the sanitizing boundary, before the first await.
-        const { username, displayName } = request;
+        const { username, displayName, email } = request;
         password = request.password;
         opts = { signal: opts.signal, onStep: opts.onStep };
         if (api === null || issuer === null)
           throw new RegistrationError("registration-closed", step);
-        const preview = previewUrls(username);
+        let preview = previewUrls(username);
         if (
           !displayName.trim() ||
           // biome-ignore lint/suspicious/noControlCharactersInRegex: Reject controls n3 can emit literally.
           /[\u0000-\u001f\u007f-\u009f]/u.test(displayName.replace(/[\n\r\t]/g, ""))
         )
           throw new RegistrationError("invalid-display-name", step);
+        if (email !== undefined && !validEmail(email))
+          throw new RegistrationError("invalid-email", step);
         if (password.length < 8 || password.trim() !== password)
           throw new RegistrationError("weak-password", "password");
         if ((await checkUsername(username, opts)) === "taken")
@@ -262,35 +323,52 @@ export function createRegistration(options: RegistrationOptions): Registration {
         enter("account");
         const account = await json(create, "", opts.signal, {}, () => {
           created.account = true;
-          created.loginId = `${username}@registration.invalid`;
+          created.loginId = email ?? `${username}@registration.invalid`;
           created.signInHint = Object.freeze({ issuer });
         });
         token = authorization(account);
         document = await json(api.href, token, opts.signal);
         // Validate every needed scoped control before sending the password or creating a pod.
         const passwordCreate = control(document, "password", "create");
-        const podCreate = control(document, "account", "pod");
-        const webIdControl = control(document, "account", "webId");
+        let podCreate = control(document, "account", "pod");
+        let webIdControl = control(document, "account", "webId");
         enter("password");
-        await json(
-          passwordCreate,
-          token,
-          opts.signal,
-          { email: created.loginId, password },
-          () => {
-            created.password = true;
-          },
-          true,
-        );
-        token = authorization(
-          await json(login, token, opts.signal, { email: created.loginId, password }),
-        );
+        try {
+          await json(
+            passwordCreate,
+            token,
+            opts.signal,
+            { email: created.loginId, password },
+            () => {
+              created.password = true;
+            },
+            email === undefined ? "username-taken" : "email-taken",
+          );
+          token = authorization(
+            await json(login, token, opts.signal, { email: created.loginId, password }),
+          );
+        } catch (error) {
+          if (
+            email === undefined ||
+            !(error instanceof RegistrationError) ||
+            error.code !== "email-taken"
+          )
+            throw error;
+          const earlier = await resume(login, { email, password }, opts.signal);
+          if (!earlier) throw error;
+          ({ token, pod: podCreate, webId: webIdControl } = earlier);
+          created.password = true;
+        }
         password = "";
         enter("pod");
         const result = await json(podCreate, token, opts.signal, {
           name: username,
           settings: { linkStorage: true },
         });
+        // The server decides between a path and a hostname of the pod's own. Only the two addresses
+        // this name can have at this host are taken from it.
+        const own = ownHost(username);
+        if (own && result.pod === own.pod) preview = own;
         if (result.pod !== preview.pod) throw new RegistrationError("invalid-response", step);
         created.podUrl = preview.pod;
         if (result.webId !== preview.webId) throw new RegistrationError("invalid-response", step);

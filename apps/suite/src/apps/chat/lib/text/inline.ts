@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import { textChips } from "@jeswr/suite-sdk/chips";
 import { EMOJI_SHORTCODES } from "./emoji";
 import { parseAutolink, trimLinkEnd } from "./links";
 import type { InlineNode, TextOptions } from "./types";
@@ -204,6 +205,12 @@ function inline(
     }
     const boundary = offset === 0 || !/[\w@]/.test(source.charAt(offset - 1));
     if (boundary) {
+      const chip = rest.startsWith("@[") ? textChips(rest.slice(0, 8192))[0] : undefined;
+      if (chip?.from === 0) {
+        nodes.push({ type: "chip", ref: chip.ref });
+        offset += chip.to;
+        continue;
+      }
       const { explicit, handle: mention } =
         rest.charAt(0) === "@" ? scanMention(rest, budget) : { explicit: null, handle: null };
       if (explicit) {
@@ -241,9 +248,9 @@ function inline(
         ? [rest.slice(0, emojiEnd + 1), rest.slice(1, emojiEnd)]
         : null;
     if (emoji) {
-      const shortcode = emoji[1] as keyof typeof EMOJI_SHORTCODES;
+      const shortcode = emoji[1] as string;
       if (Object.hasOwn(EMOJI_SHORTCODES, shortcode)) {
-        nodes.push({ type: "emoji", shortcode, value: EMOJI_SHORTCODES[shortcode] });
+        nodes.push({ type: "emoji", shortcode, value: EMOJI_SHORTCODES[shortcode] as string });
       } else appendText(emoji[0] as string);
       offset += (emoji[0] as string).length;
       continue;

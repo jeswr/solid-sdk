@@ -3,7 +3,18 @@ import { chatConversationId } from "@jeswr/solid-chat-interop";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { readFileSync } from "fs";
 import { describe, expect, it } from "vitest";
-import { digest, parseClaudeTranscript, parseCodexTranscript } from "./parsers.js";
+import {
+  digest,
+  parseClaudeTranscript as parseClaude,
+  parseCodexTranscript as parseCodex,
+} from "./parsers.js";
+
+// Rows without a source ID are identified by a fingerprint keyed with the owner's secret.
+const identityKey = new Uint8Array(32).fill(7);
+const parseClaudeTranscript: typeof parseClaude = (text, source, options) =>
+  parseClaude(text, source, { identityKey, ...options });
+const parseCodexTranscript: typeof parseCodex = (text, source, options) =>
+  parseCodex(text, source, { identityKey, ...options });
 
 const stamp = "2026-10-25T12:00:00.000Z";
 const jsonl = (values: unknown[]) => values.map((v) => JSON.stringify(v)).join("\r\n");
@@ -25,6 +36,35 @@ const codexMeta = (id: unknown, extra = {}) => ({
 });
 
 describe("real-shaped redacted JSONL", () => {
+  it.each([
+    "claude",
+    "codex",
+  ] as const)("redacts credentials split across %s capture blocks and rows", (provider) => {
+    const texts = ["AKIA0000", "000000000000 Safe ghp_fixture", "Token123"];
+    const blocks = (values: string[]) => values.map((text) => ({ type: "text", text }));
+    const rows =
+      provider === "claude"
+        ? [
+            claudeRow({ role: "assistant", content: blocks(texts.slice(0, 2)) }, { uuid: "a" }),
+            claudeRow({ role: "user", content: blocks(texts.slice(2)) }, { uuid: "b" }),
+          ]
+        : [
+            codexRow({
+              type: "message",
+              role: "assistant",
+              id: "a",
+              content: blocks(texts.slice(0, 2)),
+            }),
+            codexRow({ type: "message", role: "user", id: "b", content: blocks(texts.slice(2)) }),
+          ];
+    const parser = provider === "claude" ? parseClaudeTranscript : parseCodexTranscript;
+    expect(parser(jsonl(rows)).conversation.messages.map((message) => message.text)).toEqual([
+      "[REDACTED]",
+      "[REDACTED] Safe [REDACTED TOKEN]",
+      "[REDACTED]",
+    ]);
+  });
+
   it.each([
     ["claude", parseClaudeTranscript],
     ["codex", parseCodexTranscript],
@@ -80,6 +120,30 @@ describe("real-shaped redacted JSONL", () => {
       "[REDACTED TOKEN]",
     ]);
     expect(JSON.stringify(parsed)).not.toMatch(/sk-|ghp_/);
+  });
+
+  it.each([
+    "claude",
+    "codex",
+  ] as const)("uses shared conversation redaction for URL right context and long PEM bodies in %s", (provider) => {
+    const texts = [
+      "https://bob:hunter2",
+      "@h.test/",
+      "-----BEGIN PRIVATE KEY-----\n",
+      `${"fixtureKeyMaterial\n".repeat(26)}-----END PRIVATE KEY-----\nSafe`,
+    ];
+    const content = texts.map((text) => ({ type: "text", text }));
+    const rows =
+      provider === "claude"
+        ? [claudeRow({ role: "user", content })]
+        : [codexRow({ type: "message", role: "user", content })];
+    const parser = provider === "claude" ? parseClaudeTranscript : parseCodexTranscript;
+    expect(parser(jsonl(rows)).conversation.messages.map((message) => message.text)).toEqual([
+      "https://bob:[REDACTED]",
+      "@h.test/",
+      "[REDACTED PRIVATE KEY]",
+      "[REDACTED PRIVATE KEY]\nSafe",
+    ]);
   });
 
   it.each([
@@ -219,6 +283,22 @@ describe("real-shaped redacted JSONL", () => {
     expect(shell.conversation.messages[0]?.text).toBe("shell");
   });
 
+  it("keeps ID-less Claude occurrences stable across unrelated row removal", () => {
+    const earlier = claudeRow({ role: "assistant", content: "Earlier" });
+    const repeated = claudeRow({ role: "assistant", content: "Repeated" });
+    const later = claudeRow(repeated.message, { timestamp: "2026-10-25T12:00:01Z" });
+    const user = { ...repeated, type: "user", message: { role: "user", content: "Repeated" } };
+    const entries = [earlier, repeated, repeated, later, user];
+    const parsed = parseClaudeTranscript(jsonl(entries)).conversation.messages;
+    expect(new Set(parsed.map(({ id }) => id)).size).toBe(5);
+    expect(parseClaudeTranscript(jsonl(entries.slice(1))).conversation.messages).toEqual(
+      parsed.slice(1),
+    );
+    expect(
+      parseClaudeTranscript(jsonl([...entries, repeated])).conversation.messages.slice(0, 5),
+    ).toEqual(parsed);
+  });
+
   it.each([
     ["web_search_call", "web_search"],
     ["image_generation_call", "image_generation"],
@@ -340,6 +420,10 @@ describe("real-shaped redacted JSONL", () => {
       123,
       "not-time",
       "2026-99-25T12:00:00Z",
+      "2026-02-29T12:00:00Z",
+      "2026-04-31T23:00:00-05:00",
+      "2026-05-01T24:00:00Z",
+      "2026-05-01T23:60:00Z",
       "2026-10-25T12:00:00",
     ];
     const messages = [
@@ -379,5 +463,54 @@ describe("real-shaped redacted JSONL", () => {
       codexRow({ type: "function_call", name: "bad tool" }),
     ];
     expect(parseCodexTranscript(jsonl(payloads)).conversation.messages).toEqual([]);
+  });
+});
+
+describe("identity of rows without a source ID", () => {
+  const secret = "hunter2";
+  const row = { type: "user", timestamp: stamp, message: { role: "user", content: secret } };
+  const claude = jsonl([{ ...row, sessionId: "s", cwd: "/p" }]);
+  const codexPayload = {
+    type: "message",
+    role: "user",
+    content: [{ type: "input_text", text: secret }],
+  };
+  const codex = jsonl([codexMeta("s"), codexRow(codexPayload)]);
+  const plainClaude = digest([
+    ["claude-fallback", digest([stamp, "user", [["text", secret]]]), 0],
+    0,
+  ]);
+  const plainCodex = digest([digest([stamp, codexPayload]), 0]);
+
+  // The ID goes to the pod beside the redacted text. When it was a plain hash, anyone who could
+  // read the pod could test a guess at what had been redacted.
+  it.each([
+    ["claude", parseClaude, claude, plainClaude],
+    ["codex", parseCodex, codex, plainCodex],
+  ] as const)("keys the %s fingerprint with the owner's secret", (_name, parse, text, plain) => {
+    const read = (fill: number) =>
+      parse(text, "source", { identityKey: new Uint8Array(32).fill(fill) });
+    const mine = read(1);
+    const id = mine.conversation.messages[0]?.id as string;
+    expect(id).toMatch(/^[a-f0-9]{64}$/);
+    expect(id).not.toBe(plain);
+    expect(read(1).conversation.messages[0]?.id).toBe(id);
+    expect(read(2).conversation.messages[0]?.id).not.toBe(id);
+    // The earlier ID stays known locally, outside the conversation that is uploaded.
+    expect(mine.legacyMessageIds).toEqual({ [id]: plain });
+    expect(JSON.stringify(mine.conversation)).not.toContain(plain);
+  });
+
+  it("refuses content without an ID when there is no usable key", () => {
+    for (const options of [undefined, {}, { identityKey: new Uint8Array(16) }]) {
+      expect(() => parseClaude(claude, "source", options)).toThrow("identity key");
+      expect(() => parseCodex(codex, "source", options)).toThrow("identity key");
+    }
+  });
+
+  it("needs no key when every row has an ID", () => {
+    const parsed = parseClaude(jsonl([{ ...row, uuid: "u", sessionId: "s", cwd: "/p" }]), "source");
+    expect(parsed.conversation.messages).toHaveLength(1);
+    expect(parsed.legacyMessageIds).toBeUndefined();
   });
 });

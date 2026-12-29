@@ -8,7 +8,10 @@ import { exclusiveLocks } from "./drive-locks";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive/my",
+  useRouter: () => ({ push: vi.fn() }),
+}));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: Object.assign(vi.fn(), {
@@ -27,6 +30,7 @@ import { listTrash } from "../src/apps/drive/lib/operations/operations";
 import { DriveProvider, useDrive } from "../src/apps/drive/state/drive-context";
 import { DriveUiProvider, useDriveActions } from "../src/apps/drive/state/ui";
 import { getDemoPod, resetDemoPod } from "../src/lib/demo-pod/browser";
+import { DEMO_PLAIN_KEY } from "../src/lib/demo-pod/constants";
 import { DEMO_NAME, DEMO_ROOT, DEMO_WEBID } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 
@@ -56,6 +60,9 @@ beforeEach(() => {
   // The browser facade keeps its DB connection open; use an independent factory.
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.stubGlobal("BroadcastChannel", undefined);
+  // These time Drive, so the demo opens without its story, as the browser tests open it.
+  vi.stubEnv("NEXT_PUBLIC_DEV_FIXTURES", "1");
+  localStorage.setItem(DEMO_PLAIN_KEY, "1");
   Object.defineProperty(navigator, "locks", { configurable: true, value: exclusiveLocks(1_000) });
   trashLoads = vi.spyOn(operations, "listTrash");
 });
@@ -74,7 +81,10 @@ async function cleanupDemo() {
   vi.clearAllMocks();
   localStorage.clear();
 }
-afterEach(cleanupDemo);
+afterEach(async () => {
+  await cleanupDemo();
+  vi.unstubAllEnvs();
+});
 
 async function setup() {
   const pod = await bounded(getDemoPod());
@@ -192,7 +202,7 @@ it.each([
     await expect(bounded(actions.restore(entries))).resolves.toBeUndefined();
   });
   expect(toast.error).toHaveBeenCalledWith(
-    failure === "access refusal" ? error.message : "Couldn't restore",
+    failure === "access refusal" ? error.message : "Couldn't restore. Try again in a moment.",
   );
   expect(toast.success).not.toHaveBeenCalled();
   expect((await listTrash(drive.client, DRIVE)).map(({ name }) => name)).toEqual(["notes.md"]);

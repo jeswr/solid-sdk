@@ -2,7 +2,12 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, beforeEach, test, vi } from "vitest";
 import { challengeContext } from "../src/challenge.js";
-import { ClientCredentialsTokenProvider, SolidUmaTokenProvider, XASProvider } from "../src/mod.js";
+import {
+  ClientCredentialsTokenProvider,
+  SolidUmaTokenProvider,
+  WebIdRequestCancelledError,
+  XASProvider,
+} from "../src/mod.js";
 
 // A small DOM event seam: the elements' actual implementation owns their state,
 // validation, abort handling and popup lifecycle. Real browser tests run separately.
@@ -56,7 +61,7 @@ class Element extends Node {
   webIdPicker = null;
   ownerDocument = {
     defaultView: this.view,
-    createElement: () => ({ content: {} }),
+    createElement: () => (this.template = { content: {} }),
     importNode: (value) => value,
   };
   node(selector) {
@@ -95,6 +100,36 @@ afterEach(() => {
 });
 afterAll(() => {
   vi.unstubAllGlobals();
+});
+
+test("reconnecting an element reuses its shadow tree and submit listener", () => {
+  for (const Component of [AuthorizationCodeFlow, IdpPicker, WebIdPicker]) {
+    const element = new Component();
+    const attach = vi.spyOn(element, "attachShadow");
+    element.connectedCallback();
+    element.connectedCallback();
+    assert.equal(attach.mock.calls.length, 1, Component.name);
+    assert.equal(element.node("form").listeners.get("submit").length, 1);
+  }
+});
+
+test("each dialog takes its accessible name from visible slotted text", () => {
+  for (const Component of [AuthorizationCodeFlow, IdpPicker, WebIdPicker]) {
+    const element = new Component();
+    element.connectedCallback();
+    const dialogs = [
+      ...element.template.innerHTML.matchAll(/<dialog([^>]*)>([\s\S]*?)<\/dialog>/g),
+    ];
+    assert.equal(dialogs.length, Component === AuthorizationCodeFlow ? 2 : 1);
+    for (const [, attributes, content] of dialogs) {
+      const label = attributes.match(/aria-labelledby="([^"]+)"/)?.[1];
+      assert.ok(label);
+      const title = content.match(
+        /<(?:legend|p) id="([^"]+)"[^>]*>\s*<slot name="(?:legend|new-text|switch-text)">[^<]+<\/slot>/,
+      );
+      assert.equal(title?.[1], label);
+    }
+  }
 });
 
 for (const kind of ["UMA", "client credentials"]) {
@@ -320,7 +355,15 @@ test("issuer picker reads a slotted WebID and restores controls after profile er
   await picker.node("#webid").emit("click");
   assert.equal(picker.node("input").value, "https://issuer.example/");
   picker.http = { fetch: async () => new Response("") };
-  await assert.rejects(picker.node("#webid").emit("click"), /lacks OIDC issuer/);
+  await picker.node("#webid").emit("click");
+  assert.match(picker.node("#lookup-error").textContent, /enter.*issuer/i);
+  assert.match(picker.template.innerHTML, /id="lookup-error" role="alert"/);
+  assert.equal(picker.node("dialog").open, true);
+  picker.webIdPicker.getWebId = async (request) => {
+    throw new WebIdRequestCancelledError(request);
+  };
+  await picker.node("#webid").emit("click");
+  assert.equal(picker.node("#lookup-error").textContent, "");
   assert.equal(picker.node("#webid").disabled, false);
   assert.equal(picker.node("input").focused, true);
   await picker.node("form").emit("submit");
@@ -504,6 +547,49 @@ function flow() {
 const authorization = new URL(
   "https://issuer.example/authorize?redirect_uri=https://app.example/callback",
 );
+
+test("a flow that has never connected cannot open an orphan popup", async () => {
+  vi.useFakeTimers();
+  const element = new AuthorizationCodeFlow();
+  const open = vi.fn(() => ({ close: vi.fn() }));
+  vi.stubGlobal("open", open);
+  await assert.rejects(element.getCode(authorization, new AbortController().signal), /connected/);
+  assert.equal(open.mock.calls.length, 0);
+  assert.equal(vi.getTimerCount(), 0);
+});
+
+for (const step of ["open", "retry", "dialog", "blocked dialog"]) {
+  test(`popup setup failure at ${step} releases listeners and timers`, async () => {
+    vi.useFakeTimers();
+    const { element, popup } = flow();
+    const failure = new Error("popup unavailable");
+    const fail = () => {
+      throw failure;
+    };
+    if (step === "retry" || step === "blocked dialog") globalThis.open.mockReturnValueOnce(null);
+    if (step === "open" || step === "retry") globalThis.open.mockImplementationOnce(fail);
+    else {
+      const part = step === "dialog" ? "switch" : "new";
+      vi.spyOn(element.node(`dialog[part *= '${part}']`), "showModal").mockImplementationOnce(fail);
+    }
+    const controller = new AbortController();
+    const remove = vi.spyOn(controller.signal, "removeEventListener");
+    const result = element.getCode(authorization, controller.signal);
+    if (step === "retry") {
+      await element
+        .node("form")
+        .emit("submit", { preventDefault() {}, submitter: { value: "open" } });
+    }
+    await assert.rejects(result, (error) => error === failure);
+    assert.equal(element.view.listeners.get("message").length, 0);
+    assert.equal(remove.mock.calls[0][0], "abort");
+    assert.equal(vi.getTimerCount(), 0);
+    if (step === "dialog") assert.equal(popup.close.mock.calls.length, 1);
+    const next = element.getCode(authorization, controller.signal);
+    controller.abort();
+    await assert.rejects(next, { name: "AbortError" });
+  });
+}
 
 test("authorization popup validates messages and disposes the completed popup", async () => {
   const { element, popup } = flow();

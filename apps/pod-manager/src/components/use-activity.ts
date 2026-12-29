@@ -53,6 +53,10 @@ export function useRecentActivity(limit = 8): AsyncState<ActivityEntry[]> & {
       const perCategory = settled
         .filter((r): r is PromiseFulfilledResult<CategoryItems> => r.status === "fulfilled")
         .map((r) => r.value);
+      // A completely unreadable feed is an error, not an empty history.
+      if (perCategory.length === 0 && settled[0]?.status === "rejected") {
+        throw settled[0].reason;
+      }
       if (!cancelled) {
         setState({ loading: false, data: buildRecentChanges(perCategory, limit) });
       }
@@ -65,9 +69,7 @@ export function useRecentActivity(limit = 8): AsyncState<ActivityEntry[]> & {
     return () => {
       cancelled = true;
     };
-    // summaries.data identity changes each load; gate on its serialised shape.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [status, summaries.loading, summaries.error, nonce, limit, podFetch]);
+  }, [status, summaries.loading, summaries.error, summaries.data, nonce, limit, podFetch]);
 
-  return { ...state, reload };
+  return { ...state, reload: summaries.error ? summaries.reload : reload };
 }

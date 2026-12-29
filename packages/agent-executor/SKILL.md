@@ -11,6 +11,32 @@ Read agent DESIGN §2 / §4.1 and README.md before changing behavior. The root e
 createExecutor, proposalTermsDigest, durable filesystem adapters and the three-attempt
 bound. Contracts are in src/types.ts; explicit synthetic fakes live only in ./testing.
 
+Proposers must derive the approval preview from the gate summary and the wire before
+sealing action terms. Use `createOutboxProjector`, which does exactly this and whose
+entries the executor accepts (a bare `binding.send.preview(wire)` or a gate summary
+alone is refused as preview-mismatch):
+```ts
+const wire = await binding.send.render(renderable, binding.carriage, expected);
+proposal.renderedPreview = await approvalPreview(summarize(renderable), binding, wire, renderable);
+const entry = { proposal, renderable, account, wire, wireDigest: wire.digest };
+proposal.intent.termsDigest = proposalTermsDigest(entry);
+```
+The projector refuses a binding without a `send.preview` function as
+unsupported-binding before the gate signs. The executor compares that preview byte for byte after wire validation and before
+mandate/approval work on every attempt, retry, resend and pre-dispatch re-evaluation.
+`checkEntry(entry, release)` runs the same content checks before an entry is published. Store
+the entry in the outbox only after it passes.
+Mismatch or parser exception means refused(preview-mismatch), with the same
+tamper-suspected and decision audit handling as wire-mismatch. Never substitute a
+free-text summary, HTML alternative or renderable-derived preview. Email includes
+To, Subject and decoded text/plain with footer (CRLF to LF only). Matrix uses body;
+Teams uses its card text block; Mastodon uses status; Discord includes content and
+embed footer. A channel whose wire names a destination puts it first (`Where it is sent:`, one
+`<label>: <identifier>` line each, blank line); after it, envelope carriages (email,
+Teams, native Matrix) start with the complete signed message, then the human text; Direct previews as the signed message itself.
+Preserve uncertain obligations when refusing a resend. Preview parsers must be pure,
+bounded, hostile-input hardened and throw ChannelParseError on refusal.
+
 Preserve the nine-step order and fail closed. Halt precedes proposal/mandate reads;
 proposal state never grants authority. Re-evaluate every queued item on control/mandate
 change, and recheck authority after asynchronous lookup/token waits. Supply the
@@ -24,8 +50,11 @@ Pre-delivery gate refusals settle as not-sent; preserve prior resend uncertainty
 requests already issued. The host must call
 onApprovalChange for every detected approval-store change to invalidate in-flight snapshots
 and re-evaluate queued items. Only verified owner
-approvals and controls enter their adapter seams. Exact wire and all action terms are
-approval-bound; a normal approval cannot override a prohibition or hard limit.
+approvals and controls enter their adapter seams. Verify controls with `lapsedLimits` and supply
+`accountRecord`, so the owner's disconnected accounts and switched-off actions are enforced. Exact wire and all action terms are
+approval-bound; a normal approval cannot override a prohibition or hard limit. A signed
+payload with model-written free text (`authorship` or `content`), or one that cannot be
+decoded, always needs a verified owner approval, even under an autonomous permission.
 
 Accounting and claims share a store-wide lock; attempting/uncertain committed amounts
 count as spent over the union of outbox and ledger. Require a signed currency for spend

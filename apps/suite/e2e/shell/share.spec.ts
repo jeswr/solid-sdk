@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { mkdir } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
@@ -29,10 +30,10 @@ test("add a contact as Editor, change role, remove and Undo", async ({ page }, i
   await audit(page, "restricted", info.project.name);
   await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Sage");
   await page.getByRole("option", { name: /Sage Brook/ }).click();
-  await dialog.getByRole("combobox", { name: "New person's role" }).click();
-  await page.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
-  const person = dialog.getByRole("listitem", { name: "https://example.org/sage#me", exact: true });
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  // Someone added from Contacts is listed by name.
+  const person = dialog.getByRole("listitem", { name: "Sage Brook", exact: true });
   await expect(person.getByRole("combobox")).toContainText("Editor");
   await audit(page, "added-editor", info.project.name);
   await person.getByRole("combobox").click();
@@ -49,22 +50,72 @@ test("add a contact as Editor, change role, remove and Undo", async ({ page }, i
   await expect(page.getByRole("button", { name: "Open share dialog" })).toBeFocused();
 });
 
-test("unsupported link option explains why and duration is disabled", async ({ page }, info) => {
+test("Enter chooses a single matching name for review before Share", async ({ page }) => {
+  const dialog = await open(page);
+  const search = dialog.getByRole("combobox", { name: "Add people", exact: true });
+  await search.fill("sage");
+  await expect(page.getByRole("option", { name: /Sage Brook/ })).toBeVisible();
+  await search.press("Enter");
+  const selected = dialog.getByRole("list", { name: "Selected people" });
+  await expect(selected).toContainText("Sage Brook");
+  await expect(search).toHaveValue("");
+  const role = dialog
+    .getByRole("listitem", { name: "Sage Brook", exact: true })
+    .getByRole("combobox");
+  await expect(role).toHaveCount(0);
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  await expect(role).toContainText("Viewer");
+  await expect(selected).toHaveCount(0);
+});
+
+test("unsupported link option and end dates explain why", async ({ page }, info) => {
   await page.goto("/dev/components/share-dialog");
   await page.getByLabel("Link sharing", { exact: true }).uncheck();
   await page.getByLabel("Expiring access", { exact: true }).uncheck();
   await page.getByRole("button", { name: "Open share dialog" }).click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog.getByRole("radio", { name: "1 day", exact: true })).toBeDisabled();
-  await expect(dialog.getByText("Not available on this storage", { exact: true })).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: "1 day", exact: true })).toHaveCount(0);
   await dialog.getByRole("combobox", { name: "General access", exact: true }).click();
   const link = page.getByRole("option", { name: "Anyone with the link", exact: true });
   await expect(link).toBeDisabled();
   await page.keyboard.press("Escape");
   await expect(
-    dialog.getByText("Link sharing isn't available on this storage.", { exact: true }),
+    dialog.getByText("Not available on this storage: “Anyone with the link” and end dates."),
   ).toBeVisible();
   await audit(page, "unsupported", info.project.name);
+});
+
+test("the reminder and Email stay beside Copy link after a quiet share", async ({ page }) => {
+  await page.goto("/dev/components/share-dialog");
+  await page.getByLabel("Notify people", { exact: true }).uncheck();
+  await page.getByRole("button", { name: "Open share dialog" }).click();
+  const dialog = page.getByRole("dialog", { name: "Share Project notes" });
+  await dialog.getByRole("combobox", { name: "Add people", exact: true }).fill("Sage");
+  await page.getByRole("option", { name: /Sage Brook/ }).click();
+  await dialog.getByRole("button", { name: "Share", exact: true }).click();
+  const reminder = dialog.getByText(/Sage Brook can open this, but isn't told/);
+  await expect(reminder).toBeInViewport({ ratio: 1 });
+  const email = dialog.getByRole("link", { name: "Email", exact: true });
+  await expect(email).toBeInViewport({ ratio: 1 });
+  const href = new URL((await email.getAttribute("href")) ?? "");
+  expect(href.protocol).toBe("mailto:");
+  expect(href.pathname).toBe("");
+  expect(href.searchParams.get("body")).toContain("https://suite.example.org/docs/d/project-notes");
+  await expect(dialog.getByRole("button", { name: "Copy link" })).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole("button", { name: "Done" })).toBeInViewport({ ratio: 1 });
+});
+
+test("the message about a public link leaves its role available immediately", async ({ page }) => {
+  const dialog = await open(page);
+  await dialog.getByRole("combobox", { name: "General access", exact: true }).click();
+  await page.getByRole("option", { name: "Anyone with the link", exact: true }).click();
+  const message = dialog.getByText("Anyone with the link now has access");
+  await expect(message).toBeInViewport();
+  const role = dialog.getByRole("combobox", { name: "General access role" });
+  await role.click({ timeout: 2_000 });
+  await expect(page.getByRole("option", { name: "Viewer", exact: true })).toBeVisible();
+  await expect(message).toBeVisible();
 });
 
 test("forbidden and offline preserve the list and disable changes", async ({ page }, info) => {
@@ -141,16 +192,17 @@ test("keyboard-only add and reflow at 320px", async ({ page }, info) => {
   await page.keyboard.type("https://example.org/fern#me");
   await page.keyboard.press("Enter");
   // Walk to the explicit grant action; selecting a person alone never writes access.
-  for (let index = 0; index < 12; index++) {
+  // Share stands at the end of the dialog, after the people who have access already.
+  for (let index = 0; index < 40; index++) {
     if (
       await page
-        .getByRole("button", { name: "Add", exact: true })
+        .getByRole("button", { name: "Share", exact: true })
         .evaluate((element) => element === document.activeElement)
     )
       break;
     await page.keyboard.press("Tab");
   }
-  await expect(page.getByRole("button", { name: "Add", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(
     page.getByRole("listitem", { name: "https://example.org/fern#me", exact: true }),

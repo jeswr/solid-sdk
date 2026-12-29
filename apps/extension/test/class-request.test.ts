@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Codex GPT-6
 //
 // Unit tests for the untrusted `requestAccess` payload parser (design §4.2). Every axis is
 // fail-closed: non-IRI classes dropped (empty → reject), no modes → reject, a bounded ISO-8601
@@ -7,6 +8,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MAX_GRANT_MS,
+  MAX_PURPOSE_LENGTH,
   normaliseAccessRequest,
   parseIso8601DurationMs,
 } from '../src/background/core/class-request';
@@ -94,6 +96,20 @@ describe('normaliseAccessRequest', () => {
     expect(r.durationMs).toBe(MAX_GRANT_MS);
     expect(r.expiresAt).toBe(NOW + MAX_GRANT_MS);
   });
+  it('keeps a purpose to one short line of visible text', () => {
+    const purposeOf = (purpose: string) => {
+      const r = normaliseAccessRequest(
+        { classes: ['https://x.example/C'], modes: ['read'], purpose, duration: 'P1D' },
+        NOW,
+      );
+      if ('error' in r) throw new Error(r.error);
+      return r.purpose;
+    };
+    expect(purposeOf('Plan \u202Eyour\n\tweek\u2069')).toBe('Plan your week');
+    expect(purposeOf('می\u200cخواهم 👩\u200d🍳')).toBe('می\u200cخواهم 👩\u200d🍳');
+    expect(purposeOf('\u202E\u200B')).toBeNull();
+    expect(purposeOf('😀'.repeat(300))).toBe(`${'😀'.repeat(MAX_PURPOSE_LENGTH - 1)}…`);
+  });
   it('nulls a blank/absent purpose', () => {
     const r = normaliseAccessRequest(
       { classes: ['https://x.example/C'], modes: ['read'], purpose: '   ', duration: 'P1D' },
@@ -101,5 +117,14 @@ describe('normaliseAccessRequest', () => {
     );
     if ('error' in r) throw new Error(r.error);
     expect(r.purpose).toBeNull();
+  });
+});
+
+it.each([
+  { classes: undefined },
+  { classes: [null, 42] },
+])('rejects an access request without any class IRI (%j)', ({ classes }) => {
+  expect(normaliseAccessRequest({ classes, modes: ['read'], duration: 'P1D' }, NOW)).toEqual({
+    error: 'requestAccess: at least one https: data-class IRI is required.',
   });
 });

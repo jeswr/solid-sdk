@@ -1,4 +1,5 @@
 /* AUTHORED-BY Codex GPT-6.1-Sol */
+/* AUTHORED-BY GPT-6.3 Astra */
 .tsk-heading-line,
 .tsk-group-header,
 .tsk-label-actions,
@@ -11,25 +12,23 @@
 .tsk-heading-line {
   flex-wrap: wrap;
 }
-.tsk-heading-line h1 {
-  overflow-wrap: anywhere;
-}
 .tsk-heading-line > .tsk-count {
   margin-inline-start: 0;
 }
-.tsk-label-actions {
+.tsk-label-actions ~ .tsk-view-tools {
   margin-inline-start: auto;
 }
 .tsk-date-subtitle {
   margin: 8px 0 0;
   color: var(--foreground-muted);
   font-size: var(--text-sm);
+  overflow-wrap: anywhere;
 }
 .tsk-view-group {
-  margin-block: 24px;
+  margin-block: 16px;
 }
 .tsk-group-header {
-  min-height: 44px;
+  min-height: 36px;
   margin-bottom: 4px;
   border-bottom: 1px solid var(--border);
 }
@@ -45,7 +44,8 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  min-height: 44px;
+  min-height: 36px;
+  padding: 0;
   border: 0;
   background: transparent;
   color: var(--foreground);
@@ -60,6 +60,10 @@
   padding-block: 8px;
   border-bottom: 1px solid var(--border);
   background: var(--background);
+}
+.tsk-week-controls {
+  flex-wrap: wrap;
+  gap: 4px;
 }
 .tsk-week-controls > span {
   flex: 1;
@@ -94,8 +98,8 @@
   display: grid;
   place-items: center;
   min-width: 44px;
-  min-height: 84px;
-  padding: 8px 4px;
+  min-height: 60px;
+  padding: 4px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
   background: transparent;
@@ -125,6 +129,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
+  min-height: 14px;
+  line-height: 14px;
   font-variant-numeric: tabular-nums;
 }
 .tsk-day-dot {
@@ -164,4 +170,77 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   padding: 12px;
+}
+
+.tsk-unread {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-block: 0 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 8px 12px;
+  background: var(--surface-2);
+}
+
+.tsk-date-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-3);
+  margin-block: var(--space-3);
+}
+.tsk-date-range label {
+  display: grid;
+  gap: var(--space-1);
+}
+.tsk-date-range select {
+  color: var(--foreground);
+  background: var(--background);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+}
+.tsk-date-range select:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+/* AUTHORED-BY Claude Opus 5.6 */
+.tsk-completed-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: 8px;
+  margin-block: 12px;
+}
+.tsk-completed-filters > .tsk-date-range {
+  min-width: 0;
+  margin-block: 0;
+}
+.tsk-completed-filters select {
+  max-width: 100%;
+}
+.tsk-week-controls > .tsk-date-range {
+  margin-block: 0;
+}
+/* A custom range's two fields take their own line. */
+.tsk-week-controls > .tsk-date-range:has(.suite-date-field) {
+  flex-basis: 100%;
+}
+@media (pointer: coarse) {
+  .tsk-group-header,
+  .tsk-group-toggle,
+  .tsk-date-range select {
+    min-height: 44px;
+  }
+}
+@media (max-width: 639px) {
+  /* The strip below already names the days. */
+  .tsk-week-controls > span {
+    color: transparent;
+    font-size: 0;
+  }
 }

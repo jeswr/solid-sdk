@@ -12,6 +12,7 @@ import {
   PROFILE_LOCK_WAIT_MS,
   PROVIDER_CALL_TIMEOUT_MS,
 } from "../../credentials/deadlines.js";
+import { needs } from "../../test-support/requires.js";
 import { CredentialError, HelperTokenProvider, runHelper } from "./credentials.js";
 
 vi.mock("node:child_process", () => ({ spawn: vi.fn() }));
@@ -183,6 +184,40 @@ describe("credential helper deadline budget", () => {
     expect(helper.kill).toHaveBeenCalledExactlyOnceWith("SIGKILL");
   });
 
+  it("a synchronous spawn refusal (a sandbox's EPERM) is a typed start failure with no deadline left", async () => {
+    // Node throws EPERM from spawn() itself rather than emitting "error" on the child.
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      throw Object.assign(new Error("spawn EPERM"), { code: "EPERM", syscall: "spawn" });
+    });
+    const result = await runHelper("/fixture/helper", [], request).catch((error) => error);
+    expect(result).toBeInstanceOf(CredentialError);
+    expect(result).toMatchObject({
+      code: "unavailable",
+      message: "the credential helper could not be started",
+    });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("any other synchronous spawn throw is passed through unchanged, not called a start failure", async () => {
+    const bug = Object.assign(new TypeError('The "file" argument must be of type string'), {
+      code: "ERR_INVALID_ARG_TYPE",
+    });
+    vi.mocked(spawn).mockImplementationOnce(() => {
+      throw bug;
+    });
+    const result = await runHelper("/fixture/helper", [], request).catch((error) => error);
+    expect(result).toBe(bug);
+    expect(result).not.toBeInstanceOf(CredentialError);
+    expect(vi.getTimerCount()).toBe(0);
+    for (const code of ["EACCES", "ENOENT", undefined]) {
+      const other = Object.assign(new Error(`spawn ${code}`), { code });
+      vi.mocked(spawn).mockImplementationOnce(() => {
+        throw other;
+      });
+      expect(await runHelper("/fixture/helper", [], request).catch((error) => error)).toBe(other);
+    }
+  });
+
   it("kills oversized output immediately and clears the deadline", async () => {
     const result = runHelper("/fixture/helper", [], request).catch((error) => error);
     helper.output("x".repeat(16 * 1024 + 1));
@@ -192,7 +227,8 @@ describe("credential helper deadline budget", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("lets a real fake helper finish its atomic rotated-token write on SIGTERM", async () => {
+  it("lets a real fake helper finish its atomic rotated-token write on SIGTERM", async (ctx) => {
+    await needs("spawn")(ctx);
     const { spawn: realSpawn } =
       await vi.importActual<typeof import("node:child_process")>("node:child_process");
     vi.mocked(spawn).mockImplementationOnce(realSpawn);
@@ -245,7 +281,8 @@ process.stdin.on("end", () => {
     }
   });
 
-  it("kills a real helper ignoring SIGTERM and never returns its late token", async () => {
+  it("kills a real helper ignoring SIGTERM and never returns its late token", async (ctx) => {
+    await needs("spawn")(ctx);
     const { spawn: realSpawn } =
       await vi.importActual<typeof import("node:child_process")>("node:child_process");
     vi.mocked(spawn).mockImplementationOnce(realSpawn);

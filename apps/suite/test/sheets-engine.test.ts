@@ -1,12 +1,17 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChartSpec, withCharts } from "../src/apps/sheets/lib/charts/spec";
 import type { Snapshot } from "../src/apps/sheets/lib/contract";
+import { setDateLocale } from "../src/lib/dates";
 
 const mock = vi.hoisted(() => {
   let data: Record<string, unknown>;
   let active = "data";
+  const formats: object[] = [];
   let handler: (event: {
     type: number;
     id: string;
@@ -16,7 +21,7 @@ const mock = vi.hoisted(() => {
   const events = new Map<string, () => void>();
   const selectionSubscription = { unsubscribe: vi.fn() };
   const sheetSubscription = { dispose: vi.fn() };
-  const range = { getRow: () => 2, getColumn: () => 1 };
+  const range = { getRow: () => 2, getColumn: () => 1, getHyperLinks: () => [] };
   const sheet = { getRange: vi.fn((cell: string) => cell), setActiveRange: vi.fn() };
   const subscription = { dispose: vi.fn() };
   let selection: string | null = "B2:C4";
@@ -27,10 +32,16 @@ const mock = vi.hoisted(() => {
     getActiveCell: vi.fn(() => range as typeof range | null),
     getSheetBySheetId: vi.fn((id: string) => (id === "data" ? sheet : null)),
     save: () => data,
+    getWorkbook: () => ({ getSnapshot: () => data }),
     getActiveSheet: () => ({
+      getSheet: () => ({ getColumnCount: () => 8 }),
       getSheetId: () => active,
       getSheetName: () => (data.sheets as Record<string, { name: string }>)[active]?.name,
-      getActiveRange: () => (selection === null ? null : { getA1Notation: () => selection }),
+      getActiveRange: () =>
+        selection === null
+          ? null
+          : { getA1Notation: () => selection, getCellStyleData: () => null },
+      getConditionalFormattingRules: () => formats,
     }),
     setEditable: vi.fn(),
     setActiveSheet: vi.fn((id: string) => {
@@ -68,10 +79,31 @@ const mock = vi.hoisted(() => {
   const interceptor = {
     interceptCommand: vi.fn(() => ({ dispose: vi.fn() })),
     interceptAfterCommand: vi.fn(() => ({ dispose: vi.fn() })),
+    intercept: vi.fn(() => ({ dispose: vi.fn() })),
+    getDefaultStyle: () => ({}),
+    getResources: () => data.resources,
+    getConfig: vi.fn(() => ({})),
+    setConfig: vi.fn(),
+    registerShortcut: vi.fn(() => ({ dispose: vi.fn() })),
+    writeCellInterceptor: { intercept: vi.fn(() => vi.fn()) },
   };
   const commandService = {
     registerCommand: vi.fn(() => ({ dispose: vi.fn() })),
+    onCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
     beforeCommandExecuted: vi.fn(() => ({ dispose: vi.fn() })),
+    syncExecuteCommand: vi.fn((_id: string, _params: object) => true),
+    executeCommand: vi.fn(async (_id: string, _params?: object) => true),
+  };
+  const clipboard = {
+    legacyPaste: vi.fn(async (_html?: string, _text?: string) => true),
+    paste: vi.fn(async () => true),
+  };
+  const bridge = {
+    dirty: false,
+    sheetId: "data" as string | undefined,
+    getEditorDirty: () => bridge.dirty,
+    getEditLocation: () => (bridge.sheetId ? { sheetId: bridge.sheetId } : null),
+    disableForceKeepVisible: vi.fn(),
   };
   const univer = {
     dispose: vi.fn(),
@@ -80,21 +112,39 @@ const mock = vi.hoisted(() => {
       get: (token: string) =>
         token === "command-service"
           ? commandService
-          : token === "selections"
-            ? {
-                // biome-ignore lint/style/useNamingConvention: Univer observable
-                selectionChanged$: {
-                  subscribe: (callback: () => void) => {
-                    events.set("selection", callback);
-                    return selectionSubscription;
-                  },
-                },
-              }
-            : interceptor,
+          : token === "editor-bridge"
+            ? bridge
+            : token === "clipboard"
+              ? clipboard
+              : token === "selections"
+                ? {
+                    getCurrentSelections: () => [
+                      {
+                        range: { startRow: 1, endRow: 1, startColumn: 2, endColumn: 2 },
+                        primary: null,
+                      },
+                    ],
+                    // biome-ignore lint/style/useNamingConvention: Univer observable
+                    selectionChanged$: {
+                      subscribe: (callback: () => void) => {
+                        events.set("selection", callback);
+                        return selectionSubscription;
+                      },
+                    },
+                  }
+                : token === "functions"
+                  ? { getSearchListByName: () => [], getSearchListByNameFirstLetter: () => [] }
+                  : token === "formula-data"
+                    ? { getArrayFormulaCellData: () => ({}), getArrayFormulaRange: () => ({}) }
+                    : interceptor,
     }),
   };
   return {
     api,
+    bridge,
+    clipboard,
+    formats,
+    commandService,
     workbook,
     sheet,
     range,
@@ -114,10 +164,26 @@ const mock = vi.hoisted(() => {
     preset: vi.fn((_options: unknown) => ({ plugins: ["core"] })),
     dataValidationPreset: vi.fn(() => ({ plugins: ["data-validation"] })),
     conditionalFormattingPreset: vi.fn(() => ({ plugins: ["conditional-formatting"] })),
+    hyperlinkPreset: vi.fn((_config: unknown) => ({ plugins: ["hyper-link"] })),
     mergeLocales: vi.fn((...values: object[]) => Object.assign({}, ...values)),
   };
 });
-vi.mock("@univerjs/preset-sheets-core", () => ({ UniverSheetsCorePreset: mock.preset }));
+vi.mock("@univerjs/preset-sheets-core", () => ({
+  UniverSheetsCorePreset: mock.preset,
+  SetDocInputStyleCommand: {
+    handler: (accessor: { get(token: string): unknown }) => accessor.get("typed-style"),
+  },
+  ILayoutService: "layout",
+  IShortcutService: "shortcuts",
+  IEditorService: "editors",
+  IEditorBridgeService: "editor-bridge",
+  ISheetClipboardService: "clipboard",
+  BaseFunction: class {},
+  FormulaDataModel: "formula-data",
+  NumberValueObject: class {},
+  IDescriptionService: "functions",
+  functionDate: [[class {}, "DATEVALUE"]],
+}));
 vi.mock("@univerjs/preset-sheets-core/locales/en-US", () => ({ default: { core: "Core" } }));
 vi.mock("@univerjs/preset-sheets-data-validation", () => ({
   UniverSheetsDataValidationPreset: mock.dataValidationPreset,
@@ -150,20 +216,38 @@ vi.mock("@univerjs/preset-sheets-filter/locales/en-US", () => ({ default: { filt
 vi.mock("@univerjs/preset-sheets-find-replace/locales/en-US", () => ({
   default: { find: "Find" },
 }));
+vi.mock("@univerjs/preset-sheets-hyper-link", () => ({
+  UniverSheetsHyperLinkPreset: mock.hyperlinkPreset,
+  InsertHyperLinkOperation: { id: "sheet.operation.insert-hyper-link" },
+  OpenHyperLinkEditPanelOperation: { id: "sheet.operation.open-hyper-link-edit-panel" },
+}));
+vi.mock("@univerjs/preset-sheets-hyper-link/locales/en-US", () => ({
+  default: { hyperlink: "Link" },
+}));
 vi.mock("@univerjs/core", async (original) => ({
   ...(await original<typeof import("@univerjs/core")>()),
   ICommandService: "command-service",
 }));
 vi.mock("@univerjs/sheets", () => ({
+  AFTER_CELL_EDIT: "after-cell-edit",
+  INTERCEPTOR_POINT: { CELL_CONTENT: "cell-content" },
   SheetInterceptorService: "sheet-interceptors",
   SheetsSelectionsService: "selections",
 }));
 vi.mock("@univerjs/presets", () => ({
+  defaultTheme: { gray: {} },
   CommandType: { MUTATION: 1 },
   createUniver: mock.create,
   LocaleType: { EN_US: "en-US" },
   mergeLocales: mock.mergeLocales,
 }));
+
+const view = vi.hoisted(() => ({ dispose: vi.fn() }));
+vi.mock("../src/apps/sheets/lib/engine/view", () => ({
+  gridView: vi.fn((_container, _api, _injector, current: () => unknown) => ({ ...view, current })),
+}));
+const completion = vi.hoisted(() => ({ dispose: vi.fn() }));
+vi.mock("../src/apps/sheets/lib/engine/complete", () => ({ completeFunctions: () => completion }));
 
 import { loadEngine } from "../src/apps/sheets/lib/engine";
 
@@ -205,6 +289,9 @@ describe("Univer engine adapter", () => {
       { sort: "Sort" },
       { filter: "Filter" },
       { find: "Find" },
+      { hyperlink: "Link" },
+      expect.objectContaining({ "sheets-ui": expect.anything() }),
+      {},
     );
     expect(mock.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -215,20 +302,50 @@ describe("Univer engine adapter", () => {
           { plugins: ["sort"] },
           { plugins: ["filter"] },
           { plugins: ["find-replace"] },
+          { plugins: ["hyper-link"] },
         ],
         locales: {
-          "en-US": {
+          "en-US": expect.objectContaining({
             core: "Core",
             dataValidation: "Data validation",
             conditionalFormatting: "Conditional formatting",
             sort: "Sort",
             filter: "Filter",
             find: "Find",
-          },
+            hyperlink: "Link",
+          }),
         },
       }),
     );
     engine.dispose();
+  });
+
+  it("checks every navigation target, including view-only clicks, and isolates the new tab", async () => {
+    const engine = await mount();
+    const config = mock.hyperlinkPreset.mock.calls[0]?.[0] as {
+      urlHandler: { navigateToOtherWebsite(url: string): void };
+    };
+    const open = vi.fn();
+    const assign = vi.fn();
+    vi.stubGlobal("window", { open, location: { assign } });
+    try {
+      engine.setReadOnly(true);
+      for (const url of ["javascript:alert(1)", "data:text/html,test", "file:///tmp/a", "bad"])
+        config.urlHandler.navigateToOtherWebsite(url);
+      expect(open).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
+      for (const url of ["https://example.org/", "http://example.org/"]) {
+        config.urlHandler.navigateToOtherWebsite(url);
+        expect(open).toHaveBeenLastCalledWith(url, "_blank", "noopener,noreferrer");
+      }
+      // A mail link hands off in place: a new tab for it can be left behind empty.
+      config.urlHandler.navigateToOtherWebsite("mailto:a@example.org");
+      expect(assign).toHaveBeenCalledWith("mailto:a@example.org");
+      expect(open).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      engine.dispose();
+    }
   });
 
   it.each([
@@ -330,7 +447,7 @@ describe("Univer engine adapter", () => {
     const engine = await mount();
     expect(mock.preset.mock.calls[0]?.[0]).toMatchObject({
       header: true,
-      toolbar: true,
+      toolbar: false,
       formulaBar: true,
       footer: { statisticBar: true },
     });
@@ -346,9 +463,10 @@ describe("Univer engine adapter", () => {
     engine.dispose();
     await mount(true);
     expect(mock.preset.mock.calls[1]?.[0]).toMatchObject({
-      header: false,
+      header: true,
       toolbar: false,
-      footer: { statisticBar: false, menus: false, zoomSlider: false },
+      formulaBar: true,
+      footer: { statisticBar: true, menus: false, zoomSlider: false },
     });
   });
 
@@ -435,6 +553,27 @@ describe("Univer engine adapter", () => {
     expect(change).toHaveBeenCalledOnce();
     engine.dispose();
   });
+});
+
+it("lets charts be drawn over the live cells, without a copy of the workbook", async () => {
+  const engine = await mount();
+  const saved = mock.workbook.save() as Snapshot;
+  expect(engine.peek?.()).toEqual(saved);
+  expect(engine.peek?.().sheets).toBe(saved.sheets);
+  engine.setCharts?.({ version: 1, entries: [] });
+  expect(engine.peek?.().charts).toEqual({ version: 1, entries: [] });
+  const first = engine.view?.() as unknown as { current(): unknown };
+  expect(first.current()).toBe(mock.workbook);
+  expect(engine.view?.()).toBe(first);
+  // A table that is pasted has its dates read in its own order, until the grid closes.
+  setDateLocale("en-GB");
+  const { legacyPaste } = mock.clipboard;
+  expect(await legacyPaste("", "1/2")).toBe(true);
+  setDateLocale(undefined);
+  engine.dispose();
+  expect(mock.clipboard.legacyPaste).not.toBe(legacyPaste);
+  expect(view.dispose).toHaveBeenCalledOnce();
+  expect(completion.dispose).toHaveBeenCalledOnce();
 });
 
 it("retains app chart specs on snapshots, CSV import and reload and exposes the current selection", async () => {
@@ -807,4 +946,424 @@ it("restores authoritative filter resources if a view-only engine omits them", a
   delete data.resources;
   expect(engine.snapshot().resources).toEqual(resources);
   engine.dispose();
+});
+
+// AUTHORED-BY Claude Fable 5.2
+describe("importing delimited files and workbook sheets", () => {
+  it("imports semicolon and tab files with typed number and boolean cells", async () => {
+    const engine = await mount();
+    engine.importCsv("Item;Count;Paid\nPen;3;true\nInk;1.50;false", { mode: "replace-active" });
+    const cells = () =>
+      (engine.snapshot().sheets as Record<string, { cellData: unknown }>).data?.cellData;
+    expect(cells()).toEqual({
+      0: { 0: { v: "Item", t: 1 }, 1: { v: "Count", t: 1 }, 2: { v: "Paid", t: 1 } },
+      1: { 0: { v: "Pen", t: 1 }, 1: { v: 3, t: 2 }, 2: { v: 1, t: 3 } },
+      2: {
+        0: { v: "Ink", t: 1 },
+        1: { v: 1.5, t: 2, s: { n: { pattern: "0.00" } } },
+        2: { v: 0, t: 3 },
+      },
+    });
+    engine.importCsv("a,b\tc\n1,5\t2", { mode: "replace-active", delimiter: "\t" });
+    expect(cells()).toEqual({
+      0: { 0: { v: "a,b", t: 1 }, 1: { v: "c", t: 1 } },
+      1: { 0: { v: "1,5", t: 1 }, 1: { v: 2, t: 2 } },
+    });
+    expect(engine.exportCsv()).toBe('"a,b",c\r\n"1,5",2\r\n');
+    // An empty file clears the sheet and keeps its dimensions.
+    engine.importCsv("", { mode: "replace-active" });
+    expect(cells()).toEqual({});
+    expect((engine.snapshot().sheets as Record<string, unknown>).data).toMatchObject({
+      rowCount: 5,
+      columnCount: 4,
+    });
+    engine.dispose();
+  });
+
+  it("appends workbook sheets with unique names, own formula groups and one change", async () => {
+    const engine = await mount();
+    const change = vi.fn();
+    engine.onChange(change);
+    const source = {
+      id: "new",
+      name: "Imported",
+      sheetOrder: ["sheet1", "gone", "sheet2", "sheet3", "sheet4"],
+      sheets: {
+        sheet1: {
+          id: "sheet1",
+          name: "DATA",
+          rowCount: 2000,
+          columnCount: 40,
+          cellData: {
+            0: { 0: { v: 1, t: 2, f: "=1", si: "sheet1-f0" }, 1: { v: 1, t: 2, si: "sheet1-f0" } },
+            1: { 0: { v: "Bold", t: 1, s: { bl: 1 } } },
+          },
+          mergeData: [{ startRow: 3, endRow: 4, startColumn: 0, endColumn: 1 }],
+        },
+        sheet2: { id: "sheet2", name: "data", cellData: {} },
+        sheet3: { id: "sheet3", name: "  " },
+        sheet4: { id: "sheet4" },
+      },
+    } as unknown as Snapshot;
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 4, leftOut: [] });
+    const saved = engine.snapshot() as unknown as {
+      sheetOrder: string[];
+      sheets: Record<string, Record<string, unknown>>;
+    };
+    const [existing, first, second, third, fourth] = saved.sheetOrder as [
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    expect(saved.sheetOrder).toHaveLength(5);
+    expect(existing).toBe("data");
+    expect(new Set(saved.sheetOrder).size).toBe(5);
+    expect(saved.sheetOrder.map((id) => saved.sheets[id]?.name)).toEqual([
+      "Data",
+      "DATA (2)",
+      "data (3)",
+      "Imported sheet",
+      "Imported sheet (2)",
+    ]);
+    expect(saved.sheets[first]).toEqual({
+      id: first,
+      name: "DATA (2)",
+      rowCount: 2000,
+      columnCount: 40,
+      cellData: {
+        0: {
+          0: { v: 1, t: 2, f: "=1", si: `${first}-sheet1-f0` },
+          1: { v: 1, t: 2, si: `${first}-sheet1-f0` },
+        },
+        1: { 0: { v: "Bold", t: 1, s: { bl: 1 } } },
+      },
+      mergeData: [{ startRow: 3, endRow: 4, startColumn: 0, endColumn: 1 }],
+    });
+    expect(saved.sheets[second]).toMatchObject({ rowCount: 1000, columnCount: 26, cellData: {} });
+    expect(saved.sheets[third]).toMatchObject({ id: third, cellData: {} });
+    expect(saved.sheets[fourth]).toMatchObject({ id: fourth, rowCount: 1000 });
+    // The source workbook is left as it was read.
+    expect((source.sheets as Record<string, { id: string }>).sheet1?.id).toBe("sheet1");
+    expect(engine.activeSheet()).toEqual({ id: first, name: "DATA (2)" });
+    await Promise.resolve();
+    expect(change).toHaveBeenCalledOnce();
+    expect(
+      engine.importSheets?.({ sheetOrder: ["gone"], sheets: {} } as unknown as Snapshot),
+    ).toEqual({ status: "imported", sheets: 0, leftOut: [] });
+    await Promise.resolve();
+    expect(change).toHaveBeenCalledOnce();
+    engine.dispose();
+  });
+
+  it("refuses workbook sheets while view-only or while comments load", async () => {
+    const source = { sheetOrder: ["a"], sheets: { a: { id: "a", name: "A" } } } as Snapshot;
+    for (const [option, reason] of [
+      [{ readOnly: true }, "read-only"],
+      [{ commentsLoading: true }, "comments-loading"],
+    ] as const) {
+      const engine = await (await loadEngine())({} as HTMLElement, {
+        snapshot: initial(),
+        dark: false,
+        compact: true,
+        ...option,
+      });
+      expect(engine.importSheets?.(source)).toEqual({ status: "blocked", reason });
+      expect(engine.snapshot()).toEqual(initial());
+      engine.dispose();
+    }
+  });
+
+  it("rewrites formulas that refer to an imported sheet it had to rename", async () => {
+    const engine = await mount();
+    const source = {
+      sheetOrder: ["a", "b"],
+      sheets: {
+        // Clashes with the open workbook's "Data", so it becomes "data (2)".
+        a: { id: "a", name: "data", cellData: { 0: { 0: { v: 1, t: 2 } } } },
+        b: {
+          id: "b",
+          name: "Sums",
+          cellData: {
+            0: {
+              0: { v: 2, t: 2, f: "=data!A1*2" },
+              1: { v: 2, t: 2, f: "='DATA'!A1&\"data!A1\"", si: "f1" },
+              2: { v: 3, t: 2, f: "=SUM(Data!A1:A3)+Sums!A1+Other!B2" },
+              3: { v: 4, t: 2, f: "=mydata!A1+[1]data!A1" },
+              4: { v: "Text", t: 1 },
+            },
+          },
+        },
+      },
+    } as unknown as Snapshot;
+    expect(engine.importSheets?.(source)).toEqual({ status: "imported", sheets: 2, leftOut: [] });
+    const saved = engine.snapshot() as unknown as {
+      sheetOrder: string[];
+      sheets: Record<string, { name: string; cellData: Record<number, Record<number, object>> }>;
+    };
+    const [, a, b] = saved.sheetOrder as [string, string, string];
+    expect([a, b].map((id) => saved.sheets[id]?.name)).toEqual(["data (2)", "Sums"]);
+    // Every spelling of the renamed sheet follows it; strings and other sheets stay as written.
+    expect(saved.sheets[b]?.cellData[0]).toEqual({
+      0: { v: 2, t: 2, f: "='data (2)'!A1*2" },
+      1: { v: 2, t: 2, f: "='data (2)'!A1&\"data!A1\"", si: `${b}-f1` },
+      2: { v: 3, t: 2, f: "=SUM('data (2)'!A1:A3)+Sums!A1+Other!B2" },
+      3: { v: 4, t: 2, f: "=mydata!A1+[1]data!A1" },
+      4: { v: "Text", t: 1 },
+    });
+    expect(saved.sheets[a]?.cellData[0]?.[0]).toEqual({ v: 1, t: 2 });
+    engine.dispose();
+  });
+
+  it("refuses an import that would take the workbook past the Excel limits", async () => {
+    const { LIMITS } = await import("../src/apps/sheets/lib/xlsx/common");
+    const engine = await mount();
+    const change = vi.fn();
+    engine.onChange(change);
+    // The open workbook has one sheet and two filled cells.
+    const sheets = (count: number) => {
+      const order = Array.from({ length: count }, (_, i) => `s${i}`);
+      return {
+        sheetOrder: order,
+        sheets: Object.fromEntries(order.map((id) => [id, { id, name: id }])),
+      } as unknown as Snapshot;
+    };
+    expect(engine.importSheets?.(sheets(LIMITS.sheets))).toEqual({
+      status: "blocked",
+      reason: "too-many-sheets",
+    });
+    const cells = (count: number) =>
+      ({
+        sheetOrder: ["big"],
+        sheets: {
+          big: { id: "big", name: "Big", cellData: { 0: new Array(count).fill({ v: 1 }) } },
+        },
+      }) as unknown as Snapshot;
+    expect(engine.importSheets?.(cells(LIMITS.cells - 1))).toEqual({
+      status: "blocked",
+      reason: "too-many-cells",
+    });
+    expect(engine.snapshot()).toEqual(initial());
+    await Promise.resolve();
+    expect(change).not.toHaveBeenCalled();
+    // Exactly at the limits is still accepted.
+    expect(engine.importSheets?.(sheets(LIMITS.sheets - 1))).toEqual({
+      status: "imported",
+      sheets: LIMITS.sheets - 1,
+      leftOut: [],
+    });
+    engine.dispose();
+    const fresh = await mount();
+    expect(fresh.importSheets?.(cells(LIMITS.cells - 2))).toEqual({
+      status: "imported",
+      sheets: 1,
+      leftOut: [],
+    });
+    fresh.dispose();
+  });
+});
+
+it.each([
+  { readOnly: false, dropped: true },
+  { readOnly: true, dropped: false },
+])("leaves a reader's typing to the locked grid while comments load: %o", async ({
+  readOnly,
+  dropped,
+}) => {
+  mock.commandService.beforeCommandExecuted.mockClear();
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+    commentsLoading: true,
+    readOnly,
+  });
+  const guards = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
+    (command: { id: string }) => void,
+  ][];
+  const type = () => {
+    for (const [guard] of guards) guard({ id: "sheet.command.set-range-values" });
+  };
+  if (dropped) expect(type).toThrow();
+  else expect(type).not.toThrow();
+  expect(mock.workbook.setEditable).toHaveBeenLastCalledWith(false);
+  engine.dispose();
+});
+
+it("hides the whole row of the selected cell", async () => {
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+  });
+  const before = mock.commandService.beforeCommandExecuted.mock.calls as unknown as [
+    (command: { id: string }) => void,
+  ][];
+  for (const [listener] of before) listener({ id: "sheet.command.set-rows-hidden" });
+  expect(mock.commandService.syncExecuteCommand).toHaveBeenLastCalledWith(
+    "sheet.operation.set-selections",
+    expect.objectContaining({
+      selections: [
+        expect.objectContaining({
+          range: { startRow: 1, endRow: 1, startColumn: 0, endColumn: 7, rangeType: 1 },
+        }),
+      ],
+    }),
+  );
+  engine.dispose();
+});
+
+describe("text still being typed in a cell", () => {
+  const Editor = "sheet.operation.set-cell-edit-visible";
+  const show = (visible: boolean) =>
+    mock.emit({ type: 2, id: Editor, params: { visible } as never });
+  const type = () => mock.emit({ type: 1, id: "doc.mutation.rich-text-editing" });
+  /** Closes the editor as Univer does: the value is in the workbook before the command returns. */
+  const closing = (write = true) =>
+    mock.commandService.syncExecuteCommand.mockImplementation(() => {
+      if (write) mock.emit(mutation);
+      show(false);
+      return true;
+    });
+  beforeEach(() => {
+    mock.bridge.dirty = false;
+    mock.bridge.sheetId = "data";
+    mock.workbook.setActiveSheet("data");
+    vi.clearAllMocks();
+    closing();
+  });
+
+  it("puts it in the workbook and tells the save queue before returning, once", async () => {
+    const engine = await mount();
+    const changed = vi.fn();
+    const typing = vi.fn();
+    engine.onChange(changed);
+    const stop = engine.onTyping?.(typing);
+    expect(engine.commitEdit?.()).toBe(false);
+    expect(mock.commandService.syncExecuteCommand).not.toHaveBeenCalled();
+    show(true);
+    // Opened, but nothing typed yet.
+    expect(typing).not.toHaveBeenCalled();
+    type();
+    type();
+    expect(typing.mock.calls).toEqual([[true]]);
+    expect(engine.commitEdit?.()).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledWith("here");
+    expect(typing.mock.calls).toEqual([[true], [false]]);
+    expect(mock.commandService.syncExecuteCommand).toHaveBeenCalledWith(Editor, {
+      unitId: "book",
+      visible: false,
+    });
+    expect(mock.bridge.disableForceKeepVisible).toHaveBeenCalledOnce();
+    expect(mock.workbook.setActiveSheet).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(engine.commitEdit?.()).toBe(false);
+    stop?.();
+    show(true);
+    type();
+    expect(typing).toHaveBeenCalledTimes(2);
+    engine.dispose();
+    expect(engine.commitEdit?.()).toBe(false);
+  });
+
+  it("counts a cell emptied with Backspace, and says nothing was typed in one only opened", async () => {
+    const engine = await mount();
+    const typing = vi.fn();
+    engine.onTyping?.(typing);
+    mock.bridge.dirty = true;
+    show(true);
+    expect(typing).toHaveBeenCalledWith(true);
+    show(false);
+    mock.bridge.dirty = false;
+    show(true);
+    closing(false);
+    expect(engine.commitEdit?.()).toBe(false);
+    engine.dispose();
+  });
+
+  it("goes back to the edited cell's sheet first, which Univer needs to write at once", async () => {
+    const engine = await mount();
+    show(true);
+    type();
+    mock.workbook.setActiveSheet("other");
+    mock.workbook.setActiveSheet.mockClear();
+    engine.commitEdit?.();
+    expect(mock.workbook.setActiveSheet).toHaveBeenCalledWith("data");
+    show(true);
+    mock.bridge.sheetId = undefined;
+    mock.workbook.setActiveSheet.mockClear();
+    engine.commitEdit?.();
+    expect(mock.workbook.setActiveSheet).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it("commits before a lock would refuse it, and never for a reader", async () => {
+    const engine = await mount();
+    const changed = vi.fn();
+    engine.onChange(changed);
+    show(true);
+    type();
+    engine.setCommentsLoading?.(true);
+    expect(changed).toHaveBeenCalledOnce();
+    engine.setCommentsLoading?.(false);
+    show(true);
+    type();
+    engine.setReadOnly(true);
+    expect(changed).toHaveBeenCalledTimes(2);
+    const typing = vi.fn();
+    engine.onTyping?.(typing);
+    show(true);
+    type();
+    expect(typing).not.toHaveBeenCalled();
+    engine.dispose();
+  });
+
+  it("forgets it when another workbook is loaded", async () => {
+    const engine = await mount();
+    const typing = vi.fn();
+    show(true);
+    type();
+    engine.onTyping?.(typing);
+    engine.load(initial());
+    expect(typing.mock.calls).toEqual([[false]]);
+    expect(engine.commitEdit?.()).toBe(false);
+    engine.dispose();
+  });
+
+  it("gives the formula editor time to finish when it is closed straight after", async () => {
+    vi.useFakeTimers();
+    try {
+      const engine = await mount();
+      show(true);
+      type();
+      engine.commitEdit?.();
+      engine.dispose();
+      expect(mock.univer.dispose).not.toHaveBeenCalled();
+      vi.runAllTimers();
+      expect(mock.univer.dispose).toHaveBeenCalledOnce();
+      const next = await mount();
+      show(true);
+      next.commitEdit?.();
+      vi.runAllTimers();
+      next.dispose();
+      expect(mock.univer.dispose).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+// It opened an empty panel, with a small + to find, on a sheet with no rules yet.
+it("goes straight to a new conditional format where a sheet has none to look through", async () => {
+  const engine = await mount();
+  const panel = "sheet.operation.open.conditional.formatting.panel";
+  await engine.run?.("conditionalFormatting");
+  expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 3 });
+  mock.formats.push({});
+  await engine.run?.("conditionalFormatting");
+  expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
+  mock.formats.length = 0;
 });

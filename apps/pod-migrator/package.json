@@ -15,15 +15,23 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --coverage",
     "test:css": "node test/css/run.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:live": "playwright test --config=playwright.live.config.ts"
   },
   "dependencies": {
+    "@jeswr/app-session": "workspace:*",
     "@jeswr/app-shell": "workspace:*",
     "@jeswr/fetch-rdf": "workspace:*",
     "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/pod-access": "workspace:*",
-    "@jeswr/solid-auth-core": "workspace:*",
+    "@jeswr/pod-auth": "workspace:*",
+    "@jeswr/pod-export": "workspace:*",
+    "@jeswr/pod-type-index": "workspace:*",
+    "@jeswr/rdf-serialize": "workspace:*",
     "@jeswr/storage-capabilities": "workspace:*",
+    "@jeswr/storage-client": "workspace:*",
+    "@jeswr/suite-ui": "workspace:*",
+    "@rdfjs/wrapper": "0.34.0",
     "@solid/object": "0.6.0",
     "n3": "2.0.3",
     "react": "19.2.7",
@@ -43,11 +51,10 @@
     "jsdom": "26.1.0",
     "tailwindcss": "4.3.1",
     "typescript": "5.7.3",
-    "vite": "7.3.5",
-    "vitest": "4.1.10",
-    "@vitest/coverage-v8": "4.1.10",
-    "@playwright/test": "1.60.0",
-    "@solid/community-server": "7.2.0",
-    "@rdfjs/wrapper": "0.34.0"
+    "vite": "8.1.7",
+    "vitest": "4.1.12",
+    "@vitest/coverage-v8": "4.1.12",
+    "@playwright/test": "1.61.1",
+    "@solid/community-server": "7.2.0"
   }
 }

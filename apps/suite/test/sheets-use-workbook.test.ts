@@ -1,12 +1,18 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenedWorkbook, WorkbookService } from "../src/apps/sheets/lib/contract";
-import { WorkbookConflictError, WorkbookNotFoundError } from "../src/apps/sheets/lib/contract";
+import {
+  PrivateWorkbookError,
+  WorkbookConflictError,
+  WorkbookNotFoundError,
+} from "../src/apps/sheets/lib/contract";
 import { pendingSaves } from "../src/apps/sheets/lib/pending-saves";
 import { createWorkbookService } from "../src/apps/sheets/lib/workbook";
 import { act, deferred, h, mount } from "./drive-ui-dom";
-import { harness, snapshot } from "./sheets-workbook-helpers";
+import { harness, snapshot, WEBID } from "./sheets-workbook-helpers";
 
 const context = vi.hoisted(() => ({ service: null as WorkbookService | null }));
 vi.mock("../src/apps/sheets/state/service", () => ({
@@ -30,6 +36,79 @@ async function setup(online = true) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("workbook editor lifecycle", () => {
+  it("keeps a later edit when an earlier copy finishes", async () => {
+    const { book } = await setup(false);
+    const editor = await mount(h(Editor, { container: book.container }));
+    await act(() => {
+      state.scheduleSave(() => snapshot("First"));
+      state.refuse();
+    });
+    const finish = state.discardAfterCopy();
+    const entry = pendingSaves.get(book.container, WEBID);
+    if (!entry) throw new Error("Missing writer");
+    await act(() => {
+      entry.setReadOnly(false);
+      state.scheduleSave(() => snapshot("Second"));
+    });
+    await act(() => {
+      expect(finish()).toBe(false);
+    });
+    expect(state.isUnsaved()).toBe(true);
+    const again = state.discardAfterCopy();
+    await act(() => {
+      state.scheduleSave(() => snapshot("Third"));
+      expect(again()).toBe(false);
+      expect(state.isUnsaved()).toBe(true);
+      expect(state.discardAfterCopy()()).toBe(true);
+    });
+    expect(state.isUnsaved()).toBe(false);
+    await editor.unmount();
+  });
+
+  it("keeps a published restore successful when the follow-up reload fails", async () => {
+    const { book, service } = await setup();
+    const editor = await mount(h(Editor, { container: book.container }));
+    const open = vi.spyOn(service, "open");
+    open.mockRejectedValueOnce(new Error("offline"));
+    const restored = { ...snapshot("Restored"), id: crypto.randomUUID() };
+    await act(async () => {
+      await expect(state.restore(restored)).resolves.toBeUndefined();
+    });
+    expect(state.workbook?.snapshot.id).toBe(restored.id);
+    await editor.unmount();
+  });
+
+  // AUTHORED-BY Claude Opus 5.5
+  it("discards the superseded co-editing log after a published restore (sst-kk7a)", async () => {
+    const { book, service } = await setup();
+    const editor = await mount(h(Editor, { container: book.container }));
+    const discard = vi.spyOn(service, "discardLog").mockRejectedValueOnce(new Error("offline"));
+    const restored = { ...snapshot("Restored"), id: crypto.randomUUID() };
+    await act(async () => {
+      await state.restore(restored);
+    });
+    expect(discard).toHaveBeenCalledWith(book.container, book.snapshot.id);
+    // Restoring under the same instance id keeps its log.
+    await act(async () => {
+      await state.restore({ ...snapshot("Again"), id: restored.id });
+    });
+    expect(discard).toHaveBeenCalledTimes(1);
+    // A service without discardLog restores all the same.
+    const { discardLog: _, ...rest } = service;
+    context.service = rest as WorkbookService;
+    await editor.unmount();
+    const again = await mount(h(Editor, { container: book.container }));
+    const id = state.workbook?.snapshot.id;
+    await act(async () => {
+      await expect(
+        state.restore({ ...snapshot("Third"), id: crypto.randomUUID() }),
+      ).resolves.toBeUndefined();
+    });
+    expect(state.workbook?.snapshot.id).not.toBe(id);
+    expect(discard).toHaveBeenCalledTimes(1);
+    await again.unmount();
+  });
+
   it("opens and reloads a shared route using the recipient's distinct storage root", async () => {
     const { book, options, service } = await setup(false);
     const ownerEntry = pendingSaves.acquire(service, book);
@@ -63,10 +142,10 @@ describe("workbook editor lifecycle", () => {
     });
     shared.mockRejectedValueOnce(new WorkbookNotFoundError(book.container));
     await act(() => state.retryOpen());
-    expect(pendingSaves.get(book.container)).toBe(ownerEntry);
+    expect(pendingSaves.get(book.container, WEBID)).toBe(ownerEntry);
     expect(ownerEntry.dirty).toBe(true);
     await editor.unmount();
-    pendingSaves.drop(book.container);
+    pendingSaves.drop(book.container, WEBID);
   });
   it("reuses offline pending edits on reopen and saves them after navigating away again", async () => {
     const { service, book } = await setup(false);
@@ -89,9 +168,9 @@ describe("workbook editor lifecycle", () => {
     await second.unmount();
     vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
     window.dispatchEvent(new Event("online"));
-    await pendingSaves.get(book.container)?.flush();
+    await pendingSaves.get(book.container, WEBID)?.flush();
     expect((await service.open(book.container)).snapshot).toEqual(local);
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   });
 
   it("reopens a detached conflict and supports load theirs, keep mine and discard", async () => {
@@ -189,7 +268,7 @@ describe("workbook editor lifecycle", () => {
     });
     await late.unmount();
     await act(() => waiting.resolve(book));
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   });
 
   it("ignores a late failed open and permits a read without an attached writer", async () => {
@@ -202,7 +281,7 @@ describe("workbook editor lifecycle", () => {
     await act(() => waiting.reject(new Error("Late failure")));
     open.mockResolvedValue(book);
     expect(await state.reload()).toEqual(book.snapshot);
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   });
 
   it("validates pending entries on reopen and drops deleted workbooks instead of showing cached data", async () => {
@@ -210,12 +289,12 @@ describe("workbook editor lifecycle", () => {
     const editor = await mount(h(Editor, { container: book.container }));
     await act(() => state.scheduleSave(() => snapshot("Offline\nedit")));
     await editor.unmount();
-    expect(pendingSaves.get(book.container)?.dirty).toBe(true);
+    expect(pendingSaves.get(book.container, WEBID)?.dirty).toBe(true);
     await service.remove(book.container);
     const reopened = await mount(h(Editor, { container: book.container }));
     expect(state.error).toBeInstanceOf(WorkbookNotFoundError);
     expect(state.workbook).toBeNull();
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
     const save = vi.spyOn(service, "save");
     vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(true);
     window.dispatchEvent(new Event("online"));
@@ -236,8 +315,8 @@ describe("workbook editor lifecycle", () => {
     entry.setOnline(false);
     entry.schedule(() => snapshot("Newer\nedit"));
     await act(() => waiting.reject(new WorkbookNotFoundError(book.container)));
-    expect(pendingSaves.get(book.container)).toBe(entry);
-    pendingSaves.drop(book.container);
+    expect(pendingSaves.get(book.container, WEBID)).toBe(entry);
+    pendingSaves.drop(book.container, WEBID);
   });
 
   it.each([
@@ -248,7 +327,7 @@ describe("workbook editor lifecycle", () => {
     const local = snapshot("Offline\nedit");
     await act(() => state.scheduleSave(() => local));
     await first.unmount();
-    const pending = pendingSaves.get(book.container);
+    const pending = pendingSaves.get(book.container, WEBID);
     setHook((call) =>
       call.method === "GET" && call.url.endsWith("workbook.json")
         ? new Response(null, { status })
@@ -257,7 +336,7 @@ describe("workbook editor lifecycle", () => {
     const reopened = await mount(h(Editor, { container: book.container }));
     expect(state.error).toMatchObject({ name: "WorkbookNotFoundError", reason: "forbidden" });
     expect(state.workbook).toBeNull();
-    expect(pendingSaves.get(book.container)).toBe(pending);
+    expect(pendingSaves.get(book.container, WEBID)).toBe(pending);
     expect(pending?.workbook.snapshot).toEqual(local);
     expect(pending?.dirty).toBe(true);
     const closing = new Event("beforeunload", { cancelable: true });
@@ -272,9 +351,32 @@ describe("workbook editor lifecycle", () => {
     window.dispatchEvent(new Event("online"));
     await pending?.flush();
     expect((await service.open(book.container)).snapshot).toEqual(local);
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
   });
 
+  it("resumes a paused edit only through the session that obtained the new grant", async () => {
+    const { service, book } = await setup();
+    const first = await mount(h(Editor, { container: book.container }));
+    const old = vi.spyOn(service, "resumeWriting");
+    const pending = snapshot("Kept here");
+    await act(() => {
+      state.scheduleSave(() => pending);
+      state.refuse();
+    });
+    await first.unmount();
+    const resumeWriting = vi.fn();
+    context.service = { ...service, resumeWriting };
+    const next = await mount(h(Editor, { container: book.container }));
+    try {
+      expect(old).not.toHaveBeenCalled();
+      expect(resumeWriting).toHaveBeenCalledWith(book.container);
+      await act(() => state.flush());
+      expect((await service.open(book.container)).snapshot).toEqual(pending);
+    } finally {
+      await next.unmount();
+      pendingSaves.drop(book.container, WEBID);
+    }
+  });
   it("keeps pending edits when loading their version is forbidden", async () => {
     const { book, setHook } = await setup(false);
     const editor = await mount(h(Editor, { container: book.container }));
@@ -289,13 +391,13 @@ describe("workbook editor lifecycle", () => {
       await expect(state.reload()).rejects.toMatchObject({ reason: "forbidden" });
     });
     expect(state.error).toMatchObject({ reason: "forbidden" });
-    expect(pendingSaves.get(book.container)?.dirty).toBe(true);
+    expect(pendingSaves.get(book.container, WEBID)?.dirty).toBe(true);
     await editor.unmount();
-    expect(pendingSaves.get(book.container)?.workbook.snapshot).toEqual(local);
+    expect(pendingSaves.get(book.container, WEBID)?.workbook.snapshot).toEqual(local);
     const closing = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(closing);
     expect(closing.defaultPrevented).toBe(true);
-    pendingSaves.drop(book.container);
+    pendingSaves.drop(book.container, WEBID);
   });
 
   it("drops pending data if loading their version discovers deletion, while retaining other read failures", async () => {
@@ -307,13 +409,13 @@ describe("workbook editor lifecycle", () => {
     await act(async () => {
       await expect(state.reload()).rejects.toBe(transient);
     });
-    expect(pendingSaves.get(book.container)).toBeDefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeDefined();
     await service.remove(book.container);
     await act(async () => {
       await expect(state.reload()).rejects.toBeInstanceOf(WorkbookNotFoundError);
     });
     expect(state.error).toBeInstanceOf(WorkbookNotFoundError);
-    expect(pendingSaves.get(book.container)).toBeUndefined();
+    expect(pendingSaves.get(book.container, WEBID)).toBeUndefined();
     await editor.unmount();
   });
 });
@@ -337,8 +439,8 @@ it("suppresses detached pending saves when re-opening reveals view-only access",
   });
   await editor.unmount();
   expect(save).not.toHaveBeenCalled();
-  expect(pendingSaves.get(book.container)?.dirty).toBe(true);
-  pendingSaves.drop(book.container);
+  expect(pendingSaves.get(book.container, WEBID)?.dirty).toBe(true);
+  pendingSaves.drop(book.container, WEBID);
 });
 
 it("retains edits, title and unload protection through repeated view-only navigation after a 403", async () => {
@@ -361,7 +463,7 @@ it("retains edits, title and unload protection through repeated view-only naviga
     expect(state.readOnly).toBe(true);
     expect(state.workbook?.snapshot).toEqual(local);
     expect(state.metadata?.title).toBe("Unsaved title");
-    expect(pendingSaves.get(book.container)?.dirty).toBe(true);
+    expect(pendingSaves.get(book.container, WEBID)?.dirty).toBe(true);
     const closing = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(closing);
     expect(closing.defaultPrevented).toBe(true);
@@ -373,8 +475,8 @@ it("retains edits, title and unload protection through repeated view-only naviga
     await reopened.unmount();
   }
   expect(save).toHaveBeenCalledTimes(1);
-  expect(pendingSaves.get(book.container)?.dirty).toBe(true);
-  pendingSaves.drop(book.container);
+  expect(pendingSaves.get(book.container, WEBID)?.dirty).toBe(true);
+  pendingSaves.drop(book.container, WEBID);
 });
 
 it.each([
@@ -401,7 +503,7 @@ it.each([
   });
   expect(state.readOnly).toBe(true);
   await first.unmount();
-  const pending = pendingSaves.get(book.container);
+  const pending = pendingSaves.get(book.container, WEBID);
   const view = await mount(h(Editor, { container: book.container }));
   expect(state.readOnly).toBe(true);
   expect(state.workbook?.snapshot).toEqual(local);
@@ -416,7 +518,7 @@ it.each([
   expect(state.readOnly).toBe(false);
   expect(state.workbook?.snapshot).toEqual(local);
   expect(state.metadata?.title).toBe("Retained title");
-  expect(pendingSaves.get(book.container)).toBe(pending);
+  expect(pendingSaves.get(book.container, WEBID)).toBe(pending);
   await act(async () => {
     if (!online) {
       await state.retry();
@@ -436,4 +538,140 @@ it.each([
   });
   expect((await service.open(book.container)).snapshot).toEqual(snapshot("Writable again"));
   await writable.unmount();
+});
+
+/** Bob, who is shown Alice's private workbook. */
+async function guest(fetchAs: (allowed: typeof fetch) => typeof fetch) {
+  const pod = await setup();
+  const grants: { revoke: ReturnType<typeof vi.fn> }[] = [];
+  const grantResource = vi.fn(async (_url: string) => {
+    const grant = { revoke: vi.fn() };
+    grants.push(grant);
+    return grant;
+  });
+  const sessionFetch = vi.fn<typeof fetch>(fetchAs(pod.options.fetch));
+  context.service = createWorkbookService({
+    ...pod.options,
+    podRoot: "https://pod.example/bob/",
+    webId: "https://pod.example/bob/profile/card#me",
+    fetch: sessionFetch,
+    publicFetch: async () => new Response(null, { status: 401 }),
+    grantResource,
+  });
+  return { ...pod, grants, grantResource, sessionFetch };
+}
+
+it("keeps a newer grant when an older account read is denied", async () => {
+  const late = deferred<Response>();
+  let first = true;
+  const { book, grants } = await guest((allowed) => (input, init) => {
+    if (!first) return allowed(input, init);
+    first = false;
+    return late.promise;
+  });
+  const editor = await mount(h(Editor, { container: book.container }));
+  expect(state.error).toBeInstanceOf(PrivateWorkbookError);
+  // The first account read is still in flight when consent is given again.
+  await act(() => state.openWithAccount?.());
+  await act(() => state.openWithAccount?.());
+  await vi.waitFor(() => expect(state.workbook?.snapshot).toEqual(book.snapshot));
+  await act(async () => {
+    late.resolve(new Response(null, { status: 403 }));
+    await vi.waitFor(() => expect(grants[0]?.revoke).toHaveBeenCalled());
+  });
+  expect(grants[1]?.revoke).not.toHaveBeenCalled();
+  await act(async () => {
+    await state.reload();
+  });
+  expect(state.workbook?.account).toBe(true);
+  expect(grants).toHaveLength(2);
+  await editor.unmount();
+});
+
+it.each([
+  ["missing (404/410)", async () => new Response(null, { status: 404 })],
+  [
+    "a network failure",
+    async () => {
+      throw new TypeError("Failed to fetch");
+    },
+  ],
+])("revokes the grant when the account read fails as %s", async (_label, failure) => {
+  const { book, grants, sessionFetch } = await guest(() => failure);
+  const editor = await mount(h(Editor, { container: book.container }));
+  await act(() => state.openWithAccount?.());
+  await vi.waitFor(() => expect(grants[0]?.revoke).toHaveBeenCalledOnce());
+  expect(state.error).not.toBeInstanceOf(PrivateWorkbookError);
+  // The revoked grant is forgotten: a retry reads anonymously again.
+  sessionFetch.mockClear();
+  await act(async () => state.retryOpen());
+  expect(state.error).toBeInstanceOf(PrivateWorkbookError);
+  expect(sessionFetch).not.toHaveBeenCalled();
+  expect(grants[0]?.revoke).toHaveBeenCalledOnce();
+  await editor.unmount();
+});
+
+it("asks for the workbook's folder, and nothing else, within the consent click", async () => {
+  const { book, grantResource } = await guest((allowed) => allowed);
+  const editor = await mount(h(Editor, { container: book.container }));
+  await act(async () => {
+    const opening = state.openWithAccount?.();
+    // Dispatched synchronously inside the click, before any await.
+    expect(grantResource.mock.calls).toEqual([[book.container]]);
+    await opening;
+  });
+  await vi.waitFor(() => expect(state.workbook?.snapshot).toEqual(book.snapshot));
+  expect(state.openWithAccount).toBeUndefined();
+  await editor.unmount();
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it.each([
+  ["deleted", (container: string) => new WorkbookNotFoundError(container)],
+  ["no longer shared", () => new PrivateWorkbookError("denied")],
+])("shows edits still waiting when the owner's spreadsheet is %s", async (_why, failure) => {
+  const { book, options } = await setup();
+  const guest = createWorkbookService({
+    ...options,
+    podRoot: "https://pod.example/bob/",
+    webId: "https://pod.example/bob/profile/card#me",
+  });
+  context.service = guest;
+  vi.spyOn(guest, "openShared").mockRejectedValue(failure(book.container));
+  const held = pendingSaves.acquire(guest, { ...book, account: true });
+  held.setOnline(false);
+  const edit = snapshot("Bob's last words");
+  held.schedule(() => edit);
+  const editor = await mount(h(Editor, { container: book.container }));
+  expect(state.error).toBeUndefined();
+  expect(state.workbook?.snapshot).toEqual(edit);
+  expect([state.readOnly, state.stranded, state.lostEditing, state.isUnsaved()]).toEqual([
+    true,
+    true,
+    true,
+    true,
+  ]);
+  await act(() => state.discard());
+  expect(state.isUnsaved()).toBe(false);
+  await editor.unmount();
+  pendingSaves.drop(book.container, guest.webId);
+});
+
+it("asks its writer to take someone else's save, and to show it", async () => {
+  const { book, service } = await setup();
+  const editor = await mount(h(Editor, { container: book.container }));
+  const entry = pendingSaves.get(book.container, WEBID);
+  if (!entry) throw new Error("Missing writer");
+  const refresh = vi.spyOn(entry, "refresh").mockRejectedValueOnce(new Error("offline"));
+  const catchUp = vi.spyOn(entry, "catchUp");
+  const show = vi.fn();
+  await act(async () => {
+    state.refresh('"2"');
+    state.catchUp(show);
+  });
+  expect(refresh).toHaveBeenCalledWith('"2"');
+  expect(catchUp).toHaveBeenCalledWith(show);
+  expect(show).not.toHaveBeenCalled();
+  expect(service).toBe(context.service);
+  await editor.unmount();
 });

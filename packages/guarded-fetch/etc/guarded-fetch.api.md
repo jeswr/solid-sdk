@@ -65,6 +65,9 @@ export function isLoopbackAddress(address: string): boolean;
 export function isPublicAddress(address: string, allowLoopback: boolean): boolean;
 
 // @public
+export function isWithinPodRoot(podRoot: string, url: string, options?: PodScopeOptions): boolean;
+
+// @public
 export function isWithinPodScope(base: string, url: string, options?: PodScopeOptions): boolean;
 
 // @public
@@ -95,6 +98,9 @@ export interface PodScopeOptions {
 }
 
 // @public
+export function readBoundedText(response: Response, maxBytes: number, signal?: AbortSignal): Promise<string>;
+
+// @public
 export function redactUserinfo(value: string): string;
 
 // @public
@@ -120,6 +126,18 @@ export interface ResolvedAddress {
     readonly address: string;
     // (undocumented)
     readonly family: number;
+}
+
+// @public
+export class ResponseBodyLimitError extends RangeError {
+    constructor();
+}
+
+// @public
+export class ResponseBodyTooLargeError extends SsrfError {
+    constructor(message: string, responseOk: boolean);
+    // (undocumented)
+    readonly responseOk: boolean;
 }
 
 // @public

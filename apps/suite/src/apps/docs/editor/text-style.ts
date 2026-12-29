@@ -9,6 +9,7 @@ import {
 } from "@tiptap/extension-text-style";
 import { type CommandProps, Extension } from "@tiptap/react";
 import { INDENT_STEP_PT, indentFromMargin, indentLevel, STYLE_RULES } from "../lib/editor/styles";
+import { styledText } from "./page-ink";
 
 function attributes(keys: (keyof typeof STYLE_RULES)[]) {
   return Object.fromEntries(
@@ -46,6 +47,9 @@ export const textStyleExtensions = [
         consuming: false,
         getAttrs: (element: HTMLElement) => (element.hasAttribute("style") ? {} : false),
       }));
+    },
+    addMarkView() {
+      return styledText;
     },
   }),
   ...[

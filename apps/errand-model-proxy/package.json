@@ -1,0 +1,24 @@
+{
+  "x-authored-by": "Codex GPT-6.2 Sol (Errand real erl-proxyapp)",
+  "name": "@jeswr/app-errand-model-proxy",
+  "version": "0.0.1",
+  "private": true,
+  "description": "The Errand Anthropic Messages proxy.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "pnpm -w exec tsc -p apps/errand-model-proxy/tsconfig.build.json",
+    "typecheck": "pnpm -w exec tsc -p apps/errand-model-proxy/tsconfig.json --noEmit",
+    "lint": "pnpm -w exec biome check apps/errand-model-proxy",
+    "test": "pnpm -w exec vitest run --root apps/errand-model-proxy",
+    "build:vercel": "node scripts/build-vercel-output.mjs"
+  },
+  "dependencies": {
+    "@jeswr/agent-model-anthropic": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1"
+  }
+}

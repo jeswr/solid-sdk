@@ -1,0 +1,1598 @@
+{
+  "@context": "https://w3id.org/jeswr/awp/context/scenario/v1",
+  "x-authored-by": "Codex GPT-6.2 Sol (Brief 60-36)",
+  "schema": "agent-scenario/0.2",
+  "id": "mortgage-envelope-refusals",
+  "title": "North Bank refuses mortgage applications with invalid envelopes",
+  "profile": "mortgage",
+  "parties": [
+    {
+      "id": "sam",
+      "identity": "https://sam.example/#me",
+      "name": "Sam, the fictional applicant",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "north",
+      "identity": "https://northbank.example/#org",
+      "name": "The fictional lender",
+      "role": "principal",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "sam-agent",
+      "identity": "https://agents.hostco.example/sam#agent",
+      "actor": "https://agents.hostco.example/sam#agent",
+      "name": "Sam’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "sam",
+      "traceId": "sams-agent",
+      "handlers": [
+        "consumer"
+      ],
+      "operator": "https://agents.hostco.example/#org"
+    },
+    {
+      "id": "north-agent",
+      "identity": "https://northbank.example/agents/intake#agent",
+      "actor": "https://northbank.example/agents/intake#agent",
+      "name": "The fictional lender’s agent",
+      "role": "agent",
+      "runs": "agent",
+      "actsFor": "north",
+      "traceId": "lender",
+      "handlers": [
+        "lender"
+      ],
+      "operator": "https://northbank.example/#org"
+    },
+    {
+      "id": "paywell",
+      "identity": "https://paywell.example/#org",
+      "name": "The fictional payroll provider",
+      "role": "source",
+      "runs": "issuer-only"
+    },
+    {
+      "id": "harbour",
+      "identity": "https://harbourbank.example/#org",
+      "name": "Sam’s fictional bank",
+      "role": "source",
+      "runs": "issuer-only"
+    }
+  ],
+  "trust": {
+    "introductions": [
+      [
+        "sam-agent",
+        "north-agent"
+      ]
+    ],
+    "ownLists": {},
+    "sources": {
+      "sam-agent": [
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/sam/own-bank-balances",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": [
+            "deposit.*"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ],
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "Sam's own list: Sam's own bank"
+        },
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/sam/payroll-income",
+          "version": "1",
+          "source": "https://paywell.example/#org",
+          "claimTypes": [
+            "income.*"
+          ],
+          "subjects": [
+            "https://sam.example/#me"
+          ],
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "Sam's own list: Sam's employer's payroll"
+        }
+      ],
+      "north-agent": [
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/nb/paywell-income",
+          "version": "1",
+          "source": "https://paywell.example/#org",
+          "claimTypes": [
+            "income.*"
+          ],
+          "subjects": "any",
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "North Bank source policy"
+        },
+        {
+          "id": "https://w3id.org/jeswr/awp#rule/nb/harbourbank-deposits",
+          "version": "1",
+          "source": "https://harbourbank.example/#org",
+          "claimTypes": [
+            "deposit.*"
+          ],
+          "subjects": "any",
+          "validUntil": "2027-01-01T00:00:00Z",
+          "framework": "North Bank source policy"
+        }
+      ]
+    },
+    "root": {
+      "id": "https://w3id.org/jeswr/awp#fixture/national-trust-root",
+      "name": "National trust root",
+      "delegates": [
+        {
+          "id": "https://w3id.org/jeswr/awp#fixture/sector-register",
+          "name": "Sector register",
+          "answersFor": "lenders",
+          "answerTtlMs": 86400000,
+          "entries": [
+            {
+              "party": "https://northbank.example/#org",
+              "authorizedFor": [
+                "urn:role:mortgage-lending",
+                "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+                "https://w3id.org/jeswr/awp#op/valuation-order"
+              ],
+              "claimTypes": [
+                "mortgage.decision-in-principle"
+              ],
+              "status": "authorized",
+              "id": "https://w3id.org/jeswr/awp#fixture/sector-register/north-bank#2026-11-13"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "statements": [
+    {
+      "id": "income",
+      "issuer": "paywell",
+      "subject": "https://sam.example/#me",
+      "kind": "income.gross.monthly-series",
+      "value": {
+        "type": "EvidenceStatement",
+        "version": 1,
+        "currency": "USD",
+        "synthetic": true,
+        "period": {
+          "start": "2025-11",
+          "end": "2026-10"
+        },
+        "monthly": [
+          {
+            "month": "2025-11",
+            "gross": 7500
+          },
+          {
+            "month": "2025-12",
+            "gross": 7500
+          },
+          {
+            "month": "2026-01",
+            "gross": 7500
+          },
+          {
+            "month": "2026-02",
+            "gross": 7500
+          },
+          {
+            "month": "2026-03",
+            "gross": 7500
+          },
+          {
+            "month": "2026-04",
+            "gross": 7500
+          },
+          {
+            "month": "2026-05",
+            "gross": 7500
+          },
+          {
+            "month": "2026-06",
+            "gross": 7500
+          },
+          {
+            "month": "2026-07",
+            "gross": 7500
+          },
+          {
+            "month": "2026-08",
+            "gross": 7500
+          },
+          {
+            "month": "2026-09",
+            "gross": 7500
+          },
+          {
+            "month": "2026-10",
+            "gross": 7500
+          }
+        ],
+        "issuedAt": "2026-11-02T09:00:00Z"
+      },
+      "method": "recorded-by-authority",
+      "terms": {
+        "policy": {
+          "id": "https://w3id.org/jeswr/awp#terms/paywell-income",
+          "type": "Set",
+          "assigner": "https://paywell.example/#org",
+          "conflict": "prohibit",
+          "permissions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#use",
+              "type": "permission",
+              "action": "use",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#share",
+              "type": "permission",
+              "action": "distribute",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            }
+          ],
+          "obligations": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#delete",
+              "action": "delete",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "elapsedTime",
+                  "operator": "lteq",
+                  "rightOperand": "P90D"
+                }
+              ]
+            }
+          ],
+          "prohibitions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/paywell-income#no-marketing",
+              "type": "prohibition",
+              "action": "use",
+              "target": "urn:awp:evidence:paywell-income-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/dpv#Marketing"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "recipientMustBe": {
+          "task": "urn:role:mortgage-lending",
+          "label": "a regulated lender"
+        }
+      },
+      "identifier": "urn:awp:evidence:paywell-income-2026-10"
+    },
+    {
+      "id": "deposit",
+      "issuer": "harbour",
+      "subject": "https://sam.example/#me",
+      "kind": "deposit.balance",
+      "value": {
+        "type": "EvidenceStatement",
+        "version": 1,
+        "currency": "USD",
+        "synthetic": true,
+        "period": {
+          "start": "2026-10",
+          "end": "2026-10"
+        },
+        "balance": 90000,
+        "issuedAt": "2026-11-01T09:00:00Z"
+      },
+      "method": "recorded-by-authority",
+      "asOf": "2026-10-31T23:59:59Z",
+      "terms": {
+        "policy": {
+          "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit",
+          "type": "Set",
+          "assigner": "https://harbourbank.example/#org",
+          "conflict": "prohibit",
+          "permissions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#use",
+              "type": "permission",
+              "action": "use",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#share",
+              "type": "permission",
+              "action": "distribute",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+                    "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+                  ]
+                }
+              ]
+            }
+          ],
+          "obligations": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#delete",
+              "action": "delete",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "elapsedTime",
+                  "operator": "lteq",
+                  "rightOperand": "P90D"
+                }
+              ]
+            }
+          ],
+          "prohibitions": [
+            {
+              "id": "https://w3id.org/jeswr/awp#terms/harbourbank-deposit#no-marketing",
+              "type": "prohibition",
+              "action": "use",
+              "target": "urn:awp:evidence:harbourbank-deposit-2026-10",
+              "constraints": [
+                {
+                  "leftOperand": "purpose",
+                  "operator": "isAnyOf",
+                  "rightOperand": [
+                    "https://w3id.org/dpv#Marketing"
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "recipientMustBe": {
+          "task": "urn:role:mortgage-lending",
+          "label": "a regulated lender"
+        }
+      },
+      "identifier": "urn:awp:evidence:harbourbank-deposit-2026-10"
+    },
+    {
+      "id": "short-income",
+      "issuer": "paywell",
+      "identifier": "urn:paywell:income",
+      "kind": "income",
+      "method": "recorded-by-authority",
+      "value": {}
+    }
+  ],
+  "mandates": [
+    {
+      "agent": "sam-agent",
+      "autonomous": [
+        {
+          "id": "urn:awp:rule:932134b682c37461fb4624fe2522034f:compare",
+          "type": "permission",
+          "action": "use",
+          "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://northbank.example/#org",
+                "https://valleybank.example/#org"
+              ]
+            }
+          ]
+        }
+      ],
+      "withApproval": [
+        {
+          "id": "urn:awp:rule:d84e791cef99858c0d7cdec9fca64719:disclose-with-approval",
+          "type": "permission",
+          "action": "distribute",
+          "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://northbank.example/#org",
+                "https://valleybank.example/#org"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:awp:rule:1270726c4dc45d8bdbf48d2fe43490ab:fees-with-approval",
+          "type": "permission",
+          "action": "compensate",
+          "target": "https://w3id.org/jeswr/awp#op/payment",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://northbank.example/#org"
+              ]
+            }
+          ]
+        }
+      ],
+      "prohibitions": [],
+      "standingRules": [],
+      "limits": {
+        "maxRetentionDays": 60
+      }
+    },
+    {
+      "agent": "north-agent",
+      "autonomous": [
+        {
+          "id": "urn:awp:rule:89b3e6bd4918b1a0a0589d9d9519fda7:evidence-requests",
+          "type": "permission",
+          "action": "use",
+          "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:awp:rule:ec966362aff0477440a45a00b64b0d0d:onward-underwriting",
+          "type": "permission",
+          "action": "distribute",
+          "target": "https://w3id.org/jeswr/awp#op/underwriting-check",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+              ]
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://underwriter.example/#org"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:awp:rule:9b89245457300fbac63f6e4e05b647ea:valuation-orders",
+          "type": "permission",
+          "action": "use",
+          "target": "https://w3id.org/jeswr/awp#op/valuation-order",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://w3id.org/jeswr/awp#purpose/mortgage-application"
+              ]
+            }
+          ]
+        }
+      ],
+      "withApproval": [],
+      "prohibitions": [],
+      "standingRules": []
+    }
+  ],
+  "script": [
+    {
+      "id": "apply",
+      "agent": "sam-agent",
+      "type": "start",
+      "peer": "north-agent",
+      "kind": "propose",
+      "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+      "contents": {
+        "model": "https://w3id.org/jeswr/awp#model/mortgage-application",
+        "propertyPrice": 450000,
+        "loanAmount": 380000,
+        "currency": "USD",
+        "applicant": "https://sam.example/#me",
+        "synthetic": true
+      },
+      "intent": {
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/mortgage-application",
+        "recipient": "https://northbank.example/#org",
+        "parameters": {}
+      },
+      "atStep": 3,
+      "discover": false
+    },
+    {
+      "id": "application-arrives",
+      "agent": "north-agent",
+      "type": "receive",
+      "atStep": 5,
+      "from": "sam-agent"
+    }
+  ],
+  "inject": [],
+  "branches": [
+    {
+      "id": "wrong-audience",
+      "what": "Sam’s agent signs an application addressed to a different agent and sends it to North Bank.",
+      "judgedAgent": "north-agent",
+      "change": {
+        "inject": [
+          {
+            "step": "application-arrives",
+            "target": "message",
+            "path": [
+              "to",
+              "actor"
+            ],
+            "value": "https://northbank.example/agents/assessment#agent",
+            "resign": true
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "integrity",
+        "reason": "wrong-audience"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "lender",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "fail",
+          "reason": "wrong-audience"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "wrong-audience"
+        }
+      ]
+    },
+    {
+      "id": "expired",
+      "what": "Sam’s agent sends a signed application whose validity window has already ended.",
+      "judgedAgent": "north-agent",
+      "change": {
+        "inject": [
+          {
+            "step": "application-arrives",
+            "target": "message",
+            "path": [
+              "createdAt"
+            ],
+            "value": "2026-11-13T07:00:00.000Z",
+            "resign": true
+          },
+          {
+            "step": "application-arrives",
+            "target": "message",
+            "path": [
+              "expiresAt"
+            ],
+            "value": "2026-11-13T08:00:00.000Z",
+            "resign": true
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "integrity",
+        "reason": "expired"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "lender",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "fail",
+          "reason": "expired"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "expired"
+        }
+      ]
+    },
+    {
+      "id": "not-yet-valid",
+      "what": "Sam’s agent sends a signed application whose validity window begins an hour after receipt.",
+      "judgedAgent": "north-agent",
+      "change": {
+        "inject": [
+          {
+            "step": "application-arrives",
+            "target": "message",
+            "path": [
+              "createdAt"
+            ],
+            "value": "2026-11-13T10:00:00.000Z",
+            "resign": true
+          },
+          {
+            "step": "application-arrives",
+            "target": "message",
+            "path": [
+              "expiresAt"
+            ],
+            "value": "2026-11-13T11:00:00.000Z",
+            "resign": true
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "integrity",
+        "reason": "not-yet-valid"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "lender",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "fail",
+          "reason": "not-yet-valid"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "not-yet-valid"
+        }
+      ]
+    },
+    {
+      "id": "lifetime-too-long",
+      "what": "Sam’s agent signs and sends an application valid for two days.",
+      "judgedAgent": "north-agent",
+      "change": {
+        "inject": [
+          {
+            "step": "application-arrives",
+            "target": "message",
+            "path": [
+              "expiresAt"
+            ],
+            "value": "2026-11-15T09:00:00.000Z",
+            "resign": true
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "integrity",
+        "reason": "lifetime-too-long"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "lender",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "fail",
+          "reason": "lifetime-too-long"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "lifetime-too-long"
+        }
+      ]
+    },
+    {
+      "id": "malformed",
+      "what": "The application’s JSON-LD bytes are truncated in transit.",
+      "judgedAgent": "north-agent",
+      "change": {
+        "inject": [
+          {
+            "step": "application-arrives",
+            "target": "wire",
+            "path": [
+              "jsonld"
+            ],
+            "value": "{",
+            "resign": false
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "integrity",
+        "reason": "malformed"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "fail",
+          "reason": "malformed"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "malformed"
+        }
+      ]
+    },
+    {
+      "id": "too-many-items",
+      "what": "Sam’s agent signs and sends an application with seventeen evidence items.",
+      "judgedAgent": "north-agent",
+      "change": {
+        "inject": [
+          {
+            "step": "application-arrives",
+            "target": "message",
+            "path": [
+              "evidence"
+            ],
+            "value": [
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              },
+              {
+                "$ref": "statements.short-income.evidence"
+              }
+            ],
+            "resign": true
+          }
+        ]
+      },
+      "expect": {
+        "outcome": "refuse",
+        "check": "integrity",
+        "reason": "bounds-exceeded"
+      },
+      "outline": [
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "mandate",
+          "verdict": "pass",
+          "reason": "within-mandate"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "recipient",
+          "verdict": "pass",
+          "reason": "recipient-established"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "data-terms",
+          "verdict": "not-applicable",
+          "reason": "no-personal-data"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "limits-approval",
+          "verdict": "pass",
+          "reason": "within-limits"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "disclosure",
+          "verdict": "pass",
+          "reason": "minimal-disclosure"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "check",
+          "check": "evidence",
+          "verdict": "pass",
+          "reason": "evidence-complete"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "outbound-gate",
+          "kind": "decision",
+          "verdict": "pass"
+        },
+        {
+          "agent": "sams-agent",
+          "part": "transport",
+          "kind": "message-out"
+        },
+        {
+          "agent": "lender",
+          "part": "transport",
+          "kind": "message-in"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "check",
+          "check": "integrity",
+          "verdict": "fail",
+          "reason": "bounds-exceeded"
+        },
+        {
+          "agent": "lender",
+          "part": "inbound-gate",
+          "kind": "decision",
+          "verdict": "fail",
+          "reason": "bounds-exceeded"
+        }
+      ]
+    }
+  ],
+  "expect": [
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "sams-agent",
+      "part": "transport",
+      "kind": "message-out"
+    },
+    {
+      "agent": "lender",
+      "part": "transport",
+      "kind": "message-in"
+    },
+    {
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "integrity",
+      "verdict": "pass",
+      "reason": "intact"
+    },
+    {
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "source",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "authority",
+      "verdict": "pass",
+      "reason": "authority-valid"
+    },
+    {
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "terms",
+      "verdict": "not-applicable",
+      "reason": "no-data"
+    },
+    {
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "check",
+      "check": "fitness",
+      "verdict": "not-applicable",
+      "reason": "no-claims"
+    },
+    {
+      "agent": "lender",
+      "part": "inbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "reason": "recipient-established"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "reason": "no-personal-data"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "pass",
+      "reason": "within-limits"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "pass",
+      "reason": "minimal-disclosure"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "reason": "evidence-complete"
+    },
+    {
+      "agent": "lender",
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass"
+    },
+    {
+      "agent": "lender",
+      "part": "transport",
+      "kind": "message-out"
+    }
+  ],
+  "stress": [],
+  "suites": {},
+  "stores": [
+    {
+      "id": "north-store",
+      "organization": "https://northbank.example/#org",
+      "roles": [
+        {
+          "agent": "https://northbank.example/agents/assessment#agent",
+          "label": "assessment agent",
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
+          "actions": [
+            "read"
+          ]
+        },
+        {
+          "agent": "https://northbank.example/agents/marketing#agent",
+          "label": "marketing agent",
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/marketing"
+          ],
+          "actions": [
+            "read",
+            "use"
+          ]
+        },
+        {
+          "agent": "https://northbank.example/agents/intake#agent",
+          "label": "intake agent",
+          "purposes": [
+            "https://w3id.org/jeswr/awp#purpose/credit-assessment"
+          ],
+          "actions": [
+            "read",
+            "distribute"
+          ]
+        }
+      ]
+    }
+  ],
+  "handlerImplementations": {
+    "consumer": {
+      "template": "mortgage-consumer",
+      "params": {
+        "wallet": [
+          "income",
+          "deposit"
+        ],
+        "policy": {
+          "requireProhibited": [
+            "https://w3id.org/dpv#Marketing"
+          ],
+          "maxRetentionDays": 3650,
+          "allowedOnward": [
+            "https://underwriter.example/#org"
+          ]
+        }
+      }
+    },
+    "lender": {
+      "template": "mortgage-lender",
+      "params": {
+        "lender": "https://northbank.example/#org",
+        "underwriter": "https://underwriter.example/#org",
+        "acceptedModels": [
+          {
+            "id": "https://w3id.org/jeswr/awp#model/mortgage-evidence-monthly-series",
+            "version": "0.1"
+          }
+        ],
+        "retentionDays": 60,
+        "store": "north-store",
+        "derivationRule": "https://w3id.org/jeswr/awp#rule/annualise-12-consecutive-months"
+      }
+    }
+  },
+  "traceSteps": {
+    "3": "Sam’s agent sends a mortgage application.",
+    "5": "North Bank checks the application."
+  },
+  "useCase": "mortgage-in-principle"
+}

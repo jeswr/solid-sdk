@@ -1,0 +1,100 @@
+# Made by @jeswr/concord-models from https://jeswr.org/ns/profiles/calendar 1.0.0, without its rule classes. Do not edit.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://jeswr.org/ns/profiles/calendar> a owl:Ontology;
+    owl:versionIRI <https://jeswr.org/ns/profiles/calendar/1.0.0>;
+    owl:versionInfo "1.0.0";
+    owl:priorVersion <https://jeswr.org/ns/profiles/calendar/0.1.0>;
+    owl:incompatibleWith <https://jeswr.org/ns/profiles/calendar/0.1.0>;
+    <http://purl.org/dc/terms/title> "Calendar and tasks"@en;
+    <http://purl.org/dc/terms/description> "Calendars, events and to-do items kept in a person’s Solid pod. The terms come from the Solid Scheduling vocabulary and its core, schema.org and Dublin Core, except the time zone of an event, which the Suite Calendar app adds. This says which of them a file that follows this profile has, and in what form."@en;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/bibliographicCitation> "Calendar and tasks. Version 1.0.0. https://jeswr.org/ns/profiles/calendar";
+    <http://purl.org/dc/terms/issued> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/license> <https://creativecommons.org/licenses/by/4.0/>;
+    <http://purl.org/dc/terms/modified> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    <http://purl.org/dc/terms/type> <http://www.w3.org/ns/dx/prof/Profile>;
+    <http://purl.org/vocab/vann/preferredNamespacePrefix> "calendar";
+    <http://purl.org/vocab/vann/preferredNamespaceUri> "https://jeswr.org/ns/profiles/calendar#"^^<http://www.w3.org/2001/XMLSchema#anyURI>.
+<http://purl.org/dc/terms/title> a owl:DatatypeProperty;
+    rdfs:label "title"@en.
+<http://purl.org/dc/terms/description> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/created> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/bibliographicCitation> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/issued> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/license> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/modified> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/type> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespacePrefix> a owl:AnnotationProperty.
+<http://purl.org/vocab/vann/preferredNamespaceUri> a owl:AnnotationProperty.
+<https://w3id.org/jeswr/sectors/scheduling#Calendar> a owl:Class;
+    rdfs:label "Calendar (older address)"@en;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource>.
+<https://w3id.org/jeswr/sectors/scheduling#description> a owl:DatatypeProperty;
+    rdfs:label "description (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#organizer> a owl:ObjectProperty;
+    rdfs:label "organizer (older address)"@en.
+<http://www.w3.org/ns/shacl#severity> a owl:AnnotationProperty.
+<http://www.w3.org/ns/shacl#targetClass> a owl:AnnotationProperty.
+<https://jeswr.org/ns/sectors/scheduling#Calendar> a owl:Class;
+    rdfs:label "Calendar"@en.
+<https://schema.org/color> a owl:DatatypeProperty;
+    rdfs:label "colour"@en.
+<https://w3id.org/jeswr/sectors/scheduling#summary> a owl:DatatypeProperty;
+    rdfs:label "summary (older address)"@en.
+<https://jeswr.org/ns/sectors/scheduling#CalendarEvent> a owl:Class;
+    rdfs:label "Calendar event"@en.
+<https://jeswr.org/ns/sectors/scheduling#timeZone> a owl:DatatypeProperty;
+    rdfs:label "time zone"@en.
+<https://schema.org/description> a owl:DatatypeProperty;
+    rdfs:label "description"@en.
+<https://schema.org/identifier> a owl:DatatypeProperty;
+    rdfs:label "identifier"@en.
+<https://schema.org/location> a owl:DatatypeProperty;
+    rdfs:label "location"@en.
+<https://schema.org/name> a owl:DatatypeProperty;
+    rdfs:label "name"@en.
+<https://w3id.org/jeswr/sectors/scheduling#RecurrenceRule> a owl:Class;
+    rdfs:label "Recurrence rule (older address)"@en;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#InformationResource>.
+<https://w3id.org/jeswr/sectors/scheduling#until> a owl:DatatypeProperty;
+    rdfs:label "until (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#count> a owl:DatatypeProperty;
+    rdfs:label "count (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#interval> a owl:DatatypeProperty;
+    rdfs:label "interval (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#frequency> a owl:DatatypeProperty;
+    rdfs:label "frequency (older address)"@en.
+<https://jeswr.org/ns/profiles/calendar#FrequencyValue> a rdfs:Datatype;
+    <http://purl.org/dc/terms/created> "2026-12-23"^^<http://www.w3.org/2001/XMLSchema#date>;
+    rdfs:label "repeat frequency"@en;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/calendar>;
+    <http://purl.org/dc/terms/provenance> "calendar-and-tasks#1";
+    <http://www.w3.org/2004/02/skos/core#definition> "How often something repeats: every day, week, month or year."@en;
+    owl:equivalentClass [
+  a rdfs:Datatype;
+  owl:oneOf ("DAILY" "WEEKLY" "MONTHLY" "YEARLY")
+].
+<https://w3id.org/jeswr/sectors/scheduling#Task> a owl:Class;
+    rdfs:label "Task (older address)"@en;
+    rdfs:subClassOf <https://w3id.org/jeswr/core#Activity>.
+<https://w3id.org/jeswr/sectors/scheduling#completed> a owl:DatatypeProperty;
+    rdfs:label "completed (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#completedAt> a owl:DatatypeProperty;
+    rdfs:label "completed at (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#dueTime> a owl:DatatypeProperty;
+    rdfs:label "due time (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#startTime> a owl:DatatypeProperty;
+    rdfs:label "start time (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#inCalendar> a owl:ObjectProperty;
+    rdfs:label "in calendar (older address)"@en.
+<https://w3id.org/jeswr/sectors/scheduling#recurrence> a owl:ObjectProperty;
+    rdfs:label "recurrence (older address)"@en.
+<https://w3id.org/jeswr/core#Activity> a owl:Class;
+    rdfs:label "Activity (older address)"@en.
+<https://w3id.org/jeswr/core#InformationResource> a owl:Class;
+    rdfs:label "Information resource (older address)"@en.
+<http://purl.org/dc/terms/creator> a owl:AnnotationProperty.
+<http://purl.org/dc/terms/provenance> a owl:AnnotationProperty.
+<http://www.w3.org/2004/02/skos/core#definition> a owl:AnnotationProperty.

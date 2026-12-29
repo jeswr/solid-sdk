@@ -198,12 +198,12 @@ it.each([
   if (rewriteIris) {
     expect(result.failed).toEqual([]);
     expect(result.verified).toBe(true);
-    expect(target.data.get(`${target.root}duplicates.ttl`)?.type).toBe("application/trig");
+    expect(target.data.get(`${target.root}duplicates.ttl`)?.type).toBe("text/turtle");
     expect(
       (
         await parseRdf(
           new TextDecoder().decode(target.data.get(`${target.root}duplicates.ttl`)?.bytes),
-          "application/trig",
+          "text/turtle",
         )
       ).equals(await parseRdf(complete, "text/turtle")),
     ).toBe(true);

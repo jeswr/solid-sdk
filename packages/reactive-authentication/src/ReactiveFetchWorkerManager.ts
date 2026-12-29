@@ -1,4 +1,5 @@
 import type { CodeProvider } from "./CodeProvider.js";
+import { ensureDisposeSymbols } from "./disposeSymbols.js";
 import type { IssuerProvider } from "./IssuerProvider.js";
 import {
   CANCEL,
@@ -29,6 +30,7 @@ export interface ReactiveFetchWorkerManagerOptions {
  */
 export class ReactiveFetchWorkerManager {
   readonly #options: ReactiveFetchWorkerManagerOptions;
+  #listener = { pending: 0, active: false };
   readonly #onMessage = (event: MessageEvent) => void this.#handle(event);
 
   constructor(options: ReactiveFetchWorkerManagerOptions) {
@@ -37,15 +39,28 @@ export class ReactiveFetchWorkerManager {
 
   async register(): Promise<ServiceWorkerRegistration> {
     navigator.serviceWorker.addEventListener("message", this.#onMessage);
-    const registration = await navigator.serviceWorker.register(this.#options.scriptUrl, {
-      type: "module",
-      ...(this.#options.scope === undefined ? {} : { scope: this.#options.scope }),
-    });
-    await navigator.serviceWorker.ready;
-    return registration;
+    // Concurrent registrations share the same event listener. A failed attempt
+    // may remove it only when no other attempt is waiting or has succeeded.
+    const listener = this.#listener;
+    listener.pending++;
+    try {
+      const registration = await navigator.serviceWorker.register(this.#options.scriptUrl, {
+        type: "module",
+        ...(this.#options.scope === undefined ? {} : { scope: this.#options.scope }),
+      });
+      await navigator.serviceWorker.ready;
+      listener.active = true;
+      return registration;
+    } finally {
+      listener.pending--;
+      if (listener === this.#listener && !listener.active && listener.pending === 0) {
+        this.unregisterListener();
+      }
+    }
   }
 
   unregisterListener(): void {
+    this.#listener = { pending: 0, active: false };
     navigator.serviceWorker.removeEventListener("message", this.#onMessage);
   }
 
@@ -73,6 +88,7 @@ export class ReactiveFetchWorkerManager {
 
   async #interact(request: InteractionRequest, signal: AbortSignal): Promise<string> {
     if (request.kind === "code") {
+      ensureDisposeSymbols();
       using code = await this.#options.codeProvider.getCode(new URL(request.url), signal);
       if (code.value.length > MAX_URL_LENGTH) throw new Error("Authorization response too long");
       return code.value;

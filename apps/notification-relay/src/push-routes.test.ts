@@ -781,3 +781,17 @@ test("refuses device-only registration cleanup if its installation disappears be
     (await f.call("DELETE", "/push/registrations/a", undefined, { token: false })).status,
   ).toBe(404);
 });
+
+test("a reordered signing JWK does not rotate the key or spend another challenge", async () => {
+  const f = await setup();
+  const id = await f.create();
+  const path = `/push/installations/${id}`;
+  expect(
+    (await f.call("POST", `${path}/activate`, { nonce: f.challenges()[0]?.nonce })).status,
+  ).toBe(204);
+  const deviceSigningKey = Object.fromEntries(Object.entries(f.owner.jwk).reverse());
+  const response = await f.call("PATCH", path, { deviceSigningKey });
+  expect(await response.json()).toEqual({ installationId: id, activated: true });
+  expect((await f.state()).installations.get(id)?.tokenVersion).toBe(1);
+  expect(f.send).toHaveBeenCalledTimes(1);
+});

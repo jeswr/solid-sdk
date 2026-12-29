@@ -86,7 +86,8 @@ describe("Solid authorization popup", () => {
       sessionStorage: { setItem },
     });
     expect(postMessage).not.toHaveBeenCalled();
-    expect(setItem).toHaveBeenCalledWith("suite.auth.callback", callback);
+    // Nothing reads the address back, so it is not kept.
+    expect(setItem).not.toHaveBeenCalled();
     expect(replace).toHaveBeenCalledWith("/signin?callback=1");
   });
   it("opens synchronously and reports popup blocking", () => {

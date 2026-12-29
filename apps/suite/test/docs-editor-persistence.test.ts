@@ -1,14 +1,28 @@
 // @vitest-environment jsdom
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { Blob as NodeBlob } from "node:buffer";
 import { createRequire } from "node:module";
 import { SolidPersistence, SolidUpdateStore } from "@jeswr/y-solid";
+import { Editor, getSchema, type JSONContent } from "@tiptap/react";
+import { prosemirrorJSONToYDoc } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { applyUpdate, Doc, encodeStateAsUpdate, XmlElement, XmlText } from "yjs";
+import { copyDocument } from "../src/apps/docs/editor/copy";
 import { rowExportJson } from "../src/apps/docs/editor/export-document";
+import { baseExtensions, editorExtensions } from "../src/apps/docs/editor/extensions";
 import { deleteDocument } from "../src/apps/docs/editor/operations";
-import { DocumentPersistence } from "../src/apps/docs/editor/persistence";
+import { DocumentPersistence, loadDocumentContent } from "../src/apps/docs/editor/persistence";
+import { pictureOwner } from "../src/apps/docs/editor/picture-queue";
+import { savePicture } from "../src/apps/docs/editor/picture-uploads";
+import {
+  embeddedPageSetup,
+  readPageSetup,
+  writePageSetup,
+} from "../src/apps/docs/lib/editor/page-setup";
+import { newPaper } from "../src/apps/docs/lib/editor/paper";
+import { docContainerUrls } from "../src/apps/docs/lib/model/layout";
 import { createSolidDriveClient } from "../src/apps/drive/lib/client/client";
 import { listTrash, restoreItems } from "../src/apps/drive/lib/operations/operations";
 import { trashIndexFrom } from "../src/apps/drive/lib/operations/trash-index";
@@ -73,11 +87,16 @@ vi.mock("y-indexeddb", () => ({
     mirrors.delete(name);
   },
 }));
+const { mentionSaved } = vi.hoisted(() => ({ mentionSaved: vi.fn(async () => {}) }));
+vi.mock("@jeswr/suite-sdk/chips", async (original) => ({
+  ...(await original<object>()),
+  notifySavedChips: mentionSaved,
+}));
 const json = (text: string) => ({
   type: "doc",
   content: [{ type: "paragraph", content: [{ type: "text", text }] }],
 });
-async function fixture() {
+async function fixture(paper?: ReturnType<typeof newPaper>) {
   const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(Date.now()) });
   const writes: string[] = [];
   let failSnapshot = false;
@@ -99,7 +118,12 @@ async function fixture() {
     subscribe: pod.subscribe,
     reset: async () => {},
   };
-  const runtime = new DocumentPersistence(session);
+  const runtime = new DocumentPersistence(
+    session,
+    undefined,
+    undefined,
+    paper ? { paper } : undefined,
+  );
   return {
     pod,
     session,
@@ -114,6 +138,71 @@ async function fixture() {
   };
 }
 const runtimes: DocumentPersistence[] = [];
+it("saves an existing document during continuous typing", async () => {
+  const { runtime } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  runtime.rename("Minutes");
+  await runtime.flush();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const save = vi.spyOn(runtime, "flush");
+    for (let key = 0; key < 8; key++) {
+      runtime.change(`<p>Line ${key}</p>`, json(`Line ${key}`));
+      await vi.advanceTimersByTimeAsync(500);
+    }
+    expect(save).toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+// Every key wrote the whole document out as HTML twice over and read it back to look for people,
+// which was slow to type against in a long report.
+it("works out what to save when it saves, not at every key", async () => {
+  const { runtime, pod } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  runtime.rename("Report");
+  const schema = getSchema(baseExtensions(vi.fn()));
+  const bob = { iri: "https://bob.example/card#me", kind: "person", label: "Bob" };
+  const drawn = (text: string, people: object[] = []) =>
+    schema.nodeFromJSON({
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text }, ...people.map((attrs) => ({ type: "chip", attrs }))],
+        },
+      ],
+    });
+  await runtime.flush();
+  const keys = ["R", "Re", "Rep"].map((text) => drawn(text));
+  const spies = keys.map((key) => vi.spyOn(key, "toJSON"));
+  for (const key of keys) runtime.draw(key);
+  runtime.draw(drawn("Report for ", [bob]));
+  await runtime.flush();
+  for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  expect(runtime.json).toMatchObject(drawn("Report for ", [bob]).toJSON());
+  expect(runtime.stored?.data.body).toBe(runtime.body);
+  expect(runtime.body).toMatch(/^<p>Report for <a .*>Bob<\/a><\/p>$/u);
+  expect(mentionSaved).toHaveBeenLastCalledWith(
+    expect.anything(),
+    runtime.stored?.url,
+    [],
+    [bob],
+    "Report",
+  );
+  // The same words drawn again are no edit; a letter less is one.
+  const version = runtime.stored?.etag;
+  runtime.draw(drawn("Report for ", [bob]));
+  await runtime.flush();
+  expect(runtime.stored?.etag).toBe(version);
+  runtime.draw(drawn("Report"));
+  await runtime.flush();
+  const kept = await (await pod.fetch(runtime.stored?.url as string)).text();
+  expect(kept).toContain("<p>Report</p>");
+});
 it.each([
   "snapshot",
   "companion",
@@ -210,6 +299,65 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 describe("Docs pod and local mirror lifecycle", () => {
+  it("previews the local paper and saves it with the first edit", async () => {
+    const paper = newPaper("GB");
+    const { runtime, writes, session } = await fixture(paper);
+    runtimes.push(runtime);
+    await runtime.open();
+    expect(runtime.blankPaper).toEqual(paper);
+    expect(readPageSetup(runtime.doc)).toEqual({});
+    runtime.setPage(paper, paper);
+    await runtime.flush();
+    expect(writes).toEqual([]);
+    runtime.rename("Minutes");
+    await runtime.flush();
+    expect(runtime.blankPaper).toBeUndefined();
+    expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+    const other = new DocumentPersistence(session, undefined, undefined, { paper: newPaper("US") });
+    runtimes.push(other);
+    await other.open(runtime.stored?.url);
+    expect(other.blankPaper).toBeUndefined();
+    expect(readPageSetup(other.doc)).toEqual(paper);
+  });
+  it("keeps a header chosen before writing the first line with the selected paper", async () => {
+    const paper = newPaper("US");
+    const { runtime } = await fixture(paper);
+    runtimes.push(runtime);
+    await runtime.open();
+    runtime.setPage({ ...paper, header: "Report" }, paper);
+    await runtime.flush();
+    expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual({
+      ...paper,
+      header: "Report",
+    });
+  });
+  it("undoing only a page change saves that choice and keeps the words", async () => {
+    const { runtime, session } = await fixture();
+    runtimes.push(runtime);
+    await runtime.open();
+    const editor = new Editor({
+      extensions: editorExtensions(runtime.doc, session.fetch),
+      onUpdate: ({ editor }) => runtime.draw(editor.state.doc),
+    });
+    try {
+      editor.commands.setContent("<p>Signature</p>");
+      await runtime.flush();
+      const paper = { ...newPaper("GB"), landscape: true as const };
+      runtime.setPage(paper, {}, editor);
+      await runtime.flush();
+      expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+      expect(editor.commands.undo()).toBe(true);
+      expect(editor.getText()).toBe("Signature");
+      expect(readPageSetup(runtime.doc)).toEqual({});
+      await runtime.flush();
+      expect(runtime.stored?.data.body).toBe("<p>Signature</p>");
+      expect(editor.commands.redo()).toBe(true);
+      await runtime.flush();
+      expect(embeddedPageSetup(runtime.stored?.data.body ?? "")).toEqual(paper);
+    } finally {
+      editor.destroy();
+    }
+  });
   it("keeps an untouched draft off the pod and serializes edits during creation", async () => {
     const { runtime, writes, session } = await fixture();
     runtimes.push(runtime);
@@ -399,6 +547,33 @@ describe("Docs persistence review regressions", () => {
       release();
       late.mockRestore();
     }
+  });
+  it("keeps saving a document created here after its saved copies were cleared", async () => {
+    const { runtime, session } = await fixture();
+    runtimes.push(runtime);
+    await runtime.open();
+    const paragraph = new XmlElement("paragraph");
+    const text = new XmlText();
+    text.insert(0, "First");
+    paragraph.insert(0, [text]);
+    runtime.doc.getXmlFragment("prosemirror").insert(0, [paragraph]);
+    runtime.change("<p>First</p>", json("First"));
+    await runtime.flush();
+    const url = runtime.stored?.url as string;
+    const draft = [...mirrors.keys()].find((name) => name.startsWith("suite.docs.draft:"));
+    // "Clear saved copies" in another tab deletes both, which closes them here.
+    const { clearDocument } = await import("y-indexeddb");
+    for (const name of [draft, runtime.local?.name]) await clearDocument(name as string);
+    text.insert(5, " and second");
+    runtime.rename("Named later");
+    runtime.change("<p>First and second</p>", json("First and second"));
+    await runtime.flush();
+    expect(runtime.state).toBe("saved");
+    const saved = await new DocumentPersistence(session).store.read(url);
+    expect(saved?.data.title).toBe("Named later");
+    expect(saved?.data.body).toContain("First and second");
+    // The cleared draft is not made again.
+    expect(mirrors.has(draft as string)).toBe(false);
   });
   it("preserves another tab's pending rename when a body-only snapshot is saved", async () => {
     const { runtime, session } = await fixture();
@@ -866,4 +1041,230 @@ it("keeps the offline banner state while a background reconnect waits for the br
   await runtime.reconnect();
   expect(runtime.online).toBe(true);
   expect(runtime.stored?.data.body).toBe("<p>Still offline</p>");
+});
+
+it("notifies only locally added people after save, excluding loaded/imported/remote chips and typo edits", async () => {
+  const { runtime, session } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  const bob = { iri: "https://bob.example/#me", label: "Bob", kind: "person" };
+  const cat = { iri: "https://cat.example/#me", label: "Cat", kind: "person" };
+  const edit = (refs: (typeof bob)[], local: boolean, text = "Private body") => {
+    const content: JSONContent = {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text }, ...refs.map((attrs) => ({ type: "chip", attrs }))],
+        },
+      ],
+    };
+    const seed = prosemirrorJSONToYDoc(getSchema(baseExtensions(session.fetch)), content);
+    const fragment = runtime.doc.getXmlFragment("prosemirror");
+    runtime.doc.transact(() => {
+      fragment.delete(0, fragment.length);
+      applyUpdate(runtime.doc, encodeStateAsUpdate(seed));
+    });
+    seed.destroy();
+    runtime.change(
+      `<p>${text}${refs.map((ref) => `<a href="${ref.iri}" data-chip data-chip-kind="person" data-chip-label="${ref.label}">${ref.label}</a>`).join("")}</p>`,
+      content,
+      local,
+    );
+  };
+  const recipients = () =>
+    mentionSaved.mock.calls.flatMap(
+      (call) => (call as unknown as [unknown, unknown, unknown, (typeof bob)[]])[3],
+    );
+  mentionSaved.mockClear();
+  edit([bob], false);
+  await runtime.flush();
+  expect(recipients()).toEqual([]);
+  edit([bob], true, "Fixed a private typo");
+  await runtime.flush();
+  expect(recipients()).toEqual([]);
+  edit([bob, cat], true);
+  await runtime.flush();
+  expect(recipients()).toEqual([cat]);
+  expect(mentionSaved).toHaveBeenLastCalledWith(
+    session,
+    runtime.stored?.url,
+    [],
+    [cat],
+    runtime.stored?.data.title,
+  );
+  expect(mentionSaved.mock.lastCall).not.toContain("Private body");
+  // Writing on, and saving again, tells nobody a second time.
+  edit([bob, cat], true, "More words");
+  await runtime.flush();
+  await runtime.flush();
+  expect(recipients()).toEqual([cat]);
+});
+describe("a document that no longer takes its writer's changes", () => {
+  const words = async (runtime: DocumentPersistence, text: string) => {
+    const seed = prosemirrorJSONToYDoc(getSchema(baseExtensions(vi.fn())), json(text));
+    applyUpdate(runtime.doc, encodeStateAsUpdate(seed));
+    seed.destroy();
+    runtime.change(`<p>${text}</p>`, json(text));
+    await runtime.flush();
+  };
+  /** Refuses what `denied` names; everything else reaches the pod. */
+  const refusing =
+    (
+      pod: { fetch: typeof fetch },
+      asked: string[],
+      denied: (url: string, method: string) => boolean,
+    ) =>
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (input instanceof Request ? input.method : init?.method) ?? "GET";
+      if (!denied(url, method)) return pod.fetch(input, init);
+      asked.push(`${method} ${url}`);
+      return new Response(null, { status: 403 });
+    };
+  const open = async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const f = await fixture();
+    runtimes.push(f.runtime);
+    await f.runtime.open();
+    f.runtime.rename("Harbour plan");
+    await words(f.runtime, "First words");
+    expect(f.runtime.state).toBe("saved");
+    return { ...f, url: f.runtime.stored?.url as string };
+  };
+  afterEach(() => vi.useRealTimers());
+  const intoDocs = (url: string, method: string) =>
+    ["PUT", "POST", "PATCH"].includes(method) && url.includes("/docs/harbour-plan");
+
+  const intoDocsOf = (url: string) => (address: string, method: string) =>
+    method !== "GET" && (address === url || address.startsWith(url.replace(/\.ttl$/, "/")));
+
+  it("keeps the words on the device, asks only now and then, and saves once it may", async () => {
+    const { runtime, pod, intercept, url } = await open();
+    const asked: string[] = [];
+    intercept(refusing(pod, asked, intoDocs));
+    await words(runtime, "Words the pod refused");
+    expect(runtime).toMatchObject({ refused: true, state: "failed", localState: "saved" });
+    expect(runtime.hasUnsentChanges).toBe(true);
+    // Neither time nor more typing sends anything for a while.
+    const before = asked.length;
+    await words(runtime, "More words the pod refused");
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(asked).toHaveLength(before);
+    expect(runtime).toMatchObject({ refused: true, localState: "saved" });
+    intercept(undefined);
+    await vi.advanceTimersByTimeAsync(31_000);
+    await vi.waitFor(() => expect(runtime.state).toBe("saved"));
+    expect(runtime.refused).toBe(false);
+    expect((await runtime.store.read(url))?.data.body).toContain("More words the pod refused");
+  });
+
+  it("tells a refusal from a lost connection", async () => {
+    const { runtime, intercept } = await open();
+    intercept(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    await words(runtime, "Words on a train");
+    expect(runtime).toMatchObject({ refused: false, state: "retrying", localState: "saved" });
+  });
+
+  it.each([
+    "writing",
+    "reading and writing",
+  ])("puts the changes in a copy when %s is refused, and leaves the document alone", async (what) => {
+    const { runtime, pod, session, intercept, url } = await open();
+    const denied = (address: string, method: string) =>
+      what === "writing"
+        ? intoDocs(address, method) && !address.includes("recovered") && !address.includes("copy")
+        : /\/docs\/harbour-plan(\.ttl|\/)/.test(address);
+    intercept(refusing(pod, [], denied));
+    await words(runtime, "Words to keep");
+    expect(runtime.refused).toBe(true);
+    const copy = (await runtime.keepChangesAsCopy()) as string;
+    expect(copy).toBeTruthy();
+    expect(copy).not.toBe(url);
+    expect(runtime).toMatchObject({ refused: false, readOnly: true });
+    expect((await new DocumentPersistence(session).store.read(copy))?.data.body).toContain(
+      "Words to keep",
+    );
+    intercept(undefined);
+    expect((await runtime.store.read(url))?.data.body).not.toContain("Words to keep");
+  });
+
+  it("still offers the changes when the document can't be opened again at all", async () => {
+    const { runtime, pod, session, intercept, url } = await open();
+    intercept(refusing(pod, [], (address) => /\/docs\/harbour-plan(\.ttl|\/)/.test(address)));
+    await words(runtime, "Words to keep");
+    await runtime.destroy();
+    const later = new DocumentPersistence(session);
+    runtimes.push(later);
+    await later.open(url);
+    expect(later).toMatchObject({ closedToReader: true, readOnly: true });
+    await later.resolveAccessConflict(true);
+    expect((await later.store.read(later.recoveredCopy as string))?.data.body).toContain(
+      "Words to keep",
+    );
+  });
+
+  // The copy used to take these from the last version the pod accepted, or from the pod alone.
+  it("keeps the header and the pictures the document didn't take in the copy", async () => {
+    const { runtime, pod, session, intercept, url } = await open();
+    intercept(refusing(pod, [], intoDocsOf(url)));
+    const src = `${docContainerUrls(url).assets}quay.png`;
+    const picture = new NodeBlob(["pixels"], { type: "image/png" }) as Blob;
+    savePicture(
+      src,
+      picture,
+      async () => {
+        throw new Error("Upload failed");
+      },
+      pictureOwner(session, runtime.stored),
+    );
+    const content = {
+      type: "doc",
+      content: [...json("Words to keep").content, { type: "image", attrs: { src } }],
+    };
+    const seed = prosemirrorJSONToYDoc(getSchema(baseExtensions(vi.fn())), content);
+    applyUpdate(runtime.doc, encodeStateAsUpdate(seed));
+    writePageSetup(runtime.doc, { header: "Draft for the board" });
+    runtime.change("", content);
+    await runtime.flush();
+    expect(runtime.refused).toBe(true);
+    const leaving = () => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(leaving()).toBe(true);
+    const copy = (await runtime.keepChangesAsCopy()) as string;
+    const kept = await new DocumentPersistence(session).store.read(copy);
+    expect(embeddedPageSetup(kept?.data.body ?? "")).toEqual({ header: "Draft for the board" });
+    expect(kept?.data.body).not.toContain("Image unavailable");
+    const saved = await pod.fetch(`${docContainerUrls(copy).assets}quay.png`);
+    expect(await saved.text()).toBe("pixels");
+    expect(leaving()).toBe(false);
+  });
+
+  it("doesn't export or copy what may no longer be read as if it were current", async () => {
+    const { runtime, pod, session, intercept, url } = await open();
+    intercept(refusing(pod, [], (address) => /\/docs\/harbour-plan(\.ttl|\/)/.test(address)));
+    await words(runtime, "Words to keep");
+    await runtime.destroy();
+    await expect(loadDocumentContent(url, session)).rejects.toMatchObject({ status: 403 });
+  });
+});
+it("copies a document with a picture that never reached the pod", async () => {
+  const { runtime, session } = await fixture();
+  runtimes.push(runtime);
+  await runtime.open();
+  runtime.rename("Quay plan");
+  await runtime.flush();
+  const stored = runtime.stored as NonNullable<typeof runtime.stored>;
+  const src = `${docContainerUrls(stored.url).assets}quay.png`;
+  const copy = await copyDocument(runtime.store, stored, session, {
+    type: "doc",
+    content: [...json("Words").content, { type: "image", attrs: { src, alt: "The quay" } }],
+  });
+  expect(copy.data.body).toContain("Words");
+  expect(copy.data.body).toContain("[Image unavailable: The quay]");
 });

@@ -6,17 +6,18 @@
 
 import { LogOut, UserRound } from "lucide-react";
 import { useSolidSession } from "@/lib/session-context";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
 import {
+  Avatar,
+  AvatarFallback,
+  Button,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import { toast } from "sonner";
+  toast,
+} from "@jeswr/suite-ui";
 
 /** Initials from a display name, for the avatar fallback. */
 export function initials(name: string): string {

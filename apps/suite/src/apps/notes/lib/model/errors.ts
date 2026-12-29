@@ -1,8 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { ResourceWriteError } from "../../../docs/lib/model/errors";
 
 export { OutOfScopeError } from "../../../docs/lib/model/errors";
+
+export const NO_ACCESS = "You don't have access.";
+
+export const accessDenied = (error: unknown) =>
+  (error as { status?: number } | null | undefined)?.status === 403;
 
 /** Own or unknown ACLs must never be carried to a different resource. */
 export class NoteMoveBlockedError extends Error {
@@ -44,5 +50,17 @@ export class NoteMoveUncertainError extends Error {
       options,
     );
     this.name = "NoteMoveUncertainError";
+  }
+}
+
+/** A move failed and its new copy (at `copy`) could not be removed: the note may exist twice. */
+export class NoteMoveCleanupError extends AggregateError {
+  constructor(
+    readonly copy: string,
+    errors: readonly unknown[],
+    options: ErrorOptions,
+  ) {
+    super(errors, "Move failed and its new copy could not be removed", options);
+    this.name = "NoteMoveCleanupError";
   }
 }

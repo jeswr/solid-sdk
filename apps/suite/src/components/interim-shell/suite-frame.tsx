@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 /**
  * Interim suite frame for the Drive and Docs first cut: rail, top bar, app
@@ -14,6 +16,7 @@
 import {
   AppGlyph,
   type AppSlug,
+  BottomTabBar,
   Sheet,
   SheetContent,
   SheetDescription,
@@ -24,8 +27,11 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { useSuiteEnvironment } from "@/shell/environment";
+import type { SearchResult } from "@/shell/lib/search-results";
+import { characterShortcutsEnabled } from "@/shell/lib/shortcut-settings";
+import { isEditableTarget } from "@/shell/lib/shortcuts";
 import { appRegistry, visibleApps } from "@/shell/registry";
-import { WalkthroughDock } from "@/welcome/walkthrough";
+import { OptionalGuide } from "@/welcome/optional-guide";
 
 export type SuiteAppId = AppSlug;
 
@@ -38,7 +44,20 @@ export interface SuiteFrameProps {
   /** Top bar trailing actions. */
   actions?: ReactNode;
   /** Search placeholder and target (`?q=` is appended). */
-  search?: { placeholder: string; action: string; scopeLabel: string; query?: string };
+  search?: {
+    placeholder: string;
+    action: string;
+    scopeLabel: string;
+    query?: string;
+    onSubmit?: (query: string) => void;
+    /** The page behind filters as someone types, so its matches are not also listed under the box. */
+    onChange?: (text: string) => void;
+    /**
+     * Show the app's own matches while someone types, where search knows its items. An app that has
+     * them loaded gives a function that finds them itself, best first.
+     */
+    suggest?: boolean | ((query: string) => readonly SearchResult[]);
+  };
   /** Details shown in a pane at ≥1024px and a modal Sheet below that. */
   details?: ReactNode;
   onDetailsClose?: () => void;
@@ -73,7 +92,14 @@ function Rail({ app, apps }: { app: SuiteAppId; apps: ReturnType<typeof visibleA
   );
 }
 
-export function SearchBox({ search }: { search: NonNullable<SuiteFrameProps["search"]> }) {
+export function SearchBox({
+  search,
+  scope = <span className="ish-scope">{search.scopeLabel}</span>,
+}: {
+  search: NonNullable<SuiteFrameProps["search"]>;
+  /** Where the box searches, when the person can change that. */
+  scope?: ReactNode;
+}) {
   const router = useRouter();
   const [value, setValue] = useState(search.query ?? "");
   useEffect(() => setValue(search.query ?? ""), [search.query]);
@@ -83,11 +109,12 @@ export function SearchBox({ search }: { search: NonNullable<SuiteFrameProps["sea
         onSubmit={(event) => {
           event.preventDefault();
           const q = value.trim();
-          router.push(q ? `${search.action}?q=${encodeURIComponent(q)}` : search.action);
+          if (search.onSubmit) search.onSubmit(q);
+          else router.push(q ? `${search.action}?q=${encodeURIComponent(q)}` : search.action);
         }}
       >
         <Search aria-hidden="true" size={18} strokeWidth={1.75} />
-        <span className="ish-scope">{search.scopeLabel}</span>
+        {scope}
         <input
           type="search"
           aria-label={search.placeholder}
@@ -98,6 +125,33 @@ export function SearchBox({ search }: { search: NonNullable<SuiteFrameProps["sea
         />
       </form>
     </search>
+  );
+}
+
+/**
+ * Whether a click in the navigation drawer follows one of its own links, so the drawer closes.
+ * A link to the current path with a different query changes no pathname, so any followed link
+ * counts. Next's Link prevents the native default for client navigation, so that flag cannot
+ * tell whether the link was followed. Not followed here (PR 562 review F4): a modified click
+ * (new tab or window, or Alt's download), a button other than the main one, an anchor that acts
+ * as a button, and a link in a menu or popover portalled out of the drawer (React bubbles its
+ * clicks through the portal, but it is not inside the drawer's DOM).
+ */
+export function followsDrawerLink(event: {
+  target: EventTarget | null;
+  currentTarget: EventTarget | null;
+  button: number;
+  altKey: boolean;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  shiftKey: boolean;
+}): boolean {
+  if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+    return false;
+  if (!(event.target instanceof Element) || !(event.currentTarget instanceof Node)) return false;
+  const link = event.target.closest("a[href]");
+  return (
+    link !== null && link.getAttribute("role") !== "button" && event.currentTarget.contains(link)
   );
 }
 
@@ -137,9 +191,13 @@ export function SuiteFrame({
   useEffect(() => setDrawer(false), [pathname]);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-      if (event.key === "/" && !event.metaKey && !event.ctrlKey) {
+      if (
+        event.defaultPrevented ||
+        isEditableTarget(event.target) ||
+        document.querySelector('[role="dialog"], [role="alertdialog"], dialog[open]')
+      )
+        return;
+      if (event.key === "/" && !event.metaKey && !event.ctrlKey && characterShortcutsEnabled()) {
         const input = document.querySelector<HTMLInputElement>("[data-global-search]");
         if (input) {
           event.preventDefault();
@@ -153,16 +211,21 @@ export function SuiteFrame({
   return (
     <div className="ish-frame" data-app={app} data-has-details={details ? "" : undefined}>
       <Rail app={app} apps={apps} />
-      <aside
-        className="ish-sidebar"
-        aria-label={`${appRegistry.find((a) => a.slug === app)?.name} navigation`}
-      >
-        {sidebar}
-      </aside>
+      {sidebar ? (
+        <aside
+          className="ish-sidebar"
+          aria-label={`${appRegistry.find((a) => a.slug === app)?.name} navigation`}
+        >
+          {sidebar}
+        </aside>
+      ) : null}
       <Sheet open={drawer} onOpenChange={setDrawer}>
         <SheetContent
           side="left"
           className="ish-drawer"
+          onClick={(event) => {
+            if (followsDrawerLink(event)) setDrawer(false);
+          }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             navigationTrigger.current?.focus();
@@ -174,15 +237,17 @@ export function SuiteFrame({
         </SheetContent>
       </Sheet>
       <header className="ish-topbar">
-        <button
-          type="button"
-          className="ish-menu-button"
-          ref={navigationTrigger}
-          aria-label="Open navigation"
-          onClick={() => setDrawer(true)}
-        >
-          <Menu aria-hidden="true" size={20} strokeWidth={1.75} />
-        </button>
+        {sidebar ? (
+          <button
+            type="button"
+            className="ish-menu-button"
+            ref={navigationTrigger}
+            aria-label="Open navigation"
+            onClick={() => setDrawer(true)}
+          >
+            <Menu aria-hidden="true" size={20} strokeWidth={1.75} />
+          </button>
+        ) : null}
         <div className="ish-context">{context}</div>
         {search ? <SearchBox search={search} /> : <div className="ish-spacer" />}
         <div className="ish-actions">
@@ -222,15 +287,8 @@ export function SuiteFrame({
           </SheetContent>
         </Sheet>
       ) : null}
-      <nav className="ish-tabbar" aria-label="Apps">
-        {apps.map(({ slug: id, name: label, basePath: href }) => (
-          <Link key={id} href={href} aria-current={id === app ? "page" : undefined}>
-            <AppGlyph app={id} />
-            <span>{label}</span>
-          </Link>
-        ))}
-      </nav>
-      <WalkthroughDock />
+      <BottomTabBar currentApp={app} apps={apps} showBacklog={env.NEXT_PUBLIC_SHOW_BACKLOG_APPS} />
+      <OptionalGuide />
     </div>
   );
 }

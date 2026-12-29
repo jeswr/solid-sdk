@@ -1,0 +1,359 @@
+@prefix dcterms: <http://purl.org/dc/terms/> .
+@prefix mail: <https://jeswr.org/ns/profiles/mail#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sdo: <http://schema.org/> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix skos: <http://www.w3.org/2004/02/skos/core#> .
+@prefix vann: <http://purl.org/vocab/vann/> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+#################################################################
+### Ontology
+#################################################################
+
+<https://jeswr.org/ns/profiles/mail> a owl:Ontology ;
+    owl:versionIRI <https://jeswr.org/ns/profiles/mail/1.1.0> ;
+    owl:versionInfo "1.1.0" ;
+    owl:priorVersion <https://jeswr.org/ns/profiles/mail/1.0.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/profiles/mail/1.0.0> ;
+    dcterms:title "Mailbox"@en ;
+    dcterms:description "Email in a Solid pod, including messages, conversations, folders, attachments and settings for each account. This profile uses terms from schema.org, SIOC and Dublin Core and defines how to record a snooze time, reply addresses and an email signature."@en ;
+    dcterms:created "2026-12-23"^^xsd:date ;
+    dcterms:bibliographicCitation "Mailbox. Version 1.1.0. https://jeswr.org/ns/profiles/mail" ;
+    dcterms:issued "2026-12-25"^^xsd:date ;
+    dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
+    dcterms:modified "2026-12-25"^^xsd:date ;
+    dcterms:type <http://www.w3.org/ns/dx/prof/Profile> ;
+    vann:preferredNamespacePrefix "mail" ;
+    vann:preferredNamespaceUri "https://jeswr.org/ns/profiles/mail#"^^xsd:anyURI .
+
+#################################################################
+### Classes
+#################################################################
+
+sdo:Collection a owl:Class ;
+    rdfs:label "Collection"@en .
+
+sdo:Conversation a owl:Class ;
+    rdfs:label "Conversation"@en .
+
+sdo:EmailMessage a owl:Class ;
+    rdfs:label "Email message"@en .
+
+sdo:MediaObject a owl:Class ;
+    rdfs:label "Media object"@en .
+
+mail:Collection-rules a owl:Class ;
+    rdfs:label "Collection in this profile"@en ;
+    rdfs:comment "Any Collection as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf sdo:Collection ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    sh:targetClass sdo:Collection .
+
+mail:Conversation-rules a owl:Class ;
+    rdfs:label "Conversation in this profile"@en ;
+    rdfs:comment "Any Conversation as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf sdo:Conversation ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:hasPart ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:title ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    sh:targetClass sdo:Conversation .
+
+mail:EmailMessage-rules a owl:Class ;
+    rdfs:label "EmailMessage in this profile"@en ;
+    rdfs:comment "Any EmailMessage as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf sdo:EmailMessage ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateRead ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateReceived ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateSent ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:articleBody ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:headline ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:identifier ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty <http://rdfs.org/sioc/ns#has_container> ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:bccRecipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:ccRecipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encoding ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:isPartOf ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:messageAttachment ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:replyToUrl ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:sender ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:toRecipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:articleBody ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateRead ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateReceived ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:dateSent ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encoding ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:headline ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:identifier ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:isPartOf ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:replyToUrl ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:sender ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:text ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    sh:targetClass sdo:EmailMessage .
+
+mail:MailSettings a owl:Class ;
+    rdfs:label "Mail settings"@en ;
+    skos:definition "Preferences for composing mail from one account, kept in a separate document for that account."@en ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
+mail:MediaObject-rules a owl:Class ;
+    rdfs:label "MediaObject in this profile"@en ;
+    rdfs:comment "Any MediaObject as described in data that follows this profile. These rules are about that data only, not about the class everywhere."@en ;
+    rdfs:subClassOf sdo:MediaObject ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:contentSize ;
+            owl:allValuesFrom xsd:integer ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encodingFormat ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:contentSize ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:encodingFormat ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty sdo:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    sh:targetClass sdo:MediaObject .
+
+#################################################################
+### Object properties
+#################################################################
+
+<http://rdfs.org/sioc/ns#has_container> a owl:ObjectProperty ;
+    rdfs:label "has container"@en .
+
+sdo:bccRecipient a owl:ObjectProperty ;
+    rdfs:label "BCC recipient"@en .
+
+sdo:ccRecipient a owl:ObjectProperty ;
+    rdfs:label "CC recipient"@en .
+
+sdo:encoding a owl:ObjectProperty ;
+    rdfs:label "encoding"@en .
+
+sdo:hasPart a owl:ObjectProperty ;
+    rdfs:label "has part"@en .
+
+sdo:isPartOf a owl:ObjectProperty ;
+    rdfs:label "is part of"@en .
+
+sdo:messageAttachment a owl:ObjectProperty ;
+    rdfs:label "message attachment"@en .
+
+sdo:replyToUrl a owl:ObjectProperty ;
+    rdfs:label "reply to URL"@en .
+
+sdo:sender a owl:ObjectProperty ;
+    rdfs:label "sender"@en .
+
+sdo:toRecipient a owl:ObjectProperty ;
+    rdfs:label "to recipient"@en .
+
+mail:replyTo a owl:ObjectProperty ;
+    rdfs:label "reply to"@en ;
+    skos:definition "An address or contact to which the sender asks that replies to this message be sent."@en ;
+    rdfs:domain sdo:EmailMessage ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
+#################################################################
+### Datatype properties
+#################################################################
+
+dcterms:created a owl:DatatypeProperty ;
+    rdfs:label "created"@en .
+
+dcterms:modified a owl:DatatypeProperty ;
+    rdfs:label "modified"@en .
+
+dcterms:title a owl:DatatypeProperty ;
+    rdfs:label "title"@en .
+
+sdo:articleBody a owl:DatatypeProperty ;
+    rdfs:label "article body"@en .
+
+sdo:contentSize a owl:DatatypeProperty ;
+    rdfs:label "content size"@en .
+
+sdo:dateRead a owl:DatatypeProperty ;
+    rdfs:label "date read"@en .
+
+sdo:dateReceived a owl:DatatypeProperty ;
+    rdfs:label "date received"@en .
+
+sdo:dateSent a owl:DatatypeProperty ;
+    rdfs:label "date sent"@en .
+
+sdo:encodingFormat a owl:DatatypeProperty ;
+    rdfs:label "encoding format"@en .
+
+sdo:headline a owl:DatatypeProperty ;
+    rdfs:label "headline"@en .
+
+sdo:identifier a owl:DatatypeProperty ;
+    rdfs:label "identifier"@en .
+
+sdo:name a owl:DatatypeProperty ;
+    rdfs:label "name"@en .
+
+sdo:text a owl:DatatypeProperty ;
+    rdfs:label "text"@en .
+
+mail:signature a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "signature"@en ;
+    skos:definition "The text the account holder adds at the end of an outgoing message."@en ;
+    rdfs:domain mail:MailSettings ;
+    rdfs:range mail:SignatureText ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
+mail:snoozedUntil a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "snoozed until"@en ;
+    skos:definition "The time when a snoozed message should return to the inbox."@en ;
+    rdfs:domain sdo:EmailMessage ;
+    rdfs:range xsd:dateTime ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .
+
+#################################################################
+### Annotation properties
+#################################################################
+
+dcterms:bibliographicCitation a owl:AnnotationProperty .
+
+dcterms:creator a owl:AnnotationProperty .
+
+dcterms:description a owl:AnnotationProperty .
+
+dcterms:issued a owl:AnnotationProperty .
+
+dcterms:license a owl:AnnotationProperty .
+
+dcterms:provenance a owl:AnnotationProperty .
+
+dcterms:type a owl:AnnotationProperty .
+
+vann:preferredNamespacePrefix a owl:AnnotationProperty .
+
+vann:preferredNamespaceUri a owl:AnnotationProperty .
+
+skos:definition a owl:AnnotationProperty .
+
+sh:targetClass a owl:AnnotationProperty .
+
+#################################################################
+### Datatypes
+#################################################################
+
+mail:SignatureText a rdfs:Datatype ;
+    rdfs:label "signature text"@en ;
+    skos:definition "Plain text of up to 2,000 characters for the end of an email."@en ;
+    owl:equivalentClass [ a rdfs:Datatype ;
+            owl:onDatatype xsd:string ;
+            owl:withRestrictions ( [ xsd:maxLength "2000"^^xsd:nonNegativeInteger ] ) ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/profiles/mail> ;
+    dcterms:created "2026-12-25"^^xsd:date ;
+    dcterms:provenance "mailbox#1" .

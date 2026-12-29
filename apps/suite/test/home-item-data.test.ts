@@ -6,12 +6,14 @@ import { expect, it, vi } from "vitest";
 import {
   accessSummary,
   canWrite,
+  FILE_READ_LIMIT,
   isContainer,
   readItem,
 } from "../src/apps/home/components/item/data";
 import { openShare } from "../src/apps/home/components/item/open-share";
 import type { DomainItem } from "../src/apps/home/lib/model/discovery";
 import { DOMAINS } from "../src/apps/home/lib/model/domains";
+import { JSON_LD_MAX_BYTES } from "../src/apps/home/lib/model/rdf";
 import type { AgentRow, PermissionResource } from "../src/apps/home/lib/permissions";
 import { itemActions, itemHref } from "../src/apps/home/state/presentation";
 import { encodeRef } from "../src/lib/refs";
@@ -154,6 +156,41 @@ it("reads the primary subject and validators, refuses foreign credentials, and e
   await expect(readItem(session, url)).rejects.toMatchObject({ status: 404 });
 });
 
+it("streams an RDF item under the RDF byte cap and refuses an oversized one before buffering it", async () => {
+  const chunk = new Uint8Array(1024 * 1024).fill(0x20);
+  let pulled = 0;
+  const oversized = () =>
+    new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          pulled += 1;
+          // An endless body: only the cap ends the read.
+          controller.enqueue(chunk);
+        },
+      }),
+      { headers: { "content-type": "text/turtle" } },
+    );
+  const fetch = vi.fn<typeof globalThis.fetch>(async () => oversized());
+  const session = {
+    fetch,
+    storageUrl: root,
+    webId: owner,
+    mode: "demo",
+    displayName: "Alice",
+    subscribe: () => () => {},
+    reset: async () => {},
+  } as const;
+  await expect(readItem(session, url)).rejects.toMatchObject({ status: 413 });
+  expect(pulled).toBeLessThanOrEqual(JSON_LD_MAX_BYTES / chunk.byteLength + 2);
+  // Any other body failure (here, bytes that are not UTF-8) is not mislabelled as too large.
+  fetch.mockResolvedValueOnce(
+    new Response(new Uint8Array([0xff, 0xfe, 0xfd]), {
+      headers: { "content-type": "text/turtle" },
+    }),
+  );
+  await expect(readItem(session, url)).rejects.toBeInstanceOf(TypeError);
+});
+
 it("never offers Delete for an untyped resource with children and keeps blank subjects out of route queries", async () => {
   const dataset = await parseRdf(
     "<#contact> <http://www.w3.org/ns/ldp#contains> <child>.",
@@ -272,4 +309,119 @@ it("re-resolves a blank-node subject after a reread and saves it without minting
   expect(saved.item.subject.termType).toBe("BlankNode");
   expect(saved.item.title).toBe("After");
   expect([...saved.item.dataset].every((quad) => quad.subject.termType === "BlankNode")).toBe(true);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+const file = `${root}drive/film.mp4`;
+/** A storage with one file in a folder; `serve` answers for the file. */
+function fileSession(serve: (method: string) => Response | Promise<Response>) {
+  const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) =>
+    String(input) === file
+      ? serve(init?.method ?? "GET")
+      : new Response(`<${file}> <http://purl.org/dc/terms/title> "film.mp4".`, {
+          headers: { "content-type": "text/turtle" },
+        }),
+  );
+  const session = {
+    fetch,
+    storageUrl: root,
+    webId: owner,
+    mode: "demo",
+    displayName: "Alice",
+    subscribe: () => () => {},
+    reset: async () => {},
+  } as const;
+  const methods = () =>
+    fetch.mock.calls.flatMap(([input, init]) =>
+      String(input) === file ? (init?.method ?? "GET") : [],
+    );
+  return { session, methods };
+}
+const video = (size?: number) => ({
+  headers: {
+    "content-type": "video/mp4",
+    etag: '"v1"',
+    ...(size === undefined ? {} : { "content-length": String(size) }),
+  },
+});
+/** A body that never ends, and how much of it was asked for. */
+function endless() {
+  const state = { pulled: 0, cancelled: false };
+  const body = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      state.pulled += 1_000_000;
+      controller.enqueue(new Uint8Array(1_000_000));
+    },
+    cancel() {
+      state.cancelled = true;
+    },
+  });
+  return { state, body };
+}
+
+it("describes a file over 25 MB from its headers alone, never asking for its contents (sst-97f6)", async () => {
+  const size = FILE_READ_LIMIT + 1;
+  const { session, methods } = fileSession(() => new Response(null, video(size)));
+  const read = await readItem(session, file);
+  expect(methods()).toEqual(["HEAD"]);
+  expect(read).toMatchObject({ binary: true, size, contentType: "video/mp4", writable: true });
+  expect(read).not.toHaveProperty("body");
+  expect(read.item).toMatchObject({ url: file, etag: '"v1"', title: "film.mp4" });
+});
+
+it("reads a file of up to 25 MB as before, whatever HEAD says", async () => {
+  const bytes = new Uint8Array([1, 2, 3]);
+  const heads = [
+    () => new Response(null, video(3)),
+    () => new Response(null, video()),
+    () => new Response(null, { status: 405 }),
+    () => Promise.reject(new TypeError("Failed to fetch")),
+  ];
+  for (const head of heads) {
+    const { session, methods } = fileSession((method) =>
+      method === "HEAD" ? head() : new Response(bytes, video(3)),
+    );
+    const read = await readItem(session, file);
+    expect(methods()).toEqual(["HEAD", "GET"]);
+    expect(read.body).toEqual(bytes);
+    expect(read.size).toBe(3);
+  }
+  const { session } = fileSession(() => new Response(null, video(0)));
+  expect(await readItem(session, file)).toMatchObject({ body: new Uint8Array(), size: 0 });
+});
+
+it("stops reading a file whose server only gives its size with it, or not at all (sst-97f6)", async () => {
+  const named = endless();
+  const size = FILE_READ_LIMIT * 3;
+  const sized = fileSession((method) =>
+    method === "HEAD" ? new Response(null, { status: 405 }) : new Response(named.body, video(size)),
+  );
+  const read = await readItem(sized.session, file);
+  expect(read).toMatchObject({ binary: true, size });
+  expect(read).not.toHaveProperty("body");
+  expect(named.state.cancelled).toBe(true);
+  expect(named.state.pulled).toBeLessThanOrEqual(2_000_000);
+
+  const unnamed = endless();
+  const unsized = fileSession((method) =>
+    method === "HEAD" ? new Response(null, video()) : new Response(unnamed.body, video()),
+  );
+  const unknown = await readItem(unsized.session, file);
+  expect(unknown).not.toHaveProperty("body");
+  expect(unknown).not.toHaveProperty("size");
+  expect(unnamed.state.cancelled).toBe(true);
+  expect(unnamed.state.pulled).toBeLessThanOrEqual(FILE_READ_LIMIT + 3_000_000);
+});
+
+it("asks for a record straight away", async () => {
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () =>
+      new Response('<#it> <https://schema.org/name> "Ada".', {
+        headers: { "content-type": "text/turtle" },
+      }),
+  );
+  const { session } = fileSession(() => new Response());
+  await readItem({ ...session, fetch }, url);
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(fetch.mock.calls[0]?.[1]?.method).toBeUndefined();
 });

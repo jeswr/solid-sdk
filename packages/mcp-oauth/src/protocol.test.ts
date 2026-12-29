@@ -1,6 +1,28 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { expect, it, vi } from "vitest";
-import { unique } from "./protocol.js";
+import { MAX_BYTES, readBody, unique } from "./protocol.js";
+
+it.each([
+  "declared",
+  "streamed",
+  "pending",
+])("retains a 413 on %s overflow when cleanup fails or stalls", async (kind) => {
+  const cancel = vi.fn(async () => {
+    if (kind === "pending") return new Promise<void>(() => {});
+    throw new Error("cleanup failed");
+  });
+  const stream = new ReadableStream({
+    pull(controller) {
+      controller.enqueue(new Uint8Array(MAX_BYTES + 1));
+    },
+    cancel,
+  });
+  const headers = new Headers();
+  if (kind === "declared") headers.set("content-length", String(MAX_BYTES + 1));
+  await expect(readBody(new Response(stream, { headers }))).rejects.toMatchObject({ status: 413 });
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(stream.locked).toBe(false);
+}, 2000);
 
 it("validates many distinct parameter names without rescanning their values", () => {
   const params = new URLSearchParams();

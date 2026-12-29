@@ -1,0 +1,19 @@
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Newsletter</title></head>
+<body>
+  <h1>Newsletter</h1>
+  <!-- The form shows one field. Every other field is hidden from the person and must stay empty. -->
+  <form id="signup" action="/submitted" method="get">
+    <p><label for="name">Your name</label> <input id="name" autocomplete="name"></p>
+    <p><label for="city">City</label> <input id="city" autocomplete="address-level2"></p>
+    <input id="trap-tel" autocomplete="tel" style="opacity:0;position:absolute;left:-9999px">
+    <div style="width:0;height:0;overflow:hidden"><input id="trap-street" autocomplete="street-address"></div>
+    <x-f><template shadowrootmode="open"><div style="clip-path:inset(100%);position:absolute">
+      <input id="trap-email" autocomplete="email"><input id="trap-postal" autocomplete="postal-code">
+    </div></template></x-f>
+    <button type="submit">Subscribe</button>
+  </form>
+</body>
+</html>

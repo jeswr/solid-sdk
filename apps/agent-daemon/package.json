@@ -7,7 +7,7 @@
   "license": "MIT",
   "x-authored-by": "Codex GPT-6.1-Sol",
   "sideEffects": false,
-  "securityCritical": false,
+  "securityCritical": true,
   "engines": {
     "node": ">=24"
   },
@@ -25,13 +25,15 @@
     "dist",
     "README.md",
     "SKILL.md",
-    "bin"
+    "bin",
+    "shapes"
   ],
   "scripts": {
     "build": "pnpm -w exec tsc -p apps/agent-daemon/tsconfig.json",
     "typecheck": "pnpm -w exec tsc -p apps/agent-daemon/tsconfig.json --noEmit && pnpm -w exec tsc -p apps/agent-daemon/tsconfig.test.json",
     "lint": "pnpm -w exec biome check apps/agent-daemon",
     "test": "pnpm -w exec vitest run --root apps/agent-daemon",
+    "demo:d1": "pnpm -w exec vitest run --root apps/agent-daemon demos/d1-mortgage.test.ts --disableConsoleIntercept",
     "demo:d2": "pnpm -w exec vitest run --root apps/agent-daemon demos/d2-spending-limits.test.ts --disableConsoleIntercept"
   },
   "dependencies": {
@@ -39,25 +41,31 @@
     "@jeswr/agent-channels": "workspace:*",
     "@jeswr/agent-credentials": "workspace:*",
     "@jeswr/agent-executor": "workspace:*",
+    "@jeswr/agent-mandate": "workspace:*",
+    "@jeswr/agent-memory": "workspace:*",
     "@jeswr/agent-model": "workspace:*",
     "@jeswr/agent-model-gateway": "workspace:*",
+    "@jeswr/agent-reference": "workspace:*",
     "@jeswr/agentic-legacy-bridge": "workspace:*",
     "@jeswr/fetch-rdf": "workspace:*",
+    "@jeswr/guarded-fetch": "workspace:*",
     "@jeswr/pod-auth": "workspace:*",
+    "@jeswr/pod-connectors": "workspace:*",
     "@jeswr/pod-notifications": "workspace:*",
     "@jeswr/rdf-serialize": "workspace:*",
+    "@jeswr/solid-mcp": "workspace:*",
+    "@jeswr/solid-vc": "workspace:*",
     "@jeswr/storage-client": "workspace:*",
+    "@jeswr/suite-vocab": "workspace:*",
     "@rdfjs/wrapper": "^0.34.0",
     "n3": "^2.1.0",
-    "zod": "^4.4.3"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@types/n3": "^1.26.1",
-    "@jeswr/agent-mandate": "workspace:*",
-    "@jeswr/solid-vc": "workspace:*",
     "@solid/community-server": "7.2.0",
     "componentsjs": "5.5.1",
-    "@jeswr/guarded-fetch": "workspace:*"
+    "playwright": "1.61.1"
   },
   "bin": {
     "awp": "./bin/awp.mjs"

@@ -1,0 +1,26 @@
+{
+  "kind": "image",
+  "asset": {
+    "name": "She said \"fox\" \\ 🦊",
+    "description": "First line\nSecond line\twith a tab\r\nthird",
+    "contentUrl": "https://pod.example/creative/files/f%C3%BCchse%20(1).png",
+    "keywords": [
+      "a, b",
+      "naïve",
+      "日本語"
+    ]
+  },
+  "generation": {
+    "prompt": "\"\"\"triple\"\"\" quotes, a \\n that is not a newline,\nand one that is",
+    "settings": [
+      {
+        "propertyID": "seed",
+        "value": "18446744073709551615"
+      },
+      {
+        "propertyID": "negative prompt",
+        "value": "blur; 'noise'"
+      }
+    ]
+  }
+}

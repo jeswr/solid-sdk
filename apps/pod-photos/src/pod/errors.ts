@@ -42,3 +42,16 @@ export class OutOfScopeError extends Error {
     this.name = 'OutOfScopeError';
   }
 }
+
+/**
+ * A private Type Index the app would write registrations into could not be shown to be the
+ * owner's alone (shared, public, or its policy unreadable), so nothing was registered there.
+ */
+export class TypeIndexNotPrivateError extends Error {
+  constructor(readonly url: string) {
+    super(
+      `Photos keeps a list of where your photos are in ${url}, and other people may be able to see that file. Make it private to you, then try again.`,
+    );
+    this.name = 'TypeIndexNotPrivateError';
+  }
+}

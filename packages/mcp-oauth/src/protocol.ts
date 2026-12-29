@@ -85,9 +85,16 @@ export function redirect(uri: string, values: Record<string, string>): Response 
   });
 }
 
+/** A shared stream's cancellation can stay pending until other readers finish. */
+export function discardBody(message: Request | Response): void {
+  void message.body?.cancel().catch(() => {});
+}
+
 export async function readBody(message: Request | Response): Promise<string> {
-  if (Number(message.headers.get("content-length")) > MAX_BYTES)
+  if (Number(message.headers.get("content-length")) > MAX_BYTES) {
+    discardBody(message);
     throw new OAuthError("invalid_request", 413);
+  }
   if (!message.body) return "";
   const reader = message.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -98,7 +105,7 @@ export async function readBody(message: Request | Response): Promise<string> {
       if (done) break;
       length += value.byteLength;
       if (length > MAX_BYTES) {
-        await reader.cancel();
+        void reader.cancel().catch(() => {});
         throw new OAuthError("invalid_request", 413);
       }
       chunks.push(value);

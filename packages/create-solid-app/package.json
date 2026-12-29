@@ -1,6 +1,7 @@
 {
   "name": "create-solid-app",
   "version": "0.0.0-prototype",
+  "securityCritical": false,
   "private": true,
   "description": "EXPERIMENTAL, AI-generated scaffolder for house-rules-conformant Solid web apps. Not yet published (publish is gated on @solid/reactive-authentication#18 — see README).",
   "license": "MIT",
@@ -32,6 +33,6 @@
     "@types/node": "^24",
     "jose": "^6.2.3",
     "typescript": "^5",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   }
 }

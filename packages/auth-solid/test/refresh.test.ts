@@ -277,6 +277,18 @@ describe.each(["README.md", "SKILL.md"])("%s refresh callback", (file) => {
 });
 
 describe("refreshSolidSession", () => {
+  it.each([200, 503])("discards an unread discovery response with status %i", async (status) => {
+    const cancel = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+    const fetch = async () => new Response(new ReadableStream({ cancel }), { status });
+    await expectCode(
+      refreshSolidSession(session, { clientId: CLIENT_ID, fetch }),
+      "invalid_response",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("discovers the issuer, rotates tokens, and returns new state without changing identity or key", async () => {
     vi.spyOn(Date, "now").mockReturnValue(NOW * 1000 + 999);
     const op = mockEndpoint(() =>

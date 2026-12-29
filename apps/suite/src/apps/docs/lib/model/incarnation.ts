@@ -19,10 +19,14 @@ export function sameIncarnation(previous: Incarnation, next: Incarnation): boole
   );
 }
 
-export function incarnationMirror(document: Incarnation, container: string): string {
+export function incarnationMirror(
+  document: Incarnation,
+  container: string,
+  webId?: string,
+): string {
   if (!document.data.instanceId)
     throw new Error("Claim the document identity before opening its mirror");
-  return `suite.docs:${JSON.stringify([document.url, document.data.instanceId, container])}`;
+  return `suite.docs:${JSON.stringify([document.url, document.data.instanceId, container, ...(webId ? [webId] : [])])}`;
 }
 
 export class DocumentReplacedError extends Error {

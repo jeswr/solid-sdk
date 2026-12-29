@@ -1,0 +1,76 @@
+{
+  "fields": {
+    "http://schema.org/PresentationDigitalDocument": {
+      "http://schema.org/name": "name",
+      "http://schema.org/description": "description",
+      "https://jeswr.org/ns/slides#theme": "theme",
+      "https://jeswr.org/ns/slides#fonts": "fonts",
+      "https://jeswr.org/ns/slides#accentColour": "accent",
+      "https://jeswr.org/ns/slides#transition": "transition",
+      "https://jeswr.org/ns/slides#aspectRatio": "aspectRatio",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "http://schema.org/hasPart": {
+        "name": "slideUrls",
+        "links": "http"
+      }
+    },
+    "https://jeswr.org/ns/slides#Slide": {
+      "http://schema.org/position": "position",
+      "https://jeswr.org/ns/slides#layout": "layout",
+      "http://schema.org/name": "title",
+      "http://schema.org/text": "body",
+      "https://jeswr.org/ns/slides#secondBody": "secondBody",
+      "http://schema.org/image": {
+        "name": "image",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/slides#imageAlt": "imageAlt",
+      "https://jeswr.org/ns/slides#speakerNotes": "notes",
+      "https://jeswr.org/ns/slides#hidden": "hidden",
+      "https://jeswr.org/ns/slides#drawing": {
+        "name": "drawing",
+        "links": "http"
+      },
+      "http://schema.org/hasPart": {
+        "name": "objectUrls",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/slides#pointByPoint": "pointByPoint"
+    },
+    "https://jeswr.org/ns/slides#SlideObject": {
+      "http://schema.org/position": "position",
+      "https://jeswr.org/ns/slides#x": "x",
+      "https://jeswr.org/ns/slides#y": "y",
+      "https://jeswr.org/ns/slides#width": "width",
+      "https://jeswr.org/ns/slides#height": "height",
+      "https://jeswr.org/ns/slides#rotation": "rotation",
+      "https://jeswr.org/ns/slides#behindText": "behindText",
+      "https://jeswr.org/ns/slides#shape": "shape",
+      "https://jeswr.org/ns/slides#flip": "flip",
+      "https://jeswr.org/ns/slides#fill": "fill",
+      "https://jeswr.org/ns/slides#stroke": "stroke",
+      "https://jeswr.org/ns/slides#strokeWidth": "strokeWidth",
+      "https://jeswr.org/ns/slides#textColour": "textColour",
+      "https://jeswr.org/ns/slides#textSize": "textSize",
+      "https://jeswr.org/ns/slides#textAlign": "textAlign",
+      "http://schema.org/image": {
+        "name": "image",
+        "links": "http"
+      },
+      "http://schema.org/description": "alt",
+      "http://schema.org/text": "text",
+      "https://jeswr.org/ns/slides#group": "group",
+      "https://jeswr.org/ns/slides#entrance": "entrance",
+      "https://jeswr.org/ns/slides#entranceClick": "entranceClick"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/slides",
+    "version": "2.0.0",
+    "sha256": {
+      "ontology.ttl": "cf498bcee42b87cc2e0f9a33c95e2807111c950c6937d9f11fee506357b0ae29",
+      "ontology.shacl.ttl": "1e1f2748a8f4eb7d60e4dfb33e7c5cd82eb7dc533a8a9b2c605487db3a157133"
+    }
+  }
+}

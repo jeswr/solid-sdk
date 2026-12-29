@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 
 import { issueApproval, issueMandate, mandateToTurtle } from "@jeswr/agent-mandate";
 import { digestOf } from "@jeswr/agent-model";
@@ -15,6 +16,7 @@ import { type ChildProcess, fork } from "child_process";
 import { once } from "events";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { mkdtemp, readFile, rm, writeFile } from "fs/promises";
+import { DataFactory, Writer } from "n3";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { createServer } from "net";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -49,7 +51,10 @@ beforeAll(async () => {
   config.import = config.import.map((s: string) =>
     s
       .replace("storage/backend/file.json", "storage/backend/memory.json")
-      .replace("util/resource-locker/file.json", "util/resource-locker/memory.json"),
+      .replace("util/resource-locker/file.json", "util/resource-locker/memory.json")
+      // Test-only, loopback-only: `Authorization: WebID <iri>` stands in for a signed-in account,
+      // so one pod can tell the owner, an auditor and anonymous requests apart.
+      .replace("ldp/authentication/dpop-bearer.json", "ldp/authentication/debug-auth-header.json"),
   );
   const configPath = join(directory, "memory.json");
   await writeFile(configPath, JSON.stringify(config));
@@ -212,4 +217,111 @@ it("audits a real in-memory CSS pod anonymously: intact, forged, out-of-scope, r
   await cli(1, "revoked-at-time");
   expect((await localIo(new URL("agent/audit/3.ttl", root), { method: "DELETE" })).ok).toBe(true);
   await cli(1, "missing-prov");
+}, 60000);
+
+const ACL = "http://www.w3.org/ns/auth/acl#";
+/**
+ * An ACL in the shape the suite's "Share with an auditor" dialog writes on each shared container
+ * (WacSharingAdapter over the verified owner-only policy): the owner's own rule, and the
+ * auditor's Read on the container and its members, nothing more.
+ */
+function containerAcl(container: string, owner: string, readers: Record<string, string[]>) {
+  const { blankNode, namedNode, quad } = DataFactory;
+  const writer = new Writer({ prefixes: { acl: ACL } });
+  const rule = (agent: string, modes: string[], agentClass = false) => {
+    const node = blankNode();
+    writer.addQuad(
+      quad(
+        node,
+        namedNode("http://www.w3.org/1999/02/22-rdf-syntax-ns#type"),
+        namedNode(`${ACL}Authorization`),
+      ),
+    );
+    writer.addQuad(
+      quad(node, namedNode(`${ACL}${agentClass ? "agentClass" : "agent"}`), namedNode(agent)),
+    );
+    writer.addQuad(quad(node, namedNode(`${ACL}accessTo`), namedNode(container)));
+    writer.addQuad(quad(node, namedNode(`${ACL}default`), namedNode(container)));
+    for (const mode of modes)
+      writer.addQuad(quad(node, namedNode(`${ACL}mode`), namedNode(ACL + mode)));
+  };
+  rule(owner, ["Read", "Write", "Control"]);
+  for (const [agent, modes] of Object.entries(readers))
+    rule(agent, modes, agent === "http://xmlns.com/foaf/0.1/Agent");
+  return new Promise<string>((resolve, reject) =>
+    writer.end((error, body) => (error ? reject(error) : resolve(body))),
+  );
+}
+
+it("an auditor's own account passes the audit once the owner shares the four containers, and fails before", async () => {
+  const storage = new URL("shared-audit/", root).href;
+  const f = await fixture(storage);
+  const auditor = new URL("auditor/profile/card#me", root).href;
+  const stranger = new URL("stranger/profile/card#me", root).href;
+  const as =
+    (webId?: string): AuditFetch =>
+    (input, init) => {
+      const headers = new Headers(init?.headers);
+      if (webId) headers.set("authorization", `WebID ${webId}`);
+      return localIo(input, { ...init, headers });
+    };
+  const owner = as(f.owner);
+  async function put(url: string, body: string, contentType = "text/turtle", io = owner) {
+    const result = await io(url, { method: "PUT", headers: { "Content-Type": contentType }, body });
+    expect(result.ok, `PUT ${url} (${result.status})`).toBe(true);
+  }
+  // The owner's pod: owner-only below the storage root, the WebID profile public as usual.
+  await put(`${storage}.acl`, await containerAcl(storage, f.owner, {}), "text/turtle", as());
+  await put(
+    `${storage}profile/.acl`,
+    await containerAcl(`${storage}profile/`, f.owner, {
+      "http://xmlns.com/foaf/0.1/Agent": ["Read"],
+    }),
+  );
+  for (const [url, resource] of f.pod.resources)
+    await put(url, resource.body, resource.contentType);
+  async function cli(io: AuditFetch) {
+    const lines: string[] = [];
+    const code = await runAuditCli([f.proposal], (line) => lines.push(line), { fetch: io });
+    return { code, lines };
+  }
+  // Before the share nobody but the owner can read the trace.
+  for (const io of [as(auditor), as()]) {
+    const before = await cli(io);
+    expect(before.code, before.lines.join("\n")).toBe(1);
+    expect(before.lines).toContain("BREACH unwalkable");
+  }
+  expect((await cli(owner)).code).toBe(0);
+  const containers = ["audit", "mandates", "proposals", "approvals"].map(
+    (name) => `${storage}agent/${name}/`,
+  );
+  for (const container of containers)
+    await put(`${container}.acl`, await containerAcl(container, f.owner, { [auditor]: ["Read"] }));
+  // Read is all the auditor got: writing to a shared container is still refused.
+  const write = await as(auditor)(`${storage}agent/audit/99.ttl`, {
+    method: "PUT",
+    headers: { "Content-Type": "text/turtle" },
+    body: "",
+  });
+  expect(write.status).toBe(403);
+  // The auditor needs no agent or owner credential, only their own account: the library itself
+  // presents nothing, and the auditor's transport adds their own sign-in to every request.
+  const requests: RequestInit[] = [];
+  const shared = await cli(async (input, init) => {
+    requests.push(init as RequestInit);
+    return as(auditor)(input, init);
+  });
+  expect(shared.code, shared.lines.join("\n")).toBe(0);
+  expect(shared.lines).toContain("PASS");
+  expect(requests.length).toBeGreaterThan(0);
+  expect(
+    requests.every(
+      (init) => init.credentials === "omit" && !new Headers(init.headers).has("authorization"),
+    ),
+  ).toBe(true);
+  // The grant names the auditor alone: anonymous readers and other accounts still fail.
+  for (const io of [as(), as(stranger)]) expect((await cli(io)).code).toBe(1);
+  // One container left unshared (here, approvals) is enough for the walk to fail.
+  await put(`${containers[3]}.acl`, await containerAcl(containers[3] as string, f.owner, {}));
+  expect((await cli(as(auditor))).code).toBe(1);
 }, 60000);

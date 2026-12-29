@@ -8,114 +8,117 @@
 @prefix unit: <http://qudt.org/vocab/unit/>.
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
-<https://jeswr.org/ns/sectors/environment/profile/0.1.0> <http://purl.org/dc/terms/isVersionOf> <https://jeswr.org/ns/sectors/environment/profile>;
-    <http://purl.org/dc/terms/title> "Indoor environment data-model profile 0.1.0"@en;
-    a <http://www.w3.org/ns/dx/prof/Profile>;
-    rdfs:comment "Open shapes; all constraints have SHACL default Violation severity. envr: terms are provisional pending maintainer review."@en;
-    <http://www.w3.org/2002/07/owl#versionInfo> "0.1.0";
-    <http://www.w3.org/ns/dx/prof/hasToken> "environment-0.1.0";
-    <http://www.w3.org/ns/dx/prof/isProfileOf> <https://jeswr.org/ns/sectors/environment>.
-<https://jeswr.org/ns/sectors/environment/profile> <http://purl.org/dc/terms/hasVersion> <https://jeswr.org/ns/sectors/environment/profile/0.1.0>;
-    <http://purl.org/dc/terms/title> "Indoor environment data-model profile"@en;
-    a <http://www.w3.org/ns/dx/prof/Profile>.
-shapes:11f4ebf5c42c903c3521e1e73e0fabb5c2557b54054b923a46302f01ed58035a-Observation-madeBySensor sh:maxCount 1;
-    sh:minCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path sosa:madeBySensor.
-shapes:24c1ff373f55a43c6017da70343a669a9f1775d76b4e66ccc15707b9e29e5a0f-QuantityValue-unit sh:in shapes:58c84067f80c219e7e8d1d96b8fb1e469dcd4dfc4aeeb89cd884fd408314b787-n4;
+<https://jeswr.org/ns/profiles/environment/shapes#FeatureOfInterestShape> a sh:NodeShape;
+    sh:property shapes:3a83a709ab67d8c878d18dbfe776b0ea37fb89e97df523ff7a80c6e561811a3a-FeatureOfInterest-label;
+    sh:targetClass sosa:FeatureOfInterest.
+<https://jeswr.org/ns/profiles/environment/shapes#ObservationShape> a sh:NodeShape;
+    sh:property shapes:20773804d9d33c594c7c5bcf2b5671afc5557ac4ec5ba2c6573fffff62692194-Observation-hasResult, shapes:2b9f6ea41b1ab5fd62a10113a7f608f8bce18571c477d0299268e91803df85c2-Observation-observedProperty, shapes:9646642ef36e692796efac9caa75125547dc23b664f5a0facc9db16e08fab23d-Observation-hasFeatureOfInterest, shapes:a4dd7c8380d21112279674089fe1f3ce090091fb475202444d3dfb8d3a289fa5-Observation-resultTime, shapes:b9666f9e677720755b7f7b08a2683c726d3f02984a8586224330d3163cb478bc-Observation-madeBySensor;
+    sh:targetClass sosa:Observation.
+<https://jeswr.org/ns/profiles/environment/shapes#PlatformShape> a sh:NodeShape;
+    sh:property shapes:8f7505b07be73bbcf27e468263c4f6d597f53328c3f11d5e6a457e0fed14e195-Platform-label;
+    sh:targetClass sosa:Platform.
+<https://jeswr.org/ns/profiles/environment/shapes#QuantityValueShape> a sh:NodeShape;
+    sh:property shapes:2708e1d80be3c0d7baae52f2f9edb14f41be2405548a073780513cfe6a5f9b5f-QuantityValue-numericValue, shapes:3e59111c27bb1dd71a01a67dee47142b09a6939c19e8a7c5960dd86947e41fe9-QuantityValue-unit;
+    sh:targetClass qudt:QuantityValue.
+<https://jeswr.org/ns/profiles/environment/shapes#SensorShape> a sh:NodeShape;
+    sh:property shapes:4cba54689055e6723adaf664c0d1f73f10e85d6dd1171a3e5e109a0142debcb6-Sensor-isHostedBy, shapes:7eaecdcd549dd9eed0207b3e43d46bd86470d23b2f68c3d4075fff975aadad5f-Sensor-model, shapes:e25653087ca046e73d8c352c3677acd619a3ac95d5d01237daaa6b53474f381a-Sensor-label, shapes:e56352c00a28ee57f992e7c89c8dec9aaa099d16e608e62f0e550d5108734f17-Sensor-manufacturer;
+    sh:targetClass sosa:Sensor.
+shapes:20773804d9d33c594c7c5bcf2b5671afc5557ac4ec5ba2c6573fffff62692194-Observation-hasResult sh:class qudt:QuantityValue;
     sh:maxCount 1;
     sh:minCount 1;
-    sh:nodeKind sh:IRI;
-    sh:path qudt:unit.
-shapes:3a6e2059e94563e5f7a82ae04888ee4e5d78d2b6adfba801594c98b1c1c1650b-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:PM2_5MassConcentration;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:89f2e3e3dc83d6511f228cb5b19b71f30a36a436c2928b14be6de150557e3886-n9.
-shapes:4158c28025ab6cc29de8e5225555fb7833ad52276c7ff0f9e7641c33da3d348b-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:AirTemperature;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:8287939be407f417066b0d0db25311448d66f78124dcbeafbcfd65411b88e52b-n5.
-shapes:478bea19c8706f62472fcc13e6a6ab0dcb28ce761b6a6537bba1579a9dd09ca0-Platform-label sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:path rdfs:label.
-shapes:52a40b4931c1a64cd0ed351d06e6edcbee3978f62ee3b5d0a5d9594e9b8c7872-n12 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:FilterLifeRemaining;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:58c84067f80c219e7e8d1d96b8fb1e469dcd4dfc4aeeb89cd884fd408314b787-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:PPM;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:f6981b0e971b3848e19b2f5ac916e99ce2578297cb937999685a450355cf23aa-n0.
-shapes:59c0680cbf8547ea5582d7a5791b8ec6cde5bb84a798f5c9d985e916721e53fa-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:PERCENT;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:fbcfc5ac594f5a764e3d6a0f588fcc7d099e70e5b8ac9089ae40dc679d0953bb-n3.
-shapes:5c76aba6a156f79750d1b63381453251ed0037dfa74a69a05007365f77be915e-Sensor-label sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:minLength 1;
-    sh:path rdfs:label;
-    sh:pattern "\\S".
-shapes:7805970fbd5df48296f6d37c17010eb00d76b03f218e66bb783fd8d7425b2ec3-Observation-resultTime sh:datatype xsd:dateTime;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:path sosa:resultTime.
-shapes:7d9accdc013ca40864db52f95353c9ca0209afe6bf84a6f440fe7350cffa99c3-QuantityValue-numericValue sh:datatype xsd:decimal;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:path qudt:numericValue.
-shapes:7f044b9dc1caf0b3feed24525ec1aba941bfb37fb40033494e38f9200b9f0908-n8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:VOCIndex;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:ff4871d1b88a0b7e7e4281fd4ad12b59937b8da23be853c1197bf1ed3667e9d8-n1.
-shapes:8287939be407f417066b0d0db25311448d66f78124dcbeafbcfd65411b88e52b-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:RelativeHumidity;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:afa2f3980f1ceb1b893315cc4852d6a442fed0fd1d46b99196a1bdeb9b68f09b-n10.
-shapes:85345d27fc4d345e62d52561d90451ccd8931513c256200e0d01af43ec7036a0-n11 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:CO2Concentration;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:3a6e2059e94563e5f7a82ae04888ee4e5d78d2b6adfba801594c98b1c1c1650b-n2.
-shapes:88196cf5608e42af5b076187932ea568628c120089e22612403175c35b0e2291-FeatureOfInterest-label sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:minLength 1;
-    sh:path rdfs:label;
-    sh:pattern "\\S".
-shapes:89f2e3e3dc83d6511f228cb5b19b71f30a36a436c2928b14be6de150557e3886-n9 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:PM10MassConcentration;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:7f044b9dc1caf0b3feed24525ec1aba941bfb37fb40033494e38f9200b9f0908-n8.
-shapes:9e5c25069d2ad4fa10c0f698efb3c92083467b7f65576d5d0e80eff308a08dd7-Observation-hasResult sh:class qudt:QuantityValue;
-    sh:maxCount 1;
-    sh:minCount 1;
-    sh:node shapes:QuantityValueShape;
+    sh:name "hasResult";
+    sh:node <https://jeswr.org/ns/profiles/environment/shapes#QuantityValueShape>;
     sh:nodeKind sh:IRI;
     sh:path sosa:hasResult.
-shapes:ObservationShape a sh:NodeShape;
-    sh:property shapes:11f4ebf5c42c903c3521e1e73e0fabb5c2557b54054b923a46302f01ed58035a-Observation-madeBySensor, shapes:7805970fbd5df48296f6d37c17010eb00d76b03f218e66bb783fd8d7425b2ec3-Observation-resultTime, shapes:9e5c25069d2ad4fa10c0f698efb3c92083467b7f65576d5d0e80eff308a08dd7-Observation-hasResult, shapes:bafc88be32d5c3ecfa79a1047449fd9e0ae81de22126b4d10a91ae03425dcb16-Observation-observedProperty, shapes:e939f6366dc4f2ecd484b842717f2ae1de7a21b785865e9bcfa4091110d0788f-Observation-hasFeatureOfInterest;
-    sh:targetClass sosa:Observation.
-shapes:PlatformShape a sh:NodeShape;
-    sh:property shapes:478bea19c8706f62472fcc13e6a6ab0dcb28ce761b6a6537bba1579a9dd09ca0-Platform-label;
-    sh:targetClass sosa:Platform.
-shapes:QuantityValueShape a sh:NodeShape;
-    sh:property shapes:24c1ff373f55a43c6017da70343a669a9f1775d76b4e66ccc15707b9e29e5a0f-QuantityValue-unit, shapes:7d9accdc013ca40864db52f95353c9ca0209afe6bf84a6f440fe7350cffa99c3-QuantityValue-numericValue;
-    sh:targetClass qudt:QuantityValue.
-shapes:RoomShape a sh:NodeShape;
-    sh:property shapes:88196cf5608e42af5b076187932ea568628c120089e22612403175c35b0e2291-FeatureOfInterest-label;
-    sh:targetClass sosa:FeatureOfInterest.
-shapes:SensorShape a sh:NodeShape;
-    sh:property shapes:5c76aba6a156f79750d1b63381453251ed0037dfa74a69a05007365f77be915e-Sensor-label, shapes:b300589a96bb94846ccd4a273048c0626297efdd3308e68278052c9325c77bc3-Sensor-isHostedBy, shapes:b80dae015fb78269637ebe5ea89391316335c45b7ac75a7a3fbaf6c7bbc88b45-Sensor-manufacturer, shapes:fd6a27e5b1ad371ca98ce16d4834ebe78dc388a18284b464d930d7bce3ef42ba-Sensor-model;
-    sh:targetClass sosa:Sensor.
-shapes:afa2f3980f1ceb1b893315cc4852d6a442fed0fd1d46b99196a1bdeb9b68f09b-n10 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:FanSpeedLevel;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:52a40b4931c1a64cd0ed351d06e6edcbee3978f62ee3b5d0a5d9594e9b8c7872-n12.
-shapes:b300589a96bb94846ccd4a273048c0626297efdd3308e68278052c9325c77bc3-Sensor-isHostedBy sh:class sosa:Platform;
-    sh:maxCount 1;
-    sh:node shapes:PlatformShape;
-    sh:nodeKind sh:IRI;
-    sh:path sosa:isHostedBy.
-shapes:b80dae015fb78269637ebe5ea89391316335c45b7ac75a7a3fbaf6c7bbc88b45-Sensor-manufacturer sh:datatype xsd:string;
-    sh:maxCount 1;
-    sh:path schema:manufacturer.
-shapes:bafc88be32d5c3ecfa79a1047449fd9e0ae81de22126b4d10a91ae03425dcb16-Observation-observedProperty sh:in shapes:85345d27fc4d345e62d52561d90451ccd8931513c256200e0d01af43ec7036a0-n11;
+shapes:2708e1d80be3c0d7baae52f2f9edb14f41be2405548a073780513cfe6a5f9b5f-QuantityValue-numericValue sh:datatype xsd:decimal;
     sh:maxCount 1;
     sh:minCount 1;
+    sh:name "numericValue";
+    sh:path qudt:numericValue.
+shapes:2b9f6ea41b1ab5fd62a10113a7f608f8bce18571c477d0299268e91803df85c2-Observation-observedProperty sh:in shapes:9c218cd63fcde8d553cdb5fc9a930c6684c5a504248765c047ebad09b7e4c18c-n11;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "observedProperty";
     sh:nodeKind sh:IRI;
     sh:path sosa:observedProperty.
-shapes:e939f6366dc4f2ecd484b842717f2ae1de7a21b785865e9bcfa4091110d0788f-Observation-hasFeatureOfInterest sh:maxCount 1;
+shapes:2cecb76a49f21f678f6ef451fa62080d78299829cf0aed28caae3dee9a880ac2-n8 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:AirTemperature;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:c1387bead32213004608e12c882166795a579260befe3ce2eea3cf84a55204f7-n0.
+shapes:3a83a709ab67d8c878d18dbfe776b0ea37fb89e97df523ff7a80c6e561811a3a-FeatureOfInterest-label sh:datatype xsd:string;
+    sh:maxCount 1;
     sh:minCount 1;
+    sh:minLength 1;
+    sh:name "label";
+    sh:path rdfs:label;
+    sh:pattern "\\S".
+shapes:3bcf4268c4636751341229643a804fcf22379c6afedc704197dec2a491211faa-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:PM2_5MassConcentration;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:995f115266cfce5478f912f0032a722e791cd296d89053a2afcb726656b36488-n13.
+shapes:3e59111c27bb1dd71a01a67dee47142b09a6939c19e8a7c5960dd86947e41fe9-QuantityValue-unit sh:in shapes:4457a8bdea9910f9d6068b7e98970ca638c2345bb1ae857c333c7385bbada4f0-n6;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "unit";
+    sh:nodeKind sh:IRI;
+    sh:path qudt:unit.
+shapes:4457a8bdea9910f9d6068b7e98970ca638c2345bb1ae857c333c7385bbada4f0-n6 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:DEG_C;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:78089bbda15567709d6f0270592075a7fcad3b4a85251ff7daf23a49fc44bc5a-n2.
+shapes:4cba54689055e6723adaf664c0d1f73f10e85d6dd1171a3e5e109a0142debcb6-Sensor-isHostedBy sh:class sosa:Platform;
+    sh:maxCount 1;
+    sh:name "isHostedBy";
+    sh:node <https://jeswr.org/ns/profiles/environment/shapes#PlatformShape>;
+    sh:nodeKind sh:IRI;
+    sh:path sosa:isHostedBy.
+shapes:6996a372ed2f38d3ecd49089f13527f18b26f7799769f2f635ce24c68d905a66-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:VOCIndex;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:78089bbda15567709d6f0270592075a7fcad3b4a85251ff7daf23a49fc44bc5a-n2 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:MicroGM-PER-M3;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:fddfba99401a052d7e20f7397fe239002e8126ce0a022cfed15f3072d5ef0f12-n4.
+shapes:7eaecdcd549dd9eed0207b3e43d46bd86470d23b2f68c3d4075fff975aadad5f-Sensor-model sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "model";
+    sh:path schema:model.
+shapes:8f7505b07be73bbcf27e468263c4f6d597f53328c3f11d5e6a457e0fed14e195-Platform-label sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "label";
+    sh:path rdfs:label.
+shapes:9646642ef36e692796efac9caa75125547dc23b664f5a0facc9db16e08fab23d-Observation-hasFeatureOfInterest sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "hasFeatureOfInterest";
     sh:nodeKind sh:IRI;
     sh:path sosa:hasFeatureOfInterest.
-shapes:f6981b0e971b3848e19b2f5ac916e99ce2578297cb937999685a450355cf23aa-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:MicroGM-PER-M3;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:fd8d8f851922fc52cdad510fda8444314c9082401aa001e994bd7a52c4d33485-n13.
-shapes:fbcfc5ac594f5a764e3d6a0f588fcc7d099e70e5b8ac9089ae40dc679d0953bb-n3 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:UNITLESS;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
-shapes:fd6a27e5b1ad371ca98ce16d4834ebe78dc388a18284b464d930d7bce3ef42ba-Sensor-model sh:datatype xsd:string;
+shapes:995f115266cfce5478f912f0032a722e791cd296d89053a2afcb726656b36488-n13 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:RelativeHumidity;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:6996a372ed2f38d3ecd49089f13527f18b26f7799769f2f635ce24c68d905a66-n1.
+shapes:9b45651da17388370e0f322104c9a4e3bd880e19877294f66c0e25065ee64d56-n7 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:PM10MassConcentration;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:3bcf4268c4636751341229643a804fcf22379c6afedc704197dec2a491211faa-n3.
+shapes:9c218cd63fcde8d553cdb5fc9a930c6684c5a504248765c047ebad09b7e4c18c-n11 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:AirQualityIndex;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:2cecb76a49f21f678f6ef451fa62080d78299829cf0aed28caae3dee9a880ac2-n8.
+shapes:9dc8de56a0771f036a54bbfa045fad11ca15edb1b9b2cf37ab5a1dbb3fde8ed7-n9 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:PPM;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:d702c3e309152a0c9a5590ce78799bc8323cea349b8f588017d944272ddfbd29-n12.
+shapes:a4dd7c8380d21112279674089fe1f3ce090091fb475202444d3dfb8d3a289fa5-Observation-resultTime sh:datatype xsd:dateTime;
     sh:maxCount 1;
-    sh:path schema:model.
-shapes:fd8d8f851922fc52cdad510fda8444314c9082401aa001e994bd7a52c4d33485-n13 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:DEG_C;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:59c0680cbf8547ea5582d7a5791b8ec6cde5bb84a798f5c9d985e916721e53fa-n7.
-shapes:ff4871d1b88a0b7e7e4281fd4ad12b59937b8da23be853c1197bf1ed3667e9d8-n1 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:AirQualityIndex;
-    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:4158c28025ab6cc29de8e5225555fb7833ad52276c7ff0f9e7641c33da3d348b-n6.
+    sh:minCount 1;
+    sh:name "resultTime";
+    sh:path sosa:resultTime.
+shapes:b822a8b3ad298b66d63c557e21aa4f32114cda153f84d359dcd8fb2e60ef4816-n5 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:FilterLifeRemaining;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:9b45651da17388370e0f322104c9a4e3bd880e19877294f66c0e25065ee64d56-n7.
+shapes:b9666f9e677720755b7f7b08a2683c726d3f02984a8586224330d3163cb478bc-Observation-madeBySensor sh:maxCount 1;
+    sh:minCount 1;
+    sh:name "madeBySensor";
+    sh:nodeKind sh:IRI;
+    sh:path sosa:madeBySensor.
+shapes:be70f84ed6bfb5a1662ff0cf46365c2d2acc59aef9925bb129d4ac66b9bd0cc6-n10 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:FanSpeedLevel;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:b822a8b3ad298b66d63c557e21aa4f32114cda153f84d359dcd8fb2e60ef4816-n5.
+shapes:c1387bead32213004608e12c882166795a579260befe3ce2eea3cf84a55204f7-n0 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> envr:CO2Concentration;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:be70f84ed6bfb5a1662ff0cf46365c2d2acc59aef9925bb129d4ac66b9bd0cc6-n10.
+shapes:d702c3e309152a0c9a5590ce78799bc8323cea349b8f588017d944272ddfbd29-n12 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:UNITLESS;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> <http://www.w3.org/1999/02/22-rdf-syntax-ns#nil>.
+shapes:e25653087ca046e73d8c352c3677acd619a3ac95d5d01237daaa6b53474f381a-Sensor-label sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:minCount 1;
+    sh:minLength 1;
+    sh:name "label";
+    sh:path rdfs:label;
+    sh:pattern "\\S".
+shapes:e56352c00a28ee57f992e7c89c8dec9aaa099d16e608e62f0e550d5108734f17-Sensor-manufacturer sh:datatype xsd:string;
+    sh:maxCount 1;
+    sh:name "manufacturer";
+    sh:path schema:manufacturer.
+shapes:fddfba99401a052d7e20f7397fe239002e8126ce0a022cfed15f3072d5ef0f12-n4 <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> unit:PERCENT;
+    <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> shapes:9dc8de56a0771f036a54bbfa045fad11ca15edb1b9b2cf37ab5a1dbb3fde8ed7-n9.

@@ -1,15 +1,25 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import { useT } from "@jeswr/suite-i18n/react";
 import { Grid2X2, MoreHorizontal, Plus, X } from "lucide-react";
 import { Popover } from "radix-ui";
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { useDirection } from "../components/direction.js";
 import { IconButton } from "../components/ui/icon-button.js";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { AppGrid } from "./app-grid.js";
-import { type AppSlug, type NavigationApp, suiteApps, visibleNavigationApps } from "./apps.js";
+import {
+  type AppSlug,
+  type NavigationApp,
+  suiteApps,
+  useNavigationApps,
+  visibleNavigationApps,
+} from "./apps.js";
 import { CustomiseRail } from "./customise-rail.js";
-import { usePreferences } from "./preferences.js";
+import { useOptionalRailPreferences } from "./preferences.js";
 import { LauncherSkeleton, NavigationErrorState } from "./states.js";
 
 export interface AppLauncherProps {
@@ -20,25 +30,31 @@ export interface AppLauncherProps {
 }
 export function AppLauncher({
   currentApp,
-  apps = suiteApps,
+  apps: suppliedApps = suiteApps,
   showBacklog = process.env.NEXT_PUBLIC_SHOW_BACKLOG_APPS === "1",
   trigger = "button",
 }: AppLauncherProps) {
+  const t = useT();
+  const rtl = useDirection() === "rtl";
+  const apps = useNavigationApps(suppliedApps);
+  // Focus that arrives on the server-rendered button cannot open the tooltip,
+  // and its Enter would be lost. Keep its space until both are wired up.
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [customise, setCustomise] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const id = useId();
-  const preferences = usePreferences("rail");
+  const preferences = useOptionalRailPreferences();
   const visible = visibleNavigationApps(apps, showBacklog);
   const available = visible.filter((app) => app.status !== "backlog");
   const backlog = visible.filter((app) => app.status === "backlog");
-  const matching = available.filter((app) =>
-    app.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
-  );
-  const comingSoon = backlog.filter((app) =>
-    app.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()),
-  );
+  const wanted = filter.trim().toLocaleLowerCase();
+  const found = (app: NavigationApp) => app.name.toLocaleLowerCase().includes(wanted);
+  const starts = (app: NavigationApp) => Number(app.name.toLocaleLowerCase().startsWith(wanted));
+  const matching = available.filter(found).sort((a, b) => starts(b) - starts(a));
+  const comingSoon = backlog.filter(found);
   const configurable = [...available, ...backlog];
   const actions = available.flatMap((app) => app.create ?? []);
   const close = () => {
@@ -46,27 +62,22 @@ export function AppLauncher({
     setFilter("");
     setCustomise(false);
   };
+  const layer = useBackLayerRoot({
+    open,
+    onOpenChange: (value) => (value ? setOpen(true) : close()),
+  });
   const typeFilter = (key: string) => {
     setFilter((value) => value + key);
     input.current?.focus();
   };
   return (
-    <Popover.Root
-      modal
-      open={open}
-      onOpenChange={(value) => {
-        setOpen(value);
-        if (!value) {
-          setFilter("");
-          setCustomise(false);
-        }
-      }}
-    >
+    <Popover.Root modal {...layer}>
       <Popover.Trigger asChild>
         <IconButton
           variant="ghost"
           type="button"
           data-slot="app-launcher-trigger"
+          inert={!ready}
           className={
             trigger === "brand"
               ? "suite-rail-button suite-brand"
@@ -76,7 +87,11 @@ export function AppLauncher({
                   ? "suite-tab size-auto"
                   : "suite-action size-auto"
           }
-          label={trigger === "brand" || trigger === "button" ? "Apps" : "More apps"}
+          label={
+            trigger === "brand" || trigger === "button"
+              ? t("navigation.apps")
+              : t("navigation.moreApps")
+          }
         >
           {trigger === "brand" ? (
             <span className="suite-app-icon suite-brand-mark">
@@ -96,25 +111,28 @@ export function AppLauncher({
             <Grid2X2 size={20} strokeWidth={1.75} aria-hidden="true" />
           )}
           {(trigger === "tab" || trigger === "button") && (
-            <span>{trigger === "tab" ? "More" : "Apps"}</span>
+            <span>{trigger === "tab" ? t("navigation.more") : t("navigation.apps")}</span>
           )}
         </IconButton>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Content
           className="suite-launcher"
-          side={trigger === "tab" ? "top" : "right"}
+          side={trigger === "tab" ? "top" : rtl ? "left" : "right"}
           align="start"
           sideOffset={8}
           collisionPadding={8}
-          aria-label="Apps"
+          aria-label={t("navigation.apps")}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
-            input.current?.focus();
+            // On a touch screen the filter would raise the keyboard over the apps.
+            if (window.matchMedia?.("(pointer: coarse)").matches)
+              (event.currentTarget as HTMLElement).focus();
+            else input.current?.focus();
           }}
         >
           <header className="suite-launcher-heading">
-            <h2>Apps</h2>
+            <h2>{t("navigation.apps")}</h2>
             <Popover.Close asChild>
               <IconButton
                 variant="ghost"
@@ -122,14 +140,14 @@ export function AppLauncher({
                 type="button"
                 data-slot="navigation-icon-button"
                 className="suite-icon-button"
-                label="Close apps"
+                label={t("navigation.closeApps")}
               >
                 <X size={20} aria-hidden="true" />
               </IconButton>
             </Popover.Close>
           </header>
           <label className="suite-filter" htmlFor={id}>
-            Filter apps
+            {t("navigation.filter")}
           </label>
           <input
             ref={input}
@@ -140,70 +158,75 @@ export function AppLauncher({
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
             onKeyDown={(event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                event.currentTarget
-                  .closest('[role="dialog"]')
-                  ?.querySelector<HTMLAnchorElement>('[role="grid"] a')
-                  ?.focus();
-              }
+              const typed = event.key === "Enter" && wanted !== "" && matching.length > 0;
+              if ((event.key !== "ArrowDown" && !typed) || event.nativeEvent.isComposing) return;
+              event.preventDefault();
+              const first = event.currentTarget
+                .closest('[role="dialog"]')
+                ?.querySelector<HTMLAnchorElement>('[role="grid"] a');
+              // A click, so that Enter moves on just as the link does.
+              if (typed) first?.click();
+              else first?.focus();
             }}
           />
-          {preferences.status === "loading" ? (
+          {preferences?.status === "loading" ? (
             <LauncherSkeleton />
-          ) : preferences.error ? (
+          ) : preferences?.error ? (
             <NavigationErrorState error={preferences.error} retry={preferences.retry} />
           ) : (
             <>
-              {preferences.status === "refreshing" && (
+              {preferences?.status === "refreshing" && (
                 <div
                   className="suite-refresh"
                   role="status"
-                  aria-label="Refreshing app preferences"
+                  aria-label={t("navigation.refreshing")}
                 />
               )}
               {available.length === 0 && backlog.length === 0 ? (
                 <div className="suite-navigation-state">
-                  <p>No apps available</p>
-                  <button
-                    type="button"
-                    data-slot="navigation-action"
-                    className="suite-action"
-                    onClick={preferences.retry}
-                  >
-                    Retry
-                  </button>
+                  <p>{t("navigation.noneAvailable")}</p>
+                  {preferences && (
+                    <button
+                      type="button"
+                      data-slot="navigation-action"
+                      className="suite-action"
+                      onClick={preferences.retry}
+                    >
+                      {t("common.retry")}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <>
-                  {preferences.value.pinned.length === 0 && (
+                  {preferences?.value.pinned.length === 0 && (
                     <div className="suite-navigation-state">
-                      <p>No apps pinned yet</p>
+                      <p>{t("navigation.nonePinned")}</p>
                       <button
                         type="button"
                         data-slot="navigation-action"
                         className="suite-action"
                         onClick={() => setCustomise(true)}
                       >
-                        Choose apps
+                        {t("navigation.chooseApps")}
                       </button>
                     </div>
                   )}
                   <p role="status" className="suite-sr-only">
-                    {matching.length + comingSoon.length} apps found
+                    {t("navigation.found", { count: matching.length + comingSoon.length })}
                   </p>
                   {matching.length > 0 && (
                     <AppGrid
                       apps={matching}
+                      marked={wanted ? matching[0]?.slug : undefined}
                       currentApp={currentApp}
-                      label="Available apps"
+                      label={t("navigation.available")}
                       close={close}
                       typeFilter={typeFilter}
                     />
                   )}
                   {matching.length + comingSoon.length === 0 && (
                     <div className="suite-navigation-state">
-                      <p>No results for &apos;{filter}&apos;</p>
+                      <p>{t("navigation.noResults", { filter })}</p>
                       <button
                         type="button"
                         data-slot="navigation-action"
@@ -213,23 +236,23 @@ export function AppLauncher({
                           input.current?.focus();
                         }}
                       >
-                        Clear filters
+                        {t("navigation.clearFilters")}
                       </button>
                     </div>
                   )}
                   {backlog.length > 0 && (
                     <details className="suite-coming-soon">
-                      <summary>Coming soon</summary>
+                      <summary>{t("navigation.comingSoon")}</summary>
                       {comingSoon.length > 0 ? (
                         <AppGrid
                           apps={comingSoon}
                           currentApp={currentApp}
-                          label="Coming soon apps"
+                          label={t("navigation.comingSoonApps")}
                           close={close}
                           typeFilter={typeFilter}
                         />
                       ) : (
-                        <p>No coming-soon apps match this filter.</p>
+                        <p>{t("navigation.noComingSoon")}</p>
                       )}
                     </details>
                   )}
@@ -238,8 +261,8 @@ export function AppLauncher({
             </>
           )}
           {actions.length > 0 && (
-            <section className="suite-create" aria-label="Create">
-              <h3>Create</h3>
+            <section className="suite-create" aria-label={t("navigation.create")}>
+              <h3>{t("navigation.create")}</h3>
               <div>
                 {actions.map((action) => (
                   <button
@@ -259,20 +282,22 @@ export function AppLauncher({
               </div>
             </section>
           )}
-          <footer className="suite-launcher-footer">
-            <button
-              type="button"
-              data-slot="navigation-text-button"
-              className="suite-text-button"
-              aria-expanded={customise}
-              aria-controls={`${id}-customise`}
-              disabled={preferences.status === "loading" || Boolean(preferences.error)}
-              onClick={() => setCustomise((value) => !value)}
-            >
-              Customise rail
-            </button>
-          </footer>
-          {customise && (
+          {preferences && (
+            <footer className="suite-launcher-footer">
+              <button
+                type="button"
+                data-slot="navigation-text-button"
+                className="suite-text-button"
+                aria-expanded={customise}
+                aria-controls={`${id}-customise`}
+                disabled={preferences.status === "loading" || Boolean(preferences.error)}
+                onClick={() => setCustomise((value) => !value)}
+              >
+                {t("navigation.customise")}
+              </button>
+            </footer>
+          )}
+          {preferences && customise && (
             <div id={`${id}-customise`}>
               <CustomiseRail apps={configurable} />
             </div>

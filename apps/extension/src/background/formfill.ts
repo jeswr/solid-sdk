@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import type { FieldCategory } from '../content/formfill/detect';
 import {
   type FormFillField,
@@ -7,6 +8,7 @@ import {
   formFillValues,
 } from '../shared/formfill';
 import type {
+  FormFillCheck,
   FormFillPreview,
   FormFillPreviewRequest,
   FormFillRequest,
@@ -36,6 +38,8 @@ interface Choice {
 }
 interface LoadedProfile {
   values: FormFillValue[];
+  /** Why the address is empty, when the knowledge store could not be checked. No values. */
+  addressNotice?: FormFillData['addressWithheld'];
   current(): Promise<void>;
 }
 interface Pending {
@@ -66,10 +70,17 @@ export class FormFillWorker {
     await this.tail;
     return sanitiseFormFillGrants((await chrome.storage.local.get(KEY))[KEY]);
   }
-  private update(change: (grants: FormFillGrant[]) => readonly FormFillGrant[]): Promise<void> {
+  private update(
+    change: (grants: FormFillGrant[]) => readonly FormFillGrant[] | null,
+    beforeWrite?: () => Promise<void>,
+  ): Promise<void> {
     const run = this.tail.then(async () => {
       const grants = sanitiseFormFillGrants((await chrome.storage.local.get(KEY))[KEY]);
-      await chrome.storage.local.set({ [KEY]: sanitiseFormFillGrants(change(grants)) });
+      const next = change(grants);
+      if (next === null) return;
+      // Check after waiting for earlier writes and reading the latest preferences.
+      if (beforeWrite) await beforeWrite();
+      await chrome.storage.local.set({ [KEY]: sanitiseFormFillGrants(next) });
     });
     this.tail = run.catch(() => {});
     return run;
@@ -102,7 +113,18 @@ export class FormFillWorker {
     if (!loaded) {
       loaded = this.deps
         .load(profileId)
-        .then(({ data, current }) => ({ values: formFillValues(data, p.fields), current }));
+        .then(({ data, current }) => ({
+          values: formFillValues(data, p.fields),
+          // Only relevant when this form asked for address fields.
+          ...(data.addressWithheld && p.fields.some((field) => field.category === 'address')
+            ? { addressNotice: data.addressWithheld }
+            : {}),
+          current,
+        }))
+        .catch((error) => {
+          p.loaded.delete(profileId);
+          throw error;
+        });
       p.loaded.set(profileId, loaded);
     }
     return loaded;
@@ -143,6 +165,7 @@ export class FormFillWorker {
       profileId,
       profiles: p.profiles,
       values: loaded.values,
+      ...(loaded.addressNotice ? { addressNotice: loaded.addressNotice } : {}),
       selected: p.grant?.profileId === profileId ? p.grant.categories : [],
     };
   }
@@ -154,12 +177,17 @@ export class FormFillWorker {
     const empty: FormFillResponse = { values: [] };
     const origin = resolveRequestingOrigin(sender, sender.url);
     const fields = formFillFields(message.fields);
+    const { nonce } = message;
     const tabId = sender.tab?.id;
+    const documentId = sender.documentId;
     if (
       !origin ||
       !isValidClientIdUrl(origin) ||
       tabId === undefined ||
       sender.frameId === undefined ||
+      !documentId ||
+      typeof nonce !== 'string' ||
+      !nonce.trim() ||
       !fields.length
     )
       return empty;
@@ -176,6 +204,9 @@ export class FormFillWorker {
     let windowId: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let finished = false;
+    /** From the click until there is something to review: a failure here would show nothing. */
+    let loading = true;
+    let slow = false;
     let finish!: (choice: Choice) => void;
     const choice = new Promise<Choice>((resolve) => {
       finish = (decision) => {
@@ -215,7 +246,10 @@ export class FormFillWorker {
       chrome.windows.onRemoved?.addListener(removed);
       chrome.tabs.onRemoved?.addListener(tabRemoved);
       chrome.tabs.onUpdated?.addListener(tabUpdated);
-      timer = setTimeout(cancel, LOADING_TIMEOUT);
+      timer = setTimeout(() => {
+        slow = true;
+        cancel();
+      }, LOADING_TIMEOUT);
       const ready = (async () => {
         const grant = liveFormFillGrant(await this.grants(), origin, Date.now());
         if (finished) return false;
@@ -232,7 +266,9 @@ export class FormFillWorker {
         await this.load(p, profileId);
         return true;
       })();
-      if (!(await Promise.race([ready, choice.then(() => false)])) || finished) return empty;
+      if (!(await Promise.race([ready, choice.then(() => false)])) || finished)
+        return slow || !finished ? { values: [], failed: true } : empty;
+      loading = false;
       clearTimeout(timer);
       // Review time starts after discovery; switching profiles does not restart a short timer.
       timer = setTimeout(cancel, REVIEW_SAFETY_CAP);
@@ -260,24 +296,39 @@ export class FormFillWorker {
         await chosen.current();
         const tab = await chrome.tabs.get(tabId);
         if (new URL(tab.url!).origin !== origin) return empty;
-        // Detect a concurrent remembered binding change rather than silently rebinding it.
-        const current = liveFormFillGrant(await this.grants(), origin, Date.now());
-        if (JSON.stringify(current) !== JSON.stringify(p.grant)) return empty;
-        if (decision.remember)
-          await this.update((grants) => [
-            ...grants.filter((g) => g.origin !== origin),
+        // A restored document can have the same ID but a different review pending.
+        const checkReview = async () => {
+          const echo = await chrome.tabs.sendMessage(
+            tabId,
+            { type: 'SOLID_FORMFILL_CHECK', nonce } satisfies FormFillCheck,
+            { documentId },
+          );
+          if (echo !== nonce) throw new Error('The form-fill review has ended.');
+        };
+        await checkReview();
+        await this.update((grants) => {
+          const current = liveFormFillGrant(grants, origin, Date.now());
+          if (JSON.stringify(current) !== JSON.stringify(p.grant))
+            throw new Error('The remembered form-fill choice changed during review.');
+          if (!decision.remember && current?.profileId !== decision.profileId) return null;
+          const others = grants.filter((g) => g.origin !== origin);
+          if (!decision.remember) return others;
+          return [
+            ...others,
             {
               origin,
               profileId: decision.profileId!,
               categories: [...new Set(values.map((v) => v.category))],
               createdAt: Date.now(),
             },
-          ]);
+          ];
+        }, checkReview);
         await chosen.current();
+        await checkReview();
         return { origin, values };
       });
     } catch {
-      return empty;
+      return loading ? { values: [], failed: true } : empty;
     } finally {
       clearTimeout(timer);
       this.pending.delete(requestId);
@@ -289,16 +340,25 @@ export class FormFillWorker {
   }
 }
 
+/** The right-click entry is there while somebody is signed in, on pages that can be filled. */
+export function syncFormFillMenu(signedIn: boolean): void {
+  if (!chrome.contextMenus?.remove) return;
+  chrome.contextMenus.remove(MENU, () => {
+    void chrome.runtime.lastError;
+    if (!signedIn) return;
+    chrome.contextMenus.create(
+      {
+        id: MENU,
+        title: 'Fill from pod',
+        contexts: ['editable'],
+        documentUrlPatterns: ['https://*/*'],
+      },
+      () => void chrome.runtime.lastError,
+    );
+  });
+}
+
 export function registerFormFillMenu(): void {
-  const create = () => {
-    if (!chrome.contextMenus?.remove) return;
-    chrome.contextMenus.remove(MENU, () => {
-      void chrome.runtime.lastError;
-      chrome.contextMenus.create({ id: MENU, title: 'Fill from pod', contexts: ['editable'] });
-    });
-  };
-  chrome.runtime.onInstalled.addListener(create);
-  create();
   chrome.contextMenus?.onClicked.addListener((info, tab) => {
     if (info.menuItemId !== MENU || tab?.id === undefined) return;
     void chrome.tabs

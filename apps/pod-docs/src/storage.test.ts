@@ -172,6 +172,26 @@ async function setup(protocol: "solid" | "lws") {
 }
 
 describe.each(["solid", "lws"] as const)("Docs on memory %s", (protocol) => {
+  it("tolerates a hidden missing container only until the first create", async () => {
+    const { storage } = await setup(protocol);
+    const store = createDocsStore({
+      podRoot: ROOT,
+      webId: WEBID,
+      storage: {
+        ...storage,
+        async *listAll(url) {
+          yield* [];
+          throw new StorageError("forbidden", { url, method: "GET", status: 403 });
+        },
+      },
+    });
+    await expect(storage.head(store.container)).rejects.toMatchObject({ code: "not-found" });
+    await expect(store.list({ reportForbidden: "known" })).resolves.toEqual([]);
+    await store.create({ title: "First" });
+    expect((await storage.head(store.container)).kind).toBe("container");
+    await expect(store.list({ reportForbidden: "known" })).rejects.toMatchObject({ status: 403 });
+  });
+
   it("creates, reads, saves with history, lists all pages and conditionally removes documents", async () => {
     const { storage, store } = await setup(protocol);
     const first = await store.create({

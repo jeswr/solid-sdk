@@ -126,3 +126,24 @@ describe("host filled-button base is zero-specificity (`:where()`, not bare `:no
     expect(css).toContain("[data-app-shell-control]");
   });
 });
+
+describe("host variables do not redefine shared token names", () => {
+  // `--surface` (suite-ui fill), `--muted` (app-shell muted SURFACE) and `--accent`
+  // (app-shell accent fill) belong to the shared sheets this file imports for the sign-in
+  // card. Redefining them on :root would retint those components, so the host chrome uses
+  // its own names. (AUTHORED-BY Claude Fable 5.2)
+  const css = stylesCss.replace(/\/\*[\s\S]*?\*\//g, "");
+
+  it.each(["--surface", "--muted", "--accent", "--accent-ink"])("does not define %s", (name) => {
+    expect(new RegExp(`(^|[;{\\s])${name}\\s*:`).test(css)).toBe(false);
+  });
+
+  it("defines and uses the host-only names instead", () => {
+    for (const name of ["--host-surface", "--host-muted", "--action", "--action-ink"]) {
+      expect(css).toContain(`${name}:`);
+      expect(css).toContain(`var(${name})`);
+    }
+    // No rule reads the shared names expecting the host's value.
+    expect(/var\(--(surface|muted|accent|accent-ink)\)/.test(css)).toBe(false);
+  });
+});

@@ -9,7 +9,13 @@ export interface DiscoveryCacheOptions {
 export function createDiscoveryCache<T>(now: () => number, options: DiscoveryCacheOptions = {}) {
   const limit = options.maxEntries ?? 1000;
   const timeoutMs = options.timeoutMs ?? 5000;
-  if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isFinite(timeoutMs) || timeoutMs <= 0)
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    !Number.isFinite(timeoutMs) ||
+    timeoutMs <= 0 ||
+    timeoutMs > 2_147_483_647
+  )
     throw new Error("Invalid discovery cache limits");
   const entries = new Map<string, { value: T; expires: number }>();
   const inFlight = new Map<string, Promise<T>>();

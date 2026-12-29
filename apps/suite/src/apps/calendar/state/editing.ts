@@ -1,9 +1,12 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { podScopedUrl } from "@jeswr/guarded-fetch";
+import { asDate, validateEvent } from "@jeswr/solid-scheduling/events";
 import { decodeRef, encodeRef } from "../../../lib/refs";
 import {
   type CalendarDate,
   type CalendarEvent,
+  calendarIO,
   expandEvent,
   fromWallClock,
   importICal,
@@ -11,23 +14,38 @@ import {
   type StoredItem,
   wallClock,
 } from "../lib/model";
-import { asDate, validateEvent } from "../lib/model/validation";
-import { EventQuickAddError, parseEventQuickAdd } from "../lib/quickadd";
-import type { EventWrite } from "./repository";
-import type { CalendarInfo } from "./view";
+import { EventQuickAddError, namesClock, parseEventQuickAdd } from "../lib/quickadd";
+import { entryDocumentName, isEntryDocument } from "./add-to-calendar";
+import type { WrittenChange } from "./outbox";
+import type { CalendarAccount, EventWrite } from "./repository";
+import { accountOf, type CalendarInfo, dateKey, type Occurrence } from "./view";
+import { isRefusal } from "./write-status";
 
+/** The calendar whose events folder an address is in. */
+export const calendarHolding = (
+  calendars: readonly CalendarInfo[],
+  url: string,
+): CalendarInfo | undefined =>
+  calendars.find((c) => podScopedUrl(c.container, url, { allowRoot: false }));
+/** The account that reads and writes the event at an address. */
+export const accountHolding = (
+  account: CalendarAccount,
+  calendars: readonly CalendarInfo[],
+  url: string,
+): CalendarAccount => accountOf(account, calendarHolding(calendars, url) ?? {});
 export function eventDocument(
   url: string,
   pod: string,
   calendars: readonly CalendarInfo[],
 ): string {
   const parsed = new URL(url);
+  const calendar = calendarHolding(calendars, url);
   if (
     parsed.hash ||
     parsed.search ||
     parsed.pathname.endsWith("/") ||
-    !podScopedUrl(pod, url, { allowRoot: false }) ||
-    !calendars.some((c) => podScopedUrl(c.container, url, { allowRoot: false }))
+    !calendar ||
+    !podScopedUrl(calendar.shared?.account.storageUrl ?? pod, url, { allowRoot: false })
   )
     throw new TypeError("Event is outside your calendars");
   return parsed.href;
@@ -42,6 +60,20 @@ export function decodeEventRef(
 export function editorHref(url: string, start: CalendarDate, returnTo: string): string {
   return `/calendar/e/${encodeRef(url)}?${new URLSearchParams({ occurrence: typeof start === "string" ? start : start.toISOString(), return: returnTo })}`;
 }
+/** The editor on a new event; a reload still has its time and calendar. */
+export function newEventHref(
+  { start, end, inCalendar }: Pick<CalendarEvent, "start" | "end" | "inCalendar">,
+  returnTo: string,
+): string {
+  const text = (date: CalendarDate) => (typeof date === "string" ? date : date.toISOString());
+  return `/calendar/e/new?${new URLSearchParams({
+    start: text(start),
+    ...(end === undefined ? {} : { end: text(end) }),
+    ...(inCalendar ? { cal: inCalendar } : {}),
+    return: returnTo,
+  })}`;
+}
+/** The event the words make, or an event called that at the time chosen (`timeUnread`). */
 export function quickDraft(
   title: string,
   slot: CalendarEvent,
@@ -49,7 +81,7 @@ export function quickDraft(
   tz: string,
 ): CalendarEvent {
   try {
-    const parsed = parseEventQuickAdd(title, { now, tz });
+    const parsed = parseEventQuickAdd(title, { now, tz, date: dateKey(slot.start) });
     const start = parsed.allDay ? parsed.start : new Date(parsed.start);
     const end = parsed.end
       ? parsed.allDay
@@ -72,14 +104,47 @@ export function quickDraft(
       recurrence,
     };
   } catch (error) {
-    if (
-      error instanceof EventQuickAddError &&
-      (error.code === "missing-date" || error.code === "missing-title")
-    )
+    // Words that make no time, "Review the 2027 plan", are what the event is called. When it is
+    // stays as chosen, and the form says so.
+    if (error instanceof EventQuickAddError && error.code !== "invalid-input")
       return { ...slot, name: title.trim() };
     throw error;
   }
 }
+/**
+ * What a typed title says about when the event is, on top of what the form holds; undefined when
+ * it says nothing, or repeats an event that already repeats. A place already filled in stays, and
+ * the one in the title stays in the title.
+ */
+export function readTitle(
+  title: string,
+  slot: CalendarEvent,
+  now: Date,
+  tz: string,
+): CalendarEvent | undefined {
+  let read: CalendarEvent;
+  try {
+    read = quickDraft(title, slot, now, tz);
+    validateEvent({ ...read, inCalendar: undefined });
+  } catch {
+    return undefined;
+  }
+  // `quickDraft` gives back the title itself when it found no time in it.
+  if (read.name === title.trim() || (read.recurrence && slot.recurrence)) return undefined;
+  return {
+    ...read,
+    recurrence: read.recurrence ?? slot.recurrence,
+    ...(slot.location
+      ? {
+          location: slot.location,
+          name: read.location ? `${read.name} at ${read.location}` : read.name,
+        }
+      : {}),
+  };
+}
+/** The words name a time of day that `quickDraft` could not use, so it isn't when the event is. */
+export const timeUnread = (title: string, draft: Pick<CalendarEvent, "name">): boolean =>
+  draft.name === title.trim() && namesClock(title);
 export type SeriesMode = "this" | "following" | "all";
 export interface SeriesPlan {
   original: CalendarEvent | null;
@@ -198,6 +263,7 @@ export interface SeriesMutations {
         created: Extract<EventWrite, { kind: "create" }>,
         original: Exclude<EventWrite, { kind: "create" }>,
         replacement: SeriesReplacement,
+        operation: { mode: SeriesMode; action: "edit" | "delete" },
       ) => Promise<boolean>)
     | undefined;
   resolve(url: string, etag: string | null, requireConfirmation?: boolean): Promise<string>;
@@ -207,14 +273,29 @@ export interface SeriesMutations {
     data: CalendarEvent,
     etag: string,
     requireConfirmation?: boolean,
+    /** Replaces the version named and no other, whatever this tab has saved since. */
+    exact?: boolean,
   ): Promise<void>;
-  delete(url: string, etag: string, requireConfirmation?: boolean): Promise<void>;
+  delete(
+    url: string,
+    etag: string,
+    requireConfirmation?: boolean,
+    exact?: boolean,
+    /** Where in Trash a copy goes first. */
+    keep?: string,
+  ): Promise<void>;
+  /** The change that saved exactly this data at this address from here. */
+  written?(url: string, data: CalendarEvent): WrittenChange | undefined;
+  /** What takes back a deletion that has not been sent; undefined when none is waiting. */
+  withdrawal?(url: string): (() => boolean) | undefined;
   /** Display a write without sending it; returns the function that removes the preview. */
   preview?(write: EventWrite): () => void;
 }
 /** A confirmed replacement created by an unfinished compound save; removed on failure/retry. */
 export interface SeriesReplacement {
   current: { url: string; etag: string | null; durable?: boolean } | undefined;
+  /** A caller with more work to do can check a move whose last response was lost. */
+  trackMove?(check: () => Promise<string | undefined>, finish?: () => Promise<void>): void;
 }
 export async function removeReplacement(
   mutations: SeriesMutations,
@@ -228,6 +309,7 @@ export async function removeReplacement(
 /**
  * Persist a `planSeriesEdit` plan (shared by the editor and drag-and-drop): any replacement
  * is confirmed before the original changes, and compound saves require confirmed prerequisites.
+ * Return the address of the edited event, which may be new for a move or split.
  */
 export async function applySeriesPlan({
   plan,
@@ -236,6 +318,7 @@ export async function applySeriesPlan({
   target,
   mutations,
   replacement,
+  invitation,
   newId = () => crypto.randomUUID(),
 }: {
   plan: SeriesPlan;
@@ -244,26 +327,49 @@ export async function applySeriesPlan({
   target: CalendarInfo;
   mutations: SeriesMutations;
   replacement: SeriesReplacement;
+  /** Save a single event under its invitation's identity, confirmed before anyone is invited. */
+  invitation?: string;
   newId?: () => string;
-}): Promise<void> {
+}): Promise<string> {
+  let written = source.url;
   // Finish a failed compensation before retrying, so a retry cannot duplicate replacements.
   await removeReplacement(mutations, replacement);
+  // A document split off a stored series keeps the series' Place or IRI location (sst-j7vy).
+  const retained = source.url ? { retainFrom: source.url } : {};
+  const moving =
+    source.url &&
+    plan.original &&
+    (plan.original.inCalendar !== source.data.inCalendar ||
+      (invitation && source.data.uid !== invitation)) &&
+    mode === "all";
+  // An event added from another app keeps its name and source when it moves to another calendar,
+  // so that adding it again there finds it instead of making a second. In someone else's calendar
+  // nothing says where in the person's own storage it came from.
+  const added = moving && !target.shared && isEntryDocument(source.url);
+  const createUrl = () => {
+    const name = invitation
+      ? entryDocumentName(invitation)
+      : added
+        ? (source.url.split("/").at(-1) as string)
+        : `${newId()}.ttl`;
+    return new URL(name, target.container).href;
+  };
+  const newUid = () => invitation ?? (added ? source.data.uid : newId());
   const create = async (event: CalendarEvent, compound: boolean) => {
-    const url = new URL(`${newId()}.ttl`, target.container).href;
-    await mutations.create(url, { ...event, uid: newId() }, compound);
+    const url = createUrl();
+    written = url;
+    await mutations.create(url, { ...event, uid: newUid(), ...retained }, compound || !!invitation);
     if (compound) {
       replacement.current = { url, etag: null };
       replacement.current.etag = await mutations.resolve(url, null);
     }
+    return url;
   };
-  const moving =
-    source.url &&
-    plan.original &&
-    plan.original.inCalendar !== source.data.inCalendar &&
-    mode === "all";
   const compound = Boolean(plan.created || moving);
   // Compound operations require confirmed prerequisites; ordinary edits can stay queued offline.
-  const etag = source.url ? await mutations.resolve(source.url, source.etag, compound) : "";
+  const etag = source.url
+    ? await mutations.resolve(source.url, source.etag, compound || !!invitation)
+    : "";
   // The replacement is written before the series changes; preview the series change at once
   // so the old occurrence doesn't sit beside its replacement while that write confirms.
   const release =
@@ -277,20 +383,22 @@ export async function applySeriesPlan({
   const createdData = moving ? plan.original : plan.created;
   if (createdData && source.url && mutations.compound) {
     try {
+      const url = createUrl();
       const handled = await mutations.compound(
         {
           kind: "create",
-          url: new URL(`${newId()}.ttl`, target.container).href,
-          data: { ...createdData, uid: newId() },
+          url,
+          data: { ...createdData, uid: newUid(), ...retained },
         },
         plan.original && !moving
           ? { kind: "update", url: source.url, data: plan.original, etag }
           : { kind: "delete", url: source.url, etag },
         replacement,
+        { mode, action: "edit" },
       );
       if (handled) {
         release?.();
-        return;
+        return url;
       }
     } catch (error) {
       release?.();
@@ -302,10 +410,21 @@ export async function applySeriesPlan({
     else if (plan.created) await create(plan.created, true);
     if (source.url) {
       if (plan.original && !moving)
-        await mutations.update(source.url, plan.original, etag, compound);
+        await mutations.update(source.url, plan.original, etag, compound || !!invitation);
       else await mutations.delete(source.url, etag, compound);
     } else if (plan.original) await create(plan.original, false);
   } catch (failure) {
+    const version = replacement.current?.etag;
+    if (moving && version && !isRefusal(failure)) {
+      // The copy is confirmed, but the original DELETE may still land. The editor
+      // must verify the copy before it can finish the move without a journal.
+      replacement.current = undefined;
+      replacement.trackMove?.(
+        async () => version,
+        () => mutations.delete(source.url, etag, true, true),
+      );
+      throw failure;
+    }
     // Compensate before the preview goes, so the old occurrence never shows beside a
     // replacement; if that delete fails, `replacement` keeps it for the caller to retry.
     await removeReplacement(mutations, replacement).catch(() => undefined);
@@ -314,15 +433,19 @@ export async function applySeriesPlan({
     release?.();
   }
   replacement.current = undefined;
+  return written;
 }
-/** The latest local intent for an event: its item, null once deleted, undefined if none. */
+/**
+ * The latest local intent for an event: its item, null while its deletion is under way, undefined
+ * if there is none. Once deleted, only the pod knows: it may have been put back since.
+ */
 export function localEventItem(
   url: string,
   writes: readonly EventWrite[],
 ): StoredItem<CalendarEvent> | null | undefined {
   const local = [...writes].reverse().find((w) => w.url === url);
   if (!local) return undefined;
-  if (local.kind === "delete") return null;
+  if (local.kind === "delete") return local.confirmation ? undefined : null;
   return {
     url,
     etag: local.confirmation?.etag ?? (local.kind === "update" ? local.etag : null),
@@ -334,12 +457,36 @@ export function withSourceCalendar(
   item: StoredItem<CalendarEvent>,
   calendars: readonly CalendarInfo[],
 ): StoredItem<CalendarEvent> {
-  const source = calendars.find((c) => podScopedUrl(c.container, item.url, { allowRoot: false }));
-  return {
-    ...item,
-    data: {
-      ...item.data,
-      inCalendar: item.data.inCalendar ?? (source ? `${source.url}#it` : undefined),
-    },
-  };
+  const source = calendarHolding(calendars, item.url);
+  const held = source ? `${source.url}#it` : undefined;
+  // In another person's calendar, what an event says about its calendar is not relied on.
+  const inCalendar = source?.shared ? held : (item.data.inCalendar ?? held);
+  return { ...item, data: { ...item.data, inCalendar } };
+}
+/** The stored event, or undefined when there is none there any more. */
+export async function storedEvent(
+  account: CalendarAccount,
+  url: string,
+): Promise<StoredItem<CalendarEvent> | undefined> {
+  try {
+    return await calendarIO(account.fetch, account.storageUrl).loadEvent(url);
+  } catch (error) {
+    const { status } = error as { status?: number };
+    if (status === 404 || status === 410) return undefined;
+    throw error;
+  }
+}
+/** What a change to an occurrence is planned against: the event itself, or its series' master. */
+export async function occurrenceSource(
+  account: CalendarAccount,
+  calendars: readonly CalendarInfo[],
+  writes: readonly EventWrite[],
+  { url, etag, data }: Pick<Occurrence, "url" | "etag" | "data">,
+): Promise<StoredItem<CalendarEvent>> {
+  if (!data.recurrence) return withSourceCalendar({ url, etag, data }, calendars);
+  const local = localEventItem(url, writes);
+  const item =
+    local === undefined ? await storedEvent(accountHolding(account, calendars, url), url) : local;
+  if (!item) throw new Error("This event is no longer here.");
+  return withSourceCalendar(item, calendars);
 }

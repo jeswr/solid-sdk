@@ -12,7 +12,7 @@ import type { AccessMode } from "./vocab.js";
  * modes / consumed / produced shapes differ per sector.
  */
 export interface SectorUse {
-  /** Identifier of the SectorUse node (a blank-node id or IRI). */
+  /** Parsed node identifier (blank-node id or IRI). selfDescribe mints fresh blank nodes. */
   readonly id?: string;
   /** The data sector IRI operated in (`fedapp:sector`). */
   readonly sector: string;
@@ -66,6 +66,7 @@ export type VerificationIssueCode =
   | "invalid-access-mode"
   | "invalid-term-type"
   | "sector-use-missing-sector"
+  | "sector-use-multiple-sectors"
   | "sector-use-missing-access"
   | "empty-registration"
   | "fetch-failed"

@@ -1,4 +1,6 @@
 // AUTHORED-BY Claude Opus 4.8
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Legacy session migration plus extension settings in `chrome.storage.local`.
  * New sessions, keys, grants and pod settings belong to ProfileStore in IndexedDB;
@@ -19,6 +21,7 @@
  * The refresh token is never logged; only the WebID/display is ever surfaced to a page.
  */
 
+import { MAX_DEFAULT_TAGS, SAVE_DEFAULTS, type SaveDefaults } from '../shared/save';
 import { type ClassGrant, pruneExpiredGrants, sanitiseGrants } from './core/class-grant';
 
 const KEYS = {
@@ -30,7 +33,7 @@ const KEYS = {
   podOrigins: 'solid:pod-origins',
   grantedOrigins: 'solid:granted-origins',
   classGrants: 'solid:class-grants',
-  authParams: 'solid:auth-params',
+  saveDefaults: 'solid:save-defaults',
 } as const;
 
 /**
@@ -149,20 +152,65 @@ export async function rememberAccount(profile: StoredProfile): Promise<void> {
   await set(KEYS.recentAccounts, next);
 }
 
+export async function forgetRecentAccount(webId: string): Promise<void> {
+  const list = await loadRecentAccounts();
+  await set(
+    KEYS.recentAccounts,
+    list.filter((a) => a.webId !== webId),
+  );
+}
+
 // --- Per-origin client IDs + pod origins (credential-boundary inputs) ------------------
 
-export type ClientIdMode = 'document' | 'dcr';
+/** The closed set of client identity modes. `dcr` is the default. */
+export const CLIENT_ID_MODES = ['dcr', 'document'] as const;
+export type ClientIdMode = (typeof CLIENT_ID_MODES)[number];
 
 /** Keep login working until Jesse enables Pages (DESIGN §2 D2). */
 export const DEFAULT_CLIENT_ID_MODE: ClientIdMode = 'dcr';
+
+export function isClientIdMode(value: unknown): value is ClientIdMode {
+  return value === 'document' || value === 'dcr';
+}
 
 /** Only extension contexts configure this setting; page messages cannot override it. */
 export async function loadClientIdMode(): Promise<ClientIdMode> {
   const result = await chrome.storage.local.get(KEYS.clientIdMode);
   const mode: unknown = result[KEYS.clientIdMode];
   if (mode === undefined) return DEFAULT_CLIENT_ID_MODE;
-  if (mode === 'document' || mode === 'dcr') return mode;
+  if (isClientIdMode(mode)) return mode;
   throw new Error('Invalid clientIdMode setting; expected document or dcr.');
+}
+
+/**
+ * Persist the mode. The service worker calls this only for its own settings page
+ * (`handleSettings`). It writes this one key: sessions, profiles and grants are untouched,
+ * so the new mode is first read by the next `initiateLogin`.
+ */
+export async function saveClientIdMode(mode: unknown): Promise<void> {
+  if (!isClientIdMode(mode)) {
+    throw new Error('Invalid clientIdMode setting; expected document or dcr.');
+  }
+  await set(KEYS.clientIdMode, mode);
+}
+
+/** What every save starts with. An unreadable value falls back to the shipped defaults. */
+export async function loadSaveDefaults(): Promise<SaveDefaults> {
+  const stored = await get<Partial<SaveDefaults>>(KEYS.saveDefaults);
+  return {
+    suggest: typeof stored?.suggest === 'boolean' ? stored.suggest : SAVE_DEFAULTS.suggest,
+    tags:
+      typeof stored?.tags === 'string'
+        ? stored.tags.slice(0, MAX_DEFAULT_TAGS)
+        : SAVE_DEFAULTS.tags,
+  };
+}
+
+export async function saveSaveDefaults(value: unknown): Promise<void> {
+  const { suggest, tags } = (value ?? {}) as Partial<SaveDefaults>;
+  if (typeof suggest !== 'boolean' || typeof tags !== 'string')
+    throw new Error('Those save settings can’t be used.');
+  await set(KEYS.saveDefaults, { suggest, tags: tags.trim().slice(0, MAX_DEFAULT_TAGS) });
 }
 
 export async function loadClientIds(): Promise<Record<string, string>> {
@@ -327,27 +375,4 @@ export function clearClassGrants(): Promise<void> {
   return withClassGrantLock(async () => {
     await chrome.storage.local.remove(KEYS.classGrants);
   });
-}
-
-// --- Transient auth params (PKCE/state across the redirect) ----------------------------
-
-export interface AuthParams {
-  readonly codeVerifier: string;
-  readonly state: string;
-  readonly clientId: string;
-  readonly issuer: string;
-  readonly tokenEndpoint: string;
-  readonly redirectUri: string;
-}
-
-export function loadAuthParams(): Promise<AuthParams | null> {
-  return get<AuthParams>(KEYS.authParams);
-}
-
-export function saveAuthParams(params: AuthParams): Promise<void> {
-  return set(KEYS.authParams, params);
-}
-
-export async function clearAuthParams(): Promise<void> {
-  await chrome.storage.local.remove(KEYS.authParams);
 }

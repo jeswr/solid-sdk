@@ -8,6 +8,7 @@ import * as matrix from "@jeswr/agent-credentials/matrix";
 import * as google from "@jeswr/agent-credentials/providers/google";
 import * as microsoft from "@jeswr/agent-credentials/providers/microsoft";
 import * as setup from "@jeswr/agent-credentials/providers/setup";
+import * as slack from "@jeswr/agent-credentials/slack";
 import * as entry1 from "@jeswr/agent-credentials/testing";
 import { existsSync, readFileSync } from "fs";
 import { fileURLToPath } from "url";
@@ -22,6 +23,7 @@ const modules: Record<string, object> = {
   "./providers/microsoft": microsoft,
   "./providers/setup": setup,
   "./matrix": matrix,
+  "./slack": slack,
 };
 const entries = Object.entries(manifest.exports) as [string, { types: string; default: string }][];
 

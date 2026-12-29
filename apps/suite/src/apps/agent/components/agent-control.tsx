@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   AlertDialog,
@@ -11,11 +12,12 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-  Input,
 } from "@jeswr/suite-ui";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useAgentWorkspace } from "../lib/hooks";
+import { AGENT_COMMANDS, WHERE_TO_TYPE } from "../lib/setup-steps";
 import { createAgentSigner } from "../lib/sign";
+import { whileSaving } from "../lib/while-saving";
 import { useApprovalDevice } from "./approval-key-setup-sheet";
 
 export function AgentControl({
@@ -43,7 +45,6 @@ export function AgentControl({
   const device = useApprovalDevice();
   const [open, setOpen] = useState(false);
   const [resume, setResume] = useState(stopped);
-  const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -53,7 +54,6 @@ export function AgentControl({
   const begin = (resume: boolean) =>
     void device.requireKey(() => {
       setResume(resume);
-      setConfirmation("");
       setError(false);
       setOpen(true);
     });
@@ -63,11 +63,11 @@ export function AgentControl({
     if (request > 0) beginRef.current(false);
   }, [request]);
   const confirm = async () => {
-    if (busy || (resume && confirmation !== "RESUME")) return;
+    if (busy) return;
     setBusy(true);
     setError(false);
     try {
-      await createAgentSigner(session, client).signControl(resume ? "Resume" : "Halt");
+      await whileSaving(createAgentSigner(session, client).signControl(resume ? "Resume" : "Halt"));
       setOpen(false);
     } catch {
       setError(true);
@@ -136,25 +136,15 @@ export function AgentControl({
                 </p>
               )}
               <p>
-                If you also stopped it on the agent's computer, run <code>awp resume</code> there.
+                If you also stopped it on the agent's computer, run{" "}
+                <code>{AGENT_COMMANDS.resume}</code> there. {WHERE_TO_TYPE}
               </p>
-              <label htmlFor="agent-resume-confirmation">Type RESUME to confirm</label>
-              <Input
-                id="agent-resume-confirmation"
-                value={confirmation}
-                onChange={(event) => setConfirmation(event.target.value)}
-                autoComplete="off"
-              />
             </>
           )}
           {error && <p role="alert">Couldn't save this change. Try again.</p>}
           <div className="agent-row">
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-            <Button
-              aria-busy={busy}
-              disabled={busy || (resume && confirmation !== "RESUME")}
-              onClick={() => void confirm()}
-            >
+            <Button aria-busy={busy} disabled={busy} onClick={() => void confirm()}>
               {busy ? "Saving…" : resume ? "Resume" : "Stop the agent"}
             </Button>
           </div>

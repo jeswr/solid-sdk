@@ -1,8 +1,11 @@
 // AUTHORED-BY Codex GPT-6
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
-import type { DemoPodSnapshot } from "../../src/lib/demo-pod/pod";
+import { assetMarker } from "../../src/lib/demo-pod/assets";
+import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
+import { editSavedPod, savedSnapshot } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -24,30 +27,15 @@ async function accessible(page: Page) {
 }
 /** Read the durable demo pod, including the actual conditional-write validators. */
 async function resource(page: Page, url: string) {
-  return page.evaluate(async (url) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      const stored = await new Promise<{ snapshot: DemoPodSnapshot }>((resolve, reject) => {
-        const request = db.transaction("pods").objectStore("pods").get("https://alice.demo.pod/");
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      const found = stored.snapshot.resources.find(([key]) => key === url)?.[1];
-      return found
-        ? {
-            body: new TextDecoder().decode(found.body),
-            etag: found.etag,
-            contentType: found.contentType,
-          }
-        : null;
-    } finally {
-      db.close();
-    }
-  }, url);
+  const { resources } = await savedSnapshot(page);
+  const found = resources.find(([key]) => key === url)?.[1];
+  return found
+    ? {
+        body: new TextDecoder().decode(found.body),
+        etag: found.etag,
+        contentType: found.contentType,
+      }
+    : null;
 }
 
 test("scenario 3: contact detail, saved name, and a concurrent demo pod write", async ({
@@ -56,7 +44,7 @@ test("scenario 3: contact detail, saved name, and a concurrent demo pod write", 
 }) => {
   await ready(page, "/home/socials");
   await page.getByRole("link", { name: "Pax Orchard", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Pax Orchard" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Pax Orchard" })).toBeVisible();
   await expect(page.getByText("legacy0@example.org", { exact: true })).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText(/http|WebID|ACL|RDF|container|Type Index/);
   await accessible(page);
@@ -64,13 +52,13 @@ test("scenario 3: contact detail, saved name, and a concurrent demo pod write", 
   await page.getByLabel("Name (required)", { exact: true }).fill("Pax Meadow");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(
-    page.getByRole("heading", { level: 2, name: "Pax Meadow", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Pax Meadow", exact: true }),
   ).toBeVisible();
-  await page.getByRole("link", { name: "Socials", exact: true }).click();
+  await page.getByRole("main").getByRole("link", { name: "Socials", exact: true }).click();
   await expect(page.getByRole("link", { name: "Pax Meadow", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Pax Meadow", exact: true }).click();
   await expect(page).toHaveURL(/\/home\/socials\/i\//);
-  await expect(page.getByRole("heading", { level: 2, name: "Pax Meadow" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Pax Meadow" })).toBeVisible();
   const route = page.url();
   await page.getByRole("button", { name: "Edit", exact: true }).click();
   await page.getByLabel("Name (required)", { exact: true }).fill("My Pax");
@@ -87,7 +75,7 @@ test("scenario 3: contact detail, saved name, and a concurrent demo pod write", 
   await accessible(page);
   await conflict.getByRole("button", { name: "Keep my changes", exact: true }).click();
   await expect(conflict).toBeHidden();
-  await expect(page.getByRole("heading", { level: 2, name: "My Pax", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "My Pax", exact: true })).toBeVisible();
   // Keeping only changed fields also keeps the other editor's changed email.
   await expect(page.getByText("new@example.org", { exact: true })).toBeVisible();
   await other.close();
@@ -102,7 +90,7 @@ test("scenario 4: delete a bookmark, keyboard Undo, then commit after eight seco
   const original = await resource(page, bookmarkUrl);
   expect(original).not.toBeNull();
   await page.getByRole("link", { name: "Design inspiration", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 2, name: "Design inspiration" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Design inspiration" })).toBeVisible();
   await page.getByRole("button", { name: "More item actions" }).click();
   await page.getByRole("menuitem", { name: "Delete", exact: true }).click();
   await expect(page).toHaveURL("/home/documents");
@@ -170,4 +158,51 @@ test("focused card and detail shortcuts open item-filtered access management", a
   await ready(page, route as string);
   await page.keyboard.press(".");
   await expect(page).toHaveURL(/\/permissions\?item=/);
+});
+
+// AUTHORED-BY Claude Opus 5.6
+test("a file over 25 MB shows its details, Drive and a download, without being read (sst-97f6)", async ({
+  page,
+}) => {
+  await ready(page, "/home");
+  await expect
+    .poll(() =>
+      savedSnapshot(page).then(
+        () => true,
+        () => false,
+      ),
+    )
+    .toBe(true);
+  const film = `${root}drive/allotment-film.mp4`;
+  await editSavedPod(page, (snapshot) => ({
+    ...snapshot,
+    resources: [
+      ...snapshot.resources,
+      [
+        film,
+        {
+          body: assetMarker({ path: "/samples/allotment-film.mp4", size: 48_000_000 }),
+          contentType: "video/mp4",
+          etag: '"film"',
+          modified: Date.now(),
+          created: Date.now(),
+        },
+      ],
+    ],
+  }));
+  const asked: string[] = [];
+  page.on("request", (request) => asked.push(request.url()));
+  await ready(page, `/home/files/i/${encodeRef(film)}`);
+  await expect(page.getByRole("heading", { level: 1, name: "allotment-film.mp4" })).toBeVisible();
+  const notice = page.getByRole("region", { name: "Large file", exact: true });
+  await expect(notice).toContainText("This file is too large to show here (");
+  await expect(notice.getByRole("button", { name: "Download", exact: true })).toBeVisible();
+  expect(asked.filter((url) => url.includes("allotment-film.mp4"))).toEqual([]);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await accessible(page);
+  await notice.screenshot({
+    path: `../../artifacts/playwright/shell/large-file-${test.info().project.name}.png`,
+  });
+  await notice.getByRole("link", { name: "Open in Drive", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/drive/p/${encodeRef(film)}`));
 });

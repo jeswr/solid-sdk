@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (Brief 60-80d)
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -234,6 +235,26 @@ describe("agent layer boundaries (DESIGN §2.2)", () => {
       scan("packages/agent-channels/vitest.config.ts", 'import "openai";').join("\n"),
     ).toContain("gateway-only");
   });
+  it("admits only the daemon carriage composition test's A2A and MCP send imports", () => {
+    const composition = "apps/agent-daemon/test/carriage-send-e2e.test.ts";
+    expect(
+      scan(
+        composition,
+        'import "@jeswr/agent-channels/a2a/send"; import "@jeswr/agent-channels/mcp/send";',
+      ),
+    ).toEqual([]);
+    for (const [path, source] of [
+      [composition, 'import "@jeswr/agent-channels/gmail/send";'],
+      [composition, 'import "../../../packages/agent-channels/src/a2a/send.js";'],
+      [
+        "apps/agent-daemon/test/carriage-replies.test.ts",
+        'import "@jeswr/agent-channels/a2a/send";',
+      ],
+      ["apps/agent-daemon/src/index.ts", 'import "@jeswr/agent-channels/mcp/send";'],
+    ])
+      expect(scan(path, source).join("\n")).toContain("executor-only");
+  });
+
   it.each([
     ["daemon-send", "executor-only"],
     ["channel-openai", "gateway-only"],
@@ -297,12 +318,39 @@ describe("agent layer boundaries (DESIGN §2.2)", () => {
       "apps/suite/src/apps/agent/index.ts",
       'import "@jeswr/agent-model"; import "@jeswr/agent-mandate/issue"; import "@jeswr/agent-mandate/verify"; import "@jeswr/agent-registry"; import "@jeswr/suite-sdk/react";',
     ],
+    [
+      "apps/suite/src/apps/agent/lib/index.ts",
+      'import "@jeswr/pod-ask"; import "@jeswr/suite-sdk/chips/core"; import "@jeswr/agent-memory/contract";',
+    ],
   ])("allows the specified boundary in %s", (path, source) => {
     expect(scan(path, source)).toEqual([]);
   });
 
   it.each([
     ["packages/agent-channels/src/index.ts", 'import "@anthropic-ai/sdk";', "gateway-only"],
+    // The two extra modules are for agent data code, by exact path, never for components.
+    ["apps/suite/src/apps/agent/lib/index.ts", 'import "@jeswr/suite-sdk";', "outside DESIGN"],
+    [
+      "apps/suite/src/apps/agent/lib/index.ts",
+      'import "@jeswr/suite-sdk/pod-scoped-fetch";',
+      "outside DESIGN",
+    ],
+    [
+      "apps/suite/src/apps/agent/components/index.tsx",
+      'import "@jeswr/pod-ask";',
+      "outside DESIGN",
+    ],
+    [
+      "apps/suite/src/apps/agent/components/index.tsx",
+      'import "@jeswr/suite-sdk/chips/core";',
+      "outside DESIGN",
+    ],
+    [
+      "apps/suite/src/apps/agent/components/index.tsx",
+      'import "@jeswr/agent-memory/contract";',
+      "outside DESIGN",
+    ],
+    ["apps/suite/src/apps/agent/lib/index.ts", 'import "@jeswr/agent-memory";', "outside DESIGN"],
     ["packages/agent-executor/src/index.ts", 'import "openai";', "gateway-only"],
     [
       "packages/agent-credentials/src/index.ts",
@@ -793,6 +841,28 @@ describe("global restrictions across module load forms", () => {
     expect(
       scan("tools/ordinary/index.ts", 'import "file://remote.example/module.js";').join("\n"),
     ).toContain("invalid file URL import target");
+  });
+
+  it("allows a CommonJS loader only in the sparq aggregate adapter", () => {
+    const loader =
+      'import { createRequire } from "module";\nexport const load = (d) => createRequire(d)("./aggregate.js");\n';
+    expect(
+      scan("packages/agent-reference/src/derive/adapters/sparq-aggregate.ts", loader).filter((f) =>
+        f.includes("CommonJS loaders"),
+      ),
+    ).toEqual([]);
+    const elsewhere = scan("packages/agent-reference/src/derive/adapters/other.ts", loader);
+    expect(elsewhere.some((f) => f.includes("CommonJS loaders are forbidden"))).toBe(true);
+  });
+
+  it("does not scan the gitignored sparq install", () => {
+    const failures = checkAgentLayers(
+      workspace({
+        "packages/agent-reference/.sparq/sparq-verifiable-aggregate/aggregate.js":
+          "module.exports = require('./x.js'); globalThis.y = 1;",
+      }),
+    );
+    expect(failures.filter((f) => f.includes(".sparq"))).toEqual([]);
   });
 
   it("preserves global exceptions without permitting agent CommonJS", () => {

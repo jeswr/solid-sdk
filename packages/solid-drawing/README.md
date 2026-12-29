@@ -53,7 +53,16 @@ const scene = await parseSceneTtl(sceneUrl, turtle, "text/turtle");
 
 ## Generated model
 
-[`codegen/`](./codegen/) contains the generation-only ontology, SHACL profile and config.
+The model is a release of the Drawings ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/`
+and pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from [`drawing.ttl`](./drawing.ttl), Dublin Core, schema.org or PROV, and the
+ontology says only which of them the scene model reads and writes, and in what form. The `draw:` terms
+are defined in `drawing.ttl` alone; the release only names them.
+To change the model, change it in Concord, pull the release, then run
+`pnpm run codegen --update-lock`. Never edit `codegen/concord/`, `codegen/ontology.ttl` or `codegen/shapes.ttl`.
+
 The committed `src/generated/` holds the manifest, typed runtime shim, normalized SHACL
 and input/output hashes. [`src/scene.ts`](./src/scene.ts) is the thin facade: all nine
 scene fields build and parse through `entities.Scene`. There was no public accessor
@@ -68,12 +77,15 @@ carries non-string/language-tagged version and background literals that the gene
 profile cannot admit. Generic `storeToTurtle` still uses `@jeswr/rdf-serialize` and
 preserves arbitrary Stores' legacy terms; `serializeScene` uses the generated serializer.
 
-The [profile header](./codegen/drawing.shapes.ttl) lists every difference from the
-[federation drawing sector](../solid-federation-vocab/sectors/drawing/drawing.shacl.ttl):
-keep the package namespace, accept its existing w3id aliases, make the title optional
-and singleton, and add its timestamp/background/about/provenance fields. The sector's
-required title is deliberately relaxed to preserve the oracle. Sector profile metadata
-is omitted. The package's published arbitrary-literal version/background constraints
+Compared with the
+[federation drawing sector](../solid-federation-vocab/sectors/drawing/drawing.shacl.ttl), the profile
+keeps the package namespace instead of `https://jeswr.org/ns/sectors/drawing#`, accepts its existing
+w3id aliases (`also` and `olderTypes` in `codegen/concord.json`), makes the title optional
+and singleton, and adds optional singleton `dct:created`, `dct:modified`, `draw:viewBackgroundColor`,
+`schema:about` and `prov:wasGeneratedBy`. The sector's
+required title is deliberately relaxed to preserve the oracle. The scene document is still required,
+the schema version is still a warning and the thumbnail still information: the release states both
+as advice. Sector profile metadata and messages are left out. The package's published arbitrary-literal version/background constraints
 are narrowed to `xsd:string` only in the codegen profile, with public reads carried by
 the facade. `drawing.ttl`, `drawing.shacl.ttl`, their subpath exports and the Node-only
 `/shape` helpers continue to expose the unchanged published package profile.
@@ -92,11 +104,8 @@ mode for xsd:dateTime fields"):
   `xsd:string`; the facade's typed view preserves other literals' lexical values.
 - A lexical mode for `xsd:dateTime`: generated fields project `Date`. The facade
   validates strings with the runtime's strict XSD validator and uses its writer,
-  preserving the public string type. Zoneless strings are interpreted as UTC on both
-  read and write, including lexical re-reads that bypass the runtime's local-time Date.
-  This UTC handling is a temporary copy: the same fix in `@jeswr/model-runtime`
-  (reading zoneless `xsd:dateTime` as UTC for every generated model) is in review, and
-  the facade's `date()`/zoneless re-read are removed once it lands.
+  preserving the public string type. The runtime reads zoneless values as UTC
+  and maps the XSD year `-0000` to `0000` on both reads and writes.
 
 Runtime `iriScheme` guards normalize URLs, whereas drawing preserves lexical RDF
 identity. The facade keeps the existing write guards; config omits scheme guards.
@@ -129,7 +138,7 @@ Every behavior change from the hand-written model is pinned in
 | Change | Pinned test |
 | --- | --- |
 | Malformed, impossible or out-of-JS-range `xsd:dateTime` timestamps drop on both read and write. Previously any lexical form with that datatype was retained/written. | `drops malformed typed timestamps on reads and writes` |
-| Timestamp strings use canonical UTC with millisecond precision. Offsets normalize to UTC; missing zones are interpreted as UTC regardless of the host time zone. Excess fractional digits truncate; expanded/negative years use valid XSD spelling. Re-serialising a scene (for example after a title edit) rewrites existing timestamps to UTC with milliseconds. Previously timestamp strings retained their original lexical spelling. | `projects timestamp strings to canonical UTC at millisecond precision`; `interprets zoneless timestamps as UTC on reads and writes in %s` |
+| Timestamp strings use canonical UTC with millisecond precision. Offsets normalize to UTC; missing zones are interpreted as UTC regardless of the host time zone. Excess fractional digits truncate; expanded/negative years use valid XSD spelling. Signed zero years normalise to `0000` even without a time zone. Re-serialising a scene (for example after a title edit) rewrites existing timestamps to UTC with milliseconds. Previously timestamp strings retained their original lexical spelling. | `projects timestamp strings to canonical UTC at millisecond precision`; `interprets zoneless timestamps as UTC on reads and writes in %s` |
 | Types reaching the canonical or legacy Scene class through data-graph `rdfs:subClassOf` now count as scenes, using the runtime's bounded, cycle-safe walk. | `recognises data-graph subclasses of %sScene` |
 | DEL/C1 controls (U+007F–U+009F) in subjects or required canvas IRIs throw; optional IRI writes/reads drop them, and an unsafe required IRI rejects the read. The old scene model accepted these lexemes. The exported IRI helpers remain unchanged. | `rejects C1 controls in subjects/required IRIs and drops them in optional IRI writes` |
 | Unsafe or relative IRI field values on read now drop; an invalid required canvas link rejects the scene. Previously raw NamedNode values were returned. | `drops unsafe or relative IRI reads and rejects an unsafe required canvas link` |

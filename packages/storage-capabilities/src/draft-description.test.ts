@@ -151,7 +151,14 @@ describe("draft examples", () => {
     expect(features).toMatchObject({
       liveUpdates: { state: "available", detail: { channels: ["websocket"] } },
       serverSearch: { state: "available", detail: { endpoint: `${ROOT}sparql` } },
-      realtimeCollab: { state: "available", detail: { protocols: [SSD.yProtocolV1] } },
+      realtimeCollab: {
+        state: "available",
+        detail: {
+          protocols: [SSD.yProtocolV1],
+          // sst-am9b: the relay's room template reaches the feature y-solid reads.
+          roomTemplate: "wss://pod.example/.sync/rooms/{room}",
+        },
+      },
       versioning: { state: "available", detail: { endpoint: `${ROOT}.versions/` } },
       trash: { state: "available", detail: { endpoint: `${ROOT}.trash/` } },
       recursiveDelete: {

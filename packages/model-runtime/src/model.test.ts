@@ -253,6 +253,18 @@ describe("typed accessor (Wrapper)", () => {
     expect((doc as unknown as { archived: boolean }).archived).toBe(false);
   });
 
+  it("normalizes live string additions exactly like a set build", () => {
+    const values = [" abc\u0000 ", "   ", "abc", "  xyz  "];
+    const store = bm.build(RES, { url: URL_ });
+    const doc = new bm.Wrapper(SUBJ, store, DataFactory);
+    const tags = (doc as unknown as { tags: Set<string> }).tags;
+    for (const value of values) tags.add(value);
+    expect([...tags].sort()).toEqual(["abc", "xyz"]);
+    expect(bm.parse(RES, store)?.tags).toEqual(
+      bm.parse(RES, bm.build(RES, { url: URL_, tags: values }))?.tags,
+    );
+  });
+
   it("tags is a live set", () => {
     const store = new Store();
     const doc = new bm.Wrapper(SUBJ, store, DataFactory).mark();

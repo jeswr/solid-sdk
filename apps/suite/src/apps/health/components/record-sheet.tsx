@@ -1,0 +1,376 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
+"use client";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Button, IconButton, Input, Textarea } from "@jeswr/suite-ui";
+import { X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { type FieldErrors, type Resolver, useForm } from "react-hook-form";
+import { z } from "zod";
+import {
+  anotherTime,
+  type ClinicalKind,
+  type ClinicalRecord,
+  canDelete,
+  isRecordDate,
+  MAX_TIMES,
+  type RecordDraft,
+} from "../lib/data/records";
+import { diaryDay, localZone } from "../lib/diary-time";
+import { clockLabel } from "../lib/format";
+import { HealthPrivacyError } from "../lib/model/privacy";
+import { useHealth } from "../state/health-context";
+import { HealthForm } from "./health-form";
+import { HealthSheet, useFinish } from "./health-sheet";
+
+export const SINGULAR = {
+  medications: "medicine",
+  conditions: "condition",
+  immunisations: "immunisation",
+};
+export const DOSE_TIMES =
+  "Dose times appear on your summary when Health is open. Health doesn't send notifications.";
+const CLOCK = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+/** `kept` is the date a record already has, which may stay as another app wrote it. */
+export const recordSchema = (kind: ClinicalKind, kept?: string) =>
+  z
+    .object({
+      name: z.string().trim().min(1, "Enter a name").max(200),
+      note: z.string().max(2000),
+      dose: z.string().max(200),
+      date: z
+        .string()
+        .refine(isRecordDate, "Choose a valid date")
+        .refine(
+          (date) => kind !== "medications" || /^20\d{2}-/.test(date),
+          "Choose a schedule date between 2000 and 2099",
+        )
+        .refine(
+          (date) => kind === "medications" || date === kept || date <= diaryDay(new Date()),
+          "Choose today or a date that has passed",
+        ),
+      endDate: z
+        .string()
+        .refine((date) => !date || isRecordDate(date), "Choose a valid date")
+        .optional(),
+      frequency: z.enum(["daily", "weekly", "none", "other"]),
+      times: z
+        .array(z.string().regex(CLOCK, "Enter a valid time"))
+        .min(1)
+        .superRefine((times, context) => {
+          for (const [index, time] of times.entries())
+            if (times.indexOf(time) !== index)
+              context.addIssue({
+                code: "custom",
+                path: [index],
+                message: `${clockLabel(time)} is already in the list. Choose another time, or remove this one.`,
+              });
+        }),
+      timeZone: z.string().min(1),
+    })
+    .refine(({ date, endDate }) => !endDate || endDate >= date, {
+      path: ["endDate"],
+      message: "Choose an end date on or after the start date",
+    });
+/** A time only matters, and is only shown, on a schedule that has one. */
+const resolverFor = (kind: ClinicalKind, kept?: string): Resolver<RecordDraft> => {
+  const resolve = zodResolver(recordSchema(kind, kept));
+  return (values, context, options) =>
+    resolve(
+      values.frequency === "daily" || values.frequency === "weekly"
+        ? values
+        : { ...values, times: usableTimes(values.times) },
+      context,
+      options,
+    );
+};
+const usableTimes = (times: readonly string[]) => {
+  const usable = new Set(times.filter((time) => CLOCK.test(time)));
+  return usable.size ? [...usable] : ["08:00"];
+};
+/** "Europe/London" as "London". */
+export const zoneName = (timeZone: string) =>
+  (timeZone.split("/").at(-1) as string).replaceAll("_", " ");
+
+export function RecordSheet({
+  kind,
+  record,
+  name = "",
+  returnTo,
+  onClose,
+}: {
+  kind: ClinicalKind;
+  record?: ClinicalRecord | undefined;
+  /** What a new record starts out called. */
+  name?: string;
+  returnTo?: string | undefined;
+  onClose(): void;
+}) {
+  const { save, removeRecord, store } = useHealth();
+  // One identity for every retry of this form, so a lost response never makes a second record.
+  const [operation] = useState(() => ({ id: crypto.randomUUID(), at: new Date() }));
+  const finish = useFinish(onClose);
+  const [error, setError] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [writing, setWriting] = useState(false);
+  const form = useForm<RecordDraft>({
+    resolver: resolverFor(kind, record?.date),
+    defaultValues: record ?? {
+      name,
+      dose: "",
+      date: diaryDay(new Date()),
+      endDate: "",
+      frequency: kind === "medications" ? "daily" : "none",
+      times: ["08:00"],
+      timeZone: localZone(),
+      note: "",
+    },
+  });
+  const frequency = form.watch("frequency");
+  const timeZone = form.watch("timeZone");
+  const times = form.watch("times");
+  const setTimes = (next: string[]) =>
+    form.setValue("times", next, {
+      shouldDirty: true,
+      shouldValidate: form.formState.isSubmitted,
+    });
+  // Adding or removing a time leaves focus on what comes next, not on a button that has gone.
+  const focusNext = useRef("");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once the list has been redrawn
+  useEffect(() => {
+    document.getElementById(focusNext.current)?.focus();
+    focusNext.current = "";
+  }, [times.length]);
+  const fieldError = (name: keyof RecordDraft) => form.formState.errors[name]?.message;
+  const described = (name: keyof RecordDraft, id: string) => ({
+    ...form.register(name),
+    "aria-invalid": !!fieldError(name),
+    "aria-describedby": `${id}-error`,
+  });
+  const elsewhere = timeZone !== localZone();
+  const place = elsewhere ? ` (${zoneName(timeZone)})` : "";
+  const timeId = (index: number) => (index ? `hlt-time-${index + 1}` : "hlt-time");
+  // The form gives focus to the first field that is wrong, but doesn't know the times' own fields.
+  const showTime = ({ name, dose, times: wrong }: FieldErrors<RecordDraft>) => {
+    if (!name && !dose && Array.isArray(wrong))
+      document.getElementById(timeId(wrong.findIndex(Boolean)))?.focus();
+  };
+  return (
+    <HealthSheet
+      title={`${record ? "Edit" : "Add"} ${SINGULAR[kind]}`}
+      {...(kind === "medications"
+        ? { description: "Copy the details from your prescription or packet." }
+        : {})}
+      returnTo={returnTo}
+      onClose={onClose}
+      unsaved={form.formState.isDirty}
+      discard={record ? "Discard your changes?" : `Discard this ${SINGULAR[kind]}?`}
+    >
+      {(close) => (
+        <HealthForm
+          saving={writing || deleting}
+          onSubmit={form.handleSubmit(async (values) => {
+            setError("");
+            setWriting(true);
+            try {
+              await save(kind, values, record, operation);
+              finish();
+            } catch (cause) {
+              setWriting(false);
+              setError(
+                cause instanceof HealthPrivacyError
+                  ? cause.message
+                  : record
+                    ? "Couldn't save this record. It may have changed elsewhere. Close this form and reopen the refreshed record before trying again."
+                    : "Couldn't save this record. Check your connection and try again.",
+              );
+            }
+          }, showTime)}
+        >
+          <label htmlFor="hlt-record-name">{kind === "immunisations" ? "Vaccine" : "Name"}</label>
+          <Input id="hlt-record-name" {...described("name", "hlt-record-name")} />
+          <p id="hlt-record-name-error" role="alert">
+            {fieldError("name")}
+          </p>
+          {kind === "medications" && (
+            <>
+              <label htmlFor="hlt-dose">Dose</label>
+              <Input id="hlt-dose" placeholder="1 tablet" {...described("dose", "hlt-dose")} />
+              <p id="hlt-dose-error" role="alert">
+                {fieldError("dose")}
+              </p>
+              <label htmlFor="hlt-frequency">Schedule</label>
+              <select id="hlt-frequency" {...form.register("frequency")}>
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week</option>
+                <option value="none">As needed</option>
+                {record?.frequency === "other" && (
+                  <option value="other">Keep the current schedule</option>
+                )}
+              </select>
+              {frequency === "other" && (
+                <p className="hlt-muted hlt-small">
+                  Another app set a schedule Health can't show. It stays as it is unless you choose
+                  another.
+                </p>
+              )}
+              {(frequency === "daily" || frequency === "weekly") && (
+                <>
+                  <p className="hlt-muted hlt-small" id="hlt-dose-note">
+                    {DOSE_TIMES}
+                  </p>
+                  <label htmlFor="hlt-time">
+                    {times.length > 1 ? "Dose times" : "Dose time"}
+                    {place}
+                  </label>
+                  {times.map((time, index) => {
+                    const id = timeId(index);
+                    const problem = form.formState.errors.times?.[index]?.message;
+                    return (
+                      // biome-ignore lint/suspicious/noArrayIndexKey: a time has no identity but its place
+                      <div key={index}>
+                        <div className="hlt-time-row">
+                          <Input
+                            id={id}
+                            type="time"
+                            value={time}
+                            {...(times.length > 1
+                              ? { "aria-label": `Dose time ${index + 1}${place}` }
+                              : {})}
+                            aria-invalid={!!problem}
+                            aria-describedby={`${id}-error hlt-dose-note`}
+                            onChange={({ target }) =>
+                              setTimes(times.map((was, at) => (at === index ? target.value : was)))
+                            }
+                          />
+                          {times.length > 1 && (
+                            <IconButton
+                              type="button"
+                              variant="ghost"
+                              label={`Remove dose time ${index + 1}`}
+                              onClick={() => {
+                                focusNext.current = "hlt-add-time";
+                                setTimes(times.filter((_, at) => at !== index));
+                              }}
+                            >
+                              <X size={16} aria-hidden="true" />
+                            </IconButton>
+                          )}
+                        </div>
+                        <p id={`${id}-error`} role="alert">
+                          {problem}
+                        </p>
+                      </div>
+                    );
+                  })}
+                  {times.length < MAX_TIMES && (
+                    <button
+                      id="hlt-add-time"
+                      type="button"
+                      className="hlt-text-button"
+                      onClick={() => {
+                        focusNext.current = timeId(times.length);
+                        setTimes([...times, anotherTime(times)]);
+                      }}
+                    >
+                      Add another time
+                    </button>
+                  )}
+                  {elsewhere && (
+                    <p className="hlt-muted hlt-small">
+                      This medicine keeps {zoneName(timeZone)} time.{" "}
+                      <button
+                        type="button"
+                        className="hlt-text-button"
+                        onClick={() =>
+                          form.setValue("timeZone", localZone(), { shouldDirty: true })
+                        }
+                      >
+                        Use {zoneName(localZone())} time
+                      </button>
+                    </p>
+                  )}
+                </>
+              )}
+            </>
+          )}
+          <label htmlFor="hlt-record-date">
+            {kind === "medications"
+              ? "Start date"
+              : kind === "immunisations"
+                ? "Date received"
+                : "Date recorded"}
+          </label>
+          <Input id="hlt-record-date" type="date" {...described("date", "hlt-record-date")} />
+          <p id="hlt-record-date-error" role="alert">
+            {fieldError("date")}
+          </p>
+          {kind === "medications" && (
+            <>
+              {frequency === "weekly" && (
+                <p className="hlt-muted hlt-small">Repeats every seven days from this date.</p>
+              )}
+              <label htmlFor="hlt-record-end">End date (optional)</label>
+              <Input id="hlt-record-end" type="date" {...described("endDate", "hlt-record-end")} />
+              <p id="hlt-record-end-error" role="alert">
+                {fieldError("endDate")}
+              </p>
+            </>
+          )}
+          <label htmlFor="hlt-record-note">Notes (optional)</label>
+          <Textarea id="hlt-record-note" {...described("note", "hlt-record-note")} />
+          <p id="hlt-record-note-error" role="alert">
+            {fieldError("note")}
+          </p>
+          {error && <p role="alert">{error}</p>}
+          <div className="hlt-form-actions">
+            {record && canDelete(store, record) && (
+              <Button
+                type="button"
+                variant={confirming ? "destructive" : "ghost"}
+                className="hlt-form-delete"
+                disabled={deleting || form.formState.isSubmitting}
+                onClick={async () => {
+                  if (!confirming) {
+                    setConfirming(true);
+                    return;
+                  }
+                  setDeleting(true);
+                  setError("");
+                  try {
+                    await removeRecord(record);
+                    finish();
+                  } catch {
+                    setDeleting(false);
+                    setConfirming(false);
+                    setError(
+                      `Couldn't delete this record. It may have changed elsewhere. ${
+                        kind === "medications"
+                          ? "Some of its logged doses may already be gone. "
+                          : ""
+                      }Close this form and check the refreshed record.`,
+                    );
+                  }
+                }}
+              >
+                {deleting
+                  ? "Deleting…"
+                  : confirming
+                    ? `Delete ${record.name}${kind === "medications" ? " and its logged doses" : ""} for good`
+                    : "Delete"}
+              </Button>
+            )}
+            <Button type="button" variant="outline" onClick={close}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={form.formState.isSubmitting || deleting}>
+              {form.formState.isSubmitting ? "Saving…" : "Save record"}
+            </Button>
+          </div>
+        </HealthForm>
+      )}
+    </HealthSheet>
+  );
+}

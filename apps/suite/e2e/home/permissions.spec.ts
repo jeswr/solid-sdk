@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // Run all six configured viewport/theme projects with SUITE_E2E_PORT=3313.
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
+import { savedText } from "../demo-storage";
 
 test.beforeEach(({ page }) => seedDemoSession(page));
 
@@ -43,12 +45,12 @@ function card(page: Page, id: string) {
     .filter({ has: page.locator(`article[aria-label="Access for ${id}"]`) });
 }
 function bobCard(page: Page) {
-  return card(page, "bob.demo.pod");
+  return card(page, "Bob Meadow");
 }
 async function open(page: Page) {
   await page.goto("/permissions");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Permissions", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Permissions", exact: true }),
   ).toBeVisible();
   await expect(bobCard(page)).toBeVisible();
 }
@@ -57,32 +59,6 @@ async function accessible(page: Page) {
   expect(
     report.violations.filter((v) => v.impact === "serious" || v.impact === "critical"),
   ).toEqual([]);
-}
-// Inspect the same durable demo pod used by the page, rather than issuing a real HTTP GET.
-async function podDocument(page: Page, url: string) {
-  return page.evaluate(
-    async ({ root, url }) => {
-      const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open("solid-suite-demo", 1);
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-      });
-      try {
-        const stored = await new Promise<{
-          snapshot: { resources: [string, { body: Uint8Array }][] };
-        }>((resolve, reject) => {
-          const request = db.transaction("pods").objectStore("pods").get(root);
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        const resource = stored.snapshot.resources.find(([id]) => id === url)?.[1];
-        return resource ? new TextDecoder().decode(resource.body) : null;
-      } finally {
-        db.close();
-      }
-    },
-    { root: ROOT, url },
-  );
 }
 
 test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Make private", async ({
@@ -104,8 +80,14 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   await expect(
     bob.locator(".hm-permission-lines").getByText("Can see", { exact: true }),
   ).toBeVisible();
-  await expect(bob.getByText("Inherited from Work", { exact: true })).toBeVisible();
-  const toggle = bob.getByRole("switch", { name: "Files for bob.demo.pod", exact: true });
+  // Bob's grant is a default on Work only, so its line is scoped to the folder's contents.
+  await expect(
+    bob.locator(".hm-permission-lines").getByText("Everything in Work", { exact: true }),
+  ).toBeVisible();
+  const toggle = bob.getByRole("switch", {
+    name: "Files · Everything in Work for Bob Meadow",
+    exact: true,
+  });
   await toggle.focus();
   await page.keyboard.press("Space");
   const confirm = page.getByRole("alertdialog", {
@@ -118,12 +100,10 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   // The save keeps the switch focusable (aria-disabled), so focus returns to it.
   await expect(toggle).toBeFocused();
   await expect(toggle).not.toBeChecked();
-  await expect(bob.getByRole("status")).toContainText(
-    "bob.demo.pod will lose access to your Files",
-  );
-  await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
+  await expect(bob.getByRole("status")).toContainText("Bob Meadow will lose access to your Files");
+  await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect
-    .poll(() => podDocument(page, `${ROOT}drive/Work/.acl`))
+    .poll(() => savedText(page, `${ROOT}drive/Work/.acl`))
     .toContain(`${ROOT}profile/card#me`);
   await accessible(page);
   await bob.getByRole("button", { name: "Undo", exact: true }).focus();
@@ -131,7 +111,7 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
   await expect(toggle).toBeChecked();
   // Undo removes its own button; focus stays on the line's switch, not the page body.
   await expect(toggle).toBeFocused();
-  await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).toContain(BOB);
+  await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).toContain(BOB);
   await header.press("Space");
   await expect(header).toHaveAttribute("aria-expanded", "false");
   await page.keyboard.press("Space");
@@ -143,13 +123,17 @@ test("People: keyboard toggle, inherited confirmation, saved policy and Undo; Ma
     name: "Make private?",
     exact: true,
   });
-  await expect(removePublic).toContainText("Remove all public and signed-in access");
+  await expect(removePublic).toContainText("Remove all other public and signed-in access.");
   await removePublic.getByRole("button", { name: "Remove access", exact: true }).focus();
   await page.keyboard.press("Enter");
-  await expect(publicCard).toHaveCount(0);
+  // Group sharing needs its folder public, so only that stays, as a note without a switch.
+  await expect(publicCard.getByRole("switch")).toHaveCount(0);
+  await expect(publicCard).toContainText(
+    "Names and members of your groups: public, needed for group sharing.",
+  );
   await expect(card(page, "Anyone signed in")).toHaveCount(0);
   await expect
-    .poll(() => podDocument(page, `${ROOT}drive/Photos/sunset.png.acl`))
+    .poll(() => savedText(page, `${ROOT}drive/Photos/sunset.png.acl`))
     .not.toContain("http://xmlns.com/foaf/0.1/Agent");
   await accessible(page);
 });
@@ -168,6 +152,8 @@ test("Apps: Advanced modes, relative path, gated grant link, saved view and data
   await expect(app.locator("code")).toHaveText(["health/activity.ttl"]);
   const grant = app.getByRole("button", { name: "View grant", exact: true });
   await expect(grant).toBeDisabled();
+  // Focus opens a tooltip only for someone using the keyboard.
+  await page.keyboard.press("Tab");
   await app
     .getByRole("group", { name: "Enable technical details in Settings", exact: true })
     .focus();
@@ -192,21 +178,22 @@ test("Revoke all and r shortcut list data types and remove all former lines", as
   await bob.locator(".su-permission-trigger").focus();
   await page.keyboard.press("r");
   const confirm = page.getByRole("alertdialog", {
-    name: "Remove all access for bob.demo.pod?",
+    name: "Remove all access for Bob Meadow?",
     exact: true,
   });
   await expect(confirm).toContainText(
-    "bob.demo.pod will no longer be able to see or change Files. You can share again later.",
+    "Bob Meadow will no longer be able to see or change Files (everything in Work).",
   );
+  await expect(confirm).toContainText(`Account ID: ${BOB}`);
   await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
   await expect(bob.locator(".su-permission-trigger")).toBeFocused();
   await bob.getByRole("button", { name: "Revoke all", exact: true }).click();
   await expect(confirm).toBeVisible();
   await confirm.getByRole("button", { name: "Remove access", exact: true }).click();
   await expect(bob).toHaveCount(0);
-  await expect.poll(() => podDocument(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
+  await expect.poll(() => savedText(page, `${ROOT}drive/Work/.acl`)).not.toContain(BOB);
   await expect(
-    page.locator("[data-sonner-toast]").filter({ hasText: "bob.demo.pod no longer has access" }),
+    page.locator("[data-sonner-toast]").filter({ hasText: "Bob Meadow no longer has access" }),
   ).toBeVisible();
   await accessible(page);
   await page.reload();
@@ -218,10 +205,10 @@ test("row names deep-link to person and pseudo-agent detail; unknown accounts ar
   page,
 }) => {
   await open(page);
-  await bobCard(page).getByRole("link", { name: "bob.demo.pod", exact: true }).click();
+  await bobCard(page).getByRole("link", { name: "Bob Meadow", exact: true }).click();
   await expect(page).toHaveURL(`/permissions/a/${encodeRef(BOB)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "bob.demo.pod", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Bob Meadow", exact: true }),
   ).toBeVisible();
   await expect(page.getByText("Account ID", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy Account ID", exact: true })).toBeVisible();
@@ -231,7 +218,7 @@ test("row names deep-link to person and pseudo-agent detail; unknown accounts ar
   await accessible(page);
   await page.goto("/permissions/a/public");
   await expect(
-    page.getByRole("heading", { level: 2, name: "Anyone with the link", exact: true }),
+    page.getByRole("heading", { level: 1, name: "Anyone with the link", exact: true }),
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Make private", exact: true })).toBeVisible();
   await accessible(page);
@@ -252,7 +239,7 @@ test("an origin-only app is named by its host and its origin is never fetched", 
   });
   await page.goto(`/permissions/a/${encodeRef(APP)}`);
   await expect(
-    page.getByRole("heading", { level: 2, name: "maracoach.example", exact: true }),
+    page.getByRole("heading", { level: 1, name: "maracoach.example", exact: true }),
   ).toBeVisible();
   await expect(
     page.getByText("This app hasn't provided any details.", { exact: true }),
@@ -269,12 +256,17 @@ test("offline permissions stay visible and disable changes with a reconnect expl
   await open(page);
   const bob = bobCard(page);
   await bob.locator(".su-permission-trigger").click();
+  await expect(bob.getByRole("switch")).toBeEnabled();
   await context.setOffline(true);
   await expect(
-    page.getByText("Showing saved copies. Reconnect to change access.", { exact: true }),
+    page.getByText("You're offline. Showing saved copies. Reconnect to change access.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(bob.getByRole("switch")).toBeDisabled();
   await expect(bob.getByRole("button", { name: "Revoke all", exact: true })).toBeDisabled();
+  // Focus opens a tooltip only for someone using the keyboard.
+  await page.keyboard.press("Tab");
   await bob
     .locator(".hm-permission-line")
     .getByRole("group", { name: "Reconnect to change access", exact: true })

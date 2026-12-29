@@ -1,9 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 "use client";
 
 import { ChevronRight, Ellipsis } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { type DragEventHandler, useLayoutEffect, useRef, useState } from "react";
+import { useBackLayerRoot } from "../lib/back-layer.js";
 import { MenuContent } from "./menu.js";
 
 export interface BreadcrumbItem {
@@ -93,6 +95,7 @@ export function Breadcrumbs({ items, label = "Breadcrumb" }: BreadcrumbsProps) {
       </a>
     );
   }
+  const layer = useBackLayerRoot({ open, onOpenChange: setOpen });
   const visible = collapsed
     ? items.filter((_, index) => index === 0 || index === items.length - 1)
     : items;
@@ -103,7 +106,7 @@ export function Breadcrumbs({ items, label = "Breadcrumb" }: BreadcrumbsProps) {
           <li className="suite-crumb" key={item.id}>
             {index > 0 && (
               <ChevronRight
-                className="suite-crumb-separator"
+                className="suite-crumb-separator suite-rtl-mirror"
                 size={16}
                 strokeWidth={1.75}
                 aria-hidden="true"
@@ -111,7 +114,7 @@ export function Breadcrumbs({ items, label = "Breadcrumb" }: BreadcrumbsProps) {
             )}
             {collapsed && index === 1 && (
               <>
-                <DropdownMenu.Root modal={false} open={open} onOpenChange={setOpen}>
+                <DropdownMenu.Root modal={false} {...layer}>
                   <DropdownMenu.Trigger
                     ref={trigger}
                     className="suite-button suite-small"
@@ -129,7 +132,7 @@ export function Breadcrumbs({ items, label = "Breadcrumb" }: BreadcrumbsProps) {
                   </MenuContent>
                 </DropdownMenu.Root>
                 <ChevronRight
-                  className="suite-crumb-separator"
+                  className="suite-crumb-separator suite-rtl-mirror"
                   size={16}
                   strokeWidth={1.75}
                   aria-hidden="true"
@@ -143,7 +146,9 @@ export function Breadcrumbs({ items, label = "Breadcrumb" }: BreadcrumbsProps) {
       <ol ref={measure} className="suite-measure suite-crumb-list" aria-hidden="true" inert>
         {items.map((item, index) => (
           <li className="suite-crumb" key={item.id}>
-            {index > 0 && <ChevronRight size={16} strokeWidth={1.75} />}
+            {index > 0 && (
+              <ChevronRight size={16} strokeWidth={1.75} className="suite-rtl-mirror" />
+            )}
             <span className="suite-crumb-link">{item.label}</span>
           </li>
         ))}

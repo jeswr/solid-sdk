@@ -1,7 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { fetchRdf } from "@jeswr/fetch-rdf";
-import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import {
+  assertWithinPodScope,
+  createPodScopedFetch,
+  ResponseBodyLimitError,
+  readBoundedText,
+} from "@jeswr/guarded-fetch";
 import { serialize } from "@jeswr/rdf-serialize";
 import type { DatasetCore } from "@rdfjs/types";
 import { documentUrl } from "./data";
@@ -9,45 +14,34 @@ import { documentUrl } from "./data";
 // Bound synchronous parser work as well as network buffering, independently of discovery caps.
 export const MAX_RDF_BYTES = 512 * 1024;
 export const MAX_RDF_QUADS = 10_000;
+export interface RdfLimits {
+  bytes: number;
+  quads: number;
+}
+/** What one contact's document may hold. */
+export const DOCUMENT_LIMITS: RdfLimits = { bytes: MAX_RDF_BYTES, quads: MAX_RDF_QUADS };
+/**
+ * What a document that grows with the address book may hold: the people and label indexes, and a
+ * label's own list of members.
+ */
+export const INDEX_LIMITS: RdfLimits = { bytes: 8 * 1024 * 1024, quads: 100_000 };
 
-async function boundedResponse(response: Response, signal?: AbortSignal): Promise<Response> {
+async function boundedResponse(
+  response: Response,
+  limits: RdfLimits,
+  signal?: AbortSignal,
+): Promise<Response> {
   if (!response.ok) return response;
-  const reader = response.body?.getReader();
-  // Settle pending reads even for injected streams that ignore the signal; cancellation
-  // of an already errored stream must not replace the original failure or reject unhandled.
-  const cancel = () => Promise.allSettled([reader?.cancel()]);
-  signal?.addEventListener("abort", cancel, { once: true });
   try {
-    signal?.throwIfAborted();
-    if (Number(response.headers.get("content-length")) > MAX_RDF_BYTES) {
-      throw new RangeError("Contacts RDF response exceeds the byte limit.");
-    }
-    const chunks: Uint8Array[] = [];
-    let size = 0;
-    if (reader) {
-      while (true) {
-        const { done, value } = await reader.read();
-        signal?.throwIfAborted();
-        if (done) break;
-        size += value.byteLength;
-        if (size > MAX_RDF_BYTES)
-          throw new RangeError("Contacts RDF response exceeds the byte limit.");
-        chunks.push(value);
-      }
-    }
-    const bytes = new Uint8Array(size);
-    let offset = 0;
-    for (const chunk of chunks) {
-      bytes.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return new Response(size ? bytes : null, {
+    const text = await readBoundedText(response, limits.bytes, signal);
+    return new Response(text || null, {
       status: response.status,
       headers: response.headers,
     });
-  } finally {
-    signal?.removeEventListener("abort", cancel);
-    await cancel();
+  } catch (error) {
+    if (error instanceof ResponseBodyLimitError)
+      throw new RangeError("Contacts RDF response exceeds the byte limit.");
+    throw error;
   }
 }
 
@@ -64,6 +58,18 @@ export interface Change {
   dataset?: DatasetCore;
   /** null means create; every replacement/deletion requires a strong ETag. */
   etag: string | null;
+  /** Default: `DOCUMENT_LIMITS`. */
+  limits?: RdfLimits;
+}
+
+/** The document as it would be sent. Throws a `RangeError` when it is over its limits. */
+async function encoded(dataset: DatasetCore, limits = DOCUMENT_LIMITS): Promise<string> {
+  if (dataset.size > limits.quads)
+    throw new RangeError("Contacts RDF dataset exceeds the quad limit.");
+  const body = await serialize([...dataset]);
+  if (new TextEncoder().encode(body).byteLength > limits.bytes)
+    throw new RangeError("Contacts RDF document exceeds the byte limit.");
+  return body;
 }
 
 export class ContactsWriteError extends Error {
@@ -88,6 +94,34 @@ export class PartialWriteError extends Error {
   }
 }
 
+/** What a failure was caused by, past the reports of what was saved before it. */
+export function rootCause(error: unknown): unknown {
+  let cause = error;
+  while (cause instanceof PartialWriteError) cause = cause.cause;
+  return cause;
+}
+
+/** How many times a change is tried while others keep changing the same document. */
+const CONFLICT_ATTEMPTS = 5;
+/**
+ * Do `work` again, a few times, when someone else changed (412) or was changing (409) a document
+ * it writes. `work` must start from a fresh read each time, and leave alone what is already done.
+ */
+export async function retryConflicts<T>(work: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (error) {
+      const cause = rootCause(error);
+      const conflict =
+        cause instanceof ContactsWriteError && (cause.status === 412 || cause.status === 409);
+      if (!conflict || attempt === CONFLICT_ATTEMPTS) throw error;
+    }
+    // Two devices that keep meeting must not keep step with each other.
+    await new Promise((resolve) => setTimeout(resolve, 2 ** attempt * 20 * (0.5 + Math.random())));
+  }
+}
+
 export class ContactsTransport {
   readonly fetch: typeof fetch;
   constructor(
@@ -106,18 +140,24 @@ export class ContactsTransport {
     url: string,
     parse: (dataset: DatasetCore) => T,
     signal?: AbortSignal,
+    limits = DOCUMENT_LIMITS,
   ): Promise<Snapshot<T>> {
     const target = this.url(url);
     const result = await fetchRdf(target, {
       // fetchRdf accepts inline JSON-LD and refuses remote contexts by default.
-      fetch: async (input, init) => boundedResponse(await this.fetch(input, init), signal),
+      fetch: async (input, init) => boundedResponse(await this.fetch(input, init), limits, signal),
       ...(signal === undefined ? {} : { signal }),
     });
     signal?.throwIfAborted();
-    if (result.dataset.size > MAX_RDF_QUADS) {
+    if (result.dataset.size > limits.quads) {
       throw new RangeError("Contacts RDF dataset exceeds the quad limit.");
     }
     return { url: target, etag: result.etag, dataset: result.dataset, data: parse(result.dataset) };
+  }
+
+  /** Refuse changes that `commit` would refuse for their size, before anything is recorded. */
+  async checkSize(changes: readonly Change[]): Promise<void> {
+    for (const { dataset, limits } of changes) if (dataset) await encoded(dataset, limits);
   }
 
   async commit(
@@ -140,15 +180,8 @@ export class ContactsTransport {
         }
         let body: string | undefined;
         if (change.dataset !== undefined) {
-          // AUTHORED-BY Codex GPT-6
-          if (change.dataset.size > MAX_RDF_QUADS) {
-            throw new RangeError("Contacts RDF dataset exceeds the quad limit.");
-          }
           headers.set("Content-Type", "text/turtle");
-          body = await serialize([...change.dataset]);
-          if (new TextEncoder().encode(body).byteLength > MAX_RDF_BYTES) {
-            throw new RangeError("Contacts RDF document exceeds the byte limit.");
-          }
+          body = await encoded(change.dataset, change.limits);
         }
         return { url, headers, body };
       }),
@@ -181,4 +214,9 @@ export function replacement<T>(snapshot: Snapshot<T>, dataset?: DatasetCore): Ch
   if (snapshot.etag === null)
     throw new TypeError("A strong ETag is required; reload before writing.");
   return { url: snapshot.url, etag: snapshot.etag, ...(dataset === undefined ? {} : { dataset }) };
+}
+
+/** The replacement of an index (or a label), which may grow past one contact's limits. */
+export function indexReplacement<T>(snapshot: Snapshot<T>, dataset: DatasetCore): Change {
+  return { ...replacement(snapshot, dataset), limits: INDEX_LIMITS };
 }

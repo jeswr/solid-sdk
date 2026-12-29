@@ -1,5 +1,7 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { Container, Resource } from "@solid/object";
 import { describe, it, expect } from "vitest";
-import { Parser, Store } from "n3";
+import { DataFactory, Parser, Store } from "n3";
 import {
   summariseCategories,
   categoriesWithDataCount,
@@ -82,6 +84,21 @@ const CONTAINER_TTL = (base: string) => `
 `;
 
 describe("listContainer", () => {
+  it("lists only children of the requested folder, including its equivalent spelling", async () => {
+    const base = "https://a.example/calendar/";
+    const dataset = new Store();
+    new Container("https://a.example/", dataset, DataFactory).contains.add(
+      new Resource(`${base}wrong.ttl`, dataset, DataFactory),
+    );
+    const folder = new Container(base.slice(0, -1), dataset, DataFactory);
+    folder.contains.add(new Resource(`${base}event.ttl`, dataset, DataFactory));
+    folder.contains.add(new Resource("https://b.example/event.ttl", dataset, DataFactory));
+    const items = await listContainer(base, async () => new Response(await serializeTurtle(dataset), {
+      headers: { "content-type": "text/turtle" },
+    }));
+    expect(items.map((item) => item.url)).toEqual([`${base}event.ttl`]);
+  });
+
   it("lists children, skips self, sorts containers first", async () => {
     const base = "https://a.example/calendar/";
     const fetchImpl: typeof fetch = async () =>
@@ -96,6 +113,26 @@ describe("listContainer", () => {
     const file = items.find((i) => i.url.endsWith("events.ttl"));
     expect(file?.size).toBe(1234);
     expect(file?.modified).toBe("2026-01-02T03:04:05.000Z");
+  });
+
+  it("reads CSS 7 plain-literal sizes and ignores non-numeric ones", async () => {
+    // CSS 7.2 serialises `posix:size "22"` without a numeric datatype.
+    const base = "https://a.example/issues/";
+    const fetchImpl: typeof fetch = async () =>
+      new Response(
+        `@prefix ldp: <http://www.w3.org/ns/ldp#>.
+@prefix posix: <http://www.w3.org/ns/posix/stat#>.
+<${base}> a ldp:Container ; ldp:contains <${base}a.ttl>, <${base}b.ttl> .
+<${base}a.ttl> a ldp:Resource ; posix:size "22" .
+<${base}b.ttl> a ldp:Resource ; posix:size "large" .
+`,
+        { status: 200, headers: { "content-type": "text/turtle" } },
+      );
+    const items = await listContainer(base, fetchImpl);
+    expect(items.map((i) => [i.name, i.size])).toEqual([
+      ["a.ttl", 22],
+      ["b.ttl", undefined],
+    ]);
   });
 
   it("appends a trailing slash to a container url that lacks one", async () => {

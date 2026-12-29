@@ -5,7 +5,20 @@
  * unit-testable without a pod. NOT part of the public surface — excluded from
  * the build entry; lives in `src/` only so the gate typechecks it.
  */
-import { Parser, Store } from "n3";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { Container, Resource } from "@solid/object";
+import { DataFactory, Parser, Store, Writer } from "n3";
+
+export function roomsListing(rooms: string, room: string, unrelated: string) {
+  const dataset = new Store();
+  new Container(new URL("../", rooms).href, dataset, DataFactory).contains.add(
+    new Resource(unrelated, dataset, DataFactory),
+  );
+  const folder = new Container(rooms, dataset, DataFactory);
+  folder.contains.add(new Resource(room, dataset, DataFactory));
+  folder.contains.add(new Resource(new URL("../another.ttl", rooms).href, dataset, DataFactory));
+  return new Writer().quadsToString([...dataset]);
+}
 
 /** Parse Turtle into an `n3.Store` rooted at `baseIRI` (relative IRIs resolve). */
 export function turtleToStore(turtle: string, baseIRI: string): Store {
@@ -88,4 +101,19 @@ export function mockFetch(script: Record<string, MockResponse>): {
     });
   }) as typeof fetch;
   return { fetch: impl, calls };
+}
+
+/**
+ * A stand-in for `@jeswr/pod-access/roles` in which every container is already
+ * the owner's alone, for suites that exercise writes rather than access checks:
+ * `vi.mock("@jeswr/pod-access/roles", async () => (await import("../test-helpers.js")).ownerOnlyRoles())`,
+ * together with {@link stubStorageClient} for `@jeswr/storage-client`.
+ */
+export function ownerOnlyRoles() {
+  return { ensurePrivateContainerAccess: async () => ({ private: true as const }) };
+}
+
+/** A stand-in for `@jeswr/storage-client` whose discovery opens an inert client. */
+export function stubStorageClient() {
+  return { createPodClient: async () => ({ storage: {} }) };
 }

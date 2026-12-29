@@ -41,7 +41,8 @@ const results = evaluateQuery(query, messages, "Europe/London");
   `roomId`. IDs are opaque, without URL normalisation. Links are syntactically valid
   HTTP(S) URLs without credentials. Mentions are boundary-delimited `@handle` or
   `@[label](http(s)://…)` text, excluding emails and URL contents. These text flags do not
-  resolve people, interpret Markdown/code blocks, or consult a current viewer.
+  resolve people, interpret Markdown/code blocks, or consult a current viewer. A record's
+  optional `hasLink: true` adds a link that its `text` leaves out, such as a resource chip.
 - `createdAt` is an integer UTC Unix timestamp in years 0001–9999. Dates use the supplied
   IANA zone and proleptic Gregorian calendar: `before:` / `after:` exclude the named local
   date, and `on:` includes its whole day. No fixed 24-hour assumption is made, including

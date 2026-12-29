@@ -235,8 +235,8 @@ export type OfflineEvent = UpdatedEvent | RevalidationEvent;
  * The Solid Notifications Protocol change types we react to. They mirror the
  * server's ActivityStreams activity types (prod-solid-server
  * `src/notifications/events.ts`):
- *   - `Create`/`Update`/`Delete` — the `object` resource changed; `state` carries
- *     its new ETag.
+ *   - `Create`/`Update` carry the new ETag in `state` when available.
+ *   - `Delete` invalidates the resource even if `state` repeats its last ETag.
  *   - `Add`/`Remove` — a member (`object`) was added to / removed from a container
  *     (`target`); the *container listing* is what must be re-fetched.
  */
@@ -255,7 +255,7 @@ export interface NotificationFrame {
   target?: string;
   /** Previous container for Move/Delete changes. */
   origin?: string;
-  /** The changed resource's ETag (Create/Update/Delete). The short-circuit key. */
+  /** The resource ETag. Only Create and Update can skip work on a match. */
   state?: string;
 }
 

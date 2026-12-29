@@ -1,0 +1,15 @@
+@prefix schema: <https://schema.org/>.
+@prefix prov: <http://www.w3.org/ns/prov#>.
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<https://pod.example/creative/assets/sunset#it> a schema:CreativeWork;
+    schema:additionalType "scene_3d";
+    schema:contentUrl <https://pod.example/creative/files/scene.json>;
+    schema:creator <https://alice.example/profile/card#me>;
+    schema:dateCreated "2026-01-01T00:00:00.000Z"^^xsd:dateTime;
+    schema:dateModified "2026-01-02T00:00:00.000Z"^^xsd:dateTime;
+    schema:encodingFormat "application/json";
+    schema:hasPart <https://pod.example/creative/assets/a#it>, <https://pod.example/creative/assets/b#it>;
+    schema:name "Scene";
+    schema:schemaVersion "1".

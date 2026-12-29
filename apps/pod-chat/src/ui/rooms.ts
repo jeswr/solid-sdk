@@ -2,8 +2,8 @@
 //
 // The chat view's room-list READ facade — the single place the view enters the
 // data layer for the room listing. It does its OWN container GET (via the data
-// layer's `readRdf`) and parses the LDP listing with `@solid/object`'s
-// `ContainerDataset`, mirroring `ChatStore.listContainer` — but with one crucial
+// layer's `readRdf`) and reads the named folder with `listedResources`,
+// mirroring `ChatStore.listContainer` — but with one crucial
 // difference in how it treats an access failure on the container.
 //
 // ── WAC-aware (the reason this facade exists) ────────────────────────────────
@@ -20,18 +20,14 @@
 // (`listMessages`, the store's own tests) depend on the swallow behaviour.
 //
 // ── AUTH SEAM ────────────────────────────────────────────────────────────────
-// The authenticated `fetch` is INJECTED, never imported (see the data layer's
-// note in src/rdf-io.ts). Pass the session's fetch via `fetch`; omit it and the
-// data layer falls back to the global fetch — which, in a real session,
-// @solid/reactive-authentication patches so a plain fetch transparently upgrades
-// with a DPoP token. That wiring is the create-solid-app shell's job (#18-gated:
-// https://github.com/solid-contrib/reactive-authentication/issues/18); this
-// facade is deliberately unaware of it and works today against a stub fetch.
+// Pass pod-auth's `auth.fetch` via `fetch` for authenticated pod reads. Omitting
+// it uses the public global fetch. The facade owns no login flow and tests use
+// the same injected transport seam.
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { listedResources } from "@jeswr/pod-access";
 import type { DatasetCore } from "@rdfjs/types";
-import { ContainerDataset } from "@solid/object";
-import { DataFactory } from "n3";
 import { readRdf } from "../rdf-io.js";
 import type { ResourceEntry } from "../store.js";
 
@@ -96,10 +92,8 @@ export async function listRoomsOrAccessError(
     throw error;
   }
 
-  const container = new ContainerDataset(dataset, DataFactory).container;
   const out: ResourceEntry[] = [];
-  for (const r of container?.contains ?? []) {
-    if (r.id === roomsContainer) continue; // the container's self-description
+  for (const r of listedResources(dataset, roomsContainer)) {
     if (r.isContainer) continue; // sub-containers are not data rows
     out.push({
       url: r.id,

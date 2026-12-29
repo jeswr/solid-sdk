@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { DataFactory, Parser, Store, Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HILLS_PNG, REPORT_PDF, SUNSET_PNG } from "../src/lib/demo-pod/binaries";
@@ -37,17 +38,47 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("returns the stored modification time on POST as well as later reads", async () => {
+  let at = NOW + 731;
+  const pod = createDemoPod({ root: DEMO_ROOT, now: () => at });
+  const created = await pod.fetch(DEMO_ROOT, { method: "POST", body: "An answer" });
+  const url = created.headers.get("location") as string;
+  expect(created.status).toBe(201);
+  at += 60_000;
+  const read = await pod.fetch(url);
+  expect(read.headers.get("last-modified")).toBe(new Date(NOW).toUTCString());
+  expect(created.headers.get("last-modified")).toBe(read.headers.get("last-modified"));
+});
+
 describe("demo seed and binary fixtures", () => {
   it("seeds a profile, owner-only ACL, registered calendars, Contacts type index, agent type registration and the Drive acceptance tree", async () => {
     const seed = await buildDemoSeed(NOW);
     const pod = createDemoPod({ root: DEMO_ROOT, seed, now: () => NOW });
-    expect(seed.filter((file) => !file.path.startsWith("agent/"))).toHaveLength(93);
+    const nonAgentPaths = seed
+      .map((file) => file.path)
+      .filter((path) => !path.startsWith("agent/"));
+    // Groups & family adds two group records, two folder ACLs and the family sharing state.
+    // The named demo app and folder grants (#521) add four more.
+    // Shared with me (#504) seeds six share notifications; the shared resources themselves live
+    // in the friends' pod (seed-friends), outside this storage.
+    // Per-connection records (#595) add one record for each of the two demo assistants.
+    expect(nonAgentPaths).toHaveLength(115);
+    expect(nonAgentPaths).toEqual(
+      expect.arrayContaining([
+        "groups/.acl",
+        "groups/family.ttl",
+        "groups/team.ttl",
+        "settings/group-sharing/.acl",
+        "settings/group-sharing/state.json",
+      ]),
+    );
     expect(DRIVE_ROOT_CLASS).toBe("https://jeswr.org/ns/pod-drive#DriveRoot");
     for (const file of seed) {
       const url = new URL(file.path, DEMO_ROOT).href;
       expect(pod.has(url)).toBe(true);
       const response = await pod.fetch(url);
       expect(response.status).toBe(200);
+      expect(response.headers.get("date")).toBe(new Date(NOW).toUTCString());
       expect(response.headers.get("last-modified")).toBe(
         new Date(file.modified as number).toUTCString(),
       );
@@ -72,7 +103,10 @@ describe("demo seed and binary fixtures", () => {
     ]);
     const indexUrl = `${DEMO_ROOT}settings/privateTypeIndex.ttl`;
     const index = await graph(await pod.fetch(indexUrl), indexUrl);
-    expect(index.size).toBe(26);
+    expect(index.size).toBe(29);
+    expect(
+      objects(index, `${indexUrl}#templates`, "http://www.w3.org/ns/solid/terms#instanceContainer"),
+    ).toEqual([`${DEMO_ROOT}templates/`]);
     expect(
       objects(index, `${indexUrl}#agent-workspace`, "http://www.w3.org/ns/solid/terms#instance"),
     ).toEqual([`${DEMO_ROOT}agent/`]);
@@ -143,11 +177,15 @@ describe("demo seed and binary fixtures", () => {
 describe("demo pod HTTP contract", () => {
   it("lists direct children with typed metadata and advertises the storage root", async () => {
     const pod = createDemoPod({ root: DEMO_ROOT, seed: await buildDemoSeed(NOW), now: () => NOW });
+    const descriptionUrl = new URL("/.well-known/solid", DEMO_ROOT).href;
     const response = await pod.fetch(DEMO_ROOT);
     expect(response.headers.get("link")).toContain(
       '<http://www.w3.org/ns/pim/space#Storage>; rel="type"',
     );
     expect(response.headers.get("link")).toContain(`<${DEMO_ROOT}.acl>; rel="acl"`);
+    expect(response.headers.get("link")).toContain(
+      `<${descriptionUrl}>; rel="http://www.w3.org/ns/solid/terms#storageDescription"`,
+    );
     expect(response.headers.get("wac-allow")).toBe('user="read write append control",public=""');
     const rootGraph = await graph(response, DEMO_ROOT);
     expect(objects(rootGraph, DEMO_ROOT, TYPE)).toEqual([
@@ -158,19 +196,32 @@ describe("demo pod HTTP contract", () => {
     ]);
     expect(objects(rootGraph, DEMO_ROOT, `${LDP}contains`)).toEqual([
       `${DEMO_ROOT}agent/`,
+      `${DEMO_ROOT}apps/`,
       `${DEMO_ROOT}bookmarks/`,
       `${DEMO_ROOT}calendar/`,
       `${DEMO_ROOT}contacts-pm/`,
       `${DEMO_ROOT}contacts/`,
       `${DEMO_ROOT}docs/`,
       `${DEMO_ROOT}drive/`,
+      `${DEMO_ROOT}groups/`,
       `${DEMO_ROOT}health/`,
       `${DEMO_ROOT}inbox/`,
       `${DEMO_ROOT}integrations/`,
       `${DEMO_ROOT}notes/`,
+      `${DEMO_ROOT}private/`,
       `${DEMO_ROOT}profile/`,
       `${DEMO_ROOT}settings/`,
+      `${DEMO_ROOT}templates/`,
     ]);
+    const description = await graph(await pod.fetch(descriptionUrl), descriptionUrl);
+    expect(objects(description, DEMO_ROOT, TYPE)).toEqual([
+      "http://www.w3.org/ns/pim/space#Storage",
+    ]);
+    const discoveryParent = new URL("./", descriptionUrl).href;
+    expect((await pod.fetch(discoveryParent, { method: "PUT" })).status).toBe(201);
+    const discoveryListing = await graph(await pod.fetch(discoveryParent), discoveryParent);
+    expect(objects(discoveryListing, discoveryParent, `${LDP}contains`)).toEqual([]);
+
     const work = `${DEMO_ROOT}drive/Work/`;
     const listing = await graph(await pod.fetch(work), work);
     expect(objects(listing, work, `${LDP}contains`)).toEqual([
@@ -701,5 +752,52 @@ describe("demo INSERT DATA PATCH", () => {
     await expect(
       pod.fetch(url, { method: "PATCH", headers: { ...headers, "if-none-match": "*" }, body }),
     ).rejects.toThrow("serialize");
+  });
+});
+
+it("keeps listings right as resources and folders come and go after the first listing", async () => {
+  const pod = createDemoPod({ root: "https://index.pod/base/" });
+  const list = async (path: string) =>
+    [
+      ...(await (await pod.fetch(`https://index.pod/base/${path}`)).text()).matchAll(
+        /<https:\/\/index\.pod\/base\/([^>]+)> a /g,
+      ),
+    ].map((match) => match[1]);
+  expect(await list("")).toEqual([]);
+  await pod.fetch("https://index.pod/base/a/b/c.txt", { method: "PUT", body: "c" });
+  await pod.fetch("https://index.pod/base/a/b/.acl", { method: "PUT", body: "" });
+  expect(await list("")).toEqual(["a/"]);
+  expect(await list("a/b/")).toEqual(["a/b/", "a/b/c.txt"]);
+  await pod.fetch("https://index.pod/base/a/b/c.txt", { method: "DELETE" });
+  expect((await pod.fetch("https://index.pod/base/a/b/", { method: "DELETE" })).status).toBe(205);
+  expect(await list("a/")).toEqual(["a/"]);
+  expect(pod.has("https://index.pod/base/a/b/.acl")).toBe(false);
+});
+
+describe("a part of a file", () => {
+  it("is given as asked, and the whole file to any other question", async () => {
+    const pod = createDemoPod({ root: "https://parts.demo.pod/" });
+    const url = "https://parts.demo.pod/clip.mp4";
+    await pod.fetch(url, {
+      method: "PUT",
+      headers: { "content-type": "video/mp4" },
+      body: "0123456789",
+    });
+    const ask = (range: string, method = "GET") => pod.fetch(url, { method, headers: { range } });
+    const part = await ask("bytes=2-4");
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe("bytes 2-4/10");
+    expect(part.headers.get("content-length")).toBe("3");
+    expect(await part.text()).toBe("234");
+    // Community Solid Server refuses a part that ends after the file, or that is one byte long.
+    for (const wrong of ["bytes=7-10", "bytes=10-", "bytes=9-9"])
+      expect((await ask(wrong)).status).toBe(416);
+    expect(await (await ask("bytes=7-")).text()).toBe("789");
+    for (const other of ["bytes=-3", "lines=1-2"]) {
+      const whole = await ask(other);
+      expect(whole.status).toBe(200);
+      expect(await whole.text()).toBe("0123456789");
+    }
+    expect((await ask("bytes=2-4", "HEAD")).status).toBe(200);
   });
 });

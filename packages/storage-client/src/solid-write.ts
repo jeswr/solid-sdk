@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // Solid mutations (ADR-003 §6, T-022); the read side stays in solid-backend.ts.
 import type { DatasetCore, Quad } from "@jeswr/fetch-rdf";
@@ -14,11 +15,12 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { StorageError, type StorageErrorCode, storageErrorFrom } from "./errors.js";
+import { isAuxiliaryResource } from "./auxiliary.js";
+import { StorageError, type StorageErrorCode } from "./errors.js";
 import { exactCreateSegment } from "./exact-create.js";
-import { discard, scoped, send } from "./http.js";
-import { pathParent, throwIfAborted } from "./internal.js";
-import { serializeQuads, WRITABLE_RDF } from "./rdf.js";
+import { discard, failed, linksOf, scoped, send } from "./http.js";
+import { pathParent, throwIfAborted, unverifiedCreate } from "./internal.js";
+import { RDF_WRITE_FORMATS, serializeQuads } from "./rdf.js";
 import { isTrashEndpoint, postTrash } from "./services.js";
 import type { SolidBackendOptions } from "./solid-backend.js";
 import { buildN3Patch, n3Envelope, patchFormulas } from "./solid-patch.js";
@@ -250,12 +252,7 @@ export function solidWrites(
     );
     if (![200, 201, 204, 205].includes(response.status)) {
       if (response.status < 200 || response.status >= 400) {
-        const cause = await storageErrorFrom(method, url, response);
-        // Reading the error body can be cut short by an abort; never report that as retryable.
-        throwIfAborted(method, url, signal);
-        throw body instanceof ReadableStream
-          ? new StorageError(cause.code, { ...cause, message: cause.message, retryable: false })
-          : cause;
+        return failed(method, url, response, signal, body);
       }
       discard(response.body);
       throw new StorageError("invalid-response", { method, url, status: response.status });
@@ -406,7 +403,7 @@ export function solidWrites(
       conditional(opts?.ifMatch, true);
       const type = opts?.contentType ?? "text/turtle";
       contentType(type);
-      if (!WRITABLE_RDF.has(type))
+      if (!RDF_WRITE_FORMATS.has(type))
         throw new StorageError("unsupported", { method: "PUT", url: dest, feature: "rdfConneg" });
       return writes.write(dest, await serializeQuads(dataset, type, opts?.prefixes), {
         ...opts,
@@ -429,6 +426,15 @@ export function solidWrites(
         return (
           await createExact(parent, segment, kind, body ?? "", type, opts.signal, opts.keepalive)
         ).result;
+      // The Location screen below covers every path segment, the parent's included. A parent
+      // it refuses could only commit a POST whose result is then withheld, so refuse first.
+      if (isAuxiliaryResource(parent))
+        throw error(
+          "bad-request",
+          "POST",
+          parent,
+          "Server-assigned names are refused under an ambiguous or auxiliary container path",
+        );
       const slug = [...crypto.getRandomValues(new Uint8Array(16))]
         .map((byte) => BASE32[byte % 32])
         .join("");
@@ -450,13 +456,43 @@ export function solidWrites(
       let dest: string;
       try {
         dest = target("POST", new URL(location, parent).href);
-        if (pathParent(dest, root) !== parent || dest.endsWith("/") !== (kind === "container"))
+        if (
+          pathParent(dest, root) !== parent ||
+          dest.endsWith("/") !== (kind === "container") ||
+          isAuxiliaryResource(dest, {
+            url: parent,
+            links: linksOf(response, parent, "POST"),
+            metadataUrl: null,
+            contentType: null,
+          })
+        )
           throw new TypeError("Invalid Location child or kind");
       } catch {
         // URL parsing and scope errors can carry the raw Location, including credentials.
         throw error("invalid-response", "POST", parent, "Invalid Location");
       }
-      return result(dest, response, opts.signal);
+      let head: ReadResult;
+      try {
+        head = await client().head(dest, { signal: opts.signal, revalidate: true });
+        throwIfAborted("POST", parent, opts.signal);
+      } catch (cause) {
+        throwIfAborted("POST", parent, opts.signal);
+        throw unverifiedCreate(parent, dest, cause);
+      }
+      if (head.kind !== kind || isAuxiliaryResource(dest, head))
+        throw error("invalid-response", "POST", parent, "Could not verify created Location");
+      const own = response.headers.get("etag");
+      const observed = options.etagFollowUp === false ? null : head.etag;
+      return {
+        url: dest,
+        etag: own ?? observed,
+        created: response.status === 201,
+        ...(own !== null
+          ? { etagSource: "response" as const }
+          : observed !== null
+            ? { etagSource: "follow-up" as const }
+            : {}),
+      };
     },
     async patch(url, patch, opts) {
       const dest = target("PATCH", url);
@@ -740,7 +776,7 @@ export function solidWrites(
           throw new TypeError("title must be a string");
         return { ...op, anchor, rel };
       });
-      const document = await client().metadata(dest);
+      const document = await client().metadata(dest, { signal: opts.signal });
       const metadataUrl = target("PATCH", document.url);
       checkEtag("PATCH", metadataUrl, document.etag, opts.ifMatch);
       const original = document.raw as DatasetCore;
@@ -778,10 +814,10 @@ export function solidWrites(
         "PATCH",
         metadataUrl,
         { "Content-Type": "text/n3", "If-Match": opts.ifMatch },
-        undefined,
+        opts.signal,
         await buildN3Patch({ inserts, deletes }),
       );
-      return { etag: await etag(metadataUrl, response.headers.get("etag")) };
+      return { etag: await etag(metadataUrl, response.headers.get("etag"), opts.signal) };
     },
   };
   return writes;

@@ -31,6 +31,18 @@ const singleAppSpec: DemoSpec = {
 };
 
 describe("buildWalkthrough", () => {
+  it("keeps long names and roles outside the chapter word budgets", () => {
+    const name = "Trail ".repeat(70).trim();
+    const role = "Guide ".repeat(70).trim();
+    const doc = parseWalkthrough(
+      buildWalkthrough({ ...singleAppSpec, apps: [{ name, role, slug: "vault" }] }),
+    );
+    expect(doc.registry.apps.vault?.appName).toBe(name);
+    expect(doc.registry.roles[0]?.role).toBe(role);
+    expect(doc.chapters[0]?.steps[0]?.tryLive?.label).toBe(`Open ${name}`);
+    expect(editorialFindings(doc)).toEqual([]);
+  });
+
   it("passes parseWalkthrough for a multi-app spec", () => {
     const doc = parseWalkthrough(buildWalkthrough(spec));
     expect(doc.chapters).toHaveLength(3);
@@ -94,12 +106,14 @@ describe("buildWalkthrough", () => {
 });
 
 describe("envMatrixRows", () => {
-  it("zone vars target the shell; trust + allowlist vars target the pod-route apps", () => {
+  it("zone vars target the shell; public-origin + allowlist vars target the pod-route apps", () => {
     const rows = envMatrixRows(spec);
     const zone = rows.find((row) => row.name === "TRAILS_VAULT_ZONE_URL");
     expect(zone?.project).toBe("tour (shell)");
-    const trust = rows.find((row) => row.name === "TRAILS_TRUST_FORWARDED_HEADERS");
-    expect(trust?.project).toBe("vault, permits, outfitter");
+    const origin = rows.find((row) => row.name === "TRAILS_PUBLIC_ORIGIN");
+    expect(origin?.project).toBe("vault, permits, outfitter");
+    // Trusting forwarded headers is only right behind some proxies, so it is not asked for.
+    expect(rows.some((row) => row.name.endsWith("_TRUST_FORWARDED_HEADERS"))).toBe(false);
     expect(rows.some((row) => row.name === "TRAILS_TRUSTED_OIDC_ISSUERS")).toBe(true);
     expect(rows.some((row) => row.name === "TRAILS_POD_ALLOWED_ORIGINS")).toBe(true);
   });

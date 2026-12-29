@@ -4,13 +4,14 @@
 // is pure client-side over the build-time catalog (matchesQuery / groupByCategory):
 //   - a free-text search box (name + description + category + id, AND over tokens);
 //   - a "Live only" toggle (default ON, since 7 of 17 apps are not-yet-live).
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { type AppEntry, groupByCategory, isLive, matchesQuery } from "../lib/catalog";
 import { AppCard } from "./AppCard";
 
 export function StoreGrid({ apps, webId }: { apps: AppEntry[]; webId: string | null }) {
   const [query, setQuery] = useState("");
   const [liveOnly, setLiveOnly] = useState(true);
+  const search = useRef<HTMLInputElement>(null);
   const searchId = useId();
   const liveId = useId();
 
@@ -27,6 +28,7 @@ export function StoreGrid({ apps, webId }: { apps: AppEntry[]; webId: string | n
         <div className="store-search">
           <label htmlFor={searchId}>Search apps</label>
           <input
+            ref={search}
             id={searchId}
             type="search"
             inputMode="search"
@@ -47,9 +49,22 @@ export function StoreGrid({ apps, webId }: { apps: AppEntry[]; webId: string | n
       </div>
 
       {total === 0 ? (
-        <p className="store-empty" role="status">
-          No apps match “{query}”{liveOnly ? " — try turning off “Live only”." : "."}
-        </p>
+        <div className="store-empty">
+          <p role="status">{query ? `No apps match “${query}”.` : "No apps available."}</p>
+          {apps.length > 0 && (
+            <button
+              type="button"
+              className="store-cta"
+              onClick={() => {
+                setQuery("");
+                setLiveOnly(false);
+                search.current?.focus();
+              }}
+            >
+              Clear filters
+            </button>
+          )}
+        </div>
       ) : (
         groups.map(([category, list]) => (
           <div className="store-category" key={category}>

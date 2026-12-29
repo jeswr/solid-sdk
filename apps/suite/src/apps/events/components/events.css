@@ -1,0 +1,823 @@
+/* AUTHORED-BY GPT-6.3 Astra */
+/* AUTHORED-BY Codex (GPT-6.1 Sol) */
+/* AUTHORED-BY Claude Opus 5.6 */
+/* AUTHORED-BY Codex GPT-6 */
+.ev-page,
+.ev-public {
+  max-width: 1120px;
+  margin-inline: auto;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+.ev-page h1,
+.ev-public h1 {
+  font-size: var(--text-2xl);
+  line-height: var(--lh-xl);
+  font-weight: 600;
+  letter-spacing: var(--tracking-xl);
+}
+.ev-list-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--control-h);
+  margin-bottom: var(--space-4);
+}
+.ev-place:not(:last-child)::after {
+  content: ", ";
+}
+.ev-title:focus-visible {
+  outline: none;
+}
+.ev-muted {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.ev-small {
+  font-size: var(--text-xs);
+}
+.ev-saving {
+  position: absolute;
+  inset-inline-end: var(--space-6);
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.ev-notice {
+  margin-bottom: var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+}
+.ev-kept {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.ev-error {
+  color: var(--destructive);
+  font-size: var(--text-sm);
+}
+
+/* Lists: in the sidebar where there is one, otherwise a row that scrolls above the page. */
+.ev-sidebar {
+  display: grid;
+  gap: var(--space-4);
+}
+.ev-links {
+  display: grid;
+  gap: var(--space-1);
+}
+.ev-links > a {
+  justify-content: start;
+  width: 100%;
+}
+.ev-tabs {
+  display: flex;
+  gap: var(--space-1);
+  margin: 0 calc(-1 * var(--space-4)) var(--space-4);
+  padding: 2px var(--space-4);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ev-tabs > a {
+  flex: none;
+}
+/* The words and counts fill a phone's width by themselves. */
+.ev-tabs svg {
+  display: none;
+}
+.ev-tabs > a[aria-current] {
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+}
+.ev-count {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+.ev-links .ev-count {
+  margin-inline-start: auto;
+}
+@media (min-width: 1024px) {
+  .ev-tabs {
+    display: none;
+  }
+}
+
+.ev-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 24rem), 1fr));
+  gap: var(--space-4);
+}
+.ev-card {
+  position: relative;
+  display: flex;
+  align-items: start;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.ev-card:hover {
+  border-color: var(--border-strong);
+}
+.ev-date {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  flex: none;
+  width: 3.25rem;
+  height: 3.5rem;
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+}
+.ev-date span {
+  font-size: var(--text-xs);
+}
+.ev-date strong {
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.1;
+}
+.ev-card-text {
+  display: grid;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--foreground-muted);
+}
+.ev-card h2 {
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.ev-card h2 a {
+  min-height: 0;
+  color: var(--foreground);
+  text-decoration: none;
+}
+/* The whole card opens the event; its other controls sit above this. */
+.ev-card h2 a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-lg);
+}
+.ev-card h2 a:focus-visible {
+  outline: none;
+}
+.ev-card h2 a:focus-visible::after {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ev-card:hover h2 a {
+  text-decoration: underline;
+}
+.ev-card button {
+  position: relative;
+  flex: none;
+  margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0 0;
+}
+.ev-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--foreground);
+}
+
+.ev-card-picture {
+  flex: none;
+  align-self: flex-start;
+  width: 5rem;
+  aspect-ratio: 1;
+  border-radius: var(--radius-md);
+  object-fit: cover;
+}
+.ev-news {
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.ev-back {
+  margin: 0 0 var(--space-2) calc(-1 * var(--space-3));
+}
+.ev-head {
+  display: grid;
+  gap: var(--space-3) var(--space-8);
+  margin-bottom: var(--space-6);
+}
+.ev-head-text {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.ev-cover-image {
+  width: 100%;
+  max-height: 16rem;
+  object-fit: cover;
+  border-radius: var(--radius-lg);
+}
+/* Beside what, when and where it is: seen nearly whole, and it pushes nothing down. */
+@media (min-width: 768px) {
+  .ev-head:has(> .ev-cover-image) {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 24rem);
+  }
+  .ev-head > .ev-cover-image {
+    grid-area: 1 / 2;
+    max-height: 20rem;
+  }
+}
+.ev-picture {
+  display: grid;
+  gap: var(--space-2);
+}
+.ev-picture .ev-cover-image {
+  max-height: 11rem;
+}
+.ev-picture-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ev-camera {
+  display: none;
+}
+@media (pointer: coarse) {
+  .ev-camera {
+    display: inline-flex;
+  }
+}
+.ev-tell {
+  /* Clear of the messages and the tabs along the bottom of the window. */
+  scroll-margin-block: var(--space-4) 10.5rem;
+  margin-bottom: var(--space-5);
+  border-color: var(--primary);
+}
+.ev-fold {
+  justify-self: start;
+}
+.ev-facts {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ev-facts li {
+  display: flex;
+  align-items: start;
+  gap: var(--space-2);
+}
+.ev-facts a {
+  min-height: 0;
+}
+.ev-facts svg {
+  flex: none;
+  margin-top: 0.15em;
+  color: var(--foreground-muted);
+}
+.ev-actions,
+.ev-withdraw {
+  justify-self: start;
+}
+.ev-actions,
+.ev-form-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.ev-actions {
+  margin-top: var(--space-1);
+}
+.ev-menu-link {
+  display: flex;
+  color: inherit;
+  text-decoration: none;
+}
+.ev-detail-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.ev-column {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+.ev-panel {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.ev-panel h2 {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+}
+.ev-panel h3,
+.ev-dialog h3 {
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.ev-panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--control-h-sm);
+}
+.ev-panel-heading button {
+  flex: none;
+  margin-inline-end: calc(-1 * var(--space-2));
+}
+.ev-panel summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
+.ev-description {
+  white-space: pre-wrap;
+  line-height: 1.6;
+}
+.ev-about {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.ev-about dt,
+.ev-tally dt {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.ev-about dd {
+  margin: 0;
+}
+.ev-tally {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+}
+.ev-tally > div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.ev-tally dd {
+  margin: 0;
+  font-size: var(--text-2xl);
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: proportional-nums;
+}
+.ev-people {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ev-people li {
+  display: flex;
+  align-items: start;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+}
+.ev-people li + li {
+  border-top: 1px solid var(--border);
+}
+.ev-people li > span:not(.ev-avatar, [data-slot]) {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+.ev-people strong {
+  font-weight: 500;
+}
+.ev-people small {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.ev-people q {
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}
+.ev-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--radius-full);
+  background: var(--primary-soft);
+  color: var(--primary-soft-foreground);
+  font-size: var(--text-sm);
+}
+
+/* What others will see of an answer: read before it is sent. */
+.ev-seen {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-2);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+.ev-changed {
+  display: grid;
+  gap: 2px;
+}
+.ev-list-switch {
+  display: grid;
+  gap: var(--space-1);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+}
+
+/* A mail link in the description can be wider than the dialog. Let the text
+   wrap in the field without pushing the times and actions off the edge. */
+.ev-dialog.ev-form-dialog,
+.ev-form {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.ev-rsvp form,
+.ev-form {
+  display: grid;
+  gap: var(--space-4);
+}
+/* A description brought over from Mail can contain a single very long address. The dialog
+ * and its form must size their tracks to the available width, including the sticky actions. */
+.ev-dialog.ev-form-dialog,
+.ev-form {
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+.ev-form textarea {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ev-rsvp label,
+.ev-form label {
+  margin-bottom: var(--space-1);
+}
+.ev-dialog .ev-rsvp {
+  padding: 0;
+  border: 0;
+}
+.ev-response {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+.ev-response-option {
+  gap: var(--space-1);
+  padding-inline: var(--space-2);
+}
+.ev-full {
+  width: 100%;
+}
+.ev-dialog {
+  --ev-dialog-pad: 1.5rem;
+  max-height: calc(100dvh - var(--space-8));
+  overflow-y: auto;
+}
+/* The dialog is left aligned throughout; its heading used to be centred on phones. */
+.ev-dialog > [data-slot="dialog-header"] {
+  padding-inline-end: var(--space-8);
+  text-align: start;
+}
+.ev-form[hidden] {
+  display: none;
+}
+/* What a field is for, beside it. */
+.ev-row {
+  display: grid;
+  grid-template-columns: 4.25rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+}
+.ev-form .ev-row > label {
+  margin: 0;
+  font-weight: 400;
+}
+.ev-when {
+  grid-template-columns: 4.25rem minmax(0, 1fr) minmax(8.25rem, 0.7fr);
+}
+.ev-when > .ev-error {
+  grid-column: 2 / -1;
+}
+@media (max-width: 400px) {
+  .ev-when {
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  }
+  .ev-when > span,
+  .ev-when > .ev-error {
+    grid-column: 1 / -1;
+  }
+}
+.ev-add {
+  justify-self: start;
+  margin-inline-start: 4.25rem;
+}
+.ev-section {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+}
+.ev-section > legend:not(.sr-only) {
+  float: left;
+  width: 100%;
+  padding: 0;
+  font-weight: 600;
+}
+/* A long guest list scrolls by itself, so that what follows it stays in reach. */
+.ev-dialog [aria-label="Selected people"] {
+  max-height: 19rem;
+  overflow-y: auto;
+}
+.ev-choices {
+  display: grid;
+  gap: var(--space-2);
+}
+@media (min-width: 640px) {
+  .ev-choices {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ev-form .ev-choice {
+  display: flex;
+  align-items: start;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  line-height: 1.4;
+  cursor: pointer;
+}
+.ev-choice:has(input:checked) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+.ev-choice span {
+  display: grid;
+  gap: 2px;
+}
+.ev-choice small {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+.ev-choice:has(input:checked) small {
+  color: var(--primary-soft-foreground);
+}
+.ev-dialog .ev-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.ev-check:has(small) {
+  align-items: start;
+}
+.ev-check > span {
+  display: grid;
+}
+.ev-check small {
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.ev-choice input,
+.ev-check input {
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.ev-more > summary {
+  padding-block: var(--space-2);
+  font-weight: 600;
+  cursor: pointer;
+}
+.ev-form-buttons {
+  justify-content: end;
+}
+/* In reach however far the form is scrolled. */
+.ev-form-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--ev-dialog-pad));
+  z-index: 1;
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 calc(-1 * var(--ev-dialog-pad)) calc(-1 * var(--ev-dialog-pad));
+  padding: var(--space-3) var(--ev-dialog-pad);
+  padding-bottom: max(var(--space-3), env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.ev-public {
+  min-height: 100dvh;
+  padding: var(--space-5) var(--space-6) var(--space-8);
+}
+.ev-public > header:first-child {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-6);
+}
+.ev-consent h1 {
+  font-size: var(--text-lg);
+}
+
+@media (max-width: 767px) {
+  .ev-page h1,
+  .ev-public h1 {
+    font-size: var(--text-lg);
+    line-height: var(--lh-lg);
+  }
+  /* The last row scrolls clear of the floating +. */
+  .ev-list {
+    padding-bottom: 5.5rem;
+  }
+  .ev-detail-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A guest came to answer: the reply comes before the guest list. */
+  .ev-detail-grid[data-guest] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ev-detail-grid[data-guest] > .ev-column {
+    display: contents;
+  }
+  .ev-detail-grid[data-guest] > .ev-rsvp {
+    order: 1;
+  }
+  .ev-detail-grid[data-guest] > .ev-column > :last-child:not(:first-child),
+  .ev-detail-grid[data-guest] > .ev-column > [aria-labelledby] {
+    order: 2;
+  }
+  .ev-panel {
+    padding: var(--space-4);
+  }
+  .ev-public {
+    padding: var(--space-4);
+  }
+  .ev-dialog.ev-form-dialog {
+    width: 100vw;
+    max-width: 100vw;
+    max-height: 100dvh;
+    height: 100dvh;
+    align-content: start;
+    border: 0;
+    border-radius: 0;
+    --ev-dialog-pad: var(--space-4);
+    padding: var(--space-4);
+  }
+}
+@media (min-width: 768px) {
+  .ev-dialog.ev-form-dialog {
+    width: min(var(--dialog-lg), calc(100vw - var(--space-8)));
+    max-width: none;
+  }
+}
+
+/* Dates */
+.ev-repeats {
+  display: block;
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+.ev-dates-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ev-dates-one {
+  position: relative;
+  scroll-margin-inline: var(--space-1);
+  display: grid;
+  flex: none;
+  align-content: center;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.ev-dates-one small {
+  color: var(--foreground-muted);
+  font-size: var(--text-xs);
+}
+.ev-dates-one[data-off] s {
+  color: var(--foreground-muted);
+}
+.ev-dates-one:has(input:checked) {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.ev-dates-one:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.ev-dates-list > button {
+  flex: none;
+  align-self: center;
+}
+.ev-dates-act {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+@media (max-width: 767px) {
+  /* The dates scroll sideways, and the page doesn't. The padding leaves room for the focus ring. */
+  .ev-dates-list {
+    flex-wrap: nowrap;
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+}
+
+/* Repeat field */
+.ev-repeat-parts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.ev-repeat-parts > select,
+.ev-repeat-parts > input {
+  flex: 1 1 7.375rem;
+  width: auto;
+  min-width: 0;
+}
+.ev-repeat-parts > .ev-repeat-number {
+  flex: 0 1 5rem;
+}
+.ev-row > .ev-repeat-parts ~ .ev-error {
+  grid-column: 2 / -1;
+}
+.ev-repeat-note {
+  margin: 0;
+  margin-inline-start: calc(4.25rem + var(--space-2));
+  color: var(--foreground-muted);
+  font-size: var(--text-sm);
+}
+
+/* Answering for dates */
+.ev-scope {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ev-scope legend {
+  margin-bottom: var(--space-2);
+  font-weight: 600;
+}
+.ev-scope label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+/* On a phone the date is picked before it is answered. */
+.ev-detail-grid[data-guest] > .ev-column > .ev-dates.ev-panel {
+  order: 0;
+}

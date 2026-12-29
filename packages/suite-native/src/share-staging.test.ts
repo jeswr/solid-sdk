@@ -229,6 +229,16 @@ describe("shareFiles", () => {
     ).rejects.toThrow("cache size");
     expect(t.staging.begin).not.toHaveBeenCalled();
   });
+  test("a later failure releases completed files before the sheet opens", async () => {
+    const t = targets();
+    t.staging.begin
+      .mockResolvedValueOnce({ stagingId: id })
+      .mockRejectedValueOnce(new Error("full"));
+    t.staging.abort.mockRejectedValue(new Error("cleanup failed"));
+    await expect(shareFiles([file, file], {}, t)).rejects.toThrow("full");
+    expect(t.staging.abort).toHaveBeenCalledExactlyOnceWith({ stagingId: id });
+    expect(t.native.share).not.toHaveBeenCalled();
+  });
   test("a staging failure never opens the sheet", async () => {
     const t = targets();
     t.staging.writeChunk.mockRejectedValue(new Error("disk full"));

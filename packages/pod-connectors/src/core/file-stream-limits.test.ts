@@ -350,6 +350,7 @@ describe("non-JSON allocation limits", () => {
       await whatsappFileAdapter.importFile({ name: 'synthetic.txt', size: 3 * 1024 * 1024,
         type: 'text/plain', text: async () => { throw Error('Must stream'); }, stream: () => stream }, {
         maxRows: 100_000, resolve: slug => 'https://synthetic.test/' + slug,
+        read: async () => undefined,
         progress: sample, skip: () => { skips++; sample(); },
         write: async doc => {
           sample();

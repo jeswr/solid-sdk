@@ -1,28 +1,24 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { parseVCards } from "../../src/apps/contacts/lib/vcard";
+import { journalPrefix } from "../../src/apps/contacts/state/journal";
+import { DEMO_ROOT, DEMO_WEBID } from "../../src/lib/demo-pod/constants";
+import { keyboardOverlay } from "../touch";
+import { accessible, cardAction, openSidebar, searchContacts, test } from "./helpers";
 
 const fixture = fileURLToPath(new URL("./fixtures/three.vcf", import.meta.url));
-async function accessible(page: Page) {
-  const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  expect(result.violations).toEqual([]);
-}
+
 async function open(page: Page) {
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
 }
 async function sidebar(page: Page, name: string) {
-  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const host = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+  const host = await openSidebar(page);
   const link = host.getByRole("link", { name, exact: true });
   if (await link.count()) await link.click();
   else await host.getByRole("button", { name, exact: true }).click();
@@ -44,8 +40,8 @@ test("create two emails and a phone, edit, and export a parseable address book",
   await expect(detail.getByRole("heading", { name: "Lane Contact", exact: true })).toBeVisible();
   await expect(
     detail.getByRole("link", { name: "Email Lane Contact: lane.work@example.org", exact: true }),
-  ).toHaveAttribute("href", "mailto:lane.work@example.org");
-  await expect(detail.locator('a[href="tel:+12025550193"]')).toBeVisible();
+  ).toHaveAttribute("href", "/mail/compose?to=lane.work%40example.org");
+  await expect(detail.locator('.con-contact-points a[href="tel:+12025550193"]')).toBeVisible();
   await expect(page.locator(".con-save")).toHaveText("");
   await detail.getByRole("link", { name: "Edit", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Email 2", exact: true })).toHaveValue(
@@ -62,15 +58,13 @@ test("create two emails and a phone, edit, and export a parseable address book",
     detail.getByRole("heading", { name: "Lane Contact Edited", exact: true }),
   ).toBeVisible();
   const singleDownload = page.waitForEvent("download");
-  await detail.getByRole("button", { name: "Export (.vcf)", exact: true }).click();
+  await cardAction(page, "Export (.vcf)");
   const singlePath = await (await singleDownload).path();
   expect(parseVCards(await readFile(singlePath as string, "utf8"))).toMatchObject([
     { fn: "Lane Contact Edited" },
   ]);
   await detail.getByRole("button", { name: "Back to contacts", exact: true }).click();
-  const search = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
-  await search.fill("Lane Contact Edited");
-  await search.press("Enter");
+  await searchContacts(page, "Lane Contact Edited");
   await expect(page.getByRole("row", { name: "Lane Contact Edited", exact: true })).toBeVisible();
   const download = page.waitForEvent("download");
   await sidebar(page, "Export all (.vcf)");
@@ -80,6 +74,103 @@ test("create two emails and a phone, edit, and export a parseable address book",
   expect(cards.find((card) => card.fn === "Lane Contact Edited")?.emails).toHaveLength(2);
 });
 
+test("unticking a new label during a slow save leaves it off the contact and out of the book", async ({
+  page,
+}) => {
+  await page.goto("/contacts/new");
+  await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Nina Bell");
+  const lock = journalPrefix(DEMO_WEBID, `${DEMO_ROOT}contacts/book.ttl`);
+  await page.evaluate(
+    (name) =>
+      new Promise<void>((entered) => {
+        void navigator.locks.request(
+          name,
+          () =>
+            new Promise<void>((release) => {
+              window.addEventListener("save-contact", () => release(), { once: true });
+              entered();
+            }),
+        );
+      }),
+    lock,
+  );
+  const wanted = "Saturday choir";
+  const newLabel = page.getByRole("textbox", { name: "New label", exact: true });
+  await newLabel.fill(wanted);
+  await page.getByRole("button", { name: "Save contact", exact: true }).click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (name) =>
+          (await navigator.locks.query()).pending?.some((entry) => entry.name === name),
+        lock,
+      ),
+    )
+    .toBe(true);
+  const label = page.getByRole("checkbox", { name: wanted, exact: true });
+  await expect(label).toBeChecked();
+  await label.click();
+  await expect(label).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("save-contact")));
+  const detail = page.getByRole("region", { name: "Contact details", exact: true });
+  const saved = detail.getByRole("heading", { name: "Nina Bell", exact: true });
+  await expect(saved).toBeVisible();
+  await page.reload();
+  await expect(saved).toBeVisible();
+  await expect(detail).not.toContainText(wanted);
+  await detail.getByRole("link", { name: "Edit", exact: true }).click();
+  await expect(newLabel).toBeVisible();
+  await expect(label).toHaveCount(0);
+});
+
+test.describe("On a touch screen", () => {
+  test.use({ hasTouch: true });
+  test("Save keeps the label being typed above the phone keyboard", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/contacts/new");
+    await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Nina Bell");
+    const label = page.getByRole("textbox", { name: "New label", exact: true });
+    await label.fill("Book club");
+    const { visible } = await keyboardOverlay(page, { covered: 320 });
+    const save = page.getByRole("button", { name: "Save contact", exact: true });
+    await expect
+      .poll(() => save.evaluate((el) => el.getBoundingClientRect().bottom))
+      .toBeLessThanOrEqual(visible);
+    await expect(label).toBeFocused();
+    await save.tap();
+    const detail = page.getByRole("region", { name: "Contact details", exact: true });
+    await expect(detail.getByRole("heading", { name: "Nina Bell", exact: true })).toBeVisible();
+    const chip = detail.getByRole("button", { name: "Remove label Book club", exact: true });
+    await expect(chip).toBeVisible();
+    await page.reload();
+    await expect(chip).toBeVisible();
+  });
+  test("Save stays above the phone keyboard from the name to the note", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/contacts/new");
+    const name = page.getByRole("textbox", { name: "Full name", exact: true });
+    const note = page.getByRole("textbox", { name: "Note", exact: true });
+    const save = page.getByRole("button", { name: "Save contact", exact: true });
+    await name.fill("Robin Dale");
+    const { visible } = await keyboardOverlay(page, { covered: 320 });
+    const reachable = async () => {
+      await expect(save).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() => save.evaluate((el) => el.getBoundingClientRect().bottom))
+        .toBeLessThanOrEqual(visible);
+    };
+    await reachable();
+    await note.fill("Call on Friday");
+    await expect(note).toBeFocused();
+    await reachable();
+    await expect(name).toHaveValue("Robin Dale");
+    await save.click();
+    const detail = page.getByRole("region", { name: "Contact details", exact: true });
+    await expect(detail.getByRole("heading", { name: "Robin Dale", exact: true })).toBeVisible();
+    await expect(detail.getByText("Call on Friday")).toBeVisible();
+  });
+});
+
 test("announces validation, focuses the first error, hints duplicates and confirms discard", async ({
   page,
 }) => {
@@ -87,14 +178,16 @@ test("announces validation, focuses the first error, hints duplicates and confir
   await sidebar(page, "New contact");
   await page.getByRole("textbox", { name: "Full name", exact: true }).fill("Draft");
   await page.getByRole("textbox", { name: "Email 1", exact: true }).fill("broken");
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill("http://example.org/id#me");
+  await page
+    .getByRole("textbox", { name: "Solid account", exact: true })
+    .fill("http://example.org/id#me");
   await page.getByRole("button", { name: "Save contact", exact: true }).click();
   await expect(page.locator(".con-form-summary")).toHaveText("2 fields need attention");
   await expect(
     page.getByRole("alert").filter({ hasText: "Enter a valid email address." }),
   ).toBeVisible();
-  await expect(page.getByRole("alert").filter({ hasText: "absolute HTTPS WebID" })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Email 1", exact: true })).toBeFocused();
+  await expect(page.getByRole("alert").filter({ hasText: "whole account address" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Solid account", exact: true })).toBeFocused();
   await accessible(page);
   await page.getByRole("textbox", { name: "Email 1", exact: true }).fill("mira.quill@example.org");
   await expect(
@@ -128,8 +221,11 @@ test("imports only the two nonduplicate vCards with accessible source, preview a
     page.getByRole("checkbox", { name: "Include Import Cedar", exact: true }),
   ).toBeChecked();
   await accessible(page);
+  await expect(page.getByText("2 ready, 1 to check.", { exact: true })).toBeVisible();
+  await expect(page.getByText(/^1 person will be left out\./)).toBeVisible();
   await page.getByRole("button", { name: "Import 2 contacts", exact: true }).click();
-  await expect(page.getByText("2 contacts imported. 0 failed.", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 contacts imported.", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 person was left out.", { exact: true })).toBeVisible();
   await accessible(page);
   await page.getByRole("link", { name: "Done", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Imported contacts", exact: true })).toBeVisible();
@@ -168,17 +264,15 @@ test("closing the only Starred contact after unstarring focuses the empty-state 
     .getByRole("row", { name: "Ada Fern", exact: true })
     .getByRole("button", { name: "Star Ada Fern", exact: true })
     .click();
-  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const nav = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+  const nav = await openSidebar(page);
   await nav.getByRole("link", { name: /^Starred/ }).click();
+  // Not the same person's row in the list being left.
+  await expect(page.getByRole("heading", { name: "Starred", exact: true })).toBeVisible();
   await page.getByRole("row", { name: "Ada Fern", exact: true }).press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await detail.getByRole("button", { name: "Star Ada Fern", exact: true }).click();
   await detail.getByRole("button", { name: "Back to contacts", exact: true }).click();
   await expect(
-    page.locator(".con-list").getByRole("link", { name: "New contact", exact: true }),
+    page.locator(".suite-async-state").getByRole("link", { name: "New contact", exact: true }),
   ).toBeFocused();
 });

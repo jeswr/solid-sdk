@@ -29,6 +29,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { readLedgerSegment } from "@jeswr/agent-reference/store/ledger";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const CLI = join(root, "dist", "pilot", "cli.js");
@@ -700,9 +701,12 @@ async function domainWorkflows() {
     Object.values(results).every((x) => x.exitCode === 0 && x.failed === 0 && x.checks > 0),
     true,
   );
+  const verdictParts = (x) => Object.keys(x.verdicts).map((k) => k.split(" | "));
   const evaluators = new Set(
-    Object.values(results).flatMap((x) => Object.keys(x.verdicts).map((k) => k.split(" | ")[0])),
+    Object.values(results).flatMap((x) => verdictParts(x).map(([e]) => e)),
   );
+  const effects = (id) =>
+    [...new Set(verdictParts(results[id]).map(([, effect]) => effect))].sort();
   check(
     "C.2",
     `every policy verdict in the domain workflows came from the selected module (${ENGINE}); none unanswered`,
@@ -710,13 +714,14 @@ async function domainWorkflows() {
       [...evaluators].every((e) =>
         ENGINE === "sparq" ? e.startsWith("sparq-policy@") : e.startsWith("@jeswr/solid-odrl@"),
       ),
-      // M, H and I decide mandates and data-use grants; E is anonymous and public (no
-      // authorisation decisions at all — scenario check E.3).
-      Object.fromEntries(
-        Object.entries(results).map(([id, x]) => [id, Object.keys(x.verdicts).length > 0]),
-      ),
+      // M, H and I decide mandates and data-use grants, so the module permits some actions.
+      Object.fromEntries(Object.keys(results).map((id) => [id, effects(id).includes("permit")])),
+      // E is anonymous and public: no action needs a permission (scenario check E.3), but the
+      // outbound gate still asks whether the mandate prohibits each public read. The module
+      // must answer that no rule applies; a permit, a prohibition or an undecided answer fails.
+      effects("E"),
     ],
-    [true, { M: true, E: false, H: true, I: true }],
+    [true, { M: true, E: false, H: true, I: true }, ["not-applicable"]],
   );
   return results;
 }
@@ -742,10 +747,8 @@ async function policyModuleChecks() {
   // Every authorisation decision the CLI agents recorded names the selected evaluator.
   const decided = {};
   for (const name of ["alice", "bob", "priya"]) {
-    const records = readFileSync(join(dir, name, "ledger.jsonl"), "utf8")
-      .split("\n")
-      .filter(Boolean)
-      .map((l) => JSON.parse(l).record)
+    const records = readLedgerSegment(join(dir, name, "ledger.jsonl"))
+      .map(({ record }) => record)
       .filter((r) => r?.type === "authorisation-decision");
     const prefix = ENGINE === "sparq" ? "sparq-policy@" : "@jeswr/solid-odrl@";
     decided[name] = [

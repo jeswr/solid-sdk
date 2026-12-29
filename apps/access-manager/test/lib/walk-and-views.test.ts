@@ -1,11 +1,13 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Fable 5
 // Storage walk (progressive, bounded, .acl-skipping, degrades on errors) +
 // dashboard aggregations (by-resource / by-agent, public flagged, owner
 // excluded, inherited marked) + the data-class grouping and summary.
+import { fetchRdf } from "@jeswr/fetch-rdf";
 import { describe, expect, it } from "vitest";
 import { byAgent, byResource, PUBLIC_AGENT } from "../../src/lib/grants.js";
 import { resolveAgentDisplay, storageRoots } from "../../src/lib/profile.js";
-import { type WalkedNode, walkStorage } from "../../src/lib/storage-walk.js";
+import { containerMembers, type WalkedNode, walkStorage } from "../../src/lib/storage-walk.js";
 import {
   classAccessSummary,
   classLabel,
@@ -29,6 +31,20 @@ describe("walkStorage", () => {
     expect(urls).toContain(`${POD}contacts/alice.ttl`);
     expect(urls).toContain(`${POD}docs/report.ttl`);
     expect(urls.some((u) => u.endsWith(".acl"))).toBe(false);
+  });
+
+  it("lists only the members stated of the container itself", async () => {
+    const { dataset } = await fetchRdf(POD, {
+      fetch: async () =>
+        new Response(
+          "<#note> <http://www.w3.org/ns/ldp#contains> <other>. <> <http://www.w3.org/ns/ldp#contains> <a>, <b/>.",
+          { headers: { "content-type": "text/turtle" } },
+        ),
+    });
+    expect(containerMembers(dataset, POD)).toEqual([
+      { url: `${POD}a`, isContainer: false },
+      { url: `${POD}b/`, isContainer: true },
+    ]);
   });
 
   it("marks inherited vs own ACLs on nodes", async () => {
@@ -98,7 +114,7 @@ describe("byResource / byAgent", () => {
 describe("type-index grouping", () => {
   it("reads registrations and groups walked nodes into data classes", async () => {
     const pod = buildPod();
-    const regs = await readTypeRegistrations(OWNER, pod.fetch);
+    const regs = await readTypeRegistrations(OWNER, pod.fetch, pod.fetch);
     expect(regs).toHaveLength(1);
     expect(regs[0]?.forClass).toBe(CONTACTS_CLASS);
     expect(regs[0]?.visibility).toBe("public");
@@ -118,7 +134,7 @@ describe("type-index grouping", () => {
 <#contacts> a solid:TypeRegistration ; solid:forClass vcard:Individual ;
   solid:instanceContainer <${POD}contacts/> .`,
     );
-    const regs = await readTypeRegistrations(OWNER, pod.fetch);
+    const regs = await readTypeRegistrations(OWNER, pod.fetch, pod.fetch);
     expect(regs).toHaveLength(1);
   });
 
@@ -135,7 +151,7 @@ describe("type-index grouping", () => {
   acl:accessTo <${POD}contacts/> ; acl:default <${POD}contacts/> ;
   acl:mode acl:Read .`,
     );
-    const regs = await readTypeRegistrations(OWNER, pod.fetch);
+    const regs = await readTypeRegistrations(OWNER, pod.fetch, pod.fetch);
     const nodes = await walkAll(pod);
     const { groups } = groupByDataClass(nodes, regs);
     const group = groups[0];
@@ -155,21 +171,21 @@ describe("type-index grouping", () => {
 describe("profile resolution", () => {
   it("resolves a display name; caches; refuses non-http WebIDs", async () => {
     const pod = buildPod();
-    const display = await resolveAgentDisplay(OWNER, pod.fetch);
+    const display = await resolveAgentDisplay(OWNER, pod.fetch, OWNER);
     expect(display.name).toBe("Owner O.");
     expect(display.resolved).toBe(true);
     const requestsBefore = pod.log.length;
-    await resolveAgentDisplay(OWNER, pod.fetch);
+    await resolveAgentDisplay(OWNER, pod.fetch, OWNER);
     expect(pod.log.length).toBe(requestsBefore); // memoised
 
-    const evil = await resolveAgentDisplay("file:///etc/passwd", pod.fetch);
+    const evil = await resolveAgentDisplay("file:///etc/passwd", pod.fetch, OWNER);
     expect(evil.resolved).toBe(false);
     expect(evil.name).toBe("file:///etc/passwd");
   });
 
   it("an unreachable / malformed profile degrades to the WebID", async () => {
     const pod = buildPod();
-    const display = await resolveAgentDisplay("https://gone.example/p#me", pod.fetch);
+    const display = await resolveAgentDisplay("https://gone.example/p#me", pod.fetch, OWNER);
     expect(display.resolved).toBe(false);
     expect(display.name).toBe("https://gone.example/p#me");
   });

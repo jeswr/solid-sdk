@@ -1,5 +1,7 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import Capacitor
 import Foundation
 import CryptoKit
@@ -128,15 +130,17 @@ final class SecureStoreNavigationObserverTests: XCTestCase {
         XCTAssertEqual(webView.url, second)
         XCTAssertFalse(cancellation.isCurrent(ticket), "URL-only observation misses reloads")
 
-        // Same-document URL changes do not start loading, but also invalidate outstanding reads.
+        // sst-5rq8: a page that moves within itself is the same document and keeps its own reads.
+        // Cancelling them made a signed-in person look signed out.
         ticket = cancellation.ticket(key: "a")
         webView.evaluateJavaScript("history.pushState(null, '', '#next'); 0;") { _, error in
             XCTAssertNil(error)
         }
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            !cancellation.isCurrent(ticket)
+            webView.url?.fragment == "next"
         }, object: nil)
         wait(for: [changed], timeout: 10)
+        XCTAssertTrue(cancellation.isCurrent(ticket), "In-page moves must not cancel the page's reads")
 
         XCTAssertNotNil(observer)
         observer = nil
@@ -205,7 +209,7 @@ private final class SecureStoreNavigationFixture {
             cancellation.documentChanged()
             queue.async { store.cancelInvalidated() }
         }
-        let navigation = SecureStoreNavigationGuard(inner: handler, committed: changed)
+        let navigation = SecureStoreNavigationGuard(inner: handler, replaced: changed)
         webView.navigationDelegate = navigation
         self.queue = queue
         self.cancellation = cancellation
@@ -303,7 +307,7 @@ final class SecureStoreNavigationGuardTests: XCTestCase {
         fixture.queue.sync { authentication.completion?(.success(())) }
         let drained = expectation(description: "Late authentication and bridge deliveries drained")
         fixture.queue.async { DispatchQueue.main.async { drained.fulfill() } }
-        wait(for: [done, drained], timeout: 2)
+        wait(for: [done, drained], timeout: 10)
         fixture.queue.sync {
             XCTAssertTrue(authentication.invalidated)
             XCTAssertEqual(fixture.keys.unwraps, 0)
@@ -339,6 +343,16 @@ final class SecureStoreNavigationGuardTests: XCTestCase {
         XCTAssertGreaterThan(fixture.handler.policyCalls, 0)
         XCTAssertEqual(fixture.handler.finishes, 1)
         let delegate: WKNavigationDelegate = fixture.navigation
+        // A page still loading when it is replaced changes no isLoading: this callback cancels.
+        let ticket = fixture.cancellation.ticket(key: "a")
+        var starts = 0
+        fixture.handler.started = {
+            XCTAssertFalse(fixture.cancellation.isCurrent(ticket), "Cancel before Capacitor sees the start")
+            starts += 1
+        }
+        delegate.webView?(fixture.webView, didStartProvisionalNavigation: nil)
+        XCTAssertEqual(starts, 1)
+        fixture.handler.started = nil
         // Capacitor's real termination handler reloads the page; this must reach it through
         // Objective-C optional-selector forwarding just like WebKit's policy/finish callbacks.
         begin(fixture, scheme: scheme) { delegate.webViewWebContentProcessDidTerminate?(fixture.webView) }
@@ -374,7 +388,7 @@ final class SecureStoreNavigationGuardTests: XCTestCase {
             }
             fixture.authenticator.sessions.last?.completion?(.success(()))
         }
-        wait(for: [done], timeout: 2)
+        wait(for: [done], timeout: 10)
         XCTAssertEqual(resolutions, 1)
         XCTAssertTrue(fixture.cancellation.isCurrent(ticket))
         fixture.queue.sync {
@@ -504,21 +518,51 @@ private final class SecureStoreAdmissionBridge: NSObject, @preconcurrency CAPBri
     }
 }
 
+/// A fixture document that never finished loading. Thrown so the test stops at the load
+/// instead of reporting knock-on read timeouts that hide the real cause.
+private struct FixtureLoadTimedOut: Error, CustomStringConvertible {
+    let url: URL
+    let result: XCTWaiter.Result
+    let pending: [String]
+    var description: String {
+        if result == .incorrectOrder {
+            return "Fixture document \(url.absoluteString) reported its load steps out of order "
+                + "(still waiting for: \(pending.joined(separator: ", ")))."
+        }
+        return "Fixture document \(url.absoluteString) did not finish loading within "
+            + "\(Int(SecureStoreAdmissionTests.fixtureLoadTimeout))s (waiter result \(result.rawValue); "
+            + "still waiting for: \(pending.joined(separator: ", "))). The simulated load needs no network, "
+            + "so this usually means the simulator's WebKit content process stalled."
+    }
+}
+
 @MainActor
 final class SecureStoreAdmissionTests: XCTestCase {
+    /// loadSimulatedRequest needs no network, but a busy CI simulator can take well over 10s
+    /// to start a WebKit content process. The wait is longer than that; every assertion stays.
+    nonisolated static let fixtureLoadTimeout: TimeInterval = 45
+
     private func load(_ fixture: SecureStoreAdmissionBridge, path: String) throws {
         let url = fixture.bridge.config.serverURL.appendingPathComponent(path)
-        let allowed = expectation(description: "Capacitor allowed configured document URL")
-        let committed = expectation(description: "Main-frame commit forwarded")
-        let finished = expectation(description: "Document loaded")
+        // Standalone expectations: the explicit waiter below reports a timeout as one clear
+        // failure instead of XCTest's generic unfulfilled-expectation list.
+        let allowed = XCTestExpectation(description: "Capacitor allowed configured document URL")
+        let committed = XCTestExpectation(description: "Main-frame commit forwarded")
+        let finished = XCTestExpectation(description: "Document loaded")
+        // Callbacks arrive on the main actor, as does this wait, so a plain set is enough.
+        var reached = Set<String>()
+        func reach(_ expectation: XCTestExpectation) {
+            reached.insert(expectation.expectationDescription)
+            expectation.fulfill()
+        }
         fixture.handler.decided = { requestedURL, policy in
             XCTAssertEqual(requestedURL, url)
             XCTAssertEqual(policy, .allow)
-            allowed.fulfill()
+            reach(allowed)
         }
         fixture.handler.failed = { error in XCTFail("Document navigation failed: \(error)") }
-        fixture.handler.committed = { committed.fulfill() }
-        fixture.handler.finished = { finished.fulfill() }
+        fixture.handler.committed = { reach(committed) }
+        fixture.handler.finished = { reach(finished) }
         defer {
             fixture.handler.decided = nil
             fixture.handler.failed = nil
@@ -528,7 +572,12 @@ final class SecureStoreAdmissionTests: XCTestCase {
         // Use a request URL, not loadHTMLString's about:blank navigation/base-URL distinction.
         // A simulated response preserves its HTTPS frame origin without any network access.
         _ = fixture.webView.loadSimulatedRequest(URLRequest(url: url), responseHTML: "<!doctype html><p>fixture</p>")
-        wait(for: [allowed, committed, finished], timeout: 10, enforceOrder: true)
+        let expectations = [allowed, committed, finished]
+        let result = XCTWaiter().wait(for: expectations, timeout: Self.fixtureLoadTimeout, enforceOrder: true)
+        guard result == .completed else {
+            let pending = expectations.filter { !reached.contains($0.expectationDescription) }
+            throw FixtureLoadTimedOut(url: url, result: result, pending: pending.map(\.expectationDescription))
+        }
         XCTAssertEqual(fixture.webView.url, url)
     }
 
@@ -548,14 +597,15 @@ final class SecureStoreAdmissionTests: XCTestCase {
             XCTAssertEqual(result as? Int, 0)
             submitted.fulfill()
         }
-        wait(for: [admitted, submitted], timeout: 10)
+        // The page's script round trip runs in the same WebKit content process as the load.
+        wait(for: [admitted, submitted], timeout: Self.fixtureLoadTimeout)
         fixture.admitted = nil
     }
 
     private func makeFixture() throws -> SecureStoreAdmissionBridge {
         let ready = expectation(description: "Fake native store loaded")
         let fixture = try SecureStoreAdmissionBridge { ready.fulfill() }
-        wait(for: [ready], timeout: 2)
+        wait(for: [ready], timeout: 10)
         let queue = try XCTUnwrap(fixture.plugin.storageQueue)
         let store = try XCTUnwrap(fixture.plugin.testStore)
         _ = try queue.sync { try store.set(key: "a", value: "token", userPresence: true, version: 0) }
@@ -638,7 +688,7 @@ final class SecureStoreAdmissionTests: XCTestCase {
                                                  rejected.fulfill()
                                              }))
         fixture.plugin.get(call)
-        wait(for: [rejected], timeout: 2)
+        wait(for: [rejected], timeout: 10)
         let queue = try XCTUnwrap(fixture.plugin.storageQueue)
         queue.sync {
             XCTAssertTrue(fixture.plugin.authenticator.sessions.isEmpty)
@@ -823,7 +873,9 @@ final class SecureStoreTests: XCTestCase {
             store.get(key: key) { result = $0; done.fulfill() }
             if authenticated { authenticator.sessions.last?.completion?(.success(())) }
         }
-        wait(for: [done], timeout: 2)
+        // A real ECIES round trip on a loaded hosted simulator can take more than 2 s; a slow
+        // read still has to complete, so the longer bound weakens nothing.
+        wait(for: [done], timeout: 10)
         return try XCTUnwrap(result).get()
     }
 
@@ -1107,6 +1159,22 @@ final class SecureStoreTests: XCTestCase {
         XCTAssertEqual(try state().records.count, 1)
     }
 
+    // Per-grant keys rely on this (sst-zwes): a new grant's first write reads its own, still empty,
+    // key while other grants' keys are gated. Neither an absent nor a removed key may prompt.
+    func testReadingAnEmptyKeyNeverPromptsEvenBesideGatedRecords() throws {
+        _ = try set("grant-1", gated: true)
+        _ = try set("grant-old", gated: true)
+        try queue.sync { try store.remove(key: "grant-old") }
+        let accesses = keys.accesses
+        for key in ["grant-2", "grant-old"] {
+            let read = try get(key)
+            XCTAssertNil(read.value)
+        }
+        XCTAssertTrue(authenticator.sessions.isEmpty)
+        XCTAssertEqual(keys.accesses, accesses)
+        XCTAssertEqual(keys.unwraps, 0)
+    }
+
     func testEachReadHasAFreshSessionAndFinishingInvalidatesIt() throws {
         _ = try set(gated: true)
         for _ in 0..<2 {
@@ -1119,7 +1187,7 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             XCTAssertTrue(try XCTUnwrap(authenticator.sessions.last).invalidated)
         }
         XCTAssertEqual(authenticator.sessions.count, 2)
@@ -1141,7 +1209,7 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.failure(code))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             queue.sync { authenticator.sessions.last?.completion?(.success(())) }
             queue.sync { XCTAssertEqual(completions, 1) }
             XCTAssertEqual(writer.data, before)
@@ -1172,7 +1240,7 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             queue.sync { XCTAssertEqual(completions, 1) }
             XCTAssertTrue(try XCTUnwrap(authenticator.sessions.last).invalidated)
         }
@@ -1192,7 +1260,7 @@ final class SecureStoreTests: XCTestCase {
             _ = try store.set(key: "a", value: "new", userPresence: false, version: 1)
             authenticator.sessions[0].completion?(.success(()))
         }
-        wait(for: [done], timeout: 2)
+        wait(for: [done], timeout: 10)
         XCTAssertEqual(try get().value, "new")
         XCTAssertEqual(keys.unwraps, 0)
     }
@@ -1219,13 +1287,14 @@ final class SecureStoreTests: XCTestCase {
                 }
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [decrypting], timeout: 2)
+            wait(for: [decrypting], timeout: 10)
             // The bridge records this on the calling thread before enqueuing prompt cleanup.
             if trigger == "navigation" { cancellation.documentChanged() }
+            else if trigger == "background" { cancellation.paused() }
             else { cancellation.cancel(key: trigger == "remove" ? "a" : nil) }
             queue.async { self.store.cancelInvalidated() }
             resume.signal()
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             queue.sync {
                 XCTAssertEqual(completions, 1)
                 keys.duringUnwrap = nil
@@ -1248,6 +1317,37 @@ final class SecureStoreTests: XCTestCase {
         cancellation.deliver(current, .success(read)) { result in
             XCTAssertEqual(try? result.get().value, "token")
         }
+    }
+
+    /// sst-5rq8: leaving the app while it opens made a signed-in person look signed out.
+    func testBackgroundingKeepsReadsThatNeedNoPromptAndEndsThoseThatDo() throws {
+        _ = try set()
+        let ungated = cancellation.ticket(key: "a")
+        cancellation.paused()
+        let kept = expectation(description: "read without a prompt")
+        queue.sync {
+            store.get(key: "a", ticket: ungated) { result in
+                XCTAssertEqual(try? result.get().value, "token")
+                kept.fulfill()
+            }
+        }
+        wait(for: [kept], timeout: 2)
+        XCTAssertTrue(authenticator.sessions.isEmpty)
+
+        // The record needs a prompt by the time it is read: none appears for a read from before.
+        let before = cancellation.ticket(key: "a")
+        _ = try set(gated: true, version: 1)
+        cancellation.paused()
+        let ended = expectation(description: "read that would prompt")
+        queue.sync {
+            store.get(key: "a", ticket: before) { result in
+                assertFailure(result, .cancelled)
+                ended.fulfill()
+            }
+        }
+        wait(for: [ended], timeout: 2)
+        XCTAssertTrue(authenticator.sessions.isEmpty)
+        XCTAssertEqual(keys.unwraps, 0)
     }
 
     func testDocumentGenerationRejectsAnUnlockedResultWaitingForBridgeDelivery() throws {
@@ -1279,7 +1379,7 @@ final class SecureStoreTests: XCTestCase {
             store.cancelInvalidated()
             authenticator.sessions.last?.completion?(.success(()))
         }
-        wait(for: [done], timeout: 2)
+        wait(for: [done], timeout: 10)
     }
 
     func testAnOldOperationIdCannotFinishANewRead() throws {
@@ -1299,7 +1399,7 @@ final class SecureStoreTests: XCTestCase {
             authenticator.sessions[0].completion?(.success(()))
             authenticator.sessions[1].completion?(.success(()))
         }
-        wait(for: [first, second], timeout: 2)
+        wait(for: [first, second], timeout: 10)
         XCTAssertEqual(keys.unwraps, 1)
     }
 
@@ -1330,7 +1430,7 @@ final class SecureStoreTests: XCTestCase {
                 authenticator.sessions[start].completion?(.success(()))
                 authenticator.sessions[start + 1].completion?(.success(()))
             }
-            wait(for: [a, b], timeout: 2)
+            wait(for: [a, b], timeout: 10)
         }
         XCTAssertEqual(keys.unwraps, 1)
     }
@@ -1360,7 +1460,7 @@ final class SecureStoreTests: XCTestCase {
                 keys.readError = error
                 authenticator.sessions.last?.completion?(.success(()))
             }
-            wait(for: [done], timeout: 2)
+            wait(for: [done], timeout: 10)
             if error is SecureStoreFailure { XCTAssertEqual(writer.data, before) }
             XCTAssertEqual(keys.retired.count, SecureStoreRecovery.shouldRetire(error) ? 1 : 0)
             keys.readError = nil
@@ -1400,6 +1500,6 @@ final class SecureStoreTests: XCTestCase {
             assertFailure(result, .cancelled)
             cancelled.fulfill()
         }
-        wait(for: [background, cancelled], timeout: 2)
+        wait(for: [background, cancelled], timeout: 10)
     }
 }

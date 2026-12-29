@@ -18,17 +18,12 @@
 // genuinely-missing container and surfaces as the underlying RdfFetchError.
 //
 // ── AUTH SEAM ────────────────────────────────────────────────────────────────
-// The authenticated `fetch` is INJECTED, never imported (see the data layer's
-// own note in src/pod/rdf.ts). Pass the session's fetch via `fetch`; omit it and
-// the data layer falls back to the global fetch — which, in a real session,
-// @solid/reactive-authentication patches so a plain fetch transparently upgrades
-// with a DPoP token. That wiring is the create-solid-app shell's job (#18-gated:
-// https://github.com/solid-contrib/reactive-authentication/issues/18); this
-// facade is deliberately unaware of it and works today against a stub fetch.
+// Pass the host's pod-auth session fetch explicitly. The data layer defaults to
+// unauthenticated global fetch and stays independent of the sign-in flow.
 
 import { RdfFetchError } from '@jeswr/fetch-rdf';
-import { ContainerDataset } from '@solid/object';
-import { DataFactory } from 'n3';
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { listedResources } from '@jeswr/pod-access';
 import { type Photo, parsePhoto } from '../photos/photograph.js';
 import { freshRdf } from '../pod/rdf.js';
 
@@ -62,22 +57,9 @@ export interface GalleryListing {
 
 /** Options for {@link listGallery}. */
 export interface ListGalleryOptions {
-  /**
-   * The authenticated fetch (e.g. the one @solid/reactive-authentication patches
-   * onto globalThis.fetch). Omit to use the ambient global fetch. The injectable
-   * auth seam — unit tests pass a stub here.
-   */
+  /** Authenticated transport for pod reads; defaults to unauthenticated global fetch. */
   fetch?: typeof fetch;
-  /**
-   * A cooperative cancellation signal. The data layer's `freshRdf` does not (yet)
-   * forward a signal to the underlying fetch, so this does NOT abort an in-flight
-   * GET mid-byte; instead it is checked before the container read and before each
-   * photo read, so an already-cancelled (or mid-walk cancelled) call rejects
-   * promptly with an `AbortError` rather than completing wasted work. The hook's
-   * request-id staleness guard is the real defence against stale state — this is
-   * a best-effort early-out on top of it. (If `freshRdf` gains signal support,
-   * thread it through here.)
-   */
+  /** Cancels the container read, parsing and all subsequent photo reads. */
   signal?: AbortSignal;
 }
 
@@ -107,6 +89,17 @@ function byName(a: { name: string }, b: { name: string }): number {
 }
 
 /**
+ * True when `child` names a direct member of the slash-terminated `container`: the
+ * container URL plus exactly one path segment (optionally slash-terminated), with no
+ * dot segment, query, fragment or percent-encoded separator a server might decode.
+ */
+function isDirectChild(child: string, container: string): boolean {
+  if (!child.startsWith(container)) return false;
+  const segment = child.slice(container.length);
+  return /^(?!\.{1,2}\/?$)[^/?#]+\/?$/.test(segment) && !/%(2e|2f|5c)/i.test(segment);
+}
+
+/**
  * Build one gallery screen for `containerUrl`: its direct sub-folders plus every
  * `schema:Photograph` resource in it (with the image `contentUrl` for a
  * thumbnail). The container URL is normalised to a trailing slash (LDP
@@ -129,15 +122,13 @@ export async function listGallery(
 
   // Early-out before doing any work if we were handed an already-aborted signal
   // (e.g. a navigation superseded this load before its effect even ran).
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
+  signal?.throwIfAborted();
 
   // ONE GET for the container listing, with our own WAC branch (the data layer's
   // `listContainer` would have swallowed a 401/403 into `[]`).
   let containerDataset: import('@rdfjs/types').DatasetCore;
   try {
-    ({ dataset: containerDataset } = await freshRdf(url, authedFetch));
+    ({ dataset: containerDataset } = await freshRdf(url, authedFetch, signal));
   } catch (error) {
     if (error instanceof RdfFetchError && (error.status === 401 || error.status === 403)) {
       throw new GalleryAccessError(error.status, url, error);
@@ -145,11 +136,13 @@ export async function listGallery(
     throw error;
   }
 
-  const container = new ContainerDataset(containerDataset, DataFactory).container;
   const folders: FolderEntry[] = [];
   const photoUrls: string[] = [];
-  for (const child of container?.contains ?? []) {
-    if (child.id === url) continue; // the container's self-description
+  for (const child of listedResources(containerDataset, url)) {
+    // The listing is pod data: a container the user can read but does not control could
+    // list any URL. Only its own direct children are read (with the session fetch) or
+    // offered as navigation targets.
+    if (!isDirectChild(child.id, url)) continue;
     if (child.isContainer) {
       folders.push({ url: child.id, name: child.name });
     } else {
@@ -164,18 +157,13 @@ export async function listGallery(
   const photos: PhotoEntry[] = [];
   for (const photoUrl of photoUrls) {
     try {
-      const { dataset, etag } = await freshRdf(photoUrl, authedFetch);
-      // Abort cooperatively between reads (freshRdf doesn't take a signal; this
-      // stops the N+1 walk promptly when a newer navigation supersedes us).
-      if (signal?.aborted) {
-        throw new DOMException('Aborted', 'AbortError');
-      }
+      const { dataset, etag } = await freshRdf(photoUrl, authedFetch, signal);
       const photo = parsePhoto(photoUrl, dataset);
       if (photo !== undefined) {
         photos.push({ url: photoUrl, etag, photo });
       }
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'AbortError') {
+      if (signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
         throw error; // a real cancellation — let the caller's staleness guard see it
       }
       // otherwise skip this one photo and keep loading the rest

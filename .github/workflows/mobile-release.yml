@@ -1,0 +1,199 @@
+# AUTHORED-BY Claude Opus 5.6
+# Signed store builds of the phone app. It runs only when someone starts it, never for a pull
+# request, and does nothing until the owner has added the secrets listed in
+# apps/mobile/store/RELEASING.md. It uploads artifacts; sending them to a store stays a manual step.
+name: mobile-release
+
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: "What to build"
+        type: choice
+        options: [both, android, ios]
+        default: both
+      version_name:
+        description: "Version people see, such as 1.0.0"
+        type: string
+        required: true
+      version_code:
+        description: "Build number: a whole number higher than any uploaded before"
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+env:
+  VERSION_NAME: ${{ inputs.version_name }}
+  VERSION_CODE: ${{ inputs.version_code }}
+
+jobs:
+  android:
+    if: ${{ inputs.platform != 'ios' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: mobile-release
+    steps:
+      - name: Check the request and the signing secrets
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/main" ] || fail "Release builds run from main only."
+          [[ "$VERSION_NAME" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "version_name must look like 1.0.0."
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] || fail "version_code must be a whole number from 1 to 999999999."
+          missing=""
+          [ -n "$KEYSTORE" ] || missing="$missing ANDROID_KEYSTORE_BASE64"
+          [ -n "$KEYSTORE_PASSWORD" ] || missing="$missing ANDROID_KEYSTORE_PASSWORD"
+          [ -n "$KEY_ALIAS" ] || missing="$missing ANDROID_KEY_ALIAS"
+          [ -n "$KEY_PASSWORD" ] || missing="$missing ANDROID_KEY_PASSWORD"
+          [ -z "$missing" ] || fail "Android signing is not set up. Missing secrets:$missing. See apps/mobile/store/RELEASING.md."
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: pnpm install --frozen-lockfile
+      - name: Build the suite into the app
+        env:
+          # A repository variable; empty until a push relay is deployed, which turns push off.
+          PUSH_RELAY_URL: ${{ vars.PUSH_RELAY_URL }}
+        run: |
+          pnpm exec turbo run build --filter='@jeswr/app-suite^...' --filter='@jeswr/app-mobile^...'
+          pnpm --filter @jeswr/app-suite build:native
+          pnpm --filter @jeswr/app-suite check:native
+          SUITE_MODE=bundled pnpm --filter @jeswr/app-mobile run sync:android
+      # Optional: without it the app works and push notifications stay unavailable.
+      - name: Add the Firebase configuration, if there is one
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > apps/mobile/android/app/google-services.json
+          fi
+      - name: Signed bundle and APK
+        working-directory: apps/mobile/android
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SUITE_KEYSTORE_FILE: ${{ runner.temp }}/suite-release.keystore
+          SUITE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          SUITE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SUITE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SUITE_VERSION_NAME: ${{ inputs.version_name }}
+          SUITE_VERSION_CODE: ${{ inputs.version_code }}
+        run: |
+          trap 'rm -f "$SUITE_KEYSTORE_FILE"' EXIT
+          umask 077
+          printf '%s' "$KEYSTORE" | base64 --decode > "$SUITE_KEYSTORE_FILE"
+          unset KEYSTORE
+          ./gradlew --no-daemon --stacktrace -Dorg.gradle.jvmargs=-Xmx3g bundleRelease assembleRelease
+          test -f app/build/outputs/bundle/release/app-release.aab
+          test -f app/build/outputs/apk/release/app-release.apk
+          jarsigner -verify app/build/outputs/bundle/release/app-release.aab | grep -F "jar verified."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solid-suite-android-${{ inputs.version_code }}
+          path: |
+            apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
+            apps/mobile/android/app/build/outputs/apk/release/app-release.apk
+            apps/mobile/android/app/build/outputs/mapping/release/mapping.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  ios:
+    if: ${{ inputs.platform != 'android' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: mobile-release
+    steps:
+      - name: Check the request and the signing secrets
+        env:
+          API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          API_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ "$GITHUB_REF" = "refs/heads/main" ] || fail "Release builds run from main only."
+          [[ "$VERSION_NAME" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]] || fail "version_name must look like 1.0.0."
+          [[ "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] || fail "version_code must be a whole number from 1 to 999999999."
+          missing=""
+          [ -n "$API_KEY" ] || missing="$missing APP_STORE_CONNECT_KEY"
+          [ -n "$API_KEY_ID" ] || missing="$missing APP_STORE_CONNECT_KEY_ID"
+          [ -n "$API_ISSUER" ] || missing="$missing APP_STORE_CONNECT_ISSUER_ID"
+          [ -n "$TEAM_ID" ] || missing="$missing APPLE_TEAM_ID"
+          [ -z "$missing" ] || fail "iOS signing is not set up. Missing secrets:$missing. See apps/mobile/store/RELEASING.md."
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Capacitor 8 needs Xcode 26 or later; pick the newest installed one, never the image default.
+      - name: Select Xcode 26+
+        run: |
+          xcode="$(ls -d /Applications/Xcode_2[6-9]*.app 2>/dev/null | sort -V | tail -1)"
+          test -n "$xcode" || { echo "No Xcode 26+ on this runner"; ls /Applications; exit 1; }
+          sudo xcode-select -s "$xcode"
+          xcodebuild -version
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: pnpm install --frozen-lockfile
+      - name: Build the suite into the app
+        env:
+          # A repository variable; empty until a push relay is deployed, which turns push off.
+          PUSH_RELAY_URL: ${{ vars.PUSH_RELAY_URL }}
+        run: |
+          pnpm exec turbo run build --filter='@jeswr/app-suite^...' --filter='@jeswr/app-mobile^...'
+          pnpm --filter @jeswr/app-suite build:native
+          pnpm --filter @jeswr/app-suite check:native
+          SUITE_MODE=bundled pnpm --filter @jeswr/app-mobile run sync:ios
+      - name: Archive and export for App Store Connect
+        working-directory: apps/mobile/ios/App
+        env:
+          API_KEY: ${{ secrets.APP_STORE_CONNECT_KEY }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          API_ISSUER: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          key="$RUNNER_TEMP/app-store-connect.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$API_KEY" > "$key")
+          unset API_KEY
+          auth=(-allowProvisioningUpdates -authenticationKeyPath "$key"
+            -authenticationKeyID "$API_KEY_ID" -authenticationKeyIssuerID "$API_ISSUER")
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/SolidSuite.xcarchive" \
+            "${auth[@]}" CODE_SIGN_STYLE=Automatic DEVELOPMENT_TEAM="$TEAM_ID" \
+            MARKETING_VERSION="$VERSION_NAME" CURRENT_PROJECT_VERSION="$VERSION_CODE" archive
+          options="$RUNNER_TEMP/ExportOptions.plist"
+          plutil -create xml1 "$options"
+          plutil -insert method -string app-store-connect "$options"
+          plutil -insert destination -string export "$options"
+          plutil -insert signingStyle -string automatic "$options"
+          plutil -insert teamID -string "$TEAM_ID" "$options"
+          plutil -insert manageAppVersionAndBuildNumber -bool NO "$options"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/SolidSuite.xcarchive" \
+            -exportPath "$RUNNER_TEMP/export" -exportOptionsPlist "$options" "${auth[@]}"
+          ls "$RUNNER_TEMP"/export/*.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solid-suite-ios-${{ inputs.version_code }}
+          path: |
+            ${{ runner.temp }}/export/*.ipa
+            ${{ runner.temp }}/SolidSuite.xcarchive/dSYMs
+          if-no-files-found: error
+          retention-days: 14

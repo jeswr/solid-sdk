@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 /**
  * Pure cache-policy decisions for §2 of the offline-first architecture.
  *
@@ -34,6 +35,18 @@ export function withCacheProvenance(
   const clone = response.clone();
   const headers = new Headers(clone.headers);
   headers.set(CACHE_PROVENANCE_HEADER, provenance);
+  // A cross-origin page reads only CORS-safelisted and explicitly exposed headers, so
+  // the provenance header is exposed too, keeping whatever the pod already exposes.
+  const exposed = headers.get('Access-Control-Expose-Headers');
+  const names = (exposed ?? '')
+    .split(',')
+    .map((name) => name.trim().toLowerCase())
+    .filter(Boolean);
+  if (!names.includes(CACHE_PROVENANCE_HEADER.toLowerCase()))
+    headers.set(
+      'Access-Control-Expose-Headers',
+      names.length ? `${exposed}, ${CACHE_PROVENANCE_HEADER}` : CACHE_PROVENANCE_HEADER,
+    );
   return new Response(clone.body, {
     status: clone.status,
     statusText: clone.statusText,
@@ -130,6 +143,7 @@ export function isNeverCacheEndpoint(url: string): boolean {
   let path: string;
   try {
     const parsed = new URL(url);
+    // Only http(s) is ever cached: this also refuses ws:/wss: notification upgrade URLs.
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password)
       return true;
     if (
@@ -141,10 +155,6 @@ export function isNeverCacheEndpoint(url: string): boolean {
     path = decodeURIComponent(parsed.pathname).toLowerCase();
   } catch {
     // Unparseable URL → be conservative, do not cache.
-    return true;
-  }
-  // notification transport upgrade URLs.
-  if (url.toLowerCase().startsWith('ws://') || url.toLowerCase().startsWith('wss://')) {
     return true;
   }
   return NEVER_CACHE_PATH_HINTS.some((hint) => path.includes(hint));
@@ -269,7 +279,8 @@ export function canonicalAccept(accept: string | null): string {
   const asksForRdf = RDF_ACCEPT_HINTS.some((t) => lower.includes(t));
   if (asksForRdf) return CANONICAL_RDF_ACCEPT;
   // Non-RDF (e.g. image/png, text/html) — key on what was actually requested.
-  return accept.split(',')[0]?.trim() ?? CANONICAL_RDF_ACCEPT;
+  // split always yields at least one element.
+  return (accept.split(',')[0] as string).trim();
 }
 
 /**

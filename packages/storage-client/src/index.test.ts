@@ -17,7 +17,11 @@ test("entry points expose the storage client and testing surface", () => {
     "StorageError",
     "createPodClient",
     "displayNameOf",
+    "isAuxiliaryResource",
     "toStorageError",
+    "wacAllowOf",
+    "wacUserAllow",
+    "withWriteAccess",
   ]);
   expect(Object.keys(errors).sort()).toEqual([
     "MAX_PROBLEM_BYTES",
@@ -31,6 +35,7 @@ test("entry points expose the storage client and testing surface", () => {
     "JsonPatchError",
     "applyJsonPatch",
     "createAt",
+    "discoveryScopedFetch",
     "displayNameOf",
     "isExactChildUrl",
     "jsonEqual",

@@ -580,6 +580,8 @@ export async function createSolidOidcClient(
 
     // Effective method: explicit init wins, else the Request's, else GET.
     const method = (init?.method ?? reqInput?.method ?? "GET").toUpperCase();
+    const { body, headers: suppliedHeaders, ...overrides } = init ?? {};
+    const requestHeaders = new Headers(suppliedHeaders ?? reqInput?.headers);
 
     // Effective base RequestInit, carrying over ALL relevant transport fields from the Request
     // first, then letting an explicit init override them, so nothing (mode/credentials/cache/
@@ -587,30 +589,23 @@ export async function createSolidOidcClient(
     // replace the original `Request` with `userFetch(url, init)`.
     const baseInit: RequestInit = {
       ...(reqInput ? requestTransportFields(reqInput) : {}),
-      ...(init ?? {}),
+      ...overrides,
       method,
     };
-    // `body` is owned by the buffering logic below — never leak the original (possibly already
-    // consumed) stream from baseInit into the per-attempt RequestInit.
-    delete (baseInit as { body?: unknown }).body;
 
     // The effective abort signal (explicit init wins, else the Request's). It is honoured both
     // while BUFFERING a stream body (so an abort during the read rejects promptly instead of
     // draining the stream) and is carried into the per-attempt RequestInit via baseInit.
-    const effectiveSignal: AbortSignal | undefined =
-      init && "signal" in init ? (init.signal ?? undefined) : (reqInput?.signal ?? undefined);
+    if (baseInit.signal === undefined && reqInput) baseInit.signal = reqInput.signal;
+    const effectiveSignal = baseInit.signal ?? undefined;
 
     // Buffer the body ONCE so it is REPLAYABLE across the original + nonce-retry attempts — a
     // non-replayable stream (a `Request` body, or a `ReadableStream` passed via init.body) would
     // otherwise be consumed by the first attempt and the §8 retry would send an empty/locked body.
     // Precedence matches `fetch`: an explicit `init.body` wins over the Request's body.
     let bufferedBody: BodyInit | undefined;
-    if (init && "body" in init) {
-      bufferedBody = await bufferBody(
-        (init.body ?? undefined) as BodyInit | null | undefined,
-        effectiveSignal,
-        maxReplayBodyBytes,
-      );
+    if (body != null) {
+      bufferedBody = await bufferBody(body, effectiveSignal, maxReplayBodyBytes);
     } else if (reqInput && reqInput.body !== null) {
       // An explicit init body replaces the Request's, so only its own body must be unread.
       if (reqInput.bodyUsed) {
@@ -627,7 +622,7 @@ export async function createSolidOidcClient(
 
     // Native fetch semantics: an explicit header set replaces the Request's entire header set.
     const buildHeaders = (proof: string): Headers => {
-      const headers = new Headers(init?.headers ?? reqInput?.headers);
+      const headers = new Headers(requestHeaders);
       headers.set("authorization", `DPoP ${accessToken}`);
       headers.set("dpop", proof);
       return headers;
@@ -836,7 +831,7 @@ function requestTransportFields(req: Request): RequestInit {
  * Buffer a body into a REPLAYABLE form. A `ReadableStream` is read once into an `ArrayBuffer` so
  * it can be sent on both the original attempt and the §8 nonce retry; all other `BodyInit` values
  * (string / `Uint8Array` / `Blob` / `URLSearchParams` / `FormData` / `ArrayBuffer`) are already
- * replayable and pass through unchanged. `null`/`undefined` → `undefined`. An `AbortSignal`, when
+ * replayable and pass through unchanged. An `AbortSignal`, when
  * supplied, aborts an in-flight stream read promptly (matching `fetch` abort semantics).
  *
  * `maxBytes` caps the buffered size so a large/unbounded stream upload cannot exhaust memory (a
@@ -845,13 +840,10 @@ function requestTransportFields(req: Request): RequestInit {
  * buffered).
  */
 async function bufferBody(
-  body: BodyInit | null | undefined,
+  body: BodyInit,
   signal: AbortSignal | undefined,
   maxBytes: number,
-): Promise<BodyInit | undefined> {
-  if (body === null || body === undefined) {
-    return undefined;
-  }
+): Promise<BodyInit> {
   if (body instanceof ReadableStream) {
     return readStreamWithSignal(body, signal, maxBytes);
   }

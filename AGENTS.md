@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Claude Fable 5 -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # AGENTS.md — solid-sdk
 
@@ -16,7 +17,7 @@ design + inventory + phasing lives in:
 [`decisions/0001-monorepo-architecture.md`](decisions/0001-monorepo-architecture.md)
 (imported from `prod-solid-server/decisions/0022`, the ADR of record).
 
-**Current state:** 72 workspace packages and 17 applications are present. The original
+**Current state:** 124 workspace packages and 24 applications are present. The original
 forty packages and thirteen applications were imported with full history; later workspace
 additions are inventoried in `suite.json`. Maintainer-directed packages include
 `@jeswr/synthetic-rdf`, `@jeswr/solid-seed`, and the shared security-critical LDP listing
@@ -26,8 +27,10 @@ with full history (bead sst-ild.4; design of record `decisions/0003-domain-model
 `@jeswr/solid-listening` was imported with full history as codegen Phase M (bead sst-ild.7.3).
 `@jeswr/solid-scheduling` was imported with full history as codegen Phase S (bead sst-ild.7.5); its task and calendar build/parse run on a generated core.
 The browser extension (`apps/extension`, `@jeswr/app-extension`) was imported with full history
-from `jeswr/solid-suite-extension`. Mirror publishing has NOT run yet. Do not import further packages outside the phased
-package plan or explicit maintainer direction.
+from `jeswr/solid-suite-extension`. Mirror publishing first ran on
+2026-07-15 (`guarded-fetch`, `rdf-serialize` and `solid-vc`). A mirror was published from here only
+if its history has a commit with a `Mirror-Of:` trailer, so check that before relying on one. Do
+not import further packages outside the phased package plan or explicit maintainer direction.
 
 ## The model in four rules
 
@@ -36,7 +39,10 @@ package plan or explicit maintainer direction.
    in `tools/*`. App names are `@jeswr/app-<slug>` except App Store (`@jeswr/app-store`). Internal
    deps are `workspace:*` — never `github:` pins between workspace members. One lockfile
    (`pnpm-lock.yaml`); workspace guards reject app-local locks, non-private apps, naming drift,
-   non-workspace SDK edges, and `git+ssh://` lockfile entries.
+   non-workspace SDK edges, `git+ssh://` and scp-style GitHub lockfile entries.
+   `check:app-workspace` compares `suite.json` with manifest names and paths in both
+   directions. The package inventory also includes the concord-models, storage-conformance, test-shop, webarena-bench and
+   fetch-rdf-engine-tests tools. The counts above exclude tools and nested web projects.
 2. **`dist/` is never committed here.** It is gitignored and built fresh. The committed-dist
    convention lives in the **mirrors** (rule 3). Biome, Vitest, and Turbo come from the root.
 3. **Mirror publishing keeps every `github:jeswr/<pkg>#<sha>` pin working.**
@@ -57,9 +63,36 @@ package plan or explicit maintainer direction.
 4. **One Turbo gate:** `pnpm run gate` runs lint, dependency-first build, typecheck, and test for
    packages affected relative to `main` plus their dependents, with local caching. Use
    `pnpm run gate:full` at session close and before mirror publishing. Build precedes typecheck/test
-   because dist is not committed and workspace `.d.ts` resolution needs built output. roborev
+   because dist is not committed and workspace `.d.ts` resolution needs built output. CI has two
+   workflows. `checks.yml` runs on a pull request: only what the change can break, nearest first, on
+   a fixed number of machines (`scripts/check-plan.mjs`; its summary says what it left out).
+   `gate.yml` runs everything each night and by hand. A push to `main` runs only deployments and the
+   golden-data check, so a red nightly run is fixed before other work. In `gate.yml` each heavy test
+   suite has its own runner and `rest` takes every other package; a package moved into a heavy shard must be
+   excluded from `rest` in the same change. roborev
    reviews every commit (`.roborev.toml`: codex / gpt-5.6-sol, min severity low); read verdicts
    and address findings.
+
+A pull request that touches the Suite runs unit tests by what they import (`scripts/suite-tests.mjs`)
+and browser specs by app (`scripts/browser-specs.mjs`: the smoke files, then the specs of the apps the
+change reaches, on a desktop and a phone). A new app spec under `apps/suite/e2e` is picked up by its
+folder or by the addresses it opens, with no list to edit. Whole parts of `gate.yml` run on a pull
+request only when their own files change (`parts` in the plan). The nightly run is planned by
+`scripts/gate-plan.mjs`. Its Suite jobs run every spec, and the live journeys
+(`apps/suite/e2e/live`: sign-up, every app that keeps data, and sharing, on a production build beside a real
+Community Solid Server over HTTPS), and the Tasks integration on a separate writable CSS root. Changes limited to
+the Tasks CSS harness select only `tasks-css` for delivery. Changes to the shared components or their
+pages compare pictures too; `.github/workflows/visual-baselines.yml` draws them again in the image
+that checks them, and `apps/suite/e2e/visual/__screenshots__/README.md` says how. Scheduled and manual runs
+cover all six width/theme combinations, the `next dev` CSS scenarios, visual checks in the pinned Playwright image
+and Home request capabilities. A manual run's `only` input, a pattern of job names, runs one part of
+that set. Relay changes run `test:redis-live` and `test:e2e` on
+separate CI runners. Local `pnpm run gate` and `pnpm run gate:full` omit both jobs.
+The `rest` shard also runs the Issues tests against a local CSS when Issues is affected.
+Run the [relay checks](apps/notification-relay/README.md#testing) separately.
+Each delivery job records counts and skipped scenarios in its summary and saves a
+`delivery-*` artifact. The extension workflow checks Home's writers on Suite changes
+because the relative import is outside Turbo's dependency graph.
 
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
@@ -90,6 +123,12 @@ changes), and a drift test that runs `pnpm run codegen --out <tmp>` and compares
 generated file byte-for-byte. Fixture tests are in `test/check-codegen.test.mjs`.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
+`pnpm run check:publish` builds the packages, packs each one that is not private and runs
+`publint --strict` and `attw` on the tarball (`scripts/check-publish.mjs`; about a minute after the
+build). It is not part of the gate: run it after changing a package's `exports`, `files` or build
+output, and before mirror publishing. Exceptions live in the script with a reason, and one that is
+no longer needed fails the run. Fixture tests are in `test/check-publish.test.mjs`.
+
 **Code-quality gates.** `pnpm run check:rdf-discipline` and `pnpm run check:app-duplication`
 run in `lint:root`. They ratchet hand-built RDF in app source and normalized logic copied
 across apps or between apps and libraries, using committed `scripts/*-baseline.json` files.
@@ -139,9 +178,8 @@ copies.
 ## Merge rule (path-disjoint relaxation — proposed in ADR §9.2)
 
 Branches whose diffs touch **disjoint `packages/<name>` / `apps/<slug>` path sets** may merge
-without a full inter-merge re-gate: Turbo's affected gate scopes to changed projects + dependents,
-so path-disjoint merges retain their coverage. The full-workspace
-gate still runs at session close and **always before any mirror publish**. Branches touching
+without a full inter-merge re-gate. Two that pass alone but break together show in the nightly run.
+The full-workspace gate still runs at session close and **always before any mirror publish**. Branches touching
 root config (`tsconfig.base.json`, `biome.json`, `pnpm-workspace.yaml`, `scripts/`,
 `guardrails/`) serialize like any shared-file change. Worktree isolation per mutating agent
 is unchanged.
@@ -152,6 +190,14 @@ Packages carrying `"securityCritical": true` in their `package.json` (auth, toke
 verifiers, SSRF surfaces) keep the suite's stricter discipline: exhaustive tests, adversarial
 review, never auto-merged — the drive/verify-merge security exclusion maps to their
 `packages/<name>/**` path globs.
+
+Every package manifest states the flag, as `true` or `false`: `true` for packages that handle
+sign-in, tokens, trust, guarding or bridging, `false` otherwise. `pnpm run check:security-critical`
+(also part of `lint:root`) runs `scripts/check-security-critical.mjs`, which fails when the flag is
+missing or not a boolean, when it is `false` although a word of the package's name (`auth`, `dpop`,
+`token`, `trust`, `guard`, `bridge` and similar) says otherwise, or when a package-level `suite.json`
+disagrees. The flag sets the review rules; it does not claim test coverage. Fixture tests are in
+`test/check-security-critical.test.mjs`.
 
 ## Supply chain
 
@@ -175,9 +221,14 @@ domain policy SHACL cannot express (bead sst-ild.7.6; design of record
 - Start from the federation sector's SHACL where one exists
   (`packages/solid-federation-vocab/sectors/<sector>/<sector>.shacl.ttl`). A package's
   codegen profile may narrow it, and states each narrowing and omission in the profile
-  header or the package README (see `packages/solid-listening/codegen/media.shapes.ttl`).
+  header or the package README (see `packages/solid-listening/README.md`).
 - When closed admission rejects a construct the model needs, file a bead against the
   generator (or extend it under review) instead of hand-writing accessors around it.
+- Packages with a `codegen/concord.json` (such as `packages/solid-journal`) take their ontology and shapes from releases made in
+  [Concord](https://github.com/standards-concord/standards-concord), pinned by version and
+  hash through `@jeswr/concord-models` (`tools/concord-models/README.md`). Change such a
+  model in Concord and pull the release; never edit `codegen/concord/`,
+  `codegen/ontology.ttl` or `codegen/shapes.ttl`.
 - Every generated project carries a `codegen` script and a byte-for-byte drift test;
   `pnpm run check:codegen` (part of `lint:root`) enforces both. Never edit
   `src/generated/` by hand.

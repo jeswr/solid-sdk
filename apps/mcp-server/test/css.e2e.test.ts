@@ -2,7 +2,13 @@
 
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer, type Server } from "node:https";
+import {
+  connectionRecordUrl,
+  parseConnectionRecord,
+  revokeConnectionRecord,
+} from "@jeswr/mcp-connections";
 import { createSessionVault, MemoryVaultStore } from "@jeswr/mcp-oauth";
+import { forClientCredentials } from "@jeswr/pod-auth/node";
 import { auth, type OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -135,11 +141,16 @@ it("performs SDK DCR + PKCE + Solid login + consent and calls every tool on priv
   const json = async (name: string, args: Record<string, unknown>) =>
     JSON.parse(await call(name, args));
   const url = `${account.podRoot}private/mcp-note.txt`;
-  for (const name of ["pod_write", "solid_write"])
-    await call(name, { url, content: "roundtrip through MCP", contentType: "text/plain" });
+  const write = { url, content: "roundtrip through MCP", contentType: "text/plain" };
+  expect(await call("pod_write", write)).toContain("wrote");
+  // Replacement without the current ETag is refused; with it, the alias replaces in place.
+  expect(await call("solid_write", write, true)).toContain("ETag");
+  const etag = (await call("pod_read", { url })).match(/^ETag: (.+)$/m)?.[1];
+  expect(etag).toBeTruthy();
+  expect(await call("solid_write", { ...write, ifMatch: etag })).toContain("wrote");
   expect([401, 403]).toContain((await fetch(url)).status);
   for (const name of ["pod_read", "solid_read"])
-    expect(await call(name, { url })).toBe("roundtrip through MCP");
+    expect(await call(name, { url })).toMatch(/^roundtrip through MCP\nETag: "[^"\n]+"$/);
   for (const name of ["pod_list", "solid_list"])
     expect(await call(name, { container: `${account.podRoot}private/` })).toContain("mcp-note.txt");
   expect((await json("fetch", { id: url })).text).toBe("roundtrip through MCP");
@@ -197,6 +208,32 @@ it("performs SDK DCR + PKCE + Solid login + consent and calls every tool on priv
   );
   // No shared-context document exists on the fresh pod, so context_read reports setup guidance.
   expect(await call("context_read", {})).toContain('"status":"not_found"');
+  // everyday.e2e.test.ts checks what these save against the suite's own libraries.
+  const day = { timeZone: "Europe/London" };
+  const dentist = await json("calendar_add", {
+    title: "Dentist",
+    date: "tomorrow",
+    startTime: "15:30",
+    ...day,
+  });
+  expect(await call("calendar_list", { from: "tomorrow", ...day })).toContain("Dentist");
+  const task = await json("tasks_add", { title: "Milk", due: "tomorrow", ...day });
+  await call("tasks_update", { id: task.added.id, priority: "high" });
+  expect((await json("tasks_list", { query: "milk" })).tasks).toHaveLength(1);
+  const note = await json("notes_add", { title: "Launch", text: "Plan" });
+  expect((await json("notes_search", { query: "launch" })).results[0].id).toBe(note.added.id);
+  expect((await json("notes_read", { id: note.added.id })).text).toBe("Plan");
+  const link = await json("bookmarks_add", { url: "https://example.org/" });
+  expect((await json("bookmarks_list", {})).bookmarks).toHaveLength(1);
+  expect((await json("contacts_find", { query: "Carol" })).contacts).toEqual([]);
+  expect((await json("day_overview", { date: "tomorrow", ...day })).tasksDue).toHaveLength(1);
+  const carol = await json("contacts_add", { name: "Carol" });
+  await call("contacts_update", { id: carol.added.id, phones: ["020 7946 0000"] });
+  await call("calendar_update", { id: dentist.added.id, startTime: "16:00", ...day });
+  await call("notes_update", { id: note.added.id, append: "Invite Carol" });
+  await call("bookmarks_update", { id: link.bookmark.id, addTags: ["later"] });
+  await call("item_remove", { type: "task", id: task.added.id, title: "Milk" });
+  expect((await json("tasks_list", { query: "milk" })).tasks).toEqual([]);
   expect(called).toEqual(new Set((await client.listTools()).tools.map((tool) => tool.name)));
   // The composition preserves the tool package's scope and purpose boundaries.
   await call("fetch", { id: "http://169.254.169.254/latest/meta-data/" }, true);
@@ -281,4 +318,96 @@ it("reads private local CSS through single-user client credentials and a separat
   });
   expect(result.isError).not.toBe(true);
   expect((result.content as { text: string }[])[0]?.text).toBe("local CSS private fixture");
+});
+
+it("keeps consent records owner-only and irreversibly retires a disconnected connection", async () => {
+  const owner = await cssAccount();
+  const other = await cssAccount();
+  const { client, tokens, information } = await login(owner);
+  // This fixture received the token from the local server's completed SDK flow.
+  const { sid } = JSON.parse(
+    Buffer.from(tokens.access_token.split(".")[1] as string, "base64url").toString(),
+  ) as { sid: string };
+  const url = await connectionRecordUrl(owner.podRoot, `${MCP}/mcp`, sid);
+  const stored = await owner.fetcher(url, { headers: { accept: "text/turtle" } });
+  expect(stored.status).toBe(200);
+  const original = await stored.text();
+  expect((await parseConnectionRecord(original, "text/turtle", url)).resource).toBe(`${MCP}/mcp`);
+  expect((await fetch(url)).status).toBe(401);
+  const otherReader = await forClientCredentials({
+    issuer: CSS,
+    clientId: other.credentials.id,
+    clientSecret: other.credentials.secret,
+    boundary: [owner.podRoot],
+    fetch: (input, init) => fetch(input, { ...init, redirect: "manual" }),
+  });
+  try {
+    expect((await otherReader.fetch(url)).status).toBe(403);
+  } finally {
+    await otherReader.logout();
+  }
+  expect(
+    (await client.callTool({ name: "pod_read", arguments: { url: owner.privateUrl } })).isError,
+  ).not.toBe(true);
+  // A tool call may have touched lastUsed; revoke against the current bytes/validator.
+  const current = await owner.fetcher(url);
+  const etag = current.headers.get("etag");
+  expect(etag).toMatch(/^"/);
+  const revoked = await revokeConnectionRecord(
+    await current.text(),
+    "text/turtle",
+    url,
+    new Date(),
+  );
+  expect(
+    (
+      await owner.fetcher(url, {
+        method: "PUT",
+        headers: { "content-type": "text/turtle", "if-match": etag as string },
+        body: revoked,
+      })
+    ).ok,
+  ).toBe(true);
+  const call = () =>
+    fetch(`${MCP}/mcp`, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${tokens.access_token}`,
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "pod_read", arguments: { url: owner.privateUrl } },
+      }),
+    });
+  expect((await call()).status).toBe(401);
+  const latest = await owner.fetcher(url);
+  expect(
+    (
+      await owner.fetcher(url, {
+        method: "PUT",
+        headers: {
+          "content-type": "text/turtle",
+          "if-match": latest.headers.get("etag") as string,
+        },
+        body: original,
+      })
+    ).ok,
+  ).toBe(true);
+  expect((await call()).status).toBe(401);
+  const refresh = await fetch(`${MCP}/auth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: information.client_id,
+      resource: `${MCP}/mcp`,
+      refresh_token: tokens.refresh_token as string,
+    }),
+  });
+  expect(refresh.status).toBe(400);
+  expect(await refresh.json()).toMatchObject({ error: "invalid_grant" });
 });

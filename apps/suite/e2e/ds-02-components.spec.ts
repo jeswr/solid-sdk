@@ -13,6 +13,8 @@ async function accessible(page: Page) {
 }
 async function capture(page: Page, info: TestInfo, name: string) {
   await page.evaluate(() => document.fonts.ready);
+  // A divider between panes has its position once the page has measured the panes.
+  await expect(page.locator('[role="separator"][tabindex]:not([aria-valuenow])')).toHaveCount(0);
   await accessible(page);
   const directory = fileURLToPath(new URL("../../../artifacts/screens/DS-02/", import.meta.url));
   await mkdir(directory, { recursive: true });
@@ -364,12 +366,17 @@ for (const density of ["comfortable", "compact"] as const) {
   });
   test(`calendar: ${density} keyboard day navigation`, async ({ page }, info) => {
     await page.goto("/dev/components/calendar");
+    // Keys pressed before hydration are dropped.
+    await expect(page.locator("html[data-fixtures-hydrated]")).toHaveCount(1);
     const selected = page
       .getByRole("region", { name: `${density} fixtures`, exact: true })
       .locator('[data-selected-single="true"]');
-    await selected.focus();
-    await page.keyboard.press("ArrowRight");
-    await expect(selected).not.toBeFocused();
+    // A key pressed before the page has started does nothing.
+    await expect(async () => {
+      await selected.focus();
+      await page.keyboard.press("ArrowRight");
+      await expect(selected).not.toBeFocused({ timeout: 500 });
+    }).toPass();
     await capture(page, info, `calendar-${density}-keyboard`);
     await reflow(page);
   });

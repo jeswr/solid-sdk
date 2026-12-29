@@ -76,7 +76,9 @@ export abstract class AbstractFormElement extends LitElement {
   /** Resolver options forwarded to the §9 pre-fetch (max bytes / timeout / test stub). */
   declare resolveOptions: ResolveOptions | undefined;
 
-  protected declare saveStatus: SaveStatus;
+  // Mirroring a child event must not rerender with fresh graph sources and
+  // discard the draft that the user needs to retry a failed save.
+  protected saveStatus: SaveStatus = "idle";
 
   static properties = {
     src: {},
@@ -85,7 +87,6 @@ export abstract class AbstractFormElement extends LitElement {
     base: {},
     publicRead: { type: Boolean, attribute: "public-read" },
     resolveOptions: { attribute: false },
-    saveStatus: { state: true },
   };
 
   constructor() {
@@ -96,7 +97,6 @@ export abstract class AbstractFormElement extends LitElement {
     this.base = undefined;
     this.publicRead = false;
     this.resolveOptions = undefined;
-    this.saveStatus = "idle";
   }
 
   /** Light DOM so a consuming app can `::part`/style the inner editable form. */
@@ -133,14 +133,15 @@ export abstract class AbstractFormElement extends LitElement {
    * delegates to the subclass's {@link applyFormDeltaToExisting} on the LOADED graph.
    */
   protected mergeSaveCallback(): MergeSaveCallback {
+    // Capture the target and transport of this render together.
+    const { src, fetch, base } = this;
     return async (formGraph: Store) => {
-      const src = this.src;
       if (!src) throw new Error("Cannot save: no `src` resource is set.");
       const seam: WriteSeam = {
-        ...(this.fetch ? { fetch: this.fetch } : {}),
+        ...(fetch ? { fetch } : {}),
         // Default the scope-guard base to the resource's own directory so a save can
         // never leave the edited resource's container even if `base` is unset.
-        base: this.base ?? defaultBaseFor(src),
+        base: base ?? defaultBaseFor(src),
       };
       const writer = new DataWriter(seam);
       await writer.saveMerged(src, async (existing, resourceUrl) => {

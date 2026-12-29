@@ -5,7 +5,7 @@ import { relativeTime } from "../lib/editor/logic";
 
 export function ModifiedTime({ value }: { value: string | undefined }) {
   const now = useNow();
-  if (!value) return <span title="Unknown">—</span>;
+  if (!value) return <span>Date unknown</span>;
   return (
     <time dateTime={value} title={value}>
       {now === null ? value : relativeTime(Date.parse(value), now)}

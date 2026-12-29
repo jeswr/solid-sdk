@@ -107,7 +107,9 @@ it("maps the native shell account and preserves its session through expiry and r
     displayName: "Alice",
   });
   expect(await (await pod.fetch(account.storageUrl)).text()).toBe("private data");
-  expect(fetch).toHaveBeenCalledWith(account.storageUrl, undefined);
+  expect(fetch).toHaveBeenCalledExactlyOnceWith(account.storageUrl, {
+    signal: expect.any(AbortSignal),
+  });
   fetch.mockClear();
 
   optionalAccounts.mockReturnValue({ ...accounts, status: "expired" });

@@ -13,6 +13,7 @@ export const vocabMap: VocabMap = (doc) => {
   const dataset = copyDataset(doc.dataset);
   for (const quad of doc.dataset) {
     if (quad.object.value !== CLASSES.ExerciseAction) continue;
+    /* v8 ignore next -- @preserve: split always returns at least one element, so [0] is defined */
     const url = quad.subject.value.split("#")[0] ?? quad.subject.value;
     const record = new SectorThing(url, dataset, DataFactory);
     record.types.add(FEDERATION.HealthRecord);

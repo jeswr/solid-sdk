@@ -17,10 +17,12 @@ import { DEMO_ROOT } from "../src/lib/demo-pod/seed";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { exclusiveLocks } from "./drive-locks";
 
-const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }));
+const toast = vi.hoisted(() =>
+  Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn(), loading: vi.fn(), dismiss: vi.fn() }),
+);
 vi.mock("@jeswr/suite-ui", () => ({ toast }));
 
-import { trashDocumentWithUndo } from "../src/apps/docs/components/trash-actions";
+import { trashDocumentsWithUndo } from "../src/apps/docs/components/trash-actions";
 
 const { IDBFactory } = createRequire(
   new URL("../../../packages/solid-offline/package.json", import.meta.url),
@@ -92,10 +94,14 @@ async function fixture() {
   return { pod, http, client, session, confirmationReads };
 }
 
+// These two cases assert directly that no confirmation read happens (`confirmationReads`
+// stays empty). They once also carried a 2 s limit, which a loaded CI runner exceeded.
 it("Docs dialog trash completes its whole pair on DELETE 205 without waiting for confirmation reads under strict Web Locks", async () => {
   const { pod, client, session, http, confirmationReads } = await fixture();
-  expect(await trashDocumentWithUndo(DOC, session, vi.fn())).toBe(true);
-  expect(toast).toHaveBeenCalledWith("Moved to trash", expect.any(Object));
+  expect(await trashDocumentsWithUndo([{ url: DOC, title: "Plan" }], session, vi.fn())).toEqual([
+    DOC,
+  ]);
+  expect(toast).toHaveBeenCalledWith("Deleted “Plan”", expect.any(Object));
   expect(toast.error).not.toHaveBeenCalled();
   expect(confirmationReads).toEqual([]);
   const current = await client.readRdf(`${DRIVE}.trash/index.ttl`);
@@ -111,7 +117,7 @@ it("Docs dialog trash completes its whole pair on DELETE 205 without waiting for
     expect(await deletionLedger(http).get(entry.original)).toBeUndefined();
     expect(await deletionLedger(http).get(entry.url)).toBeUndefined();
   }
-}, 2_000);
+});
 
 it("Drive folder trash completes nested DELETE 205 responses without waiting for confirmation reads under strict Web Locks", async () => {
   const { pod, client, session, http, confirmationReads } = await fixture();
@@ -128,7 +134,7 @@ it("Drive folder trash completes nested DELETE 205 responses without waiting for
   expect(await (await client.read(`${entry.url}nested/file`)).text()).toBe("payload");
   expect(await deletionLedger(http).get(source)).toBeUndefined();
   expect(await deletionLedger(http).get(entry.url)).toBeUndefined();
-}, 2_000);
+});
 
 it.each([
   true,
@@ -258,10 +264,14 @@ it("Docs dialog completes against the durable browser demo pod under strict Web 
   const { getDemoPod, resetDemoPod } = await import("../src/lib/demo-pod/browser");
   const browser = await getDemoPod();
   try {
-    expect(await trashDocumentWithUndo(DOC, { ...session, fetch: browser.fetch }, vi.fn())).toBe(
-      true,
-    );
-    expect(toast).toHaveBeenCalledWith("Moved to trash", expect.any(Object));
+    expect(
+      await trashDocumentsWithUndo(
+        [{ url: DOC, title: "Plan" }],
+        { ...session, fetch: browser.fetch },
+        vi.fn(),
+      ),
+    ).toEqual([DOC]);
+    expect(toast).toHaveBeenCalledWith("Deleted “Plan”", expect.any(Object));
   } finally {
     await resetDemoPod();
   }

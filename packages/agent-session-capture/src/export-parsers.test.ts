@@ -3,9 +3,19 @@ import { chatConversationId } from "@jeswr/solid-chat-interop";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { readFile } from "fs/promises";
 import { describe, expect, it } from "vitest";
-import { parseChatgptExport, parseClaudeExport } from "./export-parsers.js";
+import {
+  parseChatgptExport as parseChatgpt,
+  parseClaudeExport as parseClaude,
+} from "./export-parsers.js";
 import { MAX_BYTES } from "./io.js";
 import { digest } from "./parsers.js";
+
+// Rows without a source ID are identified by a fingerprint keyed with the owner's secret.
+const identityKey = new Uint8Array(32).fill(7);
+const parseChatgptExport: typeof parseChatgpt = (text, options) =>
+  parseChatgpt(text, { identityKey, ...options });
+const parseClaudeExport: typeof parseClaude = (text, options) =>
+  parseClaude(text, { identityKey, ...options });
 
 const fixture = (provider: string) =>
   readFile(new URL(`./fixtures/${provider}-export.json`, import.meta.url), "utf8");
@@ -20,6 +30,78 @@ const claude = (extra: object = {}) =>
   JSON.stringify([{ uuid: "chat", chat_messages: [{ sender: "human", text: "Hello" }], ...extra }]);
 
 describe("bounded export parsers", () => {
+  it.each(["chatgpt", "claude"])("uses shared chunk-aware PEM continuation for %s", (provider) => {
+    const body = `${"fixtureKeyMaterial".repeat(4)}\n`.repeat(26);
+    const parts = ["intro\n-----BEGIN PGP PRIVATE ", "KEY BLOCK-----\n", body];
+    const footer = "more body\n-----END PGP PRIVATE KEY BLOCK-----\nAfter";
+    const parsed =
+      provider === "chatgpt"
+        ? parseChatgptExport(
+            chat(message(), {
+              title: "My title",
+              mapping: {
+                first: { message: message({ id: "one", create_time: 1, content: { parts } }) },
+                last: {
+                  message: message({ id: "two", create_time: 2, content: { parts: [footer] } }),
+                },
+              },
+            }),
+          )
+        : parseClaudeExport(
+            claude({
+              name: "My title",
+              chat_messages: [
+                {
+                  uuid: "one",
+                  sender: "human",
+                  content: parts.map((text) => ({ type: "text", text })),
+                },
+                { uuid: "two", sender: "assistant", text: footer },
+              ],
+            }),
+          );
+    expect(parsed[0]?.title).toBe("My title");
+    expect(parsed[0]?.messages).toHaveLength(2);
+    expect(parsed[0]?.messages[0]?.text).toBe("intro\n[REDACTED]\n[REDACTED]\n[REDACTED]");
+    expect(parsed[0]?.messages[1]?.text).toBe("[REDACTED PRIVATE KEY]\nAfter");
+  });
+
+  it.each([
+    "chatgpt",
+    "claude",
+  ])("redacts %s title, message and content-part boundaries", (provider) => {
+    const parts = ["000000000000 Safe ghp", "_fixtureToken123 Safe ghp_fixture"];
+    const parsed =
+      provider === "chatgpt"
+        ? parseChatgptExport(
+            chat(message(), {
+              title: "AKIA0000",
+              mapping: {
+                a: { message: message({ id: "a", content: { parts } }) },
+                b: { message: message({ id: "b", content: { parts: ["Token123"] } }) },
+              },
+            }),
+          )
+        : parseClaudeExport(
+            claude({
+              name: "AKIA0000",
+              chat_messages: [
+                {
+                  uuid: "a",
+                  sender: "human",
+                  content: parts.map((text) => ({ type: "text", text })),
+                },
+                { uuid: "b", sender: "assistant", text: "Token123" },
+              ],
+            }),
+          );
+    expect(parsed[0]?.title).toBe("[REDACTED]");
+    expect(parsed[0]?.messages.map((message) => message.text)).toEqual([
+      "[REDACTED] Safe [REDACTED]\n[REDACTED] Safe [REDACTED TOKEN]",
+      "[REDACTED]",
+    ]);
+  });
+
   it.each([
     parseChatgptExport,
     parseClaudeExport,
@@ -126,6 +208,16 @@ describe("bounded export parsers", () => {
       expect(parsed[0]?.messages[0]?.text).toBe("[REDACTED TOKEN]");
     }
   });
+  it("falls back to the conversation's leap day when a message date would roll over", () => {
+    const parsed = parseClaudeExport(
+      claude({
+        created_at: "2024-02-29T23:30:00-02:00",
+        chat_messages: [{ sender: "human", text: "Hello", created_at: "2026-02-30T10:00Z" }],
+      }),
+    );
+    expect(parsed[0]?.messages[0]?.createdAt).toBe("2024-03-01T01:30:00.000Z");
+  });
+
   it("uses deterministic dates and source identity fallbacks, and de-duplicates message IDs", () => {
     expect(parseChatgptExport(chat(message()))[0]?.messages[0]?.createdAt).toBe(
       "1970-01-01T00:00:00.000Z",
@@ -216,5 +308,26 @@ describe("bounded export parsers", () => {
       )[0]?.messages[0]?.createdAt,
     ).toBe("1970-01-01T00:00:00.000Z");
     expect(parseClaudeExport(claude({ chat_messages: [{ sender: "human" }] }))).toEqual([]);
+  });
+});
+
+describe("exports whose conversation has no ID", () => {
+  const raw = { mapping: { node: { message: message() } } };
+  const text = JSON.stringify([raw]);
+  const legacy = digest(["chatgpt-export", digest(raw)]);
+  const idOf = (options?: Parameters<typeof parseChatgpt>[1]) =>
+    parseChatgpt(text, options)[0]?.conversationId;
+
+  it("keys the fingerprint with the owner's secret", () => {
+    const id = idOf({ identityKey });
+    expect(id).not.toBe(legacy);
+    expect(idOf({ identityKey })).toBe(id);
+    expect(idOf({ identityKey: new Uint8Array(32).fill(8) })).not.toBe(id);
+    expect(() => idOf()).toThrow("identity key");
+  });
+
+  it("keeps the ID of a conversation this device already imported", () => {
+    expect(idOf({ identityKey, isImported: (id) => id === legacy })).toBe(legacy);
+    expect(idOf({ identityKey, isImported: () => false })).not.toBe(legacy);
   });
 });

@@ -1,6 +1,7 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 import { DataFactory, Store } from "n3";
 import { describe, expect, it } from "vitest";
+import { TypeIndexNotPrivateError } from "./errors.js";
 import { mockFetch, turtleToStore } from "./test-helpers.js";
 import {
   type DesiredRegistration,
@@ -107,6 +108,7 @@ describe("ensureTypeRegistrations", () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [REG],
+      verifyOwnerOnly: async () => true,
       fetchImpl: fetch,
     });
     expect(result.bootstrapped).toBe(true);
@@ -135,6 +137,7 @@ describe("ensureTypeRegistrations", () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [REG],
+      verifyOwnerOnly: async () => true,
       fetchImpl: fetch,
     });
     expect(result.bootstrapped).toBe(false);
@@ -146,25 +149,87 @@ describe("ensureTypeRegistrations", () => {
     expect(calls.some((c) => c.method === "PUT" && c.url === PROFILE_DOC)).toBe(false);
   });
 
-  it("falls back to the public index when no private index is linked", async () => {
+  it("never registers in the public index: with only that linked it bootstraps a private one", async () => {
     const Public = "https://alice.pod/settings/publicTypeIndex.ttl";
-    const { fetch } = mockFetch({
+    const { fetch, calls } = mockFetch({
       [`GET ${WEBID}`]: { body: profileWith({ publicIndex: Public }), etag: 'W/"p"' },
       [`GET ${Public}`]: {
         body: "@prefix solid: <http://www.w3.org/ns/solid/terms#> . <> a solid:TypeIndex .",
         etag: 'W/"i"',
       },
       [`PUT ${Public}`]: { status: 205 },
+      [`PUT ${PRIVATE_INDEX}`]: { status: 201 },
+      [`PUT ${PROFILE_DOC}`]: { status: 205 },
+      [`GET ${PRIVATE_INDEX}`]: {
+        body: "@prefix solid: <http://www.w3.org/ns/solid/terms#> . <> a solid:TypeIndex .",
+        etag: 'W/"i"',
+      },
     });
     const result = await ensureTypeRegistrations({
       webId: WEBID,
       podRoot: POD,
       registrations: [REG],
+      verifyOwnerOnly: async () => true,
       fetchImpl: fetch,
     });
-    expect(result.indexUrl).toBe(Public);
-    expect(result.bootstrapped).toBe(false);
+    expect(result.indexUrl).toBe(PRIVATE_INDEX);
+    expect(result.bootstrapped).toBe(true);
     expect(result.added).toBe(1);
+    // The public index is neither read nor written.
+    expect(calls.filter((c) => c.url === Public)).toEqual([]);
+    const registered = calls.filter((c) => c.method === "PUT" && c.body?.includes(CONTAINER));
+    expect(registered.map((c) => c.url)).toEqual([PRIVATE_INDEX]);
+  });
+
+  it.each([
+    ["on another origin", "https://id.example/alice#me", POD],
+    ["outside the storage path", "https://alice.pod/profile/card#me", "https://alice.pod/storage/"],
+    [
+      "beside a slashless storage",
+      "https://alice.pod/storage-id/card#me",
+      "https://alice.pod/storage",
+    ],
+  ])("refuses to bootstrap, before writing anything, when the WebID is %s", async (_name, webId, podRoot) => {
+    const { fetch, calls } = mockFetch({
+      [`GET ${webId}`]: {
+        body: `<${webId}> a <http://xmlns.com/foaf/0.1/Person> .`,
+        etag: 'W/"p"',
+      },
+    });
+    await expect(
+      ensureTypeRegistrations({
+        webId,
+        podRoot,
+        registrations: [REG],
+        verifyOwnerOnly: async () => true,
+        fetchImpl: fetch,
+      }),
+    ).rejects.toThrow(/Your WebID profile is outside this pod/);
+    // No index document is created and the profile is not written.
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  it("uses a private index the profile already links even when the WebID is outside the pod", async () => {
+    const webId = "https://id.example/alice#me";
+    const { fetch } = mockFetch({
+      [`GET ${webId}`]: {
+        body: `<${webId}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <${PRIVATE_INDEX}> .`,
+        etag: 'W/"p"',
+      },
+      [`GET ${PRIVATE_INDEX}`]: {
+        body: "@prefix solid: <http://www.w3.org/ns/solid/terms#> . <> a solid:TypeIndex .",
+        etag: 'W/"i"',
+      },
+      [`PUT ${PRIVATE_INDEX}`]: { status: 205 },
+    });
+    const result = await ensureTypeRegistrations({
+      webId,
+      podRoot: POD,
+      registrations: [REG],
+      verifyOwnerOnly: async () => true,
+      fetchImpl: fetch,
+    });
+    expect(result).toMatchObject({ indexUrl: PRIVATE_INDEX, bootstrapped: false, added: 1 });
   });
 
   it("is idempotent — an already-present registration adds nothing and writes nothing", async () => {
@@ -181,6 +246,7 @@ describe("ensureTypeRegistrations", () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [REG],
+      verifyOwnerOnly: async () => true,
       fetchImpl: fetch,
     });
     expect(result.added).toBe(0);
@@ -207,6 +273,7 @@ describe("ensureTypeRegistrations", () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [REG],
+      verifyOwnerOnly: async () => true,
       fetchImpl: fetch,
     });
     expect(result.bootstrapped).toBe(true);
@@ -232,6 +299,7 @@ describe("ensureTypeRegistrations", () => {
       webId: WEBID,
       podRoot: POD,
       registrations: [REG],
+      verifyOwnerOnly: async () => true,
       fetchImpl: fetch,
     });
     expect(result.bootstrapped).toBe(true);
@@ -251,6 +319,7 @@ describe("ensureTypeRegistrations", () => {
         webId: WEBID,
         podRoot: POD,
         registrations: [REG],
+        verifyOwnerOnly: async () => true,
         fetchImpl: fetch,
       }),
     ).rejects.toMatchObject({ status: 500 });
@@ -266,9 +335,64 @@ describe("ensureTypeRegistrations", () => {
         webId: WEBID,
         podRoot: POD,
         registrations: [REG],
+        verifyOwnerOnly: async () => true,
         fetchImpl: fetch,
       }),
     ).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+// sst-9ca1: "unlisted" is not access control, so the index has to be shown private first.
+describe("ensureTypeRegistrations and an index that is not the owner's alone", () => {
+  const index = "@prefix solid: <http://www.w3.org/ns/solid/terms#> . <> a solid:TypeIndex .";
+  const refusals: [string, () => Promise<boolean>][] = [
+    ["is shared", async () => false],
+    [
+      "has access that cannot be read",
+      async () => {
+        throw new Error("unreadable");
+      },
+    ],
+    ["gets an answer that is no answer", async () => undefined as unknown as boolean],
+  ];
+
+  it.each(
+    refusals,
+  )("registers nothing in a linked index that %s", async (_name, verifyOwnerOnly) => {
+    const { fetch, calls } = mockFetch({
+      [`GET ${WEBID}`]: { body: profileWith({ privateIndex: PRIVATE_INDEX }), etag: '"p"' },
+      [`GET ${PRIVATE_INDEX}`]: { body: index, etag: '"i"' },
+    });
+    const error = await ensureTypeRegistrations({
+      webId: WEBID,
+      podRoot: POD,
+      registrations: [REG],
+      verifyOwnerOnly,
+      fetchImpl: fetch,
+    }).catch((e) => e);
+    expect(error).toBeInstanceOf(TypeIndexNotPrivateError);
+    expect(error.url).toBe(PRIVATE_INDEX);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  it.each(refusals)("does not link a new index that %s", async (_name, verifyOwnerOnly) => {
+    const { fetch, calls } = mockFetch({
+      [`GET ${WEBID}`]: { body: profileWith({}), etag: '"p"' },
+      [`PUT ${PRIVATE_INDEX}`]: { status: 201 },
+    });
+    await expect(
+      ensureTypeRegistrations({
+        webId: WEBID,
+        podRoot: POD,
+        registrations: [REG],
+        verifyOwnerOnly,
+        fetchImpl: fetch,
+      }),
+    ).rejects.toBeInstanceOf(TypeIndexNotPrivateError);
+    // Only the empty index document was written: nothing says where the rooms are.
+    const written = calls.filter((c) => c.method === "PUT");
+    expect(written.map((c) => c.url)).toEqual([PRIVATE_INDEX]);
+    expect(written[0]?.body).not.toContain(CONTAINER);
   });
 });
 

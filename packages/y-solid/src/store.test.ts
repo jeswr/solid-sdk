@@ -3,7 +3,8 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { assertWithinPodScope } from "@jeswr/guarded-fetch";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { SolidStoreError } from "./errors.js";
 import { SolidUpdateStore, UPDATE_CONTENT_TYPE } from "./store.js";
 import { makePod } from "./testPod.js";
 
@@ -386,5 +387,133 @@ describe("missing container", () => {
     const store = new SolidUpdateStore({ container: CONTAINER, fetch: fetch404 });
     expect(await store.listUpdateUrls()).toEqual([]);
     expect(await store.loadUpdates()).toEqual([]);
+  });
+});
+
+describe("typed store errors — classify by field, not message text (sst-jkhh)", () => {
+  const Member = `${CONTAINER}update-1`;
+  const statusFetch =
+    (status: number): typeof globalThis.fetch =>
+    async () =>
+      new Response(null, { status, statusText: "X" });
+
+  it("a non-ok status carries the operation, status and canonical URL", async () => {
+    const store = new SolidUpdateStore({ container: CONTAINER, fetch: statusFetch(403) });
+    const read = await store.readUpdate(Member).catch((error: unknown) => error);
+    expect(read).toBeInstanceOf(SolidStoreError);
+    expect(read).toMatchObject({
+      name: "SolidStoreError",
+      operation: "readUpdate",
+      reason: "status",
+      status: 403,
+      url: Member,
+      // The message is unchanged for callers that still log or match it.
+      message: `[y-solid] readUpdate ${Member} failed: 403 X`,
+    });
+    await expect(store.listUpdateUrls()).rejects.toMatchObject({
+      operation: "list",
+      reason: "status",
+      status: 403,
+      url: CONTAINER,
+    });
+    await expect(store.deleteUpdate(Member)).rejects.toMatchObject({
+      operation: "deleteUpdate",
+      reason: "status",
+      status: 403,
+    });
+    const append = new SolidUpdateStore({ container: CONTAINER, fetch: statusFetch(500) });
+    await expect(append.appendUpdate(new Uint8Array([1]))).rejects.toMatchObject({
+      operation: "appendUpdate",
+      reason: "status",
+      status: 500,
+    });
+  });
+
+  it("an oversized member or listing reports reason too-large", async () => {
+    const pod = makePod(CONTAINER);
+    const store = new SolidUpdateStore({
+      container: CONTAINER,
+      fetch: pod.fetchImpl,
+      maxUpdateBytes: 8,
+      maxListingBytes: 8,
+    });
+    const { url } = await store.appendUpdate(new Uint8Array(32));
+    const read = await store.readUpdate(url).catch((error: unknown) => error);
+    expect(read).toBeInstanceOf(SolidStoreError);
+    expect(read).toMatchObject({ operation: "readUpdate", reason: "too-large", status: null, url });
+    expect((read as Error).message).toMatch(/exceeds max size/);
+    await expect(store.listUpdateUrls()).rejects.toMatchObject({
+      operation: "list",
+      reason: "too-large",
+    });
+  });
+
+  it("a refused redirect reports reason redirected with its status", async () => {
+    const store = new SolidUpdateStore({ container: CONTAINER, fetch: statusFetch(302) });
+    await expect(store.readUpdate(Member)).rejects.toMatchObject({
+      operation: "readUpdate",
+      reason: "redirected",
+      status: 302,
+    });
+  });
+});
+
+describe("listUpdateUrls — revalidate", () => {
+  it("asks only for a changed listing, once its ETag has outlasted a change in the same second", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const members = [`${CONTAINER}a`];
+      const conditions: (string | null)[] = [];
+      let etag: string | undefined = '"1"';
+      const store = new SolidUpdateStore({
+        container: CONTAINER,
+        fetch: async (_input, init) => {
+          const condition = new Headers(init?.headers).get("if-none-match");
+          conditions.push(condition);
+          if (condition && condition === etag) return new Response(null, { status: 304 });
+          return new Response(
+            `<${CONTAINER}> <http://www.w3.org/ns/ldp#contains> ${members.map((url) => `<${url}>`).join()} .`,
+            { headers: { "content-type": "text/turtle", ...(etag && { etag }) } },
+          );
+        },
+      });
+      const list = () => store.listUpdateUrls({ revalidate: true });
+      expect(await list()).toHaveLength(1);
+      // Added within the second that the ETag stands for.
+      members.push(`${CONTAINER}b`);
+      expect(await list()).toHaveLength(2);
+      vi.advanceTimersByTime(2_000);
+      const settled = await list();
+      expect(conditions).toEqual([null, null, null]);
+      expect(await list()).toBe(settled);
+      expect(conditions.at(-1)).toBe('"1"');
+      // Unasked, a listing is never conditional.
+      expect(await store.listUpdateUrls()).toEqual(settled);
+      expect(conditions.at(-1)).toBeNull();
+      members.push(`${CONTAINER}c`);
+      etag = '"2"';
+      expect(await list()).toHaveLength(3);
+      expect(await list()).toHaveLength(3);
+      expect(conditions.slice(-2)).toEqual(['"1"', null]);
+      // Without an ETag it is downloaded every time.
+      etag = undefined;
+      await list();
+      vi.advanceTimersByTime(5_000);
+      await list();
+      await list();
+      expect(conditions.slice(-3)).toEqual([null, null, null]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("still refuses a 304 that it did not ask for", async () => {
+    const store = new SolidUpdateStore({
+      container: CONTAINER,
+      fetch: async () => new Response(null, { status: 304 }),
+    });
+    await expect(store.listUpdateUrls({ revalidate: true })).rejects.toBeInstanceOf(
+      SolidStoreError,
+    );
   });
 });

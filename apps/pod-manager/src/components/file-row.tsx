@@ -13,6 +13,7 @@
  * Blob URL) because the resource may be private — a bare `<a download>` would
  * fetch unauthenticated and 401.
  */
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 import { useSession } from "@/components/session-provider";
 import { useState } from "react";
 import Link from "next/link";
@@ -27,7 +28,6 @@ import {
   ExternalLink,
   Loader2,
 } from "lucide-react";
-import { toast } from "sonner";
 import type { PodItem } from "@/lib/files";
 import {
   deleteEntry,
@@ -41,16 +41,6 @@ import {
 import { ResourceDeleteError } from "@/lib/errors";
 import { chooseViewer, viewerKindLabel } from "@/lib/viewers";
 import { formatBytes, formatModified } from "@/lib/format";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -60,7 +50,16 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Input,
+  Label,
+  toast,
+} from "@jeswr/suite-ui";
 
 /** Build the in-app link for a child: folders re-enter the browser, files open the viewer. */
 function hrefFor(item: PodItem): string {
@@ -134,7 +133,7 @@ function RowActions({
       // binary), then a Blob download — a bare <a download> would fetch
       // unauthenticated and 401, and a text round-trip would corrupt binaries.
       const { blob } = await readBytes(item.url, podFetch);
-      const objectUrl = URL.createObjectURL(blob);
+      const objectUrl = downloadBlobUrl(blob);
       const a = document.createElement("a");
       a.href = objectUrl;
       a.download = item.name;
@@ -341,7 +340,7 @@ function DeleteDialog({
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction
             disabled={busy}
-            className="bg-destructive text-white hover:bg-destructive/90"
+            variant="destructive"
             onClick={(e) => {
               e.preventDefault();
               void remove();

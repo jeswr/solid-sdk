@@ -1,4 +1,5 @@
 // AUTHORED-BY GPT-5.6 Codex
+// AUTHORED-BY Codex GPT-6
 import { describe, expect, test, vi } from "vitest";
 import {
   createSecureStore,
@@ -27,6 +28,9 @@ const nonObjects = [undefined, null, true, 1, "native detail", []];
 
 function plugin() {
   return {
+    takeMigrationNotice: vi
+      .fn<SecureStorePlugin["takeMigrationNotice"]>()
+      .mockResolvedValue({ signInAgain: false }),
     status: vi.fn<SecureStorePlugin["status"]>().mockResolvedValue({
       available: true,
       userPresence: true,
@@ -37,6 +41,12 @@ function plugin() {
     remove: vi.fn<SecureStorePlugin["remove"]>().mockResolvedValue({}),
     clear: vi.fn<SecureStorePlugin["clear"]>().mockResolvedValue({}),
     cancel: vi.fn<SecureStorePlugin["cancel"]>().mockResolvedValue({}),
+    unlockPreference: vi
+      .fn<SecureStorePlugin["unlockPreference"]>()
+      .mockResolvedValue({ enabled: false }),
+    setUnlockPreference: vi
+      .fn<SecureStorePlugin["setUnlockPreference"]>()
+      .mockImplementation(async ({ enabled }) => ({ enabled })),
   };
 }
 
@@ -48,7 +58,82 @@ async function rejectsCode(promise: Promise<unknown>, code: SecureStoreErrorCode
   expect((error as Error).cause).toBeUndefined();
 }
 
+describe("native unlock preference (sst-72th)", () => {
+  test("reads and sets exactly one validated boolean", async () => {
+    const p = plugin();
+    const store = createSecureStore(p);
+    expect(await store.unlockPreference()).toBe(false);
+    p.unlockPreference.mockResolvedValueOnce({ enabled: true });
+    expect(await store.unlockPreference()).toBe(true);
+    expect(p.unlockPreference).toHaveBeenCalledWith();
+    expect(await store.setUnlockPreference(true)).toBe(true);
+    expect(await store.setUnlockPreference(false)).toBe(false);
+    expect(p.setUnlockPreference.mock.calls).toEqual([[{ enabled: true }], [{ enabled: false }]]);
+  });
+
+  test.each([
+    ...nonObjects,
+    {},
+    { enabled: "true" },
+    { enabled: 1 },
+    { enabled: true, extra: 1 },
+  ])("rejects a malformed native answer %j as failed", async (raw) => {
+    const p = plugin();
+    p.unlockPreference.mockResolvedValueOnce(raw as never);
+    p.setUnlockPreference.mockResolvedValueOnce(raw as never);
+    const store = createSecureStore(p);
+    await rejectsCode(store.unlockPreference(), "failed");
+    await rejectsCode(store.setUnlockPreference(true), "failed");
+  });
+
+  test("a native answer other than the requested value is a failed change", async () => {
+    const p = plugin();
+    p.setUnlockPreference.mockResolvedValueOnce({ enabled: true });
+    await rejectsCode(createSecureStore(p).setUnlockPreference(false), "failed");
+  });
+
+  test("rejects a non-boolean request without calling native code", async () => {
+    const p = plugin();
+    await rejectsCode(createSecureStore(p).setUnlockPreference("off" as never), "invalid");
+    expect(p.setUnlockPreference).not.toHaveBeenCalled();
+  });
+
+  test.each(codes)("maps a native %s refusal to its code", async (code) => {
+    const p = plugin();
+    p.setUnlockPreference.mockRejectedValueOnce({ code, message: "native detail" });
+    p.unlockPreference.mockRejectedValueOnce({ code });
+    const store = createSecureStore(p);
+    await rejectsCode(store.setUnlockPreference(false), code);
+    await rejectsCode(store.unlockPreference(), code);
+  });
+});
+
 describe("createSecureStore", () => {
+  test("consumes exactly one validated boolean without origin or token arguments", async () => {
+    const p = plugin();
+    p.takeMigrationNotice.mockResolvedValueOnce({ signInAgain: true });
+    const store = createSecureStore(p);
+    expect(await store.takeMigrationNotice()).toBe(true);
+    expect(await store.takeMigrationNotice()).toBe(false);
+    expect(p.takeMigrationNotice).toHaveBeenNthCalledWith(1);
+    expect(p.takeMigrationNotice).toHaveBeenNthCalledWith(2);
+    expect(p.get).not.toHaveBeenCalled();
+    expect(p.clear).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ...nonObjects,
+    {},
+    { signInAgain: 1 },
+    { signInAgain: "true" },
+    { signInAgain: null },
+    { signInAgain: false, token: "private" },
+    Object.create({ signInAgain: true }),
+  ])("rejects malformed migration notice %j", async (response) => {
+    const p = plugin();
+    p.takeMigrationNotice.mockResolvedValue(response as { signInAgain: boolean });
+    await rejectsCode(createSecureStore(p).takeMigrationNotice(), "failed");
+  });
   test("reports capabilities without prompting and threads read and committed versions", async () => {
     const p = plugin();
     const store = createSecureStore(p);
@@ -278,6 +363,7 @@ describe("createSecureStore", () => {
       method.mockRejectedValue({ code, message: "secret native detail", cause: "secret" });
     }
     const store = createSecureStore(p);
+    await rejectsCode(store.takeMigrationNotice(), code);
     await rejectsCode(store.status(), code);
     await rejectsCode(store.get(key), code);
     await rejectsCode(store.set(key, "token", options), code);
@@ -427,5 +513,37 @@ describe("refreshTokenKey", () => {
     expect(await refreshTokenKey({ issuer: "a,b", webId: "c", clientId: "d" })).not.toBe(
       await refreshTokenKey({ issuer: "a", webId: "b,c", clientId: "d" }),
     );
+  });
+});
+
+describe("migration notice", () => {
+  test("returns only the one-shot boolean and passes no arguments", async () => {
+    const p = plugin();
+    p.takeMigrationNotice.mockResolvedValueOnce({ signInAgain: true });
+    const store = createSecureStore(p);
+    expect(await store.takeMigrationNotice()).toBe(true);
+    expect(await store.takeMigrationNotice()).toBe(false);
+    expect(p.takeMigrationNotice.mock.calls).toEqual([[], []]);
+    expect(p.get).not.toHaveBeenCalled();
+    expect(p.clear).not.toHaveBeenCalled();
+  });
+  test.each([
+    ...nonObjects,
+    {},
+    { signInAgain: 1 },
+    { signInAgain: "true" },
+    { signInAgain: null },
+    { signInAgain: undefined },
+    { signInAgain: true, namespace: "secret" },
+    Object.create({ signInAgain: true }),
+  ])("rejects a malformed response %#", async (raw) => {
+    const p = plugin();
+    p.takeMigrationNotice.mockResolvedValue(raw as { signInAgain: boolean });
+    await rejectsCode(createSecureStore(p).takeMigrationNotice(), "failed");
+  });
+  test.each(codes)("maps %s without native details", async (code) => {
+    const p = plugin();
+    p.takeMigrationNotice.mockRejectedValue({ code, message: "secret" });
+    await rejectsCode(createSecureStore(p).takeMigrationNotice(), code);
   });
 });

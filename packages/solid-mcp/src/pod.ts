@@ -20,10 +20,21 @@ import {
 } from "./auth.js";
 import { parseBoundedRdf, RdfLimitError } from "./bounded-rdf.js";
 import { MAX_CONTENT_BYTES, mediaType, RDF_MEDIA_TYPES, resourceTitle } from "./content.js";
-import { PodOutput } from "./output.js";
-import { requireGenericPodAccess } from "./personal-data.js";
+import { strongWriteEtag, WRITE_CONFLICT, WRITE_ETAG_REQUIRED } from "./generic-mutation.js";
+import { PodOutput, withheldPlaces, withholdRegistered } from "./output.js";
+import {
+  requireGenericPodAccess,
+  requireRegisteredReadAccess,
+  type WithheldPlaces,
+} from "./personal-data.js";
 import { withPodDataAccess, withPodFetchLimits, withPodReadLimits } from "./pod-operation.js";
-import { asPodPort, type PodReadResult, type PodSource, podSearchLimits } from "./pod-port.js";
+import {
+  asPodPort,
+  type PodPort,
+  type PodReadResult,
+  type PodSource,
+  podSearchLimits,
+} from "./pod-port.js";
 
 import { SearchBudget, searchLimit } from "./search-budget.js";
 
@@ -65,6 +76,8 @@ export interface ReadRdfResult {
   turtle: string;
   /** The parsed dataset, for callers that want to query it (e.g. search). */
   dataset: import("n3").Store;
+  /** Source version, omitted for projected container graphs. */
+  etag?: string;
 }
 
 /** A single search hit. */
@@ -151,11 +164,10 @@ export async function readResource(source: PodSource, url: string): Promise<Read
     const pod = asPodPort(source);
     const target = requirePodScopedUrl({ podRoot: pod.root }, url);
     const output = new PodOutput(pod);
-    const {
-      body,
-      contentType: rawContentType,
-      etag,
-    } = await output.representation(target, await output.read(target));
+    await withholdRegistered(pod, [target], source);
+    const read = await output.read(target);
+    await withholdRegistered(pod, [target, read.url], source);
+    const { body, contentType: rawContentType, etag } = await output.representation(target, read);
     const contentType = (rawContentType.split(";").shift() ?? "").trim().toLowerCase();
     const result: ReadResult = {
       ...(contentType ? { contentType } : {}),
@@ -179,22 +191,28 @@ export async function readRdf(source: PodSource, url: string): Promise<ReadRdfRe
     const pod = asPodPort(source);
     const target = requirePodScopedUrl({ podRoot: pod.root }, url);
     const output = new PodOutput(pod);
+    await withholdRegistered(pod, [target], source);
     const read = await output.read(target, {
       accept: `${RDF_ACCEPT}, application/lws+json;q=0.8`,
     });
-    const dataset =
-      (await output.containerRdf(target, read)) ??
-      (await output.rdf(
-        target,
-        read,
-        await parseBoundedRdf(
-          new TextDecoder().decode(read.body),
-          mediaType(read.contentType || "text/turtle"),
-          read.url ?? target,
-        ),
-      ));
+    await withholdRegistered(pod, [target, read.url], source);
+    let dataset = await output.containerRdf(target, read);
+    let etag: string | undefined;
+    if (!dataset) {
+      const sourceDataset = await parseBoundedRdf(
+        new TextDecoder().decode(read.body),
+        mediaType(read.contentType || "text/turtle"),
+        read.url ?? target,
+      );
+      dataset = await output.rdf(target, read, sourceDataset);
+      if (dataset === sourceDataset) etag = read.etag;
+    }
     const turtle = await serializeTurtle(dataset);
-    return { turtle, dataset };
+    return {
+      turtle,
+      dataset,
+      ...(etag ? { etag } : {}),
+    };
   });
 }
 
@@ -428,7 +446,17 @@ export async function search(
       if (!budget.claim(url)) throw new Error("Search resource/time budget exhausted.");
       return pod.list(url);
     },
+    // Shared-context discovery verifies its private pointers' ACLs through HEAD.
+    ...(pod.head
+      ? {
+          async head(url: string) {
+            if (!budget.claim(url)) throw new Error("Search resource/time budget exhausted.");
+            return (pod.head as NonNullable<PodPort["head"]>)(url);
+          },
+        }
+      : {}),
   };
+  let places: WithheldPlaces | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const deadline = new Promise<void>((resolve) => {
     timer = setTimeout(() => {
@@ -440,13 +468,33 @@ export async function search(
     withPodFetchLimits(
       (fetcher) => budget.wrap(fetcher),
       async () => {
+        // Discover first, on the same budget and deadline: when discovery cannot finish,
+        // the crawl that follows has no budget left to find (and disclose) the context.
+        try {
+          places = await withheldPlaces(asPodPort(bounded), source);
+        } catch (error) {
+          // A spent budget ends the search with nothing crawled; otherwise the registered
+          // context cannot be identified, so the search refuses rather than risk a hit.
+          if (budget.spent) return;
+          throw error;
+        }
         const seeds = await seedContainers(bounded, q, scope, matches, budget);
         await scanContainers(bounded, q, seeds, maxDepth, matches, budget);
       },
     );
   try {
     await Promise.race([crawl(), deadline]);
-    return matches.ranked();
+    // A registered shared context or health document never appears as a hit, nor leaks its text as a snippet.
+    const known = places;
+    if (!known) return [];
+    return matches.ranked().filter((match) => {
+      try {
+        requireRegisteredReadAccess(match.url, known);
+        return true;
+      } catch {
+        return false;
+      }
+    });
   } finally {
     clearTimeout(timer);
     budget.stop();
@@ -558,18 +606,36 @@ async function typeIndexContainers(config: PodSource): Promise<string[]> {
 /**
  * Write `content` to `url` with `contentType` (pod-scoped) via PUT on the injected
  * fetch. GUARDED: throws if the server is read-only (the default). On a non-2xx
- * response it throws with the status.
+ * response it throws with the status. Creates use If-None-Match: *; replacements
+ * require the strong ETag returned by a read and use If-Match.
  */
 export async function writeResource(
   source: PodSource,
   url: string,
   content: string,
   contentType: string,
+  ifMatch?: string,
 ): Promise<{ url: string; etag?: string }> {
   const pod = asPodPort(source);
   const target = requirePodScopedWriteUrl({ podRoot: pod.root }, url);
   const output = new PodOutput(pod);
-  const result = await output.write(target, new TextEncoder().encode(content), contentType, {});
+  if (ifMatch !== undefined && !strongWriteEtag(ifMatch)) throw new Error(WRITE_ETAG_REQUIRED);
+  let result: { etag?: string };
+  try {
+    result = await output.write(
+      url,
+      new TextEncoder().encode(content),
+      contentType,
+      ifMatch === undefined ? { ifNoneMatch: "*" } : { ifMatch },
+    );
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (/(?:HTTP|status)\s*412/u.test(error.message) || ("status" in error && error.status === 412))
+    )
+      throw new Error(WRITE_CONFLICT);
+    throw error;
+  }
   // Mutation permission does not grant permission to describe the stored data.
   await output.read(target);
   return { url: target, ...(result.etag ? { etag: result.etag } : {}) };

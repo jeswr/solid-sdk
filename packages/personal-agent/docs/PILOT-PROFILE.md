@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 # Agentic Web pilot profile 0.1 — personal agent
 
 Status: **experimental, synthetic test use only.** The pilot is implemented in `src/pilot/` and
@@ -244,8 +245,20 @@ Five mutations of these guards were each killed
 Outbound MIME is exactly
 `multipart/mixed(multipart/alternative(text/plain,text/html),application/ld+json)`.
 
-- Inbound parity is strict: plain and HTML must equal the rendering of the signed payload.
-  `--lenient-parity` records `unverified`, never `match`.
+- Inbound admission verifies the signature before checking readable-copy parity. In strict
+  mode, plain and HTML must equal the rendering of the signed payload, including the footer.
+  CRLF and LF are equivalent. Extra blank lines fail parity.
+  `--lenient-parity` records `unverified`, never `match`, when the rendering differs.
+- The signed message determines the footer. The named variant requires the sender's own
+  description with a conformance claim in that message. Other messages with a represented
+  principal use the neutral footer. The footer link has the same address in every message.
+- Sends include `Agent-Description` when the local agent has a configured HTTPS description URL
+  of up to 200 characters. Set `descriptionUrl` in the agent's identity or pass
+  `--description-url` to `init`. With no URL configured, the sender omits the header.
+  The pilot records the address as an unverified hint in `EmailObservation`.
+  Discovery uses signed messages and refuses a selection that differs from the discovery
+  configuration. New sends check the configured address. Gmail recovery checks the provider
+  copy against the reviewed MIME, including the header's presence or absence at review time.
 - Outbound `Message-ID` is derived from the signed message id, and `X-AWP-Message` must equal
   that id.
 
@@ -353,7 +366,9 @@ Current run: **20/20 checks across 49 OS processes**:
 - **P.3** — every authorisation decision in the CLI agents' ledgers names `sparq-policy@0.1.0`;
 - **C.1/C.2** — the M/E/H/I workflows each run in their own process under SPARQ:
   - every verdict comes from SPARQ;
-  - M, H and I produce verdicts; E, being anonymous and public, produces none.
+  - M, H and I include permits. E is anonymous and public, so it needs no permission. The
+    outbound gate still asks whether the mandate prohibits each public read, and every one of
+    those verdicts is `not-applicable`.
 
 `--policy-engine=solid-odrl` runs the same workflow with the alternative module, explicitly.
 This is the same implementation on one host: not live-provider or interoperability evidence.
@@ -482,9 +497,9 @@ cover this, and the access-control SKILL is updated. See
 
 - **fast-uri, ip-address, nanoid, postcss.** Updated by the supervisor before this phase.
 - **undici** (the only high advisory, and loaded by the pilot at import):
-  - the scoped override is `"overrides": {"@jeswr/guarded-fetch": {"undici": "8.9.0"}}` and
+  - the scoped override is `"overrides": {"@jeswr/guarded-fetch": {"undici": "8.14.1"}}` and
     applies to every guarded-fetch instance (4);
-  - undici 8.9.0 requires Node ≥ 22.19.0, so `engines.node` is now `>=22.19.0`;
+  - undici 8.14.1 requires Node ≥ 22.19.0, so `engines.node` is now `>=22.19.0`;
   - guarded-fetch uses only `Agent`, `buildConnector` and `fetch`.
     `src/guarded-fetch-undici.test.ts` pins the loaded version and exercises all three against
     a 127.0.0.1 server: a pinned request, loopback refusal without the hatch, and a followed
@@ -501,7 +516,7 @@ cover this, and the access-control SKILL is updated. See
   `vitest run`, with no watch server, browser mode or `server.host`, so the exposure is
   runner-only and not reachable in this usage. The fix (Vitest 4.1.11) is a major migration,
   deferred. Saved audit: `../reports/phase4-npm-audit.json`.
-- **Phase 5: `@modelcontextprotocol/sdk`** is declared as a direct dependency (`^1.29.0`). It was
+- **Phase 5: `@modelcontextprotocol/sdk`** is declared as a direct dependency (`^1.31.0`). It was
   already in the tree at 1.29.0, via `@jeswr/solid-mcp` and the dev-only
   `@anthropic-ai/claude-agent-sdk`; 1.30.1 is the current release. The lockfile diff is only the
   root `dependencies` entry (plus HTTPS transport normalisation), and there are no new
@@ -637,7 +652,7 @@ operator operation starts or finishes one runtime step.
 
 | Role | Identity (synthetic, fixed) | Local provisioning at `init` | Durable role state | Operator operations |
 |---|---|---|---|---|
-| `mortgage-consumer` | Sam | `--wallet FILE`: issuer-signed evidence about Sam only (validated) | `wallet.json` | `start_prequalification` (pinned lender only) |
+| `mortgage-consumer` | Sam | `--wallet FILE --issuers FILE`: issuer-signed evidence about Sam, with reviewed public issuer anchors; admitted before disclosure | `wallet.json` | `start_prequalification` (pinned lender only) |
 | `mortgage-lender` | North Bank intake | `--issuers FILE`: issuer PUBLIC keys pinned locally + lender source-authority rules | `data-store.json` + `data-store-ledger.jsonl` (purpose-bound store and its own ledger); `mortgage-workflow.json` (once-only markers) | `internal_access`, `start_underwriting`, `send_decision_receipt` |
 | `mortgage-underwriter` | synthetic underwriting service | underwriter source-authority rules | runtime state only | none (answers peers only) |
 

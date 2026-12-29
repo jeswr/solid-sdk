@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { choose, editingMode } from "./controls";
 
 test.beforeEach(async ({ page }) => {
   // App routes sit behind the shell session guard; start signed in to the demo account.
@@ -33,8 +34,8 @@ test("tracks typing and deletion, reviews changes, persists the result and retur
   await body.fill("Before word after");
   await expect(page).toHaveURL(/\/docs\/d\//);
   const review = page.getByRole("dialog", { name: "Review suggestion", exact: true });
-  const mode = page.getByRole("combobox", { name: "Editing mode", exact: true });
-  await mode.selectOption("suggesting");
+  const mode = editingMode(page);
+  await choose(page, mode, "Suggesting");
   await body.focus();
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" added");
@@ -74,9 +75,9 @@ test("tracks typing and deletion, reviews changes, persists the result and retur
   await expect(body).toHaveText("Before word after added");
   await expect(body.locator("ins, del")).toHaveCount(0);
   // Mode is local to an open document and defaults to Editing on reopening.
-  await expect(mode).toHaveValue("editing");
-  await mode.selectOption("suggesting");
-  await mode.selectOption("editing");
+  await expect(mode).toHaveText("Editing");
+  await choose(page, mode, "Suggesting");
+  await choose(page, mode, "Editing");
   await body.focus();
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" plain");
@@ -92,9 +93,7 @@ test("select-all replacement preserves the original as a deletion suggestion", a
   await body.press("Enter");
   await page.keyboard.type("Original second paragraph");
   await expect(page).toHaveURL(/\/docs\/d\//);
-  await page
-    .getByRole("combobox", { name: "Editing mode", exact: true })
-    .selectOption("suggesting");
+  await choose(page, editingMode(page), "Suggesting");
   await body.focus();
   await page.keyboard.press("ControlOrMeta+A");
   await page.keyboard.type("Replacement");
@@ -118,9 +117,7 @@ test("reviews a single suggestion by keyboard and returns focus with Escape", as
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
   await body.fill("Original");
   await expect(page).toHaveURL(/\/docs\/d\//);
-  await page
-    .getByRole("combobox", { name: "Editing mode", exact: true })
-    .selectOption("suggesting");
+  await choose(page, editingMode(page), "Suggesting");
   await body.focus();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" addition");

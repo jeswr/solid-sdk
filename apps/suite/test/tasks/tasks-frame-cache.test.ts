@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
-import { ModelError } from "../../src/apps/tasks/lib/model/errors";
+import { ModelError, ProjectFolderError } from "../../src/apps/tasks/lib/model/errors";
 import { NS, node, serialize } from "../../src/apps/tasks/lib/model/rdf";
 import { frameCache } from "./tasks-frame-fixtures";
 
@@ -8,7 +9,7 @@ describe("Tasks refresh isolation and project creation retry", () => {
   it.each([
     "tracker",
     "projects",
-  ])("reloads a changed stateStore after a %s notification", async (notification) => {
+  ])("stops showing tasks when the task folder changes after a %s notification, until it is repaired", async (notification) => {
     const { cache, store, pod, inbox } = await frameCache();
     await cache.createTask(inbox, { title: "Old container" });
     const container = `${store.projects}replacement/`;
@@ -16,13 +17,18 @@ describe("Tasks refresh isolation and project creation retry", () => {
     const refreshed = await store.updateProject(inbox, (tracker) => {
       tracker.stateStore = container;
     });
-    await store.createTask(refreshed, { title: "New container", state: "open" }, "new");
+    pod.requests.length = 0;
     await cache.invalidate(notification === "tracker" ? inbox.url : store.projects);
     expect(cache.getSnapshot().projects[0]?.tracker.stateStore).toBe(container);
-    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["New container"]);
-    // A callback holding the previous tracker must also resolve its current container.
+    expect(cache.getSnapshot().views).toEqual([]);
+    // A callback holding the previous tracker must also see the change.
     await cache.loadTasks(inbox, true);
-    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["New container"]);
+    expect(cache.getSnapshot().views).toEqual([]);
+    expect(cache.getSnapshot().tasks[inbox.url]?.error).toBeInstanceOf(ProjectFolderError);
+    expect(pod.requests.some((request) => request.url.startsWith(container))).toBe(false);
+    await cache.repairProject(refreshed);
+    await cache.loadTasks(inbox, true);
+    expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["Old container"]);
   });
 
   it.each([
@@ -43,19 +49,16 @@ describe("Tasks refresh isolation and project creation retry", () => {
     const reading = cache.loadTasks(inbox, true);
     const container = `${store.projects}replacement/`;
     await pod.emptyContainer(container);
-    const refreshed = await store.updateProject(inbox, (tracker) => {
+    await store.updateProject(inbox, (tracker) => {
       tracker.stateStore = container;
     });
-    await store.createTask(refreshed, { title: "New container", state: "open" }, "new");
     await cache.refreshProjects();
     expect(cache.getSnapshot().views).toEqual([]);
     if (outcome === "success") resolve([task]);
     else reject(new ModelError(403, inbox.tracker.stateStore as string));
     await reading;
-    await vi.waitFor(() =>
-      expect(cache.getSnapshot().views.map((task) => task.title)).toEqual(["New container"]),
-    );
-    expect(cache.getSnapshot().tasks[inbox.url]?.status).toBe("ready");
+    expect(cache.getSnapshot().views).toEqual([]);
+    expect(cache.getSnapshot().tasks[inbox.url]?.error).toBeInstanceOf(ProjectFolderError);
   });
 
   it.each([
@@ -111,6 +114,92 @@ describe("Tasks refresh isolation and project creation retry", () => {
     await reading;
     expect(cache.getSnapshot().views).toEqual([]);
     expect(cache.getSnapshot().tasks[inbox.url]?.items).toEqual([]);
+  });
+
+  // The composer took a read that a save had overtaken for a failure, and kept the typed task.
+  it.each([
+    "loading",
+    "ready",
+  ])("waits for a task list whose %s read was overtaken by a save", async (before) => {
+    const { cache, store, inbox } = await frameCache();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Missing Home");
+    if (before === "ready") await cache.loadTasks(home, true);
+    let answer!: (tasks: []) => void;
+    vi.spyOn(store, "listTasks").mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    void cache.loadTasks(home, true);
+    const settled = cache.settleTasks(home).then(() => cache.getSnapshot().tasks[home.url]);
+    await cache.createTask(inbox, { title: "Saved meanwhile" });
+    answer([]);
+    const load = await settled;
+    expect(load?.status).toBe("ready");
+    expect(load?.refreshing).toBeFalsy();
+  });
+
+  it("waits for a save that is still going on when the overtaken read ends", async () => {
+    const { cache, store, inbox } = await frameCache();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Missing Home");
+    let answer!: (tasks: []) => void;
+    let save!: () => void;
+    vi.spyOn(store, "listTasks").mockReturnValueOnce(
+      new Promise((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const create = store.createTask.bind(store);
+    const creating = vi.spyOn(store, "createTask").mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => {
+        save = resolve;
+      });
+      return create(...args);
+    });
+    void cache.loadTasks(home, true);
+    const settled = cache.settleTasks(home);
+    const saving = cache.createTask(inbox, { title: "Slow save" });
+    await vi.waitFor(() => expect(creating).toHaveBeenCalled());
+    answer([]);
+    await new Promise((resolve) => setTimeout(resolve));
+    save();
+    await Promise.all([settled, saving]);
+    expect(cache.getSnapshot().tasks[home.url]).toMatchObject({ status: "ready", items: [] });
+  });
+
+  // It asked again without end: the overtaken read had left the list marked as on its way.
+  it("stops waiting when the connection drops after a read that a write overtook", async () => {
+    const { cache, store, inbox } = await frameCache();
+    await cache.createTask(inbox, { title: "Water plants" });
+    await cache.loadTasks(inbox, true);
+    let answer!: (tasks: []) => void;
+    const listing = vi
+      .spyOn(store, "listTasks")
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      )
+      .mockRejectedValue(new ModelError(0, inbox.url));
+    const settled = cache.settleTasks(inbox, true);
+    await cache.createTask(inbox, { title: "Post letter" });
+    answer([]);
+    await settled;
+    expect(listing.mock.calls.length).toBeLessThan(4);
+    expect(cache.getSnapshot().tasks[inbox.url]).toMatchObject({
+      status: "ready",
+      refreshing: false,
+    });
+    expect(cache.getSnapshot().views.map(({ title }) => title)).toContain("Water plants");
+  });
+
+  it("does not wait for the tasks of a project that cannot be read", async () => {
+    const { cache, store, inbox } = await frameCache();
+    vi.spyOn(store, "listTasks").mockRejectedValue(new ModelError(403, inbox.url));
+    await cache.settleTasks(inbox, true);
+    expect(cache.getSnapshot().tasks[inbox.url]?.status).toBe("error");
   });
 
   it("skips malformed recurrence projections per task and records a project warning", async () => {

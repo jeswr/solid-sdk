@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import * as storageModule from "@jeswr/storage-client";
 import { createMemoryStorage } from "@jeswr/storage-client/memory";
 import { afterEach, expect, test, vi } from "vitest";
@@ -104,7 +105,9 @@ function fixture(protocol: "solid" | "lws" = "solid", root = "https://pod.exampl
     },
     posts: () => fetch.mock.calls.filter(([, init]) => init?.method === "POST"),
     deletes: () => fetch.mock.calls.filter(([, init]) => init?.method === "DELETE"),
-    discoveries: () => fetch.mock.calls.filter(([, init]) => init?.method === "HEAD"),
+    // One description read per discovery. Root HEADs are not counted: the Solid capability probe
+    // sends one more when OPTIONS carries no access-control link (sst-2c9b).
+    discoveries: () => fetch.mock.calls.filter(([url]) => String(url) === description),
   };
 }
 function network(online = true) {
@@ -152,7 +155,7 @@ test("Solid discovers, subscribes once per unique topic/hot resource and normali
   expect(f.posts()).toHaveLength(2);
   expect(f.posts().map(([, init]) => JSON.parse(init?.body as string))).toEqual(
     [f.root, `${f.root}note`].map((topic) => ({
-      "@context": ["https://www.w3.org/ns/solid/notifications-context/v1"],
+      "@context": ["https://www.w3.org/ns/solid/notification/v1"],
       type: "http://www.w3.org/ns/solid/notifications#WebSocketChannel2023",
       topic,
     })),
@@ -1067,4 +1070,32 @@ test("a stale forbidden LWS response cannot close a newer online attempt", async
   await oldTick;
   expect(sub.state).toBe("live");
   await sub.close();
+});
+
+test.each([
+  404, 405, 410, 501,
+])("a topic the server cannot watch (%s) is asked about once more, then only every 15 minutes", async (status) => {
+  const f = fixture();
+  f.status(status);
+  const subscription = await f.client.subscribe([f.root]);
+  await f.timers.advanceBy(0);
+  expect(f.posts()).toHaveLength(1);
+  expect(subscription.state).toBe("degraded");
+  // A server that is starting can say so once, so it is asked again soon.
+  await f.timers.advanceBy(60_000);
+  expect(f.posts()).toHaveLength(2);
+  await f.timers.advanceBy(14 * 60_000 - 1);
+  expect(f.posts()).toHaveLength(2);
+  // The service may have come since.
+  f.status(201);
+  await f.timers.advanceBy(60_000);
+  expect(f.posts()).toHaveLength(3);
+  f.sockets[0]?.open();
+  expect(subscription.state).toBe("live");
+  // Another answer like it, later, is again a first one.
+  f.status(status);
+  f.sockets[0]?.close();
+  await f.timers.advanceBy(60_000);
+  expect(f.posts()).toHaveLength(5);
+  await subscription.close();
 });

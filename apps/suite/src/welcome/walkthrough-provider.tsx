@@ -9,6 +9,11 @@ import {
   writeWalkthrough,
 } from "./progress";
 
+/** The width at which the shell swaps its rail for the tab bar and the round create button. */
+export function onPhone(): boolean {
+  return window.matchMedia?.("(max-width: 767px)").matches ?? false;
+}
+
 interface WalkthroughContext {
   progress: WalkthroughProgress;
   ui: WalkthroughUi;
@@ -48,7 +53,10 @@ export function WalkthroughProvider({ children }: { children: ReactNode }) {
         ...state,
         ready,
         start: () =>
-          setState((s) => ({ ...s, ui: { started: true, dismissed: false, collapsed: false } })),
+          setState((s) => ({
+            ...s,
+            ui: { started: true, dismissed: false, collapsed: onPhone() },
+          })),
         toggle: (id) =>
           setState((s) => ({
             ...s,

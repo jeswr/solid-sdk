@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 /**
  * The optional local A2A binding in-process: agents run the loopback listener of the official
  * `@a2a-js/sdk` against their AgentHost and dispatch through the runtime transmission boundary.
@@ -8,6 +9,7 @@
  * Denial tests count requests at the PEER's listener (every request, before any check): a
  * sender-side refusal must leave that count at zero — not merely be rejected by the peer.
  */
+
 import {
   chmodSync,
   existsSync,
@@ -22,8 +24,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DEFAULT_LIMITS } from "@jeswr/agent-reference/core/limits";
+import { readJson } from "@jeswr/agent-reference/wire/document";
 import { afterEach, describe, expect, it } from "vitest";
 import { freePort } from "../test-support/free-port.js";
+import { needs } from "../test-support/requires.js";
 import {
   A2A_ACK_MEDIA_TYPE,
   A2A_BINDING,
@@ -212,7 +217,7 @@ async function host(
   return { a, h, listener, dispatcher, posts, logs };
 }
 
-async function until(check: () => boolean, ms = 10_000) {
+async function until(check: () => boolean, ms = 25_000) {
   const end = Date.now() + ms;
   while (!check()) {
     if (Date.now() > end) throw new Error("condition not reached in time");
@@ -256,8 +261,11 @@ function files(dir: string): string[] {
   });
 }
 
+// Budgets raised (22 Nov): in CI these run beside the agent-reference suite and took up to
+// 90% of the old budgets on a fast runner (bead sst-ans.55 tracks making them faster).
 describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
-  it("runs a complete scheduling conversation over A2A, every send through the transmission boundary", async () => {
+  it("runs a complete scheduling conversation over A2A, every send through the transmission boundary", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     const alice = await host(env, "alice");
     const bob = await host(env, "bob");
@@ -299,9 +307,10 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(card.defaultInputModes).toEqual([A2A_ENVELOPE_MEDIA_TYPE]);
     expect(text).not.toContain(env.root);
     expect(text).not.toMatch(/"d"\s*:|private|token"/i);
-  }, 20_000);
+  }, 120_000);
 
-  it("services run without owner private material: separate custody leaves no owner key in any service directory", async () => {
+  it("services run without owner private material: separate custody leaves no owner key in any service directory", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     for (const name of ["alice", "bob", "carol"]) {
       const serviceFiles = files(join(env.root, name));
@@ -319,9 +328,10 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(await cli(["card", "--name", "bob", "--dir", env.root])).toMatchObject({
       actor: IDS.bob[1],
     });
-  }, 20_000);
+  }, 60_000);
 
-  it("refuses unauthenticated, oversized, non-loopback-host and browser requests; only SendMessage", async () => {
+  it("refuses unauthenticated, oversized, non-loopback-host and browser requests; only SendMessage", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     const bob = await host(env, "bob");
     const url = bob.listener.url;
@@ -364,25 +374,22 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     ])
       expect(() => loopbackEndpoint(bad)).toThrow();
     expect(loopbackEndpoint("http://[::1]:4000/a2a/jsonrpc").hostname).toBe("[::1]");
-  }, 20_000);
+  }, 60_000);
 
-  it("verifies carried envelopes like any binding: tamper, wrong audience and replay", async () => {
+  it("verifies carried envelopes like any binding: tamper, wrong audience and replay", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     const alice = await host(env, "alice", { auto: false });
     const bob = await host(env, "bob", { auto: false });
     const carol = await host(env, "carol", { auto: false });
     await propose(alice, "bob");
     const [out] = alice.h.undelivered(IDS.bob[1]);
-    if (out?.wire.format !== "awp-jws-compact/0.1") throw new Error("no signed outbound");
+    if (out?.wire.format !== "awp-jsonld/0.1") throw new Error("no signed outbound");
     const bobPeer = readA2aPeers(alice.a.dir).find((p) => p.actor === IDS.bob[1]);
     if (!bobPeer) throw new Error("bob not pinned");
-    const [h, p, s] = out.wire.jws.split(".");
-    const payload = JSON.parse(Buffer.from(p as string, "base64url").toString());
-    payload.kind = "propose";
-    const tampered = {
-      ...out.wire,
-      jws: `${h}.${Buffer.from(JSON.stringify(payload)).toString("base64url")}.${s}`,
-    };
+    const doc = readJson(out.wire.jsonld);
+    doc.expiresAt = new Date(env.clock.t + HOUR).toISOString();
+    const tampered = { ...out.wire, jsonld: JSON.stringify(doc) };
     expect(await sendEnvelope(bobPeer, { id: `${out.id}-t`, wire: tampered })).toMatchObject({
       kind: "processed",
       ack: { disposition: "rejected", reason: "bad-signature" },
@@ -401,7 +408,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     });
     expect(await sendEnvelope(bobPeer, out)).toMatchObject({ ack: { disposition: "duplicate" } });
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-  }, 20_000);
+  }, 90_000);
 
   describe("send-time authorisation: a denied message never leaves (zero requests at the peer)", () => {
     const denials: [string, (env: Setup, alice: Running) => Promise<void>, string][] = [
@@ -431,7 +438,11 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       ],
     ];
     for (const [what, deny, reason] of denials)
-      it(what, async () => {
+      it(what, async (ctx) => {
+        // The policy case runs the stand-in SPARQ executable as well as the A2A listener.
+        await needs(
+          ...(what.includes("policy") ? (["listen", "spawn"] as const) : (["listen"] as const)),
+        )(ctx);
         const env = await setup({ aliceSparq: what.includes("policy") });
         const alice = await host(env, "alice", { auto: false });
         const bob = await host(env, "bob");
@@ -446,9 +457,10 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
         expect(record(alice, out.id)).toBeUndefined(); // no attempt was even written ahead
         expect(alice.h.undelivered().map((m) => m.id)).toContain(out.id);
         expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-      }, 20_000);
+      }, 60_000);
 
-    it("the owner mandate expired while the message was still valid", async () => {
+    it("the owner mandate expired while the message was still valid", async (ctx) => {
+      await needs("listen")(ctx);
       const env = await setup({ aliceValidityDays: 1 });
       env.clock.t = Date.parse(NOW) + 23 * HOUR;
       const alice = await host(env, "alice", { auto: false });
@@ -461,10 +473,11 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
         expect.objectContaining({ id: out.id, status: "refused", reason: "not-authorised" }),
       ]);
       expect(bob.posts.n).toBe(0);
-    }, 20_000);
+    }, 60_000);
   });
 
-  it("a lost reply is uncertain (not unsent); an identical re-authorised resend is a duplicate — one business effect", async () => {
+  it("a lost reply is uncertain (not unsent); an identical re-authorised resend is a duplicate — one business effect", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     let lose = 0;
     const lossy: typeof fetch = async (input, init) => {
@@ -495,9 +508,10 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     await until(() => alice.a.rt.conversations()[0]?.phase === "completed");
     expect(received(bob.a.dir).filter((r) => r.startsWith("propose:"))).toHaveLength(1);
     expect(Object.keys(bob.a.calendar.data.holds)).toHaveLength(1);
-  }, 20_000);
+  }, 60_000);
 
-  it("an uncertain message whose authority is revoked is not resent and stays uncertain", async () => {
+  it("an uncertain message whose authority is revoked is not resent and stays uncertain", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     let lose = 0;
     const lossy: typeof fetch = async (input, init) => {
@@ -523,9 +537,10 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     ]);
     expect(bob.posts.n).toBe(0);
     expect(record(alice, out.id)?.status).toBe("uncertain"); // never described as unsent
-  }, 20_000);
+  }, 60_000);
 
-  it("connection refused is not-sent; no reply by the deadline is uncertain; later delivery resolves it", async () => {
+  it("connection refused is not-sent; no reply by the deadline is uncertain; later delivery resolves it", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     const bobPeer = readA2aPeers(join(env.root, "alice")).find((p) => p.actor === IDS.bob[1]);
     if (!bobPeer) throw new Error("bob not pinned");
@@ -566,9 +581,10 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       expect.objectContaining({ id: describe.id, transmission: "sent" }),
     ]);
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-  }, 20_000);
+  }, 60_000);
 
-  it("strict acknowledgements: wrong/missing ids, unknown dispositions, extra parts, tasks and garbage never retire a message", async () => {
+  it("strict acknowledgements: wrong/missing ids, unknown dispositions, extra parts, tasks and garbage never retire a message", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
     const bob = await host(env, "bob", { auto: false });
     const bobPeer = readA2aPeers(join(env.root, "alice")).find((p) => p.actor === IDS.bob[1]);
@@ -670,8 +686,12 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       ["garbage", () => "not json"],
       ["an empty result", (j) => ({ ...j, result: {} })],
     ];
+    // Each case redelivers the same message. Space the retries past the receiver's sender
+    // window (CORE-IN-18 limits exact redeliveries per window), as a real dispatcher's backoff would.
+    const retryGap = DEFAULT_LIMITS.senderWindowMs + 1_000;
     for (const [what, fn] of cases) {
       rewrite = fn;
+      env.clock.t += retryGap;
       const r = await alice.dispatcher?.dispatch();
       expect(r?.failed, what).toEqual([
         expect.objectContaining({ id: describe.id, status: "uncertain" }),
@@ -683,6 +703,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       expect(record(alice, describe.id)?.status, what).toBe("uncertain");
     }
     rewrite = undefined;
+    env.clock.t += retryGap;
     const ok = await alice.dispatcher?.dispatch();
     expect(ok?.delivered).toEqual([
       expect.objectContaining({
@@ -692,7 +713,7 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       }),
     ]);
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]); // processed once
-  }, 30_000);
+  }, 90_000);
 
   it("validateAck: the closed vocabulary separates transport refusal, indeterminate and business outcomes", () => {
     const a2aMessageId = "awp-1";
@@ -735,22 +756,27 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     ).toMatchObject({ ok: false });
   });
 
-  it("two agents sending to each other at the same moment do not deadlock", async () => {
+  it("two agents sending to each other at the same moment do not deadlock", async (ctx) => {
+    await needs("listen")(ctx);
     const env = await setup();
-    const alice = await host(env, "alice", { auto: false, deadlineMs: 3_000 });
-    const bob = await host(env, "bob", { auto: false, deadlineMs: 3_000 });
+    // A deadlock holds both sends until the deadline aborts them. The deadline sits well
+    // above a loaded CI runner's normal dispatch time (about 3 s) so only a deadlock reaches it.
+    const deadlineMs = 10_000;
+    const alice = await host(env, "alice", { auto: false, deadlineMs });
+    const bob = await host(env, "bob", { auto: false, deadlineMs });
     await propose(alice, "bob");
     await propose(bob, "alice", "2026-10-21");
     const started = Date.now();
     const [ra, rb] = await Promise.all([alice.dispatcher?.dispatch(), bob.dispatcher?.dispatch()]);
-    expect(Date.now() - started).toBeLessThan(2_500);
+    expect(Date.now() - started).toBeLessThan(deadlineMs - 2_000);
     expect(ra?.delivered).toHaveLength(1);
     expect(rb?.delivered).toHaveLength(1);
     expect(received(alice.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
     expect(received(bob.a.dir)).toEqual([`describe:${A2A_BINDING}`]);
-  }, 20_000);
+  }, 60_000);
 
-  it("mortgage: a disclosure whose owner approval expired while queued is not sent (zero requests)", async () => {
+  it("mortgage: a disclosure whose owner approval expired while queued is not sent (zero requests)", async (ctx) => {
+    await needs("listen")(ctx);
     const root = mkdtempSync(join(tmpdir(), "awp-a2a-mortgage-"));
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     const owners = join(root, "owners");
@@ -773,6 +799,8 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
       "mortgage-consumer",
       "--wallet",
       issuance.wallet,
+      "--issuers",
+      issuance.issuers,
       "--owner-dir",
       owners,
       ...common,
@@ -872,5 +900,5 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     expect(result?.delivered).toEqual([]);
     expect(nb.posts.n).toBe(0);
     expect((nb.h.status().domain as { dataStore: unknown[] }).dataStore).toEqual([]);
-  }, 30_000);
+  }, 90_000);
 });

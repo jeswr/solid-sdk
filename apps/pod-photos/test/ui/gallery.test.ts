@@ -7,6 +7,8 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GalleryAccessError, listGallery } from '../../src/ui/index.js';
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { albumListing } from '../helpers/album-listing.js';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -87,6 +89,18 @@ function statusFetch(status: number): typeof globalThis.fetch {
 }
 
 describe('listGallery', () => {
+  it('reads only photos belonging to the requested folder', async () => {
+    const url = 'https://pod.example/photos/';
+    const fetch = vi.fn(routerFetch({
+      [url]: await albumListing(url, 'https://pod.example:443/photos/aurora.ttl'),
+      [`${url}aurora.ttl`]: AURORA,
+      [`${url}sunset.ttl`]: SUNSET,
+    }));
+    const listing = await listGallery(url, { fetch });
+    expect(listing.photos.map((item) => item.photo.name)).toEqual(['Aurora']);
+    expect(fetch.mock.calls.map(([input]) => String(input))).toEqual([url, `${url}aurora.ttl`]);
+  });
+
   it('lists sub-folders and photos, sorted by name, with thumbnails + dimensions', async () => {
     const fetch = routerFetch({
       'https://pod.example/photos/': ROOT,
@@ -126,6 +140,53 @@ describe('listGallery', () => {
     });
     const listing = await listGallery('https://pod.example/photos/', { fetch });
     expect(listing.photos.map((p) => p.photo.name)).toEqual(['Aurora']);
+  });
+
+  it('reads and offers only direct children of the listed container', async () => {
+    // A container the user can read but does not control may list anything.
+    const foreign = [
+      'https://other.example/x.ttl',
+      'https://other.example/album/',
+      'https://pod.example/private/secret.ttl',
+      'https://pod.example/photos/2026/deep.ttl',
+      'https://pod.example/photos/../private/secret.ttl',
+      'https://pod.example/photos/..',
+      'https://pod.example/photos/./',
+      'https://pod.example/photos/a%2Fb.ttl',
+      'https://pod.example/photos/%2e%2e/private/',
+      'https://pod.example/photos/q.ttl?x=1',
+      'https://pod.example/photos-evil/x.ttl',
+    ];
+    const listing = `
+@prefix ldp: <http://www.w3.org/ns/ldp#> .
+<https://pod.example/photos/> a ldp:Container ;
+  ldp:contains <https://pod.example/photos/2026/>, <https://pod.example/photos/aurora.ttl>,
+    ${foreign.map((url) => `<${url}>`).join(', ')} .
+<https://pod.example/photos/2026/> a ldp:Container .
+<https://other.example/album/> a ldp:Container .
+<https://pod.example/photos/%2e%2e/private/> a ldp:Container .
+<https://pod.example/photos/./> a ldp:Container .
+`;
+    const requested: string[] = [];
+    const inner = routerFetch({
+      'https://pod.example/photos/': listing,
+      'https://pod.example/photos/aurora.ttl': AURORA,
+      // Every foreign URL would answer with a photo if it were ever requested.
+      ...Object.fromEntries(foreign.map((url) => [url, AURORA])),
+    });
+    const fetch = (async (input: string | URL | Request) => {
+      requested.push(String(input));
+      return inner(input);
+    }) as unknown as typeof globalThis.fetch;
+
+    const result = await listGallery('https://pod.example/photos/', { fetch });
+
+    expect(requested).toEqual([
+      'https://pod.example/photos/',
+      'https://pod.example/photos/aurora.ttl',
+    ]);
+    expect(result.folders).toEqual([{ url: 'https://pod.example/photos/2026/', name: '2026' }]);
+    expect(result.photos.map((p) => p.url)).toEqual(['https://pod.example/photos/aurora.ttl']);
   });
 
   it('returns an empty listing for a container with no children', async () => {
@@ -169,6 +230,13 @@ describe('listGallery', () => {
     await expect(
       listGallery('https://pod.example/photos/', { fetch, signal: controller.signal }),
     ).rejects.toMatchObject({ name: 'AbortError' });
+  });
+
+  it('preserves the reason when cancelled before starting', async () => {
+    const reason = new Error('navigation superseded');
+    await expect(
+      listGallery('https://pod.example/photos/', { signal: AbortSignal.abort(reason) }),
+    ).rejects.toBe(reason);
   });
 
   it('aborts the photo walk when the signal trips mid-walk', async () => {
@@ -229,3 +297,39 @@ const MIXED_ROOT = `
 <https://pod.example/photos/note.ttl> a ldp:Resource .
 <https://pod.example/photos/missing.ttl> a ldp:Resource .
 `;
+
+it('cancels a container read even when the listing is empty', async () => {
+  const controller = new AbortController();
+  const url = 'https://pod.example/photos/empty/';
+  const fetch: typeof globalThis.fetch = async () => {
+    controller.abort();
+    return turtleResponse(url, EMPTY);
+  };
+  await expect(listGallery(url, { fetch, signal: controller.signal })).rejects.toMatchObject({
+    name: 'AbortError',
+  });
+});
+
+it('forwards cancellation to both reads and stops at a failed child', async () => {
+  const controller = new AbortController();
+  const reason = new Error('Leaving gallery');
+  const url = 'https://pod.example/photos/';
+  const signals: (AbortSignal | null | undefined)[] = [];
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    signals.push(init?.signal);
+    if (String(input) === url) return turtleResponse(url, ROOT);
+    controller.abort(reason);
+    return statusResponse(String(input), 404);
+  };
+  await expect(listGallery(url, { fetch, signal: controller.signal })).rejects.toBe(reason);
+  expect(signals).toEqual([controller.signal, controller.signal]);
+});
+
+it('propagates transport cancellation even without a caller signal', async () => {
+  const url = 'https://pod.example/photos/';
+  const fetch: typeof globalThis.fetch = async (input) => {
+    if (String(input) === url) return turtleResponse(url, ROOT);
+    throw new DOMException('Cancelled by transport', 'AbortError');
+  };
+  await expect(listGallery(url, { fetch })).rejects.toMatchObject({ name: 'AbortError' });
+});

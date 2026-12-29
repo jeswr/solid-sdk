@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { DataFactory, Store } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import { describe, expect, it, vi } from "vitest";
@@ -9,6 +10,7 @@ import {
   mapContacts,
   writeMessage,
 } from "../src/apps/contacts/state/controller";
+import { type Intent, IntentJournal } from "../src/apps/contacts/state/journal";
 import {
   ALICE,
   BOOK,
@@ -46,7 +48,7 @@ async function controllerSetup() {
   return { controller, pod, errors, storage };
 }
 describe("Contacts reads and discovery", () => {
-  it("bounds per-person reads to six while preserving index order", async () => {
+  it("bounds per-person reads to twelve while preserving index order", async () => {
     let active = 0;
     let max = 0;
     const result = await mapContacts(
@@ -58,7 +60,7 @@ describe("Contacts reads and discovery", () => {
         return i * 2;
       },
     );
-    expect(max).toBe(6);
+    expect(max).toBe(12);
     expect(result).toEqual(Array.from({ length: 20 }, (_, i) => i * 2));
     expect(await mapContacts([], async (x) => x)).toEqual([]);
     await expect(
@@ -109,22 +111,31 @@ describe("Contacts reads and discovery", () => {
     expect(controller.getSnapshot().data.book?.url).toBe(BOOK);
   });
   it("does not turn unreadable discovery or book documents into empty books", async () => {
-    const { controller, pod } = await controllerSetup();
+    const { controller, pod, storage } = await controllerSetup();
     for (const url of [INDEX, BOOK, ALICE]) {
       pod.fail = (target) => (target === url ? new Response(null, { status: 403 }) : undefined);
+      const opened = new ContactsController(pod.fetch, ROOT, WEBID, vi.fn(), () => storage);
+      await opened.refresh();
+      expect(opened.getSnapshot().status).toBe("error");
+      expect(opened.getSnapshot().data.people).toEqual([]);
+      // Contacts already shown stay, with a note that they may be out of date.
       await controller.refresh();
-      expect(controller.getSnapshot().status).toBe("error");
-      expect(controller.getSnapshot().data.people).toEqual([]);
+      expect(controller.getSnapshot()).toMatchObject({
+        status: "ready",
+        refreshError: { status: 403 },
+      });
+      expect(controller.getSnapshot().data.people).toHaveLength(1);
     }
     pod.fail = undefined;
     await controller.refresh();
     expect(controller.getSnapshot().status).toBe("ready");
+    expect(controller.getSnapshot().refreshError).toBeUndefined();
     pod.seed(
       `${ROOT}profile/card`,
       `@prefix solid: <http://www.w3.org/ns/solid/terms#>. <#me> solid:privateTypeIndex <https://evil.example/index>.`,
     );
     await controller.refresh();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().refreshError).toBeDefined();
     expect(pod.requests.some((r) => r.url.includes("evil.example"))).toBe(false);
   });
   it("fences stale successful and failed refreshes", async () => {
@@ -262,7 +273,7 @@ describe("Contacts optimistic conditional mutations", () => {
     expect((await controller.model.loadGroup(FRIENDS)).data.members).toContain(`${ALICE}#this`);
     expect(pod.writes.filter((r) => r.url === ALICE && r.method === "PUT")).toEqual([]);
   });
-  it("retains recovery through a failed repair and retries it before rendering the list", async () => {
+  it("retains recovery through a failed repair, says so, and retries it on the next load", async () => {
     const { controller, pod } = await controllerSetup();
     let removedIndex = false;
     pod.fail = (url, method) => {
@@ -273,7 +284,7 @@ describe("Contacts optimistic conditional mutations", () => {
       return url === ALICE && method === "DELETE" ? new Response(null, { status: 503 }) : undefined;
     };
     await expect(controller.delete(`${ALICE}#this`)).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot()).toMatchObject({ status: "ready", unfinished: ["“Alice”"] });
     pod.fail = undefined;
     await controller.refresh();
     expect(controller.getSnapshot().status).toBe("ready");
@@ -359,7 +370,7 @@ describe("Contacts optimistic conditional mutations", () => {
     pod.fail = (url, method) =>
       url === PEOPLE && method === "PUT" ? new Response(null, { status: 503 }) : undefined;
     await expect(controller.restore(person, [`${FRIENDS}#this`])).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot().unfinished).toEqual(["“Alice”"]);
     expect(
       isomorphic([...(await controller.model.loadContact(ALICE)).dataset], [...person.dataset]),
     ).toBe(true);
@@ -419,12 +430,14 @@ describe("Contacts optimistic conditional mutations", () => {
     ).rejects.toBeInstanceOf(PartialWriteError);
     expect(controller.getSnapshot().data.people[0]?.data.name).toBe("Persisted person");
   });
-  it("clears stale data when reconciliation is unreadable and supports retry", async () => {
+  it("keeps showing a saved change when the contacts cannot be read again, and supports retry", async () => {
     const { controller, pod } = await controllerSetup();
     pod.fail = (url, method) =>
-      url === BOOK && method === "GET" ? new Response(null, { status: 503 }) : undefined;
-    await expect(controller.update(`${ALICE}#this`, { note: "Saved" })).rejects.toThrow();
-    expect(controller.getSnapshot().status).toBe("error");
+      url === ALICE && method === "GET" ? new Response(null, { status: 503 }) : undefined;
+    await controller.update(`${ALICE}#this`, { note: "Saved" });
+    expect(controller.getSnapshot().status).toBe("ready");
+    expect(controller.getSnapshot().refreshError).toBeDefined();
+    expect(controller.getSnapshot().data.people[0]?.data.note).toBe("Saved");
     expect(controller.getSnapshot().saving).toBe(false);
     pod.fail = undefined;
     await controller.refresh();
@@ -445,26 +458,33 @@ describe("Contacts optimistic conditional mutations", () => {
     );
     pod.files.delete(BOOK);
     await controller.refresh();
+    const writes = pod.writes.length;
+    // Its lists are still there and not empty: they are neither taken over nor replaced.
     await expect(controller.create({ name: "Missing book" })).rejects.toThrow(
-      "Create an address book first",
+      "An existing contacts index is not empty.",
     );
+    expect(pod.writes).toHaveLength(writes);
   });
-  it("creates and registers a missing book and can retry registration after a partial operation", async () => {
-    const { controller, pod } = await controllerSetup();
+  // A failed registration used to stop the setup with a message and a "Retry registration" step.
+  it("creates a missing book although it can't be registered yet, and registers it on the next visit", async () => {
+    const { controller, pod, errors, storage } = await controllerSetup();
     pod.files.delete(BOOK);
     pod.files.delete(PEOPLE);
     pod.files.delete(`${ROOT}contacts/groups.ttl`);
+    pod.seed(INDEX, "<> a <http://www.w3.org/ns/solid/terms#TypeIndex>.");
     await controller.refresh();
     pod.fail = (url, method) =>
       url === INDEX && method === "PUT" ? new Response(null, { status: 412 }) : undefined;
-    await expect(controller.createBook()).rejects.toThrow();
+    await controller.createBook();
     expect(controller.getSnapshot().status).toBe("ready");
     expect(controller.getSnapshot().data.registrationPending).toBe(true);
     expect(pod.files.has(BOOK)).toBe(true);
     pod.fail = undefined;
-    await controller.createBook();
-    expect(pod.files.get(INDEX)?.body).toContain("contacts-");
-    expect(controller.getSnapshot().data.registrationPending).toBe(false);
+    const next = new ContactsController(pod.fetch, ROOT, WEBID, errors, () => storage);
+    await next.refresh();
+    await vi.waitFor(() => expect(pod.files.get(INDEX)?.body).toContain("contacts-"));
+    await vi.waitFor(() => expect(next.getSnapshot().data.registrationPending).toBe(false));
+    expect(errors).not.toHaveBeenCalled();
   });
   it.each([
     GROUPS,
@@ -518,6 +538,89 @@ describe("Contacts optimistic conditional mutations", () => {
     ).toHaveLength(1);
     expect(pod.files.has(PM)).toBe(false);
   });
+  it("reports refused access when a move cannot be verified", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) =>
+      url === PM && method === "DELETE" ? new Response(null, { status: 403 }) : undefined;
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(errors).toHaveBeenCalledWith("You don't have access to move this contact.");
+    expect(pod.files.has(PM)).toBe(true);
+  });
+  it.each([
+    [403, "You don't have access to move this contact."],
+    [507, "“Pat Morgan” wasn't moved: your storage is full."],
+  ] as const)("reports a refused copy (%i) and leaves the original alone", async (status, text) => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) =>
+      method === "PUT" && url.includes("/people/") ? new Response(null, { status }) : undefined;
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(errors).toHaveBeenCalledWith(text);
+    expect(pod.files.has(PM)).toBe(true);
+    expect(pod.writes.some(({ method }) => method === "DELETE")).toBe(false);
+  });
+  it.each([
+    403, 503,
+  ])("keeps a move unconfirmed when checking the original returns %i", async (status) => {
+    const { controller, pod, errors } = await controllerSetup();
+    const load = controller.model.loadFlatContacts.bind(controller.model);
+    const read = vi
+      .spyOn(controller.model, "loadFlatContacts")
+      .mockImplementationOnce(load)
+      .mockRejectedValue({ status });
+    pod.fail = (url, method) => {
+      if (url === PM && method === "DELETE") {
+        pod.files.delete(PM);
+        throw new TypeError("No response");
+      }
+      return undefined;
+    };
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(
+      controller.getSnapshot().data.people.filter((p) => p.data.name === "Pat Morgan"),
+    ).toHaveLength(1);
+    if (status === 403)
+      expect(errors).toHaveBeenCalledWith("You don't have access to check the original contact.");
+    else expect(errors).not.toHaveBeenCalled();
+  });
+  it("explains a refusal to reload after a lost deletion reply", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    let lost = false;
+    pod.fail = (url, method) => {
+      if (url !== PM) return;
+      if (method === "DELETE") {
+        lost = true;
+        pod.files.delete(PM);
+        throw new TypeError("No response");
+      }
+      if (lost) return new Response(null, { status: 403 });
+    };
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(errors).toHaveBeenCalledWith("You don't have access to check this move.");
+    expect(pod.files.has(PM)).toBe(false);
+  });
+  it.each([
+    "unlisted",
+    "different",
+    "unreadable",
+  ])("doesn't count the disappearance of the original as a move when the copy is %s", async (problem) => {
+    const { controller, pod } = await controllerSetup();
+    const index = pod.files.get(PEOPLE) as { body: string };
+    const unrelated = pod.files.get(ALICE) as { body: string };
+    pod.fail = (url, method) => {
+      if (url !== PM || method !== "DELETE") return;
+      const copy = pod.writes.find((request) => request.url.includes("/people/")) as {
+        url: string;
+      };
+      pod.files.delete(PM);
+      if (problem === "unlisted") pod.seed(PEOPLE, index.body);
+      if (problem === "different") pod.seed(copy.url, unrelated.body);
+      if (problem === "unreadable") pod.files.delete(copy.url);
+      throw new TypeError("No response");
+    };
+    expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
+    expect(pod.files.has(PM)).toBe(false);
+  });
   it("keeps a changed migration source safe and resumes an unstarted destination", async () => {
     const { controller, pod } = await controllerSetup();
     let first = true;
@@ -531,7 +634,10 @@ describe("Contacts optimistic conditional mutations", () => {
     };
     expect(await controller.migrate()).toEqual({ moved: 0, failed: 1 });
     await controller.refresh();
-    expect(controller.getSnapshot().status).toBe("error");
+    expect(controller.getSnapshot()).toMatchObject({
+      status: "ready",
+      unfinished: ["“Pat Morgan”"],
+    });
     pod.seed(
       PM,
       `${pod.files.get(PM)?.body}\n<#it> <https://example.org/changed> "new data".`,
@@ -591,5 +697,195 @@ describe("Contacts optimistic conditional mutations", () => {
     ).toContain("changed elsewhere");
     expect(writeMessage(new Error("secret"))).not.toContain("secret");
     expect(writeMessage(new ContactsWriteError(500, "secret", null))).toContain("Could not save");
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("Contacts people index names", () => {
+  const index = (pod: { files: Map<string, { body: string }> }) =>
+    pod.files.get(PEOPLE)?.body ?? "";
+  it("repairs the index name an edit left stale when only the contact was saved", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) =>
+      method === "PUT" && url === PEOPLE ? new Response(null, { status: 503 }) : undefined;
+    await expect(controller.update(`${ALICE}#this`, { name: "Alicia" })).rejects.toThrow();
+    expect(pod.files.get(ALICE)?.body).toContain("Alicia");
+    // The repair failed too (same refusal), and was not reported: the edit's error is enough.
+    expect(errors).toHaveBeenCalledOnce();
+    expect(pod.files.get(PEOPLE)?.body).not.toContain("Alicia");
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(pod.files.get(PEOPLE)?.body).toContain("Alicia"));
+    expect(errors).toHaveBeenCalledOnce();
+    // Nothing left to repair: a later load writes nothing.
+    const writes = pod.writes.length;
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pod.writes).toHaveLength(writes);
+    expect(controller.getSnapshot().data.people[0]?.data.name).toBe("Alicia");
+  });
+  it("repairs a stale name right after the failed edit's reload when the index accepts it", async () => {
+    const { controller, pod } = await controllerSetup();
+    let refused = false;
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE || refused) return undefined;
+      refused = true;
+      return new Response(null, { status: 503 });
+    };
+    await expect(controller.update(`${ALICE}#this`, { name: "Ally" })).rejects.toThrow();
+    await vi.waitFor(() => expect(index(pod)).toContain("Ally"));
+  });
+  it("never blanks an index name for a document without one", async () => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace(/vcard:fn "Alice"[;.]?/, ""));
+    const writes = pod.writes.length;
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pod.writes).toHaveLength(writes);
+    expect(index(pod)).toContain("Alice");
+  });
+  it("stops repairing an index the pod forbids (403), but retries other failures", async () => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    let tries = 0;
+    let answer = 503;
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE) return undefined;
+      tries++;
+      return new Response(null, { status: answer });
+    };
+    await controller.refresh();
+    await vi.waitFor(() => expect(tries).toBe(1));
+    answer = 403;
+    await controller.refresh();
+    await vi.waitFor(() => expect(tries).toBe(2));
+    await controller.refresh();
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(tries).toBe(2);
+    expect(index(pod)).not.toContain("Renamed");
+  });
+  it("keeps repairing after a 401, which may be a session that expired", async () => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    let tries = 0;
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE) return undefined;
+      tries++;
+      return new Response(null, { status: 401 });
+    };
+    await controller.refresh();
+    await vi.waitFor(() => expect(tries).toBe(1));
+    pod.fail = undefined;
+    await controller.refresh();
+    await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
+  });
+  it("waits while any tab has a contacts change in progress, then repairs", async () => {
+    const { controller, pod } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    // Another tab journals a change while this load reads the contact.
+    let pending = false;
+    const list = IntentJournal.prototype.list;
+    const spy = vi.spyOn(IntentJournal.prototype, "list").mockImplementation(function (
+      this: IntentJournal,
+    ) {
+      return pending ? [{ id: "other-tab" } as Intent] : list.call(this);
+    });
+    pod.fail = (url, method) => {
+      if (method === "GET" && url === ALICE) pending = true;
+      return undefined;
+    };
+    const writes = pod.writes.length;
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pod.writes).toHaveLength(writes);
+    pod.fail = undefined;
+    pending = false;
+    await controller.refresh();
+    await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
+    spy.mockRestore();
+  });
+  it("checks for changes in progress and repairs under the journal's lock (r11 L2)", async () => {
+    const { controller, pod, storage } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    // Another tab holds the journal while this load reads the contact, and journals a change.
+    const other = new IntentJournal(WEBID, BOOK, vi.fn(), () => storage);
+    const intent = { id: "other-tab", bookUrl: BOOK } as Intent;
+    let release = () => {};
+    let held: Promise<void> | undefined;
+    pod.fail = (url, method) => {
+      if (method !== "GET" || url !== ALICE || held) return undefined;
+      held = other.lock(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+          }),
+      );
+      return undefined;
+    };
+    const writes = pod.writes.length;
+    const refreshing = controller.refresh();
+    await vi.waitFor(() => expect(held).toBeDefined());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    other.put(intent);
+    release();
+    await held;
+    await refreshing;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(pod.writes).toHaveLength(writes);
+    expect(index(pod)).not.toContain("Renamed");
+    pod.fail = undefined;
+    other.remove(intent);
+    await controller.refresh();
+    await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
+  });
+  it("treats an edit as saved when its index write meets an index that already has the name", async () => {
+    const { controller, pod, errors } = await controllerSetup();
+    pod.fail = (url, method) => {
+      if (method !== "PUT" || url !== PEOPLE) return undefined;
+      pod.fail = undefined;
+      // A name repair (or another tab) wrote the same name in between.
+      pod.seed(PEOPLE, index(pod).replace('"Alice"', '"Alicia"'), '"repaired"');
+      return new Response(null, { status: 412 });
+    };
+    await controller.update(`${ALICE}#this`, { name: "Alicia" });
+    expect(errors).not.toHaveBeenCalled();
+    expect(controller.getSnapshot().data.people[0]?.data.name).toBe("Alicia");
+  });
+  it.each([
+    ["another name", () => new Response(null, { status: 412 }), true],
+    ["an unreadable index", () => new Response(null, { status: 412 }), false],
+    [
+      "no answer",
+      () => {
+        throw new TypeError("Failed to fetch");
+      },
+      true,
+    ],
+  ] as const)("still reports an edit whose index write failed with %s", async (_, answer, readable) => {
+    const { controller, pod, errors } = await controllerSetup();
+    let put = false;
+    pod.fail = (url, method) => {
+      if (url !== PEOPLE) return undefined;
+      if (method === "PUT") {
+        put = true;
+        return answer();
+      }
+      return put && !readable ? new Response(null, { status: 500 }) : undefined;
+    };
+    await expect(controller.update(`${ALICE}#this`, { name: "Alicia" })).rejects.toThrow();
+    expect(errors).toHaveBeenCalledOnce();
+  });
+  it("never writes the index from the copy saved on this device", async () => {
+    const { pod, controller } = await controllerSetup();
+    pod.seed(ALICE, (pod.files.get(ALICE)?.body ?? "").replace('"Alice"', '"Renamed"'));
+    controller.setOnline(false);
+    const writes = pod.writes.length;
+    await controller.refresh();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(pod.writes).toHaveLength(writes);
+    controller.setOnline(true);
+    await controller.refresh();
+    await vi.waitFor(() => expect(index(pod)).toContain("Renamed"));
   });
 });

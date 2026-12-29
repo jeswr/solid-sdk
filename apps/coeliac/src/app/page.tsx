@@ -1,6 +1,8 @@
-// AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
-import { HomeScreen } from "@/components/home-screen";
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+import { LeaveForSuite } from "@/components/leave-for-suite";
 
 export default function Home() {
-  return <HomeScreen />;
+  return <LeaveForSuite />;
 }

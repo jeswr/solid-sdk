@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 import { verifyApproval } from "@jeswr/agent-mandate/approval";
 import { verifyControlStatement } from "@jeswr/agent-mandate/control";
 import { createWebIdKeyResolver } from "@jeswr/solid-vc";
@@ -27,7 +28,12 @@ export function createAgentVerifier(session: ProfileSession, now = () => new Dat
       return result.valid ? "verified" : { invalid: result.reason };
     },
     async verifyControl(document: string, id: string): Promise<Verification> {
-      const result = await verifyControlStatement(document, { ...options(), id });
+      // An account limit stands after its expiry; readers fold it with foldBindingControls.
+      const result = await verifyControlStatement(document, {
+        ...options(),
+        id,
+        lapsedLimits: true,
+      });
       return result.valid ? "verified" : { invalid: result.reason };
     },
   };

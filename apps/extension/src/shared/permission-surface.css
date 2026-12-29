@@ -60,7 +60,7 @@ body {
   font: inherit;
   overflow-wrap: anywhere;
 }
-.permission-surface select { display: block; width: 100%; margin: var(--space-2) 0 var(--space-4); }
+.permission-surface select { display: block; width: 100%; margin: var(--space-2) 0 var(--space-4); overflow: hidden; text-overflow: ellipsis; }
 .permission-surface button { cursor: pointer; }
 .permission-surface button:hover { background: var(--surface-2); }
 .permission-surface button:disabled { cursor: default; color: var(--foreground-muted); }
@@ -122,6 +122,23 @@ body {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-3);
   margin-top: var(--space-6);
+}
+/* The decision, and how much it covers, stays in view while the details scroll under it. */
+@media (min-height: 480px) {
+  .permission-surface .decision {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-block: var(--space-3);
+    margin-bottom: calc(-1 * var(--space-4));
+    border-top: 1px solid var(--border);
+    background: var(--background);
+  }
+  .permission-surface .decision > * { margin-block: 0; }
+  .permission-surface .decision .actions { margin-top: var(--space-2); }
+  .permission-surface .decision .error { margin-top: var(--space-2); }
+  /* A focused choice is never left behind it. */
+  html:has(.decision) { scroll-padding-bottom: calc(var(--space-16) + var(--space-16)); }
 }
 /* Equal size, border and fill for both decisions, scoped to these surfaces. */
 .permission-surface .actions button { padding: var(--space-2) var(--space-4); }

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY Claude Opus 5.5
 /**
  * §3 page-driven proactive warmer.
  *
@@ -386,8 +387,9 @@ describe('warmer: ACL-aware pruning', () => {
       [root]: () => container([child], { 'wac-allow': allow }),
       [child]: () => turtle('<> a <#Doc> .'),
     });
-    // Exercise the public StorageClient boundary: it exposes user modes only.
-    expect((await storage.head(root)).allow?.read).toBe(false);
+    // Exercise the public StorageClient boundary: a WAC-Allow whose user group grants no more than
+    // public may describe an anonymous caller, so the user's modes are unknown (null).
+    expect((await storage.head(root)).allow).toBeNull();
     const result = await warm(WEBID, { storage }, resolveBudget(), '', { seeds: [root] });
     expect(result.warmed).toBe(2);
     expect(result.visits.some((visit) => visit.url === child && !visit.skipped)).toBe(true);

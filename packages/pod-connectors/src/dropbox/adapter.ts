@@ -51,15 +51,28 @@ export const dropboxAdapter: IntegrationAdapter = {
   fixtures: () => DROPBOX_FIXTURES,
 
   async import(ctx: ImportContext): Promise<ImportOutcome> {
+    const budget = ctx.budget;
     const skipped = new SkipCounter();
     ctx.progress({ label: "Listing your files…", done: 0, total: 2 });
     const first: DropboxListFolderAnswer = ctx.cursor
-      ? await postJson(ID, ctx.api, `${API}/files/list_folder/continue`, { cursor: ctx.cursor })
-      : await postJson(ID, ctx.api, `${API}/files/list_folder`, {
-          path: "",
-          recursive: true,
-          limit: 500,
-        });
+      ? await postJson(
+          ID,
+          ctx.api,
+          `${API}/files/list_folder/continue`,
+          { cursor: ctx.cursor },
+          undefined,
+        )
+      : await postJson(
+          ID,
+          ctx.api,
+          `${API}/files/list_folder`,
+          {
+            path: "",
+            recursive: true,
+            limit: 500,
+          },
+          undefined,
+        );
 
     const doc = ctx.resolve("documents/files.ttl");
     const dataset = ctx.cursor ? copyDataset(await ctx.read("documents/files.ttl")) : new Store();
@@ -69,6 +82,7 @@ export const dropboxAdapter: IntegrationAdapter = {
 
     let answer = first;
     for (;;) {
+      budget.items(arr(answer?.entries).length);
       for (const entry of arr(answer?.entries)) {
         if (!entry) {
           skipped.skip();
@@ -108,9 +122,15 @@ export const dropboxAdapter: IntegrationAdapter = {
       }
       if (!answer.has_more) break;
       pagination.next(answer.cursor);
-      answer = await postJson(ID, ctx.api, `${API}/files/list_folder/continue`, {
-        cursor: answer.cursor,
-      });
+      answer = await postJson(
+        ID,
+        ctx.api,
+        `${API}/files/list_folder/continue`,
+        {
+          cursor: answer.cursor,
+        },
+        undefined,
+      );
     }
 
     ctx.progress({ label: "Saving your file index…", done: 1, total: 2 });
@@ -172,6 +192,7 @@ class FileIndex {
     if (path) {
       for (const ancestor of pathAncestors(path)) {
         const node = this.paths.get(ancestor);
+        /* v8 ignore next -- @preserve: an indexed subject is in every ancestor node of its path, so each exists */
         if (!node) continue;
         node.exact.delete(subject);
         node.subtree.delete(subject);

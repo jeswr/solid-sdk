@@ -58,7 +58,7 @@ it("owner-only creation keeps an empty protected placeholder when its PUT has no
   const url = `${PRIVATE}index`;
   const client = createSolidDriveClient({ storageUrl: ROOT, fetch: f.fetch, webId: OWNER });
   f.after(async (target, method, response) => {
-    if (target === url && method === "PUT" && response.ok) response.headers.delete("etag");
+    if (target === url && (method === "PUT" || method === "GET")) response.headers.delete("etag");
     return response;
   });
   await expect(
@@ -96,8 +96,9 @@ it.each([
       method === "GET" &&
       response.ok &&
       (timing === "before" ? previousRead && !uploaded : uploaded) &&
-      ++bindingReads === 2
+      ++bindingReads === 1
     ) {
+      // The binding has just read the old policy, so only the separate check can see this one.
       widened = true;
       f.policies.set(`${url}.policy`, await aclBody(url, true));
     }

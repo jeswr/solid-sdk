@@ -173,6 +173,59 @@ describe("deriveFeatures: one case per ADR-002 mapping row", () => {
     });
   });
 
+  test("realtimeCollab: carries only a single usable roomTemplate (sst-am9b)", () => {
+    const Y = `${SSD_NS}y-protocol-v1`;
+    const crdt = (
+      extra: Record<string, unknown> | undefined,
+      endpoint = `${SOLID_ROOT}.sync/tickets`,
+    ) =>
+      deriveFeatures(
+        solid(
+          [{ type: [SSD.CrdtSyncService], endpoint, conformsTo: [Y], extra } as ServiceEntry],
+          [],
+          {
+            root: new URL(endpoint).origin + "/",
+            id: new URL(endpoint).origin + "/",
+          },
+        ),
+      ).realtimeCollab;
+    const room = "wss://pod.example/.sync/rooms/{room}";
+    expect(crdt({ [`${SSD_NS}roomTemplate`]: room })).toEqual({
+      state: "available",
+      evidence: `solid-description:CrdtSyncService:${SOLID_ROOT}.sync/tickets`,
+      detail: { endpoint: `${SOLID_ROOT}.sync/tickets`, protocols: [Y], roomTemplate: room },
+    });
+    // Compact keys, repeats of one value and a loopback ws: relay for an http: loopback pod.
+    expect(crdt({ roomTemplate: [room, room] }).detail.roomTemplate).toBe(room);
+    expect(crdt({ "ssd:roomTemplate": room }).detail.roomTemplate).toBe(room);
+    expect(
+      crdt({ roomTemplate: "ws://localhost/rooms/{room}" }, "http://localhost/.sync/tickets").detail
+        .roomTemplate,
+    ).toBe("ws://localhost/rooms/{room}");
+    for (const [extra, endpoint] of [
+      [undefined, undefined],
+      [{}, undefined],
+      [{ roomTemplate: [room, "wss://pod.example/other/{room}"] }, undefined],
+      [{ roomTemplate: 42 }, undefined],
+      [{ roomTemplate: "wss://pod.example/.sync/rooms/" }, undefined],
+      [{ roomTemplate: "/.sync/rooms/{room}" }, undefined],
+      [{ roomTemplate: "https://pod.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "ws://pod.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "ws://localhost/rooms/{room}" }, undefined],
+      [{ roomTemplate: "ws://pod.example/rooms/{room}" }, "http://pod.example/t"],
+      [{ roomTemplate: "wss://relay.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "wss://user:pw@pod.example/rooms/{room}" }, undefined],
+      [{ roomTemplate: "wss://pod.example/rooms/{room}?x=1" }, undefined],
+      [{ roomTemplate: "wss://pod.example/rooms/{room}#f" }, undefined],
+      [{ roomTemplate: "wss://pod.example:99999/rooms/{room}" }, undefined],
+      [{ "urn:other#roomTemplate": room }, undefined],
+    ] as [Record<string, unknown> | undefined, string | undefined][]) {
+      const found = crdt(extra, endpoint);
+      expect(found.state, JSON.stringify(extra)).toBe("available");
+      expect(found.detail, JSON.stringify(extra)).not.toHaveProperty("roomTemplate");
+    }
+  });
+
   test("serverSearch: SparqlQueryService on Solid (ACQ) and LWS, else unknown", () => {
     const sparql = {
       type: [SSD.SparqlQueryService],
@@ -283,10 +336,40 @@ describe("deriveFeatures: one case per ADR-002 mapping row", () => {
       evidence: "header:Link",
       detail: { model: "acp" },
     });
-    expect(deriveFeatures(solid(), probe({ aclLink: `${SOLID_ROOT}.acl` })).accessControl).toEqual({
+    const acl = (aclLinkType?: "acr" | "acl" | "unverified" | "ambiguous") =>
+      deriveFeatures(
+        solid(),
+        probe({
+          aclLink: `${SOLID_ROOT}.acl`,
+          wacAllow: { user: ["read"], public: [] },
+          ...(aclLinkType && { aclLinkType }),
+        }),
+      ).accessControl;
+    expect(acl("acl")).toEqual({
       state: "available",
       evidence: "header:Link",
       detail: { model: "wac" },
+    });
+    // sst-2c9b: a rel="acl" target that answered as an ACP ACR (CSS 7.2) is ACP.
+    expect(acl("acr")).toEqual({
+      state: "available",
+      evidence: "header:Link",
+      detail: { model: "acp" },
+    });
+    // The classification only adds certainty: an unverified or unclassified single rel="acl"
+    // keeps the WAC reading it always had.
+    for (const type of ["unverified", undefined] as const) {
+      expect(acl(type)).toEqual({
+        state: "available",
+        evidence: "header:Link",
+        detail: { model: "wac" },
+      });
+    }
+    // Several distinct rel="acl" targets decide no model, and WAC-Allow does not settle them.
+    expect(acl("ambiguous")).toEqual({
+      state: "unknown",
+      evidence: "header:Link",
+      detail: { model: "none" },
     });
     expect(
       deriveFeatures(solid(), probe({ wacAllow: { user: ["read"], public: [] } })).accessControl,

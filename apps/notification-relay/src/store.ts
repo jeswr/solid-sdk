@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 
 import type { PushState } from "./push-state.js";
 
@@ -12,11 +13,44 @@ export interface RelayStore {
    * deterministic, has no I/O, and must not retain state references. Backends may rerun
    * it: Redis can WATCH a versioned snapshot and commit it with MULTI/EXEC, retrying
    * conflicts (or implement equivalent operations with Lua). Throws roll back.
+   *
+   * Use only the Map methods on the state maps, and do not clone them, pass them to
+   * `structuredClone`, or call `Map.prototype` methods on them with `.call`: a backend may
+   * hand the callback lazily loaded maps whose overridden methods load records on demand,
+   * and reading a map's internal slots directly bypasses those loads (the Redis store's
+   * `RecordMap`).
    */
   transaction<T>(operation: (state: PushState) => T): Promise<T>;
 }
 
-/** Share one instance between local relays; independent processes need a shared backend. */
+/** A replay-store failure (not a replay), surfaced so routes can answer 503 rather than 401. */
+export class StoreUnavailableError extends Error {
+  constructor(options?: ErrorOptions) {
+    super("Relay store unavailable", options);
+    this.name = "StoreUnavailableError";
+  }
+}
+
+/**
+ * Wrap a store's replay reservation so its failures are distinguishable from verification
+ * failures once they pass through a verifier that rejects on both (sst-qjfg).
+ */
+export function tagReplayFailures(store: RelayStore): Pick<RelayStore, "insertIfAbsent"> {
+  return {
+    async insertIfAbsent(key, ttlMs) {
+      try {
+        return await store.insertIfAbsent(key, ttlMs);
+      } catch (cause) {
+        throw new StoreUnavailableError({ cause });
+      }
+    },
+  };
+}
+
+/**
+ * Share one instance between local relays; independent processes need the shared backend
+ * (`RedisRelayStore` in redis-store.ts). Both pass the contract in test/store-contract.ts.
+ */
 export class InMemoryRelayStore implements RelayStore {
   private state: PushState = { installations: new Map(), registrations: new Map() };
 

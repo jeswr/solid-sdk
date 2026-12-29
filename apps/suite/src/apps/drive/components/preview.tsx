@@ -1,9 +1,11 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
+import { imageBlobUrl, mediaBlobUrl, pdfBlobUrl } from "@jeswr/suite-ui/blob-url";
 /**
  * File preview (04-drive §2.7, §4.6): the full-screen preview dialog over a
  * listing (←/→ step through the folder's files) and the same viewer as a page
@@ -20,7 +22,6 @@ import {
   IconButton,
   Skeleton,
 } from "@jeswr/suite-ui";
-import { OnlineGate } from "@jeswr/suite-ui/sync";
 import type { Quad } from "@rdfjs/types";
 import {
   ArrowLeft,
@@ -29,7 +30,10 @@ import {
   Download,
   FileText,
   Info,
+  Music,
+  Presentation,
   Star,
+  Table2,
   X,
 } from "lucide-react";
 import Link from "next/link";
@@ -44,32 +48,52 @@ import {
 } from "react";
 import { encodeRef } from "@/lib/refs";
 import { AppHeading } from "@/shell/app-frame";
+import { useOnline } from "@/shell/lib/use-online";
+import type { PodSession } from "../../../lib/session/pod-session";
 import type { DriveClient, DriveItem } from "../lib/client/client";
+import { whenMade } from "../lib/client/source-operations";
 import { resolveContentType } from "../lib/files/resolve-content-type";
 import { decodePreviewText } from "../lib/files/text";
-import { parseCsvPreview, previewKind } from "../lib/view/view";
+import { indentJson } from "../lib/preview/json";
+import type { ZipEntry } from "../lib/preview/zip";
+import { formatSize, type PreviewKind, parseCsvPreview, previewKind } from "../lib/view/view";
 import { useDrive } from "../state/drive-context";
 import { useOpenWithDocs } from "../state/open-with-docs";
+import { useOpenWithMusic } from "../state/open-with-music";
+import { useOpenWithSheets } from "../state/open-with-sheets";
+import { useOpenWithSlides } from "../state/open-with-slides";
+import { forgetPictures, readAhead, takePicture } from "../state/picture-cache";
+import { savedFile } from "../state/pins";
 import { useLiveResource, useResourceVersion } from "../state/resource";
+import { isUnreachable } from "../state/saved-listings";
 import { useRecordSharedOpen } from "../state/shared";
+import { peekThumbnail } from "../state/thumbnails";
 import { captureDriveFocusRemoval, useDriveActions, useDriveUi } from "../state/ui";
 import { DetailsPane } from "./details";
+import { ImageStage } from "./image-stage";
 import { ItemIcon } from "./item-icon";
 import { NativePdfHandoff } from "./native-pdf";
+import { OpenWithButton } from "./open-with-button";
 import { ProtectionBanner } from "./protection-banner";
 import { type PreviewText, TextPreview } from "./text-preview";
+import { Thumbnail } from "./thumbnail";
 
 const TEXT_LIMIT = 1024 * 1024;
 const RDF_TYPE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#type";
 
 type Loaded =
+  | { status: "office"; text: string; format: string }
   | { status: "loading" }
   | { status: "error" }
   | { status: "blob"; url: string }
   | ({ status: "text" } & PreviewText)
   | { status: "rdf"; quads: Quad[] }
+  | { status: "zip"; entries: readonly ZipEntry[]; total: number }
   // The native shell hands PDFs to the platform viewer instead of reading them here (E5).
   | { status: "handoff" };
+
+/** Safari and other WebKit browsers apply this site's ban on being framed to its own blob frames. */
+const framesNoBlobs = () => navigator.vendor.startsWith("Apple");
 
 const LABELS: Record<string, string> = {
   fn: "Name",
@@ -94,7 +118,12 @@ function termLabel(iri: string): string {
   );
 }
 
-function filePreviewKind(item: DriveItem) {
+function filePreviewKind(item: DriveItem): PreviewKind | "zip" {
+  if (
+    resolveContentType(item.name, item.contentType) === "application/zip" ||
+    (/\.zip$/i.test(item.name) && previewKind(item.contentType, item.name) === "none")
+  )
+    return "zip";
   // SVG is safe in an image element, which does not execute its scripts.
   return resolveContentType(item.name, item.contentType) === "image/svg+xml"
     ? "image"
@@ -114,11 +143,38 @@ function valueLabel(iri: string): string {
   return termLabel(iri);
 }
 
+/**
+ * The same client, reading the copy a person saved on this device when there is no connection. The
+ * copy is for looking at only: it says nothing about versions, so it can't be saved over the file.
+ */
+function readingSaved(client: DriveClient, session: PodSession): DriveClient {
+  const orSaved = async <T,>(url: string, read: Promise<T>, use: (copy: Blob) => T): Promise<T> => {
+    try {
+      return await read;
+    } catch (error) {
+      if (!isUnreachable(error)) throw error;
+      const copy = await savedFile(session, url).catch(() => undefined);
+      if (!copy) throw error;
+      return use(copy);
+    }
+  };
+  return {
+    ...client,
+    read: (url) => orSaved(url, client.read(url), (copy) => copy),
+    readLimited: (url, limit, options) =>
+      orSaved(url, client.readLimited(url, limit, options), (copy) =>
+        copy.size > limit ? undefined : copy,
+      ),
+  };
+}
+
 function useLoadedFile(
-  client: DriveClient,
+  pod: DriveClient,
   item: DriveItem,
   metadataStatus: "loading" | "ready" | "error" | undefined,
 ): { state: Loaded; reload: () => void } {
+  const { session } = useDrive();
+  const client = useMemo(() => readingSaved(pod, session), [pod, session]);
   const kind = filePreviewKind(item);
   const handoff = kind === "pdf" && process.env.NEXT_PUBLIC_SUITE_TARGET === "native";
   const recordOpen = useRecordSharedOpen();
@@ -162,15 +218,42 @@ function useLoadedFile(
         live = false;
       };
     }
+    const controller = new AbortController();
     const run = async (): Promise<Loaded> => {
+      await whenMade(item.url, controller.signal);
+      if (kind === "docx" || kind === "xlsx" || kind === "pptx") {
+        const { OFFICE_LIMIT, officePreview } = await import("../lib/preview/office");
+        controller.signal.throwIfAborted();
+        const blob = await client.readLimited(item.url, OFFICE_LIMIT, {
+          signal: controller.signal,
+        });
+        if (!blob) return { status: "error" };
+        const text = await officePreview(kind, new Uint8Array(await blob.arrayBuffer()));
+        return { status: "office", text, format: kind };
+      }
+      if (kind === "zip") {
+        const { ZIP_LIMIT, zipEntries } = await import("../lib/preview/zip");
+        controller.signal.throwIfAborted();
+        const blob = await client.readLimited(item.url, ZIP_LIMIT, {
+          signal: controller.signal,
+        });
+        if (!blob) return { status: "error" };
+        return { status: "zip", ...zipEntries(new Uint8Array(await blob.arrayBuffer())) };
+      }
       if (kind === "rdf") {
         const result = await client.readRdf(item.url);
         return result ? { status: "rdf", quads: [...result.dataset] } : { status: "error" };
       }
       const type = resolveContentType(item.name, item.contentType);
       const editableType = type === "text/plain" || type === "text/markdown";
-      const versioned = editableType ? await client.readVersion(item.url) : undefined;
-      const blob = versioned ? versioned.body : await client.read(item.url);
+      const versioned = editableType
+        ? await client.readVersion(item.url).catch((error: unknown) => {
+            if (!isUnreachable(error)) throw error;
+            return undefined;
+          })
+        : undefined;
+      const ahead = kind === "image" ? await takePicture(pod, item.url, item.etag) : undefined;
+      const blob = versioned ? versioned.body : (ahead ?? (await client.read(item.url)));
       if (kind === "text" || kind === "markdown" || kind === "csv") {
         const slice = blob.size > TEXT_LIMIT ? blob.slice(0, TEXT_LIMIT) : blob;
         return {
@@ -183,21 +266,26 @@ function useLoadedFile(
           etag: versioned?.etag,
           writable: versioned?.writable,
           verifyHeaders: versioned?.verifyHeaders,
+          discovery: versioned?.discovery,
           contentType: (blob.type || type)?.split(";")[0]?.trim().toLowerCase(),
         } as const;
       }
-      let media = blob;
+      let url: string;
       if (kind === "pdf") {
         if ((await blob.slice(0, 5).text()) !== "%PDF-") return { status: "error" } as const;
-        // The listing and GET may disagree. Never embed an HTML blob on our origin.
-        media = new Blob([blob], { type: "application/pdf" });
-      } else if (kind === "image" && !blob.type.startsWith("image/")) {
-        return { status: "error" } as const;
+        url = pdfBlobUrl(blob);
+      } else {
+        // The listing and GET may disagree; a file of another type rejects here and shows
+        // "Can't preview this file".
+        url = kind === "image" ? await imageBlobUrl(blob) : mediaBlobUrl(blob);
       }
-      // An abandoned read must not create a URL after its cleanup has run.
-      if (!live) return { status: "loading" } as const;
-      objectUrl = URL.createObjectURL(media);
-      return { status: "blob", url: objectUrl } as const;
+      // An abandoned read must not keep a URL after its cleanup has run.
+      if (!live) {
+        URL.revokeObjectURL(url);
+        return { status: "loading" } as const;
+      }
+      objectUrl = url;
+      return { status: "blob", url } as const;
     };
     run().then(
       (loaded) => {
@@ -209,6 +297,7 @@ function useLoadedFile(
     );
     return () => {
       live = false;
+      controller.abort();
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [
@@ -270,14 +359,19 @@ function RdfSummary({ quads }: { quads: Quad[] }) {
 export function PreviewBody({
   item,
   metadataStatus,
+  onStep,
 }: {
   item: DriveItem;
   metadataStatus?: "loading" | "ready" | "error";
+  /** Go to the next or previous file, when there is one that way. */
+  onStep?: (delta: 1 | -1) => void;
 }) {
   const { client, session } = useDrive();
   const actions = useDriveActions();
+  const online = useOnline();
   const { state: loaded, reload } = useLoadedFile(client, item, metadataStatus);
   const [textEditing, setTextEditing] = useState(false);
+  const [undrawable, setUndrawable] = useState<string>();
   const kind = filePreviewKind(item);
   if (item.protectionRequired) return <ProtectionBanner key={item.url} item={item} />;
   const type = resolveContentType(item.name, item.contentType);
@@ -291,6 +385,7 @@ export function PreviewBody({
         reload={reload}
         onEditingChange={setTextEditing}
         resourceChanged={!textType}
+        loading={loaded.status === "loading"}
         fallback={
           loaded.status === "loading" ? (
             <Skeleton className="drv-preview-skeleton" aria-label="Loading preview" />
@@ -303,21 +398,68 @@ export function PreviewBody({
         }
       />
     );
+  if (loaded.status === "loading" && kind === "image") {
+    // The listing's small picture stands in, at the size the full one will have.
+    const small = peekThumbnail(client, item);
+    if (small?.kind === "image")
+      return <ImageStage key="stage" loading src={small.url} name={item.name} onStep={onStep} />;
+  }
   if (loaded.status === "loading")
     return <Skeleton className="drv-preview-skeleton" aria-label="Loading preview" />;
-  if (loaded.status === "error") {
+  // Some pictures, such as an iPhone's HEIC, only open in some browsers; a damaged one opens in none.
+  if (loaded.status === "error" && !online)
+    return (
+      <div className="drv-state">
+        <div className="drv-state-icon" aria-hidden="true">
+          <ItemIcon item={item} size={48} />
+        </div>
+        <h2>You're offline</h2>
+        <p>This file isn't saved on this device. It opens here once you're connected.</p>
+      </div>
+    );
+  if (loaded.status === "error" || (loaded.status === "blob" && loaded.url === undrawable)) {
     return (
       <div className="drv-state">
         <div className="drv-state-icon" aria-hidden="true">
           <ItemIcon item={item} size={48} />
         </div>
         <h2>Can't preview this file</h2>
+        {loaded.status === "blob" && (
+          <p>
+            {process.env.NEXT_PUBLIC_SUITE_TARGET === "native"
+              ? "This device can't show the picture. The file may be damaged or in an unsupported format. Save it to try another app."
+              : "This browser can't show the picture. It may be a kind this browser doesn't know, or the file may be damaged. Download it to open it in another app."}
+          </p>
+        )}
+        {/\.(docx?|xlsx?|pptx?|docm|xlsm|pptm)$/i.test(item.name) && (
+          <p>
+            Only readable DOCX, XLSX and PPTX files up to 8 MB support local preview.{" "}
+            {process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? "Save" : "Download"} this file to
+            open it in another app.
+          </p>
+        )}
         <Button onClick={() => void actions.download(item)}>
-          <Download aria-hidden="true" size={16} /> Download
+          <Download aria-hidden="true" size={16} />{" "}
+          {process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? "Save" : "Download"}
         </Button>
       </div>
     );
   }
+  if (loaded.status === "office")
+    return (
+      <div className="drv-preview-scroll">
+        <p className="drv-preview-note">
+          Read-only text preview · Converted on this device · Up to 100,000 characters
+          {loaded.format === "xlsx"
+            ? " · First 5 sheets, 100 rows and 26 columns per sheet"
+            : loaded.format === "pptx"
+              ? " · First 30 slide files in number order"
+              : ""}
+        </p>
+        <pre className="drv-preview-text">{loaded.text}</pre>
+      </div>
+    );
+  if (loaded.status === "zip") return <ZipContents {...loaded} />;
   if (loaded.status === "rdf") return <RdfSummary quads={loaded.quads} />;
   if (loaded.status === "handoff") return <NativePdfHandoff key={item.url} item={item} />;
   if (loaded.status === "text") {
@@ -328,7 +470,7 @@ export function PreviewBody({
       const parsed = parseCsvPreview(loaded.text);
       const [header, ...rows] = parsed.rows;
       return (
-        <div className="drv-preview-scroll">
+        <div className="drv-preview-scroll drv-csv-scroll">
           <table className="drv-csv">
             {header ? (
               <thead>
@@ -348,7 +490,9 @@ export function PreviewBody({
                 <tr key={r}>
                   {row.map((cell, c) => (
                     // biome-ignore lint/suspicious/noArrayIndexKey: cells are positional
-                    <td key={c}>{cell}</td>
+                    <td key={c} data-number={isNumber(cell) || undefined}>
+                      {cell}
+                    </td>
                   ))}
                 </tr>
               ))}
@@ -365,52 +509,88 @@ export function PreviewBody({
     }
     return (
       <div className="drv-preview-scroll">
-        <pre className="drv-preview-text">{loaded.text}</pre>
+        <pre className="drv-preview-text drv-code">
+          {loaded.contentType?.includes("json") ? indentJson(loaded.text) : loaded.text}
+        </pre>
         {note}
       </div>
     );
   }
   switch (kind) {
     case "image":
-      // biome-ignore lint/performance/noImgElement: blob URLs bypass the Next image loader
-      return <img className="drv-preview-image" src={loaded.url} alt={item.name} />;
+      return (
+        <ImageStage
+          key="stage"
+          src={loaded.url}
+          name={item.name}
+          onStep={onStep}
+          onUndrawable={setUndrawable}
+        />
+      );
     case "pdf":
       // Chromium blocks its native PDF viewer in sandboxed frames. The loader
       // verifies the PDF signature and forces application/pdf before creating this URL.
-      return <iframe className="drv-preview-frame" src={loaded.url} title={item.name} />;
+      // Phones have no viewer for it to use, and would show an empty frame.
+      return navigator.pdfViewerEnabled === false || framesNoBlobs() ? (
+        <div className="drv-preview-card">
+          <ItemIcon item={item} size={48} />
+          <h2>{item.name}</h2>
+          <Button asChild>
+            <a href={loaded.url} target="_blank" rel="noopener">
+              Open PDF
+            </a>
+          </Button>
+        </div>
+      ) : (
+        <iframe className="drv-preview-frame" src={loaded.url} title={item.name} />
+      );
     case "audio":
-      // biome-ignore lint/a11y/useMediaCaption: user files have no caption track
-      return <audio controls src={loaded.url} />;
+      return <AudioCard item={item} src={loaded.url} />;
     default:
       // biome-ignore lint/a11y/useMediaCaption: user files have no caption track
-      return <video className="drv-preview-image" controls src={loaded.url} />;
+      return <video className="drv-preview-video" controls playsInline src={loaded.url} />;
   }
 }
 
-/** Google Drive's "Open with Docs": opens a Docs document or converts the file into one. */
-function OpenWithDocsButton({ item }: { item: DriveItem }) {
-  const control = useOpenWithDocs(item);
-  if (!control) return null;
-  const reason = control.kind === "convert" ? control.disabledReason : undefined;
-  const button = (
-    <Button
-      variant="outline"
-      size="sm"
-      className="drv-open-with"
-      disabled={reason !== undefined || control.pending}
-      aria-busy={control.pending || undefined}
-      onClick={() => void control.run()}
-    >
-      <FileText aria-hidden="true" size={16} />
-      <span>Open with Docs</span>
-    </Button>
+const isNumber = (cell: string) => /^[-+£$€]?\d[\d,. ]*%?$/.test(cell.trim());
+
+function AudioCard({ item, src }: { item: DriveItem; src: string }) {
+  return (
+    <div className="drv-preview-card">
+      <Thumbnail item={item} place="card" />
+      <h2>{item.name}</h2>
+      {/* biome-ignore lint/a11y/useMediaCaption: user files have no caption track */}
+      <audio controls src={src} />
+    </div>
   );
-  return reason ? (
-    <OnlineGate online={false} reason={reason}>
-      {button}
-    </OnlineGate>
-  ) : (
-    button
+}
+
+function ZipContents({ entries, total }: { entries: readonly ZipEntry[]; total: number }) {
+  return (
+    <div className="drv-preview-scroll drv-preview-sheet">
+      <p className="drv-preview-note">
+        {total === 1 ? "1 file" : `${total} files`} in this ZIP. Download it to open them.
+      </p>
+      <ul className="drv-zip" aria-label="Files in this ZIP">
+        {entries.map(({ path, size }) => {
+          const name = path.split("/").pop() ?? path;
+          const folder = path.slice(0, Math.max(0, path.length - name.length - 1));
+          return (
+            <li key={path}>
+              <ItemIcon item={{ kind: "file", name }} size={24} />
+              <span className="drv-zip-name">
+                {name}
+                {folder ? <span>{folder.replaceAll("/", " › ")}</span> : null}
+              </span>
+              <span className="drv-zip-size">{formatSize({ kind: "file", size })}</span>
+            </li>
+          );
+        })}
+      </ul>
+      {total > entries.length ? (
+        <p className="drv-preview-note">Showing the first {entries.length}.</p>
+      ) : null}
+    </div>
   );
 }
 
@@ -429,21 +609,43 @@ function PreviewHeader({
 }) {
   const actions = useDriveActions();
   const ui = useDriveUi();
-  const starred = actions.starred.has(item.url);
+  const starred = actions.isStarred(item);
+  const docs = useOpenWithDocs(item);
+  const sheets = useOpenWithSheets(item);
+  const slides = useOpenWithSlides(item);
+  const music = useOpenWithMusic(item);
   return (
     <header className="drv-preview-header">
       {leading}
       <ItemIcon item={item} size={24} />
       <span className="drv-preview-title">{item.name}</span>
       <div className="drv-preview-actions">
-        <OpenWithDocsButton item={item} />
+        <OpenWithButton
+          control={docs}
+          name="Docs"
+          icon={<FileText aria-hidden="true" size={16} />}
+        />
+        <OpenWithButton
+          control={sheets}
+          name="Sheets"
+          icon={<Table2 aria-hidden="true" size={16} />}
+        />
+        <OpenWithButton
+          control={slides}
+          name="Slides"
+          icon={<Presentation aria-hidden="true" size={16} />}
+        />
+        <OpenWithButton
+          control={music}
+          name="Music"
+          icon={<Music aria-hidden="true" size={16} />}
+        />
         <IconButton label="Download" variant="ghost" onClick={() => void actions.download(item)}>
           <Download aria-hidden="true" size={18} />
         </IconButton>
         <IconButton
           label={starred ? "Remove star" : "Star"}
           variant="ghost"
-          aria-pressed={starred}
           onClick={() => actions.toggleStar([item])}
         >
           <Star aria-hidden="true" size={18} fill={starred ? "currentColor" : "none"} />
@@ -468,7 +670,11 @@ function PreviewHeader({
   );
 }
 
-/** Native and ARIA controls own their keys, including media controls in shadow trees. */
+/**
+ * Controls that use the left and right arrows themselves keep them, including media controls in
+ * shadow trees. A button or link has no use for them, so they still step from there.
+ * Nothing in a dialog opened over the preview steps it.
+ */
 function isInteractiveKey(event: KeyboardEvent): boolean {
   return event
     .composedPath()
@@ -476,7 +682,7 @@ function isInteractiveKey(event: KeyboardEvent): boolean {
       (target) =>
         target instanceof Element &&
         target.closest(
-          'audio, video, input, select, textarea, button, a[href], [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="spinbutton"], [role="combobox"], [role="textbox"], [role="listbox"], [role="menu"], [role="tree"]',
+          'audio, video, input, select, textarea, [contenteditable]:not([contenteditable="false"]), [role="slider"], [role="spinbutton"], [role="combobox"], [role="textbox"], [role="listbox"], [role="menu"], [role="tree"], [role="alertdialog"], [role="dialog"]:not(.drv-preview-dialog)',
         ),
     );
 }
@@ -504,9 +710,24 @@ function consumesEscape(event: KeyboardEvent): boolean {
 export function PreviewDialog() {
   const { preview, setPreview } = useDriveUi();
   const [detailsOpen, setDetailsOpen] = useState(false);
+  /** The opening that has moved on from its first file, which its title already announced. */
+  const [stepped, setStepped] = useState<string>();
   const detailsTrigger = useRef<HTMLElement | null>(null);
   const restoreFocus = useRef<ReturnType<typeof captureDriveFocusRemoval> | undefined>(undefined);
   const { item, status } = useLiveResource(preview?.items[preview.index], preview?.activationId);
+  const { client } = useDrive();
+  // The picture on show comes first; the ones beside it follow once it has its version.
+  useEffect(() => {
+    if (!preview || status !== "ready") return;
+    const timer = setTimeout(() => {
+      for (const delta of [1, -1]) readAhead(client, preview.items[preview.index + delta]);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [client, preview, status]);
+  const open = preview !== undefined;
+  useEffect(() => {
+    if (open) return () => forgetPictures(client);
+  }, [client, open]);
   useEffect(() => {
     if (!preview) return;
     const onKey = (event: KeyboardEvent) => {
@@ -516,15 +737,19 @@ export function PreviewDialog() {
       const index = preview.index + delta;
       if (index < 0 || index >= preview.items.length) return;
       event.preventDefault();
+      setStepped(preview.activationId ?? "");
       setPreview({ ...preview, index });
     };
     addEventListener("keydown", onKey);
     return () => removeEventListener("keydown", onKey);
   }, [preview, setPreview]);
   if (!preview || !item) return null;
-  const step = (delta: number) => setPreview({ ...preview, index: preview.index + delta });
+  const step = (delta: number) => {
+    setStepped(preview.activationId ?? "");
+    setPreview({ ...preview, index: preview.index + delta });
+  };
   return (
-    <Dialog open onOpenChange={(open) => !open && setPreview(undefined)}>
+    <Dialog open backLayer onOpenChange={(open) => !open && setPreview(undefined)}>
       <DialogContent
         className="drv-preview-dialog"
         onEscapeKeyDown={(event) => {
@@ -549,6 +774,11 @@ export function PreviewDialog() {
           File {preview.index + 1} of {preview.items.length}. Use the arrow keys for the previous or
           next file.
         </DialogDescription>
+        <p className="sr-only" role="status">
+          {stepped === (preview.activationId ?? "")
+            ? `${item.name}, file ${preview.index + 1} of ${preview.items.length}`
+            : null}
+        </p>
         <PreviewHeader
           item={item}
           detailsOpen={detailsOpen}
@@ -572,13 +802,16 @@ export function PreviewDialog() {
                 variant="secondary"
                 onClick={() => step(-1)}
               >
-                <ChevronLeft aria-hidden="true" size={20} />
+                <ChevronLeft className="suite-rtl-mirror" aria-hidden="true" size={20} />
               </IconButton>
             ) : null}
             <PreviewBody
               key={`${preview.activationId ?? ""}:${item.url}`}
               item={item}
               metadataStatus={status}
+              onStep={(delta) => {
+                if (preview.items[preview.index + delta]) step(delta);
+              }}
             />
             {preview.index < preview.items.length - 1 ? (
               <IconButton
@@ -588,7 +821,7 @@ export function PreviewDialog() {
                 variant="secondary"
                 onClick={() => step(1)}
               >
-                <ChevronRight aria-hidden="true" size={20} />
+                <ChevronRight className="suite-rtl-mirror" aria-hidden="true" size={20} />
               </IconButton>
             ) : null}
           </div>
@@ -640,7 +873,7 @@ export function PreviewPage({
               if (!mayLeavePreview()) event.preventDefault();
             }}
           >
-            <ArrowLeft aria-hidden="true" size={18} />
+            <ArrowLeft className="suite-rtl-mirror" aria-hidden="true" size={18} />
           </Link>
         }
       />

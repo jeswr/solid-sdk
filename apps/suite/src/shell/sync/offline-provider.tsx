@@ -1,5 +1,9 @@
+// AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 "use client";
 /**
  * The shell's offline layer (02-suite-shell §10): connection state for the OfflinePill, the
@@ -9,11 +13,12 @@
  * routes). Components outside `OfflineProvider` (dev fixtures, tests) fall back to
  * `navigator.onLine`.
  */
-import { toast } from "@jeswr/suite-ui";
+import { toast, toastDurations } from "@jeswr/suite-ui";
 import { usePathname } from "next/navigation";
 import {
   createContext,
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -21,12 +26,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { clearOfflineCopies } from "@/lib/session/device-storage";
 import {
   type Connectivity,
   createConnectivity,
   probeReachable,
   probeTarget,
 } from "../lib/connectivity";
+import { pageDocumentTitle } from "../lib/document-title";
 import {
   type ConflictChoice,
   createLocalOutbox,
@@ -36,23 +43,23 @@ import {
   outboxKey,
 } from "../lib/outbox";
 import {
-  clearRecentItems,
   isRecordablePath,
   parseRecentItems,
-  recentItemsKey,
+  recentHref,
   recordRecentItem,
 } from "../lib/recent-items";
+import { clearRecentItems, recentItemsKey, recentItemsRevision } from "../lib/recent-items-storage";
+import { appForPath } from "../lib/registry";
 import { useAccounts } from "../session/accounts-provider";
 import type { SuiteAccount } from "../session/types";
 import { useAllPreferences } from "../settings/preferences";
 import { ConnectionContext, useConnectionState } from "./connection-state";
+import { useCombinedOutbox } from "./edit-context";
+import { offlineHint } from "./offline-words";
 import { useOutboxSession } from "./outbox-session";
 import { rememberPage } from "./service-worker";
 
 export { useConnectionState } from "./connection-state";
-
-export const OFFLINE_HINT =
-  "You're offline. Changes are saved on this device and sync when you reconnect.";
 
 const timers = {
   setTimeout: (callback: () => void, ms: number) => window.setTimeout(callback, ms),
@@ -78,6 +85,12 @@ function connectivity(): Connectivity {
 const subscribeShell = (onChange: () => void) => connectivity().subscribe(onChange);
 const shellState = () => connectivity().getState();
 const shellConnection = { subscribe: subscribeShell, getSnapshot: shellState };
+// A remembered sign-in can read saved copies, but cannot authorize a write yet.
+const checkingConnection = {
+  subscribe: subscribeShell,
+  getSnapshot: (): "offline" | "reconnecting" =>
+    shellState() === "offline" ? "offline" : "reconnecting",
+};
 
 /** Test override. Authenticated sessions use the WebID-scoped SDK adapter. */
 export type OutboxFactory = (accountId: string) => Outbox;
@@ -104,6 +117,7 @@ export const OutboxFactoryContext = createContext<OutboxFactory | null>(null);
 
 interface OfflineContextValue {
   outbox: Outbox | null;
+  discards: DeferredDiscard;
 }
 const OfflineContext = createContext<OfflineContextValue | null>(null);
 
@@ -159,6 +173,88 @@ export function useOutbox(): OutboxBinding {
   };
 }
 
+export interface DeferredDiscard {
+  /** Unreadable records of the active outbox waiting out their Undo window. */
+  hidden: ReadonlySet<string>;
+  /** Hide one unreadable record and delete it from this outbox once the Undo window closes. */
+  schedule(id: string, conflict: boolean): void;
+}
+const NONE: ReadonlySet<string> = new Set();
+const INERT: DeferredDiscard = { hidden: NONE, schedule: () => {} };
+/** The active outbox's pending discards; inert outside the shell. */
+export function useDeferredDiscard(): DeferredDiscard {
+  return useContext(OfflineContext)?.discards ?? INERT;
+}
+
+interface Hidden {
+  outbox: Outbox | null;
+  ids: ReadonlySet<string>;
+}
+const NO_HIDDEN: Hidden = { outbox: null, ids: NONE };
+/**
+ * Discarding an unreadable record cannot be reversed once it reaches the outbox, so the record is
+ * hidden and deleted only after the Undo window. The provider owns this rather than a sheet, so
+ * every sheet and the status chip agree, and closing a sheet does not stop the delete. Each
+ * discard is bound to the outbox it was chosen in: switching account or leaving the suite inside
+ * the window cancels it and withdraws its toast, failing towards keeping data.
+ */
+function useDeferredDiscards(outbox: Outbox | null): DeferredDiscard {
+  const [state, setState] = useState(NO_HIDDEN);
+  const pending = useRef(new Map<string, { timer: number; toastId: string | number }>());
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new outbox cancels the old one's discards.
+  useEffect(() => {
+    const scheduled = pending.current;
+    return () => {
+      for (const { timer, toastId } of scheduled.values()) {
+        window.clearTimeout(timer);
+        toast.dismiss(toastId);
+      }
+      scheduled.clear();
+      setState(NO_HIDDEN);
+    };
+  }, [outbox]);
+  const hidden = state.outbox === outbox ? state.ids : NONE;
+  // A hidden record cannot be asked for again, so each ID has at most one timer.
+  const schedule = useCallback(
+    (id: string, conflict: boolean) => {
+      if (!outbox) return;
+      const target = outbox;
+      const show = (visible: boolean) =>
+        setState((current) => {
+          if (current.outbox !== target)
+            return visible ? current : { outbox: target, ids: new Set([id]) };
+          const ids = new Set(current.ids);
+          if (visible) ids.delete(id);
+          else ids.add(id);
+          return { outbox: target, ids };
+        });
+      show(false);
+      let toastId: string | number = "";
+      const timer = window.setTimeout(() => {
+        pending.current.delete(id);
+        toast.dismiss(toastId);
+        void Promise.resolve()
+          .then(() => target.discardUnreadable?.(id))
+          .catch(() => toast.error("Couldn't discard this record. It is still on this device."))
+          .finally(() => show(true));
+      }, toastDurations.undo);
+      toastId = toast(conflict ? "Unreadable conflict discarded" : "Unreadable change discarded", {
+        action: {
+          label: "Undo",
+          onClick: () => {
+            window.clearTimeout(timer);
+            pending.current.delete(id);
+            show(true);
+          },
+        },
+      });
+      pending.current.set(id, { timer, toastId });
+    },
+    [outbox],
+  );
+  return useMemo(() => ({ hidden, schedule }), [hidden, schedule]);
+}
+
 /** This tab's last suite page, and a page it opened under another account (never recorded). */
 interface LastSeen {
   accountId: string;
@@ -200,6 +296,7 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
   // The page each account was last seen on, and a page opened under another account.
   const lastSeen = useRef<LastSeen | null>(null);
   const accountId = active?.id ?? "";
+  const { webId, storageUrl } = active ?? {};
   useEffect(() => {
     probeAccount = active ? { kind: active.kind, storageUrl: active.storageUrl } : null;
   }, [active]);
@@ -218,13 +315,25 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     addEventListener("storage", storage);
     return () => removeEventListener("storage", storage);
   }, [outbox, accountId]);
+  const hint = useRef<string | number | undefined>(undefined);
+  // What the hint says stops being true with the connection back.
+  useEffect(() => {
+    if (state !== "online" || hint.current === undefined) return;
+    toast.dismiss(hint.current);
+    hint.current = undefined;
+  }, [state]);
   // The first time each account goes offline, explain what still works.
   // biome-ignore lint/correctness/useExhaustiveDependencies: `update` is a fresh closure each render.
   useEffect(() => {
     if (state !== "offline" || !ready || !accountId || preferences.offlineHintSeen) return;
     if (hinted.current === accountId) return;
     hinted.current = accountId;
-    toast(OFFLINE_HINT, { duration: 8000 });
+    const app = appForPath(pathname);
+    // Keep the note editor and the invitation's reply button clear on a phone.
+    hint.current = toast(offlineHint(app), {
+      duration: 8000,
+      ...(app?.slug === "recipes" || app?.slug === "events" ? { position: "top-center" } : {}),
+    });
     update("offlineHintSeen", true);
   }, [state, ready, accountId, preferences.offlineHintSeen]);
   // Titles and paths only: the index behind /offline.
@@ -248,6 +357,8 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     if (!preferences.offline) {
       try {
         clearRecentItems(localStorage, accountId);
+        // The apps' own copies too, also of those that aren't open.
+        if (webId && storageUrl) clearOfflineCopies({ webId, storageUrl });
       } catch {
         /* The index is a convenience; storage may be unavailable. */
       }
@@ -255,18 +366,21 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     }
     if (inherited === pathname || !isRecordablePath(pathname)) return;
     // Next may apply a route's title after its pathname changes, including streamed metadata.
-    let recordedTitle: string | undefined;
+    const revision = recentItemsRevision();
+    const key = recentItemsKey(accountId);
+    let recorded: { title: string; href: string } | undefined;
     const record = () => {
       // Account changes invalidate writes synchronously, before React cleans up this effect.
-      if (!isActiveAccount(accountId)) return;
-      const title = pageTitle ?? document.title;
-      if (title === recordedTitle) return;
-      recordedTitle = title;
+      if (revision !== recentItemsRevision() || !isActiveAccount(accountId)) return;
+      const title = pageDocumentTitle() ?? pageTitle ?? document.title;
+      // Slides and some other apps show one item or another on one path.
+      const href = recentHref(pathname, window.location.search);
+      if (title === recorded?.title && href === recorded.href) return;
+      recorded = { title, href };
       try {
-        const key = recentItemsKey(accountId);
         const next = recordRecentItem(
           parseRecentItems(localStorage.getItem(key)),
-          { title, href: pathname },
+          { title, href },
           new Date(),
         );
         localStorage.setItem(key, JSON.stringify(next));
@@ -276,14 +390,31 @@ function OfflineEffects({ pageTitle, outbox }: { pageTitle?: string; outbox: Out
     };
     const timer = window.setTimeout(record, 0);
     const observer = new MutationObserver(record);
-    if (!pageTitle)
-      observer.observe(document.head, { childList: true, subtree: true, characterData: true });
+    // A page can also name itself once its content loads.
+    observer.observe(document.head, { childList: true, subtree: true, characterData: true });
     rememberPage(pathname);
-    return () => {
+    const stop = () => {
       window.clearTimeout(timer);
       observer.disconnect();
+      window.removeEventListener("storage", cleared);
     };
-  }, [status, accountId, ready, preferences.offline, pageTitle, pathname, isActiveAccount]);
+    // A deletion in another tab ends this visit just as a clear here does.
+    function cleared(event: StorageEvent) {
+      if (event.newValue === null && (event.key === null || event.key === key)) stop();
+    }
+    window.addEventListener("storage", cleared);
+    return stop;
+  }, [
+    status,
+    webId,
+    storageUrl,
+    accountId,
+    ready,
+    preferences.offline,
+    pageTitle,
+    pathname,
+    isActiveAccount,
+  ]);
   return null;
 }
 
@@ -321,23 +452,25 @@ export function OfflineProvider({
   pageTitle?: string;
   children: ReactNode;
 }) {
-  const { active } = useAccounts();
+  const { active, unverified } = useAccounts();
   const factory = useContext(OutboxFactoryContext);
   const session = useOutboxSession();
   const accountId = active?.id;
-  const outbox = useMemo(() => {
+  const base = useMemo(() => {
     if (!accountId) return null;
     if (factory) return factory(accountId);
     if (active.kind === "demo") return localOutboxFactory(accountId);
     return session?.adapter ?? null;
   }, [factory, accountId, active?.kind, session?.adapter]);
-  const value = useMemo(() => ({ outbox }), [outbox]);
+  const outbox = useCombinedOutbox(base);
+  const discards = useDeferredDiscards(outbox);
+  const value = useMemo(() => ({ outbox, discards }), [outbox, discards]);
   const pathname = usePathname();
   const [named, setNamed] = useState<NamedPage | null>(null);
   // A title named for an earlier path never labels the page now open.
   const title = pageTitle ?? (named?.pathname === pathname ? named.title : undefined);
   return (
-    <ConnectionContext.Provider value={shellConnection}>
+    <ConnectionContext.Provider value={unverified ? checkingConnection : shellConnection}>
       <OfflineContext.Provider value={value}>
         <PageTitleContext.Provider value={setNamed}>
           <OfflineEffects {...(title !== undefined ? { pageTitle: title } : {})} outbox={outbox} />

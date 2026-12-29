@@ -83,6 +83,8 @@ it.each([
     expect(queue.tasks[0]?.status).toBe("done");
   });
   expect(view.host.querySelector("h2[aria-live]")?.textContent).toBe("1 upload complete");
+  // Said once: a message as well would cover the files.
+  expect(toast.success).not.toHaveBeenCalled();
 });
 
 it.each([

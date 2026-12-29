@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Claude Opus 5.5 -->
@@ -10,6 +11,12 @@ Storage description discovery and feature flags. Design of record: SDK core `ADR
 `solid-suite-planning/specs/sdk-core/`.
 
 Private at version 0.1.0 pending the first gate-green conformance run (ADR-001 D5).
+
+This package is security-critical (`"securityCritical": true`): solid-mcp, solid-seed and
+agent-session-capture rely on its Link parser and auxiliary/ambiguous-target guards to refuse
+access-control and description mutations, so changes keep 100% coverage, adversarial tests and
+review, and are never auto-merged.
+
 Requires Node.js >=24 and the root pnpm workspace tooling.
 
 The package root exports the ADR-002 type contracts, including `StorageDescription`, `Features`,
@@ -59,6 +66,12 @@ When ancestor discovery is exhausted, `evidence` records `assumed-origin-root`. 
 does not authorize `did:service`, `lws:capability`, or root ACQ statements; only
 `notify:subscription` entries are mapped until a root is verified (SSD-CLI-16).
 
+`discoverStorage(url, options)` returns `{ description, features }`: the description and what
+`capabilities()` derives from it. It probes a Solid root while the description is still being
+read, so it takes two round trips after the root is found instead of five; the probe is wasted
+when the description already says everything. `probe(root, fetch, { head })` accepts the root's
+own HEAD headers for the same reason.
+
 ```ts
 import { resolveStorageDescription, probe } from '@jeswr/storage-capabilities';
 import { createMemoryCache, createIndexedDbCache } from '@jeswr/storage-capabilities/cache';
@@ -71,7 +84,8 @@ if (description.protocol === 'solid') {
 }
 ```
 
-The resolver uses a shared memory cache unless one is supplied. Both cache factories implement
+The resolver uses a shared memory cache unless one is supplied. Calls made together for one URL and
+cache take turns, so a server is asked once; each keeps its own transport and signal. Both cache factories implement
 `DescriptionCache`, including longest-prefix lookup with URL origin and path boundaries.
 Records include the description and optional probe. Memory cache reads/writes copy records;
 IndexedDB persists the same data using raw browser APIs, with no runtime adapter dependency.
@@ -89,8 +103,11 @@ Expired legacy descriptions repeat discovery because there is no description res
 
 Every network request uses the injected fetch, `redirect: 'manual'`, and the supplied signal.
 Pass a guarded authenticated fetch for SSRF protection. Descriptions for both protocols and their
-roots must share the requested resource's origin. Foreign descriptions are rejected with
-`root-mismatch` before GET, including cached records and refreshes (SSD-CLI-18).
+roots must share the requested resource's origin (SSD-CLI-18). A foreign LWS description, and a
+cached foreign record of either kind, is rejected with `root-mismatch` before GET. A foreign Solid
+description is never read either, but the storage still resolves, as one without a description and
+with `foreign-description-ignored` in its evidence: Community Solid Server serves a single
+description from its own hostname when each pod has one of its own.
 All description bodies are capped at 1 MiB of streamed bytes, even with a
 missing or dishonest Content-Length. Parsing uses `parseRdf` and the description URL as base.
 The standard W3C notifications context (and its legacy notification/v1 alias) and trusted
@@ -100,10 +117,37 @@ unrecognised context URLs are refused (SSD-CLI-15).
 
 `probe(root, fetch, { signal?, now? })` uses OPTIONS, then HEAD if OPTIONS fails or is unsupported.
 It returns parsed Accept-Patch, Accept-Post, WAC-Allow, ACL/ACP links and Allow with raw header
-evidence. Denied HEAD responses can still supply observations. Run it only for Solid; LWS
+evidence. When a successful OPTIONS carries no access-control link (as on CSS 7.2), a HEAD of the
+root may add its `rel="acl"` / `acp:accessControl` links; nothing else from HEAD replaces the
+OPTIONS observation. A single `rel="acl"` link without an ACP link is classified by a HEAD of its
+same-origin target (`aclLinkType`). The classification only adds certainty: an
+`acp:AccessControlResource` type link on the target makes the model ACP (CSS 7.2 with ACP); a
+2xx/401/403 without one (`acl`), or a target that could not be checked (`unverified`: another
+origin, a redirect, a transport failure or another status such as 404/405/5xx), keeps the WAC
+reading a `rel="acl"` link always had, except for a link that only the supplementary HEAD supplied
+after an OPTIONS with neither an access link nor WAC-Allow: an `unverified` target drops that link
+again, so the OPTIONS observation decides (`unknown`), as before HEAD was consulted. A CSS 7.2 ACP
+pod whose ACR check fails is therefore `unknown`, never WAC; `capabilities()` caches that probe with
+the description until the description expires (its `Cache-Control` max-age, else one hour; a 304
+revalidation keeps it). Several distinct `rel="acl"` targets (`ambiguous`) also
+leave the model `unknown`. ACP is never reported without the type link or an `acp:accessControl`
+link. Denied HEAD responses can still supply observations. Run it only for Solid; LWS
 descriptions are authoritative. See "Feature flags" below for `deriveFeatures` and `capabilities()`.
 
-Internal helpers:
+Resource target guards:
+
+- `encodesPlainCharacter(target)` detects percent-encoded RFC 3986 unreserved characters,
+  `/`, `\` and `%`, including repeated-encoding aliases.
+- `isAmbiguousResourceTarget(target)` also rejects raw `;`, `?`, `#`, `\`, encoded
+  delimiters, and dots/spaces at segment ends (including `%20`).
+- `isAuxiliaryResourceTarget(target)` additionally detects `.acl`, `.acr` and `.meta`
+  suffixes, ignoring case and trailing slashes. Both solid-seed and solid-mcp use this guard.
+
+Pass the original path or URL before URL normalisation. Interior escaped spaces and UTF-8
+characters remain valid. These lexical checks do not discover arbitrary auxiliary locations:
+servers without suffix ACL naming require the resource or its parent to advertise the ACL.
+
+Header and description helpers:
 
 - `parseLinkHeaders(values, responseUrl, options?)` in `src/link.ts` accepts one combined Link field,
   an array of separate field values, or `null`. It resolves targets and anchor contexts independently,
@@ -115,7 +159,16 @@ Internal helpers:
   relations are ignored. Options `maxBytes` (per field) and `maxMembers` (across fields) accept
   non-negative safe integers. Set `onOverflow: 'throw'` to reject incomplete inspection with the
   exported `LinkHeaderOverflowError`, whose `limit` is `maxBytes` or `maxMembers`; exact limits
-  are accepted. The default `onOverflow: 'truncate'` preserves the original behaviour.
+  are accepted. `maxResolvedBytes` additionally bounds cumulative resolved target and context
+  lengths (UTF-16 code units), counting both URLs per member, including duplicates; its default
+  is unlimited and its error uses `limit: 'maxResolvedBytes'`.
+  The default `onOverflow: 'truncate'` preserves the original behaviour.
+  Set `onMalformed: 'throw'` for authoritative discovery: malformed members, missing relations,
+  invalid relation tokens or URLs, duplicate parameters, empty targets and target whitespace/backslashes throw
+  `SyntaxError`. The default `onMalformed: 'skip'` retains the original tolerant parsing.
+  Combine both throwing options to require complete, unambiguous metadata. Callers must also
+  reject links whose resolved `context` differs from the response URL; an anchor naming the
+  response resource itself preserves that context.
 - `parseProbeHeaders(url, headers, observedAt)` in `src/probe-headers.ts` parses ordered raw header
   pairs (or a `Headers` instance) into the architect's `ProbeResult`. Raw pairs preserve response order;
   `Headers` iteration may sort and combine fields. Recognised fields remain as evidence, including
@@ -187,7 +240,8 @@ body limits. Both caches share a contract suite; IndexedDB is tested with fake-i
 table with the draft's absence and profile rules. `capabilities(url, options)` resolves the storage, probes a Solid root (OPTIONS, then HEAD)
 only when the description leaves `accessControl` or `patch` unknown, caches the probe with the
 description, and returns `Features`. LWS storages are never probed. A failed probe leaves those
-features `unknown` and is retried on the next call.
+features `unknown` and is retried on the next call, as is one that a passing fault (no answer,
+408, 429 or a 5xx) left without the access-control model.
 
 The public signatures and `FeatureState` union stay unchanged. A missing entry means `unknown`,
 even in a fetched description (SSD-CLI-10); applications must check `state === 'available'`
@@ -221,3 +275,7 @@ if (features.liveUpdates.state === 'available') subscribe(features.liveUpdates.d
 a replaying fake `fetch` that records each request as `"<METHOD> <URL>"`. The fixtures follow each
 server's public behaviour. They are not captured responses.
 
+
+The public declaration report is in `etc/storage-capabilities.api.md`. After building, regenerate
+it with the workspace's existing API Extractor installation:
+`pnpm --filter @jeswr/solid-mcp exec api-extractor run --local --config ../storage-capabilities/api-extractor.json`.

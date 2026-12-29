@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { getEventListeners } from "node:events";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { loopbackFetch } from "./loopbackMock.js";
 
@@ -15,6 +16,7 @@ import {
   type FetchLike,
   generateSessionKeyPair,
   rdfFetchFor,
+  readOidcJson,
   refreshSession,
   startLoopbackListener,
 } from "../src/index.js";
@@ -62,6 +64,62 @@ async function promptly<T>(promise: Promise<T>): Promise<T | "pending"> {
     clearTimeout(timer);
   }
 }
+
+describe("readOidcJson", () => {
+  it("releases the reader and abort listener on success", async () => {
+    const { signal } = new AbortController();
+    const response = json(metadata);
+    await expect(readOidcJson(response, signal)).resolves.toEqual(metadata);
+    expect(response.body?.locked).toBe(false);
+    expect(getEventListeners(signal, "abort")).toHaveLength(0);
+    await expect(readOidcJson(json(metadata))).resolves.toEqual(metadata);
+  });
+
+  it("cancels without reading when already aborted", async () => {
+    const cancel = vi.fn();
+    const pull = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+    const reason = new Error("already aborted");
+    await expect(readOidcJson(new Response(body), AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(pull).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(body.locked).toBe(false);
+  });
+
+  it.each([
+    "stalls",
+    "throws",
+    "leaves the reader locked",
+  ])("rejects on abort when reader cancellation %s", async (mode) => {
+    const body = new ReadableStream<Uint8Array>();
+    const response = new Response(body);
+    const reader = body.getReader();
+    vi.spyOn(body, "getReader").mockReturnValue(reader);
+    const read = vi.spyOn(reader, "read");
+    // An injected reader may leave read() pending when asked to cancel.
+    const cancel = vi.spyOn(reader, "cancel").mockImplementation(() => {
+      if (mode === "throws") throw new Error("cancel failed");
+      return new Promise<void>(() => {});
+    });
+    const release = vi.spyOn(reader, "releaseLock");
+    if (mode === "leaves the reader locked") {
+      release.mockImplementationOnce(() => {
+        throw new TypeError("read still pending");
+      });
+    }
+    const controller = new AbortController();
+    const reason = new Error("stop reading");
+    const pending = readOidcJson(response, controller.signal);
+    expect(read).toHaveBeenCalledOnce();
+    controller.abort(reason);
+    await expect(promptly(pending)).rejects.toBe(reason);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+    expect(getEventListeners(controller.signal, "abort")).toHaveLength(0);
+    expect(release).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(mode === "leaves the reader locked");
+    if (body.locked) reader.releaseLock();
+  });
+});
 
 describe("discovery transport and issuer binding (finding 1)", () => {
   it.each([

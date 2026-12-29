@@ -43,6 +43,7 @@ vi.mock("../src/apps/drive/state/drive-context", () => ({
 }));
 vi.mock("../src/apps/drive/state/ui", () => ({
   useDriveUi: () => ({ currentFolder: undefined }),
+  useDriveActions: () => ({ starred: new Set() }),
 }));
 
 const WEBID = "https://alice.example/profile#me";
@@ -320,7 +321,6 @@ describe("PodSessionProvider", () => {
       session: { mode: "demo" },
       extension: { granted: true, webId: WEBID },
     });
-    expect(view.host.textContent).toContain("Reset demo");
     expect(view.host.textContent).toContain("Use your pod through the Solid extension");
     expect(view.host.textContent).toContain("No storage grant yet. Connect to use your pod.");
   });
@@ -353,7 +353,6 @@ describe("PodSessionProvider", () => {
     const view = await render(true);
     expect(state).toMatchObject({ session: { mode: "demo" }, extension: { granted: true } });
     expect(view.host.textContent).toContain("Couldn't reach the extension. Please try again.");
-    expect(view.host.textContent).toContain("Reset demo");
     expect(view.host.textContent).toContain("Use your pod through the Solid extension");
   });
 
@@ -746,7 +745,6 @@ describe("PodSessionProvider", () => {
     );
     await focus();
     expect(state.extensionError).toBe(error);
-    expect(view.host.textContent).toContain("Reset demo");
   });
 
   it("switches from demo to extension on a grant, then back on a side-panel revoke", async () => {
@@ -785,14 +783,13 @@ describe("PodSessionProvider", () => {
       button.textContent?.includes("Use your pod through the Solid extension"),
     );
     expect(connect).toBeDefined();
-    expect(view.host.textContent).toContain("Reset demo");
     vi.mocked(requestStorageAccess).mockImplementation(async () => {
       grant();
       return true;
     });
     await click(connect as HTMLButtonElement);
     expect(view.host.textContent).toContain("Using your pod through the Solid extension as Alice");
-    expect(view.host.textContent).not.toContain("Reset demo");
+    expect(view.host.textContent).not.toContain("Use your pod through the Solid extension");
     const disconnect = [...view.host.querySelectorAll("button")].find(
       (button) => button.textContent === "Disconnect",
     );

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { accessible, cssAccount, expect, test, warmLiveRoutes } from "./fixtures";
+import { accessible, expect, test, warmLiveRoutes } from "./fixtures";
 
 const caps = JSON.parse(process.env.SUITE_TEST_CAPS ?? "{}") as Record<string, boolean>;
 
@@ -67,7 +67,9 @@ test("scenario 11: the storage capability table matches SUITE_TEST_CAPS", async 
     const row = table.getByRole("row").filter({
       has: page.getByRole("rowheader", { name: label, exact: true }),
     });
-    await expect(row.getByRole("cell")).toHaveText(caps[key] === true ? "Yes" : "No");
+    // Access requests and link sharing work without a server's help, so they are on unless turned off.
+    const works = caps[key] ?? ["accessRequests", "publicLinks"].includes(key);
+    await expect(row.getByRole("cell")).toHaveText(works ? "Yes" : "No");
   }
   await accessible(page);
 });

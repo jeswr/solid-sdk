@@ -17,10 +17,14 @@
 // This is a `.test.mjs` (not `.test.ts`) on purpose: the generator is a plain
 // `.mjs` script and `tsconfig` has `allowJs:false`, so co-locating a `.mjs` test
 // keeps it OUT of `tsc` while vitest still runs it.
-import { describe, expect, it } from "vitest";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
 import {
   clientIdDocument,
   DEV_DEFAULT,
+  generateClientFiles,
   normaliseOrigin,
   resolveOriginValue,
 } from "./gen-clientid.mjs";
@@ -94,15 +98,9 @@ describe("resolveOriginValue — origin precedence", () => {
 });
 
 describe("clientIdDocument — redirect_uris", () => {
-  it("registers BOTH the popup callback.html AND the app-root (autologin) redirect targets", () => {
+  it("registers only the popup callback.html redirect target", () => {
     const doc = clientIdDocument("https://money.example");
-    // The popup path posts the code back from callback.html; the full-page redirect
-    // (autologin) path redirects back to the app root which re-runs SessionProvider.
-    // Both MUST be registered or the OP rejects the respective redirect_uri.
-    expect(doc.redirect_uris).toEqual([
-      "https://money.example/callback.html",
-      "https://money.example/",
-    ]);
+    expect(doc.redirect_uris).toEqual(["https://money.example/callback.html"]);
     // client_id is byte-exact the served URL, and the doc stays a public client.
     expect(doc.client_id).toBe("https://money.example/clientid.jsonld");
     expect(doc.token_endpoint_auth_method).toBe("none");
@@ -131,7 +129,6 @@ describe("GitHub Pages client identity", () => {
     expect(doc.client_uri).toBe("https://jeswr.github.io/solid-sdk/pod-money/");
     expect(doc.redirect_uris).toEqual([
       "https://jeswr.github.io/solid-sdk/pod-money/callback.html",
-      "https://jeswr.github.io/solid-sdk/pod-money/",
     ]);
   });
   it.each([
@@ -143,4 +140,23 @@ describe("GitHub Pages client identity", () => {
   ])("rejects an invalid client base: %s", (path) => {
     expect(() => clientIdDocument("https://jeswr.github.io", path)).toThrow("CLIENT_BASE_PATH");
   });
+});
+
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+it("writes matching HTTPS client and popup files for an isolated build", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "money-client-"));
+  try {
+    const origin = "https://127.0.0.1:4173";
+    vi.stubEnv("APP_ORIGIN", origin);
+    vi.stubEnv("CLIENT_BASE_PATH", "/");
+    await generateClientFiles(directory);
+    const document = JSON.parse(await readFile(join(directory, "clientid.jsonld"), "utf8"));
+    expect(document.client_id).toBe(`${origin}/clientid.jsonld`);
+    expect(document.redirect_uris).toEqual([`${origin}/callback.html`]);
+    const html = await readFile(join(directory, "callback.html"), "utf8");
+    expect(html).toContain(`window.opener.postMessage(location.href, "${origin}")`);
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(directory, { recursive: true, force: true });
+  }
 });

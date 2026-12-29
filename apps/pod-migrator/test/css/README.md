@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY GPT-6.3 Astra -->
 <!-- AUTHORED-BY Codex GPT-6 -->
 
 # Real Community Solid Server integration tests
@@ -48,14 +49,20 @@ Data includes nested containers, Turtle, JSON, all byte values in a binary file,
 and a filename containing spaces and Unicode. The full scenarios explicitly enable
 IRI rewriting: Unicode RDF with ambiguous length framing can establish graph
 completeness through CSS conversion, but cannot prove the original lexical bytes.
-A separate scenario requires the default byte-verbatim migration to refuse those
-resources before any writes. Final checks compare exact non-RDF bytes and exact
+A separate scenario checks the warning when the graph can be proved but its original
+formatting cannot. Final checks compare exact non-RDF bytes and exact
 reserialized/re-written RDF bytes, container membership, effective permissions, owner access to each access
 document, and owner ability to conditionally replace it. Grants to the named
 stranger must preserve Read and Append, including a successful insertion PATCH
 whose bytes are then restored by the owner. The stranger must also be refused
 an access-document edit. Permission equality is required for
 faithful resources; reviewed losses must remain subsets of the source.
+
+Additional ACP → WAC cases check a private 20 MiB video and read back each of 300 files.
+The interruption case returns broken Turtle in one response, throttles one read and loses
+the reply to a PUT that CSS accepted. It counts the actual uploads, stops before sharing,
+then makes a fresh plan from per-item receipts. Anonymous and signed-in probes check both
+the folders and their files before and after continuing.
 
 The engine's `onProgress` callback is synchronous and does not cover each
 individual PUT. The harness therefore fences **every target transport write**

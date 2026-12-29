@@ -260,6 +260,8 @@ describe("Type Index read model", () => {
       });
       const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
         if (String(input) === `${STORAGE}private.ttl`) {
+          // Both indexes are asked for together; this one is still pending when time runs out.
+          await new Promise((resolve) => setTimeout(resolve, 20));
           deadline.abort();
           throw deadline.signal.reason;
         }
@@ -322,7 +324,8 @@ describe("Type Index read model", () => {
         : await discoverDomainItems("media", { storage: STORAGE, fetch, timeoutMs: 10 });
     expect(result.truncated).toBe(true);
     expect(result.failures).toEqual([]);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    // The two folders of an items scan are read together.
+    expect(fetch).toHaveBeenCalledTimes(phase === "items" ? 2 : 1);
   });
 
   it("keeps the original deadline between phases and discards late responses", async () => {

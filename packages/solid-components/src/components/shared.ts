@@ -22,10 +22,10 @@
 // form sidesteps that footgun and avoids the standard-decorator transpile that trips
 // a runtime token error under vitest.
 
-import { html, LitElement, type PropertyValues, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import type { Store } from "n3";
 import { DataController, type DataSeam } from "../data-controller.js";
-import { DataControllerError } from "../errors.js";
+import { AccessDeniedError, DataControllerError } from "../errors.js";
 
 /** The status of a read element's current load. */
 export type ReadStatus = "idle" | "loading" | "ready" | "error";
@@ -76,6 +76,14 @@ export abstract class AbstractReadElement extends LitElement {
    * `DOMStringMap`); shadowing it with an n3 Store would break the element type.
    */
   declare store: Store | undefined;
+  /**
+   * AUTHORED-BY Claude Opus 5.5 (bead sst-93m.1): opt-in "Request access" affordance. When
+   * set and the read failed with an {@link AccessDeniedError}, the error view adds a
+   * `request-access` button that calls this with that error (for example to run
+   * `requestAccessAfterDenial` in the click's user gesture). Unset, the error view is
+   * unchanged and nothing is requested.
+   */
+  declare onRequestAccess: ((error: AccessDeniedError) => void) | undefined;
 
   protected declare status: ReadStatus;
   protected declare errorMessage: string;
@@ -83,6 +91,8 @@ export abstract class AbstractReadElement extends LitElement {
   protected declare graph: Store | undefined;
   /** The final (post-redirect) URL the graph was read from — the base for subjects. */
   protected declare baseUrl: string | undefined;
+  /** The current load's denial, kept only while `status === "error"`. */
+  protected declare denied: AccessDeniedError | undefined;
 
   /** A monotonically increasing token to drop the result of a superseded read. */
   #readToken = 0;
@@ -93,10 +103,12 @@ export abstract class AbstractReadElement extends LitElement {
     publicFetch: { attribute: false },
     publicRead: { type: Boolean, attribute: "public-read" },
     store: { attribute: false },
+    onRequestAccess: { attribute: false },
     status: { state: true },
     errorMessage: { state: true },
     graph: { state: true },
     baseUrl: { state: true },
+    denied: { state: true },
   };
 
   constructor() {
@@ -106,6 +118,8 @@ export abstract class AbstractReadElement extends LitElement {
     this.publicFetch = undefined;
     this.publicRead = false;
     this.store = undefined;
+    this.onRequestAccess = undefined;
+    this.denied = undefined;
     this.status = "idle";
     this.errorMessage = "";
     this.graph = undefined;
@@ -190,6 +204,7 @@ export abstract class AbstractReadElement extends LitElement {
       this.graph = undefined;
       this.baseUrl = undefined;
       this.errorMessage = errorMessageOf(error);
+      this.denied = error instanceof AccessDeniedError ? error : undefined;
       this.status = "error";
     }
   }
@@ -208,6 +223,16 @@ export abstract class AbstractReadElement extends LitElement {
   /** Render the parsed model once `status === "ready"` (the subject graph in `graph`). */
   protected abstract renderReady(graph: Store, baseUrl: string): TemplateResult;
 
+  /** The opt-in Request access button: only for a denied read with a handler set. */
+  #requestAction(): TemplateResult | typeof nothing {
+    const denied = this.denied;
+    const handler = this.onRequestAccess;
+    if (!denied || !handler) return nothing;
+    return html`<button type="button" part="request-access" @click=${() => handler(denied)}>
+      Request access
+    </button>`;
+  }
+
   protected override render(): TemplateResult {
     switch (this.status) {
       case "idle":
@@ -216,7 +241,7 @@ export abstract class AbstractReadElement extends LitElement {
         return html`<slot name="loading"><p part="loading">Loading…</p></slot>`;
       case "error":
         // Lit text interpolation escapes — never innerHTML.
-        return html`<p part="error" role="alert">${this.errorMessage}</p>`;
+        return html`<p part="error" role="alert">${this.errorMessage}</p>${this.#requestAction()}`;
       default:
         // ready — graph + baseUrl are set together with status="ready".
         return this.graph !== undefined && this.baseUrl !== undefined

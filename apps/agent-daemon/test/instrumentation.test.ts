@@ -60,9 +60,17 @@ it("projects only gateway counters, including failed-call counters, into the ass
   } as const;
   const counters: ModelCallCounters = call;
   await recorder.modelCall(counters, AT);
-  // GatewayError.calls uses the same structural counters, even after a provider failure.
   await recorder.modelCall(
-    { ...call, id: "urn:model-call:failed", inputTokens: 0, outputTokens: 0, toolCalls: 0 },
+    {
+      id: "urn:model-call:failed",
+      context: call.context,
+      provider: call.provider,
+      model: call.model,
+      toolCalls: 0,
+      latencyMs: 25,
+      retries: 2,
+      failed: true,
+    },
     AT,
   );
   await recorder.append(
@@ -97,6 +105,9 @@ it("projects only gateway counters, including failed-call counters, into the ass
     latencyMs: 25,
     retries: 2,
   });
+  expect(ledger.entries()[1]?.record).toMatchObject({ reason: "model-call-failed", retries: 2 });
+  expect(ledger.entries()[1]?.record).not.toHaveProperty("inputTokens");
+  expect(ledger.entries()[1]?.record).not.toHaveProperty("outputTokens");
   expect(JSON.stringify(ledger.entries())).not.toContain("SYNTHETIC_PRIVATE");
   expect(aggregateTaskStats(ledger.entries()).tasks[0]).toMatchObject({
     taskId: context.taskId,
@@ -105,6 +116,7 @@ it("projects only gateway counters, including failed-call counters, into the ass
     tokens: 50,
     inputTokens: 40,
     outputTokens: 10,
+    tokenBreakdownCalls: 1,
     humanInterrupts: 1,
     retries: 4,
   });

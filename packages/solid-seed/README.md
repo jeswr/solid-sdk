@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY GPT-5.6 Sol via codex -->
 
 # @jeswr/solid-seed
@@ -40,6 +41,10 @@ const manifest = await seedPods({
 or an in-browser pod can satisfy them without this package importing any server implementation.
 The main entry contains no Node built-ins.
 
+An `instance` or `dataset` source must use the default graph and the `text/turtle` media
+type. The writer orders terms by UTF-16 code units for reproducible output across locales.
+Use a pre-serialized `body` with an explicit `contentType` for other formats.
+
 ## Modes and groups
 
 - `create` uses `If-None-Match: *` and treats existing state as an error.
@@ -61,6 +66,10 @@ The main entry contains no Node built-ins.
   write. Delete the container first, or grant that access by hand. Grants on a container this run
   created apply only once a Turtle read of it lists no members, since a 201 alone does not prove it
   new.
+
+For containers without an access spec, `ensure` and `replace` report a skipped
+description when the server returns 409 and a read confirms the container exists.
+A missing parent still fails the write.
 
 One `ResourceExpander` is called once per run and becomes a stable `group-<layout-index>` unit.
 Because LDP has no multi-resource transaction, a mid-group failure rejects with `SeedError`. Its
@@ -115,6 +124,9 @@ crash or a failed replacement.
 
 `baseUrl` must be an origin (`https://pod.example`), not a path-based pod. Paths cannot target
 auxiliary resources (`.acl`, `.acr`, `.meta`) or percent-encode an unreserved character, `/`, `\` or `%`
-(servers such as CSS decode `/x.%61cl` to `/x.acl`, and a double encoding like `%2561` depends on how often the server decodes); this includes `%7E`, so write `~` as is. Every request is sent with
+(servers such as CSS decode `/x.%61cl` to `/x.acl`, and a double encoding like `%2561` depends on how often the server decodes); this includes `%7E`, so write `~` as is. The shared storage-capabilities guard also refuses
+case variants and trailing-slash auxiliary aliases, semicolons, query/fragment delimiters
+(raw or encoded), and dots/spaces at segment ends (including `%20`). Interior escaped spaces
+remain valid. Every request is sent with
 `redirect: "error"`, so an `authFetch` wrapper must pass `init.redirect` through; error details read
 at most 4 KiB of a response.

@@ -22,12 +22,15 @@ import {
   X,
 } from "lucide-react";
 import { useId, useRef, useState } from "react";
+import { useDateFormat } from "@/lib/use-date-format";
 import {
   type AccessDecision,
   type NotificationKind,
   type SuiteNotification,
   UNDATED,
 } from "../lib/notifications-model";
+import { useDisplayPreferences } from "../settings/display";
+import { ShellLink } from "../shell-link";
 import styles from "./notifications.module.css";
 
 const icons = {
@@ -46,6 +49,8 @@ export interface NotificationItemProps {
   onDismiss: (id: string) => void;
   onDecide: (id: string, decision: AccessDecision) => Promise<void>;
   onOpenSync?: (() => void) | undefined;
+  /** The person followed the notification's link, so a popover can close. */
+  onOpen?: (() => void) | undefined;
 }
 /** Shared by the shell tray, notification history and the Permissions requests inbox. */
 export function NotificationItem({
@@ -54,8 +59,11 @@ export function NotificationItem({
   onDismiss,
   onDecide,
   onOpenSync,
+  onOpen,
 }: NotificationItemProps) {
+  const dates = useDateFormat();
   const caps = useCapabilities();
+  const { accountIds } = useDisplayPreferences();
   const id = useId();
   const [role, setRole] = useState(item.request?.roles[0] ?? "viewer");
   const [duration, setDuration] = useState<SharingDuration>("until-revoked");
@@ -64,6 +72,7 @@ export function NotificationItem({
   const lastDecision = useRef<AccessDecision>({ approve: false });
   const submitting = useRef(false);
   const Icon = icons[item.kind];
+  const href = item.kind === "storage" ? "/settings/storage" : item.href;
   const decide = async (decision: AccessDecision) => {
     if (submitting.current) return;
     submitting.current = true;
@@ -83,7 +92,12 @@ export function NotificationItem({
     void onMarkRead(item.id);
   };
   return (
-    <li className={styles.item} data-unread={!item.read} aria-labelledby={`${id}-title`}>
+    <li
+      id={`notification-${item.id}`}
+      className={styles.item}
+      data-unread={!item.read}
+      aria-labelledby={`${id}-title`}
+    >
       <span aria-hidden="true" className={styles.leading}>
         {item.actor ? (
           <Avatar>
@@ -106,14 +120,16 @@ export function NotificationItem({
           {!item.read && <span className="suite-sr-only">, unread</span>}
         </p>
         {item.body && <p className={styles.muted}>{item.body}</p>}
+        {/* AUTHORED-BY Claude Opus 5.5: Settings › Advanced › "Show Account IDs in lists". */}
+        {accountIds && item.actor?.webId && (
+          <p className={`${styles.muted} ${styles.account}`}>
+            <span className="suite-sr-only">{item.actor.name}, Account ID: </span>
+            {item.actor.webId}
+          </p>
+        )}
         {item.createdAt.getTime() !== UNDATED && (
           <time className={styles.muted} dateTime={item.createdAt.toISOString()}>
-            {new Intl.DateTimeFormat(undefined, {
-              month: "short",
-              day: "numeric",
-              hour: "numeric",
-              minute: "2-digit",
-            }).format(item.createdAt)}
+            {dates.formatAge(item.createdAt)}
           </time>
         )}
         {item.request?.purpose && <p className={styles.muted}>{item.request.purpose}</p>}
@@ -191,6 +207,7 @@ export function NotificationItem({
         ) : item.kind === "sync-conflict" ? (
           <Button
             variant="outline"
+            className={styles.whole}
             onClick={() => {
               markRead();
               onOpenSync?.();
@@ -199,32 +216,30 @@ export function NotificationItem({
           >
             Open sync details
           </Button>
-        ) : item.kind === "system" ? (
-          <Button
-            variant="outline"
+        ) : href ? (
+          <ShellLink
+            className={`${styles.open} ${styles.whole}`}
+            href={href}
             onClick={() => {
               markRead();
-              window.location.reload();
+              onOpen?.();
             }}
           >
-            Reload
-          </Button>
-        ) : (
-          <a
-            className={styles.open}
-            href={item.kind === "storage" ? "/settings/storage" : (item.href ?? "/notifications")}
-            rel="noopener noreferrer"
-            onClick={markRead}
-          >
-            {item.kind === "storage" ? "Manage storage" : "Open"}
+            {item.kind === "storage"
+              ? "Manage storage"
+              : item.kind === "access-request"
+                ? "Review request"
+                : "Open"}
             <span className="suite-sr-only"> {item.request?.resourceName ?? item.title}</span>
-          </a>
-        )}
+          </ShellLink>
+        ) : null}
       </div>
       <IconButton
         variant="ghost"
         size="icon-sm"
         label={`Dismiss ${item.title}`}
+        // Its tooltip would take the Escape that closes the panel.
+        tooltip={false}
         onClick={() => onDismiss(item.id)}
       >
         <X size={16} aria-hidden="true" />

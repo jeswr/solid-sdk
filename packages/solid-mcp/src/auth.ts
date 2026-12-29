@@ -51,6 +51,12 @@ export interface SolidMcpConfig {
    */
   fetch: typeof fetch;
   /**
+   * A `fetch` without credentials. On a Community Solid Server that uses ACP it asks, as the
+   * public, whether the folders above the pod are open to everybody; without it the everyday tools
+   * can't tell who would see something new there, so they save nothing.
+   */
+  publicFetch?: typeof fetch;
+  /**
    * The absolute http(s) pod (or sub-container) root this server is scoped to.
    * MUST be an absolute http/https URL ending in `/`. Every Resource and Tool is
    * confined to this subtree (the SSRF / capability boundary).
@@ -219,6 +225,6 @@ export function scopedFetch(config: { podRoot: string; fetch: typeof fetch }): t
 }
 
 /** True when writes are enabled (the caller explicitly opted out of read-only). */
-export function writesEnabled(config: SolidMcpConfig): boolean {
+export function writesEnabled(config: Pick<SolidMcpConfig, "readOnly">): boolean {
   return config.readOnly === false;
 }

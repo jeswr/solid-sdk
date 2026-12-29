@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { defaultSearchFilters, filterSearchResults } from "../src/shell/lib/search-filters";
 import {
+  emptySearchMessage,
   groupSearchResults,
   readRecentSearches,
   type SearchResult,
+  searchCoverageNote,
   updateRecentSearches,
 } from "../src/shell/lib/search-results";
 import { createLocalSearchSource } from "../src/shell/search/local-source";
@@ -18,7 +20,7 @@ const result = (id: string, rest: Partial<SearchResult> = {}): SearchResult => (
   ...rest,
 });
 describe("search result ordering", () => {
-  it("groups by the documented type order and caps at five without changing relevance", () => {
+  it("puts the group of the best match first and caps at five without changing relevance", () => {
     const files = Array.from({ length: 8 }, (_, i) => result(String(i)));
     const groups = groupSearchResults([
       result("data", { type: "data" }),
@@ -28,13 +30,13 @@ describe("search result ordering", () => {
       result("document", { type: "document" }),
     ]);
     expect(groups.map((group) => group.label)).toEqual([
-      "Files",
-      "Documents",
-      "Tasks",
-      "People",
       "Data",
+      "People",
+      "Files",
+      "Tasks",
+      "Documents",
     ]);
-    expect(groups[0]?.results).toEqual(files.slice(0, 5));
+    expect(groups[2]?.results).toEqual(files.slice(0, 5));
     expect(files).toHaveLength(8);
   });
   it("omits empty groups and handles custom, zero and negative caps", () => {
@@ -156,6 +158,32 @@ describe("local index adapter", () => {
     if (all.results[0]) all.results[0].title = "Changed";
     expect((await source.search("project", { signal })).results[0]?.title).not.toBe("Changed");
   });
+  // Thousands of photos stopped a slow phone for a second when its search box was opened.
+  it("indexes a long list in parts, so that the page can answer in between", async () => {
+    let clock = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => (clock += 5));
+    try {
+      const source = createLocalSearchSource(
+        Array.from({ length: 1_050 }, (_, index) => result(`${index}`)),
+      );
+      const { signal } = new AbortController();
+      let answered = 0;
+      const timer = setInterval(() => {
+        answered += 1;
+      });
+      const leaving = new AbortController();
+      const left = source.search("project", { signal: leaving.signal });
+      leaving.abort();
+      await expect(left).rejects.toMatchObject({ name: "AbortError" });
+      clearInterval(timer);
+      expect(answered).toBeGreaterThan(0);
+      // Someone who types on uses the same index.
+      const { results } = await source.search("1049", { signal });
+      expect(results.map(({ id }) => id)).toEqual(["1049"]);
+    } finally {
+      now.mockRestore();
+    }
+  });
   it("propagates aborts and supports empty accounts", async () => {
     const source = createLocalSearchSource([]);
     const controller = new AbortController();
@@ -164,5 +192,23 @@ describe("local index adapter", () => {
       name: "AbortError",
     });
     expect((await source.search("", { signal: new AbortController().signal })).results).toEqual([]);
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.6
+describe("search coverage", () => {
+  it("claims no more than was searched", () => {
+    expect(emptySearchMessage("tea", {})).toBe("No results for “tea”");
+    expect(emptySearchMessage("tea", { indexing: true, partial: true })).toBe(
+      "No results for “tea” yet. Your storage is still being indexed.",
+    );
+    expect(emptySearchMessage("tea", { partial: true })).toBe(
+      "No results for “tea” in the part of your storage that was searched.",
+    );
+  });
+  it("notes when more results may exist", () => {
+    expect(searchCoverageNote({})).toBeUndefined();
+    expect(searchCoverageNote({ indexing: true })).toContain("still being indexed");
+    expect(searchCoverageNote({ partial: true })).toContain("Only part");
   });
 });

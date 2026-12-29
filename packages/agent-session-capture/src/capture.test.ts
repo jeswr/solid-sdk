@@ -4,7 +4,7 @@ import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import { ChatWriter } from "@jeswr/solid-chat-interop";
 import { createChatPodPort } from "@jeswr/solid-mcp";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
-import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "fs/promises";
+import * as fs from "fs/promises";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { createServer } from "http";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
@@ -12,7 +12,7 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent imports allow only bare package names or relative paths
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CaptureOptions, runCapture } from "./capture.js";
+import { type CaptureOptions, runCaptureWithin, runCapture as startCapture } from "./capture.js";
 import * as io from "./io.js";
 import { digest } from "./parsers.js";
 import { createCaptureTestTransport } from "./testing.js";
@@ -21,6 +21,41 @@ vi.mock("@jeswr/guarded-fetch/node", async (original) => {
   const node = await original<typeof import("@jeswr/guarded-fetch/node")>();
   return { ...node, createNodeGuardedFetch: vi.fn(node.createNodeGuardedFetch) };
 });
+
+// Vitest stops waiting for a test at its timeout but cannot stop the test body, which
+// keeps writing to its temporary home while afterEach removes it (ENOTEMPTY on rmdir,
+// PR #675). Every asynchronous operation a test performs on its home goes through this
+// gate. afterEach closes it, so late calls reject without touching the disk, and waits
+// for the operations already started before removing the directory.
+let gate: { closed: boolean; pending: Set<Promise<unknown>> } = {
+  closed: true,
+  pending: new Set(),
+};
+function gated<F extends (...args: never[]) => Promise<unknown>>(operation: F): F {
+  return ((...args: Parameters<F>) => {
+    const current = gate;
+    if (current.closed) return Promise.reject(new Error("test finished; late work refused"));
+    const pending = operation(...args);
+    current.pending.add(pending);
+    const settle = () => current.pending.delete(pending);
+    pending.then(settle, settle);
+    return pending;
+  }) as F;
+}
+const runCapture = gated(startCapture);
+// Uploads through the real chat port can outlast the production hook's ten-second budget on a
+// loaded runner, storing only part of a conversation (sst-30d0). Tests in that block use a
+// longer default budget; tests that exercise the deadline pass an explicit, shorter budgetMs.
+const runRealPortCapture = gated((args: string[], captureOptions: CaptureOptions = {}) =>
+  runCaptureWithin(args, captureOptions, realPortBudget),
+);
+const mkdir = gated(fs.mkdir) as typeof fs.mkdir;
+const mkdtemp = gated(fs.mkdtemp) as typeof fs.mkdtemp;
+const readdir = gated(fs.readdir) as typeof fs.readdir;
+const readFile = gated(fs.readFile) as typeof fs.readFile;
+const rm = gated(fs.rm) as typeof fs.rm;
+const symlink = gated(fs.symlink) as typeof fs.symlink;
+const writeFile = gated(fs.writeFile) as typeof fs.writeFile;
 
 const config = {
   podRoot: "https://pod.example/alice/",
@@ -40,6 +75,15 @@ const env = {
 };
 const fixture = (name: string) =>
   readFile(new URL(`./fixtures/${name}.jsonl`, import.meta.url), "utf8");
+// Every pod write through the real chat port re-verifies its ancestors and ACLs
+// fail-closed (about 80 HEAD/GET requests per message, each with a fresh DPoP
+// proof signed on the libuv threadpool). Uploading a conversation therefore issues
+// hundreds to thousands of in-memory requests: the heaviest tests below take about
+// 1.7-3.7s on an idle machine but exceed Vitest's 5s default on a loaded CI runner
+// with coverage. Capture's own hook budgets are asserted inside the tests with
+// injected clocks and stalled transports, so this ceiling only bounds runaway tests.
+const realPortTimeout = 30_000;
+const realPortBudget = 25_000;
 let home: string;
 let cwd: string;
 let transcript: string;
@@ -72,6 +116,7 @@ async function storedConversation(provider: "claude" | "codex") {
 }
 
 beforeEach(async () => {
+  gate = { closed: false, pending: new Set() };
   home = await mkdtemp(join(tmpdir(), "solid-capture-test-"));
   cwd = join(home, "project");
   await mkdir(cwd);
@@ -81,13 +126,20 @@ beforeEach(async () => {
   options = { home, cwd, env, fetch: transport.fetch };
 });
 afterEach(async () => {
+  gate.closed = true;
+  // A capture started under fake timers ends at its fake deadline, so fire pending
+  // timers before restoring real ones. Late operations are refused, so the set only shrinks.
+  if (gate.pending.size > 0 && vi.isFakeTimers()) await vi.runOnlyPendingTimersAsync();
+  while (gate.pending.size > 0) await Promise.allSettled(gate.pending);
   vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  await rm(home, { recursive: true, force: true });
+  await fs.rm(home, { recursive: true, force: true });
 });
 
-describe("capture with real ChatWriter and client credentials", () => {
+describe("capture with real ChatWriter and client credentials", {
+  timeout: realPortTimeout,
+}, () => {
   it.each([
     null,
     7,
@@ -95,7 +147,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     "bad\u200baccount",
   ])("refuses invalid account options before queueing or requests %#", async (account) => {
     expect(
-      await runCapture(["claude", "--transcript", transcript], {
+      await runRealPortCapture(["claude", "--transcript", transcript], {
         ...options,
         account: account as string,
       }),
@@ -120,7 +172,7 @@ describe("capture with real ChatWriter and client credentials", () => {
             }),
           ];
     // Queue Work offline, then switch account on the same pod without relabelling its backlog.
-    await runCapture(args, {
+    await runRealPortCapture(args, {
       ...options,
       account: "Work",
       fetch: async () => {
@@ -128,21 +180,51 @@ describe("capture with real ChatWriter and client credentials", () => {
       },
     });
     expect(await queued()).toHaveLength(1);
-    await runCapture(args, { ...options, env: { ...env, SOLID_MCP_ACCOUNT: "Personal" } });
+    await runRealPortCapture(args, { ...options, env: { ...env, SOLID_MCP_ACCOUNT: "Personal" } });
     expect(await queued()).toHaveLength(1);
     expect([...transport.resources.values()].join("")).toContain('"Personal"');
     expect([...transport.resources.values()].join("")).not.toContain('"Work"');
-    await runCapture(args, { ...options, account: "Work" });
+    await runRealPortCapture(args, { ...options, account: "Work" });
     expect(await queued()).toHaveLength(0);
     expect([...transport.resources.values()].join("")).toContain('"Work"');
     expect([...transport.resources.values()].join("")).toContain('"hook"');
     const before = new Map(transport.resources);
-    await runCapture(args, { ...options, account: "Work" });
-    await runCapture(args, { ...options, account: "Personal" });
+    await runRealPortCapture(args, { ...options, account: "Work" });
+    await runRealPortCapture(args, { ...options, account: "Personal" });
     expect(transport.resources).toEqual(before);
     expect(
       [...transport.resources.keys()].filter((url) => url.endsWith("_conversation.ttl")),
     ).toHaveLength(2);
+  });
+  it("never writes a guessable ID for text it redacted (sst-4e8a)", async () => {
+    const at = "2026-10-25T12:00:00.000Z";
+    const content = "My key is sk-fixture-capture-secret";
+    await writeFile(
+      transcript,
+      JSON.stringify({
+        type: "user",
+        sessionId: "no-ids",
+        cwd,
+        timestamp: at,
+        message: { role: "user", content },
+      }),
+    );
+    expect(await runRealPortCapture(["claude", "--transcript", transcript], options)).toBe(0);
+    const written = [...transport.resources].flat().join("\n");
+    expect(written).toContain("My key is");
+    expect(written).not.toContain("sk-fixture-capture-secret");
+    // What the ID was before: a plain hash, so a reader could test guesses at the secret.
+    const plain = digest([
+      ["claude-fallback", digest([at, "user", [["text", content]]]), 0],
+      0,
+    ]).slice(8);
+    expect(written).not.toContain(plain);
+    const before = new Map(transport.resources);
+    await runRealPortCapture(["claude", "--transcript", transcript], options);
+    expect(transport.resources).toEqual(before);
+    // The key and the earlier ID both stay on this device.
+    const key = (await readdir(queue())).find((name) => name.startsWith(".identity-key-"));
+    expect(written).not.toContain(await readFile(join(queue(), key as string), "utf8"));
   });
   it("writes private redacted AS2 with DPoP and re-runs idempotently", async () => {
     const text = await readFile(transcript, "utf8");
@@ -153,7 +235,7 @@ describe("capture with real ChatWriter and client credentials", () => {
         "Please inspect. sk-fixture-capture-secret",
       ),
     );
-    expect(await runCapture(["claude", "--transcript", transcript], options)).toBe(0);
+    expect(await runRealPortCapture(["claude", "--transcript", transcript], options)).toBe(0);
     const messages = [...transport.resources.keys()].filter((url) => /\/m-.*\.ttl$/.test(url));
     expect(messages).toHaveLength(4);
     expect(transport.requests[0]?.url).toBe(config.tokenUrl);
@@ -173,12 +255,12 @@ describe("capture with real ChatWriter and client credentials", () => {
     expect(JSON.stringify([...transport.resources])).not.toMatch(/sk-fixture|DROP_/);
     expect(await queued()).toEqual([]);
     const before = new Map(transport.resources);
-    await runCapture(["claude", "--transcript", transcript], options);
+    await runRealPortCapture(["claude", "--transcript", transcript], options);
     expect(transport.resources).toEqual(before);
     const result = await storedConversation("claude");
     expect(result.messages.map((m) => m.text)).toEqual([
       "Please inspect. [REDACTED TOKEN]",
-      "I will inspect it.",
+      "[REDACTED] will inspect it.",
       "Read",
       "The project looks good.",
     ]);
@@ -206,19 +288,19 @@ describe("capture with real ChatWriter and client credentials", () => {
     const path = provider === "claude" ? transcript : await rollout(original);
     await writeFile(path, original);
     const args = provider === "claude" ? [provider, "--transcript", path] : [provider];
-    await runCapture(args, options);
+    await runRealPortCapture(args, options);
     const first = await storedConversation(provider);
     expect(first.messages.map((message) => message.text)).toEqual(["Before", ...texts]);
     const resources = new Map(transport.resources);
     transport.requests.length = 0;
     await writeFile(path, jsonl([metadata, retained]));
-    await runCapture(args, options);
+    await runRealPortCapture(args, options);
     expect(transport.requests).toEqual([]);
     expect(transport.resources).toEqual(resources);
 
     const appended = jsonl([metadata, retained, row("appended", ["Appended"])]);
     await writeFile(path, appended);
-    await runCapture(args, {
+    await runRealPortCapture(args, {
       ...options,
       fetch: async () => {
         throw new Error("offline");
@@ -231,7 +313,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     // Replay after the source disappears must retain the persisted assignments.
     await rm(path);
     transport.requests.length = 0;
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(
       transport.requests.filter(
         (request) => request.method === "PUT" && /\/m-.*\.ttl$/.test(request.url),
@@ -247,8 +329,29 @@ describe("capture with real ChatWriter and client credentials", () => {
     expect(await queued()).toEqual([]);
     await writeFile(path, appended);
     transport.requests.length = 0;
-    await runCapture(args, options);
+    await runRealPortCapture(args, options);
     expect(transport.requests).toEqual([]);
+  });
+
+  it("saves a new ID-less Claude message that replaces an acknowledged transcript line", async () => {
+    const args = ["claude", "--transcript", transcript];
+    const metadata = { sessionId: "claude-fixture-session", cwd };
+    const save = async (content: string) => {
+      const entry = {
+        type: "user",
+        timestamp: "2026-10-25T12:00:00.000Z",
+        message: { role: "user", content },
+      };
+      await writeFile(transcript, [metadata, entry].map((row) => JSON.stringify(row)).join("\n"));
+      await runRealPortCapture(args, options);
+    };
+    await save("Before the transcript was trimmed");
+    await save("A new message after trimming");
+    const result = await storedConversation("claude");
+    expect(result.messages.map(({ text }) => text)).toEqual([
+      "Before the transcript was trimmed",
+      "A new message after trimming",
+    ]);
   });
 
   it("preserves repeated inherited Codex messages across replay, trimming and appends", async () => {
@@ -272,28 +375,28 @@ describe("capture with real ChatWriter and client credentials", () => {
     const jsonl = (rows: unknown[]) => rows.map((value) => JSON.stringify(value)).join("\n");
     const retained = [turn("second"), repeated, repeated];
     const path = await rollout(jsonl([...metadata, turn("first"), repeated, ...retained]));
-    await runCapture(["codex"], {
+    await runRealPortCapture(["codex"], {
       ...options,
       fetch: async () => {
         throw new Error("offline");
       },
     });
     expect(await queued()).toHaveLength(1);
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(await queued()).toEqual([]);
     const first = await storedConversation("codex");
     expect(first.messages.map((message) => message.text)).toEqual(Array(3).fill("Continue"));
     expect(new Set(first.messages.map((message) => message.id)).size).toBe(3);
     const resources = new Map(transport.resources);
     transport.requests.length = 0;
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(transport.requests).toEqual([]);
     await writeFile(path, jsonl([...metadata, ...retained]));
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(transport.requests).toEqual([]);
     expect(transport.resources).toEqual(resources);
     await writeFile(path, jsonl([...metadata, ...retained, repeated, turn("third"), repeated]));
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     const result = await storedConversation("codex");
     expect(result.messages.map((message) => message.text)).toEqual(Array(5).fill("Continue"));
     expect(result.messages.slice(0, 3)).toEqual(first.messages);
@@ -320,7 +423,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       }),
     );
     await rollout(`${await fixture("codex")}\n${calls.join("\n")}`);
-    await runCapture(["codex"], {
+    await runRealPortCapture(["codex"], {
       ...options,
       fetch: async () => {
         throw new Error("offline");
@@ -335,7 +438,7 @@ describe("capture with real ChatWriter and client credentials", () => {
         .conversation.messages.slice(-2)
         .map((m: { text: string }) => m.text),
     ).toEqual(["web_search", "image_generation"]);
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(await queued()).toEqual([]);
     const result = await storedConversation("codex");
     expect(
@@ -357,7 +460,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       yield bytes.subarray(0, 12);
       yield bytes.subarray(12);
     })();
-    await runCapture(["claude"], { ...options, env: {}, stdin });
+    await runRealPortCapture(["claude"], { ...options, env: {}, stdin });
     expect(transport.resources.size).toBeGreaterThan(0);
   });
 
@@ -367,19 +470,25 @@ describe("capture with real ChatWriter and client credentials", () => {
     vi.spyOn(process.stdin, Symbol.asyncIterator).mockImplementation(() =>
       input({ transcript_path: transcript }),
     );
-    await runCapture(["claude"], { ...options, env: undefined });
+    await runRealPortCapture(["claude"], { ...options, env: undefined });
     expect(transport.resources.size).toBeGreaterThan(0);
+  });
+
+  it("ignores invalid calendar dates in --since", async () => {
+    await rollout(await fixture("codex"));
+    await runRealPortCapture(["codex", "--since", "2026-02-30T00:00:00Z"], options);
+    expect(transport.requests).toEqual([]);
   });
 
   it("scans nested Codex rollouts and applies an exclusive message timestamp filter", async () => {
     await rollout(await fixture("codex"));
     await rollout("ignored", "other.txt");
     await symlink(transcript, join(home, ".codex/sessions/rollout-symlink.jsonl"));
-    await runCapture(["codex", "--since", "2026-10-25T12:00:01.000Z"], options);
+    await runRealPortCapture(["codex", "--since", "2026-10-25T12:00:01.000Z"], options);
     const messages = [...transport.resources.keys()].filter((url) => /\/m-.*\.ttl$/.test(url));
     expect(messages).toHaveLength(2);
     expect(JSON.stringify([...transport.resources])).not.toMatch(/DROP_/);
-    await runCapture(["codex", "--since", "2026-10-25T12:00:04.000Z"], options);
+    await runRealPortCapture(["codex", "--since", "2026-10-25T12:00:04.000Z"], options);
     expect([...transport.resources.keys()].filter((url) => /\/m-.*\.ttl$/.test(url))).toEqual(
       messages,
     );
@@ -398,7 +507,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       "last-assistant-message": "DROP_NOTIFY",
       "input-messages": ["DROP_NOTIFY"],
     });
-    await runCapture(["codex", notify], options);
+    await runRealPortCapture(["codex", notify], options);
     expect(JSON.stringify([...transport.resources])).not.toMatch(
       /another-thread|DROP_NOTIFY|DROP_/,
     );
@@ -425,7 +534,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       }
       return read(path, signal, privateFile);
     });
-    await runCapture(
+    await runRealPortCapture(
       [
         "codex",
         JSON.stringify({ type: "agent-turn-complete", "thread-id": "codex-fixture-session", cwd }),
@@ -456,11 +565,11 @@ describe("capture with real ChatWriter and client credentials", () => {
       }
       return read(path, signal, privateFile);
     });
-    await runCapture(["codex"], { ...options, budgetMs: 100 });
+    await runRealPortCapture(["codex"], { ...options, budgetMs: 100 });
     expect(reads).toEqual([slow]);
     expect(transport.resources.size).toBe(0);
     reads.length = 0;
-    await runCapture(["codex"], { ...options, budgetMs: 100 });
+    await runRealPortCapture(["codex"], { ...options, budgetMs: 100 });
     expect(reads).toEqual([later, slow]);
     expect((await storedConversation("codex")).messages).toHaveLength(4);
     expect(await queued()).toEqual([]);
@@ -471,7 +580,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       (await fixture("codex")).replaceAll("codex-fixture-session", "another-thread"),
       "rollout-2026-10-25-codex-fixture-session.jsonl",
     );
-    await runCapture(
+    await runRealPortCapture(
       [
         "codex",
         JSON.stringify({ type: "agent-turn-complete", "thread-id": "codex-fixture-session" }),
@@ -512,7 +621,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     ];
     const marker = join(parentProject, ".solid-capture-ignore");
     if (optOut === "initial") await writeFile(marker, "");
-    await runCapture(args, {
+    await runRealPortCapture(args, {
       ...options,
       fetch: async () => {
         throw new Error("offline");
@@ -520,7 +629,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     });
     expect(await queued()).toHaveLength(optOut === "initial" ? 0 : 1);
     if (optOut === "replay") await writeFile(marker, "");
-    await runCapture(args, options);
+    await runRealPortCapture(args, options);
     expect(await queued()).toEqual([]);
     if (optOut === "none") {
       const result = await storedConversation("codex");
@@ -534,7 +643,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       ]);
       const before = new Map(transport.resources);
       transport.requests.length = 0;
-      await runCapture(args, options);
+      await runRealPortCapture(args, options);
       expect(transport.requests).toEqual([]);
       expect(transport.resources).toEqual(before);
     } else {
@@ -545,13 +654,13 @@ describe("capture with real ChatWriter and client credentials", () => {
 
   it("skips completed Codex scans and uploads only newly eligible or appended messages", async () => {
     const path = await rollout(await fixture("codex"));
-    await runCapture(["codex", "--since", "2026-10-25T12:00:01.000Z"], options);
+    await runRealPortCapture(["codex", "--since", "2026-10-25T12:00:01.000Z"], options);
     const uploaded = [...transport.resources.keys()].filter((url) => /\/m-.*\.ttl$/.test(url));
     expect(uploaded).toHaveLength(2);
     transport.requests.length = 0;
-    await runCapture(["codex", "--since", "2026-10-25T12:00:01.000Z"], options);
+    await runRealPortCapture(["codex", "--since", "2026-10-25T12:00:01.000Z"], options);
     expect(transport.requests).toEqual([]);
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(
       transport.requests.filter((request) => uploaded.some((url) => request.url.startsWith(url))),
     ).toEqual([]);
@@ -572,14 +681,14 @@ describe("capture with real ChatWriter and client credentials", () => {
         },
       })}`,
     );
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(
       transport.requests.filter(
         (request) => request.method === "PUT" && /\/m-.*\.ttl$/.test(request.url),
       ),
     ).toHaveLength(1);
     transport.requests.length = 0;
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(transport.requests).toEqual([]);
     expect(await queued()).toEqual([]);
   });
@@ -610,7 +719,7 @@ describe("capture with real ChatWriter and client credentials", () => {
         }
         return transport.fetch(request);
       };
-      const running = runCapture(["codex"], {
+      const running = runRealPortCapture(["codex"], {
         ...options,
         fetch: limitedTransport,
         budgetMs: 100,
@@ -626,7 +735,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     }
     expect(await queued()).toEqual([]);
     transport.requests.length = 0;
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(transport.requests).toEqual([]);
   });
 
@@ -635,9 +744,9 @@ describe("capture with real ChatWriter and client credentials", () => {
     "webId",
   ] as const)("keeps completion checkpoints scoped to %s", async (field) => {
     await rollout(await fixture("codex"));
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     transport.requests.length = 0;
-    await runCapture(["codex"], {
+    await runRealPortCapture(["codex"], {
       ...options,
       env: {
         ...env,
@@ -647,11 +756,15 @@ describe("capture with real ChatWriter and client credentials", () => {
             : "https://pod.example/bob/profile/card#me",
       },
     });
+    // The run revisits every message instead of trusting the other identity's checkpoint.
+    // Already-stored messages are confirmed by HEAD and skipped without a redundant PUT.
     expect(
-      transport.requests.filter(
-        (request) => request.method === "PUT" && /\/m-.*\.ttl$/.test(request.url),
-      ),
-    ).toHaveLength(4);
+      new Set(
+        transport.requests
+          .filter((request) => /\/m-.*\.ttl$/.test(request.url))
+          .map((request) => request.url),
+      ).size,
+    ).toBe(4);
   });
 
   it.each([
@@ -667,7 +780,7 @@ describe("capture with real ChatWriter and client credentials", () => {
         ).slice(1, -1),
       ),
     );
-    await runCapture(["claude", "--transcript", transcript], {
+    await runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: async () => {
         throw new Error("FAKE_SECRET_IN_ERROR");
@@ -681,14 +794,14 @@ describe("capture with real ChatWriter and client credentials", () => {
     );
     expect(stored).toContain('API_TOKEN=\\"[REDACTED]');
     // Re-running offline does not duplicate the local snapshot.
-    await runCapture(["claude", "--transcript", transcript], {
+    await runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: async () => {
         throw new Error();
       },
     });
     expect(await queued()).toHaveLength(1);
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(await queued()).toEqual([]);
     expect(transport.resources.size).toBeGreaterThan(0);
     expect(JSON.stringify([...transport.resources])).not.toMatch(
@@ -704,7 +817,10 @@ describe("capture with real ChatWriter and client credentials", () => {
         return new Response(null, { status: 503 });
       return transport.fetch(request);
     };
-    await runCapture(["claude", "--transcript", transcript], { ...options, fetch: failing });
+    await runRealPortCapture(["claude", "--transcript", transcript], {
+      ...options,
+      fetch: failing,
+    });
     expect(await queued()).toHaveLength(1);
     expect([...transport.resources.keys()].filter((url) => /\/m-.*\.ttl$/.test(url))).toHaveLength(
       1,
@@ -713,7 +829,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       /\/m-.*\.ttl$/.test(url),
     ) as string;
     transport.requests.length = 0;
-    await runCapture(["claude", "--transcript", transcript], options);
+    await runRealPortCapture(["claude", "--transcript", transcript], options);
     expect(transport.requests.filter((request) => request.url.startsWith(completed))).toEqual([]);
     expect(await queued()).toEqual([]);
     expect([...transport.resources.keys()].filter((url) => /\/m-.*\.ttl$/.test(url))).toHaveLength(
@@ -722,7 +838,7 @@ describe("capture with real ChatWriter and client credentials", () => {
   });
 
   it("replays queued work before rollout discovery can fail or exhaust the hook budget", async () => {
-    await runCapture(["claude", "--transcript", transcript], {
+    await runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: async () => {
         throw new Error("offline");
@@ -730,13 +846,13 @@ describe("capture with real ChatWriter and client credentials", () => {
     });
     await mkdir(join(home, ".codex"));
     await writeFile(join(home, ".codex/sessions"), "not a directory");
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["codex"], options);
     expect(await queued()).toEqual([]);
     expect(transport.resources.size).toBeGreaterThan(0);
   });
 
   it("queues the current Claude transcript before a stalled backlog login consumes the budget", async () => {
-    await runCapture(["claude", "--transcript", transcript], {
+    await runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: async () => {
         throw new Error("offline");
@@ -757,7 +873,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     const requestStarted = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const running = runCapture(["claude", "--transcript", transcript], {
+    const running = runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       budgetMs: 100,
       fetch: async () => {
@@ -775,13 +891,13 @@ describe("capture with real ChatWriter and client credentials", () => {
     "podRoot",
     "webId",
   ] as const)("never replays a different account's queue (%s)", async (field) => {
-    await runCapture(["claude", "--transcript", transcript], {
+    await runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: async () => {
         throw new Error();
       },
     });
-    await runCapture(["codex"], {
+    await runRealPortCapture(["codex"], {
       ...options,
       env: {
         ...env,
@@ -796,14 +912,14 @@ describe("capture with real ChatWriter and client credentials", () => {
   });
 
   it("rechecks opt-out on offline snapshots before replay and discards opted-out ones", async () => {
-    await runCapture(["claude", "--transcript", transcript], {
+    await runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: async () => {
         throw new Error();
       },
     });
     await writeFile(join(cwd, ".solid-capture-ignore"), "");
-    await runCapture(["codex"], { ...options, cwd: home });
+    await runRealPortCapture(["codex"], { ...options, cwd: home });
     expect(await queued()).toEqual([]);
     expect(transport.resources.size).toBe(0);
   });
@@ -837,7 +953,7 @@ describe("capture with real ChatWriter and client credentials", () => {
       await mkdir(nested);
       opts = { ...options, cwd: nested };
     }
-    expect(await runCapture(args, opts)).toBe(0);
+    expect(await runRealPortCapture(args, opts)).toBe(0);
     expect(transport.requests).toEqual([]);
     expect(await readdir(queue()).catch(() => [])).toEqual([]);
   });
@@ -878,7 +994,7 @@ describe("capture with real ChatWriter and client credentials", () => {
         ];
       }
       expect(
-        await runCapture(args, {
+        await runRealPortCapture(args, {
           ...options,
           stdin: input({ transcript_path: transcript, cwd: home }),
         }),
@@ -900,7 +1016,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     ["codex", '{"type":"agent-turn-complete"}'],
     ["codex", '{"type":"wrong","thread-id":"fixture"}'],
   ])("always succeeds for malformed arguments: %j", async (...args) => {
-    expect(await runCapture(args, options)).toBe(0);
+    expect(await runRealPortCapture(args, options)).toBe(0);
     expect(transport.requests).toEqual([]);
   });
 
@@ -912,7 +1028,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     const stdin = (async function* () {
       yield value;
     })();
-    expect(await runCapture(["claude"], { ...options, stdin })).toBe(0);
+    expect(await runRealPortCapture(["claude"], { ...options, stdin })).toBe(0);
     expect(transport.requests).toEqual([]);
   });
 
@@ -928,7 +1044,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     { SOLID_MCP_CLIENT_SECRET: undefined },
   ])("fails closed for disabled/incomplete config %#", async (overrides) => {
     expect(
-      await runCapture(["claude", "--transcript", transcript], {
+      await runRealPortCapture(["claude", "--transcript", transcript], {
         ...options,
         env: { ...env, ...overrides },
       }),
@@ -940,22 +1056,22 @@ describe("capture with real ChatWriter and client credentials", () => {
     const dir = join(home, ".config/solid-mcp");
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, "config.json"), JSON.stringify(config), { mode: 0o644 });
-    await runCapture(["claude", "--transcript", transcript], options);
+    await runRealPortCapture(["claude", "--transcript", transcript], options);
     expect(transport.requests).toEqual([]);
   });
 
   it("handles missing/empty/unsafe rollouts and directory errors silently", async () => {
     await rollout("null\nmalformed\n");
-    await runCapture(["claude", "--transcript", "missing.jsonl"], options);
-    await runCapture(["codex"], options);
+    await runRealPortCapture(["claude", "--transcript", "missing.jsonl"], options);
+    await runRealPortCapture(["codex"], options);
     expect(transport.resources.size).toBe(0);
     await rm(join(home, ".codex/sessions"), { recursive: true });
     await writeFile(join(home, ".codex/sessions"), "not a directory");
-    expect(await runCapture(["codex"], options)).toBe(0);
+    expect(await runRealPortCapture(["codex"], options)).toBe(0);
   });
 
   it("uses defaults without touching the network for an unknown command", async () => {
-    expect(await runCapture([])).toBe(0);
+    expect(await runRealPortCapture([])).toBe(0);
   });
 
   it("aborts a stalled token request within the budget and leaves redacted work queued", async () => {
@@ -972,7 +1088,7 @@ describe("capture with real ChatWriter and client credentials", () => {
         signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }),
       );
     };
-    const running = runCapture(["claude", "--transcript", transcript], {
+    const running = runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: hangingTransport,
       budgetMs: 100,
@@ -984,18 +1100,38 @@ describe("capture with real ChatWriter and client credentials", () => {
     expect(await queued()).toHaveLength(1);
   });
 
+  it("caps the production hook at ten seconds even when budgetMs asks for more", async () => {
+    const hanging = {
+      [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<string>>(() => {}) }),
+    };
+    vi.useFakeTimers();
+    let settled = false;
+    const running = runCapture(["claude"], { ...options, stdin: hanging, budgetMs: 60_000 }).then(
+      (status) => {
+        settled = true;
+        return status;
+      },
+    );
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await running).toBe(0);
+  });
+
   it("bounds an indefinitely open hook stdin and ignores a transport that resolves after timeout", async () => {
     const hanging = {
       [Symbol.asyncIterator]: () => ({ next: () => new Promise<IteratorResult<string>>(() => {}) }),
     };
-    expect(await runCapture(["claude"], { ...options, stdin: hanging, budgetMs: 10 })).toBe(0);
+    expect(await runRealPortCapture(["claude"], { ...options, stdin: hanging, budgetMs: 10 })).toBe(
+      0,
+    );
     vi.useFakeTimers();
     let release: ((response: Response) => void) | undefined;
     let started: (() => void) | undefined;
     const requestStarted = new Promise<void>((resolve) => {
       started = resolve;
     });
-    const running = runCapture(["claude", "--transcript", transcript], {
+    const running = runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: async () =>
         new Promise<Response>((resolve) => {
@@ -1021,7 +1157,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     "http://127.0.0.1:3000/alice/",
   ])("uses the guarded Node transport when not injected (%s)", async (podRoot) => {
     vi.mocked(createNodeGuardedFetch).mockReturnValueOnce(transport.fetch);
-    await runCapture(["claude", "--transcript", transcript], {
+    await runRealPortCapture(["claude", "--transcript", transcript], {
       ...options,
       fetch: undefined,
       env: { ...env, SOLID_MCP_POD_ROOT: podRoot },
@@ -1082,7 +1218,7 @@ describe("capture with real ChatWriter and client credentials", () => {
     const origin = `http://127.0.0.1:${address.port}`;
     try {
       expect(
-        await runCapture(["claude", "--transcript", transcript], {
+        await runRealPortCapture(["claude", "--transcript", transcript], {
           ...options,
           fetch: undefined,
           env: {

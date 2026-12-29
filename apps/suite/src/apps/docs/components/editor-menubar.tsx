@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -8,6 +9,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -15,14 +18,17 @@ import {
   DropdownMenuTrigger,
   Kbd,
 } from "@jeswr/suite-ui";
-import type { Editor } from "@tiptap/react";
+import { type Editor, useEditorState } from "@tiptap/react";
 import Link from "next/link";
 import { type ReactNode, useId, useRef, useState } from "react";
+import { useHorizontalStep } from "@/lib/horizontal-step";
 import type { EditorAction } from "../editor/actions";
 import { clipboardAction } from "../editor/clipboard";
 import type { DownloadFormat } from "../editor/export-document";
 import { indentDocument, paragraphSpacing } from "../editor/formatting";
+import type { PageView } from "../hooks/use-page-view";
 import { keyboardLabel } from "../lib/editor/logic";
+import { suggestionAt } from "../lib/editor/suggestions";
 import { DownloadMenu } from "./download-menu";
 import { VersionMenu, type VersionMenuProps } from "./version-menu";
 
@@ -75,6 +81,8 @@ export function SpacingItems({
 
 export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   editor: Editor;
+  /** The footnote that is being written: what is chosen here is for it. */
+  note?: Editor | null;
   actions: EditorAction[];
   mac: boolean;
   online: boolean;
@@ -84,8 +92,17 @@ export interface EditorMenubarProps extends Partial<VersionMenuProps> {
   setOutline: (value: boolean) => void;
   zoom: number;
   setZoom: (value: number) => void;
+  lightPage?: boolean;
+  /** Present while the suite is dark, when the page can be light or dark. */
+  setLightPage?: ((value: boolean) => void) | undefined;
+  /** The choice of page layout on this device. */
+  pageView?: { view: PageView; supported: boolean } | undefined;
+  setPageView?: (value: PageView) => void;
   rename: () => void;
   copy: () => void;
+  saveTemplate?: () => void;
+  fromTemplate?: () => void;
+  pageSetup?: () => void;
   remove: () => void;
   importFile: () => void;
   print: () => void;
@@ -112,7 +129,13 @@ export function openMenuAfter(current: string | null, label: string, expanded: b
 
 /** Radix owns menu/submenu navigation and typeahead; this adds menubar traversal. */
 export function EditorMenubar(props: EditorMenubarProps) {
-  const { editor, actions, mac, readOnly, resolveSuggestions: resolveAll } = props;
+  const horizontal = useHorizontalStep();
+  const { note, actions, mac, readOnly, resolveSuggestions: resolveAll } = props;
+  const editor = note ?? props.editor;
+  const canReview = useEditorState({
+    editor: props.editor,
+    selector: ({ editor: current }) => !!suggestionAt(current.state),
+  });
   const shareReasonId = useId();
   const commentReasonId = useId();
   const shareDisabledReason =
@@ -148,7 +171,13 @@ export function EditorMenubar(props: EditorMenubarProps) {
   );
   const command = (label: string) => {
     const action = actions.find((action) => action.label === label);
-    if (!action) return null;
+    // What a footnote can't have stays in its place, and can't be chosen.
+    if (!action)
+      return props.note ? (
+        <DropdownMenuItem key={label} textValue={label} disabled>
+          {label}
+        </DropdownMenuItem>
+      ) : null;
     return item(
       label,
       action.run,
@@ -159,7 +188,9 @@ export function EditorMenubar(props: EditorMenubarProps) {
   const commands = (labels: string[]) => labels.map(command);
   const sub = (label: string, children: ReactNode) => (
     <DropdownMenuSub>
-      <DropdownMenuSubTrigger disabled={readOnly}>{label}</DropdownMenuSubTrigger>
+      <DropdownMenuSubTrigger disabled={readOnly || (!!note && label !== "Text")}>
+        {label}
+      </DropdownMenuSubTrigger>
       <DropdownMenuSubContent className="docs-editor-menu">{children}</DropdownMenuSubContent>
     </DropdownMenuSub>
   );
@@ -172,7 +203,9 @@ export function EditorMenubar(props: EditorMenubarProps) {
         <DropdownMenuItem asChild>
           <Link href="/docs">Open</Link>
         </DropdownMenuItem>
+        {props.fromTemplate && item("From template…", props.fromTemplate, "", false)}
         {item("Make a copy", props.copy, "", props.draft)}
+        {props.saveTemplate && item("Save as template", props.saveTemplate, "", readOnly)}
         <DropdownMenuItem
           disabled={!!shareDisabledReason}
           title={shareDisabledReason}
@@ -195,10 +228,12 @@ export function EditorMenubar(props: EditorMenubarProps) {
             showHistory={choose(props.showHistory)}
             nameVersion={choose(props.nameVersion)}
             versionReason={props.versionReason}
+            mac={mac}
           />
         )}
-        {item("Move to trash", props.remove, "", readOnly || props.draft)}
+        {item("Delete", props.remove, "", readOnly || props.draft)}
         <DropdownMenuSeparator />
+        {props.pageSetup && item("Page setup…", props.pageSetup)}
         {item("Print", props.print, "Mod+P", false)}
       </>
     ),
@@ -258,6 +293,33 @@ export function EditorMenubar(props: EditorMenubarProps) {
         <DropdownMenuCheckboxItem checked={props.outline} onCheckedChange={props.setOutline}>
           Show outline
         </DropdownMenuCheckboxItem>
+        {props.pageView && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuRadioGroup
+              aria-label="Page view"
+              value={props.pageView.view}
+              onValueChange={(value) => props.setPageView?.(value as PageView)}
+            >
+              <DropdownMenuRadioItem value="pages" disabled={!props.pageView.supported}>
+                Pages
+              </DropdownMenuRadioItem>
+              {!props.pageView.supported && (
+                <p className="docs-menu-help">This browser can’t show separate pages yet.</p>
+              )}
+              <DropdownMenuRadioItem value="pageless">Pageless</DropdownMenuRadioItem>
+            </DropdownMenuRadioGroup>
+            <DropdownMenuSeparator />
+          </>
+        )}
+        {props.setLightPage && (
+          <DropdownMenuCheckboxItem
+            checked={props.lightPage ?? false}
+            onCheckedChange={props.setLightPage}
+          >
+            Light page
+          </DropdownMenuCheckboxItem>
+        )}
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>Zoom</DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="docs-editor-menu">
@@ -288,11 +350,21 @@ export function EditorMenubar(props: EditorMenubarProps) {
     ),
     Insert: (
       <>
-        {commands(["Insert image", "Insert table", "Link", "Horizontal rule", "Checklist"])}
+        {commands([
+          "Insert image",
+          "Insert table",
+          "Link",
+          "Link to an item",
+          "Horizontal rule",
+          "Page break",
+          "Table of contents",
+          "Footnote",
+          "Checklist",
+        ])}
         {props.addComment && (
           <>
             <DropdownMenuItem
-              disabled={!!props.commentReason}
+              disabled={!!props.commentReason || !!note}
               title={props.commentReason}
               aria-describedby={props.commentReason ? commentReasonId : undefined}
               onSelect={choose(props.addComment)}
@@ -358,8 +430,9 @@ export function EditorMenubar(props: EditorMenubarProps) {
             <DropdownMenuSeparator />
             {item(
               "Review current suggestion",
-              () => editor.view.dom.dispatchEvent(new Event("docs-review-suggestion")),
+              () => props.editor.view.dom.dispatchEvent(new Event("docs-review-suggestion")),
               "Mod+Alt+Shift+A",
+              !canReview,
             )}
             {item("Accept all suggestions", () => resolveAll(true))}
             {item("Reject all suggestions", () => resolveAll(false))}
@@ -419,7 +492,7 @@ export function EditorMenubar(props: EditorMenubarProps) {
                       ? 0
                       : event.key === "End"
                         ? MENUS.length - 1
-                        : index + (event.key === "ArrowRight" ? 1 : -1),
+                        : index + horizontal(event.key),
                     false,
                   );
                 }
@@ -452,9 +525,13 @@ export function EditorMenubar(props: EditorMenubarProps) {
                 return;
               }
               const run = pending.current;
-              // Without a command, Radix restores the trigger after a keyboard close and
-              // leaves focus where the person clicked or tabbed after an outside interaction.
-              if (!run) return;
+              // Escape normally returns to the trigger. The close animation can finish
+              // after typing has already resumed in the page, a footnote or the title.
+              if (!run) {
+                if (document.activeElement?.closest(".tiptap, input, textarea"))
+                  event.preventDefault();
+                return;
+              }
               event.preventDefault();
               pending.current = null;
               // Land on the durable trigger first: a dialog the command opens then
@@ -464,15 +541,16 @@ export function EditorMenubar(props: EditorMenubarProps) {
             }}
             onKeyDown={(event) => {
               // Radix already handled keys that open or close a submenu (including
-              // ArrowRight on a sub-trigger), and submenu keys belong to the submenu.
+              // the forward arrow on a sub-trigger), and submenu keys belong to the submenu.
               if (
                 event.defaultPrevented ||
                 (event.target as HTMLElement).closest('[role="menu"]') !== event.currentTarget
               )
                 return;
-              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+              const step = horizontal(event.key);
+              if (step) {
                 event.preventDefault();
-                move(index + (event.key === "ArrowRight" ? 1 : -1), true);
+                move(index + step, true);
               }
             }}
           >

@@ -11,11 +11,14 @@ import type { RegistrationStepId } from "../lib/registration-steps";
 import type { SignInHint, SuiteAccount } from "../session/types";
 
 export type RegistrationMethod = "password" | "passkey";
-export type UsernameAvailability = "available" | "taken";
+/** "unknown": the provider cannot say until the account is created (it hides missing pods too). */
+export type UsernameAvailability = "available" | "taken" | "unknown";
 
 export interface RegistrationRequest {
   username: string;
   displayName: string;
+  /** What the person signs in with at a real provider; the demo asks for none. */
+  email?: string;
   method: RegistrationMethod;
   /** Present when `method` is "password". */
   password?: string;

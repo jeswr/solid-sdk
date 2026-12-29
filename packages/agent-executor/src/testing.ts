@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 /** Synthetic in-memory seams. No signature verification, persistence, credentials or provider I/O. */
 import type { Approval } from "@jeswr/agent-mandate";
-import type { ControlStatement } from "@jeswr/agent-model";
+import type { Account, ControlStatement } from "@jeswr/agent-model";
 import type {
   ApprovalStore,
   AuditRecord,
@@ -15,6 +16,21 @@ import type {
   TransmissionSettlement,
   TransmissionStore,
 } from "./types.js";
+
+/** A connected account of the asked kind, with everything allowed. */
+async function memoryAccountRecord(
+  { id }: { readonly id: string },
+  binding: string,
+): Promise<Account> {
+  return {
+    type: "account",
+    id: /^[a-z][a-z0-9+.-]*:/i.test(id) ? id : `urn:account:${encodeURIComponent(id)}`,
+    channel: binding,
+    provider: binding,
+    bindingState: "connected",
+    restrictions: { read: true, triage: true, draft: true, send: true },
+  };
+}
 
 export function createMemoryStores(at = "2026-10-31T12:00:00.000Z") {
   const entries = new Map<string, OutboxEntry>();
@@ -85,5 +101,6 @@ export function createMemoryStores(at = "2026-10-31T12:00:00.000Z") {
     controls,
     audit,
     clock,
+    accountRecord: memoryAccountRecord,
   };
 }

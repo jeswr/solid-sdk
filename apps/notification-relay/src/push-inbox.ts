@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.5
 import { randomBytes } from "node:crypto";
 import { matchesHash, sha256 } from "./device-proof.js";
 import { activityPayload, type PushSink } from "./push-payload.js";
@@ -6,7 +8,7 @@ import type { PushRegistration, PushState } from "./push-state.js";
 import { PushError, parseBody, pushBody } from "./push-validation.js";
 import { type ResourceIdentity, webhookSenderPolicy } from "./resource-auth.js";
 import { type createWebhookVerifier, safeUrl } from "./signatures.js";
-import type { RelayStore } from "./store.js";
+import { type RelayStore, StoreUnavailableError } from "./store.js";
 
 const absentSecretHash = sha256("");
 type Transaction = <T>(operation: (state: PushState, at: number) => T) => Promise<T>;
@@ -74,7 +76,11 @@ export function createPushInbox(options: {
       return 404;
     const id = route[1] as string;
     const secret = route[2] as string;
-    const registration = await options.transaction((state) => state.registrations.get(id));
+    // An expired registration reads as absent; the sweep and the push routes remove it.
+    const registration = await options.transaction((state, at) => {
+      const live = state.registrations.get(id);
+      return live && live.expiresAt > at ? live : undefined;
+    });
     const matches = matchesHash(secret, registration?.inboxSecretHash ?? absentSecretHash);
     if (!registration || !matches) return 404;
     const body = await pushBody(
@@ -109,47 +115,62 @@ export function createPushInbox(options: {
     );
     if (!topic) return 202;
     let unauthenticated = false;
+    let replayKey: { key: string; ttlMs: number } | undefined;
     if (registration.protocol === "solid") {
       if (topic.sender) {
         try {
           const identity = await options.verifyResourceToken(request);
           if (!webhookSenderPolicy(topic.sender)(identity)) return 401;
-        } catch {
+        } catch (error) {
+          // A replay-store outage is not an authentication failure: reach the route's 503 so
+          // the sender retries. Nothing was pushed and the jti was not reserved.
+          if (error instanceof StoreUnavailableError) throw error;
           return 401;
         }
       } else unauthenticated = true;
     } else {
       if (envelope.storage !== registration.storage || envelope.type !== "Notification") return 202;
+      let signed: Awaited<ReturnType<typeof options.verifyWebhook>>;
       try {
-        const signed = await options.verifyWebhook({
+        signed = await options.verifyWebhook({
           url,
           method: request.method,
           headers: Object.fromEntries(request.headers),
           body,
           storage: registration.storage,
         });
-        if (
-          !(await options.store.insertIfAbsent(
-            `push-webhook:${id}:${signed.fingerprint}`,
-            Math.max(1, signed.expires - options.now() + 1),
-          ))
-        )
-          return 202;
       } catch {
         return 202;
       }
+      replayKey = {
+        key: `push-webhook:${id}:${signed.fingerprint}`,
+        ttlMs: Math.max(1, signed.expires - options.now() + 1),
+      };
     }
     // Store transactions may be replayed; choose entropy outside their pure callback.
     const payloadId = randomBytes(16).toString("hex");
     const delivery = await options.transaction((state, at) => {
       const live = state.registrations.get(id);
-      if (!live || binding(live) !== binding(registration) || topic.expiresAt <= at) return;
+      if (
+        !live ||
+        live.expiresAt <= at ||
+        binding(live) !== binding(registration) ||
+        topic.expiresAt <= at
+      )
+        return;
       if (unauthenticated) live.unauthenticated = true;
       const installation = state.installations.get(live.installationId);
       if (!installation?.activated) return;
       const payload = activityPayload(id, topic.index, topic.kind, at, payloadId);
       return { installation, payload };
     });
+    // Reserve the LWS replay key only after the transaction succeeded: a store failure in the
+    // transaction then reaches the route's 503 with nothing reserved, so the storage's
+    // byte-identical retry is processed rather than answered 202 and dropped. A reservation
+    // failure also reaches the 503 (outside the verification catch on purpose). The LWS
+    // callback writes nothing beyond the idempotent expiry sweeps, so running it first is safe.
+    if (replayKey && !(await options.store.insertIfAbsent(replayKey.key, replayKey.ttlMs)))
+      return 202;
     if (delivery) {
       try {
         await options.pushSink?.send(delivery.installation, delivery.payload);

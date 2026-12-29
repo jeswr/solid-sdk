@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { expect, it, vi } from "vitest";
 import { Dashboard } from "../src/apps/health/components/dashboard";
 import { ImportView } from "../src/apps/health/components/import-view";
@@ -13,11 +14,16 @@ import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
 import type { PodSession } from "../src/lib/session/pod-session";
 import { act, click, h, mount } from "./drive-ui-dom";
+import { withoutHealthSample } from "./health-no-sample";
 
 const notifications = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
   ...(await original<typeof import("@jeswr/suite-ui")>()),
   toast: notifications,
+}));
+vi.mock("next/navigation", () => ({
+  useSearchParams: () => new URLSearchParams(),
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
 }));
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
 vi.mock("../src/apps/health/components/health-app", () => ({ useMeasurement: () => vi.fn() }));
@@ -42,6 +48,7 @@ async function setup(
   fetchFor?: (pod: ReturnType<typeof createDemoPod>) => typeof globalThis.fetch,
 ) {
   const pod = createDemoPod({ root: ROOT });
+  await withoutHealthSample(pod.fetch, ROOT, OWNER);
   const fetch = fetchFor?.(pod) ?? pod.fetch;
   const store = createHealthDataStore(fetch, ROOT, OWNER);
   await store.initialize();
@@ -166,7 +173,9 @@ it("keeps workout summaries visible with a route error and allows retrying the r
   fail = true;
   const view = await mount(h(HealthProvider, { session, children: h(WorkoutsView) }));
   await eventually(() =>
-    expect(view.host.querySelector(".hlt-workout-row")?.textContent).toContain("Not recorded"),
+    expect(view.host.querySelector(".hlt-workout")?.textContent).toContain(
+      "The route couldn't be loaded.",
+    ),
   );
   await view.render(
     h(HealthProvider, {

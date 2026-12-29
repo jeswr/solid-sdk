@@ -7,6 +7,25 @@ import { createAuthorizationServer } from "./index.js";
 import { CODE_TTL, digest, GRANT_TTL, LOGIN_TTL, OAuthError } from "./protocol.js";
 
 describe("metadata and complete OAuth flow", () => {
+  it("rejects registration with eleven redirects or control characters", async () => {
+    const f = fixture();
+    for (const metadata of [
+      { redirect_uris: Array(11).fill(REDIRECT) },
+      { redirect_uris: [REDIRECT], client_name: "Claude\u202E" },
+    ]) {
+      const response = await f.server.handle(
+        new Request(`${ISSUER}/register`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(metadata),
+        }),
+      );
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        error: "client_name" in metadata ? "invalid_client_metadata" : "invalid_redirect_uri",
+      });
+    }
+  });
   it.each([
     "https://mcp.example:443/auth",
     "https://MCP.EXAMPLE/auth",
@@ -388,6 +407,17 @@ describe("authorization restrictions and upstream transactions", () => {
     other.advance(LOGIN_TTL);
     expect((await other.server.handle(callback)).status).toBe(400);
     expect(other.provider.complete).not.toHaveBeenCalled();
+  });
+
+  it.each([200, 503])("discards unread metadata on a bad response (status %i)", async (status) => {
+    const f = fixture();
+    const cancel = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+    f.metadataFetch.mockResolvedValueOnce(new Response(new ReadableStream({ cancel }), { status }));
+    const result = await f.server.handle(f.authRequest("https://client.example/metadata"));
+    expect(await result.json()).toEqual({ error: "invalid_client" });
+    expect(cancel).toHaveBeenCalledOnce();
   });
 
   it("rejects changed metadata redirects on callback", async () => {
@@ -1033,4 +1063,21 @@ describe("HTTP parser and configuration", () => {
   it("allows encoded question marks in issuer and resource paths", () => {
     expect(() => fixture({ issuer: `${ISSUER}%3F`, resource: `${RESOURCE}%3F` })).not.toThrow();
   });
+});
+
+// AUTHORED-BY Codex GPT-6.1-Sol
+it("sets bounded retention for registration, pending login and unused authorization codes", async () => {
+  const f = fixture();
+  const clients = vi.spyOn(f.stores.clients, "put");
+  const pending = vi.spyOn(f.stores.pending, "put");
+  const codes = vi.spyOn(f.stores.codes, "put");
+  const id = await f.register();
+  expect(clients.mock.calls[0]?.[2]).toBe(30 * 24 * 60 * 60);
+  await f.server.handle(f.authRequest(id));
+  expect(pending.mock.calls[0]?.[2]).toBe(600);
+  const code = await f.code(id);
+  expect(codes.mock.calls[0]?.[2]).toBe(300);
+  const consume = vi.spyOn(f.stores.codes, "consume");
+  expect((await f.exchange(id, code)).status).toBe(200);
+  expect(consume.mock.calls[0]?.[1]).toBe(30 * 24 * 60 * 60);
 });

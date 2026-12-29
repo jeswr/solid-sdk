@@ -1,9 +1,13 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser, Store } from "n3";
 import { NS, SCHED, SCHEMA } from "../../src/apps/tasks/lib/model/rdf";
 import { encodeRef } from "../../src/lib/refs";
+import { seedDemoSession } from "../demo-session";
+import { savedSnapshot } from "../demo-storage";
 
 test.use({ locale: "en-GB" });
 test.beforeEach(async ({ page }) => {
@@ -22,31 +26,16 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__tasks-test-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 
-/** Inspect the durable demo pod cache, without adding a production window hook. */
+/** The Tasks documents in the durable demo pod. */
 async function resources(page: Page) {
-  return page.evaluate(async () => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      return await new Promise<{ url: string; text: string }[]>((resolve, reject) => {
-        const request = db.transaction("pods").objectStore("pods").get("https://alice.demo.pod/");
-        request.onsuccess = () =>
-          resolve(
-            (request.result.snapshot.resources as [string, { body: Uint8Array }][])
-              .filter(([url]) => url.includes("/tasks/"))
-              .map(([url, resource]) => ({ url, text: new TextDecoder().decode(resource.body) })),
-          );
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      db.close();
-    }
-  });
+  const { resources } = await savedSnapshot(page);
+  return resources
+    .filter(([url]) => url.includes("/tasks/"))
+    .map(([url, resource]) => ({ url, text: new TextDecoder().decode(resource.body) }));
 }
 async function taskData(page: Page, url: string) {
   const resource = (await resources(page)).find((item) => item.url === url);
@@ -68,6 +57,16 @@ async function addTask(page: Page, title: string) {
   if (!url) throw new Error("Missing task URL");
   return { row, url };
 }
+async function setDue(page: Page, text: string) {
+  await page
+    .locator(".tsk-detail")
+    .getByRole("button", { name: /^Due date, / })
+    .click();
+  const field = page.getByRole("textbox", { name: "Type a date", exact: true });
+  await field.fill(text);
+  await field.press("Enter");
+  await expect(field).toBeHidden();
+}
 async function closeDetails(page: Page) {
   if ((page.viewportSize()?.width ?? 1280) < 768)
     await page.getByRole("button", { name: "Back", exact: true }).click();
@@ -86,34 +85,29 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   await row.getByRole("link", { name: "Water plants", exact: true }).click();
   const detail = page.getByRole("region", { name: "Task details: Water plants", exact: true });
   await expect(detail.getByRole("textbox", { name: "Task title", exact: true })).toBeFocused();
-  // A desktop pane is narrower than a tablet sheet: layout follows the pane, not the viewport.
-  const stacked =
-    (page.viewportSize()?.width ?? 1280) < 768 || (page.viewportSize()?.width ?? 1280) >= 1024;
+  // Each property is one compact line: its name beside its control, at every width.
   await expect
     .poll(() =>
       detail.locator(".tsk-detail-property").evaluateAll(
-        (rows, stacked) =>
+        (rows) =>
           rows.length > 0 &&
           rows.every((row) => {
             const label = row.firstElementChild?.getBoundingClientRect();
             const control = row.lastElementChild?.getBoundingClientRect();
-            return Boolean(
-              label &&
-                control &&
-                (stacked ? control.top >= label.bottom : control.left >= label.right),
-            );
+            return Boolean(label && control && control.left >= label.right);
           }),
-        stacked,
       ),
     )
     .toBe(true);
   await detail.getByRole("button", { name: "Add sub-task", exact: true }).click();
-  const subtask = detail.getByRole("textbox", { name: "Sub-task title", exact: true });
+  const subtask = page.getByRole("textbox", { name: "Sub-task title", exact: true });
   await subtask.fill("Buy soil");
   await subtask.press("Enter");
-  await expect(detail.getByRole("heading", { name: /Sub-tasks/ })).toContainText("0/1");
+  await expect(subtask).toHaveValue("");
+  // On a phone the form is a sheet over the details.
   await subtask.press("Escape");
   await expect(detail).toBeVisible();
+  await expect(detail.getByRole("heading", { name: /Sub-tasks/ })).toContainText("0/1");
   await expect(detail.getByRole("button", { name: "Add sub-task", exact: true })).toBeFocused();
   await detail.getByRole("checkbox", { name: "Complete 'Buy soil'", exact: true }).click();
   await expect(detail.getByRole("heading", { name: /Sub-tasks/ })).toContainText("1/1");
@@ -121,11 +115,10 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
     detail.getByRole("checkbox", { name: "Complete 'Water plants'", exact: true }),
   ).not.toBeChecked();
   await detail.getByRole("radio", { name: "P1", exact: true }).click();
-  const due = detail.getByRole("textbox", { name: "Due date", exact: true });
-  await due.fill("3 November 2027 5pm");
-  await due.press("Tab");
-  await detail.getByRole("textbox", { name: "New label name", exact: true }).fill("garden");
-  await detail.getByRole("button", { name: "Create label", exact: true }).click();
+  await setDue(page, "3 November 2027 5pm");
+  const labels = detail.getByRole("combobox", { name: "Labels", exact: true });
+  await labels.fill("garden");
+  await labels.press("Enter");
   await expect(detail.getByRole("button", { name: "Remove garden", exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "Add reminder", exact: true }).click();
   await page.getByRole("button", { name: "1 hour before", exact: true }).click();
@@ -186,6 +179,28 @@ test("sub-task progress, properties, exact RDF and focus return", async ({ page 
   await expect(row).toBeFocused();
 });
 
+// Words typed just before a reload used to be lost: only leaving the field saved them.
+test("a description still being typed survives a reload", async ({ page }) => {
+  const { row, url } = await addTask(page, "Water plants");
+  await row.getByRole("link", { name: "Water plants", exact: true }).click();
+  const detail = page.getByRole("region", { name: "Task details: Water plants", exact: true });
+  const description = detail.getByRole("textbox", { name: "Description", exact: true });
+  await description.fill("Twice a week");
+  // The app may ask before leaving while there are unsaved words.
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.reload();
+  await expect(description).toHaveValue("Twice a week");
+  await description.focus();
+  await description.press("Tab");
+  await expect
+    .poll(async () =>
+      (await taskData(page, url))
+        .getObjects(`${url}#it`, `${NS.DCT}description`, null)
+        .map((term) => term.value),
+    )
+    .toEqual(["Twice a week"]);
+});
+
 test("unknown/invalid refs, row Edit link, title commit, recurrence clearing and duplicate", async ({
   page,
 }) => {
@@ -200,20 +215,22 @@ test("unknown/invalid refs, row Edit link, title commit, recurrence clearing and
   await expect(title).toHaveValue("Original");
   await title.fill("Renamed");
   await title.press("Enter");
-  await detail.getByRole("textbox", { name: "Due date", exact: true }).fill("3 November 2027");
-  await detail.getByRole("textbox", { name: "Due date", exact: true }).press("Tab");
+  await setDue(page, "3 November 2027");
   await detail.getByRole("button", { name: "Repeat", exact: true }).click();
   await page.getByRole("combobox", { name: "Frequency", exact: true }).selectOption("DAILY");
   await page.keyboard.press("Escape");
   await expect(detail).toBeVisible();
   await expect(detail).toContainText("Every day");
   await detail.getByRole("button", { name: "Add reminder", exact: true }).click();
-  await expect(page.getByRole("button", { name: "At due time", exact: true })).toBeDisabled();
-  await page.getByRole("button", { name: "1 day before", exact: true }).click();
+  // An all-day task has no due time, so its reminders are offered for the morning instead.
+  await expect(page.getByRole("button", { name: "At due time", exact: true })).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "On the day at 09:00", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "The day before at 09:00", exact: true }).click();
   await page.keyboard.press("Escape");
-  const due = detail.getByRole("textbox", { name: "Due date", exact: true });
-  await due.fill("");
-  await due.press("Tab");
+  await detail.getByRole("button", { name: /^Due date, / }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "No due date", exact: true }).click();
   await expect
     .poll(
       async () =>

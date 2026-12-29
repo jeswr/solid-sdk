@@ -1,8 +1,12 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { seriousViolations } from "./axe-results";
+import { historySettled } from "./history";
 import buttonStyleSnapshot from "./snapshots/ds-09-consent-button-styles.json" with {
   type: "json",
 };
@@ -10,9 +14,7 @@ import buttonStyleSnapshot from "./snapshots/ds-09-consent-button-styles.json" w
 const directory = fileURLToPath(new URL("../../../artifacts/screens/DS-09/", import.meta.url));
 async function accessible(page: Page) {
   const results = await new AxeBuilder({ page }).analyze();
-  expect(
-    results.violations.filter((item) => item.impact === "serious" || item.impact === "critical"),
-  ).toEqual([]);
+  expect(seriousViolations(results)).toEqual([]);
 }
 async function reflow(page: Page) {
   await page.setViewportSize({ width: 320, height: 900 });
@@ -160,6 +162,21 @@ test("consent: identical computed button weight and size", async ({ page }, info
   });
 });
 
+test("Enter picks the one visible contact by name, without an extra arrow key", async ({
+  page,
+}) => {
+  await page.goto("/dev/components/people-picker");
+  const fixture = page.locator('[data-fixture="Contacts and raw entry"]');
+  const input = fixture.getByRole("combobox");
+  await input.fill("bram");
+  await expect(fixture.getByRole("option")).toHaveCount(1);
+  await input.press("Enter");
+  await expect(fixture.getByRole("list", { name: "Selected people" })).toContainText("Bram Kerst");
+  await expect(fixture.getByRole("alert")).toHaveCount(0);
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue("");
+});
+
 test("people: keyboard selection, raw entry, email validation and removal", async ({
   page,
 }, info) => {
@@ -218,6 +235,7 @@ test("roles and durations: keyboard changes and disabled reasons", async ({ page
   );
   await accessible(page);
   await page.keyboard.press("Escape");
+  await historySettled(page);
   await page.goto("/dev/components/duration-chips");
   const durations = page.locator('[data-fixture="until-revoked"]');
   await tabTo(page, durations.getByRole("radio", { name: "Until revoked" }));
@@ -266,7 +284,7 @@ test("consent: keyboard cancel, deny, share and focus return", async ({ page }, 
 test("permissions: keyboard expand, toggle, undo and confirm revoke", async ({ page }, info) => {
   await page.goto("/dev/components/permission-row");
   const collapsed = page.locator('[data-fixture="Collapsed"]');
-  const trigger = collapsed.getByRole("button", { name: /MaraCoach.*Show details/ });
+  const trigger = collapsed.getByRole("button", { name: /MaraCoach.*(Show|Hide) details/ });
   await tabTo(page, trigger);
   await page.keyboard.press("Enter");
   await expect(trigger).toHaveAttribute("aria-expanded", "true");

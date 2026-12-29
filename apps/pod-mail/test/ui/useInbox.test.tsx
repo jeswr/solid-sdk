@@ -9,8 +9,9 @@
 // the list, not a blank pane.
 
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { StrictMode } from "react";
+import { StrictMode, useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { MailStore } from "../../src/model/store.js";
 import { useInbox } from "../../src/ui/useInbox.js";
 
 afterEach(() => {
@@ -48,12 +49,38 @@ function bodyFetch(body: string): typeof globalThis.fetch {
   return (async () => ttlResponse(body)) as unknown as typeof globalThis.fetch;
 }
 
+// The hook reloads when its injected transport changes. Keep its identity
+// stable across renders so the tests exercise a single mailbox load.
+const twoMessageFetch = bodyFetch(TWO);
+
 describe("useInbox", () => {
-  it("loads a mailbox on mount and sorts messages newest-first", async () => {
-    const { result } = renderHook(() =>
-      useInbox("https://pod.example/mail/folders/inbox.ttl", { fetch: bodyFetch(TWO) }),
+  it("starts each mailbox in the loading state before the first paint", async () => {
+    const fetch = bodyFetch(TWO);
+    const paints = new Map<string, boolean>();
+    const { result, rerender } = renderHook(
+      (url) => {
+        const state = useInbox(url, { fetch });
+        useLayoutEffect(() => {
+          if (!paints.has(url)) paints.set(url, state.loading);
+        }, [url, state.loading]);
+        return state;
+      },
+      { initialProps: "https://pod.example/mail/folders/inbox.ttl" },
     );
+    await waitFor(() => expect(result.current.messages).toHaveLength(2));
+    rerender("https://pod.example/mail/folders/sent.ttl");
+    await waitFor(() => expect(result.current.messages).toHaveLength(2));
+    expect([...paints.values()]).toEqual([true, true]);
+  });
+
+  it("loads a mailbox on mount and sorts messages newest-first", async () => {
+    const load = vi.spyOn(MailStore.prototype, "load");
+    const { result } = renderHook(() =>
+      useInbox("https://pod.example/mail/folders/inbox.ttl", { fetch: twoMessageFetch }),
+    );
+    expect(load).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(load).toHaveBeenCalledTimes(1);
     expect(result.current.error).toBeNull();
     expect(result.current.messages.map((m) => m.subject)).toEqual(["Newer", "Older"]);
     expect(result.current.selected).toBeNull();
@@ -61,7 +88,7 @@ describe("useInbox", () => {
 
   it("opens a message and returns to the list", async () => {
     const { result } = renderHook(() =>
-      useInbox("https://pod.example/mail/folders/inbox.ttl", { fetch: bodyFetch(TWO) }),
+      useInbox("https://pod.example/mail/folders/inbox.ttl", { fetch: twoMessageFetch }),
     );
     await waitFor(() => expect(result.current.loading).toBe(false));
     act(() => result.current.select(M1));
@@ -148,7 +175,7 @@ describe("useInbox", () => {
 
   it("resets the selection when the mailbox prop changes", async () => {
     const { result, rerender } = renderHook(
-      ({ url }: { url: string }) => useInbox(url, { fetch: bodyFetch(TWO) }),
+      ({ url }: { url: string }) => useInbox(url, { fetch: twoMessageFetch }),
       { initialProps: { url: "https://pod.example/mail/folders/inbox.ttl" } },
     );
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -163,7 +190,7 @@ describe("useInbox", () => {
 
   it("does NOT reset when the mailbox prop is unchanged across a re-render", async () => {
     const { result, rerender } = renderHook(
-      ({ url }: { url: string }) => useInbox(url, { fetch: bodyFetch(TWO) }),
+      ({ url }: { url: string }) => useInbox(url, { fetch: twoMessageFetch }),
       { initialProps: { url: "https://pod.example/mail/folders/inbox.ttl" } },
     );
     await waitFor(() => expect(result.current.loading).toBe(false));
@@ -175,7 +202,7 @@ describe("useInbox", () => {
 
   it("resets cleanly under StrictMode's double render of a mailbox change", async () => {
     const { result, rerender } = renderHook(
-      ({ url }: { url: string }) => useInbox(url, { fetch: bodyFetch(TWO) }),
+      ({ url }: { url: string }) => useInbox(url, { fetch: twoMessageFetch }),
       {
         initialProps: { url: "https://pod.example/mail/folders/inbox.ttl" },
         wrapper: StrictMode,
@@ -244,9 +271,8 @@ describe("useInbox", () => {
   schema:dateSent "2026-06-11T09:00:00Z"^^xsd:dateTime .
 <${N2}> a schema:EmailMessage ; schema:headline "Undated B" .
 `;
-    const { result } = renderHook(() =>
-      useInbox("https://pod.example/mail/inbox.ttl", { fetch: bodyFetch(MIXED) }),
-    );
+    const fetch = bodyFetch(MIXED);
+    const { result } = renderHook(() => useInbox("https://pod.example/mail/inbox.ttl", { fetch }));
     await waitFor(() => expect(result.current.loading).toBe(false));
     const subjects = result.current.messages.map((m) => m.subject);
     // The dated message floats to the top; both undated ones follow it.

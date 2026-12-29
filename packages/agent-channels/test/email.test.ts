@@ -298,8 +298,9 @@ it("fails closed on conflicting/malformed carriers and leaves unrelated JSON-LD 
       ]),
     ),
   ).toThrow("conflicting");
+  const plain = 'Content-Type: application/ld+json\r\n\r\n{"@type":"Person"}';
   for (const blocks of [undefined, [], ["not json", "null", "1", '"string"', '{"@type":"Person"}']])
-    expect(inspectEmail(raw, withBlocks(blocks)).parity).toBe("none");
+    expect(inspectEmail(plain, withBlocks(blocks)).parity).toBe("none");
   expect(() => inspectEmail("x".repeat(MAX_EMAIL_BYTES + 1), config)).toThrow("byte cap");
   expect(() =>
     inspectEmail(raw, {
@@ -369,6 +370,120 @@ it.each([
   ).toThrow("conflicting structured copies");
 });
 
+it("forwards a signed MIME carrier that the legacy parser did not return", async () => {
+  const raw = (await wireFor()).bytes;
+  const options = {
+    ...config,
+    parseEmail: (input: string | Uint8Array) => ({ ...parseEmail(input), jsonLdBlocks: undefined }),
+  };
+  const parsed = inspectEmail(raw, options);
+  expect(parsed.parity).toBe("match");
+  expect(parsed.message.jsonLdBlocks).toContain(envelope(signed().compactJws));
+  expect(() => inspectEmail(raw.replace("charset=utf-8", "charset=iso-8859-1"), options)).toThrow(
+    "incomplete structured-copy extraction",
+  );
+});
+
+it("keeps plain email with binary attachments and a legacy text charset", () => {
+  const raw = [
+    'Content-Type: multipart/mixed; boundary="plain"',
+    "",
+    "--plain",
+    "Content-Type: text/plain; charset=iso-8859-1",
+    "Content-Transfer-Encoding: quoted-printable",
+    "",
+    "Caf=E9",
+    "--plain",
+    "Content-Type: application/octet-stream",
+    "Content-Transfer-Encoding: base64",
+    "",
+    "/w==",
+    "--plain--",
+    "",
+  ].join("\r\n");
+  expect(inspectEmail(raw, config)).toMatchObject({
+    parity: "none",
+    message: { textBody: "Café" },
+  });
+});
+
+it.each([
+  ["iso-8859-1", "quoted-printable", "<p>Caf=E9</p>", "Café"],
+  ["iso8859-1", "8bit", "<p>Hello</p>", "Hello"],
+  ["windows-1252", "base64", "PHA+Q2Fm6TwvcD4=", "Café"],
+  ["x-unknown", "quoted-printable", "<p>Caf=C3=A9 =ZZ</p>", "Café =ZZ"],
+  [undefined, "x-unknown", '<p>Hello</p><script src="', "Hello"],
+])("keeps plain HTML with charset %s and transfer encoding %s", (charset, cte, html, text) => {
+  const raw = [
+    charset ? `Content-Type: text/html; charset=${charset}` : "Content-Type: text/html",
+    `Content-Transfer-Encoding: ${cte}`,
+    "",
+    html,
+  ].join("\r\n");
+  const observation = inspectEmail(raw, config);
+  expect(observation.parity).toBe("none");
+  expect(observation.message.textBody.trim()).toBe(text);
+});
+
+it("bounds discovery by carrier-bearing leaves, and never counts ordinary JSON-LD", () => {
+  const person = '{"@type":"Person"}';
+  const copy = envelope(signed().compactJws);
+  const script = (block: string) => `<script type="application/ld+json">${block}</script>`;
+  const leaf = (type: string, body: string) => ["--parts", `Content-Type: ${type}`, "", body];
+  const mail = (...leaves: string[][]) =>
+    ['Content-Type: multipart/mixed; boundary="parts"', "", ...leaves.flat(), "--parts--"].join(
+      "\r\n",
+    );
+  // The legacy parser returns no blocks, so only this scan decides.
+  const scanned = {
+    ...config,
+    ownAccounts: new Set<string>(),
+    parseEmail: (raw: string | Uint8Array) => ({ ...parseEmail(raw), jsonLdBlocks: undefined }),
+  };
+  const ordinary = [
+    ...Array.from({ length: 13 }, () => leaf("text/html; charset=utf-8", script(person))),
+    ...Array.from({ length: 13 }, () => leaf("application/ld+json", person)),
+  ];
+  expect(inspectEmail(mail(...ordinary), config).parity).toBe("none");
+  const carriers = [
+    ...Array.from({ length: 12 }, () => leaf("application/ld+json", copy)),
+    leaf("text/html; charset=utf-8", script(copy).repeat(2)),
+  ];
+  // Thirteen leaves with a signed copy are refused by this count, before full parsing is.
+  expect(() => inspectEmail(mail(...carriers), scanned)).toThrow(
+    "incomplete structured-copy extraction",
+  );
+  // One conflicting carrier among many ordinary descriptions is still found.
+  const other = envelope(signed({ ...message, id: "urn:other" }).compactJws);
+  expect(() =>
+    inspectEmail(
+      mail(...ordinary, leaf("application/ld+json", copy), leaf("text/html", script(other))),
+      scanned,
+    ),
+  ).toThrow("conflicting structured copies");
+});
+
+it("refuses an oversized MIME part when it is the only signed copy", () => {
+  const carrier = envelope(signed().compactJws);
+  const oversized = `${" ".repeat(65536)}${carrier}`;
+  const raw = [
+    'Content-Type: multipart/mixed; boundary="only-copy"',
+    "",
+    "--only-copy",
+    "Content-Type: text/plain",
+    "",
+    "Readable copy",
+    "--only-copy",
+    "Content-Type: application/ld+json",
+    "",
+    oversized,
+    "--only-copy--",
+    "",
+  ].join("\r\n");
+  expect(parseEmail(raw).jsonLdBlocks).toBeUndefined();
+  expect(() => inspectEmail(raw, config)).toThrow("structured copy exceeds local byte cap");
+});
+
 it("checks oversized carriers that the legacy parser drops", async () => {
   const wire = await wireFor();
   const { html, carrier } = renderBodies(message, signed().compactJws, config.footer);
@@ -383,7 +498,7 @@ it("checks oversized carriers that the legacy parser drops", async () => {
     expect(parseEmail(raw).jsonLdBlocks).not.toContain(oversized);
     expect(Buffer.byteLength(raw)).toBeLessThan(MAX_EMAIL_BYTES);
     expect(() => inspectEmail(raw, { ...config, ownAccounts: new Set() })).toThrow(
-      "malformed structured copy",
+      "structured copy exceeds local byte cap",
     );
   }
 });

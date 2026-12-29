@@ -111,6 +111,43 @@ it('labels native keyboard controls, renders values as text, and submits only ch
   dom.window.dispatchEvent(new dom.window.Event('pagehide'));
   expect(send.mock.calls.filter(([m]) => m.type === 'SOLID_FORMFILL_DECISION')).toHaveLength(1);
 });
+it('explains a withheld address in plain words, without offering one', async () => {
+  for (const [addressNotice, wording] of [
+    ['unreadable', 'could not all be read'],
+    ['over-budget', 'more saved facts than could be checked'],
+  ] as const) {
+    await mount(undefined, {
+      ...view(),
+      values: view().values.filter((value) => value.category === 'contact'),
+      addressNotice,
+    });
+    const document = dom.window.document;
+    await vi.waitFor(() => expect(document.querySelectorAll('.category-card')).toHaveLength(1));
+    const notice = document.getElementById('address-notice')!;
+    expect(notice.hidden).toBe(false);
+    expect(notice.getAttribute('role')).toBe('status');
+    expect(notice.textContent).toMatch(/^No address is offered\./);
+    expect(notice.textContent).toContain(wording);
+    expect(notice.textContent).not.toMatch(/PKG|WebID|nanopub|knowledge graph/i);
+    expect(document.querySelector('.category-card legend')?.textContent).toBe('Contact details');
+    await expectAccessible(document);
+    // Switching to an account without the notice clears it.
+    const picker = document.getElementById('profile') as HTMLSelectElement;
+    picker.value = '2';
+    picker.dispatchEvent(new dom.window.Event('change'));
+    await vi.waitFor(() => expect(document.querySelectorAll('.category-card')).toHaveLength(2));
+    expect(notice.hidden).toBe(true);
+    expect(notice.textContent).toBe('');
+    dom.window.close();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+  await mount();
+  await vi.waitFor(() =>
+    expect(dom.window.document.querySelectorAll('.category-card')).toHaveLength(2),
+  );
+  expect(dom.window.document.getElementById('address-notice')!.hidden).toBe(true);
+});
 it('requires a category on first use and updates the button and accessible explanation live', async () => {
   await mount(undefined, { ...view(), selected: [] });
   const document = dom.window.document;
@@ -181,6 +218,23 @@ it('keeps Fill disabled if remembered categories have no matching values', async
     'Choose at least one kind of detail to fill.',
   );
 });
+it('retains the requesting site and account picker on a worker error reply', async () => {
+  await mount();
+  const doc = dom.window.document;
+  await vi.waitFor(() => expect(doc.querySelectorAll('dd')).toHaveLength(2));
+  const picker = doc.querySelector('select')!;
+  send.mockResolvedValueOnce({ requestId: 'fixture', error: 'Load failed' });
+  picker.value = '2';
+  picker.dispatchEvent(new dom.window.Event('change'));
+  await vi.waitFor(() =>
+    expect(doc.querySelector('#error')?.textContent).toContain('Could not load'),
+  );
+  expect(doc.querySelector('#origin')?.textContent).toBe(view().origin);
+  expect(picker.value).toBe('2');
+  expect(doc.querySelectorAll('dd')).toHaveLength(0);
+  expect(doc.querySelector<HTMLButtonElement>('#fill')?.disabled).toBe(true);
+});
+
 it('keeps Fill disabled when there are no available values', async () => {
   await mount(undefined, { ...view(), values: [] });
   const document = dom.window.document;
@@ -203,9 +257,11 @@ it('does not enable Fill from old category controls during a profile load or aft
       }),
   );
   const picker = document.querySelector('select')!;
+  const contact = document.querySelector('fieldset input') as HTMLInputElement;
   picker.value = '2';
   picker.dispatchEvent(new dom.window.Event('change'));
-  const contact = document.querySelector('fieldset input') as HTMLInputElement;
+  expect(document.querySelectorAll('dd')).toHaveLength(0);
+  expect(document.querySelector<HTMLInputElement>('#remember')?.checked).toBe(false);
   const fill = document.querySelector('#fill') as HTMLButtonElement;
   contact.click();
   expect(fill.disabled).toBe(true);
@@ -215,6 +271,7 @@ it('does not enable Fill from old category controls during a profile load or aft
   );
   contact.click();
   expect(fill.disabled).toBe(true);
+  expect(document.querySelectorAll('dd')).toHaveLength(0);
   picker.value = '1';
   picker.dispatchEvent(new dom.window.Event('change'));
   await vi.waitFor(() => expect(fill.disabled).toBe(false));

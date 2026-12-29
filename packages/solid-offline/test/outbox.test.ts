@@ -238,10 +238,11 @@ describe('conflict resolution', () => {
     await expect(outbox.resolve(record.id, 'mine')).rejects.toMatchObject({ status: 412 });
     expect(outbox.conflicts()).toHaveLength(1);
     await outbox.resolve(record.id, 'mine');
-    expect(head).toHaveBeenCalledWith(url, { revalidate: true });
+    expect(head).toHaveBeenCalledWith(url, { revalidate: true, signal: expect.any(AbortSignal) });
     expect(write).toHaveBeenLastCalledWith(url, new TextEncoder().encode('local'), {
       contentType: 'application/octet-stream',
       ifMatch: '"latest"',
+      signal: expect.any(AbortSignal),
     });
     expect(outbox.pending()).toEqual([]);
   });
@@ -299,6 +300,70 @@ describe('conflict resolution', () => {
     expect(outbox.pending()).toEqual([]);
   });
 
+  it('both keeps the stored create content type when the item has none', async () => {
+    const outbox = box();
+    const { client, create } = storage();
+    await outbox.enqueue({
+      op: 'create',
+      url: root,
+      container: root,
+      body: 'local',
+      createOptions: { contentType: 'text/csv', name: 'data.csv' },
+    });
+    expect(outbox.pending()[0]?.contentType).toBeUndefined();
+    create.mockRejectedValueOnce(failure('precondition-failed', { status: 412 }));
+    await outbox.replay(client);
+    const id = outbox.conflicts()[0]?.id as string;
+    await outbox.resolve(id, 'both');
+    expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]?.[2]).toMatchObject({
+      contentType: 'text/csv',
+      name: 'data-conflict-1000.csv',
+    });
+    expect(outbox.conflicts()).toEqual([]);
+  });
+
+  it('both prefers the item content type over the stored create option', async () => {
+    const outbox = box();
+    const { client, create } = storage();
+    await outbox.enqueue({
+      op: 'create',
+      url: root,
+      container: root,
+      body: 'local',
+      contentType: 'text/plain',
+      createOptions: { contentType: 'text/csv', name: 'data.csv' },
+    });
+    create.mockRejectedValueOnce(failure('precondition-failed', { status: 412 }));
+    await outbox.replay(client);
+    await outbox.resolve(outbox.conflicts()[0]?.id as string, 'both');
+    expect(create.mock.calls[1]?.[2]).toMatchObject({ contentType: 'text/plain' });
+  });
+
+  it('mine keeps the stored create content type when the item has none', async () => {
+    const outbox = box();
+    const { client, create, write } = storage();
+    await outbox.enqueue({
+      op: 'create',
+      url: root,
+      container: root,
+      body: 'local',
+      createOptions: { contentType: 'text/csv', name: 'data.csv' },
+    });
+    create.mockRejectedValueOnce(failure('precondition-failed', { status: 412 }));
+    await outbox.replay(client);
+    vi.spyOn(client, 'head').mockResolvedValue({ etag: '"latest"' } as Awaited<
+      ReturnType<StorageClient['head']>
+    >);
+    await outbox.resolve(outbox.conflicts()[0]?.id as string, 'mine');
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]?.[2]).toMatchObject({
+      contentType: 'text/csv',
+      ifMatch: '"latest"',
+    });
+    expect(outbox.conflicts()).toEqual([]);
+  });
+
   it('a failed copy never drops the queued body', async () => {
     const outbox = box();
     const { client, create } = storage();
@@ -320,7 +385,10 @@ describe('conflict resolution', () => {
       ReturnType<StorageClient['head']>
     >);
     await outbox.resolve(id, 'mine');
-    expect(remove).toHaveBeenLastCalledWith(url, { ifMatch: '"latest"' });
+    expect(remove).toHaveBeenLastCalledWith(url, {
+      ifMatch: '"latest"',
+      signal: expect.any(AbortSignal),
+    });
   });
 });
 
@@ -663,7 +731,11 @@ describe('queued RDF serialization', () => {
       contentType: 'application/ld+json',
       offline: 'queue',
     });
-    expect(rdf).toHaveBeenCalledWith(url, [], { ifMatch: '*', contentType: 'application/ld+json' });
+    expect(rdf).toHaveBeenCalledWith(url, [], {
+      ifMatch: '*',
+      contentType: 'application/ld+json',
+      signal: expect.any(AbortSignal),
+    });
     expect(
       new TextDecoder().decode(
         (await outbox.localBody(outbox.pending()[0]?.id as string)) as Uint8Array,

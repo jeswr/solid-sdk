@@ -16,6 +16,7 @@ import { MAX_BYTES_INBOX } from "./config.js";
 import {
   containerMembers,
   type InboxNotification,
+  isReadMarker,
   parseInboxNotification,
   sortInboxNotifications,
 } from "./inbox.js";
@@ -63,7 +64,9 @@ export async function readInbox(
     return [];
   }
 
-  const members = containerMembers(listing.finalUrl, containerDataset);
+  const members = containerMembers(listing.finalUrl, containerDataset).filter(
+    (url) => !isReadMarker(url),
+  );
   const parsed = await Promise.all(
     members.map(async (memberUrl) => {
       try {

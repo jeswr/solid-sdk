@@ -20,6 +20,7 @@
 
 import type { EmailMessage } from "./email/types.js";
 import type { BridgeMessage } from "./message.js";
+import { AMBIGUOUS_TZ_NOTE, type ParsedWhen, parseWhen } from "./metadata/values.js";
 import type { Interpretation } from "./reliability.js";
 import {
   AGENTIC_REPLY_POLARITY,
@@ -75,9 +76,12 @@ export class DeterministicInterpreter implements Interpreter {
     // --- meeting times ---
     const times: Array<{ iso: string; confidence: number; calibrated: boolean; note?: string }> =
       [];
-    for (const iso of extractIsoDateTimes(text)) {
-      times.push({ iso, confidence: 0.95, calibrated: true });
-      if (times.length >= MAX_EVENTS) break;
+    for (const when of isoMeetings(text)) {
+      times.push(
+        when.ambiguous
+          ? { iso: when.value, confidence: 0.6, calibrated: false, note: AMBIGUOUS_TZ_NOTE }
+          : { iso: when.value, confidence: 0.95, calibrated: true },
+      );
     }
     if (times.length < MAX_EVENTS) {
       for (const rel of extractRelativeMeetings(text, now)) {
@@ -160,52 +164,25 @@ function unquote(text: string): string {
     .join("\n");
 }
 
-/**
- * Extract valid ISO-8601 datetimes from text (linear, bounded). Each match is
- * re-validated by `Date.parse` (so `2026-13-40T99:99` is rejected) and canonicalised
- * to a UTC ISO string. Deduped + capped.
- */
+/** Extract canonical instants with the same calendar and offset rules as structured metadata. */
 export function extractIsoDateTimes(text: string): string[] {
-  const Re = /\b(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2}))?\s*(Z|[+-]\d{2}:?\d{2})?/g;
-  const seen = new Set<string>();
-  const out: string[] = [];
-  let m: RegExpExecArray | null;
+  return isoMeetings(text).map((when) => when.value);
+}
+
+function isoMeetings(text: string): ParsedWhen[] {
+  // Do not accept a prefix of a malformed time, fractional second or offset.
+  const pattern =
+    /\b(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?)(?:[ \t]*(Z|[+-]\d{2}:?\d{2}))?(?!\w|[:.]\d|[ \t]*[+-]\d)/g;
+  const seen = new Map<string, ParsedWhen>();
   let count = 0;
-  // biome-ignore lint/suspicious/noAssignInExpressions: standard exec loop.
-  while ((m = Re.exec(text)) !== null && count < 128) {
-    count++;
-    const [, y, mo, d, h, mi, s, tz] = m;
-    // Require an explicit zone OR treat as UTC; build a strict candidate.
-    const iso = `${y}-${mo}-${d}T${h}:${mi}:${s ?? "00"}${tz === undefined || tz === "" ? "Z" : normalizeTz(tz)}`;
-    const ms = Date.parse(iso);
-    if (Number.isNaN(ms)) continue;
-    // Re-validate the calendar fields survived (Date.parse is lenient on overflow).
-    const back = new Date(ms).toISOString();
-    if (!sameInstant(iso, back)) continue;
-    if (!seen.has(back)) {
-      seen.add(back);
-      out.push(back);
-    }
-    if (out.length >= MAX_EVENTS) break;
+  for (const match of text.matchAll(pattern)) {
+    if (++count > 128) break;
+    const when = parseWhen(`${match[1]}${match[2] ?? ""}`);
+    if (!when) continue;
+    if (!seen.has(when.value) || !when.ambiguous) seen.set(when.value, when);
+    if (seen.size >= MAX_EVENTS) break;
   }
-  return out;
-}
-
-/** Normalise a timezone offset to `±HH:MM`. */
-function normalizeTz(tz: string): string {
-  if (tz === "Z") return "Z";
-  const cleaned = tz.replace(":", "");
-  const sign = cleaned[0] ?? "+";
-  const hh = cleaned.slice(1, 3);
-  const mm = cleaned.slice(3, 5) || "00";
-  return `${sign}${hh}:${mm}`;
-}
-
-/** True if two ISO strings denote the same instant (reject overflow-normalised dates). */
-function sameInstant(a: string, b: string): boolean {
-  const ta = Date.parse(a);
-  const tb = Date.parse(b);
-  return !Number.isNaN(ta) && !Number.isNaN(tb) && ta === tb;
+  return [...seen.values()];
 }
 
 /**
@@ -219,7 +196,7 @@ export function extractRelativeMeetings(
   now: Date,
 ): Array<{ iso: string; note: string }> {
   const Re =
-    /\b(today|tomorrow|(?:next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b[^.\n]{0,40}?\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/gi;
+    /\b(today|tomorrow|(?:next\s+)?(sunday|monday|tuesday|wednesday|thursday|friday|saturday))\b[^.\n]{0,40}?\bat\s+(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm))?(?!\w|[:.]\d)/gi;
   const out: Array<{ iso: string; note: string }> = [];
   const seen = new Set<string>();
   let m: RegExpExecArray | null;
@@ -234,6 +211,7 @@ export function extractRelativeMeetings(
     const ampm = (m[5] ?? "").toLowerCase();
     if (!Number.isInteger(hourRaw) || hourRaw < 0 || hourRaw > 23 || minute < 0 || minute > 59)
       continue;
+    if (ampm && (hourRaw < 1 || hourRaw > 12)) continue;
     let hour = hourRaw;
     if (ampm === "pm" && hour < 12) hour += 12;
     if (ampm === "am" && hour === 12) hour = 0;

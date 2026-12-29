@@ -5,6 +5,7 @@ import { type FetchedRdf, fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch, normalizePodBase } from "@jeswr/guarded-fetch";
 import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
+import { wacView } from "../../../../lib/wac-view.js";
 import { accessControl, bindAccess } from "../client/access.js";
 import { discoverContentTargets } from "../client/client.js";
 import { assertVersion, type CommitChecks, commitHttp } from "../client/commit.js";
@@ -73,7 +74,10 @@ export async function ensureDriveRoot(
 ): Promise<string> {
   const storage = normalizePodBase(storageUrl);
   const indexUrl = assertWithinPodScope(storage, typeIndexUrl);
-  const scopedFetch = createPodScopedFetch(storage, { fetch, maxRedirects: 0 });
+  const scopedFetch = createPodScopedFetch(storage, {
+    fetch: wacView(fetch, storage),
+    maxRedirects: 0,
+  });
   const index = await fetchRdf(indexUrl, { fetch: scopedFetch });
   const existing = findDriveRoots(index.dataset)[0];
   if (existing !== undefined) return assertWithinPodScope(storage, existing);

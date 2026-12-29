@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 import {
   Button,
@@ -18,20 +19,196 @@ import {
 import { Ellipsis, Filter } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useId, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState } from "react";
 import { useRoutePathname } from "@/lib/route-params";
-import { unionLabels } from "../lib/model/tracker";
+import { keepKeyboard, watchKeyboardFields } from "@/shell/phone/keyboard";
+import { ModelError } from "../lib/model/errors";
 import {
+  type AnyFilter,
   type FilterDue,
   type FilterQuery,
+  filterTasks,
   type SavedFilter,
   savedFilters,
+  unwritten,
+  writeFilter,
+  writtenMatches,
 } from "../lib/views/filter-query";
-import type { PriorityLevel } from "../lib/views/types";
+import { projectLabels } from "../lib/views/label-colours";
+import { addExample, parseQuery } from "../lib/views/query";
+import { queryProjects } from "../lib/views/query-projects";
+import type { PriorityLevel, TaskView } from "../lib/views/types";
+import { useMemberNames } from "../lib/views/use-member-names";
+import { useNow } from "../state/clock";
+import { deleteFilter } from "../state/delete-with-undo";
+import type { FilterSubmission } from "../state/tasks-cache";
 import { useTasks } from "../state/tasks-context";
 import "./filters.css";
 
 export const filterHref = (iri: string) => `/tasks/filters/${iri.split("#view-")[1]}`;
+
+const EXAMPLES = [
+  ["(today | overdue) & p1", "urgent and due now"],
+  ["7 days & !@waiting", "due in the next 7 days without the waiting label"],
+  ["#Work & no date", "one project's undated tasks"],
+  ["assigned to me & due before: friday", "yours, due before Friday"],
+] as const;
+
+/** Everything else the text understands, for people to pick from. */
+const WORDS: readonly (readonly [string, readonly (readonly [string, string])[]])[] = [
+  [
+    "Dates",
+    [
+      ["overdue", "due before today"],
+      ["today", "or tomorrow, yesterday"],
+      ["next 7 days", "today and the six days after it"],
+      ["no date", "without a due date"],
+      ["no time", "all-day tasks and tasks without a date"],
+      ["recurring", "tasks that repeat"],
+      ["date: next Monday", "due on that day"],
+      ["date before: 3 Apr", "due earlier than that day"],
+      ["date after: +2 weeks", "due later than that day"],
+      ["created: today", "added on that day"],
+      ["created before: -30 days", "added over 30 days ago"],
+      ["created after: Monday", "added after the most recent Monday"],
+    ],
+  ],
+  [
+    "Places and labels",
+    [
+      ["#Work", "in that project"],
+      ["##Work", "in that project or a project inside it"],
+      ["/Up next", "in a section with that name"],
+      ["no section", "outside every section"],
+      ["@home", "with that label"],
+      ["@home*", "with a label that starts with home"],
+      ["no labels", "without a label"],
+    ],
+  ],
+  [
+    "People and the rest",
+    [
+      ["assigned to: me", "yours"],
+      ["assigned to: others", "someone else's"],
+      ["assigned to: Mira", "use a first or full name"],
+      ["assigned", "given to someone"],
+      ["unassigned", "given to nobody yet"],
+      ["p1", "highest priority, then p2 and p3"],
+      ["p4", "no priority"],
+      ["subtask", "tasks inside another task"],
+      ["search: milk", "with these words in them"],
+      ["all", "every open task"],
+    ],
+  ],
+];
+
+/** Preview and saved list use the same query. Only a name search needs to ask people's
+ * servers for their profiles. */
+export function useFilterResults(views: readonly TaskView[], query?: AnyFilter) {
+  const { projects, webId } = useTasks();
+  const now = useNow();
+  const text = query?.v === 2 ? query.text : undefined;
+  const parsed = useMemo(() => (text === undefined ? undefined : parseQuery(text)), [text]);
+  const people = parsed?.usesNames
+    ? [
+        ...new Set(
+          views.flatMap((task) => (task.state === "open" && task.assignee ? [task.assignee] : [])),
+        ),
+      ]
+    : [];
+  const nameOf = useMemberNames(people);
+  const names = queryProjects(projects);
+  const rows = parsed
+    ? writtenMatches(views, parsed, { projects: names, now, webId, nameOf })
+    : query
+      ? filterTasks(views, query, names, now, webId)
+      : [];
+  return { rows, error: parsed?.error };
+}
+
+/** The filter as text, with what it finds as it is typed. */
+function WrittenQuery({
+  id,
+  text,
+  leftOut,
+  onChange,
+}: {
+  id: string;
+  text: string;
+  /** Choices made before that text can't say. */
+  leftOut: readonly string[];
+  onChange: (text: string) => void;
+}) {
+  const { views } = useTasks();
+  const { rows, error } = useFilterResults(views, { v: 2, text });
+  const count = rows.length;
+  const field = useRef<HTMLInputElement>(null);
+  const insert = (word: string) => {
+    const next = addExample(text, word);
+    onChange(next);
+    field.current?.focus();
+    field.current?.setSelectionRange(next.length, next.length);
+  };
+  return (
+    <div className="tsk-filter-written">
+      <label htmlFor={`${id}-query`}>
+        Show tasks that match
+        <Input
+          ref={field}
+          id={`${id}-query`}
+          name="query"
+          autoFocus
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="today & p1"
+          value={text}
+          aria-invalid={Boolean(text.trim() && error) || undefined}
+          aria-describedby={`${id}-found`}
+          onChange={(event) => onChange(event.target.value)}
+        />
+      </label>
+      <p id={`${id}-found`} role="status" data-error={Boolean(text.trim() && error) || undefined}>
+        {error ?? `${count} ${count === 1 ? "task matches" : "tasks match"} now`}
+      </p>
+      {leftOut.length > 0 && <p role="note">Left out of the text: {leftOut.join(" and ")}.</p>}
+      <p>
+        Use <code>&amp;</code> for and, <code>|</code> for or, <code>!</code> for not, and brackets
+        to group. <code>#</code> is a project, <code>@</code> a label and <code>/</code> a section.
+        Only open tasks are shown.
+      </p>
+      <ul aria-label="Examples">
+        {EXAMPLES.map(([example, meaning]) => (
+          <li key={example}>
+            <button type="button" onClick={() => insert(example)}>
+              <code>{example}</code>
+            </button>{" "}
+            {meaning}
+          </li>
+        ))}
+      </ul>
+      <details>
+        <summary>All the words you can use</summary>
+        <p>Choose a word to add it to your filter. Change the names and dates to suit you.</p>
+        {WORDS.map(([heading, words]) => (
+          <section key={heading} aria-label={heading}>
+            <h3>{heading}</h3>
+            <ul>
+              {words.map(([word, meaning]) => (
+                <li key={word}>
+                  <button type="button" onClick={() => insert(word)}>
+                    <code>{word}</code>
+                  </button>{" "}
+                  {meaning}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </details>
+    </div>
+  );
+}
 
 /** Uncontrolled form values remain editable drafts until a validated conditional write. */
 function FilterDialog({
@@ -54,16 +231,41 @@ function FilterDialog({
   );
   const router = useRouter();
   const id = useId();
-  const query = filter?.query ?? { v: 1 };
+  /** What was ticked when the text was written from it, to go back to. */
+  const [ticked, setTicked] = useState<{ query: FilterQuery; text: string }>();
+  const query: FilterQuery = ticked?.query ?? (filter?.query.v === 1 ? filter.query : { v: 1 });
+  const [written, setWritten] = useState(filter?.query.v === 2 ? filter.query.text : undefined);
+  const form = useRef<HTMLFormElement>(null);
+  // The dialog's portal can mount after its parent. Observe it when the form arrives.
+  const attachForm = useCallback((element: HTMLFormElement | null) => {
+    form.current = element;
+    const stop = watchKeyboardFields(element);
+    return () => {
+      stop?.();
+      form.current = null;
+    };
+  }, []);
   const labels = new Map(
-    [...unionLabels(tasks.projects.map((project) => project.tracker))].map(([key, categories]) => [
+    [...projectLabels(tasks.projects)].map(([key, categories]) => [
       key,
       categories[0]?.name ?? key,
     ]),
   );
   for (const name of query.labels ?? []) labels.set(name.toLowerCase(), name);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [submission] = useState<FilterSubmission>({});
+  const [copy, setCopy] = useState<FilterSubmission>();
+  const [error, setError] = useState("");
+  const chosen = (data: FormData): FilterQuery => ({
+    v: 1,
+    projects: data.getAll("projects").map(String),
+    labels: data.getAll("labels").map(String),
+    priorities: data.getAll("priorities").map(Number) as PriorityLevel[],
+    due: String(data.get("due")) as FilterDue,
+    text: String(data.get("text")),
+    assignedToMe: data.has("assignedToMe"),
+    includeCompleted: data.has("includeCompleted"),
+  });
   const title = renameOnly ? "Rename filter" : filter ? "Edit filter" : "New filter";
   return (
     <Dialog
@@ -81,49 +283,101 @@ function FilterDialog({
       >
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>Name a query to reopen from Filters.</DialogDescription>
+          <DialogDescription>Save a filter to use it again.</DialogDescription>
         </DialogHeader>
         <form
+          ref={attachForm}
           className="tsk-filter-form"
           onSubmit={(event) => {
             event.preventDefault();
             if (busy) return;
             const data = new FormData(event.currentTarget);
             const name = String(data.get("name")).trim();
-            if (!name) return;
-            const next: FilterQuery = renameOnly
-              ? query
-              : {
-                  v: 1,
-                  projects: data.getAll("projects").map(String),
-                  labels: data.getAll("labels").map(String),
-                  priorities: data.getAll("priorities").map(Number) as PriorityLevel[],
-                  due: String(data.get("due")) as FilterDue,
-                  text: String(data.get("text")),
-                  assignedToMe: data.has("assignedToMe"),
-                  includeCompleted: data.has("includeCompleted"),
-                };
+            if (!name) {
+              setError("Give your filter a name.");
+              form.current?.querySelector<HTMLElement>('[name="name"]')?.focus();
+              return;
+            }
+            const next: AnyFilter =
+              renameOnly && filter
+                ? filter.query
+                : written === undefined
+                  ? chosen(data)
+                  : { v: 2, text: written.trim() };
+            if (next.v === 2 && parseQuery(next.text).error) {
+              form.current?.querySelector<HTMLElement>('[name="query"]')?.focus();
+              return;
+            }
             setBusy(true);
-            setError(false);
+            setError("");
+            const saveCopy =
+              (event.nativeEvent as SubmitEvent).submitter?.getAttribute("name") === "copy"
+                ? copy
+                : undefined;
+            const attempt = saveCopy ?? submission;
             void tasks.cache
-              .saveFilter(name, next, filter?.iri, original)
+              .saveFilter(
+                name,
+                next,
+                saveCopy ? undefined : filter?.iri,
+                saveCopy ? undefined : original,
+                attempt,
+              )
               .then((saved) => {
+                if (tasks.groupSession?.active?.() === false) return;
                 if (!saved) {
-                  setError(true);
+                  const status = attempt.error instanceof ModelError ? attempt.error.status : 0;
+                  if (filter && !saveCopy && status === 412) {
+                    setCopy((previous) => previous ?? {});
+                    setError("Couldn't save your changes. This filter changed elsewhere.");
+                  } else
+                    setError(
+                      status === 403
+                        ? "You don't have access."
+                        : "Couldn't save your changes. Try again.",
+                    );
                   return;
                 }
                 onClose();
-                if (saved && !renameOnly) router.push(filterHref(saved.iri));
+                if (!renameOnly || saveCopy) router.push(filterHref(saved.iri));
               })
-              .finally(() => setBusy(false));
+              .finally(() => {
+                if (tasks.groupSession?.active?.() !== false) setBusy(false);
+              });
           }}
         >
           <fieldset disabled={busy}>
             <label htmlFor={`${id}-name`}>
               Filter name
-              <Input id={`${id}-name`} name="name" required defaultValue={filter?.name ?? ""} />
+              <Input
+                dir="auto"
+                id={`${id}-name`}
+                name="name"
+                required
+                defaultValue={filter?.name ?? ""}
+              />
             </label>
-            {!renameOnly && (
+            {!renameOnly && written !== undefined && (
+              <>
+                <WrittenQuery
+                  id={id}
+                  text={written}
+                  leftOut={ticked ? unwritten(ticked.query, queryProjects(tasks.projects)) : []}
+                  onChange={setWritten}
+                />
+                {written === ticked?.text && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="tsk-filter-switch"
+                    onClick={() => setWritten(undefined)}
+                  >
+                    Back to the lists
+                  </Button>
+                )}
+              </>
+            )}
+            {!renameOnly && written === undefined && (
               <>
                 <fieldset className="tsk-filter-projects">
                   <legend>Projects</legend>
@@ -204,17 +458,42 @@ function FilterDialog({
                   />
                   Include completed
                 </label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="tsk-filter-switch"
+                  onClick={() => {
+                    if (!form.current) return;
+                    const query = chosen(new FormData(form.current));
+                    const text = writeFilter(query, queryProjects(tasks.projects));
+                    setTicked({ query, text });
+                    setWritten(text);
+                  }}
+                >
+                  Write it as text, with and, or and not
+                </Button>
               </>
             )}
           </fieldset>
-          {error && <p role="alert">Couldn't save your changes. Try again.</p>}
-          <DialogFooter>
+          <DialogFooter data-form-actions="">
+            {error && <p role="alert">{error}</p>}
             <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" onMouseDown={keepKeyboard} disabled={busy}>
               {busy ? "Saving…" : "Save"}
             </Button>
+            {copy && (
+              <Button
+                type="submit"
+                name="copy"
+                variant="outline"
+                onMouseDown={keepKeyboard}
+                disabled={busy}
+              >
+                Save as new
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>
@@ -231,6 +510,7 @@ export function NewFilterButton() {
     <>
       <button
         ref={button}
+        data-new-filter=""
         type="button"
         className="tsk-ghost"
         disabled={!inbox?.etag}
@@ -246,19 +526,31 @@ export function NewFilterButton() {
   );
 }
 
-function FilterRow({ filter }: { filter: SavedFilter }) {
+interface FilterEdit {
+  filter: SavedFilter;
+  renameOnly: boolean;
+  trigger: HTMLButtonElement | null;
+}
+
+function FilterRow({
+  filter,
+  onEdit,
+}: {
+  filter: SavedFilter;
+  onEdit: (edit: FilterEdit) => void;
+}) {
   const tasks = useTasks();
   const path = useRoutePathname();
   const router = useRouter();
-  const [editing, setEditing] = useState<"rename" | "edit">();
   const button = useRef<HTMLButtonElement>(null);
+  const edit = (renameOnly: boolean) => onEdit({ filter, renameOnly, trigger: button.current });
   const href = filterHref(filter.iri);
   const writable = Boolean(tasks.projects.find((project) => project.url === tasks.inboxUrl)?.etag);
   return (
     <li className="tsk-project-row">
       <Link href={href} aria-current={path === href ? "page" : undefined}>
         <Filter size={18} aria-hidden="true" />
-        <span>{filter.name}</span>
+        <span dir="auto">{filter.name}</span>
       </Link>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -272,50 +564,58 @@ function FilterRow({ filter }: { filter: SavedFilter }) {
           </IconButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent>
-          <DropdownMenuItem disabled={!writable} onSelect={() => setEditing("rename")}>
+          <DropdownMenuItem disabled={!writable} onSelect={() => edit(true)}>
             Rename
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={!writable} onSelect={() => setEditing("edit")}>
+          <DropdownMenuItem disabled={!writable} onSelect={() => edit(false)}>
             Edit filter
           </DropdownMenuItem>
           <DropdownMenuItem
             disabled={!writable}
             onSelect={() => {
-              void tasks.cache.removeFilter(filter.iri).then((result) => {
-                if (result && path === href) router.push("/tasks/inbox");
+              void deleteFilter(filter, tasks).then((deleted) => {
+                if (deleted && path === href) router.push("/tasks/inbox");
               });
             }}
           >
-            Delete filter
+            Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      {editing && (
-        <FilterDialog
-          filter={filter}
-          renameOnly={editing === "rename"}
-          onClose={() => setEditing(undefined)}
-          returnFocus={() => button.current?.focus()}
-        />
-      )}
     </li>
   );
 }
 
 export function FiltersSection() {
   const tasks = useTasks();
+  // A refresh can remove the row being edited. Keep its draft until the editor is closed.
+  const [editing, setEditing] = useState<FilterEdit>();
   const filters = savedFilters(
     tasks.projects.find((project) => project.url === tasks.inboxUrl)?.tracker.savedViews ?? [],
   );
-  if (!filters.length) return null;
   return (
-    <section aria-label="Filters">
-      <h2 className="tsk-nav-heading">Filters</h2>
-      <ul className="tsk-nav-list">
-        {filters.map((filter) => (
-          <FilterRow key={filter.iri} filter={filter} />
-        ))}
-      </ul>
-    </section>
+    <>
+      {filters.length > 0 && (
+        <section aria-label="Filters">
+          <h2 className="tsk-nav-heading">Filters</h2>
+          <ul className="tsk-nav-list">
+            {filters.map((filter) => (
+              <FilterRow key={filter.iri} filter={filter} onEdit={setEditing} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {editing && (
+        <FilterDialog
+          filter={editing.filter}
+          renameOnly={editing.renameOnly}
+          onClose={() => setEditing(undefined)}
+          returnFocus={() => {
+            if (editing.trigger?.isConnected) editing.trigger.focus();
+            else document.querySelector<HTMLButtonElement>("[data-new-filter]")?.focus();
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -8,13 +8,14 @@ import { parseLwsDescription } from "./lws-description.js";
 import { notificationDocumentLoader } from "./notification-context.js";
 import { isWithinRoot } from "./prefix.js";
 import { parseSolidDescription } from "./solid-description.js";
-import type { ResolveOptions, StorageDescription } from "./types.js";
+import { inTurn } from "./turns.js";
+import type { DescriptionCache, ResolveOptions, StorageDescription } from "./types.js";
 import { PIM, SOLID, SSD } from "./vocab.js";
 
 const DEFAULT_TTL_MS = 3_600_000;
 const LWS_STORAGE = "https://www.w3.org/ns/lws#storage";
 // Increment whenever parser changes invalidate previously derived feature evidence.
-const PARSED_CACHE_VERSION = 3;
+const PARSED_CACHE_VERSION = 4;
 /** Shared module default so `capabilities()` and the resolver see the same records. */
 export const defaultCache = createMemoryCache();
 
@@ -42,7 +43,12 @@ async function solidRoot(url: string, headers: Headers, options: ResolveOptions)
   if (
     linksFor(url, headers).some((link) => link.rel.includes("type") && link.target === PIM.Storage)
   ) {
-    return { root: candidate.href, evidence: [] };
+    // Without its query, the root is another request than the one these headers answered.
+    return {
+      root: candidate.href,
+      headers: candidate.href === url ? headers : undefined,
+      evidence: [],
+    };
   }
   const limit = options.maxAncestorProbes ?? 8;
   if (!Number.isSafeInteger(limit) || limit < 0) {
@@ -62,10 +68,10 @@ async function solidRoot(url: string, headers: Headers, options: ResolveOptions)
         (link) => link.rel.includes("type") && link.target === PIM.Storage,
       )
     ) {
-      return { root: parent, evidence: [] };
+      return { root: parent, headers, evidence: [] };
     }
   }
-  return { root: `${candidate.origin}/`, evidence: ["assumed-origin-root"] };
+  return { root: `${candidate.origin}/`, headers: undefined, evidence: ["assumed-origin-root"] };
 }
 
 async function fetchDescription(
@@ -154,14 +160,39 @@ async function fetchDescription(
  * Resolve ADR-002's storage description from any resource, reusing cached root prefixes.
  * Uses only the injected fetch and clock; fresh cache hits make no requests. Expired
  * descriptions refresh directly with a conditional GET, without repeating discovery.
+ * Calls made together for one `url` and cache take turns, so the server is asked once.
  * @throws {CapabilitiesError} For missing links, transport, parsing or origin failures.
  */
 export async function resolveStorageDescription(
   url: string,
   options: ResolveOptions,
 ): Promise<StorageDescription> {
+  return resolveAnnouncing(url, options);
+}
+
+/**
+ * {@link resolveStorageDescription}, telling `onSolidRoot` the root of a Solid storage as soon as
+ * discovery has found it, before the description is read. `head` is the root's own HEAD response
+ * when discovery made one. A cached description announces nothing.
+ */
+export async function resolveAnnouncing(
+  url: string,
+  options: ResolveOptions,
+  onSolidRoot?: (root: string, head: Headers | undefined) => void,
+): Promise<StorageDescription> {
   const resource = httpUrl(url).href;
   const cache = options.cache ?? defaultCache;
+  return inTurn(cache, `description ${resource}`, options.signal, () =>
+    discover(resource, options, cache, onSolidRoot),
+  );
+}
+
+async function discover(
+  resource: string,
+  options: ResolveOptions,
+  cache: DescriptionCache,
+  onSolidRoot?: (root: string, head: Headers | undefined) => void,
+): Promise<StorageDescription> {
   const storageId = await cache.lookupPrefix(resource);
   let cached = storageId === undefined ? undefined : await cache.get(storageId);
   let invalidationId = storageId;
@@ -234,38 +265,51 @@ export async function resolveStorageDescription(
           link.rel.includes("updates-via") ||
           link.rel.includes("http://www.w3.org/ns/solid/terms#updatesvia"),
       )?.target;
+    // SSD-CLI-18: a description on another origin is never read. A Solid server may still link one
+    // (CSS with a hostname per pod serves a single description from its own), so such a pod is
+    // taken as one without a description, and its features come from its own headers.
+    const foreign =
+      !lws && solid !== undefined && httpUrl(solid.target).origin !== httpUrl(resource).origin;
     if (!lws && !solid && !legacy) throw new CapabilitiesError("no-storage-link", resource);
     const discovery = lws
-      ? { root: resource, evidence: [] }
+      ? { root: resource, headers: undefined, evidence: [] }
       : await solidRoot(resource, headers, options);
+    const evidence = [...discovery.evidence, ...(foreign ? ["foreign-description-ignored"] : [])];
     let description: StorageDescription = {
       protocol: lws ? "lws" : "solid",
       id: lws ? lws.target : discovery.root,
       root: discovery.root,
       owner: null,
-      descriptionUrl: lws?.target ?? solid?.target ?? null,
+      descriptionUrl: lws?.target ?? (foreign ? null : solid?.target) ?? null,
       services: [],
       capabilities: [],
       verificationMethods: [],
-      sources: [lws ? "lws-cid" : solid ? "solid-description" : "probe"],
+      sources: [lws ? "lws-cid" : solid && !foreign ? "solid-description" : "probe"],
       fetchedAt: (options.now ?? Date.now)(),
       etag: null,
       maxAgeMs: maxAge(headers),
-      ...(discovery.evidence.length ? { evidence: discovery.evidence } : {}),
+      ...(evidence.length ? { evidence } : {}),
     };
     invalidationId = description.id;
+    const announce = () => {
+      // Seeded headers are the caller's, from a response this discovery did not see.
+      const { headers: seen } = discovery;
+      if (!lws) onSolidRoot?.(discovery.root, seen === options.seedHeaders ? undefined : seen);
+    };
     if (description.descriptionUrl !== null) {
-      description = await fetchDescription(
+      const reading = fetchDescription(
         description,
         description.descriptionUrl,
         resource,
         options,
         false,
       );
-    } else {
+      announce();
+      description = await reading;
+    } else if (legacy) {
       let endpoint: URL;
       try {
-        endpoint = new URL(legacy as string, resource);
+        endpoint = new URL(legacy, resource);
         if (!["ws:", "wss:"].includes(endpoint.protocol) || endpoint.username || endpoint.password)
           throw new Error();
       } catch {
@@ -283,6 +327,7 @@ export async function resolveStorageDescription(
         },
       ];
     }
+    if (description.descriptionUrl === null) announce();
     await cache.set(description.id, { version: PARSED_CACHE_VERSION, description });
     if (!description.evidence?.includes("assumed-origin-root")) {
       await cache.rememberPrefix(description.root, description.id);

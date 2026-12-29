@@ -253,17 +253,19 @@ describe("tool execute round-trips through a real pod", () => {
     expect(result.isError).toBe(true);
   });
 
-  it("memory_search filters by keywords through the pod", async () => {
+  it("memory_search uses recall's free-text query even when keywords coincide", async () => {
     const { fetchImpl } = makePod();
     const plugin = createOpenClawMemoryPlugin({ fetch: fetchImpl });
     const { api, getTool } = makeApi({ container: CONTAINER });
     plugin.register(api);
     await getTool("memory_store").execute("c", { content: "tagged", keywords: ["alpha"] });
-    await getTool("memory_store").execute("c", { content: "other", keywords: ["beta"] });
+    await getTool("memory_store").execute("c", { content: "other", keywords: ["alpha"] });
     // memory_search is an alias of recall (free-text query) in this build.
     const result = await getTool("memory_search").execute("c", { query: "tagged" });
     const found = parseResult(result) as Array<{ memory: string }>;
     expect(found.map((m) => m.memory)).toEqual(["tagged"]);
+    const recall = await getTool("memory_recall").execute("c", { query: "tagged" });
+    expect(parseResult(recall)).toEqual(found);
   });
 
   it("memory_recall respects the configured defaultLimit", async () => {

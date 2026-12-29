@@ -18,7 +18,12 @@ describe("opaque engine snapshot JSON", () => {
       },
     };
     expect(deserializeSnapshot(serializeSnapshot(snapshot))).toEqual(snapshot);
-    expect(deserializeSnapshot('{"__proto__":{"x":1}}')).toHaveProperty("__proto__");
+  });
+  it("drops a key that would name the prototype every object shares", () => {
+    const value = deserializeSnapshot(
+      '{"a":{"\\u005f_proto__":{"x":1},"b":2},"__proto__":{"x":1}}',
+    );
+    expect(JSON.stringify(value)).toBe('{"a":{"b":2}}');
   });
   it("rejects non-objects, invalid JSON, unsupported objects and lossy values", () => {
     const cyclic: Record<string, unknown> = {};

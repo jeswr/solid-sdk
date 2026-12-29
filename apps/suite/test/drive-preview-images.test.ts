@@ -95,7 +95,9 @@ test("concurrent requests for the same image have independent URL lifetimes", as
     .mockReturnValueOnce("blob:first")
     .mockReturnValueOnce("blob:second");
   const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-  const resolve = createPreviewImageResolver(async () => new Response("image"));
+  const resolve = createPreviewImageResolver(
+    async () => new Response("image", { headers: { "content-type": "image/png" } }),
+  );
   const first = new AbortController();
   const second = new AbortController();
   expect(await resolve(image, first.signal)).toBe("blob:first");
@@ -105,4 +107,13 @@ test("concurrent requests for the same image have independent URL lifetimes", as
   second.abort();
   expect(revoke.mock.calls).toEqual([["blob:first"], ["blob:second"]]);
   expect(create).toHaveBeenCalledTimes(2);
+});
+
+test("a file that was not served as an image has no preview URL", async () => {
+  const create = vi.spyOn(URL, "createObjectURL");
+  const resolve = createPreviewImageResolver(
+    async () => new Response("<p>Page</p>", { headers: { "content-type": "text/html" } }),
+  );
+  expect(await resolve(image, new AbortController().signal)).toBeUndefined();
+  expect(create).not.toHaveBeenCalled();
 });

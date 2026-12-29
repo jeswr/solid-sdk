@@ -12,7 +12,12 @@
    scan). The path is relative to THIS file. */
 @import "tailwindcss";
 @import "@jeswr/app-shell/styles.css";
+@import "@jeswr/suite-ui/styles/tokens.css";
+@import "@jeswr/suite-ui/styles/theme.css";
+@import "@jeswr/suite-ui/styles/density.css";
+@import "@jeswr/suite-ui/styles/components.css";
 @source "../node_modules/@jeswr/app-shell/dist";
+@source "../node_modules/@jeswr/suite-ui/dist";
 
 /* The host chrome below predates the shared tokens and uses its own variable
    names (--bg/--ink/…). Map them onto the app-shell OKLCH tokens so the WHOLE
@@ -20,33 +25,22 @@
    the `.dark` class the ThemeProvider toggles on <html> flips the OKLCH vars, and
    these aliases inherit it for free.
 
-   CSS-ISOLATION RELAXATION (#80 / solid-elements adoption #115, D-parity rollout
-   #67/#68/#70): the host vars can now alias DIRECTLY onto app-shell's OWN tokens
-   (`--accent`/`--accent-ink`→`--primary`) again. The earlier adopter workaround
-   renamed them to host-only names (`--host-accent`/`--host-accent-ink`) to avoid
-   CLOBBERING the shell components' hover/focus surfaces — but @jeswr/app-shell #80
-   made the shell self-isolating: its components' ghost/outline hover surfaces read
-   SHELL-PRIVATE `--as-accent`/`--as-accent-foreground` tokens (hardcoded OKLCH
-   literals in the package's tokens.css, NOT the public `--accent`), so re-aliasing
-   the public token no longer affects the shell at all. Verified against app-shell
-   `5a7484d` (the merged main with the #80 fix). `--border` is the SAME name as the
-   app-shell token, so it is already unified — do NOT re-alias it to itself.
-
-   POD-DOCS NOTE (the `--muted` decision): `--muted` is collapsed straight onto
-   `--muted-foreground` (the muted-TEXT token). EVERY `--muted` use in this file is
-   a text colour (`.login-sub`, `.login-hint`, `.app-webid`, `.pod-docs-pending`,
-   `.pod-docs-loading/-empty`, `.pod-docs-meta`) — NONE is a surface/background —
-   so unifying it with the text token is correct. (This differs from pod-photos,
-   which KEEPS `--muted` as the shell's SURFACE token for its thumbnail
-   backgrounds; pod-docs has no such surface use, so it follows the pod-money
-   form.) */
+   HOST-ONLY NAMES: `--surface`, `--muted` and `--accent` are also token names in
+   @jeswr/suite-ui (surface fill) and @jeswr/app-shell (muted SURFACE, accent hover
+   fill), whose sheets this file imports for the shared sign-in card. Redefining them
+   on :root here would retint those components (a muted surface painted with the
+   muted TEXT colour, an accent hover painted with the primary). So the host chrome
+   uses its own names, as the sibling apps do: `--host-surface`, `--host-muted` (every
+   use is a text colour, hence `--muted-foreground`), `--action` / `--action-ink`.
+   `--border` is the SAME name as the app-shell token, so it is already unified — do
+   NOT re-alias it to itself. */
 :root {
   --bg: var(--background);
-  --surface: var(--card);
+  --host-surface: var(--card);
   --ink: var(--foreground);
-  --muted: var(--muted-foreground);
-  --accent: var(--primary);
-  --accent-ink: var(--primary-foreground);
+  --host-muted: var(--muted-foreground);
+  --action: var(--primary);
+  --action-ink: var(--primary-foreground);
   --danger: var(--destructive);
   --ok: var(--success);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -63,7 +57,7 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--action);
 }
 
 /* ── Login ─────────────────────────────────────────────────────────────── */
@@ -76,7 +70,7 @@ a {
 .login-card {
   width: 100%;
   max-width: 28rem;
-  background: var(--surface);
+  background: var(--host-surface);
   border: 1px solid var(--border);
   border-radius: 0.75rem;
   padding: 2rem;
@@ -87,7 +81,7 @@ a {
   font-size: 1.5rem;
 }
 .login-sub {
-  color: var(--muted);
+  color: var(--host-muted);
   margin: 0 0 1.25rem;
   font-size: 0.95rem;
 }
@@ -112,7 +106,7 @@ a {
   margin-top: 0.75rem;
 }
 .login-hint {
-  color: var(--muted);
+  color: var(--host-muted);
   font-size: 0.85rem;
   margin-top: 1rem;
 }
@@ -157,8 +151,8 @@ button:where(:not([data-app-shell-control])) {
   border-radius: 0.5rem;
   padding: 0.6rem 0.9rem;
   font-size: 0.95rem;
-  background: var(--accent);
-  color: var(--accent-ink);
+  background: var(--action);
+  color: var(--action-ink);
 }
 button:where(:not([data-app-shell-control])):disabled {
   opacity: 0.55;
@@ -172,7 +166,7 @@ button[type="button"].pod-docs-back,
 button[type="button"].pod-docs-new-button,
 .pod-docs-new-cancel {
   background: transparent;
-  color: var(--accent);
+  color: var(--action);
   border: 1px solid var(--border);
 }
 
@@ -232,7 +226,7 @@ button[type="button"].pod-docs-new-button,
   display: flex;
   flex-direction: column;
   gap: 0.6rem;
-  background: var(--surface);
+  background: var(--host-surface);
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   padding: 1rem;
@@ -264,7 +258,7 @@ button[type="button"].pod-docs-new-button,
 .pod-docs-table {
   width: 100%;
   border-collapse: collapse;
-  background: var(--surface);
+  background: var(--host-surface);
 }
 .pod-docs-table th,
 .pod-docs-table td {
@@ -275,7 +269,7 @@ button[type="button"].pod-docs-new-button,
 }
 .pod-docs-open-link {
   background: transparent;
-  color: var(--accent);
+  color: var(--action);
   border: none;
   padding: 0;
   text-align: left;
@@ -283,13 +277,13 @@ button[type="button"].pod-docs-new-button,
   cursor: pointer;
 }
 .pod-docs-pending {
-  color: var(--muted);
+  color: var(--host-muted);
   font-style: italic;
 }
 
 .pod-docs-loading,
 .pod-docs-empty {
-  color: var(--muted);
+  color: var(--host-muted);
 }
 .pod-docs-error {
   color: var(--danger);
@@ -308,7 +302,7 @@ button[type="button"].pod-docs-new-button,
 .pod-docs-meta {
   display: flex;
   gap: 1.5rem;
-  color: var(--muted);
+  color: var(--host-muted);
   font-size: 0.85rem;
 }
 .pod-docs-meta dt {
@@ -318,7 +312,7 @@ button[type="button"].pod-docs-new-button,
   margin: 0;
 }
 .pod-docs-body {
-  background: var(--surface);
+  background: var(--host-surface);
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   padding: 1rem;

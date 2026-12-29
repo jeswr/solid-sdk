@@ -12,7 +12,10 @@ afterEach(() => {
 });
 function fixture(startup?: Parameters<typeof captureHarness>[1]) {
   const h = captureHarness(false, startup);
-  document.body.innerHTML = readFileSync(`${import.meta.dirname}/../src/popup/popup.html`, 'utf8');
+  document.body.innerHTML = readFileSync(
+    `${import.meta.dirname}/../src/popup/agent-sign-in.html`,
+    'utf8',
+  );
   const root = document.getElementById('agent-sign-in')!;
   const p = h.popup();
   const button = (id: string) => root.querySelector<HTMLButtonElement>(`#agent-${id}`)!;

@@ -54,10 +54,11 @@ it("accepts ACLs only when every path interpretation stays inside the generic ex
 });
 
 // AUTHORED-BY Claude Opus 5.5
-it("lets generic tools read the shared context but never write it or an ancestor", () => {
+// AUTHORED-BY Codex GPT-6.1-Sol
+it("reserves the shared context for context_read and refuses ancestor mutations", () => {
   const pod = createWacMemoryPodPort({ root: ROOT, webId: OWNER });
   const doc = `${ROOT}agent/context/shared-context.md`;
-  expect(() => requireGenericPodAccess(pod, doc)).not.toThrow();
+  expect(() => requireGenericPodAccess(pod, doc)).toThrow(PERSONAL_DATA_DENIED);
   for (const url of [
     doc,
     `${ROOT}agent/context/`,
@@ -120,9 +121,10 @@ async function fixture(adapter: string) {
   );
   const health = store.url(remembered.id);
   const policy = await backing.read(store.policyUrl);
-  const denied = await call("memory_recall", { purpose: PURPOSE });
-  expect(denied.isError).toBe(true);
-  expect(text(denied)).toBe("purpose denied: MedicalHealth");
+  expect(json(await call("memory_recall", { purpose: PURPOSE }))).toEqual({
+    facts: [],
+    withheld: true,
+  });
 
   async function permit() {
     await backing.write(
@@ -320,9 +322,10 @@ describe.each(["portable", "fetch"])("personal storage boundary: %s", (adapter) 
     expect(f.reads.some((url) => f.protectedUrls.includes(url))).toBe(false);
     const targets = vi.mocked(f.fetch).mock.calls.map(([input]) => new Request(input).url);
     expect(targets.some((url) => f.protectedUrls.includes(url))).toBe(false);
-    expect(text(await f.call("memory_recall", { purpose: PURPOSE }))).toBe(
-      "purpose denied: MedicalHealth",
-    );
+    expect(json(await f.call("memory_recall", { purpose: PURPOSE }))).toEqual({
+      facts: [],
+      withheld: true,
+    });
     expect(writes).not.toHaveBeenCalled();
     expect((await f.originalRead(f.audit)).body).toEqual(auditBefore.body);
   });
@@ -440,4 +443,12 @@ it("retains policy-enforcing personal access and verifies audit while generic ac
       mode: "retract",
     }),
   );
+});
+
+// AUTHORED-BY Claude Opus 5.5
+it("keeps the chat archive outside the purpose-limited area, as documented (sst-7s10)", () => {
+  const pod = createWacMemoryPodPort({ root: ROOT, webId: OWNER });
+  for (const url of [`${ROOT}private/chats/`, `${ROOT}private/chats/claude/c-1/m-1.ttl`])
+    expect(() => requireGenericPodAccess(pod, url)).not.toThrow();
+  expect(personalDataRoot(pod).startsWith(`${ROOT}private/chats/`)).toBe(false);
 });

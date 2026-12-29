@@ -19,6 +19,7 @@ import {
   allTransactions,
   bulkCategorise,
   deleteTransaction,
+  TRANSFER_LEGS_TOGETHER,
   updateTransaction,
 } from "../src/apps/money/lib/data/ledger";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -26,7 +27,12 @@ import { must } from "./money/helpers";
 
 async function fixture() {
   const pod = createDemoPod({ root: "https://round4.example/", latency: 0 });
-  const client = { fetch: pod.fetch, storageUrl: pod.root };
+  const client = {
+    fetch: pod.fetch,
+    storageUrl: pod.root,
+    webId: `${pod.root}profile#me`,
+    mode: "demo" as const,
+  };
   const account = await createAccount(client, "current", {
     name: "Current",
     type: "current",
@@ -59,7 +65,7 @@ describe("idempotent Money update and delete intents", () => {
     loaded.document.node(row.id)[field] = row.account;
     await store.write(loaded.url, loaded.document, loaded.condition);
     await expect(updateTransaction(client, row, { ...row, amount: "-25" })).rejects.toThrow(
-      "Transfer legs must be changed together",
+      TRANSFER_LEGS_TOGETHER,
     );
     expect((await allTransactions(client))[0]?.amount).toBe("-10");
   });
@@ -116,7 +122,9 @@ describe("idempotent Money update and delete intents", () => {
         return response;
       },
     };
-    await expect(operation(lost)).rejects.toThrow("Lost response");
+    // A delete looks for itself whether it landed, so that Undo can be offered at once.
+    if (kind === "delete row") expect(await operation(lost)).toMatchObject({ row });
+    else await expect(operation(lost)).rejects.toThrow("Lost response");
     const before = await allTransactions(client);
     const categories = await loadCategories(client);
     const accounts = await listAccounts(client, "2026-11-01");

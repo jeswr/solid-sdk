@@ -1,45 +1,27 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
+import { roomInvitation } from "@jeswr/pod-access/notify";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+// solid-agent-notify is pod-access's transport (a declared dev dependency, so Turbo reruns
+// this suite when it changes).
+import { buildActivity, serializeTurtle } from "solid-agent-notify";
+import { backToList, createRoom, detailsToggle, onPhone, resetChatDemo, send } from "./helpers";
 
 const BOB = "https://bob.example.org/profile/card#me";
 test.use({ locale: "en" });
 test.beforeEach(async ({ page }) => {
-  await page.route("**/__chat-test-reset", (route) =>
-    route.fulfill({
-      contentType: "text/html",
-      body: "<!doctype html><title>Reset Chat demo</title>",
-    }),
-  );
-  await page.goto("/__chat-test-reset");
-  await page.evaluate(async () => {
-    localStorage.clear();
-    sessionStorage.clear();
-    await new Promise<void>((resolve, reject) => {
-      const request = indexedDB.deleteDatabase("solid-suite-demo");
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
-      request.onblocked = () => reject(new Error("Demo pod database deletion blocked"));
-    });
-  });
-  await page.unroute("**/__chat-test-reset");
-  // Observe clipboard writes without requiring a platform clipboard in CI.
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: {
-        writeText: async (text: string) => {
-          sessionStorage.setItem("chat-test-clipboard", text);
-        },
-      },
-    });
-  });
+  await resetChatDemo(page);
 });
 async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Chat · Solid Suite");
+  // "Book club · Chat · Solid Suite" with a conversation open, "Chat · Solid Suite" without.
+  await expect(page).toHaveTitle(/^(.+ · )?Chat · Solid Suite$/);
   // Radix animates the closing portal; wait for its content to leave the DOM
   // before scanning the full page (keep every axe rule enabled).
   await expect(page.locator("[data-radix-popper-content-wrapper]")).toHaveCount(0);
@@ -55,32 +37,35 @@ async function capture(page: Page, info: TestInfo, view: string) {
   await page.screenshot({ path: `${directory}/${info.project.name}-${view}.png`, fullPage: true });
 }
 async function newConversation(page: Page) {
+  if (onPhone(page)) {
+    await backToList(page);
+    await page.getByRole("link", { name: "New conversation", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
+    return;
+  }
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   const navigation =
     (page.viewportSize()?.width ?? 1280) < 1024
-      ? page.getByRole("dialog", { name: "Navigation", exact: true })
+      ? page.getByRole("dialog", { name: "Chat navigation", exact: true })
       : page.getByRole("navigation", { name: "Conversations", exact: true });
-  await navigation.getByRole("link", { name: "New room", exact: true }).click();
+  await navigation.getByRole("link", { name: "New conversation", exact: true }).click();
+  if ((page.viewportSize()?.width ?? 1280) < 1024) await expect(navigation).toBeHidden();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
 }
-async function createRoom(page: Page, name = "Book club") {
-  await page.goto("/chat/new");
-  await page.getByRole("textbox", { name: "Room name", exact: true }).fill(name);
-  await page.getByRole("button", { name: "Create room", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeHidden();
-  await expect(page.getByRole("heading", { name, level: 1, exact: true })).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
-}
-async function send(page: Page, text: string) {
-  const composer = page.getByRole("textbox", { name: "Message", exact: true });
-  await composer.fill(text);
-  await composer.press("Enter");
-  const article = page.getByRole("article").filter({ hasText: text });
-  await expect(article).toBeVisible();
-  await expect(article.getByText("Sending…", { exact: true })).toBeHidden();
-  return article;
-}
+test("only one New conversation link is visible when the list fills the page", async ({ page }) => {
+  await page.goto("/chat");
+  const action = page
+    .getByRole("main")
+    .getByRole("link", { name: "New conversation", exact: true });
+  for (const width of [767, 768, 1023]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(action).toHaveCount(1);
+    await expect(action).toBeInViewport();
+    await expect(action).toHaveClass(width < 768 ? /create-button-phone/ : /chat-new-room-page/);
+  }
+});
+
 test("empty state and the new room dialog are accessible", async ({ page }, info) => {
   await page.goto("/chat");
   await expect(
@@ -88,7 +73,15 @@ test("empty state and the new room dialog are accessible", async ({ page }, info
   ).toBeVisible();
   await accessible(page);
   await capture(page, info, "empty");
-  await page.getByRole("main").getByRole("link", { name: "Start a room", exact: true }).click();
+  // A phone shows the conversation list as the page; a wider window has it beside the empty state.
+  await page
+    .getByRole("main")
+    .getByRole("link", {
+      name:
+        (page.viewportSize()?.width ?? 1280) < 1024 ? "New conversation" : "Start a conversation",
+      exact: true,
+    })
+    .click();
   await expect(page.getByRole("dialog", { name: "New conversation", exact: true })).toBeVisible();
   await accessible(page);
   await capture(page, info, "new");
@@ -101,25 +94,23 @@ test("searches messages and follows a highlighted result to the focused room mes
   await createRoom(page, "Search room");
   await send(page, "Garden plans for Saturday");
   await send(page, "Bring a picnic blanket");
-  if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const navigation =
-    (page.viewportSize()?.width ?? 1280) < 1024
-      ? page.getByRole("dialog", { name: "Navigation", exact: true })
-      : page.getByRole("navigation", { name: "Conversations", exact: true });
-  const search = navigation.getByRole("searchbox", { name: "Search messages", exact: true });
+  // On phones the header has a button that opens the box.
+  if (onPhone(page)) await backToList(page);
+  if (onPhone(page))
+    await page.getByRole("button", { name: "Search messages", exact: true }).click();
+  const search = page.getByRole("combobox", { name: "Search messages", exact: true });
   await search.fill("garden");
   await search.press("Enter");
   await expect(page).toHaveURL(/\/chat\/search\?q=garden$/);
-  await expect(page.getByRole("heading", { name: "Search", level: 1, exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("heading", { name: "Messages with “garden”", level: 1, exact: true }),
+  ).toBeVisible();
   const results = page.getByRole("list", { name: "Search results", exact: true });
   await expect(results.getByRole("link")).toHaveCount(1);
   await expect(results.locator("mark")).toHaveText("Garden");
   await expect(page.getByRole("main").getByRole("status")).toContainText("1 message in 1 room");
   await expect(page.getByRole("main").getByRole("status")).not.toContainText("days");
-  await expect(
-    page.getByRole("searchbox", { name: "Search messages in joined rooms", exact: true }),
-  ).toHaveValue("garden");
+  if ((page.viewportSize()?.width ?? 1280) >= 768) await expect(search).toHaveValue("garden");
   await accessible(page);
   await capture(page, info, "search");
   await results.getByRole("link").click();
@@ -216,6 +207,9 @@ test("create, append, edit, tombstone, turn into task, live sync and keyboard na
   await page.keyboard.press("Escape");
   // Focus returns to the actions trigger, whose tooltip opens on focus; move focus
   // back to the log so the scan sees the room rather than a transient tooltip.
+  // Radix restores that focus only once the menu's exit animation unmounts it, so
+  // wait for it first: focusing the log earlier would be undone by the restore.
+  await expect(edited.getByRole("button", { name: "Message actions", exact: true })).toBeFocused();
   await log.focus();
   await accessible(page);
   await capture(page, info, "room");
@@ -227,14 +221,22 @@ test("create, append, edit, tombstone, turn into task, live sync and keyboard na
   await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
   await capture(page, info, "details");
   await page.getByRole("button", { name: "Close details", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: "Conversation details", exact: true }),
+  ).toBeHidden();
+  await log.focus();
+  await page.keyboard.press("]");
+  await expect(
+    page.getByRole("heading", { name: "Conversation details", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Close details", exact: true }).click();
   await page.reload();
   await expect(page.getByRole("article").filter({ hasText: "First edited" })).toBeVisible();
 });
 test("creates and reopens a DM and copies an invitation", async ({ page }) => {
   await createRoom(page);
   await newConversation(page);
-  await page.getByRole("tab", { name: "Direct message", exact: true }).click();
-  await page.getByRole("combobox", { name: "Add people", exact: true }).fill(BOB);
+  await page.getByRole("combobox", { name: "To", exact: true }).fill(BOB);
   await page.getByRole("button", { name: "Add person", exact: true }).click();
   await page.getByRole("button", { name: "Start direct message", exact: true }).click();
   await page.getByRole("button", { name: "Copy invite link", exact: true }).click();
@@ -243,16 +245,16 @@ test("creates and reopens a DM and copies an invitation", async ({ page }) => {
   await page.getByRole("button", { name: "Open conversation", exact: true }).click();
   await expect(page).toHaveURL(link as string);
   const dmUrl = page.url();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "bob.example.org/profile/card#me",
+  await expect(page.locator(".chat-room-heading").getByRole("heading", { level: 1 })).toHaveText(
+    "bob.example.org",
   );
   await newConversation(page);
-  await page.getByRole("tab", { name: "Direct message", exact: true }).click();
-  await page.getByRole("combobox", { name: "Add people", exact: true }).fill(BOB);
+  await page.getByRole("combobox", { name: "To", exact: true }).fill(BOB);
   await page.getByRole("button", { name: "Add person", exact: true }).click();
   await page.getByRole("button", { name: "Start direct message", exact: true }).click();
   await expect(page).toHaveURL(dmUrl);
-  await page.getByRole("button", { name: "Copy invite link", exact: true }).click();
+  await page.getByRole("button", { name: "Conversation options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Copy link", exact: true }).click();
   await expect
     .poll(() => page.evaluate(() => sessionStorage.getItem("chat-test-clipboard")))
     .toBe(dmUrl);
@@ -278,4 +280,116 @@ test("keeps offline sends queued and supports multiline text and the edit shortc
   await composer.press("Shift+Enter");
   await composer.press("L");
   await expect(composer).toHaveValue("Line one\nL");
+});
+
+// The demo has one user and an LDN inbox. Seed an Offer through its fixture fetch;
+// Cross-user delivery remains tracked in the two-user CSS work (sst-rn91).
+// The Offer claims Bob, a second (fictional) member of the room: the user's own WebID is
+// never accepted as a sender claim.
+test("demo inbox offers open, join and disappear after leaving through the UI", async ({
+  page,
+}) => {
+  await page.goto("/chat/new");
+  await page.getByRole("button", { name: /^Make it a room/ }).click();
+  await page.getByRole("textbox", { name: "Room name", exact: true }).fill("Invited book club");
+  await page.getByRole("combobox", { name: "To", exact: true }).fill(BOB);
+  await page.getByRole("button", { name: "Add person", exact: true }).click();
+  await page.getByRole("button", { name: "Create room", exact: true }).click();
+  await page.getByRole("button", { name: "Open conversation", exact: true }).click();
+  await expect(page).toHaveURL(/\/chat\/r\//);
+  await expect(
+    page.getByRole("heading", { name: "Invited book club", level: 1, exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
+  const roomUrl = page.url();
+  await page.getByRole("button", { name: "Conversation options", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Leave room", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Join room", exact: true })).toBeEnabled();
+  const root = "https://alice.demo.pod/";
+  const room = `${root}chat/rooms/invited-book-club/`;
+  // pod-access's Offer, serialised by solid-agent-notify's typed builder and Turtle writer.
+  const offer = roomInvitation(room);
+  if (offer.type !== "Offer") throw new Error("roomInvitation must build an Offer");
+  const body = await serializeTurtle(buildActivity({ ...offer, type: offer.type, actor: BOB }));
+  await page.evaluate(
+    async ({ root, body }) => {
+      const pod = window.__suiteDemoPod;
+      if (!pod) throw new Error("Demo pod fixture is unavailable");
+      const posted = await pod.fetch(`${root}inbox/`, {
+        method: "POST",
+        headers: { "content-type": "text/turtle" },
+        body,
+      });
+      if (!posted.ok) throw new Error("Demo inbox refused the fixture Offer");
+    },
+    { root, body },
+  );
+  // Leaving hides this device's earlier invitations to the room. Read the inbox as another of the
+  // account's devices would, one that never saw the room being left.
+  await page.evaluate(() => {
+    for (const key of Object.keys(localStorage))
+      if (key.includes("invitation-dismissals")) localStorage.removeItem(key);
+  });
+  await page.goto("/chat");
+  const invitations = page.getByRole("region", { name: "Invitations", exact: true });
+  await expect(
+    invitations.getByRole("link", { name: "Invited book club", exact: true }),
+  ).toHaveAttribute("href", new URL(roomUrl).pathname);
+  await expect(invitations).toContainText("Invitation claims to be from bob.example.org");
+  await invitations.getByRole("link").click();
+  await page.getByRole("button", { name: "Join room", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Message", exact: true })).toBeEnabled();
+  if (onPhone(page)) {
+    // The list is a page of its own there, with the invitations above it.
+    await backToList(page);
+    await expect(invitations).toBeHidden();
+    await page.reload();
+    await expect(page.getByRole("link", { name: /^Invited book club/ })).toBeVisible();
+    await expect(invitations).toBeHidden();
+    return;
+  }
+  // On a tablet the region lives in the drawer: see the drawer open before reading its absence.
+  const drawer = page.getByRole("dialog", { name: "Chat navigation", exact: true });
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(drawer).toBeVisible();
+  }
+  await expect(invitations).toBeHidden();
+  await page.reload();
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    await expect(drawer).toBeVisible();
+  }
+  await expect(invitations).toBeHidden();
+});
+
+test("slash reaches the header's search", async ({ page }) => {
+  await page.getByRole("main").focus();
+  await page.keyboard.press("/");
+  // On phones it opens the box first.
+  await expect(page.getByRole("combobox", { name: "Search messages", exact: true })).toBeFocused();
+});
+
+test("closes the narrow drawer after selecting a room and returns details focus to its only toggle", async ({
+  page,
+}) => {
+  await createRoom(page, "Drawer room");
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    // Visiting the search page leaves the existing room available in navigation.
+    await page.goto("/chat/search");
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "Chat navigation", exact: true });
+    await drawer.getByRole("link", { name: /^Drawer room/ }).click();
+    await expect(drawer).toBeHidden();
+    await expect(page.locator(".chat-room-heading")).toContainText("Drawer room");
+  }
+  await expect(page.getByRole("button", { name: "Show details", exact: true })).toHaveCount(0);
+  const toggle = detailsToggle(page);
+  await expect(toggle).toHaveCount(1);
+  await toggle.click();
+  await expect(
+    page.getByRole("heading", { name: "Conversation details", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "Close details", exact: true }).click();
+  await expect(toggle).toBeFocused();
 });

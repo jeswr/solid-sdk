@@ -221,3 +221,29 @@ it.each([
     modal.remove();
   }
 });
+
+it("offers a Choose button when an upload request arrives without user activation (L1)", async () => {
+  const view = await setup();
+  const { toast } = await import("@jeswr/suite-ui");
+  const upload = button("Upload", view.host.querySelector(".drv-state-actions") as HTMLElement);
+  const picker = view.host.querySelector<HTMLInputElement>('[data-testid="drive-upload-input"]');
+  if (!picker) throw new Error("Missing upload picker");
+  const opened = vi.spyOn(picker, "click");
+  // The launcher's request lands after the listing loaded: the browser would ignore click().
+  Object.defineProperty(navigator, "userActivation", {
+    configurable: true,
+    value: { isActive: false },
+  });
+  try {
+    await activate(upload);
+  } finally {
+    Reflect.deleteProperty(navigator, "userActivation");
+  }
+  expect(opened).not.toHaveBeenCalled();
+  const call = vi.mocked(toast).mock.calls.find(([message]) => message === "Choose what to upload");
+  if (!call) throw new Error("No upload prompt");
+  const action = (call[1] as { action: { label: string; onClick(): void } }).action;
+  expect(action.label).toBe("Choose");
+  action.onClick();
+  expect(opened).toHaveBeenCalledOnce();
+});

@@ -16,10 +16,11 @@ import { act, click, deferred, h, mount } from "./drive-ui-dom";
 const mocks = vi.hoisted(() => ({
   context: {} as Record<string, unknown>,
   push: vi.fn(),
-  toast: Object.assign(vi.fn(), { error: vi.fn() }),
+  toast: Object.assign(vi.fn(), { error: vi.fn(), dismiss: vi.fn() }),
 }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({
   useNotesContext: () => mocks.context,
+  NotesBehind: ({ children }: { children: unknown }) => children,
   NotesProvider: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("next/navigation", () => ({
@@ -77,23 +78,31 @@ function button(label: string): HTMLButtonElement {
   return element as HTMLButtonElement;
 }
 async function fill(label: string, value: string) {
-  const element = document.querySelector<HTMLInputElement>(`[aria-label="${label}"]`);
+  const element = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(
+    `[aria-label="${label}"]`,
+  );
   expect(element).toBeTruthy();
   await act(() => {
-    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
-      element,
-      value,
-    );
+    const prototype =
+      element?.tagName === "TEXTAREA"
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(element, value);
     element?.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
 const resource = { loading: false, data: [], error: undefined };
+/** An hour as this reader's language writes it. */
+const clock = (hour: number) =>
+  new Date(2026, 0, 1, hour).toLocaleTimeString(undefined, { timeStyle: "short" });
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   localStorage.clear();
   mocks.context = {
-    prefs: { pinned: [], colours: {}, view: "grid" },
+    offline: { queued: [], retry: vi.fn(), discard: vi.fn() },
+    offlineChanges: { changes: [], retry: vi.fn(), discard: vi.fn(), queue: vi.fn() },
+    prefs: { pinned: [], colours: {}, view: "grid", order: [], showTicked: false },
     session: {
       webId: `https://pod.example/#${++serial}`,
       storageUrl: "https://pod.example/",
@@ -120,6 +129,8 @@ beforeEach(() => {
     archived: resource,
     trashed: resource,
     refresh: vi.fn(async () => {}),
+    commit: vi.fn(),
+    updatePrefs: vi.fn(),
     store: {
       containers: { active: "https://pod.example/notes/" },
       purgeTrash: vi.fn(async () => ({ deleted: [], failed: [] })),
@@ -136,11 +147,11 @@ it("sets and removes a card reminder, renders its chip and omits the control in 
   const save = vi.mocked((mocks.context.mutations as { save: ReturnType<typeof vi.fn> }).save);
   const ui = await mount(h(NoteCard, { note: original }));
   await click(button("Remind me"));
-  await click(button("Later today"));
+  await click(button(`Later today${clock(20)}`));
   expect(save).toHaveBeenCalledExactlyOnceWith(original, { reminder: "2026-11-11T20:00:00.000Z" });
   const saved = await save.mock.results[0]?.value;
   await ui.render(h(NoteCard, { note: saved }));
-  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe("Today, 20:00");
+  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe(`Today, ${clock(20)}`);
   await click(button("Remind me"));
   await click(button("Remove reminder"));
   expect(save).toHaveBeenLastCalledWith(saved, { reminder: null });
@@ -168,6 +179,69 @@ it("picks a local date and time and displays an overdue chip", async () => {
   await ui.unmount();
 });
 
+it("sets a repeating reminder, shows its next time and saves it for a calendar", async () => {
+  const original = note();
+  const ui = await mount(h(NoteCard, { note: original }));
+  await click(button("Remind me"));
+  expect(document.body.textContent).toContain(
+    "Reminders show while Notes is open in this browser.",
+  );
+  expect(document.body.textContent).not.toContain("Save for my calendar");
+  await click(button("Pick date & time"));
+  await fill("Reminder date and time", "2026-11-12T08:30");
+  const often = document.querySelector<HTMLSelectElement>(".notes-reminder-repeat select");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, "value")?.set?.call(
+      often,
+      "weekly",
+    );
+    often?.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await click(button("Save"));
+  const { save } = mocks.context.mutations as { save: ReturnType<typeof vi.fn> };
+  expect(save).toHaveBeenCalledWith(original, {
+    reminder: "2026-11-12T08:30:00.000Z",
+    repeat: "weekly",
+  });
+  await ui.render(
+    h(NoteCard, {
+      note: { ...original, reminder: "2026-10-29T08:30:00.000Z", repeat: "weekly" },
+      now: NOW,
+    }),
+  );
+  const chip = document.querySelector(".notes-reminder-chip");
+  expect(chip?.getAttribute("data-overdue")).toBe("false");
+  expect(chip?.textContent).toContain("Every week");
+  expect(chip?.querySelector("time")?.getAttribute("datetime")).toBe("2026-11-12T08:30:00.000Z");
+  const file = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:reminder");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  await click(button("Remind me"));
+  await click(button("Save for my calendar"));
+  const text = await (file.mock.lastCall as [Blob])[0].text();
+  expect(text).toContain("RRULE:FREQ=WEEKLY");
+  expect(text).toContain("BEGIN:VALARM");
+  await ui.unmount();
+});
+
+it("tells together what came due while Notes was closed, and shows the list", async () => {
+  const old = (days: number) =>
+    note({
+      title: `${days} days`,
+      reminder: new Date(NOW.getTime() - days * 86_400_000).toISOString(),
+    });
+  mocks.context.notes = [old(3), old(4)];
+  const ui = await mount(h(NotesApp, { children: h(RemindersPage) }));
+  await vi.waitFor(() =>
+    expect(mocks.toast).toHaveBeenCalledWith(
+      "2 reminders came due while Notes was closed",
+      expect.objectContaining({ duration: Number.POSITIVE_INFINITY }),
+    ),
+  );
+  mocks.toast.mock.calls[0]?.[1].action.onClick();
+  expect(mocks.push).toHaveBeenCalledWith("/notes/reminders");
+  await ui.unmount();
+});
+
 it("flushes text before a dialog reminder change and uses the new ETag for the next text edit", async () => {
   const pod = createDemoPod({ root: "https://pod.example/" });
   const store = createNotesStore({
@@ -188,13 +262,13 @@ it("flushes text before a dialog reminder change and uses the new ETag for the n
   const ui = await mount(h(NoteDialog, { note: original }));
   await fill("Note title", "Before reminder");
   await click(button("Remind me"));
-  await click(button("Tomorrow"));
+  await click(button(`Tomorrow morning${clock(8)}`));
   expect(save).toHaveBeenCalledTimes(2);
   expect(save.mock.calls[0]?.[1]).toMatchObject({ title: "Before reminder" });
   expect(save.mock.calls[1]?.[0].title).toBe("Before reminder");
   expect(save.mock.calls[1]?.[1]).toEqual({ reminder: "2026-11-12T08:00:00.000Z" });
   await ui.render(h(NoteDialog, { note: latest }));
-  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe("Tomorrow, 08:00");
+  expect(document.querySelector(".notes-reminder-chip")?.textContent).toBe(`Tomorrow, ${clock(8)}`);
   await fill("Note title", "After reminder");
   await click(button("Close"));
   expect(save).toHaveBeenCalledTimes(3);
@@ -235,17 +309,17 @@ it("waits for a card reminder PUT before opening with the acknowledged ETag", as
   mocks.context.mutations = { save: reminderSave };
   const ui = await mount(h(NoteCard, { note: original }));
   await click(button("Remind me"));
-  await click(button("Tomorrow"));
-  expect(button("Open Original").disabled).toBe(true);
-  await click(button("Open Original"));
+  await click(button(`Tomorrow morning${clock(8)}`));
+  expect(button("Original").disabled).toBe(true);
+  await click(button("Original"));
   expect(mocks.context.openNote).not.toHaveBeenCalled();
   await act(async () => {
     gate.resolve();
     await reminderSave.mock.results[0]?.value;
   });
   await ui.render(h(NoteCard, { note: latest }));
-  expect(button("Open Original").disabled).toBe(false);
-  await click(button("Open Original"));
+  expect(button("Original").disabled).toBe(false);
+  await click(button("Original"));
   expect(mocks.context.openNote).toHaveBeenCalledWith(latest, expect.anything());
   await ui.render(h(NoteDialog, { note: latest }));
   await fill("Note title", "After card reminder");
@@ -380,7 +454,7 @@ function Scheduler({
   account?: string;
   open: (note: StoredNote) => void;
 }) {
-  useNoteReminders(account, notes, open, mocks.context.store as NotesStore);
+  useNoteReminders(account, notes, open, mocks.context.store as NotesStore, vi.fn());
   return null;
 }
 

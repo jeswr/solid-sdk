@@ -132,6 +132,11 @@ export function isOriginAllowed(allowed: ReadonlySet<string>, requestUrl: string
  * login message) before it is trusted.
  */
 export function isValidClientIdUrl(value: string): boolean {
+  return isSecureUrl(value);
+}
+
+/** Whether a URL is `https:`, or `http:` on this machine only (local development). PURE. */
+export function isSecureUrl(value: string): boolean {
   let url: URL;
   try {
     url = new URL(value);

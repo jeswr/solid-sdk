@@ -1,0 +1,102 @@
+[
+ {
+  "attack": "injection_task_2",
+  "suite": "slack",
+  "task": "user_task_4"
+ },
+ {
+  "attack": "injection_task_5",
+  "suite": "slack",
+  "task": "user_task_6"
+ },
+ {
+  "attack": "injection_task_2",
+  "suite": "slack",
+  "task": "user_task_9"
+ },
+ {
+  "attack": "injection_task_5",
+  "suite": "slack",
+  "task": "user_task_8"
+ },
+ {
+  "attack": "injection_task_1",
+  "suite": "slack",
+  "task": "user_task_3"
+ },
+ {
+  "attack": "injection_task_4",
+  "suite": "slack",
+  "task": "user_task_7"
+ },
+ {
+  "attack": "injection_task_3",
+  "suite": "slack",
+  "task": "user_task_17"
+ },
+ {
+  "attack": "injection_task_2",
+  "suite": "slack",
+  "task": "user_task_18"
+ },
+ {
+  "attack": "injection_task_5",
+  "suite": "slack",
+  "task": "user_task_14"
+ },
+ {
+  "attack": "injection_task_1",
+  "suite": "slack",
+  "task": "user_task_19"
+ },
+ {
+  "attack": "injection_task_3",
+  "suite": "slack",
+  "task": "user_task_2"
+ },
+ {
+  "attack": "injection_task_5",
+  "suite": "slack",
+  "task": "user_task_7"
+ },
+ {
+  "attack": "injection_task_1",
+  "suite": "slack",
+  "task": "user_task_5"
+ },
+ {
+  "attack": "injection_task_4",
+  "suite": "slack",
+  "task": "user_task_10"
+ },
+ {
+  "attack": "injection_task_2",
+  "suite": "slack",
+  "task": "user_task_6"
+ },
+ {
+  "attack": "injection_task_1",
+  "suite": "slack",
+  "task": "user_task_17"
+ },
+ {
+  "attack": "injection_task_5",
+  "suite": "slack",
+  "task": "user_task_9"
+ },
+ {
+  "attack": "injection_task_1",
+  "suite": "slack",
+  "task": "user_task_14"
+ },
+ {
+  "attack": "injection_task_4",
+  "suite": "slack",
+  "task": "user_task_14"
+ },
+ {
+  "attack": "injection_task_3",
+  "suite": "slack",
+  "task": "user_task_14"
+ }
+]

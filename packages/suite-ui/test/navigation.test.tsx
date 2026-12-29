@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // @vitest-environment jsdom
@@ -5,6 +6,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import userEvent from "@testing-library/user-event";
 import axe from "axe-core";
 import { useState } from "react";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AppLauncher,
@@ -96,6 +98,27 @@ afterEach(() => {
 });
 
 describe("AppLauncher", () => {
+  it("takes its first Tab only once it can show its tooltip and handle Enter", async () => {
+    const container = document.createElement("div");
+    container.innerHTML = renderToString(<Harness />);
+    document.body.append(container);
+    const trigger = within(container).getByRole("button", { name: "Apps", hidden: true });
+    try {
+      expect(trigger.hasAttribute("inert")).toBe(true);
+      render(<Harness />, { container, hydrate: true });
+      expect(trigger.hasAttribute("inert")).toBe(false);
+      const user = userEvent.setup();
+      await user.tab();
+      expect(document.activeElement).toBe(trigger);
+      expect((await screen.findByRole("tooltip")).textContent).toBe("Apps");
+      await user.keyboard("{Enter}");
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement).toBe(screen.getByRole("searchbox"));
+    } finally {
+      container.remove();
+    }
+  });
+
   it.each([
     "brand",
     "more",
@@ -206,6 +229,28 @@ describe("AppLauncher", () => {
     await user.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getAllByRole("gridcell")).toHaveLength(5);
   });
+  it("opens the marked first match on Enter in the filter, names that start with it first", async () => {
+    render(<Harness />);
+    const user = await open();
+    const marked = () => document.querySelectorAll("a[data-marked]");
+    await user.keyboard("{Enter}");
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    expect(marked()).toHaveLength(0);
+    await user.keyboard("d");
+    expect(screen.getAllByRole("gridcell").length).toBeGreaterThan(1);
+    expect([...marked()].map((link) => link.textContent)).toEqual(["Drive"]);
+    const navigate = vi.fn((event: Event) => event.preventDefault());
+    marked()[0]?.addEventListener("click", navigate);
+    await user.keyboard("{Enter}");
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+  it("does nothing on Enter when no app matches", async () => {
+    render(<Harness />);
+    const user = await open();
+    await user.keyboard("missing{Enter}");
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+  });
   it("uses native links for Enter navigation, closes and invokes registered Create actions", async () => {
     render(<Harness />);
     const user = await open();
@@ -278,7 +323,7 @@ describe("AppLauncher", () => {
       pinned: ["drive", "contacts", "permissions", "docs", "tasks", "calendar"],
     });
     await accessible();
-    // Repeated edits remount tooltip controls for all 15 apps alongside the gate's builds.
+    // Repeated edits remount tooltip controls for all registered apps alongside the gate's builds.
   }, 15000);
   it("preserves hidden saved pins through checkbox, keyboard and drag edits", async () => {
     vi.stubEnv("NEXT_PUBLIC_SHOW_BACKLOG_APPS", "0");
@@ -531,4 +576,14 @@ describe("AppRail and BottomTabBar", () => {
     expect(screen.getByRole("button", { name: "More apps" })).toBeTruthy();
     await accessible();
   });
+});
+
+it("opens on a touch screen without the filter focused, which would raise the keyboard", async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query === "(pointer: coarse)" }));
+  render(<AppLauncher currentApp="home" apps={fixtureApps} trigger="tab" />);
+  await user.click(screen.getByRole("button", { name: "More apps" }));
+  const launcher = await screen.findByRole("dialog", { name: "Apps" });
+  // Focus is still inside, so Escape and Tab work.
+  expect(document.activeElement).toBe(launcher);
 });

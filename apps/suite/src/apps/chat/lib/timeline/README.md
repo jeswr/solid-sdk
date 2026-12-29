@@ -52,6 +52,11 @@ const reactions = aggregateReactions([
   idempotent. Results sort by token in UTF-16 order. Tokens are opaque nonblank
   strings from the typed data layer: no emoji allowlist, Unicode normalisation,
   skin-tone merging, or add/remove-event replay. IDs also remain exact strings.
+- Threads (`threads.ts`, Claude Opus 5.5): `threadRoots` resolves each reply's chain of
+  `inReplyTo` to a loaded root (a reply to a reply joins the root's thread; cycles, self-replies
+  and chains deeper than `MAX_THREAD_DEPTH` stay unresolved). `mainTimeline` drops replies whose
+  root is loaded, `threadSummaries` counts live replies per root, and `threadMessages` returns a
+  root followed by its replies, oldest first.
 - Invalid room/message/reaction shapes, blank IDs, duplicate message IDs, mixed
   rooms, invalid zones/options and unsupported timestamps throw `TimelineError`
   with a typed `code`. Error text does not echo inputs. Timestamps must be numeric

@@ -1,4 +1,5 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 
 # Medication schedules and adherence
 
@@ -16,6 +17,10 @@ UI, persistence, dosage advice, or inferred spacing between doses.
   ordered `{ scheduleId, scheduledAt }` records in the half-open instant window.
   That pair identifies a dose across adjacent generation windows. The caller
   supplies an IANA time zone (or `UTC`) consistently for generation and logging.
+  With the optional fourth argument `"schedule-days"`, generation includes every slot
+  on the candidate local dates. Health matches logs against those complete days before
+  limiting the list to the reader's window. This keeps a morning log from also answering
+  an evening dose when the reader's midnight splits the prescription day.
 - `logDose(schedule, timeZone, logs, { scheduledAt, at, outcome })` returns a new
   log array and new records. `outcome` is `taken` or `skipped`; taking after the
   due instant records `late`, while taking at/before it records `taken`. There is
@@ -46,9 +51,10 @@ percentages. Generation checks every slot on eligible dates in the conservative
 local-date envelope of the window (UTC endpoints expanded by ±14 hours, the
 calendar core's supported offset range). This includes slots and sometimes
 adjacent dates outside the instant window, so midnight rollbacks cannot hide a
-briefly visited date between the endpoints. A DST gap, overlap,
-or skipped local date rejects the entire call; nothing is shifted, duplicated,
-or omitted to invent a dosing policy. Unsupported zones/times use the stable
+briefly visited date between the endpoints. A clock change
+never drops or repeats a dose: a time that happens twice is its first occurrence,
+and a time (or whole date) that is skipped is the first moment after the gap. Times
+that land on the same instant are one dose. Unsupported zones/times use the stable
 `invalid-zoned-time` code. All invalid input raises `MedicationError` with a
 stable `code` and a message that excludes caller data. Unexpected fields, sparse
 arrays and duplicate slots/outcomes are rejected.

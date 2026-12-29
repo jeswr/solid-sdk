@@ -119,6 +119,7 @@ export function createServicePodFetch(options: ServicePodFetchOptions): typeof f
     tokenEndpointPromise ??= (async () => {
       const response = await transport(`${issuerBase}/.well-known/openid-configuration`);
       if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
         throw new Error(`service issuer discovery failed (${response.status})`);
       }
       const document = (await response.json()) as { issuer?: unknown; token_endpoint?: unknown };
@@ -163,6 +164,7 @@ export function createServicePodFetch(options: ServicePodFetchOptions): typeof f
       }),
     });
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       // Status only — the response body may echo request material.
       throw new Error(`service token request was refused (${response.status})`);
     }

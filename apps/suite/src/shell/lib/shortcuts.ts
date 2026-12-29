@@ -61,8 +61,25 @@ export function isEditableTarget(target: EventTarget | null): boolean {
     return isEditableTarget((target as Node).parentElement);
   }
   return !!element.closest(
-    'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [data-shortcuts="off"]',
+    'input, textarea, select, [contenteditable]:not([contenteditable="false"]), [role="textbox"], [role="combobox"], [data-shortcuts="off"]',
   );
+}
+
+/** Single-key app shortcuts yield to editors and layers, except an opted-in dialog. */
+export function isShortcutLayerTarget(
+  target: EventTarget | null,
+  allowedDialogContent?: string,
+): boolean {
+  if (isEditableTarget(target)) return true;
+  if (!target || typeof target !== "object") return false;
+  // Duck-typed like isEditableTarget: an element from another window (a same-origin frame
+  // or popout) fails `instanceof Element`, and a text node's layer is its parent's.
+  const element = target as Element;
+  if (typeof element.closest !== "function")
+    return isShortcutLayerTarget((target as Node).parentElement ?? null, allowedDialogContent);
+  if (element.closest('[role="alertdialog"], [role="menu"], [role="listbox"]')) return true;
+  const dialog = element.closest('dialog, [role="dialog"]');
+  return !!dialog && !(allowedDialogContent && dialog.querySelector(allowedDialogContent));
 }
 
 const scopeRank = { global: 0, app: 1, editor: 2 };
@@ -104,7 +121,7 @@ export function createSequenceMatcher(
           event.meta === (stroke.meta || (stroke.cmd && mac)) &&
           event.ctrl === (stroke.ctrl || (stroke.cmd && !mac)) &&
           event.alt === stroke.alt &&
-          (stroke.key === "?" || event.shift === stroke.shift)
+          (["?", "#"].includes(stroke.key) || event.shift === stroke.shift)
         );
       };
       let matching = candidates.filter(matches);

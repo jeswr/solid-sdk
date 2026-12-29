@@ -87,6 +87,9 @@ describe("contacts pure data", () => {
     expect(candidate?.data).toEqual({
       name: "Pat Morgan",
       emails: ["mailto:pat@example.org", "mailto:work@example.org"],
+      // Plain links, which say nothing about what they are for.
+      emailTypes: { "mailto:pat@example.org": [], "mailto:work@example.org": [] },
+      phoneTypes: { "tel:+44123": [], "tel:+44567": [] },
       phones: ["tel:+44123", "tel:+44567"],
       note: "Original note",
       organization: "PM Inc",
@@ -124,6 +127,8 @@ describe("contacts pure data", () => {
         phones: ["+44 (123) 4-5", "tel:123"],
         webId: "https://a.example/#me",
         created: new Date(),
+        birthday: "1990-04-21",
+        photo: "https://a.example/p.jpg",
       }),
     ).not.toThrow();
     for (const data of [
@@ -132,6 +137,11 @@ describe("contacts pure data", () => {
       { name: "A", phones: ["javascript:1"] },
       { name: "A", webId: "javascript:bad" },
       { name: "A", created: new Date("bad") },
+      { name: "A", birthday: "1990-02-30" },
+      { name: "A", birthdayMonthDay: "--02-30" },
+      { name: "A", birthday: "1990-04-21", birthdayMonthDay: "--04-21" },
+      { name: "A", websites: ["https://a.example/", "javascript:alert(1)"] },
+      { name: "A", photo: "javascript:alert(1)" },
     ]) {
       expect(() => validateContact(data)).toThrow(TypeError);
     }
@@ -162,6 +172,39 @@ test("renaming parsed contacts preserves every structured value node and its met
       expect(dataset.has(quad)).toBe(true);
     }
   }
+});
+
+test("a plain phone link has no label, and gets none when another phone is added", async () => {
+  const dataset = await parse(
+    `@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+    <#this> a vcard:Individual; vcard:fn "Alice"; vcard:hasTelephone <tel:+441234567> .`,
+    ALICE,
+  );
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  const before = contactData(contact);
+  expect(before.phoneTypes).toEqual({ "tel:+441234567": [] });
+  applyContact(contact, {
+    ...before,
+    phones: ["tel:+441234567", "tel:+449876543"],
+    phoneTypes: { "tel:+441234567": [], "tel:+449876543": ["work"] },
+  });
+  expect(contactData(contact).phoneTypes).toEqual({
+    "tel:+441234567": [],
+    "tel:+449876543": ["work"],
+  });
+});
+
+test("an unrelated edit keeps a second note and organisation of another app's", async () => {
+  const dataset = await parse(
+    `@prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
+    <#this> a vcard:Individual; vcard:fn "Alice"; vcard:note "One", "Two";
+      vcard:organization-name "Acme", "Lane Ltd" .`,
+    ALICE,
+  );
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  applyContact(contact, { ...contactData(contact), jobTitle: "Baker" });
+  const objects = [...dataset].map(({ object }) => object.value);
+  expect(objects).toEqual(expect.arrayContaining(["One", "Two", "Acme", "Lane Ltd", "Baker"]));
 });
 
 test.each([
@@ -211,10 +254,16 @@ test.each([
   const web = edges[0]?.object;
   expect(web?.termType).toBe("BlankNode");
   if (web?.termType !== "BlankNode") throw new Error("Missing structured WebID node");
+  // The plain link to the account goes with it: left alone, it would be listed as a website.
   const retained = [...dataset].filter(
-    (quad) => !quad.subject.equals(web) && !edges[0]?.equals(quad),
+    (quad) =>
+      !quad.subject.equals(web) &&
+      !edges[0]?.equals(quad) &&
+      quad.object.value !== "https://alice.example/#me",
   );
-  applyContact(contact, webId === undefined ? { name: "Alice" } : { name: "Alice", webId });
+  const websites = ["https://alice.example/home", "https://alice.example/direct"];
+  expect(contactData(contact).websites).toEqual(websites);
+  applyContact(contact, { name: "Alice", websites, ...(webId === undefined ? {} : { webId }) });
   for (const quad of retained) expect(dataset.has(quad)).toBe(true);
   expect(dataset.match(DataFactory.blankNode(web.value)).size).toBe(0);
   expect(contactData(contact).webId).toBe(webId);
@@ -239,6 +288,7 @@ test.each([
   );
   expect(contactData(new Contact(`${ALICE}#this`, dataset, DataFactory))).toEqual({
     name: "Alice",
+    websites: ["https://alice.example/home", "https://alice.example/direct"],
     ...(expected === undefined ? {} : { webId: expected }),
   });
 });
@@ -300,22 +350,21 @@ test("reconciles added and removed values without rebuilding retained or shared 
   expect(contact.phones).toEqual(["tel:+44-123", "tel:+44567"]);
   expect(contact.webId).toBe("https://new.example/#me");
   expect(dataset.match(DataFactory.blankNode(removed.value)).size).toBe(0);
-  // All surviving old nodes, including the other contact's shared node, keep their RDF.
-  for (const quad of original) {
-    if (
-      quad.object.value === "mailto:direct@example.org" ||
-      quad.object.value === "mailto:work@example.org" ||
-      quad.object.value === "mailto:shared@example.org" ||
-      quad.object.value === "tel:+44-123" ||
-      quad.predicate.value === "http://www.w3.org/2006/vcard/ns#pref"
-    ) {
+  // The other contact's shared node keeps its RDF, and a node here that has to move keeps its own.
+  for (const quad of original)
+    if (["mailto:shared@example.org", "tel:+44-123"].includes(quad.object.value))
       expect(dataset.has(quad)).toBe(true);
-    }
-  }
+  const work = [...dataset.match(null, null, namedNode("mailto:work@example.org"))][0]?.subject;
+  expect([...dataset.match(work as never)].map((quad) => quad.object.value).sort()).toEqual([
+    "1",
+    "http://www.w3.org/2006/vcard/ns#Work",
+    "mailto:work@example.org",
+  ]);
   applyContact(contact, { name: "Cleared" });
   expect(contactData(contact)).toEqual({ name: "Cleared" });
-  expect(dataset.match(subject, email).size).toBe(0);
-  expect(dataset.match(null, email).size).toBe(1);
+  // What nothing here can read, the text "invalid" and a node without an address, is left alone.
+  expect(dataset.match(subject, email).size).toBe(2);
+  expect(dataset.match(namedNode(`${ALICE}#other`), email).size).toBe(1);
 });
 
 // Independent N3 instances may mint the same automatic blank-node label.
@@ -348,7 +397,10 @@ test("keeps newly minted contact nodes separate from parsed blank nodes", async 
       webId: "https://alice.example/#me",
     };
     applyContact(contact, data);
-    expect(contactData(contact)).toEqual(data);
+    expect(contactData(contact)).toEqual({
+      ...data,
+      phoneTypes: { "tel:+44123": ["work"], "tel:+44567": ["mobile"] },
+    });
     for (const quad of original) expect(dataset.has(quad)).toBe(true);
     applyContact(contact, { name: "Alice" });
     expect(contactData(contact)).toEqual({ name: "Alice" });
@@ -455,5 +507,120 @@ describe("postal addresses through the app mapping", () => {
     expect(write([{ locality: "x".repeat(257) }])).toThrow("Invalid address.");
     expect(write([{ locality: 1 as unknown as string }])).toThrow("Invalid address.");
     expect(write([{ kind: "work", street: "y".repeat(2048) }])).not.toThrow();
+  });
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("reads, replaces and clears a birthday and a photo through the typed model (sst-4b1z)", () => {
+  const dataset = buildPerson(ALICE, {
+    name: "Alice",
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  const contact = new Contact(`${ALICE}#this`, dataset, DataFactory);
+  expect(contactData(contact)).toMatchObject({
+    birthday: "1990-04-21",
+    photo: "https://a.example/p.jpg",
+  });
+  applyContact(contact, { ...contactData(contact), birthday: "1991-05-22" });
+  expect(contactData(contact)).toMatchObject({
+    birthday: "1991-05-22",
+    photo: "https://a.example/p.jpg",
+  });
+  const { birthday: _birthday, photo: _photo, ...rest } = contactData(contact);
+  applyContact(contact, rest);
+  expect(contactData(contact).birthday).toBeUndefined();
+  expect(contactData(contact).photo).toBeUndefined();
+});
+
+// AUTHORED-BY Claude Opus 5.5
+describe("an unrelated edit keeps a birthday and photo the model cannot show (review M1)", () => {
+  const Xsd = "http://www.w3.org/2001/XMLSchema#";
+  const read = async (body: string) => {
+    const dataset = await parse(
+      `${VCARD_PREFIX} @prefix xsd: <${Xsd}> .
+       <#this> a vcard:Individual ; vcard:fn "Alice" ; ${body} .`,
+      ALICE,
+    );
+    return { dataset, contact: new Contact(`${ALICE}#this`, dataset, DataFactory) };
+  };
+  const objects = (dataset: Awaited<ReturnType<typeof read>>["dataset"], local: string) =>
+    [...dataset.match(null, DataFactory.namedNode(`${VCARD}${local}`))].map((quad) => quad.object);
+
+  test("a partial date, a data: photo and a literal photo survive a phone edit", async () => {
+    const { dataset, contact } = await read(
+      `vcard:bday "--04-21" ; vcard:hasPhoto <data:image/png;base64,AA>, "https://a.example/x.png"`,
+    );
+    expect(contactData(contact).birthday).toBeUndefined();
+    applyContact(contact, { ...contactData(contact), phones: ["tel:+15550100"] });
+    expect(objects(dataset, "bday").map((term) => term.value)).toEqual(["--04-21"]);
+    expect(objects(dataset, "hasPhoto")).toHaveLength(2);
+    expect(objects(dataset, "hasTelephone")).toHaveLength(1);
+  });
+
+  test("a zoned date and a date-time are read as their day and kept as written", async () => {
+    for (const bday of [
+      `"1990-04-21Z"^^xsd:date`,
+      `"1990-04-21+01:00"^^xsd:date`,
+      `"1990-04-21-05:00"^^xsd:date`,
+      `"1990-04-21T08:30:00Z"^^xsd:dateTime`,
+    ]) {
+      const { dataset, contact } = await read(`vcard:bday ${bday}`);
+      expect(contactData(contact).birthday).toBe("1990-04-21");
+      applyContact(contact, { ...contactData(contact), note: "edited" });
+      const [kept] = objects(dataset, "bday");
+      expect(
+        `"${kept?.value}"^^xsd:${(kept as { datatype: { value: string } }).datatype.value.slice(Xsd.length)}`,
+      ).toBe(bday);
+    }
+  });
+
+  test("extra values stay on an unrelated edit and are replaced when the field is edited", async () => {
+    const { dataset, contact } = await read(
+      `vcard:bday "1990-04-21"^^xsd:date, "1991-01-01"^^xsd:date ;
+       vcard:hasPhoto <https://a.example/1.png>, <https://a.example/2.png>`,
+    );
+    applyContact(contact, { ...contactData(contact), note: "edited" });
+    expect(objects(dataset, "bday")).toHaveLength(2);
+    expect(objects(dataset, "hasPhoto")).toHaveLength(2);
+    applyContact(contact, {
+      ...contactData(contact),
+      birthday: "1992-02-02",
+      photo: "https://a.example/3.png",
+    });
+    expect(objects(dataset, "bday").map((term) => term.value)).toEqual(["1992-02-02"]);
+    expect(objects(dataset, "hasPhoto").map((term) => term.value)).toEqual([
+      "https://a.example/3.png",
+    ]);
+  });
+});
+
+describe("values another app stored that Contacts would not accept", () => {
+  const unusual = () => {
+    const contact = new Contact(`${ALICE}#this`, new Store(), DataFactory);
+    contact.mark();
+    contact.name = "Alice";
+    contact.setPhones(["tel:+12025550123;ext=5"]);
+    contact.setEmails(["mailto:alice@intranet@old"]);
+    contact.setWebId("http://alice.example/#me");
+    return contact;
+  };
+  test("are kept as they are while other fields change", () => {
+    const contact = unusual();
+    const stored = contactData(contact);
+    expect(() => validateContact(stored)).toThrow("Invalid email.");
+    applyContact(contact, { ...stored, name: "Alicia" });
+    expect(contactData(contact)).toEqual({ ...stored, name: "Alicia" });
+  });
+  test("are still refused when newly typed", () => {
+    const contact = unusual();
+    const stored = contactData(contact);
+    expect(() => applyContact(contact, { ...stored, phones: ["tel:call me"] })).toThrow(
+      "Invalid phone.",
+    );
+    expect(() => applyContact(contact, { ...stored, emails: ["mailto:b@c@d"] })).toThrow(
+      "Invalid email.",
+    );
+    expect(() => validateContact({ ...stored, webId: "alice" }, stored)).toThrow(TypeError);
   });
 });

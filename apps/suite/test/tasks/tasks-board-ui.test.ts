@@ -1,5 +1,4 @@
 // AUTHORED-BY Claude Opus 5.5
-import { useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StoredProject } from "../../src/apps/tasks/lib/model/store";
 import type { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
@@ -20,30 +19,31 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
 let cache: TasksCache;
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => {
-    const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
-    return {
-      ...snapshot,
-      cache,
-      inboxUrl: cache.inboxUrl,
-      createTask: cache.createTask.bind(cache),
-      updateTask: cache.updateTask.bind(cache),
-      deleteTask: cache.deleteTask.bind(cache),
-      moveTaskToProject: cache.moveTaskToProject.bind(cache),
-      ensureLabels: cache.ensureLabels.bind(cache),
-      renameProject: cache.renameProject,
-      addSection: cache.addSection,
-      renameSection: cache.renameSection,
-      moveSection: cache.moveSection.bind(cache),
-      deleteSection: cache.deleteSection.bind(cache),
-    };
-  },
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
+    cache,
+    inboxUrl: cache.inboxUrl,
+    createTask: cache.createTask.bind(cache),
+    updateTask: cache.updateTask.bind(cache),
+    deleteTask: cache.deleteTask.bind(cache),
+    moveTaskToProject: cache.moveTaskToProject.bind(cache),
+    ensureLabels: cache.ensureLabels.bind(cache),
+    renameProject: cache.renameProject,
+    addSection: cache.addSection,
+    renameSection: cache.renameSection,
+    moveSection: cache.moveSection.bind(cache),
+    deleteSection: cache.deleteSection.bind(cache),
+  })),
 }));
 
 import { toast } from "@jeswr/suite-ui";
 import { BoardView } from "../../src/apps/tasks/components/board/board-view";
-import { ViewToggle } from "../../src/apps/tasks/components/view-toggle";
+import {
+  useLayoutSwitch,
+  type ViewMode,
+  ViewToggle,
+} from "../../src/apps/tasks/components/view-toggle";
+import { BoardRowsMenu, ViewToolsContext } from "../../src/apps/tasks/components/view-tools";
 import { ProjectView } from "../../src/apps/tasks/components/views/project-view";
 
 const PREFS = "suite.tasks.prefs";
@@ -92,6 +92,177 @@ const settle = () =>
   });
 
 describe("project board", () => {
+  it("edits a positive WIP limit from the section menu and renders an accessible warning above the limit", async () => {
+    vi.stubGlobal("HTMLFormElement", window.HTMLFormElement);
+    const { inbox, pod } = await project([], ["Doing"]);
+    const section = inbox.tracker.sections[0];
+    if (!section) throw new Error("Missing section");
+    await cache.createTask(inbox, { title: "First", sectionId: section.id });
+    await cache.createTask(inbox, { title: "Second", sectionId: section.id });
+    const { host } = await mount(h(BoardView, { projectUrl: inbox.url }));
+    const trigger = host.querySelector<HTMLElement>('[aria-label="Section actions for Doing"]');
+    if (!trigger) throw new Error("Missing section menu");
+    await key(trigger, "Enter");
+    await click(byText('[role="menuitem"]', "Set WIP limit…"));
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+    const input = dialog?.querySelector<HTMLInputElement>('input[type="number"]');
+    if (!dialog || !input) throw new Error("Missing limit input");
+    const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set;
+    const type = (value: string) =>
+      act(() => {
+        set?.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    await type("0");
+    expect((byText("button", "Save", dialog) as HTMLButtonElement).disabled).toBe(true);
+    await type("1.5");
+    expect((byText("button", "Save", dialog) as HTMLButtonElement).disabled).toBe(true);
+    await type("2");
+    pod.requests.length = 0;
+    await act(() =>
+      dialog
+        .querySelector("form")
+        ?.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    await settle();
+    expect(pod.mutations()[0]?.headers.get("If-Match")).toBeTruthy();
+    await act(() => vi.waitFor(() => expect(document.activeElement).toBe(trigger)));
+    expect(host.querySelector(".tsk-count")?.textContent).toBe("2 / 2");
+    expect(host.querySelector("[data-over-wip]")).toBeNull();
+    const current = cache.getSnapshot().projects[0] as StoredProject;
+    await act(() =>
+      cache.updateProject(current, (tracker) => tracker.setSectionWipLimit(section.id, 1)),
+    );
+    const warning = host.querySelector("[data-over-wip]");
+    expect(host.querySelector(".tsk-count")?.textContent).toBe("2 / 1");
+    expect(
+      document.getElementById(warning?.getAttribute("aria-describedby") ?? "")?.textContent,
+    ).toBe("Over WIP limit");
+    await key(trigger, "Enter");
+    await click(byText('[role="menuitem"]', "Remove WIP limit"));
+    await settle();
+    expect(host.querySelector(".tsk-count")?.textContent).toBe("2");
+    expect(host.querySelector("[data-over-wip]")).toBeNull();
+  });
+
+  it("persists horizontal lanes and moves a task to a priority row from the keyboard menu", async () => {
+    const { inbox, store, pod } = await project(["Task"], ["Doing", "Done"]);
+    // The heading's Rows menu, as the app shows it.
+    const { host } = await mount(
+      h(
+        ViewToolsContext,
+        { value: h(BoardRowsMenu, { projectUrl: inbox.url }) },
+        h(BoardView, { projectUrl: inbox.url }),
+      ),
+    );
+    const rows = byText("button", "Rows: None", host);
+    await act(() => rows.focus());
+    await key(rows, "Enter");
+    await act(async () => byText('[role="menuitemradio"]', "Priority").click());
+    await settle();
+    expect(JSON.parse(localStorage.getItem(PREFS) ?? "{}").boardGrouping).toEqual({
+      [encodeRef(inbox.url)]: "priority",
+    });
+    expect(
+      [...host.querySelectorAll(".tsk-swimlane > h2")].map((heading) => heading.textContent),
+    ).toEqual(["P1", "P2", "P3", "P4"]);
+    for (const lane of host.querySelectorAll(".tsk-swimlane"))
+      expect(lane.querySelectorAll(".tsk-board-column")).toHaveLength(3);
+    for (const column of host.querySelectorAll(".tsk-swimlane .tsk-board-column"))
+      expect(column.getAttribute("aria-label")).toBeTruthy();
+    expect(host.querySelector('.tsk-swimlane[aria-label="P4"] .tsk-card-title')?.textContent).toBe(
+      "Task",
+    );
+    const trigger = host.querySelector<HTMLElement>("[aria-label=\"Actions for 'Task'\"]");
+    if (!trigger) throw new Error("Missing task menu");
+    await act(() => trigger.focus());
+    await key(trigger, "Enter");
+    await key(byText('[role="menuitem"]', "Move to row…"), "ArrowRight");
+    await act(() =>
+      vi.waitFor(() => expect(document.querySelector('[role="menuitemradio"]')).toBeTruthy()),
+    );
+    pod.requests.length = 0;
+    await key(byText('[role="menuitemradio"]', "P1"), "Enter");
+    await settle();
+    expect((await store.readTask(viewOf("Task").url)).task.priority).toBe("high");
+    expect(pod.mutations()).toHaveLength(1);
+    expect(pod.mutations()[0]?.headers.has("If-Match")).toBe(true);
+    expect(host.querySelector('.tsk-swimlane[aria-label="P1"] .tsk-card-title')?.textContent).toBe(
+      "Task",
+    );
+    const movedTrigger = host.querySelector<HTMLElement>(
+      '.tsk-swimlane[aria-label="P1"] button[aria-label="Actions for \'Task\'"]',
+    );
+    expect(trigger.isConnected).toBe(false);
+    expect(movedTrigger).toBeTruthy();
+    await act(() => vi.waitFor(() => expect(document.activeElement).toBe(movedTrigger)));
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(status(host)).toContain("P1");
+  });
+
+  it("groups by first label and explains why keyboard moves between label rows are disabled", async () => {
+    const { inbox } = await project(["Task"]);
+    await cache.updateProject(inbox, (tracker) => {
+      tracker.defineCategory("Label", "Red");
+      tracker.defineCategory("Label", "Blue");
+    });
+    localStorage.setItem(
+      PREFS,
+      JSON.stringify({ boardGrouping: { [encodeRef(inbox.url)]: "label" } }),
+    );
+    const { host } = await mount(h(BoardView, { projectUrl: inbox.url }));
+    expect(
+      host.querySelector('.tsk-swimlane[aria-label="No label"] .tsk-card-title')?.textContent,
+    ).toBe("Task");
+    await key(
+      host.querySelector<HTMLElement>("[aria-label=\"Actions for 'Task'\"]") as HTMLElement,
+      "Enter",
+    );
+    await key(byText('[role="menuitem"]', "Move to row…"), "ArrowRight");
+    await act(() =>
+      vi.waitFor(() => expect(document.querySelector('[role="menuitemradio"]')).toBeTruthy()),
+    );
+    expect(byText('[role="menuitemradio"]', "Red").getAttribute("aria-disabled")).toBe("true");
+    expect(status(host)).toContain("Tasks cannot be moved between Label rows");
+  });
+
+  it("assigns and unassigns a card using the keyboard row menu", async () => {
+    const { inbox, store } = await project(["Task"]);
+    const bob = "https://bob.test/profile#me";
+    await cache.updateProject(inbox, (tracker) => tracker.setGroupMembers([bob]));
+    localStorage.setItem(
+      PREFS,
+      JSON.stringify({ boardGrouping: { [encodeRef(inbox.url)]: "assignee" } }),
+    );
+    const { host } = await mount(h(BoardView, { projectUrl: inbox.url }));
+    for (const name of ["bob.test", "Unassigned"]) {
+      const trigger = host.querySelector<HTMLElement>("[aria-label=\"Actions for 'Task'\"]");
+      if (!trigger) throw new Error("Missing task menu");
+      await act(() => trigger.focus());
+      await key(trigger, "Enter");
+      await key(byText('[role="menuitem"]', "Move to row…"), "ArrowRight");
+      await act(() =>
+        vi.waitFor(() => expect(document.querySelector('[role="menuitemradio"]')).toBeTruthy()),
+      );
+      await key(byText('[role="menuitemradio"]', name), "Enter");
+      await settle();
+      expect((await store.readTask(viewOf("Task").url)).task.assignee).toBe(
+        name === "bob.test" ? bob : undefined,
+      );
+      expect(
+        host.querySelector(`.tsk-swimlane[aria-label="${name}"] .tsk-card-title`)?.textContent,
+      ).toBe("Task");
+      const movedTrigger = host.querySelector<HTMLElement>(
+        `.tsk-swimlane[aria-label="${name}"] button[aria-label="Actions for 'Task'"]`,
+      );
+      expect(trigger.isConnected).toBe(false);
+      expect(movedTrigger).toBeTruthy();
+      await act(() => vi.waitFor(() => expect(document.activeElement).toBe(movedTrigger)));
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(status(host)).toContain(name);
+    }
+  });
+
   it("orders children among flat cards and keeps their parent when moved from the menu", async () => {
     const { inbox, store, pod } = await project(["Root", "Other"]);
     const root = viewOf("Root");
@@ -162,25 +333,28 @@ describe("project board", () => {
     await settle();
     expect(viewOf("Pay rent").sectionId).toBe(done?.id);
     expect(status(host)).toBe("Moved 'Pay rent' to Done, position 1.");
-    expect(toast.success).toHaveBeenCalledWith("Moved to Done");
+    expect(toast.success).toHaveBeenCalledWith("Moved to Done", expect.anything());
   });
 });
 
+function Layout({ projectUrl, mode }: { projectUrl: string; mode: ViewMode }) {
+  return h(ViewToggle, { mode, onChoose: useLayoutSwitch(projectUrl, mode) });
+}
 describe("List | Board toggle", () => {
   it("persists the layout per project and navigates; b and Shift+L switch from the keyboard", async () => {
     const { inbox } = await project([]);
     const ref = encodeRef(inbox.url);
-    const { host, render } = await mount(h(ViewToggle, { projectUrl: inbox.url, mode: "list" }));
+    const { host, render } = await mount(h(Layout, { projectUrl: inbox.url, mode: "list" }));
     await act(async () => byText("button", "Board", host).click());
     expect(router.push).toHaveBeenLastCalledWith(`/tasks/p/${ref}/board`);
     expect(JSON.parse(localStorage.getItem(PREFS) ?? "{}").viewMode).toEqual({ [ref]: "board" });
     // The route renders the board.
-    await render(h(ViewToggle, { projectUrl: inbox.url, mode: "board" }));
+    await render(h(Layout, { projectUrl: inbox.url, mode: "board" }));
     expect(byText("button", "Board", host).getAttribute("aria-checked")).toBe("true");
     await press(document.body, { key: "L", shiftKey: true });
     expect(router.push).toHaveBeenLastCalledWith(`/tasks/p/${ref}`);
     expect(JSON.parse(localStorage.getItem(PREFS) ?? "{}").viewMode).toEqual({ [ref]: "list" });
-    await render(h(ViewToggle, { projectUrl: inbox.url, mode: "list" }));
+    await render(h(Layout, { projectUrl: inbox.url, mode: "list" }));
     router.push.mockClear();
     // Typing in a field never switches; the current layout is a no-op.
     const field = document.createElement("input");
@@ -348,19 +522,18 @@ describe("keyboard reorder and multi-select", () => {
     await settle();
     for (const title of ["a", "b", "c", "d"])
       expect((await store.readTask(viewOf(title).url)).task.priority).toBe("high");
-    expect(toast.success).toHaveBeenCalledWith("Set P1 on 4 tasks", undefined);
+    expect(toast.success).toHaveBeenCalledWith("Set P1 on 4 tasks", expect.anything());
     expect(host.querySelector(".tsk-bulk")).toBeNull();
   });
 
-  it("confirms a multi-task delete and offers one Undo for the batch", async () => {
+  it("deletes several tasks at once and offers one Undo for the batch", async () => {
     await project(["a", "b", "c"]);
     const { host } = await mount(h("main", null, h(ProjectView, { inbox: true })));
     await click(row(host, "a").querySelector(".tsk-select") as Element);
     await click(row(host, "b").querySelector(".tsk-select") as Element);
     expect(host.querySelector(".tsk-bulk-count")?.textContent).toBe("2 selected");
     await click(byText('[role="toolbar"] button', "Delete", host));
-    expect(byText('[role="alertdialog"] h2', "Delete 2 tasks? This can't be undone.")).toBeTruthy();
-    await click(byText('[role="alertdialog"] button', "Delete"));
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
     expect([...host.querySelectorAll(".tsk-task-title")].map((title) => title.textContent)).toEqual(
       ["c"],
     );

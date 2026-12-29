@@ -1,20 +1,26 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { type TypedViewData, typedViewRegistry } from "@jeswr/suite-ui";
+// AUTHORED-BY Claude Opus 5.6
+
+import { type TypedProperty, type TypedViewData, typedViewRegistry } from "@jeswr/suite-ui";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
+import { dateLocale, formatDay, formatDays } from "@/lib/dates";
 import { encodeRef } from "../../../lib/refs";
 import { type DomainItem, nameFromUrl, sortItems } from "../lib/model/discovery";
-import type { DataCategory } from "../lib/model/domains";
+import type { DataCategory, HomeApp } from "../lib/model/domains";
 import { CONNECTORS, connectorForUrl, provenanceOf } from "../lib/model/provenance";
 import { httpUrl, inStorage, primarySubject, subjectOf } from "../lib/model/rdf";
 import { protectedDocument } from "./protected-document";
 
-export function greeting(date: Date, displayName: string): string {
+/** Morning from 5:00, afternoon from 12:00, evening from 18:00 (local time). */
+export function greetingPeriod(date: Date): "morning" | "afternoon" | "evening" {
   const hour = date.getHours();
-  const period =
-    hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 18 ? "afternoon" : "evening";
-  const first = displayName.trim().split(/\s+/)[0];
-  return `Good ${period}${first ? `, ${first}` : ""}`;
+  return hour >= 5 && hour < 12 ? "morning" : hour >= 12 && hour < 18 ? "afternoon" : "evening";
+}
+
+/** The first word of a display name, or "" for a blank one. */
+export function firstName(displayName: string): string {
+  return displayName.trim().replace(/\s[\s\S]*$/, "");
 }
 
 export function parseTypes(value: string | null, domain: DataCategory): string[] {
@@ -28,12 +34,22 @@ export function serializeTypes(value: readonly string[], domain: DataCategory): 
   return selected.length === domain.dataTypes.length ? null : selected.join(",");
 }
 
-export const APP_LINKS = {
+export const APP_LINKS: Readonly<Record<HomeApp, { label: string; href: string }>> = {
   drive: { label: "Drive", href: "/drive" },
   docs: { label: "Docs", href: "/docs" },
+  sheets: { label: "Sheets", href: "/sheets" },
+  slides: { label: "Slides", href: "/slides" },
+  whiteboard: { label: "Whiteboard", href: "/whiteboard" },
+  publish: { label: "Publish", href: "/publish" },
+  journal: { label: "Journal", href: "/journal" },
+  recipes: { label: "Recipes", href: "/recipes" },
   tasks: { label: "Tasks", href: "/tasks" },
   calendar: { label: "Calendar", href: "/calendar" },
-} as const;
+  media: { label: "Media", href: "/media" },
+  places: { label: "Places", href: "/places" },
+  trips: { label: "Trips", href: "/trips" },
+  wallet: { label: "Wallet", href: "/wallet" },
+};
 
 export function sectionsFor(
   domain: DataCategory,
@@ -130,8 +146,15 @@ export function relativeTime(value: string, now: number): string {
 }
 
 /** A clock time for "as of" lines, in the viewer's locale (e.g. "9:05 AM"). */
-export function asOfTime(value: number): string {
-  return new Date(value).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+export function asOfTime(value: number, now = value): string {
+  const date = new Date(value);
+  const today = date.toDateString() === new Date(now).toDateString();
+  return date.toLocaleString(dateLocale(), {
+    // A copy from an earlier day says which.
+    ...(today ? {} : { weekday: "short", day: "numeric", month: "short" }),
+    hour: "numeric",
+    minute: "2-digit",
+  });
 }
 
 export function itemTitle(item: DomainItem): string {
@@ -149,13 +172,72 @@ const CARD_FIELDS = new Map<string, readonly string[]>([
   [`${NS.SCHEMA}ImageObject`, ["description", "created", "location"]],
 ]);
 
+/** Properties that name a record, so a card's heading already shows them. */
+const NAMES = /(?:name|title|label|summary|headline|fn)$/i;
+
+/** When a record was made or changed says little about it, so only a type's own fields show it. */
+const TIMESTAMPS = new Set(["created", "modified"]);
+
+const fact = (key: string, label: string, value: string | undefined): TypedProperty[] =>
+  value?.trim() ? [{ key, label, values: [value.trim()] }] : [];
+
+/** The one or two things worth knowing at a glance about a record, by its type. */
+function cardFacts(item: DomainItem): TypedProperty[] {
+  const node = subjectOf(item.dataset, item.subject);
+  const text = (name: string) => node.texts(NS.SCHEMA + name)[0];
+  /** The calendar day a date or date-time was written with. */
+  const day = (name: string) => /^\d{4}-\d{2}-\d{2}/.exec(text(name) ?? "")?.[0];
+  switch (item.dataType?.id) {
+    case "wallet":
+    case "identity":
+    case "drivers-licence": {
+      const expires = day("expires") ?? day("validUntil");
+      const past = expires !== undefined && expires < new Date().toISOString().slice(0, 10);
+      return [
+        ...fact("expires", past ? "Expired" : "Expires", expires && formatDay(expires)),
+        ...fact("issuer", "From", node.texts("https://jeswr.org/ns/wallet#issuerName")[0]),
+      ];
+    }
+    case "trips": {
+      const start = day("startDate");
+      const end = day("endDate");
+      return [
+        ...fact(
+          "dates",
+          "Dates",
+          start && end ? formatDays(start, end) : start && formatDay(start),
+        ),
+        ...fact("destination", "Destination", text("touristDestination")),
+      ];
+    }
+    case "places":
+      return fact("address", "Address", text("address"));
+    case "journal":
+      return fact("written", "Written", node.created && formatDay(new Date(node.created)));
+    case "files":
+    case "spreadsheets":
+    case "presentations":
+      return fact("changed", "Last changed", item.modified && formatDay(new Date(item.modified)));
+    default:
+      return [];
+  }
+}
+
 /** Raw identifiers never become visible card fields, including user-supplied literals. */
 export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
   const rendererType = view.types.find((type) => typedViewRegistry.has(type));
   const fields = rendererType && CARD_FIELDS.get(canonicalize(rendererType));
   const properties = fields
     ? fields.flatMap((key) => view.properties.filter((property) => property.key === key))
-    : view.properties;
+    : [
+        ...cardFacts(item),
+        ...view.properties.filter(
+          ({ key }) =>
+            !TIMESTAMPS.has(key) &&
+            // A trip's dates are one fact, above.
+            !(item.dataType?.id === "trips" && ["start", "end"].includes(key)),
+        ),
+      ];
   return {
     types: view.types,
     title: itemTitle(item),
@@ -170,6 +252,13 @@ export function cardView(item: DomainItem, view: TypedViewData): TypedViewData {
       .map((property) => ({
         ...property,
         values: property.values.filter((value) => value !== "Linked item"),
+      }))
+      // The heading already says it.
+      .map((property) => ({
+        ...property,
+        values: NAMES.test(property.key)
+          ? property.values.filter((value) => value.trim() !== itemTitle(item).trim())
+          : property.values,
       }))
       .filter((property) => property.values.length)
       .slice(0, 3),

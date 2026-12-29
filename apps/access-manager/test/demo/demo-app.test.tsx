@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // @vitest-environment jsdom
 // AUTHORED-BY Claude Fable 5
 // Demo mode renders the REAL four views over the Ada-&-Bex fixture pod:
@@ -20,6 +21,29 @@ import { BEX, CLINIC, createDemoSession, DEMO_REQUEST, HEALTH } from "../../src/
 import { Shell } from "../../src/ui/App.jsx";
 
 const FIND = { timeout: 10_000 } as const;
+
+it.each([
+  ["Shared", "History", "ArrowLeft"],
+  ["Shared", "History", "End"],
+  ["By resource", "By agent", "ArrowRight"],
+] as const)("moves focus and selection from %s to %s with %s", async (from, to, key) => {
+  render(<DemoApp view="dashboard" />);
+  await screen.findByText("/health/", undefined, FIND);
+  const first = screen.getByRole("tab", { name: from, selected: true });
+  const last = screen.getByRole("tab", { name: to });
+  first.focus();
+  fireEvent.keyDown(first, { key });
+  expect(last).toHaveFocus();
+  expect(last.tabIndex).toBe(0);
+  expect(first.tabIndex).toBe(-1);
+  expect(last).toHaveAttribute("aria-selected", "true");
+  const panel = screen.getByRole("tabpanel", { name: to });
+  expect(last).toHaveAttribute("aria-controls", panel.id);
+  expect(panel).toHaveAttribute("aria-labelledby", last.id);
+  fireEvent.keyDown(last, { key: "Home" });
+  expect(first).toHaveFocus();
+  expect(first).toHaveAttribute("aria-selected", "true");
+});
 
 describe("DemoApp — the four ?demo views render the Ada & Bex fixtures", () => {
   it("dashboard: /health/ → Dr. Bex (direct), files inside → Dr. Bex (INHERITED), /profile/card → public; the pending Clinic App appears NOWHERE", async () => {
@@ -65,24 +89,26 @@ describe("DemoApp — the four ?demo views render the Ada & Bex fixtures", () =>
     expect(screen.queryByText("Clinic App")).not.toBeInTheDocument();
   });
 
-  it("inbox: ONE pending Clinic App request (Read, health data, 30 days, care coordination) that resolves to the concrete file list", async () => {
+  it("inbox: ONE pending Clinic App request (Read, health data, 30 days, care coordination) reviewed by data class", async () => {
     render(<DemoApp view="inbox" />);
     // The Requests tab is selected by the ?demo=inbox deep link.
     expect(screen.getByRole("tab", { name: "Requests", selected: true })).toBeInTheDocument();
 
     await screen.findByText("Pending", undefined, FIND);
     expect((await screen.findAllByText("Clinic App", undefined, FIND)).length).toBeGreaterThan(0);
-    expect(screen.getByText(/your Health data/)).toBeInTheDocument();
+    expect(screen.getByText("Health")).toBeInTheDocument();
     expect(screen.getByText("Care Coordination")).toBeInTheDocument();
     expect(screen.getByText("2026-08-09T00:00:00Z")).toBeInTheDocument();
 
-    // §3.4: approval is on the RESOLVED CONCRETE SET, shown before consent.
-    fireEvent.click(await screen.findByText("Review & approve…", undefined, FIND));
+    // Resolution and pinning belong to decide(), so review shows requested classes.
+    const review = await screen.findByText("Review & approve…", undefined, FIND);
+    await waitFor(() => expect(review).toBeEnabled());
+    fireEvent.click(review);
     const preview = await screen.findByTestId("approve-preview", undefined, FIND);
-    expect(preview).toHaveTextContent("/health/notes.ttl");
-    expect(preview).toHaveTextContent("/health/results/blood.ttl");
-    expect(preview).toHaveTextContent("/health/results/panel.ttl");
-    expect(screen.getByTestId("confirm-approve")).toHaveTextContent("Approve these 3");
+    await waitFor(() => expect(screen.getByTestId("confirm-approve")).toBeEnabled());
+    expect(preview).toHaveTextContent("Health");
+    expect(preview).toHaveTextContent("Can view — No expiry");
+    expect(screen.getByTestId("confirm-approve")).toHaveTextContent("Approve request");
   });
 
   it("history: ONE active grant (Dr. Bex); receipts record the Bex share + the approved-then-REVOKED Clinic grant", async () => {
@@ -150,8 +176,12 @@ describe("DemoApp — actions are inert (read-only fixture pod, no writes)", () 
       </ThemeProvider>,
     );
 
-    fireEvent.click(await screen.findByText("Review & approve…", undefined, FIND));
-    fireEvent.click(await screen.findByTestId("confirm-approve", undefined, FIND));
+    const review = await screen.findByText("Review & approve…", undefined, FIND);
+    await waitFor(() => expect(review).toBeEnabled());
+    fireEvent.click(review);
+    const confirm = await screen.findByTestId("confirm-approve", undefined, FIND);
+    await waitFor(() => expect(confirm).toBeEnabled(), FIND);
+    fireEvent.click(confirm);
 
     // The optimistic flip reverts and the demo refusal surfaces in the UI.
     await waitFor(
@@ -200,4 +230,14 @@ describe("DemoApp — actions are inert (read-only fixture pod, no writes)", () 
     );
     expect(pod.body(`${HEALTH}.acl`)).toBe(aclBefore);
   });
+});
+
+it("leaves browser navigation shortcuts alone when a tab is focused", async () => {
+  render(<DemoApp view="dashboard" />);
+  await screen.findByText("/health/", undefined, FIND);
+  const tab = screen.getByRole("tab", { name: "Shared", selected: true });
+  tab.focus();
+  expect(fireEvent.keyDown(tab, { key: "ArrowLeft", altKey: true })).toBe(true);
+  expect(tab).toHaveFocus();
+  expect(tab).toHaveAttribute("aria-selected", "true");
 });

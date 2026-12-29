@@ -5,7 +5,7 @@
  * loopback flag, forwarded-header configuration and the service identity's issuer and
  * token-type checks. Transport is injected through the package's seams.
  */
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import {
   configFromEnv,
   createPodRouteGuard,
@@ -167,6 +167,42 @@ describe("configFromEnv forwarded-header trust", () => {
   });
 });
 
+describe("configFromEnv public origin", () => {
+  test.each([
+    [{ APP_PUBLIC_ORIGIN: "https://app.example" }, "https://app.example"],
+    [{ APP_PUBLIC_ORIGIN: " https://app.example ", VERCEL: "1" }, "https://app.example"],
+    [{ APP_PUBLIC_ORIGIN: "" }, undefined],
+    [{ OTHER_PUBLIC_ORIGIN: "https://app.example" }, undefined],
+    [{}, undefined],
+  ])("%o → %s", (env, expected) => {
+    expect(configFromEnv("APP", env).publicOrigin).toBe(expected);
+  });
+});
+
+describe("a public origin that is not one", () => {
+  test.each([
+    "app.example",
+    "http://app.example",
+    "https://app.example/shop",
+    "https://admin:hunter2@app.example",
+  ])("%s closes the rail (503) and names the setting", async (publicOrigin) => {
+    const guard = createPodRouteGuard({
+      config: {
+        trustedOidcIssuers: ["https://issuer.example"],
+        allowedPodOrigins: ["https://pod.example"],
+        publicOrigin,
+      },
+    });
+    const response = await guard.handle(new Request("https://app.example/api/pod"), async () =>
+      Response.json({}),
+    );
+    expect(response.status).toBe(503);
+    const { detail } = (await response.json()) as { detail: string };
+    expect(detail).toContain("publicOrigin");
+    expect(detail).not.toContain(publicOrigin);
+  });
+});
+
 describe("service identity discovery and token checks", () => {
   const issuer = "https://issuer.example";
 
@@ -178,6 +214,25 @@ describe("service identity discovery and token checks", () => {
       return new Response("ok");
     };
   }
+
+  test.each(["discovery", "token"])("discards an unread %s error", async (stage) => {
+    const cancel = vi.fn(async () => {
+      throw new Error("cleanup failed");
+    });
+    const svc = createServicePodFetch({
+      issuer,
+      clientId: "svc",
+      clientSecret: "fixture",
+      fetch: async (input) => {
+        if (stage === "token" && !String(input).endsWith("/token")) {
+          return Response.json({ issuer, token_endpoint: `${issuer}/token` });
+        }
+        return new Response(new ReadableStream({ cancel }), { status: 503 });
+      },
+    });
+    await expect(svc(`${HOST}/alex/doc`)).rejects.toThrow(/503/);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
 
   test("a discovery document naming another issuer is refused before the secret is sent", async () => {
     let tokenRequests = 0;

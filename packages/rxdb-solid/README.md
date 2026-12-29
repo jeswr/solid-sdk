@@ -45,7 +45,8 @@ parsing, through StorageClient's `maxBytes`, including when a client is injected
 cancels the body; injected clients reject with `StorageError.code === 'payload-too-large'`,
 while the legacy fetch path retains its existing transport errors. Incomplete listings never
 return a partial document URL set. Existing backend hard limits still apply.
-Key encoding, metadata counters, checkpoints, tombstones and RxDB conflict handling are unchanged.
+Keys round-trip as UTF-8, including a leading U+FEFF. Invalid Unicode keys and malformed
+UTF-8 names are rejected. Replication requires strong ETags to update an existing resource.
 GC reads an ETag before deleting and refuses deletion when no validator is available.
 
 The persisted layout requires stable child names. Both memory protocols support this layout;
@@ -55,6 +56,19 @@ Supporting opaque identifiers needs a separate persistent key index and is outsi
 
 The return value is an RxDB `RxReplicationState`; subscribe to its streams or call `reSync()` and
 `cancel()` using the normal RxDB replication API.
+
+## When replication stalls
+
+One corrupt or foreign document at a pushed key blocks the entire push batch, including
+unrelated rows. RxDB reports the error on `replication.error$` and retries the batch until
+you repair the pod data or stop replication. The adapter cannot repair the document
+automatically. Pulls skip individual corrupt documents and advance the checkpoint past them.
+
+Corrupt `meta.json` blocks both pulls and index updates. Repair the metadata while preserving
+the counter and index so existing checkpoints remain valid. A missing or weak ETag blocks
+updates to an existing document or `meta.json` until the server supplies a strong ETag.
+If a push already wrote a document before it stalled, the retry can index the unchanged
+body without writing it again.
 
 ## Key API
 

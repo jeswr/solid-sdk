@@ -2,6 +2,7 @@
 
 import { readFileSync } from "node:fs";
 import type { DatasetCore, Quad, Term } from "@rdfjs/types";
+import { DataFactory } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { generate, generateUnchecked, type ValueGenerator } from "../src/index.js";
 import { shaclEngineValidator } from "../src/validate.js";
@@ -530,6 +531,74 @@ describe("resolution tiers and facets", () => {
     const value = Number([...result.dataset.match(null, EX.score, null, null)][0]?.object.value);
     expect(value).toBeGreaterThan(0.001);
     expect(value).toBeLessThan(0.005);
+  });
+
+  it.each([
+    ["minExclusive", "0.001", "0.002"],
+    ["minInclusive", "1.21", "1.22"],
+  ])("refines the decimal grid for two values above %s %s", (facet, lower, upper) => {
+    const narrow = shapes(`
+      ex:PersonShape a sh:NodeShape; sh:targetClass ex:Person;
+        sh:property [ sh:path ex:score; sh:datatype xsd:decimal;
+          sh:${facet} ${lower}; sh:maxExclusive ${upper}; sh:minCount 2; sh:maxCount 2 ] .`);
+    const run = () => generateUnchecked({ shapes: narrow, seed: "two-decimals" });
+    const result = run();
+    const scores = [...result.dataset.match(null, EX.score, null, null)];
+    expect(scores).toHaveLength(2);
+    for (const { object } of scores) {
+      const value = Number(object.value);
+      if (facet === "minExclusive") expect(value).toBeGreaterThan(Number(lower));
+      else expect(value).toBeGreaterThanOrEqual(Number(lower));
+      expect(value).toBeLessThan(Number(upper));
+    }
+    expect(run().toTurtle()).toBe(result.toTurtle());
+  });
+
+  it.each([
+    "sh:minLength 1",
+    "sh:maxLength 5",
+    'sh:pattern "bo"',
+  ])("does not treat a blank-node identifier as a string for %s", (facet) => {
+    const constrained = shapes(`
+        ex:PersonShape a sh:NodeShape; sh:targetClass ex:Person;
+          sh:property [ sh:path ex:name; ${facet} ] .`);
+    expect(() =>
+      generateUnchecked({
+        shapes: constrained,
+        seed: "blank",
+        overrides: [
+          { shape: EX.PersonShape, values: { [EX.name.value]: DataFactory.blankNode("bob") } },
+        ],
+      }),
+    ).toThrow(/blank node.*string constraints/i);
+  });
+
+  it.each([
+    '"1e0"^^xsd:integer',
+    '""^^xsd:integer',
+    '"1"',
+  ])("rejects an invalid count term %s", (count) => {
+    const withCount = (value: string) =>
+      shapes(`
+        ex:PersonShape a sh:NodeShape; sh:targetClass ex:Person;
+          sh:property [ sh:path ex:name; sh:minCount ${value}; sh:maxCount 1 ] .`);
+    const run = (value: string) => generateUnchecked({ shapes: withCount(value), seed: "count" });
+    expect(() => run(count)).toThrow(/non-negative integer/);
+    expect(run("+1").dataset.match(null, EX.name, null, null).size).toBe(1);
+  });
+
+  it.each([
+    "0.290000",
+    "0.29",
+  ])("counts the lexical identity of mandatory decimals (%s)", (required) => {
+    const fixed = shapes(`
+      ex:PersonShape a sh:NodeShape; sh:targetClass ex:Person;
+        sh:property [ sh:path ex:score; sh:datatype xsd:decimal; sh:minCount 2; sh:maxCount 2;
+          sh:hasValue ${required}; sh:minInclusive 0.29; sh:maxInclusive 0.29 ] .`);
+    const data = generateUnchecked({ shapes: fixed, seed: "score" }).dataset;
+    expect([...data.match(null, EX.score, null, null)].map((q) => q.object.value).sort()).toEqual(
+      required === "0.29" ? ["0.29", "0.290"] : ["0.29", "0.290000"],
+    );
   });
 
   it("handles exact fixed decimal facet intervals", () => {

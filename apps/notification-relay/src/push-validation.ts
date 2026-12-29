@@ -80,6 +80,7 @@ export function registrationInput(value: unknown, allowLoopback?: boolean): Regi
     requirePush(
       Number.isSafeInteger(topic.index) &&
         (topic.index as number) >= 0 &&
+        (topic.index as number) < 16 &&
         !indices.has(topic.index as number),
     );
     indices.add(topic.index as number);

@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -9,46 +10,100 @@ import {
   DialogHeader,
   DialogTitle,
   Input,
+  Textarea,
+  toast,
 } from "@jeswr/suite-ui";
-import { useState } from "react";
+import { Plus } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { encodeRef } from "@/lib/refs";
 import { changeMembers, type StoredAlbum } from "../lib/data/albums";
+import { albumPhotos, countItems, recentAlbums } from "../lib/data/collections";
 import { usePhotos } from "../state/photos-context";
+import { AlbumCover } from "./albums-screen";
 import { useDialogFocus } from "./dialog-focus";
+import { PhotoGrid } from "./photo-grid";
 
+const items = (count: number) => (count === 1 ? "1 item" : `${count} items`);
+
+type AlbumWrite<T> = (failed: (reason: string) => void) => Promise<T>;
+
+/** Keep the dialog open with its draft. Report the refusal once, when Retry is possible. */
+function useAlbumSave() {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  async function submit<T>(work: AlbumWrite<T>) {
+    if (busy) return;
+    setBusy(true);
+    setError(undefined);
+    let reason = "Please try again.";
+    try {
+      const result = await work((why) => {
+        reason = why;
+      });
+      if (!result) setError(reason);
+      return result;
+    } finally {
+      setBusy(false);
+    }
+  }
+  return { busy, error, setError, submit };
+}
+
+/** Put photos in an album, or make an album for them. `onDone` gets the album's address. */
 export function AlbumDialog({
   refs,
   open,
   onClose,
+  onDone,
   createOnly = false,
+  sharing,
 }: {
   refs: string[];
   open: boolean;
   onClose: () => void;
+  onDone?: (url: string) => void;
   createOnly?: boolean;
+  /** The new album is made to share these photos together; this is the name it starts with. */
+  sharing?: string | undefined;
 }) {
   const photos = usePhotos();
+  const router = useRouter();
   const focus = useDialogFocus();
+  const field = useRef<HTMLInputElement>(null);
+  const [creating, setCreating] = useState(false);
   const [name, setName] = useState("");
-  const [selected, setSelected] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
-  async function submit() {
-    setBusy(true);
-    setError(false);
-    const success =
-      selected && !createOnly
-        ? await photos.editAlbum(
-            selected,
-            (album) => changeMembers(album, refs, true),
-            `${refs.length} photos added to album`,
-          )
-        : await photos.newAlbum(name, refs);
-    setBusy(false);
-    if (success) {
-      setName("");
-      setSelected("");
-      onClose();
-    } else setError(true);
+  const { busy, error, setError, submit } = useAlbumSave();
+  const albums = useMemo(
+    () =>
+      (open && !createOnly ? recentAlbums(photos.albums, photos.photos) : []).filter(
+        ({ etag }) => etag,
+      ),
+    [open, createOnly, photos.albums, photos.photos],
+  );
+  useEffect(() => {
+    if (open) {
+      if (sharing) setName(sharing);
+      return;
+    }
+    setCreating(false);
+    setName("");
+    setError(undefined);
+  }, [open, sharing, setError]);
+  const naming = createOnly || creating || !albums.length;
+  // The button that was pressed is gone, so the only field takes its place.
+  useLayoutEffect(() => {
+    if (creating || error) field.current?.focus();
+  }, [creating, error]);
+  async function save(work: AlbumWrite<string | undefined>, saved: string) {
+    const url = await submit(work);
+    if (!url) return;
+    if (!createOnly)
+      toast(saved, {
+        action: { label: "Open", onClick: () => router.push(`/photos/a/${encodeRef(url)}`) },
+      });
+    onClose();
+    onDone?.(url);
   }
   return (
     <Dialog
@@ -57,63 +112,110 @@ export function AlbumDialog({
         if (!value && !busy) onClose();
       }}
     >
-      <DialogContent className="pho-dialog" {...focus}>
+      <DialogContent
+        className="pho-dialog"
+        {...focus}
+        onOpenAutoFocus={(event) => {
+          focus.onOpenAutoFocus();
+          if (!field.current) return;
+          event.preventDefault();
+          field.current.focus();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle>{createOnly ? "New album" : "Add to album"}</DialogTitle>
-          <DialogDescription>
-            {createOnly
-              ? "Give your collection a name."
-              : `Choose a collection for ${refs.length} selected photo${refs.length === 1 ? "" : "s"}.`}
+          <DialogTitle>
+            {sharing ? `Share ${items(refs.length)}` : naming ? "New album" : "Add to album"}
+          </DialogTitle>
+          <DialogDescription className={naming && !refs.length ? "sr-only" : undefined}>
+            {sharing
+              ? "They go in a new album, which people open with one link. Next, choose who."
+              : refs.length
+                ? items(refs.length)
+                : "Name the album"}
           </DialogDescription>
         </DialogHeader>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            void submit();
-          }}
-        >
-          {!createOnly && (
-            <label className="pho-field">
-              Album
-              <select
-                value={selected}
-                onChange={(event) => setSelected(event.target.value)}
-                disabled={busy}
-              >
-                <option value="">Create a new album</option>
-                {photos.albums
-                  .filter((album) => album.etag)
-                  .map((album) => (
-                    <option key={album.url} value={album.url}>
-                      {album.name}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          )}
-          {(!selected || createOnly) && (
+        {naming ? (
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (busy) return;
+              void save(
+                (failed) => photos.newAlbum(name.trim(), refs, failed),
+                `Added to ${name.trim()}`,
+              );
+            }}
+          >
             <label className="pho-field" htmlFor="pho-album-name">
               Album name
               <Input
+                ref={field}
+                // Read-only rather than disabled, so that the keyboard stays here while it is saved.
+                readOnly={busy}
                 id="pho-album-name"
                 value={name}
                 required
                 maxLength={100}
+                autoComplete="off"
                 onChange={(event) => setName(event.target.value)}
-                disabled={busy}
               />
             </label>
-          )}
-          {error && <p role="alert">Couldn't save the album. Please try again.</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={busy || (!selected && !name.trim())}>
-              {busy ? "Saving…" : createOnly || !selected ? "Create album" : "Add photos"}
-            </Button>
-          </DialogFooter>
-        </form>
+            {error && <p role="alert">Couldn't save the album. {error}</p>}
+            <DialogFooter>
+              <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy || !name.trim()}>
+                {busy ? "Saving…" : sharing ? "Create album and share" : "Create album"}
+              </Button>
+            </DialogFooter>
+          </form>
+        ) : (
+          <>
+            {error && <p role="alert">Couldn't save the album. {error}</p>}
+            <ul className="pho-album-list">
+              <li>
+                <button type="button" disabled={busy} onClick={() => setCreating(true)}>
+                  <span className="pho-album-new" aria-hidden="true">
+                    <Plus size={22} />
+                  </span>
+                  <span>New album</span>
+                </button>
+              </li>
+              {albums.map((album) => {
+                const held = albumPhotos(album, photos.photos);
+                const has = refs.every((ref) => album.members.includes(ref));
+                return (
+                  <li key={album.url}>
+                    <button
+                      type="button"
+                      disabled={busy || has}
+                      onClick={() => {
+                        void save(
+                          async (failed) =>
+                            (await photos.editAlbum(
+                              album.url,
+                              (value) => changeMembers(value, refs, true),
+                              "",
+                              failed,
+                            ))
+                              ? album.url
+                              : undefined,
+                          `Added to ${album.name}`,
+                        );
+                      }}
+                    >
+                      <AlbumCover album={album} photos={held} />
+                      <span>
+                        {album.name}
+                        <small>{has ? "Already in this album" : countItems(held)}</small>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -125,6 +227,8 @@ export function ConfirmDialog({
   open,
   onClose,
   onConfirm,
+  returnTo,
+  backLayer,
 }: {
   title: string;
   description: string;
@@ -132,12 +236,17 @@ export function ConfirmDialog({
   open: boolean;
   onClose: () => void;
   onConfirm: () => Promise<boolean>;
+  /** Where focus goes back to. */
+  returnTo?: RefObject<HTMLElement | null>;
+  /** Over something that Back closes on every screen, so Back closes this first there too. */
+  backLayer?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
-  const focus = useDialogFocus();
+  const focus = useDialogFocus(returnTo);
   return (
     <Dialog
       open={open}
+      backLayer={backLayer}
       onOpenChange={(value) => {
         if (!value && !busy) onClose();
       }}
@@ -170,54 +279,194 @@ export function ConfirmDialog({
   );
 }
 
-export function RenameAlbumDialog({ album, onClose }: { album: StoredAlbum; onClose: () => void }) {
+export function AlbumDetailsDialog({
+  album,
+  onClose,
+}: {
+  album: StoredAlbum;
+  onClose: () => void;
+}) {
   const photos = usePhotos();
   const focus = useDialogFocus();
+  const [opened] = useState(album);
   const [name, setName] = useState(album.name);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState(false);
+  const [description, setDescription] = useState(album.description ?? "");
+  const [conflict, setConflict] = useState<StoredAlbum>();
+  const { busy, error, submit } = useAlbumSave();
+  const save = async (seen: StoredAlbum) => {
+    // The album can refresh while the dialog is open. Apply only the fields
+    // edited here, and compare those with the values the person actually saw.
+    const rename = name !== opened.name;
+    const describe = description !== (opened.description ?? "");
+    const saved = await submit((failed) =>
+      photos.editAlbum(
+        opened.url,
+        ({ description: current, ...value }) => {
+          const text = describe ? description.trim() : current;
+          return {
+            ...value,
+            name: rename ? name.trim() : value.name,
+            ...(text ? { description: text } : {}),
+          };
+        },
+        "Album saved",
+        failed,
+        (current) => {
+          if (
+            current.dateCreated !== seen.dateCreated ||
+            (rename && current.name !== seen.name && current.name !== name.trim()) ||
+            (describe &&
+              current.description !== seen.description &&
+              (current.description ?? "") !== description.trim())
+          ) {
+            setConflict(current);
+            return false;
+          }
+          return true;
+        },
+      ),
+    );
+    if (saved) onClose();
+  };
   return (
     <Dialog open onOpenChange={(open) => !open && !busy && onClose()}>
       <DialogContent className="pho-dialog" {...focus}>
         <DialogHeader>
-          <DialogTitle>Rename album</DialogTitle>
-          <DialogDescription>Choose a name for this collection.</DialogDescription>
+          <DialogTitle>Edit album</DialogTitle>
+          <DialogDescription className="sr-only">Its name and description</DialogDescription>
         </DialogHeader>
         <form
           onSubmit={(event) => {
             event.preventDefault();
-            setBusy(true);
-            setError(false);
-            void photos
-              .editAlbum(album.url, (value) => ({ ...value, name: name.trim() }))
-              .then((ok) => {
-                setBusy(false);
-                if (ok) onClose();
-                else setError(true);
-              });
+            if (!conflict) void save(opened);
           }}
         >
-          <label className="pho-field" htmlFor="pho-rename-album">
+          <label className="pho-field" htmlFor="pho-edit-album">
             Album name
             <Input
-              id="pho-rename-album"
+              id="pho-edit-album"
               value={name}
               required
               maxLength={100}
-              disabled={busy}
+              readOnly={busy}
               onChange={(event) => setName(event.target.value)}
             />
           </label>
-          {error && <p role="alert">Couldn't rename the album. Please try again.</p>}
+          <label className="pho-field" htmlFor="pho-edit-description">
+            Description
+            <Textarea
+              id="pho-edit-description"
+              value={description}
+              maxLength={1000}
+              rows={3}
+              readOnly={busy}
+              onChange={(event) => setDescription(event.target.value)}
+            />
+          </label>
+          {error && (
+            <div role="alert">
+              <p>Couldn't save the album. {error}</p>
+              {conflict && (
+                <>
+                  <p>The saved name is “{conflict.name}”.</p>
+                  <p>
+                    {conflict.description
+                      ? `The saved description is “${conflict.description}”.`
+                      : "There is no saved description."}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={busy} onClick={onClose}>
               Cancel
             </Button>
-            <Button type="submit" disabled={busy || !name.trim()}>
-              {busy ? "Saving…" : "Save name"}
-            </Button>
+            {conflict ? (
+              <Button
+                type="button"
+                disabled={busy || !name.trim()}
+                onClick={() => void save(conflict)}
+              >
+                {busy ? "Saving…" : "Save my changes instead"}
+              </Button>
+            ) : (
+              <Button type="submit" disabled={busy || !name.trim()}>
+                {busy ? "Saving…" : "Save"}
+              </Button>
+            )}
           </DialogFooter>
         </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+export function PickPhotosDialog({
+  album,
+  open,
+  onClose,
+}: {
+  album: StoredAlbum;
+  open: boolean;
+  onClose: () => void;
+}) {
+  const state = usePhotos();
+  const focus = useDialogFocus();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (open) setPicked(new Set());
+  }, [open]);
+  const others = useMemo(() => {
+    const members = new Set(album.members);
+    return open ? state.photos.filter(({ ref }) => !members.has(ref)) : [];
+  }, [open, album.members, state.photos]);
+  return (
+    <Dialog open={open} onOpenChange={(value) => !value && !busy && onClose()}>
+      <DialogContent className="pho-picker" {...focus}>
+        <DialogHeader>
+          <DialogTitle>Add photos to {album.name}</DialogTitle>
+          <DialogDescription className="sr-only">
+            Choose photos and videos from your library
+          </DialogDescription>
+        </DialogHeader>
+        <div className="pho-picker-body">
+          {others.length ? (
+            <PhotoGrid
+              photos={others}
+              from="picker"
+              selecting
+              selected={picked}
+              onSelection={setPicked}
+              density="compact"
+            />
+          ) : (
+            <p>Every photo in your library is already in this album.</p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            disabled={!picked.size || busy}
+            onClick={() => {
+              setBusy(true);
+              void state
+                .editAlbum(
+                  album.url,
+                  (value) => changeMembers(value, [...picked], true),
+                  `${items(picked.size)} added to ${album.name}`,
+                )
+                .then((ok) => {
+                  setBusy(false);
+                  if (ok) onClose();
+                });
+            }}
+          >
+            {busy ? "Adding…" : picked.size ? `Add ${items(picked.size)}` : "Add"}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

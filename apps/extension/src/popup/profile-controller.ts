@@ -58,8 +58,14 @@ export class ProfileController {
     }
   }
 
-  add(webId: string): Promise<boolean> {
-    return this.mutate({ type: 'SOLID_PROFILE_ADD', webId: webId.trim() }, 'Account added.');
+  /** `address` is a provider or an account address; the worker works out which. */
+  add(address: string): Promise<boolean> {
+    const known = this.state.profiles.length;
+    return this.mutate({ type: 'SOLID_PROFILE_ADD', address: address.trim() }, () =>
+      this.state.profiles.length > known
+        ? 'Account added.'
+        : 'You already have that account here. You’re signed in to it.',
+    );
   }
 
   rename(profileId: string, label: string): Promise<boolean> {
@@ -85,7 +91,7 @@ export class ProfileController {
     this.generation++;
   }
 
-  private async mutate(message: ProfileRequest, status: string): Promise<boolean> {
+  private async mutate(message: ProfileRequest, status: string | (() => string)): Promise<boolean> {
     if (this.disposed || this.state.busy) return false;
     // Fence older list reads. Broadcasts during this mutation cannot replace its result.
     this.generation++;
@@ -94,7 +100,7 @@ export class ProfileController {
       const reply = await this.send(message);
       if (this.disposed) return false;
       this.apply(reply);
-      this.update({ busy: false, status });
+      this.update({ busy: false, status: typeof status === 'string' ? status : status() });
       return true;
     } catch (error) {
       if (!this.disposed && message.type === 'SOLID_PROFILE_REMOVE') {

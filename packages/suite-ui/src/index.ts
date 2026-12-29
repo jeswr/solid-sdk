@@ -1,12 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 
 export type {
   CollectionErrorKind,
   CollectionState,
   CollectionSurfaceProps,
 } from "./collections/collection-state.js";
-export type { DataColumn, DataTableProps } from "./collections/data-table.js";
+export type {
+  DataColumn,
+  DataTableProps,
+  DataTableRowContext,
+  DataTableRowProps,
+  DataTableSorting,
+} from "./collections/data-table.js";
 export { DataTable } from "./collections/data-table.js";
 export type { FileGridProps } from "./collections/file-grid.js";
 export { FileGrid } from "./collections/file-grid.js";
@@ -14,9 +21,10 @@ export type { SelectionModel, SelectionOptions } from "./collections/use-selecti
 export { useSelection } from "./collections/use-selection.js";
 export * from "./components/async-copy.js";
 export * from "./components/atoms/app-icon.js";
-export * from "./components/atoms/count-badge.js";
+export { CountBadge, type CountBadgeProps } from "./components/atoms/count-badge.js";
 export * from "./components/atoms/file-type-icon.js";
 export * from "./components/atoms/kbd.js";
+export * from "./components/atoms/presence-avatars.js";
 export * from "./components/atoms/provenance-badge.js";
 export * from "./components/atoms/status-dot.js";
 export type {
@@ -26,6 +34,7 @@ export type {
 export { Breadcrumbs } from "./components/breadcrumbs.js";
 export type { SurfaceState as ContentSurfaceState } from "./components/content.js";
 export { formatBytes, plainText, surfaceErrors } from "./components/content.js";
+export { DirectionProvider, useDirection } from "./components/direction.js";
 export { DropZoneOverlay, type DropZoneOverlayProps } from "./components/drop-zone-overlay.js";
 export type { EditableTextProps } from "./components/editable-text.js";
 export { EditableText } from "./components/editable-text.js";
@@ -44,6 +53,7 @@ export {
   previewKind,
 } from "./components/preview-pane.js";
 export * from "./components/render-async.js";
+export { SafeMarkdown, type SafeMarkdownProps } from "./components/safe-markdown.js";
 export {
   type SurfaceError,
   type SurfaceState,
@@ -69,6 +79,7 @@ export * from "./components/ui/badge.js";
 export * from "./components/ui/breadcrumb.js";
 export * from "./components/ui/button.js";
 export * from "./components/ui/calendar.js";
+export * from "./components/ui/card.js";
 export * from "./components/ui/checkbox.js";
 export * from "./components/ui/collapsible.js";
 export * from "./components/ui/command.js";
@@ -99,6 +110,12 @@ export * from "./components/ui/toggle.js";
 export * from "./components/ui/toggle-group.js";
 export * from "./components/ui/tooltip.js";
 export { UploadDock, type UploadDockProps } from "./components/upload-dock.js";
+export {
+  type BackLayerOptions,
+  BackLayerProvider,
+  type OpenBackLayer,
+  useBackLayer,
+} from "./lib/back-layer.js";
 export { AppLauncher, type AppLauncherProps } from "./navigation/app-launcher.js";
 export { AppRail, type AppRailProps } from "./navigation/app-rail.js";
 export {
@@ -112,12 +129,23 @@ export {
 } from "./navigation/apps.js";
 export { BottomTabBar } from "./navigation/bottom-tab-bar.js";
 export {
+  NavigationLink,
+  type NavigationLinkProps,
+  NavigationLinkProvider,
+} from "./navigation/navigation-link.js";
+export {
   type NavigationError,
   type RailPreferences,
   type RailPreferencesBinding,
   RailPreferencesProvider,
   usePreferences,
 } from "./navigation/preferences.js";
+export * from "./panels/account-switcher.js";
+export * from "./panels/command-palette.js";
+export * from "./panels/document.js";
+export * from "./panels/notifications-tray.js";
+export * from "./panels/search.js";
+export type { PanelOverlayProps, PanelProps } from "./panels/shared.js";
 export {
   type ConsentAccount,
   type ConsentDataType,
@@ -138,6 +166,7 @@ export {
 export {
   PeoplePicker,
   type PeoplePickerProps,
+  type PersonWithoutAccount,
   type SharingPerson,
   type SharingProfile,
   type UseSharingProfile,
@@ -154,8 +183,14 @@ export {
   type RoleSelectProps,
   type SharingRole,
 } from "./sharing/role-select.js";
+export * from "./sharing/share-dialog.js";
 export type { SharingError, SharingState } from "./sharing/state.js";
 export * from "./sync/index.js";
+export {
+  TemplateGallery,
+  type TemplateGalleryItem,
+  type TemplateGalleryProps,
+} from "./templates/template-gallery.js";
 export type { ProjectColour, SuiteToken, TokenName } from "./tokens.js";
 export { PROJECT_COLOURS, tokens } from "./tokens.js";
 export {

@@ -1,5 +1,4 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6
 import { mkdtemp, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +6,7 @@ import { strToU8, Zip, ZipPassThrough, zipSync } from "fflate";
 import { DataFactory } from "n3";
 import PostalMime from "postal-mime";
 import { describe, expect, it, vi } from "vitest";
+import { SYNTHETIC_RECORDS } from "../../test/takeout-records-fixture.js";
 import {
   type FileImportAdapter,
   type FileImportContext,
@@ -20,6 +20,7 @@ import {
   createMemoryPod,
   fileImport,
   memoryFile,
+  ownerOnlyFixtureChecks,
   TEST_POD_ROOT,
   TEST_PROFILE_DOC,
   TEST_WEBID,
@@ -29,6 +30,7 @@ import { DriveMetadata } from "../google-drive/vocab.js";
 import { pathId } from "../mail/paths.js";
 import { MAIL_CLASSES, MailMessage } from "../mail/vocab.js";
 import { importFile as nodeImportFile } from "../node/cli.js";
+import { SIDE_BY_SIDE } from "../side-by-side.js";
 import {
   type ArchiveOptions,
   entryPath,
@@ -149,7 +151,7 @@ const allProducts = () => ({
     "Date,Step count,Distance (m),Calories (kcal),Heart Points,Move Minutes count\n2026-06-12,1000,750,100,12,10\n",
   "Takeout/Unknown/a.json": "{}",
   "Takeout/Unknown/b.json": "{}",
-  "Takeout/Location History/Records.json": "not JSON (never parsed)",
+  "Takeout/Location History/Records.json": SYNTHETIC_RECORDS,
   "Takeout/archive_browser.html": "ignored",
   "Takeout/Empty/": "",
 });
@@ -160,6 +162,17 @@ function limitedArchive(options: ArchiveOptions): FileImportAdapter {
     importFile: (file, ctx) => importArchive(file, ctx, undefined, undefined, options),
   };
 }
+
+/** How many this run saves at a time; undefined for what people get. */
+const sideBySide = vi.hoisted(() => ({ limit: undefined as number | undefined }));
+vi.mock("../side-by-side.js", async (original) => {
+  const actual = await original<typeof import("../side-by-side.js")>();
+  return {
+    ...actual,
+    createSideBySide: (limit = sideBySide.limit, bytes?: number) =>
+      actual.createSideBySide(limit, bytes),
+  };
+});
 
 describe("Takeout shared reconciliation budget", () => {
   it("bounds session sources and accounting after releasing product manifests", async () => {
@@ -179,6 +192,7 @@ describe("Takeout shared reconciliation budget", () => {
     );
     const pod = createMemoryPod();
     const writer = createFetchPodWriter({
+      ...ownerOnlyFixtureChecks,
       adapterId: googleTakeoutFileAdapter.metadata.id,
       webId: TEST_WEBID,
       profileDocumentUrl: TEST_PROFILE_DOC,
@@ -324,6 +338,48 @@ describe("Takeout shared reconciliation budget", () => {
     });
   });
 
+  it("saves mail last, and says how far a long list of people or messages is", async () => {
+    const ctx = context();
+    const message = (n: number) =>
+      `From sender Fri Jun 12 09:00:00 2026\n${RAW.replace("message@", `message-${n}@`)}\n`;
+    await importArchive(
+      zipFile({
+        "Takeout/Mail/All mail.mbox": Array.from({ length: 26 }, (_, n) => message(n)).join(""),
+        "Takeout/Calendar/primary.ics": ICAL,
+        "Takeout/Contacts/All.vcf": Array.from({ length: 26 }, (_, n) =>
+          VCARD.replace("contact-1", `contact-${n}`),
+        ).join(""),
+      }),
+      ctx,
+    );
+    const categories = [...ctx.docs.values()].map((doc) => doc.category);
+    expect(categories.indexOf("mail")).toBeGreaterThan(categories.indexOf("calendar"));
+    expect(categories.indexOf("mail")).toBeGreaterThan(categories.indexOf("contacts"));
+    expect(vi.mocked(ctx.progress).mock.calls.map(([progress]) => progress)).toEqual([
+      { label: "Saving your contacts…", done: 0, total: 26 },
+      { label: "Saving your contacts…", done: 25, total: 26 },
+      { label: "Saving your mail…", done: 0 },
+      { label: "Saving your mail… 25 so far", done: 25 },
+    ]);
+  });
+  // Raw location points went after the mail, and an interrupted import left them out.
+  it("saves raw location points after the visits they are compared with, and before mail", async () => {
+    const ctx = context();
+    const { "Takeout/Mail/All mail.mbox": mbox, ...rest } = allProducts();
+    const raw = Object.keys(rest).find((name) => name.endsWith("Records.json")) as string;
+    await importArchive(
+      zipFile({
+        "Takeout/Mail/All mail.mbox": mbox,
+        [raw]: rest[raw as keyof typeof rest],
+        ...rest,
+      }),
+      ctx,
+    );
+    const order = [...ctx.docs.keys()];
+    const stays = order.findIndex((slug) => slug.startsWith("location/takeout/Records/"));
+    expect(stays).toBeGreaterThan(order.findIndex((slug) => slug.includes("2026_JUNE")));
+    expect(order.findIndex((slug) => slug.startsWith("mail/"))).toBeGreaterThan(stays);
+  });
   it("merges contacts membership without retaining further identifiers after the shared cap", async () => {
     const { pod } = await fileImport(
       googleTakeoutFileAdapter,
@@ -430,7 +486,7 @@ describe("Takeout shared reconciliation budget", () => {
 });
 
 describe("Takeout archive products", () => {
-  it("imports every supported product and reports unknown products and raw points", async () => {
+  it("imports every supported product, including raw location points, and reports unknown products", async () => {
     const file = zipFile(allProducts(), 17);
     const { pod, report } = await fileImport(googleTakeoutFileAdapter, file);
     expect(report.categories.sort()).toEqual([
@@ -442,11 +498,12 @@ describe("Takeout archive products", () => {
       "media",
       "mobility",
     ]);
-    expect(report.unsupported).toEqual([
-      "Location History: Records.json (raw points unsupported)",
-      "Unknown",
-    ]);
+    expect(report.unsupported).toEqual(["Unknown"]);
     expect(report.skipped).toBeUndefined();
+    // Records.json: the 09:00 stay coincides with the semantic visit above and is left to it.
+    const stays = pod.get(`${ROOT}location/takeout/Records/2026-06.ttl`);
+    expect(stays).toContain("stay-20260612T104000000Z");
+    expect(stays).not.toContain("stay-20260612T090000000Z");
     expect(file.text).not.toHaveBeenCalled();
     const binary = `${ROOT}drive/takeout/a~20file.ttl`;
     expect(pod.contentType(binary)).toBe("application/octet-stream");
@@ -458,8 +515,8 @@ describe("Takeout archive products", () => {
     expect(mail.partOfThread).toContain("gmail-ff.ttl");
     expect([...mail.folderIris]).toEqual(
       expect.arrayContaining([
-        expect.stringContaining("system:inbox"),
-        expect.stringContaining("system:starred"),
+        expect.stringContaining("system%3Ainbox"),
+        expect.stringContaining("system%3Astarred"),
         expect.stringContaining("My~2C~20folder"),
       ]),
     );
@@ -552,11 +609,11 @@ describe("Takeout untrusted paths and classification", () => {
   it("escapes every Drive segment and never fetches file URLs", async () => {
     const ctx = context();
     await googleTakeoutFileAdapter.importFile(
-      zipFile({ "Takeout/Drive/a?/#https:%2f.txt": "https://untrusted.example" }),
+      zipFile({ "Takeout/Drive/a?/#https:%20.txt": "https://untrusted.example" }),
       ctx,
     );
     expect(ctx.writeBinary).toHaveBeenCalledWith(
-      expect.objectContaining({ slug: "drive/takeout/a~3F/~23https~3A~252f.txt" }),
+      expect.objectContaining({ slug: "drive/takeout/a~3F/~23https~3A~2520.txt" }),
     );
     expect(ctx.docs.size).toBe(1);
   });
@@ -570,6 +627,19 @@ describe("Takeout untrusted paths and classification", () => {
       skipped: 1,
       unsupported: ["(invalid path): unsafe-entry-path"],
     });
+  });
+  it("reports safe ZIP names outside the Takeout root without dispatching them", async () => {
+    const ctx = context();
+    const report = await googleTakeoutFileAdapter.importFile(
+      zipFile({ "outside.txt": "ignored" }),
+      ctx,
+    );
+    expect(report).toMatchObject({
+      skipped: 1,
+      unsupported: ["(invalid path): unsafe-entry-path"],
+    });
+    expect(ctx.writeBinary).not.toHaveBeenCalled();
+    expect(ctx.docs.size).toBe(0);
   });
 });
 
@@ -1037,6 +1107,57 @@ describe("Takeout failure and cap reporting", () => {
     });
     await expect(googleTakeoutFileAdapter.importFile(file, ctx)).rejects.toThrow("Pod failure");
   });
+  it("saves one person or message at a time", async () => {
+    // Sharing that opens in the middle of an import must not find several on their way.
+    expect(SIDE_BY_SIDE).toBe(1);
+  });
+
+  it.each([
+    1, 16,
+  ])("saves people and messages %d at a time, and leaves none unfinished behind a failure", async (limit) => {
+    sideBySide.limit = limit;
+    const people = Array.from({ length: 40 }, (_, at) =>
+      VCARD.replace("contact-1", `contact-${at}`),
+    ).join("");
+    const mbox = Array.from(
+      { length: 40 },
+      (_, at) => `From sender\n${RAW.replace("message@", `message-${at}@`)}`,
+    ).join("\n");
+    const run = async (file: ImportFile, fail?: string) => {
+      const ctx = context();
+      const store = ctx.write;
+      let [running, most, calls] = [0, 0, 0];
+      ctx.write = async (doc, conditions) => {
+        most = Math.max(most, ++running);
+        const mine = ++calls;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        running--;
+        if (fail && mine === 5) throw new Error(fail);
+        return store(doc, conditions);
+      };
+      const result = await googleTakeoutFileAdapter
+        .importFile(file, ctx)
+        .catch((error: Error) => error.message);
+      const [left, atEnd] = [running, calls];
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect([left, calls]).toEqual([0, atEnd]);
+      return { result, most, calls, docs: ctx.docs };
+    };
+    for (const [name, content, folder] of [
+      ["Takeout/Contacts/All.vcf", people, "contacts/Person/"],
+      ["Takeout/Mail/a.mbox", mbox, "/messages/"],
+    ] as const) {
+      const whole = await run(zipFile({ [name]: content }));
+      expect([...whole.docs.keys()].filter((slug) => slug.includes(folder))).toHaveLength(40);
+      expect(whole.most).toBeGreaterThan(limit / 4);
+      expect(whole.most).toBeLessThanOrEqual(limit);
+      const failed = await run(zipFile({ [name]: content }), "Pod failure");
+      expect(failed.result).toBe("Pod failure");
+      expect(failed.calls).toBeLessThan(40);
+    }
+    sideBySide.limit = undefined;
+  });
+
   it("aborts malformed DEFLATE before importing the next entry", async () => {
     const zip = zipSync({
       "Takeout/Drive/bad.txt": strToU8("bad bad bad"),
@@ -1209,7 +1330,7 @@ describe("Takeout conservative reconciliation", () => {
     const docs = [...ctx.docs.values()];
     const doc = docs.find((doc) => doc.slug.includes("/messages/"));
     expect([...doc!.dataset].some((q) => q.predicate.value.endsWith("dateRead"))).toBe(true);
-    expect([...ctx.docs.keys()].some((slug) => slug.endsWith("system:archive.ttl"))).toBe(true);
+    expect([...ctx.docs.keys()].some((slug) => slug.endsWith("system%3Aarchive.ttl"))).toBe(true);
   });
   it("handles a zero row limit before accepting any message", async () => {
     const ctx = context(0);
@@ -1253,7 +1374,7 @@ describe("Takeout later mail snapshots", () => {
     expect(messages).toHaveLength(1);
     const mail = new MailMessage(`${messages[0]}#it`, pod.dataset(messages[0]), DataFactory);
     expect(mail.dateRead).toBeDefined();
-    expect([...mail.folderIris]).toEqual([expect.stringContaining("system:sent.ttl")]);
+    expect([...mail.folderIris]).toEqual([expect.stringContaining("system%3Asent.ttl")]);
   });
 });
 

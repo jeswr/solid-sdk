@@ -1,0 +1,84 @@
+// AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
+/**
+ * Time-boxed conclusion re-challenge surfacing (DESIGN §4.3, RESEARCH §2.2). The
+ * engine is biased toward EXPANSION (orthorexia guard): when a secondary-intolerance
+ * conclusion passes its `diet:reviewAfter` date, proactively surface a re-challenge
+ * so the avoid-list can shrink as the gut heals — the app's job is to grow the
+ * safe-food set where evidence allows, not shrink it.
+ *
+ * Only EXCLUSIONS (`reacts` / `dose-dependent`) are surfaced — a `tolerated` verdict
+ * needs no re-test — and only ones whose review date has actually arrived.
+ *
+ * SAFETY (never re-challenge a lifelong exclusion): only triggers in
+ * {@link TIME_BOXED_TRIGGERS} — the SECONDARY intolerances that can resolve as the gut
+ * heals — are ever surfaced for re-test. Gluten (coeliac) is deliberately absent from
+ * that set and is lifelong. `deriveConfirmedConclusion` never stamps a `reviewAfter` on
+ * a gluten conclusion, but this surfacing must not TRUST that: malformed, legacy, or
+ * hand-authored diary data could carry a stray `reviewAfter` on a gluten (or other
+ * non-time-boxed) exclusion, and surfacing it would produce dangerous "re-test gluten"
+ * advice (and, via `proposeNext`, a gluten re-challenge proposal). So we fail closed and
+ * filter to the time-boxed set here, independently of the write path.
+ */
+
+import type { ToleranceConclusionData, TriggerSlug } from "@jeswr/solid-health-diary";
+import { TIME_BOXED_TRIGGERS } from "./conclude.js";
+import { latestByTrigger } from "./latest-conclusion.js";
+import type { ReviewSurfacing } from "./types.js";
+
+const DAY_MS = 86_400_000;
+
+/**
+ * Surface every time-boxed exclusion whose `reviewAfter` date has ARRIVED
+ * (`reviewAfter <= now`), most-overdue first. A conclusion with no `reviewAfter`, a
+ * still-future `reviewAfter`, a non-`confirmed` confidence, a non-exclusion verdict, or
+ * a trigger NOT in `timeBoxedTriggers` (a lifelong exclusion such as gluten) is not
+ * surfaced.
+ */
+export function surfaceReviews(
+  conclusions: readonly ToleranceConclusionData[],
+  now: Date = new Date(),
+  timeBoxedTriggers: readonly TriggerSlug[] = TIME_BOXED_TRIGGERS,
+): ReviewSurfacing[] {
+  // Collapse to the single LATEST confirmed conclusion per trigger FIRST, so an
+  // older `reacts` (with a `reviewAfter`) can never surface a re-test prompt after a
+  // NEWER `tolerated` conclusion for the same trigger has superseded it (stale
+  // medical guidance — roborev Medium). Deterministic + input-order-independent.
+  const confirmed = conclusions.filter((c) => c.confidence === "confirmed");
+  const accessors = {
+    triggerOf: (c: ToleranceConclusionData) => c.aboutTrigger,
+    createdMsOf: (c: ToleranceConclusionData) => c.created?.getTime() ?? Number.NaN,
+    idOf: (c: ToleranceConclusionData) => c.id ?? "",
+  };
+  // An inconclusive follow-up neither opens nor closes a review.
+  const latest = latestByTrigger(
+    confirmed.filter((c) => c.verdict !== "inconclusive"),
+    accessors,
+  );
+  const due: ReviewSurfacing[] = [];
+  for (const c of latest.values()) {
+    if (!c.reviewAfter) continue;
+    if (c.verdict !== "reacts" && c.verdict !== "dose-dependent") continue;
+    // FAIL CLOSED on the trigger: never surface a lifelong exclusion (e.g. gluten) for
+    // re-test, even if untrusted/legacy data put a `reviewAfter` on it.
+    if (!timeBoxedTriggers.includes(c.aboutTrigger)) continue;
+    const elapsed = now.getTime() - c.reviewAfter.getTime();
+    if (!Number.isFinite(elapsed) || elapsed < 0) continue;
+    const overdueDays = Math.floor(elapsed / DAY_MS);
+    due.push({
+      conclusionId: c.id,
+      trigger: c.aboutTrigger,
+      verdict: c.verdict,
+      reviewAfter: c.reviewAfter,
+      overdueDays,
+      message:
+        `It's time to re-test ${c.aboutTrigger}. Sensitivities like this often ease as ` +
+        "your gut heals, so it's worth carefully re-challenging it — you may be able to " +
+        "add it back to your diet. Talk to your clinician if you're unsure.",
+    });
+  }
+  return due.sort((a, b) => b.overdueDays - a.overdueDays || cmp(a.trigger, b.trigger));
+}
+
+function cmp(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

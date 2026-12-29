@@ -8,12 +8,14 @@
 import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Download, Mail, Phone, Plus, Upload, Users } from "lucide-react";
-import { toast } from "sonner";
 import { contactsStore, type Contact } from "@/lib/contacts";
 import { useStore, useItems } from "@/components/use-productivity";
 import { EmptyState, ErrorState } from "@/components/states";
 import { ItemRowSkeleton } from "@/components/item-row";
-import { Button } from "@/components/ui/button";
+import {
+  Button,
+  toast,
+} from "@jeswr/suite-ui";
 import { exportVCard, importVCard } from "@/lib/vcard-io";
 import { downloadText, readFileText } from "@/lib/download";
 import type { StoredItem } from "@/lib/productivity-store";
@@ -168,7 +170,7 @@ function ContactRow({ contact }: { contact: StoredItem<Contact> }) {
   const c = contact.data;
   const href = `/contacts/edit?id=${encodeURIComponent(contact.url)}`;
   const name = c.fn.trim() || "Unnamed contact";
-  const detail = c.email || c.phone;
+  const detail = [c.organization, c.email || c.phone].filter(Boolean).join(" · ");
 
   return (
     <Link
@@ -189,7 +191,7 @@ function ContactRow({ contact }: { contact: StoredItem<Contact> }) {
           ) : c.phone ? (
             <Phone className="size-3 shrink-0" aria-hidden="true" />
           ) : null}
-          {detail ?? "No contact details"}
+          {detail || "No contact details"}
         </span>
       </span>
     </Link>

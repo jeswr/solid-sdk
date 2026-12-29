@@ -1,11 +1,14 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
   EditableText,
+  EmptyState,
   ErrorState,
   IconButton,
   Input,
@@ -13,59 +16,86 @@ import {
   renderAsync,
 } from "@jeswr/suite-ui";
 import { Ellipsis, GripVertical, Plus, Repeat2 } from "lucide-react";
-import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useId, useRef, useState } from "react";
+import { memo, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
-import { formatDue, isOverdue } from "../../lib/format/due";
+import { useConnectionState } from "../../../../shell/sync/connection-state";
+import { boardLanes, inLane, type Swimlane } from "../../lib/board/swimlanes";
+import { isOverdue } from "../../lib/format/due";
 import { classifyError } from "../../lib/model/errors";
 import type { StoredProject } from "../../lib/model/store";
 import type { Category } from "../../lib/model/tracker";
 import { labelColour } from "../../lib/views/label-colours";
+import { storedTask } from "../../lib/views/lookup";
 import { projectGroups, type Row } from "../../lib/views/project-groups";
+import { taskProgress } from "../../lib/views/tree";
 import type { TaskView } from "../../lib/views/types";
 import { completeTask, deleteTask } from "../../state/actions";
 import { useNow } from "../../state/clock";
 import { TaskListFocus } from "../../state/list-focus";
 import { useTasksPreferences } from "../../state/preferences";
-import { useTasks } from "../../state/tasks-context";
+import { sameData, useTaskData } from "../../state/task-data";
+import { useTasks, useTasksNow } from "../../state/tasks-context";
+import { useSearchedViews, useViewSearch } from "../../state/view-search";
 import { AddTaskRow } from "../add-task-row";
 import { AssigneeAvatar } from "../assignee-avatar";
 import { useTaskDrag } from "../dnd/use-task-drag";
+import { useIssueAccess } from "../issues/use-issue-access";
 import { LabelChip } from "../label-chip";
 import { LabelFilterBar } from "../label-filter-bar";
 import { MoveMenuItems } from "../move-menu";
 import { ProjectDot } from "../project-dot";
+import { ProjectBreadcrumb } from "../project-nesting";
 import { TaskCheck, useCompleting } from "../task-check";
 import { SectionEnd, SectionHeader } from "../task-list";
+import { DueText, PriorityTag } from "../task-signs";
 import { TaskProgress } from "../tree-controls";
+import { NoTaskMatches } from "../view-search";
+import { ViewToolsSlot } from "../view-tools";
 import { ProjectError } from "../views/project-error";
+import { ProjectForbidden } from "../views/project-forbidden";
 import "./board.css";
+import { setDocumentTitle } from "../../../../shell/lib/document-title";
+import { pushTask } from "../../lib/route/replace-query";
+import { TaskLink } from "../task-link";
+import { useLaneNames } from "./use-lane-names";
 
-function BoardCard({
-  task,
-  project,
-  sectionId,
-}: {
+interface BoardCardProps {
   task: TaskView;
   project: StoredProject;
   sectionId: string | undefined;
-}) {
-  const tasks = useTasks();
+  lane?: Swimlane | undefined;
+}
+/** A change to one task must not draw every card of the board again. */
+const BoardCard = memo(function BoardCard({ task, project, sectionId, lane }: BoardCardProps) {
+  const tasksNow = useTasksNow();
   const now = useNow();
   const pathname = usePathname();
+  const editFromMenu = useRef(false);
   const params = useSearchParams();
-  const pending = !tasks.tasks[task.projectUrl]?.items.find((item) => item.url === task.url)?.etag;
+  const { readOnly } = useIssueAccess(task);
+  const { saved, completed, total } = useTaskData((tasks) => {
+    const { completed, total } = taskProgress(tasks.views, task.id);
+    return {
+      saved: Boolean(storedTask(tasks.tasks[task.projectUrl]?.items, task.url)?.etag),
+      completed,
+      total,
+    };
+  });
+  const pending = readOnly || !saved;
   const completing = useCompleting(task);
   const drag = useTaskDrag(
     task,
-    { kind: "section", projectUrl: project.url, sectionId },
+    { kind: "section", projectUrl: project.url, sectionId, lane },
     { disabled: pending || completing },
   );
   const query = new URLSearchParams(params.toString());
   query.set("task", encodeRef(task.url));
   const href = `${pathname}?${query}`;
   const labels = project.tracker.labels.filter((label) => task.labelIds.includes(label.id));
+  const labelColours = useTaskData(({ projects }) =>
+    labels.map((label) => labelColour(label.name, projects)),
+  );
   return (
     <li
       ref={drag.ref}
@@ -79,7 +109,6 @@ function BoardCard({
       {...drag.pointer}
       {...drag.touch}
     >
-      <AssigneeAvatar task={task} />
       <div className="tsk-card-top">
         {drag.handle && (
           <button
@@ -92,65 +121,86 @@ function BoardCard({
           </button>
         )}
         <TaskCheck task={task} pending={pending} completing={completing} tabIndex={0} />
-        <Link className="tsk-card-title" href={href} draggable={false}>
+        <TaskLink dir="auto" className="tsk-card-title" href={href} draggable={false}>
           {task.title}
-        </Link>
+        </TaskLink>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <IconButton label={`Actions for '${task.title}'`} variant="ghost">
+            <IconButton
+              label={`Actions for '${task.title}'`}
+              variant="ghost"
+              data-tsk-row={task.url}
+            >
               <Ellipsis size={18} aria-hidden="true" />
             </IconButton>
           </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuItem asChild>
-              <Link href={href}>Edit</Link>
+          <DropdownMenuContent
+            onCloseAutoFocus={(event) => {
+              // The details take the focus, so they open once the closed menu has given it up.
+              if (!editFromMenu.current) return;
+              event.preventDefault();
+              editFromMenu.current = false;
+              pushTask(href);
+            }}
+          >
+            <DropdownMenuItem
+              onSelect={() => {
+                editFromMenu.current = true;
+              }}
+            >
+              Edit
             </DropdownMenuItem>
             {task.state === "open" && (
               <DropdownMenuItem
                 disabled={pending || completing}
                 onSelect={() => {
-                  void completeTask(task, tasks, { animate: true });
+                  void completeTask(task, tasksNow(), { animate: true });
                 }}
               >
                 Complete
               </DropdownMenuItem>
             )}
+            <MoveMenuItems task={task} disabled={pending || completing} nesting={false} flat />
+            <DropdownMenuSeparator />
             <DropdownMenuItem
+              variant="destructive"
               disabled={pending || completing}
               onSelect={() => {
-                void deleteTask(task, tasks);
+                void deleteTask(task, tasksNow());
               }}
             >
               Delete
             </DropdownMenuItem>
-            <MoveMenuItems task={task} disabled={pending || completing} nesting={false} flat />
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
       <div className="tsk-meta">
         {(task.due || task.allDay) && (
-          <span className="tsk-due" data-overdue={isOverdue(task, now) || undefined}>
-            {formatDue(task, now)}
+          <span
+            className="tsk-due"
+            data-overdue={(task.state === "open" && isOverdue(task, now)) || undefined}
+          >
+            <DueText task={task} now={now} />
           </span>
         )}
+        <PriorityTag priority={task.priority} />
         {task.recurring && (
           <span title="Recurring task">
             <Repeat2 size={14} aria-label="Recurring task" />
           </span>
         )}
-        <TaskProgress tasks={tasks.views} id={task.id} />
-        {labels.slice(0, 3).map((label) => (
-          <LabelChip
-            key={label.id}
-            name={label.name}
-            colour={labelColour(label.name, tasks.projects)}
-          />
+        <TaskProgress completed={completed} total={total} />
+        {labels.slice(0, 3).map((label, index) => (
+          <LabelChip key={label.id} name={label.name} colour={labelColours[index]} />
         ))}
         {labels.length > 3 && <span>+{labels.length - 3}</span>}
-        {task.priority < 4 && <span className="tsk-sr-only">Priority P{task.priority}</span>}
+        <AssigneeAvatar task={task} />
       </div>
     </li>
   );
+}, sameCard);
+function sameCard({ lane: laneA, ...a }: BoardCardProps, { lane: laneB, ...b }: BoardCardProps) {
+  return sameData(laneA, laneB) && sameData(a, b);
 }
 
 function BoardColumn({
@@ -160,6 +210,9 @@ function BoardColumn({
   count,
   first,
   last,
+  lane,
+  bodyOnly = false,
+  headerOnly = false,
 }: {
   project: StoredProject;
   section: Category | undefined;
@@ -167,44 +220,56 @@ function BoardColumn({
   count: number;
   first: boolean;
   last: boolean;
+  lane?: Swimlane | undefined;
+  bodyOnly?: boolean;
+  headerOnly?: boolean;
 }) {
   const heading = useId();
   return (
     <section
       className="tsk-board-column"
-      aria-label={section?.name}
-      aria-labelledby={section ? undefined : heading}
+      aria-label={section?.name ?? (bodyOnly ? "No section" : undefined)}
+      aria-labelledby={section || bodyOnly ? undefined : heading}
     >
-      {section ? (
-        <SectionHeader
+      {!bodyOnly &&
+        (section ? (
+          <SectionHeader
+            project={project}
+            section={section}
+            count={count}
+            first={first}
+            last={last}
+            board
+          />
+        ) : (
+          <div className="tsk-section-header">
+            <h2 id={heading} className="tsk-board-heading">
+              No section
+            </h2>
+            <span className="tsk-count">{count}</span>
+          </div>
+        ))}
+      {!headerOnly && (
+        <SectionEnd
           project={project}
-          section={section}
-          count={count}
-          first={first}
-          last={last}
-          board
-        />
-      ) : (
-        <div className="tsk-section-header">
-          <h2 id={heading} className="tsk-board-heading">
-            No section
-          </h2>
-          <span className="tsk-count">{count}</span>
-        </div>
+          sectionId={section?.id}
+          lane={lane}
+          className="tsk-board-body"
+        >
+          <ol className="tsk-board-cards" aria-label={`${section?.name ?? "No section"} tasks`}>
+            {rows.map((row) => (
+              <BoardCard
+                key={row.task.url}
+                task={row.task}
+                project={project}
+                sectionId={section?.id}
+                lane={lane}
+              />
+            ))}
+          </ol>
+        </SectionEnd>
       )}
-      <SectionEnd project={project} sectionId={section?.id} className="tsk-board-body">
-        <ol className="tsk-board-cards" aria-label={`${section?.name ?? "No section"} tasks`}>
-          {rows.map((row) => (
-            <BoardCard
-              key={row.task.url}
-              task={row.task}
-              project={project}
-              sectionId={section?.id}
-            />
-          ))}
-        </ol>
-      </SectionEnd>
-      <AddTaskRow project={project} sectionId={section?.id} />
+      {!bodyOnly && <AddTaskRow project={project} sectionId={section?.id} />}
     </section>
   );
 }
@@ -227,6 +292,7 @@ function AddColumn({ project }: { project: StoredProject }) {
           }}
         >
           <Input
+            dir="auto"
             ref={field}
             aria-label="Section name"
             placeholder="Section name"
@@ -262,9 +328,12 @@ function AddColumn({ project }: { project: StoredProject }) {
  * a leading No section column when needed, drag between columns (section)
  * and within one (position); cards' ⋯ menus carry the keyboard moves.
  */
-export function BoardView({ projectUrl }: { projectUrl: string }) {
+export function BoardView({ projectUrl: address }: { projectUrl: string }) {
   const tasks = useTasks();
+  const projectUrl = tasks.cache.addressOf(address);
+  const offline = useConnectionState() !== "online";
   const { preferences } = useTasksPreferences();
+  const grouping = preferences.boardGrouping[encodeRef(projectUrl)] ?? "none";
   const project = tasks.projects.find((item) => item.url === projectUrl);
   const load = tasks.tasks[projectUrl];
   const title =
@@ -275,10 +344,13 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
     if (project) void tasks.cache.loadTasks(project);
   }, [project, tasks.cache]);
   useEffect(() => {
-    document.title = `${title} board · Tasks · Solid Suite`;
+    setDocumentTitle(`${title} board · Tasks · Solid Suite`);
   }, [title]);
+  const searched = useSearchedViews();
+  const { query } = useViewSearch();
+  const laneNames = useLaneNames(project);
   const groups = projectGroups(
-    tasks.views.filter((task) => task.projectUrl === projectUrl),
+    searched.filter((task) => task.projectUrl === projectUrl),
     project?.tracker.sections ?? [],
     "manual",
     preferences.showCompletedInProject,
@@ -286,24 +358,40 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
   );
   const unsectioned = groups.unsectioned;
   const showNoSection = unsectioned.length > 0 || groups.sections.length === 0;
+  const columns = [
+    ...(showNoSection
+      ? [
+          {
+            section: undefined,
+            rows: unsectioned,
+            openCount: unsectioned.filter((row) => row.task.state === "open").length,
+          },
+        ]
+      : []),
+    ...groups.sections,
+  ];
   return (
     <TaskListFocus className="tsk-content tsk-board-view">
       <header className="tsk-view-header">
-        <h1>
-          {project && <ProjectDot colour={project.tracker.color} />}
-          {project ? (
-            <EditableText
-              label="Project name"
-              value={title}
-              validate={(value) => (value.trim() ? undefined : "A name is required")}
-              onCommit={(value) => {
-                void tasks.renameProject(project, value);
-              }}
-            />
-          ) : (
-            title
-          )}
-        </h1>
+        {project && <ProjectBreadcrumb project={project} />}
+        <div className="tsk-heading-line">
+          <h1>
+            {project && <ProjectDot colour={project.tracker.color} />}
+            {project ? (
+              <EditableText
+                label="Project name"
+                value={title}
+                validate={(value) => (value.trim() ? undefined : "A name is required")}
+                onCommit={(value) => {
+                  void tasks.renameProject(project, value);
+                }}
+              />
+            ) : (
+              title
+            )}
+          </h1>
+          <ViewToolsSlot />
+        </div>
       </header>
       <LabelFilterBar projectUrl={projectUrl} />
       {renderAsync({
@@ -313,7 +401,9 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
             <LoadingSkeleton preset="grid" count={6} />
           ) : undefined,
         error:
-          load?.status === "error" ? (
+          offline && ((!project && tasks.status !== "loading") || load?.status === "error") ? (
+            <EmptyState title="Not available offline" body="Reconnect to open this project" />
+          ) : load?.status === "error" ? (
             <ProjectError
               error={load.error}
               retry={() => {
@@ -321,39 +411,68 @@ export function BoardView({ projectUrl }: { projectUrl: string }) {
               }}
             >
               {classifyError(load.error) === "forbidden" && (
-                <>
-                  <p>You no longer have access to {title}</p>
-                  <p>Ask the owner to share this project</p>
-                </>
+                <ProjectForbidden url={projectUrl} title={title} />
               )}
             </ProjectError>
           ) : !project && tasks.status === "ready" ? (
             <ErrorState error="not-found" />
           ) : undefined,
+        empty:
+          project &&
+          query &&
+          !groups.unsectioned.length &&
+          !groups.sections.some((section) => section.rows.length) ? (
+            <NoTaskMatches />
+          ) : undefined,
         children: project ? (
-          <div className="tsk-board">
-            {showNoSection && (
-              <BoardColumn
-                project={project}
-                section={undefined}
-                rows={unsectioned}
-                count={unsectioned.filter((row) => row.task.state === "open").length}
-                first
-                last
-              />
-            )}
-            {groups.sections.map(({ section, rows, openCount }, index) => (
-              <BoardColumn
-                key={section.id}
-                project={project}
-                section={section}
-                rows={rows}
-                count={openCount}
-                first={index === 0}
-                last={index === groups.sections.length - 1}
-              />
-            ))}
-            <AddColumn project={project} />
+          <div className="tsk-board" data-grouped={grouping !== "none" || undefined}>
+            <div className="tsk-board-columns">
+              {columns.map(({ section, rows, openCount }, index) => (
+                <BoardColumn
+                  key={section?.id ?? "none"}
+                  project={project}
+                  section={section}
+                  rows={rows}
+                  count={openCount}
+                  first={!section || section.id === groups.sections[0]?.section.id}
+                  last={index === columns.length - 1}
+                  headerOnly={grouping !== "none"}
+                />
+              ))}
+              <AddColumn project={project} />
+            </div>
+            {grouping !== "none" &&
+              laneNames(
+                boardLanes(
+                  columns.flatMap((column) => column.rows.map((row) => row.task)),
+                  grouping,
+                  project.tracker.labels,
+                  project.tracker.groupMembers,
+                ),
+              ).map(({ lane, name }) => (
+                <section
+                  className="tsk-swimlane"
+                  key={`${lane?.group}:${lane?.value}`}
+                  aria-label={name}
+                >
+                  <h2 dir="auto">{name}</h2>
+                  <div className="tsk-board-columns">
+                    {columns.map(({ section, rows, openCount }) => (
+                      <BoardColumn
+                        key={section?.id ?? "none"}
+                        project={project}
+                        section={section}
+                        rows={rows.filter((row) => lane && inLane(row.task, lane))}
+                        count={openCount}
+                        first={false}
+                        last={false}
+                        lane={lane}
+                        bodyOnly
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
           </div>
         ) : null,
       })}

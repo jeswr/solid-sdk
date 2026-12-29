@@ -117,6 +117,7 @@ export const RECORD_MAPPINGS: Readonly<
       text: f("text", "string", `${AS}content`),
       createdAt: time("createdAt", `${AS}published`),
       refersToProposal: sequence("refersToProposal", "iri"),
+      attachments: sequence("attachments", "iri"),
     },
   },
   "action-proposal": {
@@ -150,6 +151,7 @@ export const RECORD_MAPPINGS: Readonly<
     fields: {
       approves: ref("approves"),
       termsDigest: f("termsDigest"),
+      shownDigest: f("shownDigest"),
       expires: time("expires"),
       decision: f("decision"),
       attributedTo: ref("attributedTo", `${PROV}wasAttributedTo`),

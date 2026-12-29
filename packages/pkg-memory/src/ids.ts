@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { createHash } from "node:crypto";
-import type { DatasetCore, Term } from "@rdfjs/types";
+import type { DatasetCore, Quad, Term } from "@rdfjs/types";
 import { DataFactory as df } from "n3";
 import { NS, normalizeLiteral, ReferenceStore as Store, validateTermSafety } from "./rdf.js";
 
@@ -188,28 +189,67 @@ export function canonicalizeAssertionWithLabels(
   options: { maxWork?: number } = {},
 ): { id: string; dataset: Store; labels: Map<string, string> } {
   const normalized = new Store();
-  for (const q of dataset) {
-    for (const t of [q.subject, q.predicate, q.object]) validateTermSafety(t);
-    normalized.addQuad(
-      df.quad(
-        q.subject,
-        q.predicate,
-        q.object.termType === "Literal" ? normalizeLiteral(q.object) : q.object,
-        q.graph,
-      ),
-    );
-  }
+  for (const q of dataset) normalized.addQuad(checkedQuad(q));
   return canonicalizeGraphWithLabels(normalized, options);
 }
+
+/** The per-quad term-safety and literal-parity checks of canonicalization. */
+function checkedQuad(q: Quad): Quad {
+  for (const t of [q.subject, q.predicate, q.object]) validateTermSafety(t);
+  return df.quad(
+    q.subject,
+    q.predicate,
+    q.object.termType === "Literal" ? normalizeLiteral(q.object) : q.object,
+    q.graph,
+  );
+}
+
+/**
+ * Run canonicalization's term-safety and literal-parity checks without
+ * canonicalizing. Linear in the quad count, so it is safe on untrusted input;
+ * canonical labelling itself can be super-polynomial on tied blank nodes.
+ */
+export function validateAssertionTerms(quads: Iterable<Quad>): void {
+  for (const q of quads) checkedQuad(q);
+}
+
+type CanonicalOptions = { maxWork?: number; requiredUniqueNodes?: ReadonlySet<string> };
 
 /** Internal graph comparison preserves RDF terms; only blank-node labels change. */
 export function canonicalizeGraphWithLabels(
   dataset: DatasetCore,
-  {
-    maxWork = 10000,
-    requiredUniqueNodes,
-  }: { maxWork?: number; requiredUniqueNodes?: ReadonlySet<string> } = {},
+  options: CanonicalOptions = {},
 ): { id: string; dataset: Store; labels: Map<string, string> } {
+  const { digest, labels: names } = graphDigest(dataset, options);
+  const skolem = (t: Term): Term =>
+    t.termType === "BlankNode"
+      ? df.namedNode(pkgId("assertion", digest, "node", names.get(t.value) as string))
+      : t;
+  const out = new Store();
+  for (const q of dataset)
+    out.addQuad(
+      df.quad(
+        skolem(q.subject) as typeof q.subject,
+        q.predicate,
+        skolem(q.object) as typeof q.object,
+      ),
+    );
+  return { id: pkgId("assertion", digest), dataset: out, labels: names };
+}
+
+/** The identity and labels of canonicalizeGraphWithLabels, without building the renamed graph. */
+export function graphIdentity(
+  dataset: DatasetCore,
+  options: CanonicalOptions = {},
+): { id: string; labels: Map<string, string> } {
+  const { digest, labels: names } = graphDigest(dataset, options);
+  return { id: pkgId("assertion", digest), labels: names };
+}
+
+function graphDigest(
+  dataset: DatasetCore,
+  { maxWork = 10000, requiredUniqueNodes }: CanonicalOptions,
+): { digest: string; labels: Map<string, string> } {
   if (dataset.size === 0) throw new Error("Empty assertion");
   for (const q of dataset) {
     if (q.graph.termType !== "DefaultGraph")
@@ -225,19 +265,8 @@ export function canonicalizeGraphWithLabels(
         `${[q.subject, q.predicate, q.object].map((t) => termN3(canonical(t), true)).join(" ")} .`,
     )
     .sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
-  const digest = createHash("sha256").update(lines.join("\n")).digest("hex");
-  const skolem = (t: Term): Term =>
-    t.termType === "BlankNode"
-      ? df.namedNode(pkgId("assertion", digest, "node", names.get(t.value) as string))
-      : t;
-  const out = new Store();
-  for (const q of dataset)
-    out.addQuad(
-      df.quad(
-        skolem(q.subject) as typeof q.subject,
-        q.predicate,
-        skolem(q.object) as typeof q.object,
-      ),
-    );
-  return { id: pkgId("assertion", digest), dataset: out, labels: names };
+  return {
+    digest: createHash("sha256").update(lines.join("\n")).digest("hex"),
+    labels: names,
+  };
 }

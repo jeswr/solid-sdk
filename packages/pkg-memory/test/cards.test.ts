@@ -5,12 +5,14 @@ import { DataFactory as df } from "n3";
 import { describe, expect, it } from "vitest";
 import {
   buildNanopublications,
+  CARD_REDACTION,
   containsCardNumber,
   createFactAssertion,
   type Fact,
   findCardNumbers,
   PAYMENT_CARD_BRANDS,
   parseNanopublications,
+  redactCardNumbers,
   serializeNanopublications,
 } from "../src/index.js";
 import { NS } from "../src/rdf.js";
@@ -392,4 +394,21 @@ describe("card number detection", () => {
     const used = process.cpuUsage(started);
     expect((used.user + used.system) / 1000).toBeLessThan(8000);
   }, 60_000);
+});
+
+describe("card number redaction", () => {
+  it("replaces each merged span with the shared marker and keeps the rest verbatim", () => {
+    const text = "Pay 4111 1111 1111 1111 then ４１１１１１１１１１１１１１１１ ok";
+    expect(redactCardNumbers(text)).toEqual({
+      text: `Pay ${CARD_REDACTION} then ${CARD_REDACTION} ok`,
+      count: 2,
+    });
+    expect(redactCardNumbers("no digits here")).toEqual({ text: "no digits here", count: 0 });
+    expect(redactCardNumbers("4111111111111111", "[x]")).toEqual({ text: "[x]", count: 1 });
+  });
+
+  it("uses the same detector as containsCardNumber", () => {
+    for (const text of ["4111.1111.1111.1111", "phone 07700 900123", "12345678901"])
+      expect(redactCardNumbers(text).count > 0).toBe(containsCardNumber(text));
+  });
 });

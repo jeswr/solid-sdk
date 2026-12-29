@@ -20,6 +20,9 @@ npm install github:jeswr/solid-a2a#main
 
 Requires Node.js 24 or newer.
 
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
+
 ## Minimal usage
 
 ```ts
@@ -162,8 +165,11 @@ const protocol = await buildProtocolDocument({
   `{ execution: "worker" }` requires a worker even outside detected Node environments.
   The package does not ship a browser Web Worker entry. Continue to await `validateIntent`
   in every environment.
+- The deterministic NL parser leaves text unresolved when it negates, limits or takes back
+  a request ("do not share", "revoke", "except").
 - The deterministic NL parser reads verbs, ACL modes and recipient markers from the prose
-  only, never from inside a URL.
+  only, never from inside a URL. It lowercases the HTTP or HTTPS scheme of extracted targets
+  and recipients before comparing them, preserving case in paths, queries and fragments.
 - Handshake decoders accept only an http(s) `protocolSource` and `xsd:boolean` flags.
 
 The package-local [SKILL.md](SKILL.md) records validation maintenance and build guidance.

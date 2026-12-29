@@ -1,13 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { createRequire } from "node:module";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ChatClient, type Message, type Room } from "../src/apps/chat/lib/client";
 import { PreferencesStore } from "../src/apps/chat/lib/client/preferences-store";
+import { buildRoom, loadChat, roomIndex, saveChat } from "../src/apps/chat/lib/model";
 import { ChatProvider, type ChatSession, useChat } from "../src/apps/chat/state/chat-context";
+import * as contacts from "../src/apps/chat/state/contacts";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeIdentifierRef, encodeRef } from "../src/lib/refs";
+import { AccountsContext } from "../src/shell/session/accounts-context";
+import type { AccountsContextValue } from "../src/shell/session/accounts-provider";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("@/lib/refs", async () => import("../src/lib/refs"));
@@ -20,6 +26,7 @@ vi.mock("../src/apps/chat/components/chat-app", () => ({
   RoomName: ({ room }: { room: { name: string } }) => room.name,
   ChatFailure: () => h("p", { role: "alert" }, "Can't open this room"),
   ChatEmpty: () => h("p", null, "No conversations yet"),
+  useNarrow: () => false,
 }));
 const routing = vi.hoisted(() => ({
   replace: vi.fn(),
@@ -116,6 +123,7 @@ it("renders untrusted markdown as React text and only safe external links", () =
   expect(html).toContain("<strong>bold</strong>");
   expect(html).toContain('target="_blank" rel="noopener noreferrer nofollow"');
   expect(html).toContain("<blockquote>");
+  expect(html).toContain('<p dir="auto">quote</p>');
   expect(html).toContain("<pre>");
 });
 it("announces incoming messages without announcing history and provides keyboard message menus", async () => {
@@ -265,6 +273,22 @@ it("honours an encoded message reference by paging backwards and focusing the ro
   expect(document.activeElement).toBe(article);
   expect(article?.hasAttribute("data-highlighted")).toBe(true);
 });
+it("never offers a composer for a room in another pod before it is opened, so no send can target it (PR 601 F15)", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const send = vi.spyOn(ChatClient.prototype, "send");
+  const view = await mount(
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomRoute, { reference: encodeRef("https://bob.example/chat/rooms/elsewhere/") }),
+    }),
+  );
+  expect(view.host.querySelector("h1, h2")?.textContent).toBe(
+    "Open a conversation in another pod?",
+  );
+  expect(view.host.textContent).toContain("kept in a pod at bob.example, not in yours");
+  expect(view.host.querySelector("textarea")).toBeNull();
+  expect(send).not.toHaveBeenCalled();
+});
 it("focuses a linked message whose identifier is not in normalized URL form", async () => {
   const pod = createDemoPod({ root: ROOT });
   const client = new ChatClient(pod.fetch, ROOT, ME);
@@ -372,10 +396,15 @@ it("keeps the message notice live region mounted while room metadata is loading"
     }),
   );
   const status = view.host.querySelector(".chat-message-notice");
-  expect(status?.textContent).toContain("This message couldn't be found");
+  expect(status?.textContent).toBe("");
   await act(() => pending.resolve(room));
   expect(view.host.querySelector("h1")?.textContent).toBe("Slow metadata");
   expect(view.host.querySelector(".chat-message-notice")).toBe(status);
+  await vi.waitFor(() =>
+    expect(view.host.querySelector(".chat-past [role=status]")?.textContent).toContain(
+      "This message couldn't be found",
+    ),
+  );
 });
 it("bounds missing-message history loads to four older pages and announces an unavailable target", async () => {
   const pod = createDemoPod({ root: ROOT });
@@ -387,6 +416,8 @@ it("bounds missing-message history loads to four older pages and announces an un
       messages: [],
       next: new Date((options?.before?.getTime() ?? Date.now()) - 7 * 86400000),
     }));
+  // Which days have messages can't be told, so each page is the week before.
+  vi.spyOn(ChatClient.prototype, "dayBefore").mockRejectedValue(new Error("unreadable folder"));
   const view = await mount(
     h(ChatProvider, {
       session: session(pod),
@@ -401,10 +432,18 @@ it("bounds missing-message history loads to four older pages and announces an un
       children: h(RoomView, { url: room.url, messageId: `${room.url}2026/01/01.ttl#absent` }),
     }),
   );
-  expect(view.host.textContent).toContain("This message couldn't be found in the loaded history.");
+  await vi.waitFor(() =>
+    expect(view.host.querySelector(".chat-past [role=status]")?.textContent).toContain(
+      "This message couldn't be found",
+    ),
+  );
   expect(view.host.querySelector(".chat-message-notice")).toBe(notice);
+  // Apart from the week of the message itself, which is read once the way back was given up.
+  const around = Date.parse("2026-02-01");
   const earliest = Math.min(
-    ...loads.mock.calls.map(([, options]) => options?.before?.getTime() ?? Date.now()),
+    ...loads.mock.calls
+      .map(([, options]) => options?.before?.getTime() ?? Date.now())
+      .filter((before) => before > around),
   );
   expect(earliest).toBeGreaterThanOrEqual(Date.now() - 28 * 86400000 - 1000);
   expect(earliest).toBeLessThan(Date.now() - 27 * 86400000);
@@ -465,7 +504,9 @@ it("adds reactions from the compact picker and restores focus on Escape", async 
     "😢",
     "🙏",
     "👀",
+    "",
   ]);
+  expect(choices.at(-1)?.getAttribute("aria-label")).toBe("More emoji");
   await key(choices[0] as Element, "Escape");
   await nextFrame();
   expect(document.querySelector('[role="menu"]')).toBeNull();
@@ -611,6 +652,74 @@ it("hides reaction controls on deleted and pending messages", async () => {
   expect(view.host.querySelector(".chat-reactions")).toBeNull();
   expect(view.host.querySelector('[aria-label="Add reaction"]')).toBeNull();
 });
+it("says a failed message held only in memory was not saved for offline sending", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const failed = {
+    ...message("away"),
+    localId: "away",
+    at: new Date(),
+    room: ROOM,
+    draft: "away",
+    status: "failed" as const,
+  };
+  const render = (unsaved?: true, kept?: true) =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(Timeline, {
+        ...timelineProps,
+        messages: [],
+        outgoing: [{ ...failed, unsaved, kept }],
+      }),
+    });
+  const view = await mount(render());
+  const failure = () => view.host.querySelector(".chat-send-failure span")?.textContent;
+  expect(failure()).toBe("Couldn't send message.");
+  await view.render(render(true));
+  expect(failure()).toBe("Couldn't send message. It wasn't saved for offline sending.");
+  expect(view.host.querySelectorAll(".chat-send-failure button")).toHaveLength(2);
+  await view.render(render(true, true));
+  expect(failure()).toBe("Not sent. It's kept on this device until you retry or discard it.");
+});
+it("says an old queued message waits for Retry, and that a discarded queued one may still arrive (PR 601 F7, F11)", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const pod = createDemoPod({ root: ROOT });
+  const discard = vi.fn();
+  const failed = {
+    ...message("old"),
+    localId: "old",
+    at: new Date(),
+    room: ROOM,
+    draft: "old",
+    status: "failed" as const,
+  };
+  const render = (row: typeof failed & { stale?: true; queueId?: string }) =>
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(Timeline, { ...timelineProps, discard, messages: [], outgoing: [row] }),
+    });
+  const view = await mount(render({ ...failed, stale: true, queueId: "q1" }));
+  expect(view.host.querySelector(".chat-send-failure span")?.textContent).toBe(
+    "Not sent: this message was written over a day ago, and the room may have changed since. Retry sends it to the room as it is now.",
+  );
+  const discardButton = () =>
+    Array.from(view.host.querySelectorAll(".chat-send-failure button")).find(
+      (button) => button.textContent === "Discard",
+    ) as Element;
+  await click(discardButton());
+  expect(discard).toHaveBeenCalledWith(failed.id);
+  const notice = toast.getHistory().at(-1);
+  if (!notice || !("title" in notice)) throw new Error("Missing discard notice");
+  const title = typeof notice.title === "function" ? notice.title() : notice.title;
+  expect(renderToStaticMarkup(h("div", null, title))).toContain(
+    "Message discarded. If another open tab was already sending it, it may still arrive.",
+  );
+  // A row held only in this tab has no other sender: no such notice.
+  const before = toast.getHistory().length;
+  await view.render(render(failed));
+  await click(discardButton());
+  expect(discard).toHaveBeenCalledTimes(2);
+  expect(toast.getHistory()).toHaveLength(before);
+});
 it("composer sends on Enter, preserves Shift+Enter, cancels edits and exposes the last-message shortcut", async () => {
   const pod = createDemoPod({ root: ROOT });
   const edit = vi.fn();
@@ -675,8 +784,8 @@ async function fill(field: HTMLInputElement | HTMLTextAreaElement, value: string
   });
 }
 
-it("rejects external and sibling-pod room routes before making any request", async () => {
-  const fetch = vi.fn();
+it("asks before opening external and sibling-pod rooms, and requests nothing outside the own pod", async () => {
+  const fetch = vi.fn(async (_input: RequestInfo | URL) => new Response(null, { status: 404 }));
   const activeSession = {
     ...session(createDemoPod({ root: ROOT })),
     storageUrl: `${ROOT}alice/`,
@@ -689,10 +798,14 @@ it("rejects external and sibling-pod room routes before making any request", asy
         children: h(RoomRoute, { reference: encodeRef(url) }),
       }),
     );
-    expect(view.host.textContent).toContain(
-      "Opening conversations in other pods arrives with sign-in.",
+    await vi.waitFor(() =>
+      expect(view.host.textContent).toContain("A demo pod can't open conversations in other pods"),
     );
-    expect(fetch).not.toHaveBeenCalled();
+    expect(
+      fetch.mock.calls
+        .map(([input]) => String(input))
+        .filter((at) => !at.startsWith(`${ROOT}alice/`)),
+    ).toEqual([]);
     await view.unmount();
   }
 });
@@ -728,10 +841,16 @@ it("keeps the editor and room drafts through transient refresh errors, recovery 
     await act(() => chat.invalidate());
     expect(view.host.querySelector("textarea")).toBe(field);
     expect(field.value).toBe("My unsent draft");
-    expect(view.host.querySelector('[role="alert"]')).not.toBeNull();
+    // One line says so; the conversation and its field stay.
+    expect(view.host.querySelector(".chat-away")?.textContent).toContain(
+      "Can't reach your storage. Messages you write are kept and sent later.",
+    );
+    expect(view.host.querySelector('[role="alert"]')).toBeNull();
+    expect(field.disabled).toBe(false);
   }
   fail = undefined;
   await act(() => chat.invalidate());
+  expect(view.host.querySelector(".chat-away")).toBeNull();
   expect(view.host.querySelector("textarea")).toBe(field);
   await view.unmount();
   const reopened = await mount(h(ChatProvider, { session: activeSession, children: h(Probe) }));
@@ -755,6 +874,19 @@ it("members' message menus explain write access and never offer edit/delete or t
   const pod = createDemoPod({ root: ROOT });
   const owner = new ChatClient(pod.fetch, ROOT, "https://bob.example/#me");
   const room = await owner.createRoom({ name: "Append only", members: [ME] });
+  const index = await loadChat(pod.fetch, ROOT, roomIndex(room.url));
+  await saveChat(
+    pod.fetch,
+    ROOT,
+    index.url,
+    buildRoom(room.url, {
+      name: "Append only",
+      creator: "https://bob.example/#me",
+      members: [ME],
+      created: new Date(),
+    }),
+    { ifMatch: index.etag as string },
+  );
   const member = new ChatClient(pod.fetch, ROOT, ME);
   await member.send(room.url, "Member message");
   const view = await mount(
@@ -776,6 +908,28 @@ it("members' message menus explain write access and never offer edit/delete or t
   expect(menu.textContent).not.toContain("Delete");
 });
 
+it("opens the edit shortcut on a delivered message before the timeline refetches it", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Shortcut", members: [] });
+  // No change notifications: the timeline only rereads on the 30 s poll, so the delivered
+  // message stays in the outbox while the reader reaches for the shortcut.
+  const { subscribe: _subscribe, ...quiet } = session(pod);
+  const view = await mount(
+    h(ChatProvider, { session: quiet, children: h(RoomView, { url: room.url }) }),
+  );
+  const field = view.host.querySelector("textarea") as HTMLTextAreaElement;
+  await fill(field, "Just delivered");
+  await key(field, "Enter");
+  for (let tick = 0; tick < 100 && view.host.textContent?.includes("Sending…"); tick++)
+    await act(() => new Promise((resolve) => setTimeout(resolve, 5)));
+  expect(view.host.querySelector("article")?.textContent).toContain("Just delivered");
+  expect(view.host.textContent).not.toContain("Sending…");
+  await key(field, "ArrowUp");
+  expect(view.host.querySelector("label")?.textContent).toBe("Edit message");
+  expect(field.value).toBe("Just delivered");
+});
+
 it("advances read receipts only to the newest rendered message, never to the current clock", async () => {
   const pod = createDemoPod({ root: ROOT });
   const client = new ChatClient(pod.fetch, ROOT, ME);
@@ -793,10 +947,6 @@ it("advances read receipts only to the newest rendered message, never to the cur
 it("adds a DM partner with the picker button while preserving input focus until click", async () => {
   const pod = createDemoPod({ root: ROOT });
   await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
-  const tab = [...document.querySelectorAll('[role="tab"]')].find(
-    (node) => node.textContent === "Direct message",
-  ) as HTMLElement;
-  await act(() => tab.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, button: 0 })));
   const input = document.querySelector('[role="combobox"]') as HTMLInputElement;
   await act(() => input.focus());
   await fill(input, "https://bob.example.org/profile/card#me");
@@ -812,14 +962,357 @@ it("adds a DM partner with the picker button while preserving input focus until 
   expect(submit.textContent).toBe("Start direct message");
 });
 
+it("makes a room for two or more people, named after them unless a name is given", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const createRoom = vi.spyOn(ChatClient.prototype, "createRoom");
+  await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+  expect(document.querySelector("label")?.textContent).toBe("To");
+  expect(document.querySelector('[role="tab"]')).toBeNull();
+  const input = document.querySelector('[role="combobox"]') as HTMLInputElement;
+  const submit = document.querySelector('button[type="submit"]') as HTMLButtonElement;
+  expect(submit.disabled).toBe(true);
+  for (const name of ["bob", "carol"]) {
+    await fill(input, `https://${name}.example.org/profile/card#me`);
+    await click(document.querySelector(".su-picker-input button") as HTMLButtonElement);
+  }
+  expect(document.querySelector(".chat-as-room")).toBeNull();
+  const labels = [...document.querySelectorAll("label")].map((node) => node.textContent);
+  expect(labels).toEqual(["To", "Room name (optional)"]);
+  expect(submit.textContent).toBe("Create room");
+  await click(submit);
+  expect(createRoom).toHaveBeenCalledWith({
+    name: expect.stringMatching(/^.+, bob\.example\.org and carol\.example\.org$/),
+    members: [
+      "https://bob.example.org/profile/card#me",
+      "https://carol.example.org/profile/card#me",
+    ],
+  });
+});
+
+it("never names a room after what the person calls somebody in Contacts", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const people = vi.spyOn(contacts, "useContactPeople").mockReturnValue({
+    people: ["dave", "erin"].map((name) => ({
+      webId: `https://${name}.example.org/profile/card#me`,
+      displayName: `${name} (landlord, late)`,
+    })),
+    withoutAccount: [],
+  } as unknown as ReturnType<typeof contacts.useContactPeople>);
+  // Their own profile says who they are; Dave's can't be read.
+  const read = vi.spyOn(ChatClient.prototype, "profile").mockResolvedValue("");
+  vi.spyOn(ChatClient.prototype, "knownName").mockImplementation((webId) =>
+    webId.includes("erin") && read.mock.calls.some(([asked]) => asked === webId)
+      ? "Erin Hall"
+      : undefined,
+  );
+  const createRoom = vi.spyOn(ChatClient.prototype, "createRoom");
+  await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+  const input = document.querySelector('[role="combobox"]') as HTMLInputElement;
+  await act(() => input.focus());
+  for (const name of ["dave", "erin"]) {
+    await fill(input, `${name} (land`);
+    await click(document.querySelector('[role="option"]') as HTMLElement);
+  }
+  await click(document.querySelector('button[type="submit"]') as HTMLButtonElement);
+  const name = createRoom.mock.lastCall?.[0].name;
+  expect(name).toContain("dave.example.org");
+  expect(name).toContain("Erin Hall");
+  expect(name).not.toContain("landlord");
+  people.mockRestore();
+});
+
 it("opens a room with no invitees immediately instead of showing the invite step", async () => {
   const pod = createDemoPod({ root: ROOT });
   await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+  const asRoom = document.querySelector(".chat-as-room") as HTMLButtonElement;
+  expect(asRoom.textContent).toBe("Make it a room, so others can join later");
+  await click(asRoom);
+  const submit = document.querySelector('button[type="submit"]') as HTMLButtonElement;
+  // With nobody else in it, only a name says what it is.
+  expect(submit.disabled).toBe(true);
   const input = document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement;
   await fill(input, "Just me");
   await click(document.querySelector('button[type="submit"]') as HTMLButtonElement);
-  expect(routing.replace).toHaveBeenCalledWith(
-    `/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`,
+  // Opened without asking for a page, so it works offline too.
+  expect(window.location.pathname).toBe(`/chat/r/${encodeRef(`${ROOT}chat/rooms/just-me/`)}`);
+  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Invite link");
+});
+
+it("offers own Edit/Delete in v2 member rooms and explicit Remove message to the owner", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const bobId = "https://bob.example/#me";
+  const owner = new ChatClient(pod.fetch, ROOT, bobId);
+  const room = await owner.createRoom({ name: "Member writes", members: [ME] });
+  const member = new ChatClient(pod.fetch, ROOT, ME);
+  await member.send(room.url, "My message");
+  const view = await mount(
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) }),
   );
-  expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain("Invite people");
+  const log = view.host.querySelector('[role="log"]') as HTMLElement;
+  await key(log, "Home");
+  await nextFrame();
+  await key(log.querySelector("article") as HTMLElement, "Enter");
+  const menu = document.querySelector('[role="menu"]') as HTMLElement;
+  expect(menu.textContent).toContain("Edit");
+  expect(menu.textContent).toContain("Delete");
+  expect(menu.textContent).not.toContain("Remove message");
+  await click(
+    [...menu.querySelectorAll('[role="menuitem"]')].find(
+      (node) => node.textContent === "Delete",
+    ) as HTMLElement,
+  );
+  const ownTitle = document.querySelector('[role="alertdialog"] h2') as HTMLElement;
+  expect(ownTitle.textContent).toBe("Delete message?");
+  await click(
+    [...document.querySelectorAll('[role="alertdialog"] button')].find(
+      (node) => node.textContent === "Cancel",
+    ) as HTMLElement,
+  );
+  expect(ownTitle.textContent).toBe("Delete message?");
+  await view.unmount();
+  const ownerView = await mount(
+    h(ChatProvider, {
+      session: { ...session(pod), webId: bobId },
+      children: h(RoomView, { url: room.url }),
+    }),
+  );
+  const ownerLog = ownerView.host.querySelector('[role="log"]') as HTMLElement;
+  await key(ownerLog, "Home");
+  await nextFrame();
+  await key(ownerLog.querySelector("article") as HTMLElement, "Enter");
+  const ownerMenu = document.querySelector('[role="menu"]') as HTMLElement;
+  expect(ownerMenu.textContent).toContain("Remove message");
+  expect(
+    [...ownerMenu.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent),
+  ).not.toContain("Edit");
+  await click(
+    [...ownerMenu.querySelectorAll('[role="menuitem"]')].find(
+      (node) => node.textContent === "Remove message",
+    ) as HTMLElement,
+  );
+  expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain("Remove message?");
+  await click(
+    [...document.querySelectorAll('[role="alertdialog"] button')].find(
+      (node) => node.textContent === "Remove message",
+    ) as HTMLElement,
+  );
+  expect(ownerView.host.textContent).toContain("Message deleted");
+});
+
+it.each([
+  true,
+  false,
+])("names who was not reached with the link to send them, and says so when their pod is elsewhere: %s", async (samePod) => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const pod = createDemoPod({ root: ROOT });
+  const before = toast.getHistory().length;
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  vi.stubGlobal("location", new URL("https://suite.example/"));
+  try {
+    // A signed-in session can notify people (notifyAgents); demo pods cannot (below).
+    const solid: ChatSession = {
+      mode: "solid",
+      webId: ME,
+      storageUrl: ROOT,
+      displayName: "Alice",
+      fetch: pod.fetch,
+      publicFetch: pod.fetch,
+    };
+    await mount(h(ChatProvider, { session: solid, children: h(NewRoomPage) }));
+    await click(document.querySelector(".chat-as-room") as HTMLElement);
+    await fill(
+      document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
+      "Invited room",
+    );
+    await fill(
+      document.querySelector('[role="combobox"]') as HTMLInputElement,
+      samePod ? `${ROOT}bob/profile#me` : "https://bob.example.org/profile/card#me",
+    );
+    await click(document.querySelector(".su-picker-input button") as HTMLElement);
+    await click(document.querySelector('button[type="submit"]') as HTMLElement);
+    // Creating a room now settles its writes before resolving, so allow the creation to finish.
+    const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement;
+    await vi.waitFor(() => expect(dialog().textContent).toContain("Send them the link"));
+    expect(dialog().textContent).toContain(
+      `Chat couldn't deliver an invitation to ${samePod ? `${ROOT}bob/profile#me` : "https://bob.example.org/profile/card#me"}. Send them this link by email or message.`,
+    );
+    expect(dialog().textContent?.includes("People who use a different pod are asked")).toBe(
+      !samePod,
+    );
+    // The dialog says it all: no second notice on top of it.
+    expect(toast.getHistory()).toHaveLength(before);
+    await click(
+      [...dialog().querySelectorAll("button")].find(
+        (node) => node.textContent === "Copy invite link",
+      ) as HTMLElement,
+    );
+    expect(writeText).toHaveBeenCalledWith(
+      `https://suite.example/chat/r/${encodeRef(`${ROOT}chat/rooms/invited-room/`)}`,
+    );
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+    Reflect.deleteProperty(globalThis, "location");
+  }
+});
+
+it("lets room creation and failure notices finish after unmount, and fences late navigation", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const pending = deferred<Awaited<ReturnType<ChatClient["createRoom"]>>>();
+  const create = vi.spyOn(ChatClient.prototype, "createRoom").mockReturnValue(pending.promise);
+  const view = await mount(h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }));
+  await click(document.querySelector(".chat-as-room") as HTMLElement);
+  await fill(
+    document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
+    "Late room",
+  );
+  await click(document.querySelector('button[type="submit"]') as HTMLElement);
+  // Creation is never cancelled (sst-ndcw F17): unmounting leaves it running to completion.
+  expect(create.mock.calls[0]?.[0]).not.toHaveProperty("signal");
+  await view.unmount();
+  await act(() =>
+    pending.resolve({
+      url: ROOM,
+      name: "Late room",
+      members: [ME],
+      creator: ME,
+      created: undefined,
+      isDirect: false,
+      invitations: [{ webId: "https://foreign.example/#me", delivered: false }],
+    }),
+  );
+  const { toast } = await import("@jeswr/suite-ui");
+  const notice = toast.getHistory().at(-1);
+  if (!notice || !("title" in notice)) throw new Error("Missing detached delivery notice");
+  const title = typeof notice.title === "function" ? notice.title() : notice.title;
+  expect(renderToStaticMarkup(h("div", null, title))).toContain("notify 1 member.");
+  expect(routing.replace).not.toHaveBeenCalled();
+});
+
+it("opens an existing room outside chat/rooms/<slug>/ in the user's pod", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const url = `${ROOT}notes/long-chat/`;
+  const room = vi.spyOn(ChatClient.prototype, "room").mockResolvedValue({
+    url,
+    name: "Long chat",
+    members: [ME],
+    creator: ME,
+    created: undefined,
+    isDirect: false,
+  });
+  const view = await mount(
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomRoute, { reference: encodeRef(url) }),
+    }),
+  );
+  expect(view.host.textContent).not.toContain("This room link isn't valid");
+  expect(view.host.querySelector("h1")?.textContent).toBe("Long chat");
+  expect(room).toHaveBeenCalledWith(url);
+  await view.render(
+    h(ChatProvider, {
+      session: session(pod),
+      children: h(RoomRoute, { reference: encodeRef(`${url}?q=1`) }),
+    }),
+  );
+  expect(view.host.textContent).toContain("This room link isn't valid");
+});
+
+it("tells a non-member why Join is unavailable", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  const owner = new ChatClient(pod.fetch, ROOT, "https://bob.example/#me");
+  const room = await owner.createRoom({ name: "Members only", members: [] });
+  // The demo pod's storage is shared, so leave the owner's joined list to view as a stranger.
+  await owner.leave(room.url);
+  const view = await mount(
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) }),
+  );
+  const prompt = view.host.querySelector(".chat-join") as HTMLElement;
+  expect(prompt.textContent).toContain(
+    "You can't join because this account is not a member of this room. Ask the room creator to add you.",
+  );
+  expect(prompt.textContent).not.toContain("Join this conversation");
+  expect(prompt.querySelector("button")?.disabled).toBe(true);
+});
+
+it.each([
+  [true, 1],
+  [false, 0],
+])("shows a creation's delivery notice only while the same account is active (%s)", async (same, notices) => {
+  const pod = createDemoPod({ root: ROOT });
+  const pending = deferred<Awaited<ReturnType<ChatClient["createRoom"]>>>();
+  vi.spyOn(ChatClient.prototype, "createRoom").mockReturnValue(pending.promise);
+  let active = true;
+  const isActiveAccount = vi.fn(() => active);
+  const accounts = {
+    active: { id: "alice" },
+    sessionVersion: 7,
+    isActiveAccount,
+  } as unknown as AccountsContextValue;
+  const view = await mount(
+    h(
+      AccountsContext,
+      { value: accounts },
+      h(ChatProvider, { session: session(pod), children: h(NewRoomPage) }),
+    ),
+  );
+  await click(document.querySelector(".chat-as-room") as HTMLElement);
+  await fill(
+    document.querySelector('input[placeholder="e.g. Book club"]') as HTMLInputElement,
+    "Switched room",
+  );
+  await click(document.querySelector('button[type="submit"]') as HTMLElement);
+  await view.unmount();
+  active = same;
+  const { toast } = await import("@jeswr/suite-ui");
+  const before = toast.getHistory().length;
+  await act(() =>
+    pending.resolve({
+      url: ROOM,
+      name: "Switched room",
+      members: [ME],
+      creator: ME,
+      created: undefined,
+      isDirect: false,
+      invitations: [{ webId: "https://foreign.example/#me", delivered: false }],
+    }),
+  );
+  expect(toast.getHistory().length - before).toBe(notices);
+  expect(isActiveAccount).toHaveBeenCalledWith("alice", 7);
+});
+
+it("offers Undo after Leave room, which joins the room again", async () => {
+  const { toast } = await import("@jeswr/suite-ui");
+  const pod = createDemoPod({ root: ROOT });
+  const client = new ChatClient(pod.fetch, ROOT, ME);
+  const room = await client.createRoom({ name: "Leaving", members: [] });
+  const view = await mount(
+    h(ChatProvider, { session: session(pod), children: h(RoomView, { url: room.url }) }),
+  );
+  const named = (text: string) =>
+    [...view.host.querySelectorAll("button")].find((node) => node.textContent === text);
+  const options = () => view.host.querySelector('[aria-label="Conversation options"]');
+  await vi.waitFor(() => expect(options()).not.toBeNull());
+  await key(options() as HTMLElement, "Enter");
+  const leave = [...document.querySelectorAll('[role="menuitem"]')].find(
+    (node) => node.textContent === "Leave room",
+  );
+  await click(leave as HTMLElement);
+  await vi.waitFor(() => expect(named("Join room")).toBeDefined());
+  expect((await client.joinedRooms()).map((joined) => joined.url)).not.toContain(room.url);
+  const notice = toast.getHistory().at(-1);
+  if (!notice || !("title" in notice)) throw new Error("Missing leave notice");
+  const title = typeof notice.title === "function" ? notice.title() : notice.title;
+  expect(renderToStaticMarkup(h("div", null, title))).toContain("You left this room");
+  const action = notice.action;
+  if (!action || typeof action !== "object" || !("onClick" in action))
+    throw new Error("Missing toast action");
+  expect(action.label).toBe("Undo");
+  await act(() =>
+    action.onClick({ defaultPrevented: false } as Parameters<typeof action.onClick>[0]),
+  );
+  await vi.waitFor(() => expect(named("Join room")).toBeUndefined());
+  expect((await client.joinedRooms()).map((joined) => joined.url)).toContain(room.url);
 });

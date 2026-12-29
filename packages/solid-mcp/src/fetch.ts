@@ -10,7 +10,7 @@ import {
   RDF_MEDIA_TYPES,
   resourceTitle,
 } from "./content.js";
-import { PodOutput } from "./output.js";
+import { PodOutput, withholdRegistered } from "./output.js";
 import { withPodReadLimits, withPodReadMode } from "./pod-operation.js";
 import { asPodPort, isFetchPodRead, type PodSource } from "./pod-port.js";
 
@@ -38,11 +38,13 @@ export async function fetchDocument(source: PodSource, id: string): Promise<Fetc
     // CSS convert non-RDF documents (Markdown) into empty Turtle.
     const readMethod = pod.read;
     const output = new PodOutput(pod);
+    await withholdRegistered(pod, [target], source);
     const read = await withPodReadMode(
       isFetchPodRead(readMethod) ? "fetch" : "fetch-complete",
       () => output.read(target, {}),
     );
     const finalUrl = requirePodScopedUrl({ podRoot: pod.root }, read.url ?? target);
+    await withholdRegistered(pod, [target, finalUrl], source);
     const response = new Response(
       new ReadableStream<Uint8Array>({
         start(controller) {
@@ -83,6 +85,7 @@ export async function fetchDocument(source: PodSource, id: string): Promise<Fetc
     }
     const { bytes, truncated } = await limitedBody(response);
     result.metadata.truncated = truncated;
+    if (truncated) delete result.metadata.etag;
     if (rdf) {
       // A partial RDF input cannot safely be parsed; empty text is valid Turtle.
       if (truncated) return result;
@@ -107,6 +110,7 @@ export async function fetchDocument(source: PodSource, id: string): Promise<Fetc
         result.metadata.truncated = true;
       }
     }
+    if (result.metadata.truncated) delete result.metadata.etag;
     return result;
   });
 }

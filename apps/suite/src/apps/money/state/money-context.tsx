@@ -1,5 +1,10 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 "use client";
+import type { Category, Transaction } from "@jeswr/solid-money";
 import { toast } from "@jeswr/suite-ui";
 import {
   createContext,
@@ -12,21 +17,33 @@ import {
   useState,
 } from "react";
 import type { PodSession } from "@/lib/session/pod-session";
+import { useDateRefresh } from "@/lib/use-date-format";
+import { localToday } from "../components/format";
 import { ensureSample } from "../demo/sample";
-import { type AccountSummary, listAccounts } from "../lib/data/accounts";
-import { type BudgetFile, loadBudgetHistory } from "../lib/data/budget";
-import { loadCategories } from "../lib/data/categories";
+import type { BudgetTarget } from "../lib/budget/targets";
+import type { AccountSummary } from "../lib/data/accounts";
+import type { BudgetFile } from "../lib/data/budget";
 import { moneyRoot } from "../lib/data/container";
-import { allTransactions, type LedgerFilters, ledgerRows } from "../lib/data/ledger";
-import { loadRules, RulesFileError, type SavedRule } from "../lib/data/rules";
-import type { Category, Range, Transaction } from "../lib/model";
+import type { SavedRule } from "../lib/data/rules";
+import { type ReadProblem, readMoneySnapshot } from "./read-snapshot";
 export interface Snapshot {
+  problems?: ReadProblem[];
+  /** True per area when figures were derived from a partial read. */
+  incomplete?: {
+    transactions: boolean;
+    accounts: boolean;
+    budgets: boolean;
+    categories: boolean;
+  };
   accounts: AccountSummary[];
   transactions: Transaction[];
+  /** IDs of transfers from older apps that name no accounts, so a person has to. */
+  unnamedTransfers?: string[];
   categories: Category[];
   /** Categorisation rules, in priority order. */
   rules: SavedRule[];
   budgets: BudgetFile[];
+  targets?: BudgetTarget[];
   budgetProblem?: unknown;
   /**
    * Why the rules couldn't be loaded, if they couldn't: the file's contents are
@@ -53,7 +70,7 @@ const empty: Snapshot = {
   budgets: [],
 };
 export function MoneyProvider({ session, children }: { session: PodSession; children: ReactNode }) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localToday();
   const [snapshot, setSnapshot] = useState(empty);
   const [status, setStatus] = useState<MoneyState["status"]>("loading");
   const [error, setError] = useState<unknown>();
@@ -72,27 +89,12 @@ export function MoneyProvider({ session, children }: { session: PodSession; chil
     setSaving(pending.current.length > 0);
   }, []);
   const read = useCallback(async () => {
-    const accounts = await listAccounts(session, today);
-    const transactions = await allTransactions(session);
-    const result = await loadCategories(session);
+    const result = await readMoneySnapshot(session, today);
     if (result.upgraded && !upgraded.current) {
       upgraded.current = true;
       toast("Upgraded your categories. Changes will be saved with your next edit.");
     }
-    // A broken rules file must not stop the rest of Money from loading.
-    const rules = await loadRules(session).then(
-      (file) => ({ rules: file.rules, rulesProblem: undefined }),
-      (failure: unknown) => ({
-        rules: [],
-        rulesProblem:
-          failure instanceof RulesFileError ? ("invalid" as const) : ("unavailable" as const),
-      }),
-    );
-    const budgets = await loadBudgetHistory(session).then(
-      (budgets) => ({ budgets, budgetProblem: undefined }),
-      (budgetProblem: unknown) => ({ budgets: [], budgetProblem }),
-    );
-    return { accounts, transactions, categories: result.categories, ...rules, ...budgets };
+    return result;
   }, [session, today]);
   const refresh = useCallback(async () => {
     const request = ++generation.current;
@@ -105,14 +107,13 @@ export function MoneyProvider({ session, children }: { session: PodSession; chil
       await ensureSample(session);
       const next = await read();
       if (!alive.current || request !== generation.current || pending.current.length) return;
-      baseline.current = next;
+      baseline.current = retainUnread(next, baseline.current);
       paint();
       setError(undefined);
-      setStatus(next.accounts.length ? "ready" : "empty");
+      // Same source as `mutate`: retained accounts still count as data on screen.
+      setStatus(baseline.current.accounts.length ? "ready" : "empty");
     } catch (failure) {
       if (alive.current && request === generation.current && !pending.current.length) {
-        baseline.current = empty;
-        paint();
         setError(failure);
         setStatus("error");
       }
@@ -171,7 +172,7 @@ export function MoneyProvider({ session, children }: { session: PodSession; chil
         try {
           const next = await read();
           if (alive.current && request === generation.current) {
-            baseline.current = next;
+            baseline.current = retainUnread(next, baseline.current);
             setStatus(baseline.current.accounts.length ? "ready" : "empty");
             setError(undefined);
           }
@@ -198,25 +199,56 @@ export function MoneyProvider({ session, children }: { session: PodSession; chil
   return <Context value={value}>{children}</Context>;
 }
 export function useMoney() {
+  useDateRefresh();
   const value = useContext(Context);
   if (!value) throw new Error("MoneyProvider is required");
   return value;
 }
 export const useAccounts = () => useMoney().accounts;
 export const useCategories = () => useMoney().categories;
-export function useTransactions(
-  account: AccountSummary | undefined,
-  range: Range,
-  filters: LedgerFilters = {},
-) {
-  const money = useMoney();
+/** Keep the last readable version visible until the failed document can be re-read. */
+function retainUnread(next: Snapshot, previous: Snapshot): Snapshot {
+  const failed = (id: string) => next.problems?.some((problem) => problem.url === id.split("#")[0]);
   return {
-    status: money.status,
-    error: money.error,
-    refresh: money.refresh,
-    transactions:
-      account && range.start <= range.end
-        ? ledgerRows(account, money.transactions, range, filters, money.categories)
-        : [],
+    ...next,
+    accounts: [...next.accounts, ...previous.accounts.filter((row) => failed(row.id))],
+    transactions: [...next.transactions, ...previous.transactions.filter((row) => failed(row.id))],
+    unnamedTransfers: [
+      ...(next.unnamedTransfers ?? []),
+      ...(previous.unnamedTransfers ?? []).filter(failed),
+    ],
+    budgets: [
+      ...next.budgets,
+      ...previous.budgets.filter(
+        (row) =>
+          next.budgetProblem ||
+          next.problems?.some((problem) => problem.url.endsWith(`/budgets/${row.month}.ttl`)),
+      ),
+    ],
+    categories: next.problems?.some((problem) => problem.kind === "categories")
+      ? previous.categories
+      : next.categories,
+    // Rules that could not be read must never be applied to transactions.
+    rules: next.rules,
+  };
+}
+
+/** Which figure families are derived from a partial or stale read right now. */
+export function useIncompleteFigures() {
+  const { incomplete, status } = useMoney();
+  const stale = status === "error";
+  return {
+    balances: stale || !!(incomplete?.transactions || incomplete?.accounts),
+    reports:
+      stale || !!(incomplete?.transactions || incomplete?.accounts || incomplete?.categories),
+    // Budget currencies come from accounts and envelopes from categories.
+    budgets:
+      stale ||
+      !!(
+        incomplete?.transactions ||
+        incomplete?.budgets ||
+        incomplete?.accounts ||
+        incomplete?.categories
+      ),
   };
 }

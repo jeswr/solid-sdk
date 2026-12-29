@@ -1,0 +1,34 @@
+{
+  "x-authored-by": "AUTHORED-BY Claude Opus 5.5 (store/v1.1: gate attribution terms, PR 885 review)",
+  "@context": [
+    "https://w3id.org/jeswr/awp/context/store/v1",
+    {
+      "@version": 1.1,
+      "@protected": true,
+      "recordMessage": {
+        "@id": "https://w3id.org/jeswr/awp#recordMessage",
+        "@type": "@id"
+      },
+      "recordMessageDigest": "https://w3id.org/jeswr/awp#recordMessageDigest",
+      "recordActionId": {
+        "@id": "https://w3id.org/jeswr/awp#recordAction",
+        "@type": "@id"
+      },
+      "recordActionDigest": "https://w3id.org/jeswr/awp#recordActionDigest",
+      "recordDigestBasis": {
+        "@id": "https://w3id.org/jeswr/awp#recordDigestBasis",
+        "@type": "@id"
+      },
+      "recordRule": "https://w3id.org/jeswr/awp#recordRule",
+      "recordAppliedRule": {
+        "@id": "https://w3id.org/jeswr/awp#recordAppliedRule",
+        "@type": "@id"
+      },
+      "recordAppliedRuleId": "https://w3id.org/jeswr/awp#recordAppliedRuleId",
+      "recordConfiguration": {
+        "@id": "https://w3id.org/jeswr/awp#recordConfiguration",
+        "@type": "@id"
+      }
+    }
+  ]
+}

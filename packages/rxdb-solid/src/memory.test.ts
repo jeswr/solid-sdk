@@ -138,6 +138,7 @@ describe.each(["solid", "lws"] as const)("StorageClient adapter (%s)", (protocol
     } as const;
     async function database() {
       const db = await createRxDatabase({
+        multiInstance: false, // Each replica has its own in-memory database.
         name: `adapter${Math.random().toString(36).slice(2)}`,
         storage: getRxStorageMemory(),
       });

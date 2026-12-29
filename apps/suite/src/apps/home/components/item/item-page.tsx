@@ -1,5 +1,7 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Fable 5.2
 "use client";
 import {
   Button,
@@ -14,23 +16,28 @@ import {
   type TypedViewData,
   toast,
 } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppHeading } from "@/shell/app-frame";
+import { ShellLink } from "@/shell/shell-link";
 import { typedViewData } from "../../../../components/typed-view-data";
 import { decodeRef } from "../../../../lib/refs";
+import { DEMO_CONNECTOR } from "../../lib/connect/catalogue";
+import { isDemoImport } from "../../lib/connect/demo";
 import { classificationForType } from "../../lib/model/classify";
 import { DOMAINS, UNCATEGORISED } from "../../lib/model/domains";
-import { identitiesIn, provenanceOf } from "../../lib/model/provenance";
-import { inStorage } from "../../lib/model/rdf";
+import { inStorage, primarySubject } from "../../lib/model/rdf";
+import { useConnectors } from "../../state/connectors";
 import { asOfTime, itemActions, itemHref, itemTitle, relativeTime } from "../../state/presentation";
 import { domainStore } from "../../state/use-domain-items";
+import { useProvenance } from "../../state/use-provenance";
+import { DemoDataBadge } from "../connect/shared";
 import { useHomeSession } from "../home-app";
 import { domainHref } from "../home-sidebar";
 import { type ItemRead, ItemReadError, readExternalProfile, readItem } from "./data";
 import { DetailView } from "./detail-view";
 import { EditForm } from "./edit-form";
+import { LargeFile, largeFileSize } from "./large-file";
 import { openShare } from "./open-share";
 import { itemShortcut } from "./shortcuts";
 import { useItemActions } from "./use-item-actions";
@@ -47,6 +54,7 @@ function reference(value: string | null): string | undefined {
 }
 export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string }) {
   const session = useHomeSession();
+  const [connections] = useConnectors(session.webId);
   const router = useRouter();
   const query = useSearchParams();
   const url = reference(itemRef);
@@ -75,12 +83,17 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
       setAdvanced(false);
     }
   }, []);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: explicit retry reloads the resource
+  // An expired session comes back as a new object for the same account. Only a different account
+  // or storage replaces the page, so an edit in progress stays while the person signs in again.
+  const latest = useRef(session);
+  latest.current = session;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the account's identity, not its session object; explicit retry reloads the resource
   useEffect(() => {
     const controller = new AbortController();
     let live = true;
     setState({});
     async function load() {
+      const session = latest.current;
       if (!url) {
         setState({ error: 404 });
         return;
@@ -94,9 +107,23 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
       }
       try {
         const snapshot = domainStore(session).getSnapshot();
-        const cached = snapshot.items.find(
-          (item) => item.url === url && (!subject || item.subject.value === subject),
-        );
+        const candidates = snapshot.items.filter((item) => item.url === url);
+        // A link without `s` means the document's primary subject online and offline.
+        // Card order is by title/date and does not determine the resource's primary record.
+        const cachedSubject =
+          subject ??
+          (external
+            ? session.webId
+            : candidates[0]?.dataType?.id === "files"
+              ? candidates[0].subject.value
+              : candidates[0] && primarySubject(candidates[0].dataset, url)?.value);
+        // The Identity and Contact details cards share the profile's URL and subject: the
+        // link's `view` says which one was opened, whichever sorts first.
+        const sameSubject = candidates.filter((item) => item.subject.value === cachedSubject);
+        const cached =
+          sameSubject.find(
+            (item) => (item.dataType?.id === "contact-details") === contactDetails,
+          ) ?? sameSubject[0];
         let read: ItemRead;
         const offline = !navigator.onLine;
         if (offline && cached)
@@ -145,7 +172,18 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
       live = false;
       controller.abort();
     };
-  }, [url, subject, session, version, contactDetails]);
+  }, [url, subject, session.webId, session.storageUrl, version, contactDetails]);
+  // What the earlier session could not read, the new one can.
+  const unread = useRef(true);
+  unread.current = !state.read;
+  const loadedWith = useRef(session);
+  useEffect(() => {
+    const { webId, storageUrl } = loadedWith.current;
+    const replaced = loadedWith.current !== session;
+    loadedWith.current = session;
+    if (replaced && unread.current && webId === session.webId && storageUrl === session.storageUrl)
+      setVersion((value) => value + 1);
+  }, [session]);
   useEffect(() => {
     if (online && state.cached) setVersion((value) => value + 1);
   }, [online, state.cached]);
@@ -177,15 +215,11 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
   }, [state.read]);
   const read = state.read;
   const title = read ? itemTitle(read.item) : "Item";
-  const provenance =
-    read &&
-    provenanceOf(read.item.dataset, read.item.subject, read.item.containerUrl, {
-      storage: session.storageUrl,
-      userWebId: session.webId,
-      // The same names the Home card resolves, so the card and this page agree.
-      identities: identitiesIn(read.item.dataset, read.item.subject),
-    });
+  const provenance = useProvenance(read?.item, session);
   const source = actions.find((action) => action.id === "source");
+  const demo = provenance?.demo || (read && isDemoImport(read.item.url, connections));
+  const onlyDemo =
+    provenance?.demo && provenance.kind === "source" && provenance.label === DEMO_CONNECTOR.label;
   const copy = async () => {
     try {
       if (read) {
@@ -200,9 +234,9 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
   };
   return (
     <div className="hm-item-page">
-      <Link href={domainHref(entry.id)} className="hm-item-back">
+      <ShellLink href={domainHref(entry.id)} className="hm-item-back">
         {entry.label}
-      </Link>
+      </ShellLink>
       <AppHeading>
         {read ? title : state.error === 404 ? "This item isn't here any more" : "Item"}
       </AppHeading>
@@ -220,11 +254,15 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
         <LoadingSkeleton preset="detail" label="Loading item" />
       ) : (
         <>
-          {provenance?.kind === "you" ? (
-            <p className="hm-you">Added by you</p>
-          ) : (
-            <ProvenanceBadge source={provenance?.label ?? "source"} />
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {demo ? <DemoDataBadge /> : null}
+            {!onlyDemo &&
+              (provenance?.kind === "you" ? (
+                <p className="hm-you">Added by you</p>
+              ) : (
+                <ProvenanceBadge className="hm-provenance" source={provenance?.label ?? "source"} />
+              ))}
+          </div>
           {!online || state.cached ? (
             <p role="status">
               Showing saved copies
@@ -248,7 +286,7 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
               ]}
             />
             <Button asChild variant="outline">
-              <Link href={openShare(read.item.url)}>Share</Link>
+              <ShellLink href={openShare(read.item.url)}>Share</ShellLink>
             </Button>
             {source ? (
               <Button variant="outline" asChild>
@@ -295,7 +333,12 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
                   onCancel={() => setEditing(false)}
                 />
               ) : (
-                <DetailView data={state.view} />
+                <>
+                  {read.binary && read.body === undefined ? (
+                    <LargeFile read={read} session={session} online={online} />
+                  ) : null}
+                  <DetailView data={state.view} />
+                </>
               )}
               <WhoCanSee
                 url={read.item.url}
@@ -334,7 +377,13 @@ export function ItemPage({ domain, itemRef }: { domain: string; itemRef: string 
                 </div>
                 <div>
                   <dt>Size</dt>
-                  <dd>{state.cached ? "Unknown" : `${read.size.toLocaleString()} bytes`}</dd>
+                  <dd>
+                    {state.cached
+                      ? "Unknown"
+                      : read.binary && read.body === undefined
+                        ? largeFileSize(read)
+                        : `${(read.size ?? 0).toLocaleString()} bytes`}
+                  </dd>
                 </div>
                 <div>
                   <dt>Source</dt>

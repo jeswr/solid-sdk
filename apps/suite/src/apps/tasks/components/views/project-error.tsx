@@ -2,7 +2,8 @@
 "use client";
 import { Button, ErrorState } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
-import { classifyError } from "../../lib/model/errors";
+import { classifyError, ProjectFolderError } from "../../lib/model/errors";
+import { ProjectFolderChanged } from "./project-folder-changed";
 
 /** A project read can be retried even when the shared error category has no Retry action. */
 export function ProjectError({
@@ -14,6 +15,7 @@ export function ProjectError({
   retry: () => void;
   children?: ReactNode;
 }) {
+  if (error instanceof ProjectFolderError) return <ProjectFolderChanged error={error} />;
   return (
     <ErrorState error={classifyError(error)}>
       {children}

@@ -3,7 +3,7 @@
  * vCard (RFC 6350) import/export for the Contacts app.
  *
  * **Why a focused in-repo (de)serialiser, not a dependency.** The fields the
- * Contacts app stores (`FN` / `EMAIL` / `TEL` / `NOTE`) are a small,
+ * Contacts app stores (`FN` / `ORG` / `EMAIL` / `TEL` / `NOTE`) are a small,
  * well-specified slice of RFC 6350. A hand-written parser/serialiser for *this
  * slice* — with correct line-unfolding and value-escaping — is smaller and
  * safer to review than pulling a general vCard library (and its transitive
@@ -15,7 +15,7 @@
  * and writes.
  */
 import type { Contact } from "./contacts.js";
-import { foldContentLine } from "./line-fold.js";
+import { foldContentLine, splitContentLine } from "./line-fold.js";
 
 /** Escape a vCard TEXT value (RFC 6350 §3.4): backslash, comma, semicolon, newline. */
 function escapeText(value: string): string {
@@ -72,7 +72,7 @@ function unescapeText(value: string): string {
 
 /**
  * Unfold raw text into logical lines. Joins the two continuation forms seen in
- * `.vcf` files: RFC 6350 folding (a line starting with space/tab) and vCard 3.0
+ * `.vcf` files: RFC 6350 folding (a line starting with space/tab) and vCard 2.1/3.0
  * QUOTED-PRINTABLE soft line-breaks (a line ending in `=`, where the next line
  * continues the encoded run with no leading space).
  */
@@ -93,9 +93,9 @@ function unfold(text: string): string[] {
     } else {
       lines.push(line);
     }
-    // A trailing `=` on an ENCODING=QUOTED-PRINTABLE line means "continue".
+    // A trailing `=` only continues a quoted-printable value.
     const tail = lines[lines.length - 1] ?? "";
-    qpOpen = /quoted-printable/i.test(tail) && tail.endsWith("=");
+    qpOpen = tail.endsWith("=") && isQuotedPrintable(splitContentLine(tail));
   }
   return lines;
 }
@@ -144,33 +144,9 @@ function decodeQuotedPrintable(value: string, charset?: string): string {
   }
 }
 
-/**
- * Split a content line into property name (upper, sans params), the raw value,
- * and the (lower-cased) parameter segment so callers can honour `ENCODING`.
- */
-function splitLine(line: string): { name: string; params: string; value: string } | undefined {
-  const idx = line.indexOf(":");
-  if (idx < 0) return undefined;
-  const namePart = line.slice(0, idx);
-  const value = line.slice(idx + 1);
-  const segs = namePart.split(";");
-  // A property may carry a group prefix (`item1.EMAIL`); the actual property is
-  // the segment after the last `.`. Strip it so grouped exports still match.
-  const nameToken = segs[0].trim();
-  const name = (nameToken.includes(".") ? nameToken.slice(nameToken.lastIndexOf(".") + 1) : nameToken).toUpperCase();
-  // Keep the parameter segment in its original case; callers match case-
-  // insensitively only on the parameter names/known values they care about.
-  const params = segs.slice(1).join(";");
-  return { name, params, value };
-}
-
-/** Decode a property value per its parameters (quoted-printable + charset). */
-function decodeValue(value: string, params: string): string {
-  if (/quoted-printable/i.test(params)) {
-    const charset = /charset=([^;]+)/i.exec(params)?.[1];
-    return decodeQuotedPrintable(value, charset);
-  }
-  return value;
+function isQuotedPrintable(line: ReturnType<typeof splitContentLine>): boolean {
+  return line?.flags.has("QUOTED-PRINTABLE") === true ||
+    line?.params.get("ENCODING")?.toUpperCase() === "QUOTED-PRINTABLE";
 }
 
 // ── export ───────────────────────────────────────────────────────────────
@@ -185,6 +161,7 @@ function vcardBlock(contact: Contact): string[] {
   const family = parts.length > 1 ? parts[parts.length - 1] : "";
   const given = parts.length > 1 ? parts.slice(0, -1).join(" ") : parts[0] ?? "";
   lines.push(foldContentLine(`N:${escapeText(family)};${escapeText(given)};;;`));
+  if (contact.organization?.trim()) lines.push(foldContentLine(`ORG:${escapeText(contact.organization)}`));
   if (contact.email) lines.push(foldContentLine(`EMAIL:${escapeText(contact.email)}`));
   // vCard 4.0 TEL defaults to a URI value type; free-form numbers (with spaces)
   // are not valid URIs, so declare VALUE=text to keep them verbatim.
@@ -227,6 +204,9 @@ export function importVCard(text: string): Contact[] {
   let fn: string | undefined;
   let nFamily: string | undefined;
   let nGiven: string | undefined;
+  let seenOrg = false;
+  let organization: string | undefined;
+  let units: string | undefined;
   let email: string | undefined;
   let phone: string | undefined;
   let note: string | undefined;
@@ -241,19 +221,24 @@ export function importVCard(text: string): Contact[] {
       fn: (name ?? "").trim(),
       email,
       phone,
-      note,
+      organization,
+      note: [note, units].filter(Boolean).join("\n") || undefined,
     });
   };
 
   for (const line of unfold(text)) {
-    const parsed = splitLine(line);
+    const parsed = splitContentLine(line);
     if (!parsed) continue;
-    const { name, params } = parsed;
-    const value = decodeValue(parsed.value, params);
+    // Strip the optional group prefix in properties such as item1.EMAIL.
+    const name = parsed.name.slice(parsed.name.lastIndexOf(".") + 1);
+    const value = isQuotedPrintable(parsed)
+      ? decodeQuotedPrintable(parsed.value, parsed.params.get("CHARSET"))
+      : parsed.value;
 
     if (name === "BEGIN" && value.trim().toUpperCase() === "VCARD") {
       inCard = true;
-      fn = nFamily = nGiven = email = phone = note = undefined;
+      seenOrg = false;
+      fn = nFamily = nGiven = organization = units = email = phone = note = undefined;
       continue;
     }
     if (name === "END" && value.trim().toUpperCase() === "VCARD") {
@@ -272,6 +257,16 @@ export function importVCard(text: string): Contact[] {
         const segs = splitStructured(value);
         nFamily = unescapeText(segs[0] ?? "").trim() || undefined;
         nGiven = unescapeText(segs[1] ?? "").trim() || undefined;
+        break;
+      }
+      case "ORG": {
+        if (seenOrg) break;
+        seenOrg = true;
+        // Match the DAV bridge. Split before unescaping literal semicolons.
+        const [org, ...parts] = splitStructured(value).map((part) => unescapeText(part).trim());
+        organization = org || undefined;
+        const departments = parts.filter(Boolean).join(" — ");
+        if (departments) units = `Organization: ${departments}`;
         break;
       }
       case "EMAIL":

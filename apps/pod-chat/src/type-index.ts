@@ -23,7 +23,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
-import { ResourceWriteError } from "./errors.js";
+import { PodChatError, ResourceWriteError, TypeIndexNotPrivateError } from "./errors.js";
 import { readRdf, writeRdf } from "./rdf-io.js";
 import { NS, RDF_TYPE } from "./vocab.js";
 
@@ -181,25 +181,44 @@ async function createIndexDocument(indexUrl: string, fetchImpl?: typeof fetch): 
 /**
  * Ensure every desired registration exists in the user's type index.
  *
- * Prefers the private index; falls back to the public one; bootstraps
- * `settings/privateTypeIndex.ttl` under the pod root — and links it from the
- * profile — when neither exists. Idempotent: existing registrations are left
- * untouched.
+ * Uses the PRIVATE index only: chat rooms are private data, and registering
+ * their container in a public index would publish where they are. When the
+ * profile links no private index it bootstraps
+ * `settings/privateTypeIndex.ttl` under the pod root and links it from the
+ * profile. That link is a write to the profile document, which is only
+ * possible when the WebID lives inside the pod: for a WebID hosted elsewhere
+ * the call rejects with a {@link PodChatError} BEFORE creating anything, so no
+ * unlinked index document is left behind. Idempotent: existing registrations
+ * are left untouched.
  *
- * @param fetchImpl - test-only override; **omit in production** so the
- *   auth-patched global fetch runs.
+ * An "unlisted" index is not access-controlled by being unlisted. So before it is linked from the
+ * profile or given registrations, `verifyOwnerOnly` must show it to be the owner's alone; a
+ * refusal or a failure to tell rejects with {@link TypeIndexNotPrivateError} and records nothing.
+ *
+ * @param fetchImpl - pod-auth's `auth.fetch` for authenticated pod access; defaults to public global fetch.
  */
 export async function ensureTypeRegistrations(opts: {
   webId: string;
   podRoot: string;
   registrations: DesiredRegistration[];
+  /** Resolves true only when the URL's effective access is shown to be the owner's alone. */
+  verifyOwnerOnly: (url: string) => Promise<boolean>;
   fetchImpl?: typeof fetch;
 }): Promise<EnsureRegistrationsResult> {
-  const { webId, podRoot, registrations, fetchImpl } = opts;
+  const { webId, podRoot, registrations, fetchImpl, verifyOwnerOnly } = opts;
+  const assertPrivate = async (url: string) => {
+    let cause: unknown;
+    const shown = await verifyOwnerOnly(url).catch((error: unknown) => {
+      cause = error;
+      return false;
+    });
+    if (shown !== true) throw new TypeIndexNotPrivateError(url, { cause });
+  };
 
   const { dataset: profileDs, etag: profileEtag } = await readRdf(webId, fetchImpl);
   const links = typeIndexLinks(webId, profileDs);
-  let indexUrl = links.privateIndex ?? links.publicIndex;
+  // Never `?? links.publicIndex`: that would advertise a private container publicly.
+  let indexUrl = links.privateIndex;
   let bootstrapped = false;
 
   // Read the advertised index. An advertised-but-missing index (404/410 — a
@@ -220,8 +239,17 @@ export async function ensureTypeRegistrations(opts: {
   }
 
   if (!indexUrl) {
+    // Linking the new index means writing the profile document. The session's credentials
+    // reach only the pod, so check first instead of creating an index nothing will link.
+    const root = podRoot.endsWith("/") ? podRoot : `${podRoot}/`;
+    if (!documentUrl(webId).startsWith(root)) {
+      throw new PodChatError(
+        "Your WebID profile is outside this pod, so Chat cannot link a private Type Index from it. Add a solid:privateTypeIndex link to your profile, then try again.",
+      );
+    }
     indexUrl = new URL("settings/privateTypeIndex.ttl", podRoot).toString();
     await createIndexDocument(indexUrl, fetchImpl);
+    await assertPrivate(indexUrl);
     const anchor = new ProfileTypeIndexAnchor(webId, profileDs, DataFactory);
     anchor.privateIndex = indexUrl;
     await writeRdf(documentUrl(webId), profileDs, { etag: profileEtag, fetchImpl });
@@ -249,6 +277,7 @@ export async function ensureTypeRegistrations(opts: {
   }
 
   if (added > 0) {
+    if (!bootstrapped) await assertPrivate(indexUrl);
     await writeRdf(indexUrl, dataset, { etag: indexEtag, fetchImpl, prefixes: INDEX_PREFIXES });
   }
   return { indexUrl, added, bootstrapped };

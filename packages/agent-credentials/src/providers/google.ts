@@ -18,6 +18,7 @@ import {
   parseRfc3339,
   type SourceResult,
   tokenFor,
+  validWindow,
 } from "./common.js";
 import type { Slot } from "./time.js";
 
@@ -66,6 +67,7 @@ export async function googleFreeBusy(
     for (const id of input.calendarIds) out.set(id, failure(status, reason));
     return out;
   };
+  if (!validWindow(input.window)) return failAll("blocked", "Invalid calendar window");
   if (input.calendarIds.length > GOOGLE_MAX_CALENDARS)
     return failAll("blocked", `more than ${GOOGLE_MAX_CALENDARS} Google calendars in one account`);
   let parsed: z.infer<typeof responseSchema>;

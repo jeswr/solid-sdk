@@ -14,7 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { toast } from "sonner";
+import { toast } from "@jeswr/suite-ui";
 import { allowInsecureLoopback } from "@/lib/auth-environment";
 import { PopupLoginController } from "@/lib/popup-login";
 import { fetchProfile, type PodProfile } from "@/lib/profile";
@@ -58,7 +58,9 @@ export function clearLegacyCredentials(): void {
   } catch {
     /* Unavailable storage. */
   }
-  for (const key of ["solid-pod-manager:active-webid", "solid:recent-accounts"]) {
+  // "solid:recent-accounts" (the old account list) is left alone: on the shared GitHub Pages
+  // origin it belongs to Solid Issues, and it never held credentials.
+  for (const key of ["solid-pod-manager:active-webid"]) {
     try {
       localStorage.removeItem(key);
     } catch {
@@ -102,6 +104,7 @@ export function SessionProvider({
   const [status, setStatus] = useState<Status>("loading");
   const [profile, setProfile] = useState<PodProfile>();
   const [activeStorage, setActiveStorage] = useState<string>();
+  const [issueAssignments, setIssueAssignments] = useState<IssueAssignmentAnnouncer>();
   const [recentAccounts, setRecentAccounts] = useState<SignInRecentAccount[]>([]);
   const [recentProviders, setRecentProviders] = useState<string[]>([]);
   const [pending, setPending] = useState<Pending>(null);
@@ -113,6 +116,7 @@ export function SessionProvider({
   const reset = useCallback(() => {
     readCache.clearAll();
     setProfile(undefined);
+    setIssueAssignments(undefined);
     setActiveStorage(undefined);
     setPending(null);
     setStatus("logged-out");
@@ -147,6 +151,22 @@ export function SessionProvider({
     // Storage authority comes from the core's verified identity, even if public profile metadata changes.
     setProfile({ ...loaded, storages: [...identity.storages] });
     setActiveStorage(identity.storages[0]);
+    const epoch = generation.current;
+    const auth = coreRef.current;
+    const active = () => mounted.current && generation.current === epoch;
+    // A fresh transport scopes discovery to this session. If logout occurs
+    // during discovery, never POST under the next user's identity.
+    setIssueAssignments(new IssueAssignmentAnnouncer({
+      actorWebId: webId,
+      ownStorageRoots: [...identity.storages],
+      fetchImpl: async (input, init) => {
+        if (!auth || !active()) throw new Error("Session changed");
+        return auth.fetch(input, init);
+      },
+      onError: (message) => {
+        if (active()) toast.warning(`Issue saved. ${message}`);
+      },
+    }));
     setStatus("logged-in");
   }, []);
 
@@ -375,17 +395,6 @@ export function SessionProvider({
     setAttempt((value) => value + 1);
   }, []);
   const webId = profile?.webId;
-  const issueAssignments = useMemo(
-    () =>
-      status === "logged-in" && webId
-        ? new IssueAssignmentAnnouncer({
-            actorWebId: webId,
-            fetchImpl: core?.fetch ?? publicFetch,
-            onError: (message) => toast.error(message),
-          })
-        : undefined,
-    [status, webId, core],
-  );
   const session: Session = {
     sourceFetch,
     podFetch: core?.fetch ?? publicFetch,

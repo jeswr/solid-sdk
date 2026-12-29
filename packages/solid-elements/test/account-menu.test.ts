@@ -107,6 +107,27 @@ describe("<jeswr-account-menu>", () => {
     expect(pointerRemoves.length).toBeGreaterThanOrEqual(1);
   });
 
+  it.each(["Escape", "disconnect"])("closes the menu on %s", async (action) => {
+    const el = await mount({ name: "Ada" });
+    const trigger = el.shadowRoot?.querySelector<HTMLButtonElement>(
+      ".trigger",
+    ) as HTMLButtonElement;
+    trigger.click();
+    await el.updateComplete;
+    const item = el.shadowRoot?.querySelector<HTMLButtonElement>(".item") as HTMLButtonElement;
+    item.focus();
+    expect(el.shadowRoot?.activeElement).toBe(item);
+    if (action === "Escape")
+      item.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    else {
+      el.remove();
+      document.body.appendChild(el);
+    }
+    await el.updateComplete;
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    if (action === "Escape") expect(el.shadowRoot?.activeElement).toBe(trigger);
+  });
+
   it("emits sign-out on the sign-out action and closes", async () => {
     const el = await mount({ name: "Ada" });
     el.shadowRoot?.querySelector<HTMLButtonElement>(".trigger")?.click();

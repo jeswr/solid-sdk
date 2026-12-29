@@ -3,10 +3,12 @@
 import { useRecentActivity } from "@/components/use-activity";
 import { ActivityFeed, ActivityEmpty } from "@/components/activity-feed";
 import { ErrorState } from "@/components/states";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Skeleton,
+} from "@jeswr/suite-ui";
 
 export default function ActivityPage() {
-  const { data, loading, error } = useRecentActivity(50);
+  const { data, loading, error, reload } = useRecentActivity(50);
 
   return (
     <div className="flex flex-col gap-6">
@@ -20,7 +22,7 @@ export default function ActivityPage() {
       </header>
 
       {error ? (
-        <ErrorState error={error} />
+        <ErrorState error={error} onRetry={reload} />
       ) : loading ? (
         <ul className="flex flex-col gap-2">
           {Array.from({ length: 6 }).map((_, i) => (

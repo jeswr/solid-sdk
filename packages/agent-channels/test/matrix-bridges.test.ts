@@ -3,7 +3,8 @@
 import { canonicalJson, digestBytes } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import { capabilityToTurtle } from "../src/capability.js";
-import { encodeEventContent } from "../src/envelope.js";
+import { encodeEnvelope, encodeEventContent } from "../src/envelope.js";
+import { ChannelParseError } from "../src/errors.js";
 import { createMatrixSend, type MatrixSendOptions } from "../src/matrix/send.js";
 import {
   describeMatrixBridge,
@@ -28,6 +29,48 @@ import { bridgedSync, bridgeGhosts, bridgeState } from "./fixtures/matrix-bridge
 import { account, at, limits, message, signed, verifyMessage } from "./fixtures/signed.js";
 
 const channels = ["signal", "whatsapp"] as const;
+
+it.each([
+  ["state", 20],
+  ["timeline", 20],
+  ["state", 20_000],
+  ["timeline", 20_000],
+])("keeps a too-deep %s bridge hint unresolved at depth %i for later events", async (location, depth) => {
+  const state = bridgeState("signal");
+  const deep = {
+    ...state,
+    content: { ...state.content, deep: "DEEP" },
+  };
+  const cipher = { ...event("$encrypted"), type: "m.room.encrypted" };
+  const { compactJws } = signed();
+  const carrier = event("$carrier", {
+    msgtype: "m.text",
+    body: "signed",
+    ...encodeEventContent(compactJws),
+  });
+  const r = reader([
+    direct,
+    new Response(
+      JSON.stringify(
+        bridgedSync(
+          location === "timeline"
+            ? [event("$before"), deep, event(), cipher, carrier]
+            : [event(), cipher, carrier],
+          location === "state" ? [deep] : [],
+        ),
+      ).replace('"DEEP"', `${'{"a":'.repeat(depth)}0${"}".repeat(depth)}`),
+    ),
+  ]);
+  const page = await r.binding.ingest.list(account, undefined, limits);
+  expect(page.refusals ?? []).toEqual([]);
+  const items = new Map(page.items.map((item) => [item.id, item]));
+  for (const id of ["$one", "$encrypted"])
+    expect(() => r.binding.ingest.parse(required(items.get(id)))).toThrow(ChannelParseError);
+  expect(r.binding.ingest.parse(required(items.get("$carrier"))).channel).toBe("matrix");
+  if (location === "timeline")
+    expect(r.binding.ingest.parse(required(items.get("$before"))).channel).toBe("matrix");
+  expect(JSON.parse(page.next)).toMatchObject({ since: "s1", pending: [] });
+});
 
 it("drops permanently redacted bridge ciphertext and its cursor hint without decryption", async () => {
   const redacted = { ...event(), type: "m.room.encrypted", unsigned: { redacted_because: {} } };
@@ -81,14 +124,13 @@ it("refuses unsupported, malformed or conflicting bridge state without using sta
 
 it.each(
   channels,
-)("projects %s as plain observation with immutable raw provenance, ignoring forged carriers", (channel) => {
+)("keeps raw provenance for %s observations and refuses malformed native carriers", (channel) => {
   const value = {
     ...event(),
     sender: bridgeGhosts[channel],
     content: {
       msgtype: "m.text",
       body: "Remote text",
-      "org.jeswr.agent.envelope": { malformed: true },
     },
   };
   const raw = JSON.stringify(value);
@@ -102,6 +144,10 @@ it.each(
     rawByteLength: Buffer.byteLength(raw),
   });
   expect(parsed.jsonLdBlocks).toBeUndefined();
+  const malformed = { ...value, content: { ...value.content, "org.jeswr.agent.envelope": {} } };
+  expect(() => parseMatrixMessage({ id: "$one", raw: JSON.stringify(malformed) })).toThrow(
+    ChannelParseError,
+  );
 });
 
 it.each(
@@ -154,9 +200,7 @@ it("applies timeline bridge changes in order and processes legacy bridge state i
 
 it.each([
   { state: { events: {} } },
-  { state: { events: [bridgeState("telegram")] } },
   { state: { events: [{ type: "m.bridge", content: {} }] } },
-  { state: { events: [bridgeState("signal"), bridgeState("whatsapp")] } },
 ])("retains the previous delivery checkpoint on invalid room bridge state", async (patch) => {
   const data = bridgedSync([event()], []);
   const r = reader([
@@ -164,6 +208,80 @@ it.each([
     { ...data, rooms: { join: { [roomId]: { ...data.rooms.join[roomId], ...patch } } } },
   ]);
   await expect(r.binding.ingest.list(account, undefined, limits)).rejects.toMatchObject({ roomId });
+});
+
+it.each([
+  ["conflicting", [bridgeState("signal"), bridgeState("whatsapp")]],
+  ["unsupported", [bridgeState("telegram")]],
+  ["emptied", [{ ...bridgeState("signal"), content: {} }]],
+])("refuses only the events %s bridge hints leave unattributed", async (_name, state) => {
+  const { compactJws } = signed();
+  const cipher = (id: string) => ({ ...event(id), type: "m.room.encrypted" });
+  const data = bridgedSync([event(), cipher("$two"), cipher("$three"), event("$other")], state);
+  const other = "!other:example.org";
+  const r = reader([
+    { "@peer:example.org": [roomId, other] },
+    {
+      ...data,
+      rooms: {
+        join: {
+          ...data.rooms.join,
+          [other]: { timeline: { events: [{ ...event("$clear"), room_id: other }] } },
+        },
+      },
+    },
+  ]);
+  r.crypto.decrypt.mockImplementation(async (value) => ({
+    ...value,
+    type: "m.room.message",
+    content: {
+      msgtype: "m.text",
+      body: "decrypted fixture",
+      ...(value.event_id === "$two" ? encodeEventContent(compactJws) : {}),
+    },
+  }));
+  // The hint survives a restart in the middle of the page.
+  const first = await r.binding.ingest.list(account, undefined, { ...limits, maxItems: 1 });
+  const restarted = reader([]);
+  restarted.crypto.decrypt.mockImplementation(r.crypto.decrypt.getMockImplementation() as never);
+  const rest = await restarted.binding.ingest.list(account, first.next, limits);
+  const items = new Map([...first.items, ...rest.items].map((item) => [item.id, item]));
+  expect([...items.keys()]).toEqual(["$one", "$two", "$three", "$other", "$clear"]);
+  const { parse } = restarted.binding.ingest;
+  expect(parse(required(items.get("$two")))).toMatchObject({
+    channel: "matrix",
+    jsonLdBlocks: [encodeEnvelope(compactJws)],
+  });
+  expect(parse(required(items.get("$clear"))).channel).toBe("matrix");
+  for (const id of ["$one", "$three", "$other"])
+    expect(() => parse(required(items.get(id)))).toThrow(ChannelParseError);
+  expect(JSON.parse(rest.next)).toMatchObject({ since: "s1", pending: [], bridges: {} });
+});
+
+it.each([
+  ["resolved", [bridgeState("signal")]],
+  ["unresolved", [bridgeState("signal"), bridgeState("whatsapp")]],
+])("refuses only the decrypted event too deep to carry its %s bridge hint", async (_name, state) => {
+  const cipher = { ...event("$deep"), type: "m.room.encrypted" };
+  const next = "!next:example.org";
+  const sync = bridgedSync([cipher], state);
+  Object.assign(sync.rooms.join, {
+    [next]: { timeline: { events: [{ ...event("$after"), room_id: next }] } },
+  });
+  const r = reader([{ "@peer:example.org": [roomId, next] }, sync]);
+  // Within the bounds of an event, but not once the hint wraps it.
+  const deep = JSON.parse(`${'{"a":'.repeat(13)}1${"}".repeat(13)}`);
+  r.crypto.decrypt.mockImplementation(async (value) => ({
+    ...value,
+    type: "m.room.message",
+    content: { msgtype: "m.text", body: "decrypted fixture", deep },
+  }));
+  const page = await r.binding.ingest.list(account, undefined, limits);
+  expect(page.items.map(({ id }) => id)).toEqual(["$deep", "$after"]);
+  expect(JSON.parse(page.next)).toMatchObject({ since: "s1", pending: [], bridges: {} });
+  const { parse } = r.binding.ingest;
+  expect(() => parse(required(page.items[0]))).toThrow(ChannelParseError);
+  expect(parse(required(page.items[1])).channel).toBe("matrix");
 });
 
 it("never trusts malformed cursor hints or mismatched decrypted/wrapped identities", async () => {
@@ -205,15 +323,52 @@ it("never trusts malformed cursor hints or mismatched decrypted/wrapped identiti
   ).toThrow("bounded");
 });
 
-it("ignores structured envelopes supplied by state-identified double puppets", async () => {
+it("preserves the native carrier when room state identifies a double puppet", async () => {
+  const { compactJws } = signed();
   const content = {
     msgtype: "m.text",
     body: "Human fallback",
-    ...encodeEventContent(signed().compactJws),
+    ...encodeEventContent(compactJws),
   };
   const r = reader([direct, bridgedSync([event("$one", content)], [bridgeState("signal")])]);
   const page = await r.binding.ingest.list(account, undefined, limits);
-  expect(r.binding.ingest.parse(required(page.items[0])).jsonLdBlocks).toBeUndefined();
+  expect(r.binding.ingest.parse(required(page.items[0]))).toMatchObject({
+    channel: "matrix",
+    jsonLdBlocks: [encodeEnvelope(compactJws)],
+    warnings: ["signature-unverified"],
+  });
+});
+
+it("uses the raw native carrier even when the bridge hints conflict", async () => {
+  const { compactJws } = signed();
+  const value = {
+    ...event("$one", {
+      msgtype: "m.text",
+      body: "Human fallback",
+      ...encodeEventContent(compactJws),
+    }),
+    sender: bridgeGhosts.signal,
+  };
+  const raw = JSON.stringify(value);
+  const blocks = [encodeEnvelope(compactJws)];
+  expect(
+    parseMatrixMessage({
+      id: "$one",
+      raw,
+      native: JSON.stringify({ bridge: "whatsapp", event: value }),
+    }).jsonLdBlocks,
+  ).toEqual(blocks);
+  const r = reader([direct, bridgedSync([value], [bridgeState("whatsapp")])]);
+  const page = await r.binding.ingest.list(account, undefined, limits);
+  expect(r.binding.ingest.parse(required(page.items[0])).jsonLdBlocks).toEqual(blocks);
+  const encrypted = { ...value, type: "m.room.encrypted", content: { ciphertext: "fixture" } };
+  expect(
+    parseMatrixMessage({
+      id: "$one",
+      raw: JSON.stringify(encrypted),
+      native: JSON.stringify({ bridge: "whatsapp", event: value }),
+    }),
+  ).toMatchObject({ channel: "matrix", jsonLdBlocks: blocks });
 });
 
 it.each(
@@ -228,6 +383,7 @@ it.each(
     structuredPayload: false,
     endToEndEncrypted: false,
     sendSupported: true,
+    description: expect.stringContaining("Megolm-encrypted when the sender has a crypto adapter"),
     credentialState: "connected",
     rateLimit: { perRecipient: 0, perDay: 0 },
   });
@@ -249,6 +405,8 @@ function sender(
     userId,
     recipients: new Map([[message.to?.actor as string, roomId]]),
     bridgeRooms: new Map([[roomId, channel]]),
+    // These portals are unencrypted fixtures; the default encrypted pin is tested elsewhere.
+    encryptedRooms: new Set(),
     tokens,
     transport: fake.options,
     verify: verifyMessage,

@@ -1,11 +1,19 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+import {
+  HEALTH,
+  HealthObservation,
+  type ParsedObservation,
+  parseObservations,
+  UNITS,
+} from "@jeswr/solid-health";
 import type { TypedProperty, TypedViewData } from "@jeswr/suite-ui";
 import { canonicalize, NS } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { TermAs } from "@rdfjs/wrapper";
 import { Agent } from "@solid/object";
-import { DataFactory } from "n3";
+import { DataFactory, Store } from "n3";
+import { durationText } from "../apps/health/lib/format";
 import { connectorForUrl } from "../apps/home/lib/model/provenance";
 import { httpUrl, serializeTurtle, subjectOf } from "../apps/home/lib/model/rdf";
 import { htmlToText } from "../apps/mail/lib/model/htmlText";
@@ -68,18 +76,76 @@ const dateFields = new Set(["start", "end", "due", "created", "modified"]);
 const isCalendarDate = (term: Term) =>
   term.termType === "Literal" && term.datatype.value === `${NS.XSD}date`;
 
+/** WHOOP stores a month of readings together. Validate just this card and its linked nodes. */
+function readingAt(dataset: DatasetCore, id: string): ParsedObservation | undefined {
+  const observation = new HealthObservation(id, dataset, DataFactory);
+  const subjects = [id, observation.code, observation.time, observation.patient];
+  const focus = new Store(
+    subjects.flatMap((iri) => (iri ? [...dataset.match(DataFactory.namedNode(iri))] : [])),
+  );
+  return parseObservations(focus).find((reading) => reading.id === id);
+}
+
+function readingText({ measuredValue: value, unitCode, unit }: ParsedObservation): string {
+  if (unitCode === "s" && value >= 60 && value % 60 === 0) return durationText(value);
+  if (unitCode === "%") return `${value}%`;
+  if (unitCode === "Cel") return `${value} °C`;
+  if (unitCode === "/min") return `${value} ${unit === UNITS.pulse ? "bpm" : "per minute"}`;
+  return `${value} ${unitCode}`;
+}
+
+const readingFields = new Set([
+  ...["value", "unitCode", "hasUnit", "effectiveTime", "hasCode", "patient"].map(
+    (name) => NS.HEALTH + name,
+  ),
+  `${NS.DCT}source`,
+]);
+
 export async function typedViewData(
   dataset: DatasetCore,
   subject: string | Term,
-  options: { locale?: string; timeZone?: string; storage?: string } = {},
+  options: {
+    locale?: string;
+    timeZone?: string;
+    storage?: string;
+    /** Cards need only the selected subject's properties, not a copy of the entire document. */
+    includeRawData?: boolean;
+  } = {},
 ): Promise<TypedViewData> {
   const node = subjectOf(dataset, subject);
+  // Project only the display fields. Raw data and edit forms keep the original series.
+  const meeting = node.types.includes(`${NS.SCHEMA}Event`)
+    ? await import("../apps/events/lib/agenda").then(({ invitationData, scheduledEvent }) => {
+        const event = invitationData(TermAs.term(node).value, dataset);
+        return event && scheduledEvent(event);
+      })
+    : undefined;
   const predicates = [
     ...new Set(
       [...dataset.match(TermAs.term(node))].map((quad) => canonicalize(quad.predicate.value)),
     ),
   ];
   const properties: TypedProperty[] = [];
+  const reading =
+    node.types.includes(HEALTH.Observation) && attempt(() => readingAt(dataset, node.value));
+  if (reading) {
+    properties.push(
+      { key: "reading", label: "Reading", values: [readingText(reading)] },
+      {
+        key: "measured",
+        label: "Measured",
+        values: [
+          new Intl.DateTimeFormat(options.locale ?? "en", {
+            dateStyle: "medium",
+            timeStyle: "short",
+            timeZone: options.timeZone ?? "UTC",
+          }).format(reading.dateTime),
+        ],
+      },
+    );
+    if (reading.source)
+      properties.push({ key: "source", label: "Source", values: [reading.source] });
+  }
   // A calendar-date marker describes the whole field, including companion timestamp predicates.
   const allDayFields = new Set(
     predicates.flatMap((predicate) => {
@@ -90,6 +156,7 @@ export async function typedViewData(
     }),
   );
   for (const predicate of predicates) {
+    if (reading && readingFields.has(predicate)) continue;
     if (
       [
         `${NS.RDF}type`,
@@ -109,7 +176,14 @@ export async function typedViewData(
         if (dateFields.has(descriptor.key)) {
           const dateOnly = isCalendarDate(term) || /^\d{4}-\d{2}-\d{2}$/.test(term.value);
           // Calendar dates retain their lexical day; only instants use the display time zone.
-          const date = new Date(dateOnly ? `${term.value.slice(0, 10)}T00:00:00Z` : term.value);
+          const projected =
+            descriptor.key === "start"
+              ? meeting?.startDate
+              : descriptor.key === "end"
+                ? meeting?.endDate
+                : undefined;
+          const date =
+            projected ?? new Date(dateOnly ? `${term.value.slice(0, 10)}T00:00:00Z` : term.value);
           return Number.isFinite(date.getTime())
             ? new Intl.DateTimeFormat(options.locale ?? "en", {
                 dateStyle: "medium",
@@ -196,6 +270,6 @@ export async function typedViewData(
     ...(source
       ? { source: { label: connectorForUrl(source)?.label ?? "source", url: source } }
       : {}),
-    rawData: await serializeTurtle(dataset),
+    ...(options.includeRawData === false ? {} : { rawData: await serializeTurtle(dataset) }),
   };
 }

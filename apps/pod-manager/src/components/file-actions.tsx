@@ -14,7 +14,6 @@
 import { useSession } from "@/components/session-provider";
 import { useRef, useState } from "react";
 import { FolderPlus, FilePlus, Upload, Loader2 } from "lucide-react";
-import { toast } from "sonner";
 import {
   childContainerUrl,
   childResourceUrl,
@@ -24,9 +23,6 @@ import {
   writeRaw,
 } from "@/lib/files";
 import { ResourceWriteError } from "@/lib/errors";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -36,7 +32,11 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/components/ui/alert-dialog";
+  Button,
+  Input,
+  Label,
+  toast,
+} from "@jeswr/suite-ui";
 
 /** Friendly copy for a write failure, distinguishing the "already exists" case. */
 function writeErrorMessage(e: unknown, existsHint: string): string {

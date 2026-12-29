@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -232,6 +233,45 @@ describe("agent paths and discovery", () => {
     });
     await expect(discoverWorkspace(noStorage.fetch, DEMO_WEBID)).rejects.toThrow("Choose");
   });
+  it("accepts a selected storage that identifies itself and holds its own conventional profile", async () => {
+    const link = '<http://www.w3.org/ns/pim/space#Storage>; rel="type"';
+    const reader = (status = 200, header = link, profile = "") =>
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) === DEMO_ROOT && init?.method === "HEAD") {
+          expect(init.redirect).toBe("manual");
+          return new Response(null, { status, headers: { link: header, location: DEMO_ROOT } });
+        }
+        return new Response(profile, { headers: { "content-type": "text/turtle" } });
+      });
+    const io = reader();
+    expect(await discoverWorkspace(io, DEMO_WEBID, DEMO_ROOT)).toBe(BASE);
+    expect(io).toHaveBeenCalledTimes(2);
+    for (const refused of [
+      reader(403),
+      reader(302),
+      reader(200, ""),
+      reader(200, `${link}; anchor="/other/"`),
+    ]) {
+      await expect(discoverWorkspace(refused, DEMO_WEBID, DEMO_ROOT)).rejects.toThrow();
+      expect(refused).toHaveBeenCalledTimes(2);
+    }
+    for (const webId of [`${DEMO_ROOT}other/card#me`, `${DEMO_ROOT}profile/card#someone`]) {
+      const wrong = reader();
+      await expect(discoverWorkspace(wrong, webId, DEMO_ROOT)).rejects.toThrow("Choose");
+      expect(wrong).toHaveBeenCalledTimes(1);
+    }
+    for (const kind of ["other", "literal"]) {
+      const doc = await meta("profile/card", (_, store) => {
+        const node = metadataNode(store, DEMO_WEBID);
+        const predicate = "http://www.w3.org/ns/pim/space#storage";
+        if (kind === "other") node.setIri(predicate, `${DEMO_ROOT}other/`);
+        else node.setText(predicate, DEMO_ROOT);
+      });
+      const mismatched = reader(200, link, String(doc.body));
+      await expect(discoverWorkspace(mismatched, DEMO_WEBID, DEMO_ROOT)).rejects.toThrow();
+      expect(mismatched).toHaveBeenCalledTimes(1);
+    }
+  });
   it("reads a separately hosted WebID profile only through the public fetch", async () => {
     const webId = "https://id.example/alice/card#me";
     const external = await meta("profile/card", (_, store) => {
@@ -303,6 +343,36 @@ describe("agent paths and discovery", () => {
 });
 
 describe("agent client", () => {
+  it("fails closed on invalid UTF-8 and preserves body errors", async () => {
+    for (const bytes of [[255], [0xc3]])
+      await expect(
+        readRdfDocument(
+          new Response(new Uint8Array(bytes), {
+            headers: { "content-type": "text/turtle" },
+          }),
+        ),
+      ).rejects.toThrow(TypeError);
+    const failure = new RangeError("body failed");
+    await expect(
+      readRdfDocument(
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(failure);
+            },
+          }),
+          { headers: { "content-type": "text/turtle" } },
+        ),
+      ),
+    ).rejects.toBe(failure);
+    expect(
+      await readRdfDocument(
+        new Response(null, {
+          headers: { "content-type": "text/turtle", etag: '"empty"' },
+        }),
+      ),
+    ).toEqual({ text: "", contentType: "text/turtle", etag: '"empty"' });
+  });
   it("bounds and checks the format of every listing and discovery document", async () => {
     const seed = await buildDemoSeed(NOW);
     const pod = createDemoPod({ root: DEMO_ROOT, seed });
@@ -683,6 +753,33 @@ describe("typed readers", () => {
       expect(loaded[0]?.state).toBe(state === "unknown" ? undefined : state);
     }
   });
+  it("reads how far an answer is, and nothing from what is not one", async () => {
+    const turn = `${DEMO_ROOT}agent/conversations/one/0.ttl`;
+    const read = async (...said: (readonly [string, string])[]) => {
+      const progress = await meta("agent/progress.ttl", (node) => {
+        node.setIri(`${RDF}type`, `${AGENT}Progress`);
+        for (const [name, value] of said)
+          if (name === "answering") node.setIri(`${AGENT}${name}`, value);
+          else node.setText(`${AGENT}${name}`, value);
+      });
+      const pod = createDemoPod({ root: DEMO_ROOT, seed: [progress] });
+      return readers.readProgress(clientFor(pod.fetch));
+    };
+    const about = ["answering", turn] as const;
+    expect(await read(about, ["step", "looking"])).toEqual({
+      answering: turn,
+      step: "looking",
+      text: "",
+    });
+    expect(await read(about, ["step", "writing"], ["partialReply", "You have"])).toMatchObject({
+      text: "You have",
+    });
+    expect(await read()).toBeUndefined();
+    expect(await read(about, ["step", "dancing"])).toBeUndefined();
+    expect(await read(["step", "looking"])).toBeUndefined();
+    const none = createDemoPod({ root: DEMO_ROOT, seed: [] });
+    expect(await readers.readProgress(clientFor(none.fetch))).toBeNull();
+  });
   it("orders all supported timestamp families newest first, preserving unreadable rows", () => {
     const timestamps = [
       "createdAt",
@@ -730,6 +827,8 @@ describe("agent demo seed", () => {
         !file.path.includes(".triage.") &&
         !file.path.endsWith(".trig") &&
         file.contentType !== "application/trig" &&
+        // Memories are signed text, not records. test/agent-memory.test.ts reads them.
+        !file.path.startsWith("agent/memory/") &&
         !file.path.endsWith("descriptors/agent.ttl"),
     )) {
       if (file.path.includes("approvals/")) {
@@ -751,9 +850,10 @@ describe("agent demo seed", () => {
     }
     expect(await readers.readAccounts(client)).toHaveLength(4);
     expect(await readers.readDescriptors(client)).toHaveLength(2);
-    expect(await readers.readConversations(client)).toHaveLength(2);
+    expect(await readers.readConversations(client)).toHaveLength(3);
     expect(await readers.readTurns(client, "welcome")).toHaveLength(4);
     expect(await readers.readTurns(client, "preferences")).toHaveLength(2);
+    expect(await readers.readTurns(client, "map-labels")).toHaveLength(3);
     expect(await readers.readProposals(client)).toHaveLength(3);
     expect(await readers.readMandateCurrent(client)).toHaveLength(1);
     expect(await readers.readMandates(client)).toHaveLength(1);
@@ -771,9 +871,9 @@ describe("agent demo seed", () => {
       new Date(NOW - 30_000).toISOString(),
     );
     const inbox = readers.loadedRecords(await readers.readInbox(client, "gmail"));
-    expect(inbox).toHaveLength(3);
-    expect(inbox[1]?.triage?.primary).toBe("meeting");
-    expect(inbox[1]?.structuredPart).toEqual(
+    expect(inbox).toHaveLength(6);
+    expect(inbox[0]?.triage?.primary).toBe("meeting");
+    expect(inbox[0]?.structuredPart).toEqual(
       expect.arrayContaining([expect.objectContaining({ type: "text/calendar" })]),
     );
     expect(await readers.readInbox(client, "graph-mail")).toHaveLength(1);

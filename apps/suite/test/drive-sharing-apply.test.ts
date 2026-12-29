@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex
 // AUTHORED-BY Claude Opus 5.5
 // Drive sharing through the SDK role layer (@jeswr/pod-access/roles) against the demo pod.
@@ -440,6 +441,57 @@ it.each([
   expect((await env.load()).state.link).toBe("viewer");
 });
 
+it.each([
+  "wac",
+  "acp",
+] as const)("keeps a %s folder change unconfirmed after a failed gateway response to a committed PUT", async (model) => {
+  const env = await setup(model);
+  const doc = document(model, false, FOLDER);
+  const modes = ["Read", "Write", "Control"];
+  if (model === "wac") authorization(doc, ALICE, modes).default = FOLDER;
+  else {
+    policy(doc, ALICE, modes);
+    policy({ ...doc, inherited: true }, ALICE, modes);
+  }
+  await writeDoc(env, doc);
+  let writes = 0;
+  let readable = true;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    if (!readable && init?.method !== "PUT") return new Response(null, { status: 503 });
+    const result = await env.session.fetch(input, init);
+    if (init?.method !== "PUT" || !result.ok) return result;
+    writes++;
+    return new Response(null, { status: 502 });
+  };
+  for (const role of ["editor", "viewer", null] as const) {
+    const snapshot = await loadSharing(env.session, FOLDER);
+    const previous = writes;
+    const people = snapshot.state.people.filter((p) => p.webId !== BOB);
+    readable = role !== "viewer";
+    // The read before the change must succeed. The gateway may stay unavailable afterwards.
+    const attempt = applySharing(
+      {
+        ...env.session,
+        fetch: (input, init) =>
+          writes === previous && init?.method !== "PUT"
+            ? env.session.fetch(input, init)
+            : fetch(input, init),
+      },
+      snapshot,
+      {
+        ...snapshot.state,
+        people: role ? [...people, { webId: BOB, role }] : people,
+      },
+    );
+    const error = await attempt.catch((reason: unknown) => reason);
+    expect(writes).toBe(previous + 1);
+    const stored = await loadSharing(env.session, FOLDER);
+    expect(stored.state.people.find((p) => p.webId === BOB)?.role ?? null).toBe(role);
+    expect(error).toBeInstanceOf(SharingRefreshError);
+    expect(error).toMatchObject({ committed: false });
+  }
+});
+
 it("reports a transport failure before any PUT as not saved", async () => {
   const env = await setup();
   const snapshot = await env.load();
@@ -667,11 +719,7 @@ it("projects SDK grants and fails closed for principals the dialog cannot show",
     link: "editor",
     public: "viewer",
   });
-  for (const agent of [
-    { type: "authenticated" },
-    { type: "group", id: `${ROOT}group#it` },
-    { type: "app", id: `${ROOT}app#id` },
-  ] as const)
+  for (const agent of [{ type: "authenticated" }, { type: "app", id: `${ROOT}app#id` }] as const)
     expect(() => toSharingState([grant(agent)])).toThrow("can't be shown");
   for (const role of ["commenter", "manager"] as const)
     expect(() => toSharingState([grant({ type: "public" }, role)])).toThrow(

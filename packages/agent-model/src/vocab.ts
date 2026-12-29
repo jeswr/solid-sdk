@@ -15,6 +15,10 @@ export const AS = "https://www.w3.org/ns/activitystreams#";
 export const SEC = "https://w3id.org/security#";
 /** Every minted term and its normative local definition. */
 export const TERM_DEFINITIONS = {
+  anchoredSeq: "Sequence of the audit entry sealed by a record anchor.",
+  anchoredHash: "Hash of the audit entry sealed by a record anchor.",
+  gateSeq: "Sequence of the reference ledger head recorded with a gate decision.",
+  gateHash: "Hash of the reference ledger head recorded with a gate decision.",
   Account:
     "A channel account descriptor; its channelHandle value is a salted hash, never a raw handle.",
   Acknowledgement: "Migrated M1 lifecycle or intent term Acknowledgement.",
@@ -108,8 +112,11 @@ export const TERM_DEFINITIONS = {
     "Informative classification of an activity (e.g. schema:ScheduleAction). Not asserted as rdf:type.",
   agreedEvent: "The schema:Event (meeting slot) fixed by the agreement.",
   amount: "Declared spend, represented by a value and currency.",
+  appliedControl:
+    "Newest control statement for an account that the agent had read when it wrote a heartbeat.",
   approval: "The owner approval relied on.",
   approves: "Proposal addressed by an approval or denial.",
+  answering: "The owner's conversation turn that the agent is working on an answer to.",
   "assessment/accepted":
     "accepted value in the assessment concept scheme; an evidence classification, not a grant.",
   "assessment/not-accepted":
@@ -117,6 +124,8 @@ export const TERM_DEFINITIONS = {
   "assessment/unresolved":
     "unresolved value in the assessment concept scheme; an evidence classification, not a grant.",
   assessmentOutcome: "A concept from agent:AssessmentOutcomes.",
+  attachments:
+    "Ordered pictures and files that a conversation turn brings, in the conversation's own folder.",
   attributedKeyHolder:
     "Identifier the pinned key is bound to in the verifier's local trust store. Attribution of bytes to a key, not of authority.",
   "authorisation/approval-required":
@@ -278,6 +287,8 @@ export const TERM_DEFINITIONS = {
   operator: "Who runs the software.",
   organisation: "Organisation label associated with an account.",
   outcome: "The outcome recorded on a receipt (sent / rejected / failed).",
+  partialReply:
+    "The reply as far as it is written. It is not a conversation turn and may still change.",
   parameters: "Consequential action parameters as bounded canonical JSON.",
   perDay: "Maximum transmissions per day.",
   perRecipient: "Maximum transmissions to one recipient in the applicable limit window.",
@@ -308,6 +319,7 @@ export const TERM_DEFINITIONS = {
   sequence: "Position of an entry in its ledger (xsd:integer).",
   setupStatus:
     "Registry-reported connector setup status; never an owner grant or proof of live access.",
+  shownDigest: "JCS/SHA-256 digest of the proposal as it was shown to the person who decided.",
   source: "The source whose authority was assessed.",
   sourceRule: "The local source-authority rule applied.",
   sourceRuleVersion: "Version of that rule.",
@@ -315,6 +327,7 @@ export const TERM_DEFINITIONS = {
   state: "Proposal lifecycle state: proposed, approved, denied, expired, sent or failed.",
   statement: "The representation statement relied on.",
   status: "Transmission state: attempting, sent, not-sent, uncertain or refused.",
+  step: "What the agent is doing now for the turn it is answering: looking, remembering, proposing or writing.",
   structuredPart:
     "Ordered extracted structured data, represented as a sequence of rdf:JSON literals.",
   structuredPayload: "Whether a binding can carry a structured agent envelope.",

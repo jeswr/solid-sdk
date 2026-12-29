@@ -59,7 +59,27 @@ function componentRoot(binary: string): string {
   return root;
 }
 
-export async function startCss() {
+/**
+ * CSS's stock root under ACP hands everybody every right over the pods below it. `acp-open` leaves
+ * that as it comes; `acp` closes it as an operator has to: the root stays readable, and passes
+ * nothing on.
+ */
+async function closeAcpRoot() {
+  const stock = await (await fetch(`${CSS}.acr`)).text();
+  const closed = stock
+    .replace(/;\s*acp:memberAccessControl <#publicReadAccess>/, "")
+    .replace("acl:Read, acl:Write, acl:Control", "acl:Read");
+  if (closed.includes("acp:memberAccessControl") || closed.includes("acl:Write"))
+    throw new Error("CSS's stock ACP root has changed");
+  const response = await fetch(`${CSS}.acr`, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: closed,
+  });
+  if (!response.ok) throw new Error(`Closing the ACP root returned ${response.status}`);
+}
+
+export async function startCss(access: "wac" | "acp" | "acp-open" = "wac") {
   try {
     await fetch(CSS, { signal: AbortSignal.timeout(500) });
     throw new Error("CSS fixture port is occupied");
@@ -97,9 +117,14 @@ export async function startCss() {
   const configuration = JSON.parse(
     readFileSync(resolve(dirname(binary), "../config/default.json"), "utf8"),
   ) as { import: string[] };
-  configuration.import = configuration.import.map((path) =>
-    path.replace("server-factory/http.json", "server-factory/https.json"),
-  );
+  configuration.import = configuration.import.map((path) => {
+    const secure = path.replace("server-factory/http.json", "server-factory/https.json");
+    return access === "wac"
+      ? secure
+      : secure
+          .replace("authorization/webacl.json", "authorization/acp.json")
+          .replace("auxiliary/acl.json", "auxiliary/acr.json");
+  });
   const configPath = join(root, "config.json");
   writeFileSync(configPath, JSON.stringify(configuration));
   // CSS's CLI binds TCP on every interface. Keep CSS on a private Unix socket and
@@ -158,6 +183,7 @@ export async function startCss() {
       proxy.listen(3390, "127.0.0.1", resolve);
     });
     const deadline = Date.now() + 90_000;
+    let ready = false;
     while (Date.now() < deadline) {
       if (child.exitCode !== null || child.signalCode !== null)
         throw new Error("Local CSS exited during startup");
@@ -167,9 +193,13 @@ export async function startCss() {
           signal: AbortSignal.timeout(1000),
         });
         const data = (await response.json()) as { controls?: unknown };
-        if (response.ok && data.controls) return { stop, tls };
+        ready = response.ok && Boolean(data.controls);
       } catch {
         /* Probe the CSS-specific account API until ready. */
+      }
+      if (ready) {
+        if (access === "acp") await closeAcpRoot();
+        return { stop, tls };
       }
       await delay(150);
     }

@@ -30,8 +30,8 @@ before(async () => {
   uma = await startUma(op);
 });
 after(async () => {
-  await uma.close();
-  await op.close();
+  await uma?.close();
+  await op?.close();
 });
 
 function umaClient(server, options = {}) {

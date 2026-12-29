@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { ToggleGroup, ToggleGroupItem } from "@jeswr/suite-ui";
 import { Columns3, List } from "lucide-react";
@@ -28,17 +29,17 @@ export function useViewMode(projectUrl: string | undefined) {
   };
 }
 
-/** TopBar List | Board toggle (06-tasks §2.5); `b` and Shift+L switch from the keyboard. */
-export function ViewToggle({ projectUrl, mode }: { projectUrl: string; mode: ViewMode }) {
+/** Switches one project's layout; `b` and Shift+L do so from the keyboard. */
+export function useLayoutSwitch(projectUrl: string | undefined, mode: ViewMode) {
   const router = useRouter();
   const viewMode = useViewMode(projectUrl);
   const choose = (value: ViewMode) => {
     viewMode.set(value);
-    if (value !== mode) router.push(projectHref(projectUrl, value));
+    if (projectUrl && value !== mode) router.push(projectHref(projectUrl, value));
   };
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || !projectUrl) return;
       const value = viewModeShortcut({
         key: event.key,
         altKey: event.altKey,
@@ -50,12 +51,22 @@ export function ViewToggle({ projectUrl, mode }: { projectUrl: string; mode: Vie
       });
       if (!value || value === mode) return;
       event.preventDefault();
-      viewMode.set(value);
-      router.push(projectHref(projectUrl, value));
+      choose(value);
     };
     addEventListener("keydown", keydown);
     return () => removeEventListener("keydown", keydown);
   });
+  return choose;
+}
+
+/** List | Board, beside the project's heading (06-tasks §2.5). */
+export function ViewToggle({
+  mode,
+  onChoose,
+}: {
+  mode: ViewMode;
+  onChoose: (value: ViewMode) => void;
+}) {
   return (
     <ToggleGroup
       type="single"
@@ -65,7 +76,7 @@ export function ViewToggle({ projectUrl, mode }: { projectUrl: string; mode: Vie
       aria-label="Project layout"
       value={mode}
       onValueChange={(value) => {
-        if (value === "list" || value === "board") choose(value);
+        if (value === "list" || value === "board") onChoose(value);
       }}
     >
       <ToggleGroupItem value="list" aria-label="List">

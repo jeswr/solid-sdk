@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex
+import { normalisePastedHtml } from "../lib/editor/paste-html";
+
 export interface RichImageTransfer {
   fragment: HTMLTemplateElement;
   images: { file: File; elements: HTMLImageElement[]; alt: string }[];
@@ -25,6 +27,8 @@ export function imageTransfer(
   if (html) {
     const fragment = document.createElement("template");
     fragment.innerHTML = html;
+    // Google Docs draws checklist boxes as pictures: they are not images to describe and upload.
+    normalisePastedHtml(fragment.content);
     const images: RichImageTransfer["images"] = [];
     const sources = new Map<string, File>();
     const used = new Set<File>();

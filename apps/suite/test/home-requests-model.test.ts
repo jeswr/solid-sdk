@@ -1,6 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Claude Opus 5.5
 import {
+  DecisionPreviewConflictError,
+  MixedRequestError,
   RequestConflictError,
+  RequestControlDocumentError,
   UnsupportedAccessModelError,
 } from "@jeswr/pod-access/requests-solid";
 import { NS } from "@jeswr/suite-vocab";
@@ -28,6 +32,9 @@ import {
   ADD_ONLY_TEXT,
   accessText,
   approvedMessage,
+  askedHeadline,
+  askedResource,
+  askedRole,
   cardLabels,
   classLocalName,
   decidedText,
@@ -37,24 +44,32 @@ import {
   headline,
   initialSelection,
   initials,
+  isMixed,
   isReadable,
   isShareable,
   listText,
+  MIXED_REQUEST,
   NOT_SAVED,
   purposeLine,
   purposeText,
   type ReadableRequest,
   type RequestCard,
+  recordedMessage,
   requestCards,
   requesterHost,
+  requesterId,
   requesterName,
   reviewError,
   selectedDataTypes,
+  sharedMessage,
   splitRequests,
+  targetRoleText,
 } from "../src/apps/home/lib/requests/model";
+import { sharedPictures } from "../src/apps/home/lib/requests/pictures";
 
 const STEPS = `${NS.HEALTH}StepCountObservation`;
 const EXERCISE = `${NS.HEALTH}ObservationActivity`;
+const ROOT = "https://pod.test/";
 const NOW = new Date(2026, 10, 1, 9, 30);
 const ZERO = { years: 0, months: 0, weeks: 0, days: 0, hours: 0, minutes: 0, seconds: 0 };
 
@@ -179,6 +194,10 @@ describe("requesters and purposes", () => {
     expect(requesterName(request({ requester: "urn:uuid:1" }))).toBe("Someone");
     expect(requesterHost(request())).toBe("coach.example");
     expect(requesterHost(request({ requester: "mailto:a@b" }))).toBeUndefined();
+    expect(requesterId(request({ requester: "https://coach.example/a\u202eb#me" }))).toBe(
+      "https://coach.example/a%E2%80%AEb#me",
+    );
+    expect(requesterId(request({ requester: "mailto:a@b" }))).toBe("mailto:a@b");
     expect(initials("Mara Coach")).toBe("MC");
     expect(initials("coach.example")).toBe("CE");
     expect(initials("élan vital training")).toBe("ÉV");
@@ -348,6 +367,92 @@ describe("data type cards", () => {
       "Access won't end automatically on this storage; remove it from Permissions when you're done.",
     );
   });
+
+  it("words an approval from the choices the SDK applied, not the ones sent", () => {
+    const Doc = "https://vocab.example/Doc";
+    const Other = "https://vocab.example/Other";
+    const cards = requestCards({
+      dataTypes: [STEPS, Doc],
+      modesByType: { [STEPS]: ["read"], [Doc]: ["read", "write"] },
+    });
+    const applied = (dataTypes: string[], role: "viewer" | "editor") => ({
+      dataTypes,
+      role,
+      targetRoles: { "https://pod.example/items/1": role },
+    });
+    expect(recordedMessage("MaraCoach", cards, applied([STEPS], "viewer"), true)).toBe(
+      "MaraCoach can now see your Activity.",
+    );
+    // A Viewer approval can only see, whatever was asked for.
+    expect(recordedMessage("MaraCoach", cards, applied([Doc], "viewer"), true)).toBe(
+      "MaraCoach can now see your Doc.",
+    );
+    expect(recordedMessage("MaraCoach", cards, applied([Doc], "editor"), true)).toBe(
+      "MaraCoach can now see and change your Doc.",
+    );
+    // Chosen but not granted (it asked only to change, under a Viewer approval): the SDK reports
+    // only granted types, so it is not named.
+    const changeOnly = requestCards({
+      dataTypes: [STEPS, Doc],
+      modesByType: { [STEPS]: ["read"], [Doc]: ["write"] },
+    });
+    expect(recordedMessage("MaraCoach", changeOnly, applied([STEPS], "viewer"), true)).toBe(
+      "MaraCoach can now see your Activity.",
+    );
+    // Applied types this sheet has no card for: name none.
+    expect(recordedMessage("Bob", cards, applied([Other], "editor"), true)).toBe(
+      "You finished approving Bob's request.",
+    );
+  });
+
+  it("names what each card can do from the roles on its actual targets", () => {
+    const doc = "https://vocab.example/Doc";
+    const first = "https://pod.example/items/1";
+    const second = "https://pod.example/items/2";
+    const cards = requestCards({
+      dataTypes: [STEPS, EXERCISE, doc],
+      modesByType: { [STEPS]: ["read"], [EXERCISE]: ["read"], [doc]: ["write"] },
+    });
+    const choices = {
+      dataTypes: [STEPS, EXERCISE, doc],
+      role: "editor" as const,
+      targetRoles: { [first]: "viewer", [second]: "editor" } as const,
+      targetDataTypes: { [first]: [STEPS, EXERCISE], [second]: [doc] },
+    };
+    expect(recordedMessage("Bob", cards, choices, false)).toBe(
+      "Bob can now see your Activity and edit your Doc. We couldn't tell Bob; they'll see it next time they check.",
+    );
+    // One Activity type also resolves to an editable target. The whole card still isn't editable.
+    expect(
+      recordedMessage(
+        "Bob",
+        cards,
+        {
+          ...choices,
+          targetDataTypes: { [first]: [STEPS], [second]: [STEPS, EXERCISE, doc] },
+        },
+        true,
+      ),
+    ).toBe("Bob can now see your Activity and edit your Doc.");
+    // A partially granted card cannot be named as a whole.
+    expect(
+      recordedMessage(
+        "Bob",
+        cards,
+        {
+          ...choices,
+          dataTypes: [STEPS, doc],
+          targetDataTypes: { [first]: [STEPS], [second]: [doc] },
+        },
+        true,
+      ),
+    ).toBe("Bob can now see and change your Doc.");
+    // Older pins cannot tie mixed roles to individual cards.
+    const { targetDataTypes: _, ...legacy } = choices;
+    expect(recordedMessage("Bob", cards, legacy, true)).toBe(
+      "Bob can now see your Activity and Doc.",
+    );
+  });
 });
 
 describe("pending and decided lists", () => {
@@ -385,6 +490,22 @@ describe("pending and decided lists", () => {
     expect(lists.unreadable).toEqual([]);
   });
 
+  it("leaves recognised share notifications out of unreadable, but not malformed items", () => {
+    const lists = splitRequests(
+      [
+        request({ id: "a" }),
+        { id: "share", status: "unreadable" },
+        { id: "broken", status: "unreadable" },
+      ],
+      new Date(),
+      new Set(),
+      new Set(["share", "a"]),
+    );
+    expect(lists.unreadable).toEqual([{ id: "broken", status: "unreadable" }]);
+    // The set only narrows the unreadable note: a readable request is never hidden by it.
+    expect(lists.pending.map((entry) => entry.id)).toEqual(["a"]);
+  });
+
   it("labels decisions", () => {
     const format = (value: string) => value.slice(0, 10);
     expect(
@@ -402,8 +523,9 @@ describe("errors and capabilities", () => {
     expect(reviewError(new UnsupportedAccessModelError("acp"), true)).toEqual({
       kind: "error",
       category: "unsupported",
-      message: "Approving requests isn't available on this storage yet",
+      message: "Requests can't be approved on this storage yet. You can still deny this one.",
       retry: false,
+      deny: true,
     });
     expect(reviewError(new UnsupportedAccessModelError("unknown"), false)).toMatchObject({
       message: "Answering requests isn't available on this storage yet",
@@ -510,14 +632,164 @@ describe("errors and capabilities", () => {
     }
   });
 
+  it.each([
+    "The server's root access rules are unreadable",
+    "The server's parent access rules can't be checked",
+  ])("points to Share where answers can't be kept private (%s)", (reason) => {
+    const refusal = Object.assign(new Error(`${reason} at https://pod.test/: https://pod.test/`), {
+      name: "RoleError",
+      code: "invalid-response",
+    });
+    expect(reviewError(refusal, true)).toEqual({
+      kind: "error",
+      category: "unsupported",
+      message:
+        "Requests can't be approved on this storage. Open the item and choose Share to give this person access. You can then deny this request to clear it.",
+      retry: false,
+      deny: true,
+    });
+    expect(reviewError(refusal, false)).toMatchObject({
+      message: "Requests can't be answered on this storage.",
+      retry: false,
+    });
+  });
+
+  it("asks to try again while the server's own rules only fail for now", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const busy = Object.assign(
+      new Error(
+        "The server's root access rules are unreadable at https://pod.test/ (503, try again)",
+      ),
+      { name: "RoleError", code: "invalid-response" },
+    );
+    expect(reviewError(busy, true)).toMatchObject({ category: "unknown", retry: true });
+    expect(reviewError(busy, true)).not.toHaveProperty("deny");
+  });
+
+  it("leaves only Deny for what can never be approved", () => {
+    const control = reviewError(new RequestControlDocumentError(`${ROOT}groups/a.ttl`), true);
+    expect(control).toMatchObject({ retry: false, deny: true });
+    expect(control.kind === "error" && control.message).toContain(
+      "change who can open your things",
+    );
+    expect(control.kind === "error" && control.message).not.toContain("https://");
+    expect(reviewError(new MixedRequestError(), true)).toMatchObject({
+      message: MIXED_REQUEST,
+      retry: false,
+      deny: true,
+    });
+    expect(
+      reviewError(new Error("Checking what would be shared failed (503)"), true),
+    ).toMatchObject({ retry: true });
+  });
+
+  it("takes a request for one file only when it names nothing else", () => {
+    const file = `${ROOT}docs/a.ttl`;
+    const other = "http://www.w3.org/2006/vcard/ns#Individual";
+    expect(askedResource({ dataTypes: [file], resources: [file] })).toBe(file);
+    expect(isMixed({ dataTypes: [file], resources: [file] })).toBe(false);
+    expect(askedResource({ dataTypes: [file, other], resources: [file] })).toBeUndefined();
+    expect(isMixed({ dataTypes: [file, other], resources: [file] })).toBe(true);
+    expect(
+      askedResource({ dataTypes: [file, `${ROOT}b`], resources: [file, `${ROOT}b`] }),
+    ).toBeUndefined();
+    expect(isMixed({ dataTypes: [file, `${ROOT}b`], resources: [file, `${ROOT}b`] })).toBe(false);
+    expect(askedResource({ dataTypes: [other] })).toBeUndefined();
+    expect(isMixed({ dataTypes: [other] })).toBe(false);
+  });
+
+  it("shows each picture once, and nothing that isn't one", () => {
+    const urls = [
+      "docs/a1.ttl",
+      "docs/a1/",
+      "photos/items/p1.ttl",
+      "photos/originals/p1.jpg",
+      "photos/thumbs/p1.webp",
+      "photos/originals/p2.jpg",
+      "notes/media/plan",
+    ].map((path) => ({ url: ROOT + path, role: "viewer" as const, modes: [], dataTypes: [] }));
+    expect(sharedPictures(urls, [`${ROOT}notes/media/plan`])).toEqual([
+      `${ROOT}photos/thumbs/p1.webp`,
+      `${ROOT}photos/originals/p2.jpg`,
+    ]);
+    expect(sharedPictures(urls, [`${ROOT}docs/a1.ttl`])).toContain(`${ROOT}notes/media/plan`);
+  });
+
   it("reads request capabilities from overrides, falling back to the public caps", () => {
-    expect(requestCaps({})).toEqual({ accessRequests: false, grantExpiry: false });
-    expect(requestCaps({}, '{"accessRequests":true}')).toEqual({
-      accessRequests: true,
+    expect(requestCaps({})).toEqual({ accessRequests: true, grantExpiry: false });
+    expect(requestCaps({}, '{"accessRequests":false}')).toEqual({
+      accessRequests: false,
       grantExpiry: false,
     });
     expect(
       requestCaps({ accessRequests: false, grantExpiry: true }, '{"accessRequests":true}'),
     ).toEqual({ accessRequests: false, grantExpiry: true });
+  });
+});
+
+describe("requests for one file or folder", () => {
+  const file = "https://pod.test/docs/Trip%20plan.ttl";
+  const folder = "https://pod.test/files/photos/";
+  const asking = (iri: string, modes: ("read" | "write" | "append")[]) => ({
+    dataTypes: [iri],
+    modesByType: { [iri]: modes },
+    resources: [iri],
+  });
+
+  it("makes a card, checked at first, named by the file's own address", () => {
+    const [card] = requestCards(asking(file, ["read", "write"]));
+    expect(card).toEqual({
+      id: file,
+      label: "Trip plan.ttl",
+      description: "A file in your storage.",
+      resource: file,
+      dataTypes: [file],
+      shareableTypes: [file],
+      modes: ["read", "write"],
+    });
+    const cards = requestCards(asking(folder, ["read"]));
+    expect(cards[0]?.description).toContain("everything in it now and later");
+    expect(initialSelection(cards)).toEqual([folder]);
+    // Nothing a role can give, or no modes at all.
+    expect(requestCards(asking(file, ["append"]))[0]?.shareableTypes).toEqual([]);
+    expect(requestCards({ ...asking(file, []), modesByType: {} })[0]?.modes).toEqual([]);
+  });
+
+  it("says who would like to do what, and what they can do now", () => {
+    expect(askedRole(asking(file, ["read"]))).toBe("viewer");
+    expect(askedRole(asking(file, ["read", "write"]))).toBe("editor");
+    expect(askedHeadline("Bob", "viewer", "Trip plan")).toBe("Bob would like to view Trip plan");
+    expect(askedHeadline("Bob", "editor", "Trip plan")).toBe("Bob would like to edit Trip plan");
+    expect(sharedMessage("Bob", "editor", "Trip plan", true)).toBe("Bob can now edit Trip plan.");
+    expect(sharedMessage("Bob", "viewer", "Trip plan", false)).toBe(
+      "Bob can now view Trip plan. We couldn't tell Bob; they'll see it next time they check.",
+    );
+  });
+
+  it("explains why a file can't be shared, without showing its address", () => {
+    const cases = [
+      [`${file} no longer exists, so it can't be shared`, "isn't in your storage any more", true],
+      [`${file} can't be shared through an access request`, "can't be shared from a request", true],
+      ["Too many files to share", "too many files", true],
+      ["The parts of this item couldn't be checked", "couldn't check everything", undefined],
+    ] as const;
+    for (const [message, copy, deny] of cases) {
+      const failure = reviewError(new Error(message), true);
+      if (failure.kind !== "error") throw new Error("Expected an error");
+      expect(failure.message).toContain(copy);
+      expect(failure.message).not.toContain("https://");
+      expect(failure.deny).toBe(deny);
+      expect(failure.retry).toBe(deny === undefined);
+    }
+  });
+});
+
+describe("decision previews", () => {
+  it("names a stale preview apart from a lost race, and words each target's role", () => {
+    expect(reviewError(new DecisionPreviewConflictError(), true)).toEqual({
+      kind: "preview-changed",
+    });
+    expect(targetRoleText("editor")).toBe("Can change");
+    expect(targetRoleText("viewer")).toBe("Can see");
   });
 });

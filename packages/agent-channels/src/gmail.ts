@@ -1,13 +1,14 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { DEFAULT_LIMITS, parseBoundedJson } from "@jeswr/agent-model";
-import type { ChannelBinding } from "./binding.js";
+import { DEFAULT_LIMITS, digestOf, parseBoundedJson } from "@jeswr/agent-model";
+import type { ChannelBinding, InboundRefusal } from "./binding.js";
 import type { InboundRawMessage } from "./channel.js";
 import { accountId } from "./direct/shared.js";
 import { assertEmailAddress, assertFooter, type EmailConfig, inspectEmail } from "./email-mime.js";
-import { ChannelParseError } from "./errors.js";
+import { ChannelParseError, ResponseSizeRefusedError } from "./errors.js";
 import type { GmailTenant } from "./gmail/errors.js";
 import {
+  GmailMimeSizeRefusedError,
   gmailOrigins,
   gmailRest,
   historyId,
@@ -168,22 +169,42 @@ export function createGmailReader(options: GmailReaderOptions): ChannelBinding {
           if (state.mode === "history") state.latest = historyId(body.historyId);
         }
         const items: InboundRawMessage[] = [];
+        const refusals: InboundRefusal[] = [];
         let bytes = 0;
-        while (state.pending.length && items.length < maxItems) {
+        while (state.pending.length && items.length + refusals.length < maxItems) {
           const id = state.pending[0] as string;
-          const response = await rest(`/messages/${id}?format=raw`, ref, tokens, "read");
-          if (response.status === 404) {
+          let body: Record<string, unknown>;
+          let raw: Uint8Array;
+          try {
+            const response = await rest(`/messages/${id}?format=raw`, ref, tokens, "read");
+            if (response.status === 404) {
+              state.pending.shift();
+              continue;
+            }
+            body = await responseBody(response);
+            raw = rawMessage(body, id).raw;
+          } catch (error) {
+            if (
+              !(error instanceof GmailMimeSizeRefusedError) &&
+              !(error instanceof ResponseSizeRefusedError && error.responseOk)
+            )
+              throw error;
+            // The transport may withhold the body. Use the same stable identity in either case.
+            refusals.push({
+              id,
+              digest: digestOf(["gmail", ref.id, id]),
+              reason: "bounds-exceeded",
+            });
             state.pending.shift();
             continue;
           }
-          const body = await responseBody(response);
-          const raw = rawMessage(body, id);
-          if (bytes + raw.raw.byteLength > maxBytes) {
-            if (!items.length) throw new RangeError("next item exceeds byte bound");
+          if (bytes + raw.byteLength > maxBytes) {
+            if (!items.length && !refusals.length)
+              throw new RangeError("next item exceeds byte bound");
             break;
           }
-          bytes += raw.raw.byteLength;
-          items.push({ id, raw: raw.raw, native: body });
+          bytes += raw.byteLength;
+          items.push({ id, raw, native: body });
           state.pending.shift();
         }
         if (!state.pending.length) {
@@ -199,7 +220,7 @@ export function createGmailReader(options: GmailReaderOptions): ChannelBinding {
             };
           }
         }
-        return { items, next: JSON.stringify(state) };
+        return { items, ...(refusals.length ? { refusals } : {}), next: JSON.stringify(state) };
       },
       parse(item) {
         return triageLinkedInNotification(inspectEmail(item.raw, config).message);

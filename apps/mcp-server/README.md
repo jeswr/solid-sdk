@@ -11,7 +11,7 @@ Node runtime. The prepared rewrite preserves all routes; automatic deployment re
 
 OAuth mode composes `@jeswr/mcp-oauth`, its AES-GCM vault, and
 `@jeswr/solid-mcp/http`. Every authenticated MCP POST builds a new server and scoped
-storage-client PodPort (Solid or LWS) from the verified grant's pod session, including chat tools.
+storage-client PodPort from the verified grant's pod session, including chat tools.
 Opaque DCR client IDs map to stable `/clients/<id>` IRIs for memory provenance;
 Client ID Metadata Document URLs retain their identity. Caller headers never reach the pod. Upstream OIDC and single-user client credentials use
 `@jeswr/pod-auth/node`; storage descriptions outside the pod use guarded anonymous discovery.
@@ -20,12 +20,30 @@ LWS exact create-only operations fail closed because its names are hints.
 Routes: `/mcp`, `/healthz`, `/client-id.jsonld`, `/auth/{authorize,login,callback,consent,
 register,token,revoke,jwks}`, `/.well-known/oauth-authorization-server/auth`, and
 `/.well-known/oauth-protected-resource/mcp`. The authorize form collects a WebID/issuer;
-upstream Solid-OIDC login precedes explicit approval of the MCP client. Forms require the
+upstream Solid-OIDC login precedes explicit approval of the MCP client. Consent (`src/consent.ts`)
+lists in plain words what the assistant will and won't be able to do, naming changes only when
+writes are on, and always shows the host it returns to; the exact redirect URI and other request
+values are under Technical details. An address that doesn't work on the sign-in form brings the form
+back with one plain message, whatever the cause, so the page can't be used to probe other servers;
+the attempt keeps its original deadline. Dynamically registered names carry an
+"unverified (self-declared)" label; metadata-document clients are identified by their client_id
+URL host, with their self-declared name shown separately. The shared `consentDisplay` helper
+escapes and isolates each untrusted value with `<bdi>`, strips Unicode control/format characters from names,
+and displays IDN hosts as punycode while keeping the exact redirect URI. Registration rejects
+control/format characters in names. Vault-backed OAuth records check absolute expiry in reads
+and consumption even when a backing store ignores TTL hints. Registration accepts at most ten
+redirect URIs and expires after thirty days. Forms require the
 browser's HttpOnly SameSite cookie, same-origin POST and CSRF secret. Callback state and
-consent are consumed atomically. HTML escapes metadata, has no script or inline styles,
-and carries CSP, frame denial, nosniff, no-referrer and no-store headers.
+consent are consumed atomically. HTML escapes metadata, has no script and
+one fixed style sheet that the CSP permits by hash, and carries CSP, frame denial, nosniff, no-referrer and no-store headers.
 After login and approval POSTs, follow the native continuation link. This avoids
 cross-origin form redirects being blocked by `form-action 'self'`.
+
+To use a pod from Claude Desktop or Claude Code on your own computer you do not need this server:
+see [the local setup](../../packages/solid-mcp/README.md#set-it-up-on-your-own-computer). Once this
+server runs at a public HTTPS address, people connect with its `/mcp` address: in Claude under
+Customize › Connectors, in Claude Code with
+`claude mcp add --transport http solid-pod https://YOUR-SERVER/mcp` and then `/mcp` to sign in.
 
 Run locally from the repository root (Node 24):
 
@@ -45,7 +63,7 @@ forwarding to the Node listener on `:3200`, or use the disposable TLS integratio
 below. Use the public HTTPS origin behind a proxy that preserves Host. URL generation uses only
 `MCP_PUBLIC_ORIGIN`, never forwarded headers. `MCP_ALLOWED_ORIGINS` is a comma-separated
 list of exact browser origins; the default permits no cross-origin browser MCP calls.
-A pod session exchanges its ID token for LWS access only with an authorization server on the
+The broker can exchange its ID token for LWS access only with an authorization server on the
 issuer's origin or a storage root's origin. `MCP_LWS_AUTHORIZATION_SERVERS` is a
 comma-separated list of further HTTPS LWS authorization servers to trust; a server that a
 resource names in its metadata is never trusted on that basis alone.
@@ -58,9 +76,17 @@ OAuth grants, replay/revocation tombstones, browser transactions, the signing ke
 refresh credentials all share the encrypted atomic store, allowing multiple workers and
 restarts. Keep `MCP_VAULT_KEY` stable. Explicit `memory` is for one process; `file` needs a
 private local filesystem. Vercel rejects either local store. Operators must supply rate
-limits and expiry cleanup; retain replay/revocation tombstones through grant expiry, and
-never reuse retired session IDs. Abandoned browser sessions expire after ten minutes;
-upstream sessions have the broker's absolute thirty-day lifetime.
+limits and cleanup for legacy permanent records; retain replay/revocation tombstones through grant expiry, and
+never reuse retired session IDs. Browser flows, pending login and their consumption markers have a ten-minute storage TTL;
+transitions preserve their original deadline. Unused authorization codes expire after five
+minutes; consumed code evidence is retained through grant expiry for replay revocation. TTLs are
+implemented by memory, file and shared KV vaults. Upstream sessions have the broker's absolute
+thirty-day lifetime. Refresh failures release ownership only for provably unsent requests,
+retryable OAuth errors (5xx or nonce challenges), or HTTP 429. Uncertain sent outcomes,
+other OAuth 4xx, malformed refreshed claims and rotation persistence failures retire the session
+and require login. Claims older than the 60-second refresh deadline are retired, never taken
+over. Release/deletion retries are bounded to eight attempts with exponential backoff; persistent
+store failures throw. This favors avoiding reuse of potentially spent tokens over availability.
 
 The app adapts two CSS PUT differences: a verified existing-container 409 becomes a
 create-only 412, and missing binary write ETags are recovered through exact byte readback
@@ -96,6 +122,13 @@ scripted native forms and CSS account controls complete consent. Every exposed t
 alias is called, with health policy denial expected. Separate owner-isolation/revocation
 and single-user scenarios run on the same CSS.
 
+`test/everyday.e2e.test.ts` passes data both ways between the everyday tools and the suite apps'
+own libraries, imported from `apps/suite/src` (the `@/` alias in `vitest.config.ts`). The packages
+those files need are devDependencies here so that Turbo builds them first.
+`test/everyday-requests.e2e.test.ts` carries out a day of ordinary requests in one family's pod
+(`test/household.ts`) and checks each in the apps' libraries. `test/everyday-apps.test.ts` needs no
+server: it compares the tools' rules for repeating events and tasks with the apps' on random input.
+
 `test/connectors.e2e.test.ts` exercises remote connector protocol profiles, using the
 SDK's Streamable HTTP client for initialization, tool listing and calls:
 
@@ -122,8 +155,28 @@ SDK's Streamable HTTP client for initialization, tool listing and calls:
 The connector harness refuses non-local fetches. Generic tools currently expose `agent/`
 and its context document; the explicitly named `it.todo` tracks the agent/context wall in
 sst-5ax.38. These are deterministic local protocol simulations, not runs of vendor UIs.
-The existing `agent-daemon-container` CSS CI workflow also runs both MCP e2e files.
+The existing `agent-daemon-container` CSS CI workflow also runs the MCP e2e files.
 
-Run both suites with `pnpm --filter @jeswr/app-mcp-server test:e2e`, or only connector
+Run the suites with `pnpm --filter @jeswr/app-mcp-server test:e2e`, or only connector
 acceptance with `pnpm --filter @jeswr/app-mcp-server test:e2e:connectors`.
 `pnpm run gate` runs the affected workspace gate. No publish or deploy is needed.
+
+OAuth consent now persists an owner-only connection record in private/pkg/clients/ before issuing
+an authorization code. A failed or timed-out system write/readback returns server_error and
+retires the bound grant/session. These system writes and daily last-used metadata are allowed
+on read-only tool servers. LWS connections without WAC are currently refused at consent.
+Every authenticated /mcp request freshly reads the record through the scoped broker session,
+refusing redirects with a three-second deadline and a 64 KiB cap. Missing, malformed, revoked or
+resource/client-mismatched records retire the verified grant and return generic 401, including
+when revocation cleanup fails. Pod/network/timeout/401/403/redirect/5xx failures return 503 with
+Retry-After: 5 without retiring the grant. Restoring a record cannot revive a retired session.
+A server that allows changes also needs an approval of its present list of changes (or a later
+one). Without it the connection's record is marked disconnected where possible, the grant is retired
+and the answer is 401; if the vault can't say, the answer is 503 and nothing ends.
+No migration exists for older grants without records. Last-used updates use a strong If-Match
+validator, a separate two-second deadline and a UTC day; conflicts/failures are best effort.
+The consent completion hook runs only after the browser's explicit approval, never at callback.
+Until F1-B consent choices land, records describe OwnerPolicy with ServiceProvision and
+Personalisation; authority remains with the grant and current pod purpose policy.
+You can disconnect it any time in your suite under Settings › Assistants.
+Single-user mode writes no records; revoke it by rotating MCP_ACCESS_TOKEN.

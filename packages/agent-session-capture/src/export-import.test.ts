@@ -10,7 +10,9 @@ import { homedir, tmpdir } from "os";
 import { join } from "path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ExportImportOptions, runExportImport } from "./export-import.js";
+import { queueDirectory } from "./io.js";
 import { digest } from "./parsers.js";
+import { persist, progressKey } from "./queue.js";
 import { createCaptureTestTransport, createCaptureTestZip as zip } from "./testing.js";
 
 vi.mock("@jeswr/guarded-fetch/node", async (original) => {
@@ -158,6 +160,27 @@ describe("explicit imports with real ChatWriter and DPoP", () => {
     );
     expect(await runExportImport(["claude-export", path], options)).toBe(1);
   });
+  // Such a conversation is known by its content, whose fingerprint did not use to be keyed.
+  it("keeps the ID of a conversation without one that this device imported before", async () => {
+    const text = claude({ uuid: undefined });
+    await writeFile(source, text);
+    const conversationId = digest(["claude-export", digest(JSON.parse(text)[0])]);
+    const conversations = () =>
+      [...transport.resources.keys()].filter((url) => url.endsWith("_conversation.ttl"));
+    const old = `${env.SOLID_MCP_POD_ROOT}private/chats/claude/${conversationId}/_conversation.ttl`;
+    expect(await runExportImport(["claude-export", source], options)).toBe(0);
+    expect(conversations()).toHaveLength(1);
+    expect(conversations()).not.toContain(old);
+
+    transport.resources.clear();
+    const target = { podRoot: env.SOLID_MCP_POD_ROOT, webId: env.SOLID_MCP_WEBID };
+    const key = progressKey({ target, conversation: { provider: "claude", conversationId } });
+    const { signal } = new AbortController();
+    const progress = { version: 1, key, messageIds: [] };
+    await persist(await queueDirectory(home), `.sequence-${key}`, progress, signal);
+    expect(await runExportImport(["claude-export", source], options)).toBe(0);
+    expect(conversations()).toEqual([old]);
+  });
   it("preserves timestamp-tie order and IDs when later exports remove earlier messages", async () => {
     const text = claude({
       chat_messages: ["first", "second", "third"].map((uuid) => ({
@@ -298,7 +321,7 @@ describe("explicit imports with real ChatWriter and DPoP", () => {
         chat_messages: Array.from({ length: 101 }, (_, index) => ({
           uuid: String(index),
           sender: "human",
-          text: "Fixture turn",
+          text: index === 99 ? "AKIA0000" : index === 100 ? "000000000000" : "Fixture turn",
         })),
       }),
     );
@@ -307,6 +330,8 @@ describe("explicit imports with real ChatWriter and DPoP", () => {
       .mockResolvedValue({ url: "https://pod.example/", saved: 0, skipped: 0 });
     expect(await runExportImport(["claude-export", source], options)).toBe(0);
     expect(save.mock.calls.map(([chat]) => chat.messages.length)).toEqual([100, 1]);
+    expect(save.mock.calls[0]?.[0].messages[99]?.text).toBe("[REDACTED]");
+    expect(save.mock.calls[1]?.[0].messages[0]?.text).toBe("[REDACTED]");
   });
   it("uses default config boundaries and guarded DNS transport with explicit loopback only", async () => {
     await writeFile(source, chat(message()));

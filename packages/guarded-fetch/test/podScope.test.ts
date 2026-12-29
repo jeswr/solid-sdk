@@ -13,6 +13,7 @@ import {
   assertWithinPodScope,
   createPodScopedFetch,
   isContainerUrl,
+  isWithinPodRoot,
   isWithinPodScope,
   normalizePodBase,
   PodScopeError,
@@ -223,6 +224,32 @@ describe("assertWithinPodScope — origin escapes (fail-closed)", () => {
     expect(isWithinPodScope(BASE, "//alice.pod.example/notes/doc")).toBe(false);
   });
 
+  it("rejects a scheme-only candidate as the absolute URL fetch would see (sst-unew)", () => {
+    // Resolved against the base these would be relative paths under it; parsed alone (as
+    // `fetch` and `new URL` see them) they name another host.
+    for (const candidate of [
+      "https:evil.example/notes/x",
+      "HTTPS:evil.example/notes/x",
+      "https:/evil.example/notes/x",
+      "https:alice.pod.example.evil/notes/x",
+    ]) {
+      expect(() => assertWithinPodScope(BASE, candidate)).toThrow(PodScopeError);
+      expect(isWithinPodScope(BASE, candidate)).toBe(false);
+      expect(podScopedUrl(BASE, candidate)).toBeUndefined();
+    }
+    const originRoot = "https://alice.pod.example/";
+    expect(podScopedUrl(originRoot, "https:/evil.example/x")).toBeUndefined();
+    expect(podScopedUrl(originRoot, "https:evil.example/x")).toBeUndefined();
+    // The ambiguity itself is refused, even when the standalone reading is in scope.
+    expect(podScopedUrl(BASE, "https:alice.pod.example/notes/doc")).toBeUndefined();
+    expect(() => assertWithinPodScope(BASE, "https:doc")).toThrow(/ambiguous/);
+    // Unambiguous absolute spellings are unaffected.
+    expect(podScopedUrl(BASE, "HTTPS://ALICE.POD.EXAMPLE:443/notes/a/../doc")).toBe(`${BASE}doc`);
+    // Plain relative references still resolve against the base.
+    expect(podScopedUrl(BASE, "doc")).toBe(`${BASE}doc`);
+    expect(podScopedUrl(BASE, "a:b/doc")).toBeUndefined();
+  });
+
   it("rejects a trailing-dot host variant (origins differ — fail-closed)", () => {
     expect(isWithinPodScope(BASE, "https://alice.pod.example./notes/doc")).toBe(false);
   });
@@ -366,6 +393,58 @@ describe("isWithinPodScope / podScopedUrl", () => {
   it("podScopedUrl threads allowRoot through", () => {
     expect(podScopedUrl(BASE, BASE)).toBe(BASE);
     expect(podScopedUrl(BASE, BASE, { allowRoot: false })).toBeUndefined();
+  });
+});
+
+describe("isWithinPodRoot (strict, absolute addresses from pod data)", () => {
+  const PodRoot = "https://alice.pod.example/pod/";
+
+  it("accepts the root and absolute addresses under it", () => {
+    expect(isWithinPodRoot(PodRoot, PodRoot)).toBe(true);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}health/record.ttl`)).toBe(true);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}music/`)).toBe(true);
+    // A slashless root is normalised; the candidate is what must be exact.
+    expect(isWithinPodRoot("https://alice.pod.example/pod", `${PodRoot}x`)).toBe(true);
+  });
+
+  it("refuses a relative reference instead of resolving it against the root", () => {
+    expect(isWithinPodRoot(PodRoot, "health/record.ttl")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "/pod/health/record.ttl")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, undefined as unknown as string)).toBe(false);
+  });
+
+  it("refuses scheme-only and scheme-relative spellings that reach another host", () => {
+    expect(isWithinPodRoot(PodRoot, "https:other.example/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https:/other.example/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "//other.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot("https://alice.pod.example/", "https:other.example/x")).toBe(false);
+  });
+
+  it("refuses the root written without its trailing slash", () => {
+    expect(isWithinPodRoot(PodRoot, "https://alice.pod.example/pod")).toBe(false);
+  });
+
+  it("refuses a percent-encoded dot or delimiter left in the path", () => {
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}%2e%2e%2fsecret`)).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}a%2E/b`)).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}.%2e/x`)).toBe(false);
+  });
+
+  it("refuses other origins, siblings, traversal, credentials and non-http schemes", () => {
+    expect(isWithinPodRoot(PodRoot, "https://evil.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "http://alice.pod.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https://alice.pod.example:8443/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https://alice.pod.example/podfoo/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}../other/x`)).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "https://u:p@alice.pod.example/pod/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, "file:///pod/x")).toBe(false);
+  });
+
+  it("fails closed on an invalid root and honours allowRoot", () => {
+    expect(isWithinPodRoot("not a url", "https://h/x")).toBe(false);
+    expect(isWithinPodRoot(PodRoot, PodRoot, { allowRoot: false })).toBe(false);
+    expect(isWithinPodRoot(PodRoot, `${PodRoot}x`, { allowRoot: false })).toBe(true);
   });
 });
 

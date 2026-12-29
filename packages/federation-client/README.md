@@ -23,6 +23,9 @@ npm install github:jeswr/federation-client#main
 
 Requires Node.js 24 or newer.
 
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
+
 ## Minimal usage
 
 ```ts
@@ -52,6 +55,10 @@ const result = await verify("https://app.example/clientid.jsonld", {
   `createPinningDispatcher` from `@jeswr/federation-client/node`.
 - Vocabulary: `FEDAPP`, `ACL_MODES`, `accessModeName`, `sectorIri`.
 
+`sectorIri("core")` resolves to `https://jeswr.org/ns/core`. The sector list includes
+`health/diet`. An app may declare multiple sectors directly. Each `SectorUse` describes
+one sector. Multiple sectors on a single block produce `sector-use-multiple-sectors`.
+
 ## Guard helper migration (breaking)
 
 The root entry no longer exports `createGuardedFetch`, `guardedFetch`, `isLoopbackAddress`,
@@ -70,6 +77,21 @@ const result = await verify("https://app.example/clientid.jsonld", { fetch });
 for catching and typing errors from its own functions. The `@jeswr/federation-client/node`
 entry still provides the DNS-pinning helpers. Both built entries share the same guard error
 classes. Existing `github:` commit SHA pins continue to use their original exports.
+
+Registry reads now inherit guarded-fetch's DNS-pinned Node default. An injected `fetch`
+for a Node hostname must be DNS-pinned and passed as `guard.pinningFetch`, or explicitly
+opt out with `guard.requireDnsPinning: false` to accept the validation/connect rebinding
+window. Browser and DNS-less edge policies are unchanged.
+
+## Changelog
+
+### Unreleased
+
+- **Breaking change.** `sectorIri("core")` changed from `https://jeswr.org/ns/sectors/core`
+  to `https://jeswr.org/ns/core`. Update stored comparisons and lookup keys when upgrading.
+- `SectorSlug` and `KNOWN_SECTOR_SLUGS` now include `bookmarks`, `collectibles`, `drawing`,
+  `environment`, `equine`, `futures`, `health/diet` and `social`. Update exhaustive switches
+  and preserve the slash in the nested `health/diet` path.
 
 ## Links
 

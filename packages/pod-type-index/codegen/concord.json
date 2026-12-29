@@ -1,0 +1,23 @@
+{
+  "fields": {
+    "http://www.w3.org/ns/solid/terms#TypeRegistration": {
+      "http://www.w3.org/ns/solid/terms#forClass": "forClass",
+      "http://www.w3.org/ns/solid/terms#instance": "instance",
+      "http://www.w3.org/ns/solid/terms#instanceContainer": "instanceContainer"
+    },
+    "http://xmlns.com/foaf/0.1/Agent": {
+      "http://www.w3.org/ns/solid/terms#publicTypeIndex": "publicTypeIndex",
+      "http://www.w3.org/ns/solid/terms#privateTypeIndex": "privateTypeIndex",
+      "http://www.w3.org/ns/pim/space#preferencesFile": "preferencesFile"
+    },
+    "http://www.w3.org/ns/solid/terms#TypeIndex": {}
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/profiles/type-index",
+    "version": "1.0.0",
+    "sha256": {
+      "ontology.ttl": "b6ba83d7e2cd35f9e27e28d6bd15ef26b400ed6fbe2915a0d615349aa1f02804",
+      "ontology.shacl.ttl": "6d9f419857781f2426b504d93235f6799ea8371dfe3ff72e530fabfbc176d384"
+    }
+  }
+}

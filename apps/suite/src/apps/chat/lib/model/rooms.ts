@@ -14,9 +14,27 @@ export interface RoomInput {
   created: Date;
   members: readonly string[];
 }
+export interface MemberContainer {
+  url: string;
+  owner: string;
+}
 export interface ChatRoom {
+  /** Undefined is v1; even an empty validated list denotes v2 (fail closed). */
+  memberContainers?: MemberContainer[];
+  /**
+   * v2 only: containers of people taken off the member list. Their past messages stay readable;
+   * nobody is given Write on them, and they never count as a member's own container.
+   */
+  formerContainers?: MemberContainer[];
+  /**
+   * A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in `yyyy/mm/dd/chat.ttl`): read
+   * only. Its access lives in its ACL, so the only member it names is its author.
+   */
+  solidOs?: true;
   id: string;
   name: string;
+  /** What the room is about, in its creator's words. */
+  description?: string;
   creator: string | undefined;
   created: string | undefined;
   members: string[];
@@ -45,10 +63,12 @@ export function readRoom(room: string, dataset: DatasetCore): ChatRoom | undefin
   const id = `${roomIndex(room)}#it`;
   const types = readRefs(dataset, id, RDF_TYPE);
   if (!types.includes(`${NS.POD_CHAT}ChatRoom`) && !types.includes(`${NS.MEETING}LongChat`))
-    return undefined;
+    return readSolidOsChat(room, dataset);
+  const description = readText(dataset, id, `${NS.AS}summary`)?.trim();
   return {
     id,
     name: readText(dataset, id, `${NS.AS}name`) ?? "",
+    ...(description ? { description } : {}),
     creator: readRefs(dataset, id, `${NS.DCT}creator`)[0],
     created: readDate(dataset, id, `${NS.DCT}created`),
     members: [
@@ -58,6 +78,21 @@ export function readRoom(room: string, dataset: DatasetCore): ChatRoom | undefin
         ),
       ),
     ].sort(),
+  };
+}
+/** A chat SolidOS made: `#this`, Dublin Core title and author (07 §Chat, LongChat interop). */
+function readSolidOsChat(room: string, dataset: DatasetCore): ChatRoom | undefined {
+  const id = `${roomIndex(room)}#this`;
+  if (!readRefs(dataset, id, RDF_TYPE).includes(`${NS.MEETING}LongChat`)) return undefined;
+  const creator =
+    readRefs(dataset, id, `${NS.DC}author`)[0] ?? readRefs(dataset, id, `${NS.DCT}creator`)[0];
+  return {
+    id,
+    name: readText(dataset, id, `${NS.DC}title`) ?? readText(dataset, id, `${NS.DCT}title`) ?? "",
+    creator,
+    created: readDate(dataset, id, `${NS.DCT}created`) ?? readDate(dataset, id, `${NS.DC}created`),
+    members: creator ? [creator] : [],
+    solidOs: true,
   };
 }
 export function readJoinedRooms(url: string, dataset: DatasetCore): string[] {
@@ -85,6 +120,8 @@ export function buildRoomAcl(
   aclUrl: string,
   owner: string,
   members: readonly string[],
+  layout: "v1" | "v2" = "v1",
+  writer?: string,
 ): Store {
   const container = roomContainer(room);
   httpIri(aclUrl);
@@ -107,7 +144,17 @@ export function buildRoomAcl(
     memberRule.accessTo = container;
     memberRule.default = container;
     memberRule.canRead = true;
-    memberRule.canAppend = true;
+    memberRule.canAppend = layout === "v1";
+  }
+  if (writer !== undefined) {
+    httpIri(writer);
+    const writeRule = new Authorization(`${aclUrl}#writer`, dataset, DataFactory);
+    writeRule.type.add(`${NS.ACL}Authorization`);
+    writeRule.agent.add(writer);
+    writeRule.accessTo = container;
+    writeRule.default = container;
+    writeRule.canRead = true;
+    writeRule.canWrite = true;
   }
   return dataset;
 }

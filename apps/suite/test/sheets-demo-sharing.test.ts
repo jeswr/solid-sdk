@@ -24,7 +24,10 @@ import { DemoBackend } from "../src/shell/session/demo-backend";
 const PERSON = "https://bob.example/profile/card#me";
 const signal = () => new AbortController().signal;
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ push: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock("@/components/interim-shell/suite-frame", () => ({
   SuiteFrame: ({ children }: { children: ReactNode }) => h("main", {}, children),
 }));
@@ -107,13 +110,18 @@ it("persists people, roles and general access through the demo backend and copie
   expect(share.getAttribute("aria-disabled")).not.toBe("true");
   fireEvent.click(share);
   await screen.findByRole("heading", { name: "People with access" });
-  expect(screen.getByRole("listitem", { name: account.webId }).textContent).toContain("Owner");
+  // You are listed by your profile's name, not your address.
+  const you = await screen.findByRole("listitem", { name: `${account.name} (you)` });
+  expect(you.textContent).toContain("Owner");
+  expect(screen.queryByRole("combobox", { name: `Role for ${account.name}` })).toBeNull();
   expect(screen.queryByRole("combobox", { name: `Role for ${account.webId}` })).toBeNull();
 
   const picker = screen.getByRole("combobox", { name: "Add people" });
   fireEvent.change(picker, { target: { value: PERSON } });
   fireEvent.keyDown(picker, { key: "Enter" });
-  fireEvent.click(screen.getByRole("button", { name: "Add" }));
+  fireEvent.click(screen.getByRole("button", { name: "Share" }));
+  // The example account has no profile to look up, so adding it takes a second press.
+  fireEvent.click(await screen.findByRole("button", { name: "Share anyway" }));
   await screen.findByRole("listitem", { name: PERSON });
   const adapter = new WorkbookSharingAdapter(session);
   expect((await adapter.load(book.container, signal())).people).toContainEqual({

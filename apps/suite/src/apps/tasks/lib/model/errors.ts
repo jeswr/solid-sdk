@@ -1,16 +1,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-export type ErrorCategory =
-  | "reauth"
-  | "forbidden"
-  | "not-found"
-  | "conflict"
-  | "name-taken"
-  | "unsupported"
-  | "offline"
-  | "unreachable"
-  | "quota"
-  | "too-large"
-  | "unknown";
+import { classifyError, type ErrorCategory } from "@jeswr/suite-sdk/errors";
+import type { StoredProject } from "./store";
+
+export { classifyError, type ErrorCategory };
+
 const statusCodes: Record<number, string> = {
   401: "unauthenticated",
   403: "forbidden",
@@ -22,32 +15,7 @@ const statusCodes: Record<number, string> = {
   429: "rate-limited",
   507: "insufficient-storage",
 };
-/** Structural A-7 mapping, independent of the future SDK façade. */
-export function classifyError(error: unknown, online = true): ErrorCategory {
-  const value = error as { code?: string; status?: number } | null;
-  const code =
-    value?.code ??
-    (value?.status === undefined
-      ? "invalid-response"
-      : (statusCodes[value.status] ?? (value.status >= 500 ? "server" : "invalid-response")));
-  const categories: Record<string, ErrorCategory> = {
-    unauthenticated: "reauth",
-    forbidden: "forbidden",
-    "not-found": "not-found",
-    "precondition-failed": "conflict",
-    conflict: "name-taken",
-    unsupported: "unsupported",
-    server: "unreachable",
-    "rate-limited": "unreachable",
-    "insufficient-storage": "quota",
-    "payload-too-large": "too-large",
-  };
-  return code === "network"
-    ? online
-      ? "unreachable"
-      : "offline"
-    : (categories[code] ?? "unknown");
-}
+
 export class ModelError extends Error {
   readonly code: string;
   constructor(
@@ -64,6 +32,21 @@ export class ModelError extends Error {
   }
   get category(): ErrorCategory {
     return classifyError(this);
+  }
+}
+
+/**
+ * A project whose tracker names a task folder other than its own. Everyone with edit access can
+ * write the tracker, so the folder is never followed: nothing is read or saved until it is repaired.
+ */
+export class ProjectFolderError extends ModelError {
+  constructor(
+    readonly project: StoredProject,
+    cause: unknown,
+  ) {
+    super(400, project.url, project.etag, { cause });
+    this.name = "ProjectFolderError";
+    this.message = "This project's task folder was changed. Open the project to repair it.";
   }
 }
 

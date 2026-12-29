@@ -1,11 +1,16 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   Button,
   EmptyState,
   ErrorState,
   FilterChips,
+  Input,
   LoadingSkeleton,
   ProvenanceBadge,
   Tooltip,
@@ -15,9 +20,21 @@ import {
 } from "@jeswr/suite-ui";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { StartSomethingNew } from "@/components/templates/start-something-new";
+import { SharedCard } from "@/lib/shared/shared-card";
+import { AppHeading } from "@/shell/app-frame";
+import { useOptionalPreferences } from "@/shell/settings/preferences";
+import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
+import { shownCounts } from "../lib/model/app-summaries";
+import { domainItemKey, nameFromUrl } from "../lib/model/discovery";
+import "@/lib/shared/shared.css";
+import { encodeRef } from "../../../lib/refs";
 import { DOMAINS, UNCATEGORISED, visibleDomains } from "../lib/model/domains";
+import { useHomeCaps } from "../state/caps";
+import { useConnectors } from "../state/connectors";
 import {
+  asOfTime,
   connectedSources,
   connectorsForDomain,
   parseTypes,
@@ -25,23 +42,46 @@ import {
   sectionsFor,
   serializeTypes,
 } from "../state/presentation";
+import { mayMissToday, type TodayLists } from "../state/today";
+import { readTodayCopy, removeTodayCopy, saveTodayCopy } from "../state/today-copy";
 import { useDomainItems } from "../state/use-domain-items";
+import { useDomainSearch } from "../state/use-domain-search";
 import { useHomeAccess } from "../state/use-home-access";
+import { AppSummaries } from "./app-summaries";
 import { DomainIcon } from "./domain-icon";
 import { DomainNavigation } from "./domain-navigation";
+import { GetStarted } from "./get-started";
 import { useHomeSession } from "./home-app";
-import { HomeCard } from "./home-card";
-import { HomeHeader } from "./home-header";
+import { HomeCard, HomeConnectionsContext } from "./home-card";
+import { HomeCreate } from "./home-create";
+import { HomeHeader, HomePod } from "./home-header";
+import { HomeToday } from "./home-today";
 import { AddManuallySheet } from "./item/add-manually-sheet";
 import { itemShortcut } from "./item/shortcuts";
 import { useItemActions } from "./item/use-item-actions";
+import { LazyAgentPermissions } from "./permissions/lazy-agent-permissions";
+import { useHomeLabels } from "./use-home-labels";
 
-export function HomePage({ domain }: { domain: string }) {
+/** One domain's records. The /home landing page also shows today, above the Personal records. */
+export function HomePage({
+  domain,
+  landing = domain === "personal",
+}: {
+  domain: string;
+  landing?: boolean;
+}) {
+  const t = useT();
+  const labels = useHomeLabels();
   const session = useHomeSession();
   const loaded = useDomainItems(session);
+  // One read of the connector records for the whole list, not one per card.
+  const [connections] = useConnectors(session.webId);
   const access = useHomeAccess(session, loaded.updated);
   const { hidden } = useItemActions(session);
-  const visibleItems = loaded.items.filter((item) => !hidden.has(item.url));
+  const visibleItems = useMemo(
+    () => loaded.items.filter((item) => !hidden.has(item.url)),
+    [loaded.items, hidden],
+  );
   const data = {
     ...loaded,
     items: visibleItems,
@@ -59,7 +99,25 @@ export function HomePage({ domain }: { domain: string }) {
   const [page, setPage] = useState({ domain, filter: search.get("types"), limit: 24 });
   const limit = page.domain === domain && page.filter === search.get("types") ? page.limit : 24;
   const items = data.items.filter((item) => item.domain.id === entry.id);
-  const sections = sectionsFor(entry, items, selected, limit);
+  const apps = data.apps.filter((app) => app.domain === entry.id);
+  const caps = useHomeCaps(session);
+  const [searchText, setSearchText] = useState({ domain, text: "" });
+  const query = searchText.domain === domain ? searchText.text : "";
+  const found = useDomainSearch({
+    domain: entry,
+    items,
+    views: data.views,
+    query,
+    serverSearch: caps.serverSearch,
+    storage: caps.storage,
+    storageUrl: session.storageUrl,
+    fetch: session.fetch,
+  });
+  const domainLabel = labels.domain(entry);
+  const sections = sectionsFor(entry, found.items, selected, limit).map((section) => ({
+    ...section,
+    label: labels.type(section),
+  }));
   const sources = connectedSources(items, session.storageUrl);
   const [online, setOnline] = useState(true);
   const [now, setNow] = useState(Date.now);
@@ -75,6 +133,27 @@ export function HomePage({ domain }: { domain: string }) {
       clearInterval(clock);
     };
   }, []);
+  // Settings > Offline governs the saved lists; nothing is saved while the settings load.
+  const preferences = useOptionalPreferences();
+  const keep = !preferences || (preferences.ready ? preferences.preferences.offline : undefined);
+  const { loadedAt } = data;
+  const saveToday = useCallback(
+    (lists: TodayLists) => {
+      if (keep && loadedAt) saveTodayCopy(session, { ...lists, savedAt: loadedAt });
+    },
+    [keep, loadedAt, session],
+  );
+  useEffect(() => {
+    if (keep === false) removeTodayCopy(session);
+  }, [keep, session]);
+  const retry = () => void data.refresh();
+  // Only once everything was read: a pod that is slow to answer isn't an empty one.
+  const newcomer = landing && online && !mayMissToday(loaded) && loaded.untouched;
+  const nothingRead = !online && !data.items.length && data.status !== "ready";
+  const saved = useMemo(
+    () => (landing && nothingRead ? readTodayCopy(session) : undefined),
+    [landing, nothingRead, session],
+  );
   const filter = (types: string[]) => {
     const query = new URLSearchParams(search.toString());
     const value = serializeTypes(types, entry);
@@ -104,7 +183,6 @@ export function HomePage({ domain }: { domain: string }) {
     return () => window.removeEventListener("keydown", key);
   }, [canAdd, adding]);
   const connect = `/connect?domain=${entry.id}`;
-  const retry = () => void data.refresh();
   return (
     <div className="hm-page">
       {data.refreshing ? (
@@ -113,50 +191,101 @@ export function HomePage({ domain }: { domain: string }) {
       <span className="suite-sr-only" role="status" aria-live="polite" aria-atomic="true">
         {data.updated ? `Updated${"\u200b".repeat(data.updated % 2)}` : ""}
       </span>
-      <HomeHeader
-        displayName={session.displayName}
-        items={data.items}
-        used={data.used}
-        access={access}
-        status={data.status}
-        now={now}
-        offline={!online}
-        asOf={data.loadedAt}
-        onRetry={retry}
-      />
+      {landing ? (
+        <>
+          <HomeHeader
+            displayName={session.displayName}
+            now={now}
+            offline={!online}
+            asOf={data.loadedAt ?? saved?.savedAt}
+            todayOnly={!!saved}
+          />
+          {newcomer ? <GetStarted account={session} /> : null}
+          <HomeToday
+            items={data.items}
+            status={data.status}
+            partial={mayMissToday(loaded)}
+            now={now}
+            copy={saved}
+            save={saveToday}
+            onRetry={online ? retry : undefined}
+          />
+          {/* Nothing here is kept on the device, and the page has said there is no connection. */}
+          {nothingRead ? null : <SharedCard />}
+          <StartSomethingNew session={session} />
+          <HomePod
+            items={data.items}
+            storageUrl={session.storageUrl}
+            used={data.used}
+            measuring={data.measuring}
+            access={access}
+            status={data.status}
+            now={now}
+            onRetry={retry}
+          />
+          <LazyAgentPermissions />
+          <HomeCreate />
+        </>
+      ) : null}
       <DomainNavigation
         domains={visibleDomains(data.items)}
         active={entry.id}
-        counts={data.counts}
+        counts={shownCounts(data.counts, data.apps)}
       />
       <section className="hm-domain-content" aria-labelledby="hm-domain-heading">
         <div className="hm-domain-heading">
-          <h2 id="hm-domain-heading">
+          <AppHeading id="hm-domain-heading" level={landing ? 2 : 1}>
             <DomainIcon name={entry.icon} size={24} />
-            {entry.label}
-          </h2>
+            {domainLabel}
+          </AppHeading>
           {canAdd ? (
             <Button ref={addButton} variant="outline" onClick={openAdd} disabled={!online}>
               Add manually
             </Button>
           ) : null}
         </div>
-        {!online && data.items.length ? (
+        {!online && data.items.length && !(landing && data.loadedAt) ? (
           <p className="hm-notice" role="status">
-            Showing saved copies
+            <span>Showing saved copies</span>
+            {data.loadedAt ? ` as of ${asOfTime(data.loadedAt)}` : null}
           </p>
         ) : null}
-        <FilterChips
-          label={`${entry.label} data types`}
-          options={entry.dataTypes}
-          value={selected}
-          onChange={filter}
-          resultCount={
-            items.filter(
-              (item) => !entry.dataTypes.length || selected.includes(item.dataType?.id ?? ""),
-            ).length
-          }
-        />
+        {items.length || !apps.length ? (
+          <FilterChips
+            label={t("home.dataTypes", { domain: labels.domain(entry) })}
+            options={entry.dataTypes}
+            value={selected}
+            onChange={filter}
+            resultCount={
+              found.items.filter(
+                (item) => !entry.dataTypes.length || selected.includes(item.dataType?.id ?? ""),
+              ).length
+            }
+          />
+        ) : null}
+        {items.length || query ? (
+          <search className="hm-domain-search">
+            <Input
+              type="search"
+              aria-label={
+                found.mode === "server" ? `Search ${domainLabel}` : `Filter ${domainLabel}`
+              }
+              placeholder={found.mode === "server" ? `Search ${domainLabel}` : "Filter these items"}
+              value={query}
+              onChange={(event) => setSearchText({ domain, text: event.target.value })}
+            />
+            <span className="suite-sr-only" role="status" aria-live="polite">
+              {query.trim() && !found.searching
+                ? `${found.items.length + found.unloaded.length} ${found.items.length + found.unloaded.length === 1 ? "match" : "matches"}`
+                : ""}
+            </span>
+            {found.failed ? (
+              <p className="hm-notice" role="status">
+                Search isn't available right now, so these items were filtered instead.
+              </p>
+            ) : null}
+          </search>
+        ) : null}
         {connectorsForDomain(entry.id).length ? (
           <div className="hm-sources">
             {sources.length ? <span className="hm-muted">Connected</span> : null}
@@ -181,15 +310,15 @@ export function HomePage({ domain }: { domain: string }) {
           </div>
         ) : null}
         {data.status === "offline" ? (
-          <EmptyState
-            variant="not-available-offline"
-            body="Reconnect to load your data."
-            onRetry={retry}
-          />
+          <EmptyState variant="not-available-offline" body={OFFLINE_PAGE} onRetry={retry} />
         ) : data.status === "loading" ? (
           <LoadingSkeleton preset="grid" count={6} label="Loading your data" />
         ) : data.status === "error" ? (
-          <ErrorState error="unreachable" actions={{ retry }} />
+          online ? (
+            <ErrorState error="unreachable" actions={{ retry }} />
+          ) : (
+            <EmptyState variant="not-available-offline" body={OFFLINE_PAGE} onRetry={retry} />
+          )
         ) : (
           <>
             {data.failures.length ? (
@@ -208,9 +337,15 @@ export function HomePage({ domain }: { domain: string }) {
                 </Button>
               </p>
             ) : null}
-            {!items.length ? (
+            {data.limited.size ? (
+              <p className="hm-notice" role="status">
+                {limitNote(data.limited)}
+              </p>
+            ) : null}
+            {!query.trim() ? <AppSummaries apps={apps} /> : null}
+            {!items.length && apps.length ? null : !items.length ? (
               <EmptyState
-                title="Nothing here yet"
+                title={t("home.empty")}
                 body="Connect a service or add something yourself."
                 icon={<DomainIcon name={entry.icon} size={32} />}
                 primaryAction={
@@ -226,12 +361,24 @@ export function HomePage({ domain }: { domain: string }) {
                   ) : undefined
                 }
               />
-            ) : !sections.length ? (
-              <EmptyState
-                variant="filtered-empty"
-                title="No items match these filters"
-                onClearFilters={() => filter(entry.dataTypes.map((type) => type.id))}
-              />
+            ) : !sections.length && !found.unloaded.length ? (
+              query.trim() ? (
+                found.searching ? (
+                  <LoadingSkeleton preset="grid" count={3} label="Searching" />
+                ) : (
+                  <EmptyState
+                    variant="filtered-empty"
+                    query={query.trim()}
+                    onClearFilters={() => setSearchText({ domain, text: "" })}
+                  />
+                )
+              ) : (
+                <EmptyState
+                  variant="filtered-empty"
+                  title={t("home.noMatches")}
+                  onClearFilters={() => filter(entry.dataTypes.map((type) => type.id))}
+                />
+              )
             ) : (
               sections
                 .filter((section) => section.items.length)
@@ -249,21 +396,41 @@ export function HomePage({ domain }: { domain: string }) {
                     </div>
                     {/* biome-ignore lint/a11y/noRedundantRoles: preserve list semantics in Safari with list-style none */}
                     <ul className="hm-grid" role="list" aria-label={`${section.label} items`}>
-                      {section.items.map((item) => (
-                        <HomeCard
-                          key={`${item.url}|${item.dataType?.id}`}
-                          item={item}
-                          view={
-                            data.views.get(item) as NonNullable<ReturnType<typeof data.views.get>>
-                          }
-                          storage={session.storageUrl}
-                          webId={session.webId}
-                        />
-                      ))}
+                      <HomeConnectionsContext.Provider value={connections}>
+                        {section.items.map((item) => (
+                          <HomeCard
+                            key={domainItemKey(item)}
+                            item={item}
+                            view={
+                              data.views.get(item) as NonNullable<ReturnType<typeof data.views.get>>
+                            }
+                            storage={session.storageUrl}
+                            webId={session.webId}
+                          />
+                        ))}
+                      </HomeConnectionsContext.Provider>
                     </ul>
                   </section>
                 ))
             )}
+            {found.unloaded.length ? (
+              <section className="hm-section" aria-labelledby="hm-section-more-matches">
+                <div className="hm-section-heading">
+                  <h3 id="hm-section-more-matches">More matches in your pod</h3>
+                </div>
+                <ul className="hm-search-more">
+                  {found.unloaded.map((match) => (
+                    <li key={match.url}>
+                      <Link href={`/home/${entry.id}/i/${encodeRef(match.url)}`}>
+                        {match.title.trim() && !/http/i.test(match.title)
+                          ? match.title
+                          : nameFromUrl(match.url)}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
             {sections.some((section) => section.hasMore) ? (
               <Button
                 variant="outline"
@@ -290,4 +457,16 @@ export function HomePage({ domain }: { domain: string }) {
       ) : null}
     </div>
   );
+}
+
+/** Plain-language note for documents that hold more records than Home lists at once. */
+function limitNote(limited: ReadonlyMap<string, { shown: number; total: number }>): string {
+  let shown = 0;
+  let total = 0;
+  for (const entry of limited.values()) {
+    shown += entry.shown;
+    total += entry.total;
+  }
+  const where = limited.size === 1 ? "one large import" : `${limited.size} large imports`;
+  return `Showing ${shown.toLocaleString("en")} of ${total.toLocaleString("en")} records from ${where}.`;
 }

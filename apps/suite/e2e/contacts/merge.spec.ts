@@ -1,24 +1,16 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
-import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Claude Opus 5.6
+import { expect, type Page } from "@playwright/test";
+import { accessible, openSidebar, contactRow as row, searchContacts, test } from "./helpers";
 
-const row = (page: Page, name: string) => page.getByRole("row", { name, exact: true });
 const group = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
-async function accessible(page: Page) {
-  await expect(page).toHaveTitle("Contacts · Solid Suite");
-  const result = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa"])
-    .analyze();
-  expect(result.violations).toEqual([]);
-}
+
 async function openDuplicates(page: Page) {
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
-  const narrow = (page.viewportSize()?.width ?? 1280) < 1024;
-  if (narrow) await page.getByRole("button", { name: "Open navigation", exact: true }).click();
-  const host = narrow
-    ? page.getByRole("dialog", { name: "Navigation", exact: true })
-    : page.getByRole("complementary", { name: "Contacts navigation", exact: true });
+  const host = await openSidebar(page);
   await host.getByRole("link", { name: "Merge duplicates 3", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Merge duplicates", exact: true })).toBeVisible();
   await expect(page.locator(".con-dup-count")).toHaveText("3 groups");
@@ -54,14 +46,15 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
     "theodore.sage@example.org",
     "+1 202 555 0132",
     "+1 202 555 0127",
+    "Family",
+    "Book club",
   ]);
-  await expect(summary).toContainText(/Labels(Book club, Family|Family, Book club)/);
   await accessible(page);
 
   await sage.getByRole("button", { name: "Merge contacts", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Merge 2 contacts into Theodore Sage?" });
   await expect(dialog).toContainText(
-    "Keeps Theo Sage (renamed to Theodore Sage) and deletes Theodore Sage, after adding",
+    "Keeps Theo Sage (renamed to Theodore Sage) and moves Theodore Sage to Trash, after adding",
   );
   await accessible(page);
   await dialog.getByRole("button", { name: "Merge", exact: true }).click();
@@ -84,23 +77,25 @@ test("merges two contacts with chosen fields, unioning labels and emails, and su
   ]);
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("39 contacts");
-  const search = page.getByRole("searchbox", { name: "Search Contacts", exact: true });
-  await search.fill("Sage");
-  await search.press("Enter");
+  await searchContacts(page, "Sage");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText(
-    "1 contacts matching “Sage”",
+    "1 contact matching “Sage”",
   );
   await row(page, "Theodore Sage").press("Enter");
   const detail = page.getByRole("region", { name: "Contact details", exact: true });
   await expect(detail.getByRole("heading", { name: "Theodore Sage", exact: true })).toBeVisible();
-  await expect(detail.getByRole("link", { name: /^Email Theodore Sage/ })).toHaveText([
+  await expect(detail.getByRole("link", { name: /^Email Theodore Sage: / })).toHaveText([
     "theo.sage@example.org",
     "theodore.sage@example.org",
   ]);
-  await expect(detail.getByRole("link", { name: /^Call Theodore Sage/ })).toHaveCount(2);
-  await expect(detail.getByText("Fictional Observatory", { exact: true })).toBeVisible();
-  await expect(detail.getByRole("button", { name: "Remove Book club", exact: true })).toBeVisible();
-  await expect(detail.getByRole("button", { name: "Remove Family", exact: true })).toBeVisible();
+  await expect(detail.getByRole("link", { name: /^Call Theodore Sage: / })).toHaveCount(2);
+  await expect(detail.getByText(/, Fictional Observatory$/)).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Remove label Book club", exact: true }),
+  ).toBeVisible();
+  await expect(
+    detail.getByRole("button", { name: "Remove label Family", exact: true }),
+  ).toBeVisible();
   await accessible(page);
 });
 
@@ -131,4 +126,45 @@ test("Not duplicates is remembered after reload and the last group leaves an emp
   // Both copies remain contacts; only the suggestion is dismissed.
   await page.goto("/contacts");
   await expect(page.locator(".con-list-heading").getByRole("status")).toHaveText("40 contacts");
+});
+
+test("merges selected contacts, keeping both notes, and writes to the rest", async ({ page }) => {
+  for (const [name, note] of [
+    ["Rowan Halewood", "Met at the fair"],
+    ["R. Halewood", "Likes tea"],
+  ] as const) {
+    await page.goto("/contacts/new");
+    await page.getByRole("textbox", { name: "Full name", exact: true }).fill(name);
+    await page.getByRole("textbox", { name: "Note", exact: true }).fill(note);
+    await page.getByRole("button", { name: "Save contact", exact: true }).click();
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
+  await page.goto("/contacts?q=Halewood");
+  // Phones show the tick boxes once asked.
+  if ((page.viewportSize()?.width ?? 1280) < 640)
+    await page.getByRole("button", { name: "Select", exact: true }).click();
+  for (const name of ["Rowan Halewood", "R. Halewood"])
+    await row(page, name).getByRole("checkbox").check();
+  const bar = page.getByRole("group", { name: "Selected contacts", exact: true });
+  await expect(bar).toContainText("No email addresses");
+  await bar.getByRole("button", { name: "Merge", exact: true }).click();
+  const review = page.getByRole("dialog", { name: "Merge 2 contacts", exact: true });
+  await expect(review.getByRole("radio", { name: /^Keep both/ })).toBeChecked();
+  await accessible(page);
+  await review.getByRole("button", { name: "Merge contacts", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(page.getByText(/^Merged 2 contacts into /)).toBeVisible();
+  await expect(page.locator(".con-list-heading").getByRole("status")).toContainText("1 contact");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator(".con-list-heading").getByRole("status")).toContainText("2 contacts");
+});
+
+test("emails everyone with a label", async ({ page }) => {
+  await page.goto("/contacts");
+  const host = await openSidebar(page);
+  await host.getByRole("button", { name: "Manage Book club", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /^Email everyone/ })).toHaveAttribute(
+    "href",
+    /^\/mail\/compose\?to=.+%2C/,
+  );
 });

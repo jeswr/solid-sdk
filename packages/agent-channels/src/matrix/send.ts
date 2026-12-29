@@ -18,13 +18,22 @@ import type { MatrixCrypto } from "../matrix/crypto.js";
 import type { OriginFetchOptions } from "../origins.js";
 import { AGENT_FOOTER, MATRIX_CONTENT } from "../profiles.js";
 import { sendAttempt } from "../provider/attempt.js";
-import type { AccountRef, RenderableProposal, TokenProvider, Wire } from "../types.js";
+import type {
+  AccountRef,
+  EnvelopeVerifier,
+  ProposalContext,
+  RenderableProposal,
+  TokenProvider,
+  Wire,
+} from "../types.js";
 import {
   bridgeChannel,
   detectMatrixBridge,
   type MatrixBridgeChannel,
   matrixBridgeProfile,
 } from "./bridge.js";
+import { sendOutgoing } from "./keys.js";
+import { preview } from "./preview.js";
 import { identifier, json, MATRIX_LIMITS, matrixRest, record, responseBody } from "./shared.js";
 
 export interface MatrixSendOptions {
@@ -35,17 +44,45 @@ export interface MatrixSendOptions {
   readonly recipients: ReadonlyMap<string, string>;
   /** Trusted room -> bridge pins for deterministic footer-only rendering. */
   readonly bridgeRooms?: ReadonlyMap<string, MatrixBridgeChannel>;
+  /**
+   * Trusted rooms that must be encrypted: a send refuses unless the room's state carries
+   * `m.room.encryption`, so a homeserver cannot downgrade them to plaintext by omitting it.
+   * Default: every `bridgeRooms` room (bridge portals must be encrypted). An explicit set
+   * replaces the default. Rooms this binding has already encrypted for stay pinned.
+   */
+  readonly encryptedRooms?: ReadonlySet<string>;
   readonly tokens: TokenProvider;
   readonly transport?: OriginFetchOptions;
   readonly footer?: string;
   /** Local signature verifier, including sender key and intended audience. */
-  readonly verify: (compactJws: string) => Promise<unknown>;
+  readonly verify: EnvelopeVerifier;
   /** Executor verifies the CURRENT mandate, halt/limits and owner approval for this wire/account. */
   readonly verifyApproval: (wire: Wire, account: AccountRef) => Promise<boolean>;
   /** Persisted provider event ID from the executor's outbox, when known. Never guess absence. */
   readonly eventIdFor?: (proposalId: string, account: AccountRef) => Promise<string | undefined>;
   readonly crypto?: MatrixCrypto;
   readonly now?: () => number;
+}
+const MEGOLM = "m.megolm.v1.aes-sha2";
+const MAX_MEMBERS = 512;
+const CIPHERTEXT_KEYS = new Set([
+  "algorithm",
+  "ciphertext",
+  "sender_key",
+  "device_id",
+  "session_id",
+]);
+/** Only a Megolm ciphertext envelope may leave for an encrypted room; never plaintext. */
+function ciphertext(value: unknown): Record<string, unknown> {
+  const encrypted = record(value);
+  if (
+    encrypted.algorithm !== MEGOLM ||
+    typeof encrypted.ciphertext !== "string" ||
+    !/^[A-Za-z0-9+/]+={0,2}$/.test(encrypted.ciphertext) ||
+    Object.keys(encrypted).some((key) => !CIPHERTEXT_KEYS.has(key))
+  )
+    throw new ProviderRejectedError("Matrix encryption did not produce a Megolm ciphertext");
+  return encrypted;
 }
 /** Executor-only, approval-required send; no implicit network activity or retries. */
 export function createMatrixSend(options: MatrixSendOptions): NonNullable<ChannelBinding["send"]> {
@@ -58,6 +95,8 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
     identifier(room, "!");
     bridgeChannel(channel);
   }
+  const encryptedRooms = new Set(options.encryptedRooms ?? bridgeRooms.keys());
+  for (const room of encryptedRooms) identifier(room, "!");
   const carriageFor = (room: string) => {
     const bridge = bridgeRooms.get(room);
     return bridge === undefined ? MATRIX_CONTENT : matrixBridgeProfile(bridge);
@@ -77,12 +116,22 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
     )
       throw new ChannelParseError("Matrix message is expired or not yet valid");
   }
-  async function render(proposal: RenderableProposal, carriage: CarriageProfile): Promise<Wire> {
+  async function approved(snapshot: Wire, message: RenderableProposal["message"]) {
+    current(message);
+    if (typeof verifyApproval !== "function" || (await verifyApproval(snapshot, account)) !== true)
+      throw new ProviderRejectedError("current mandate and owner approval required");
+    current(message);
+  }
+  async function render(
+    proposal: RenderableProposal,
+    carriage: CarriageProfile,
+    context?: ProposalContext,
+  ): Promise<Wire> {
     const compactJws = proposal.compactJws;
     const decoded = decodeEmailProposal(compactJws);
     assertJsonBounds(proposal.message);
     const proposed = canonicalJson(proposal.message);
-    const payload = await verify(compactJws);
+    const payload = await verify(compactJws, context);
     assertJsonBounds(payload);
     const checked = validateMessage(payload);
     if (
@@ -134,25 +183,27 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
       throw new ChannelParseError("invalid Matrix wire");
     return Object.freeze(wire);
   }
-  async function checked(wire: Wire) {
+  async function checked(wire: Wire, context: ProposalContext | undefined) {
     const snapshot = assertWire(wire);
     const data = json(snapshot.bytes, MATRIX_CONTENT.maxBytes);
     const carriage = carriageFor(identifier(data.roomId, "!"));
     const proposal = decodeEmailProposal(
       carriage === MATRIX_CONTENT ? decodeEventContent(data.content) : (data.compactJws as string),
     );
-    if ((await render(proposal, carriage)).bytes !== snapshot.bytes)
+    if ((await render(proposal, carriage, context)).bytes !== snapshot.bytes)
       throw new ChannelParseError("Matrix wire differs from signed proposal");
     return { snapshot, proposal, roomId: data.roomId as string, content: record(data.content) };
   }
   return {
     render,
-    async validate(wire, proposal) {
+    preview,
+    async validate(wire, proposal, context) {
       try {
         const snapshot = assertWire(wire);
         const expected = await render(
           proposal,
           carriageFor(identifier(json(snapshot.bytes, MATRIX_CONTENT.maxBytes).roomId, "!")),
+          context,
         );
         current(decodeEmailProposal(proposal.compactJws).message);
         return snapshot.bytes === expected.bytes
@@ -167,9 +218,9 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
         if (io.dryRun !== false) return { outcome: "rejected", detail: "dry-run" };
         if (accountId(io.account) !== account.id)
           throw new ProviderRejectedError("Matrix sender account mismatch");
-        const { snapshot, proposal, roomId, content } = await checked(wire);
+        const { snapshot, proposal, roomId, content } = await checked(wire, io.expected);
         current(proposal.message);
-        // This task specifies m.room.message sends. Refuse encrypted rooms rather than downgrade them.
+        // Encrypted rooms get m.room.encrypted only; without crypto they refuse, never downgrade.
         const responseState = await rest(
           `/rooms/${encodeURIComponent(roomId)}/state`,
           account,
@@ -196,36 +247,60 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
           throw new ProviderRejectedError(
             "Matrix plaintext send requires a confirmed unencrypted room",
           );
+        let encryption: Record<string, unknown> | undefined;
+        const members = new Set<string>();
         for (const value of state) {
           const event = record(value);
           if (typeof event.type !== "string" || !event.type || typeof event.state_key !== "string")
             throw new ProviderRejectedError("invalid Matrix room state");
-          record(event.content);
-          if (event.type === "m.room.encryption")
-            throw new ProviderRejectedError(
-              "Matrix plaintext send requires a confirmed unencrypted room",
-            );
+          const eventContent = record(event.content);
+          // Any m.room.encryption event marks the room encrypted, whatever its state key.
+          if (event.type === "m.room.encryption") encryption = eventContent;
+          if (event.type === "m.room.member" && eventContent.membership === "join")
+            members.add(event.state_key);
         }
+        // Encryption is sticky: a pinned room whose state omits m.room.encryption refuses.
+        if (encryption === undefined && encryptedRooms.has(roomId))
+          throw new ProviderRejectedError("Matrix room is pinned encrypted but its state is not");
+        if (encryption !== undefined && !crypto)
+          throw new ProviderRejectedError(
+            "Matrix plaintext send requires a confirmed unencrypted room",
+          );
         // Re-check room state even for native Matrix wires: a newly bridged room must
         // never receive a structured carrier approved for a different carriage.
         const bridge = detectMatrixBridge(undefined, state);
         if (bridge !== bridgeRooms.get(roomId))
           throw new ProviderRejectedError("Matrix bridge room differs from reviewed carriage");
+        let eventType = "m.room.message";
+        let body = canonicalJson(content);
+        if (encryption !== undefined && crypto) {
+          if (encryption.algorithm !== MEGOLM)
+            throw new ProviderRejectedError("unsupported Matrix room encryption algorithm");
+          if (!members.has(userId) || members.size > MAX_MEMBERS)
+            throw new ProviderRejectedError("Matrix encrypted room membership is unusable");
+          for (const member of members) identifier(member, "@");
+          encryptedRooms.add(roomId);
+          // No key request (which spends recipients' one-time keys) before approval.
+          await approved(snapshot, proposal.message);
+          // Room keys go to the joined members' devices (keys query, claim, to-device)
+          // under the executor's send grant. None of these requests carries the message.
+          await crypto.shareRoomKey(roomId, [...members], (request) =>
+            sendOutgoing(rest, request, account, io.tokens, "send", () => {
+              current(proposal.message);
+              io.assertAuthority();
+            }),
+          );
+          // The approved wire stays the plaintext content; only its ciphertext leaves.
+          body = canonicalJson(ciphertext(await crypto.encrypt(roomId, eventType, content)));
+          eventType = "m.room.encrypted";
+        }
         const response = await rest(
-          `/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${encodeURIComponent(proposal.message.id)}`,
+          `/rooms/${encodeURIComponent(roomId)}/send/${eventType}/${encodeURIComponent(proposal.message.id)}`,
           account,
           io.tokens,
           "send",
-          canonicalJson(content),
-          async () => {
-            current(proposal.message);
-            if (
-              typeof verifyApproval !== "function" ||
-              (await verifyApproval(snapshot, account)) !== true
-            )
-              throw new ProviderRejectedError("current mandate and owner approval required");
-            current(proposal.message);
-          },
+          body,
+          () => approved(snapshot, proposal.message),
           () => {
             current(proposal.message);
             io.assertAuthority();
@@ -245,9 +320,9 @@ export function createMatrixSend(options: MatrixSendOptions): NonNullable<Channe
         }
       });
     },
-    async lookup(wire) {
+    async lookup(wire, context) {
       try {
-        const { proposal, roomId, content } = await checked(wire);
+        const { proposal, roomId, content } = await checked(wire, context);
         const id = await eventIdFor?.(proposal.message.id, account);
         if (id === undefined)
           return { outcome: "unknown", detail: "Matrix provider event ID unavailable" };

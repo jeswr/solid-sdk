@@ -14,16 +14,19 @@ import {
   type VerifiableCredential,
   type VerifyCredentialOptions,
   type WebIdKeyResolver,
+  withoutEmptyMembers,
 } from "@jeswr/solid-vc";
 import { Store } from "n3";
 import {
   bindingPolicy,
   decodeCurrency,
   decodeLimit,
+  decodeMemoryScope,
   decodePolicy,
   decodeProhibitions,
   encodeCurrency,
   encodeLimit,
+  encodeMemoryScope,
   encodePolicy,
   encodeProhibitions,
 } from "./codec.js";
@@ -131,9 +134,11 @@ export function mandateCredential(
       [`${ODRL}prohibition`]: encodeProhibitions(m.prohibitions),
       [`${ODRL}constraint`]: m.limits.map(encodeLimit),
       ...encodeCurrency(m.currency),
+      ...encodeMemoryScope(m.memoryScope),
     },
   };
-  return { ...credential, credentialSubject: subject };
+  // An agreement without limits or duties signs nothing about them, so it says nothing either.
+  return withoutEmptyMembers({ ...credential, credentialSubject: subject });
 }
 /** Sign an AgentAuthorizationCredential with the entire Agreement embedded in its claim graph. */
 export async function issueMandate(
@@ -245,6 +250,7 @@ export function createVcMandateVerifier(options: VcMandateOptions): MandateVerif
           prohibitions: decodeProhibitions(root),
           limits,
           ...decodeCurrency(root),
+          ...decodeMemoryScope(root),
         };
         // Every entry path must preserve the entire signed claim graph, including restrictions.
         // Decoding a known subset must never erase a signed field before evaluation.

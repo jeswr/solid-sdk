@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
+import { removePrivateCopy } from "@jeswr/pkg-memory";
 import { describe, expect, it, vi } from "vitest";
 import { readRdf, readResource, search } from "../src/pod.js";
 import { createFetchPodPort } from "../src/pod-port.js";
@@ -12,12 +14,72 @@ function responding(status = 200, headers: HeadersInit = {}) {
 }
 
 describe("fetch PodPort", () => {
+  it.each([
+    "redirect",
+    "alias",
+    "already followed",
+  ])("does not confirm cleanup using another address's 404 (%s)", async (kind) => {
+    const other = `${ROOT}gone`;
+    const fetch = vi.fn<typeof globalThis.fetch>(async (url, init) => {
+      if (init?.method === "DELETE") return new Response(null, { status: 204 });
+      if (String(url) === FILE && kind === "redirect")
+        return new Response(null, { status: 302, headers: { location: other } });
+      return Object.defineProperties(new Response(null, { status: 404 }), {
+        url: { value: kind === "already followed" ? FILE : other },
+        redirected: { value: kind === "already followed" },
+      });
+    });
+    const pod = createFetchPodPort({ fetch, podRoot: ROOT, readOnly: false });
+    await expect(removePrivateCopy(pod, FILE, '"written"')).rejects.toThrow(
+      "could not be confirmed",
+    );
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([FILE, FILE]);
+  });
+
+  it.each([
+    202, 204, 206, 207,
+  ])("rejects incomplete HTTP %i reads and access metadata", async (status) => {
+    const pod = createFetchPodPort({
+      fetch: responding(status, { etag: '"whole"' }),
+      podRoot: ROOT,
+    });
+    await expect(pod.read(FILE, { redirect: "error" })).rejects.toThrow();
+    await expect(pod.head?.(FILE)).rejects.toThrow();
+  });
+
+  it("rejects another resource's ETag on an exact read and releases its body", async () => {
+    const cancel = vi.fn();
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Object.defineProperty(
+        new Response(
+          new ReadableStream(
+            { cancel, pull: (controller) => controller.close() },
+            { highWaterMark: 0 },
+          ),
+          { headers: { etag: '"other"' } },
+        ),
+        "url",
+        {
+          value: `${ROOT}other`,
+        },
+      ),
+    );
+    await expect(
+      createFetchPodPort({ fetch, podRoot: ROOT }).read(FILE, { redirect: "error" }),
+    ).rejects.toThrow(/redirect/);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it.each([200, 404])("discovers relative WAC ACL metadata on HEAD HTTP %s", async (status) => {
     const fetch = responding(status, {
       link: '<other>; title="view, not an ACL"; rel="alternate", <permissions>; rel="acl"',
     });
     const pod = createFetchPodPort({ fetch, podRoot: ROOT });
-    expect(await pod.head?.(FILE)).toEqual({ acl: `${ROOT}permissions` });
+    expect(await pod.head?.(FILE)).toEqual({
+      acl: `${ROOT}permissions`,
+      auxiliaryResources: [`${ROOT}permissions`],
+      exists: status !== 404,
+    });
     expect(fetch).toHaveBeenCalledWith(
       FILE,
       expect.objectContaining({ method: "HEAD", redirect: "manual", cache: "no-cache" }),
@@ -27,16 +89,53 @@ describe("fetch PodPort", () => {
   });
 
   it.each([
-    "",
-    '<policy>; rel="http://www.w3.org/ns/solid/acp#accessControl"',
     '<a>; rel="acl", <b>; rel="acl"',
     '<a>; rel="acl"; anchor="other"',
-    '<a>; rel="alternate"; title="rel=acl"',
     '<a>; rel="acl"; rel="alternate"',
     '<a>; rel="acl", malformed',
-  ])("omits unusable WAC metadata: %s", async (link) => {
+  ])("rejects unusable WAC metadata: %s", async (link) => {
     const pod = createFetchPodPort({ fetch: responding(200, { link }), podRoot: ROOT });
-    expect(await pod.head?.(FILE)).toEqual({});
+    await expect(pod.head?.(FILE)).rejects.toThrow();
+  });
+
+  it.each([200, 404])("returns complete ACP associations on HEAD HTTP %s", async (status) => {
+    const pod = createFetchPodPort({
+      fetch: responding(status, {
+        link: '<policy>; rel="http://www.w3.org/ns/solid/acp#accessControl", <permissions>; rel="acl", <meta>; rel="describedby"',
+      }),
+      podRoot: ROOT,
+    });
+    expect(await pod.head?.(FILE)).toEqual({
+      acr: [`${ROOT}policy`],
+      describedby: [`${ROOT}meta`],
+      auxiliaryResources: [`${ROOT}policy`, `${ROOT}permissions`, `${ROOT}meta`],
+      exists: status !== 404,
+    });
+  });
+
+  it.each([
+    "",
+    '<a>; rel="alternate"; title="rel=acl"',
+  ])("retains an empty association set for valid metadata without auxiliary links: %s", async (link) => {
+    const pod = createFetchPodPort({ fetch: responding(200, { link }), podRoot: ROOT });
+    expect((await pod.head?.(FILE))?.acl).toBeUndefined();
+  });
+
+  it.each([
+    200, 404,
+  ])("retains all relative describedby targets on HEAD HTTP %s", async (status) => {
+    const pod = createFetchPodPort({
+      fetch: responding(status, {
+        link: '<permissions>; rel="acl", <meta/one>; rel="describedby", <meta/two?ext=acr>; rel="DESCRIBEDBY alternate"',
+      }),
+      podRoot: ROOT,
+    });
+    expect(await pod.head?.(FILE)).toEqual({
+      acl: `${ROOT}permissions`,
+      describedby: [`${ROOT}meta/one`, `${ROOT}meta/two?ext=acr`],
+      auxiliaryResources: [`${ROOT}permissions`, `${ROOT}meta/one`, `${ROOT}meta/two?ext=acr`],
+      exists: status !== 404,
+    });
   });
 
   it.each([
@@ -392,7 +491,7 @@ describe("fetch PodPort", () => {
   });
 
   it.each([
-    301, 302, 303, 307, 308, 401, 403, 412, 500,
+    202, 206, 207, 301, 302, 303, 307, 308, 401, 403, 412, 500,
   ])("rejects mutation HTTP %s without following redirects", async (status) => {
     const fetch = responding(status, { location: `${ROOT}other` });
     const pod = createFetchPodPort({ fetch, podRoot: ROOT, readOnly: false });
@@ -401,5 +500,21 @@ describe("fetch PodPort", () => {
     );
     await expect(pod.delete(FILE)).rejects.toThrow(new RegExp(String(status)));
     expect(fetch).toHaveBeenCalledTimes(2);
+  });
+  it("refuses a mutation receipt for a different resource", async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () =>
+      Object.defineProperty(
+        new Response(null, { status: 201, headers: { etag: '"other"' } }),
+        "url",
+        {
+          value: `${ROOT}other`,
+        },
+      ),
+    );
+    const pod = createFetchPodPort({ fetch, podRoot: ROOT, readOnly: false });
+    await expect(
+      pod.write(FILE, new Uint8Array(), "text/plain", { ifNoneMatch: "*" }),
+    ).rejects.toThrow();
+    await expect(pod.delete(FILE, { ifMatch: '"old"' })).rejects.toThrow();
   });
 });

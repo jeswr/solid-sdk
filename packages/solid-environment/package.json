@@ -32,7 +32,8 @@
     "LICENSE"
   ],
   "scripts": {
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology ../solid-federation-vocab/sectors/environment/environment.ttl --shapes codegen/environment.shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
+    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
     "lint": "biome check src scripts test codegen/codegen.config.json package.json tsconfig*.json vitest.config.ts",
     "typecheck": "tsc --noEmit",
@@ -45,6 +46,7 @@
     "n3": "^2.0.3"
   },
   "devDependencies": {
+    "@jeswr/concord-models": "workspace:*",
     "@jeswr/federation-codegen": "workspace:*",
     "@jeswr/solid-federation-vocab": "workspace:*",
     "@rdfjs/types": "^2.0.1",
@@ -54,7 +56,7 @@
     "rdf-validate-shacl": "^0.6.5",
     "@biomejs/biome": "^2.0.0",
     "typescript": "^5",
-    "vitest": "^4.1.8"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=24"

@@ -16,6 +16,7 @@ vi.mock("next/navigation", () => ({
 import { DriveApp } from "../src/apps/drive/components/drive-app";
 import { FolderView } from "../src/apps/drive/components/views";
 import { resetDemoPod } from "../src/lib/demo-pod/browser";
+import { DEMO_PLAIN_KEY } from "../src/lib/demo-pod/constants";
 import { DEMO_ROOT } from "../src/lib/demo-pod/seed";
 import { encodeRef } from "../src/lib/refs";
 
@@ -29,6 +30,9 @@ beforeEach(() => {
   vi.stubGlobal("indexedDB", new IDBFactory());
   vi.stubGlobal("BroadcastChannel", undefined);
   localStorage.clear();
+  // The plain demo, which only fixture builds offer.
+  vi.stubEnv("NEXT_PUBLIC_DEV_FIXTURES", "1");
+  localStorage.setItem(DEMO_PLAIN_KEY, "1");
 });
 afterEach(async () => {
   await resetDemoPod();

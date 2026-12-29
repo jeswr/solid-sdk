@@ -121,6 +121,57 @@ async function bytesAt(file: ImportFile, start: number, length: number): Promise
   return bytes;
 }
 
+/** The upper half of code page 437, which the ZIP format gives names that are not UTF-8. */
+const CP437 =
+  "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
+/**
+ * A member's name. One that is not UTF-8 costs its accents at worst, never the archive. No byte
+ * above 127 becomes a separator, a dot or a control character, and equal bytes give equal names,
+ * so the path, duplicate and overlap checks see what they saw before.
+ */
+function entryName(bytes: Uint8Array): string {
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return Array.from(bytes, (byte) =>
+      byte < 128 ? String.fromCharCode(byte) : CP437.charAt(byte - 128),
+    ).join("");
+  }
+}
+
+/** Validate original and once-decoded ZIP paths before any adapter dispatch.
+ * Names stay lexically unchanged; decoding is validation only.
+ */
+function safeEntryName(name: string): boolean {
+  if (name.length > 4096 || /%2f|%5c/i.test(name)) return false;
+  // ZIP names may contain literal percent signs and non-UTF-8 escapes such as
+  // "100%ab.txt". Decode valid escapes for validation; when the name is not
+  // decodable, still decode encoded dots so "%2e%2e" segments are caught.
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(name.replace(/%(?![0-9a-f]{2})/gi, "%25"));
+  } catch {
+    decoded = name.replace(/%2e/gi, ".");
+  }
+  for (const value of [name, decoded]) {
+    if (
+      value.startsWith("/") ||
+      value.includes("\\") ||
+      /^[a-z]:/i.test(value) ||
+      Array.from(value).some(
+        (char) =>
+          char.charCodeAt(0) < 32 || (char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159),
+      )
+    )
+      return false;
+    const parts = value.replace(/\/$/, "").split("/");
+    // 17 = "Takeout/" plus the 16 components Takeout dispatch allows below it.
+    if (parts.length > 17 || parts.some((part) => !part.trim() || part === "." || part === ".."))
+      return false;
+  }
+  return true;
+}
+
 /** Parse central records incrementally; only bounded metadata survives validation. */
 export async function zipDirectory(
   file: ImportFile,
@@ -192,7 +243,7 @@ export async function zipDirectory(
       const variable = await take(nameLength + extraLength + commentLength);
       consumed += 46 + variable.length;
       const entry: ZipEntry = {
-        name: new TextDecoder("utf-8", { fatal: true }).decode(variable.subarray(0, nameLength)),
+        name: entryName(variable.subarray(0, nameLength)),
         flags: u16(fixed, 8),
         method: u16(fixed, 10),
         crc: u32(fixed, 16),
@@ -201,6 +252,11 @@ export async function zipDirectory(
         offset: u32(fixed, 42),
         dataStart: 0,
       };
+      if (!safeEntryName(entry.name)) {
+        entry.invalid = "unsafe-entry-path";
+        entries.push(entry);
+        continue;
+      }
       let disk = u16(fixed, 34);
       try {
         const extra = variable.subarray(nameLength, nameLength + extraLength);

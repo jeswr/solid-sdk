@@ -15,7 +15,11 @@ describe("Android secure store guardrails", () => {
     expect(java("SuiteSecureStorePlugin")).toContain("bridge.getServerUrl()");
     expect(java("SuiteSecureStorePlugin")).toContain("SecureStoreValidation.namespace(origin)");
     expect(java("MainActivity")).toContain("WebViewFeature.WEB_MESSAGE_LISTENER");
-    expect(java("SuiteWebViewClient")).toContain("onPageCommitVisible");
+    // First drawing is too late: the new page may already be reading its sign-in (sst-5rq8).
+    expect(java("SuiteWebViewClient")).not.toContain("void onPageCommitVisible(");
+    expect(java("SuiteWebViewClient")).toMatch(
+      /void onPageStarted\([^)]*\) \{[\s\S]*?\.mainFrameNavigation\(\);[\s\S]*?super\.onPageStarted\(/,
+    );
     expect(java("SuiteWebViewClient")).toContain(".mainFrameNavigation()");
   });
 
@@ -33,20 +37,38 @@ describe("Android secure store guardrails", () => {
       expect(activity.indexOf(guard)).toBeLessThan(install);
     }
     expect(activity.indexOf("webView.removeJavascriptInterface(name)")).toBeGreaterThan(install);
-    expect(activity.indexOf("webView.loadUrl(bridge.getAppUrl())")).toBeGreaterThan(install);
+    expect(
+      activity.indexOf("webView.loadUrl(start != null ? start : bridge.getAppUrl())"),
+    ).toBeGreaterThan(install);
 
     const handler = java("SuiteMessageHandler");
     expect(handler).toContain("extends MessageHandler");
     expect(handler).toContain("super(bridge, webView, null)");
     expect(handler).toContain('"get".equals(message.getString("methodName"))');
+    // The listener is the shell's own: main frame only, exact origin rules, old document cancelled
+    // before the new one becomes the reply target or its message is dispatched.
+    const listener = handler.slice(handler.indexOf("WebViewCompat.addWebMessageListener("));
+    expect(listener).toMatch(
+      /^WebViewCompat\.addWebMessageListener\(webView, "androidBridge", bridge\.getAllowedOriginRules\(\),\s+\(view, message, sourceOrigin, isMainFrame, replyProxy\) -> \{\s+if \(!isMainFrame\) return;/,
+    );
+    expect(listener.indexOf("replyProxy != document")).toBeLessThan(
+      listener.indexOf("store.mainFrameDocument()"),
+    );
+    expect(listener.indexOf("store.mainFrameDocument()")).toBeLessThan(
+      listener.indexOf("document = replyProxy;"),
+    );
+    expect(listener.indexOf("document = replyProxy;")).toBeLessThan(
+      listener.indexOf("postMessage(json);"),
+    );
+    expect(handler).not.toContain("evaluateJavascript");
     const admit = handler.indexOf(
       '.admitRead(message.getString("callbackId"), options.opt("key"))',
     );
     expect(admit).toBeGreaterThan(handler.indexOf("if (handle == null) return"));
     expect(admit).toBeLessThan(handler.indexOf("super.postMessage(json)"));
 
-    // The superclass owns frame/origin checks and WebMessage replies. Pin the installed source
-    // contract: admission relies on its synchronous virtual call, before taskHandler dispatch.
+    // The shell replaces the superclass's listener and reply. Pin the installed source they stand
+    // in for, so an upgrade that changes the bridge's name, checks or reply shape is noticed.
     const capacitor = readFileSync(
       new URL(
         "../node_modules/@capacitor/android/capacitor/src/main/java/com/getcapacitor/MessageHandler.java",
@@ -59,6 +81,10 @@ describe("Android secure store guardrails", () => {
       'WebViewCompat.addWebMessageListener(webView, "androidBridge", bridge.getAllowedOriginRules(), capListener)',
     );
     expect(capacitor).toContain('String callbackId = postData.getString("callbackId")');
+    const reply = (source: string) =>
+      [...source.matchAll(/(?:data|reply)\.put\("(\w+)"/g)].map(([, name]) => name);
+    expect(new Set(reply(handler))).toEqual(new Set(reply(capacitor)));
+    expect(capacitor).toContain("javaScriptReplyProxy.postMessage(data.toString())");
   });
 
   test("consumes admission FIFO tickets and cancels stale reads before storage work", () => {
@@ -84,7 +110,7 @@ describe("Android secure store guardrails", () => {
     expect(operations).toContain(
       'if (!ticket.key.equals(key)) throw new SecureStoreException("cancelled")',
     );
-    expect(operations).toContain("synchronized void navigation() { cancel(); }");
+    expect(plugin).toContain("void mainFrameDocument() { operations.document(); }");
     expect(operations).toContain("generation++");
     const read = operations.slice(operations.indexOf("void get(StoreLoader store,"));
     expect(read).toContain("serial.execute(");
@@ -159,6 +185,40 @@ describe("Android secure store guardrails", () => {
       const source = java(name.slice(0, -5));
       expect(source).not.toMatch(/AtomicFile|SharedPreferences/);
     }
+  });
+
+  test("keeps the unlock preference natively and enforces it on every write (sst-72th)", () => {
+    const plugin = java("SuiteSecureStorePlugin");
+    const preference = java("SecureStoreUnlockPreference");
+    expect(plugin).toContain("@PluginMethod public void unlockPreference(PluginCall call)");
+    expect(plugin).toContain("@PluginMethod public void setUnlockPreference(PluginCall call)");
+    // A page asking for an ungated write cannot downgrade the preference.
+    expect(plugin).toContain(
+      "boolean gated = presence || (preference().enabled() && crypto.status().userPresence);",
+    );
+    expect(plugin).toContain('result.put("version", secure.set(key, value, gated, version));');
+    // Only turning it off, while on, on a device that checks presence, asks the owner first.
+    expect(plugin).toContain("if (enabled || !preference().enabled() || !userPresence) {");
+    expect(plugin).toContain(
+      "SecureStoreUnlockPreference.confirm(getActivity(), main, operations.foreground(),",
+    );
+    expect(plugin).toMatch(
+      /success\(Object ignored\) \{\s+queue\.execute\(\(\) -> \{\s+try \{ preference\(\)\.set\(false\);/,
+    );
+    expect(plugin).toContain("new SecureStoreUnlockPreference(getContext().getNoBackupFilesDir())");
+    expect(preference).toContain('new File(directory, "securestore-unlock")');
+    expect(preference).toContain(
+      'if (Build.VERSION.SDK_INT < 30) { callback.failure("unavailable"); return; }',
+    );
+    expect(preference).toContain('callback.failure("background");');
+    expect(preference).toContain(
+      ".setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL)",
+    );
+    expect(preference).toContain("callback.failure(SecureStorePrompt.code(errorCode));");
+    expect(preference).not.toContain("setNegativeButton");
+    expect(read("res/values/strings.xml")).toContain(
+      '<string name="secure_store_unlock_off">Turn off unlock for Solid Suite</string>',
+    );
   });
 
   test("retains backup and device-transfer exclusions", () => {

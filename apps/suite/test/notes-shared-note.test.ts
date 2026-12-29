@@ -4,7 +4,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { serializeTurtle } from "../src/apps/docs/lib/model/rdf-io";
 import { buildNote } from "../src/apps/notes/lib/model/note";
 import { createNotesStore } from "../src/apps/notes/lib/model/store";
-import { noteHref, noteLink, readSharedNote } from "../src/apps/notes/lib/shared-note";
+import {
+  NotANoteError,
+  noteHref,
+  noteLink,
+  readSharedNote,
+} from "../src/apps/notes/lib/shared-note";
 import { encodeRef } from "../src/lib/refs";
 import { harness, POD } from "./sheets-workbook-helpers";
 
@@ -18,14 +23,20 @@ it("parses owner, archive, trash and foreign note links", () => {
     ownerRoot: "https://pod.example/bob/",
     foreign: true,
   });
+  // Each person's pod may be on its own server: this once accepted only the reader's origin.
+  expect(noteLink(encodeRef("https://elsewhere.example/notes/a.ttl"), POD)).toMatchObject({
+    ownerRoot: "https://elsewhere.example/",
+    foreign: true,
+  });
   for (const part of ["", "archive/", ".trash/"])
     expect(noteLink(encodeRef(`${POD}notes/${part}note.ttl`), POD).foreign).toBe(false);
 });
 it.each([
   "not-a-valid-ref!",
   encodeRef("https://pod.example/bob//notes/note.ttl"),
-  encodeRef("https://elsewhere.example/notes/a.ttl"),
-  encodeRef("https://alice:secret@pod.example/bob/notes/a.ttl"),
+  encodeRef("http://elsewhere.example/notes/a.ttl"),
+  // encodeRef refuses userinfo, so build the hostile ref by hand.
+  Buffer.from("https://alice:secret@pod.example/bob/notes/a.ttl").toString("base64url"),
   encodeRef(`${URL}?query=1`),
   encodeRef(`${URL}#it`),
   encodeRef("https://pod.example/bob/notes/a%2Fprivate.ttl"),
@@ -36,7 +47,7 @@ it.each([
   encodeRef("https://pod.example/bob/notes/a.acl.ttl"),
   encodeRef("https://pod.example/bob/notes/media/image.png"),
   encodeRef("https://pod.example/bob/notes/a/b.ttl"),
-])("refuses ambiguous, foreign-origin or auxiliary link %s before fetching", async (reference) => {
+])("refuses ambiguous, insecure or auxiliary link %s before fetching", async (reference) => {
   const fetch = vi.fn();
   await expect(readSharedNote(reference, POD, fetch)).rejects.toThrow(
     "This note link isn't supported",
@@ -74,14 +85,61 @@ it("reads public notes anonymously as view only with their shared labels and rem
   vi.spyOn(globalThis, "fetch").mockImplementation(fetch);
   expect((await readSharedNote(REF, POD)).note.readOnly).toBe(true);
 });
-it.each([401, 403])("explains private foreign notes are unsupported on %s", async (status) => {
-  await expect(
-    readSharedNote(
-      REF,
-      POD,
-      vi.fn(async () => new Response(null, { status })),
-    ),
-  ).rejects.toThrow("opening private notes shared from another pod is not supported yet");
+it.each([
+  401, 403,
+])("explains private foreign notes on %s, anonymously or with the account", async (status) => {
+  const denied = vi.fn(async () => new Response(null, { status }));
+  await expect(readSharedNote(REF, POD, denied)).rejects.toMatchObject({
+    reason: "private",
+    message: "This note is private. You need access from its owner's pod to open it.",
+  });
+  await expect(readSharedNote(REF, POD, vi.fn(), denied)).rejects.toMatchObject({
+    reason: "denied",
+    message: "Your account doesn't have access to this note. Ask its owner to share it with you.",
+  });
+});
+it("reads a granted note through the account without redirects, view only when its owner says so", async () => {
+  const body = await serializeTurtle(buildNote(URL, { title: "Private", body: "<p>Hi</p>" }));
+  const anonymous = vi.fn();
+  const account = vi.fn(
+    async () => new Response(body, { headers: { "content-type": "text/turtle" } }),
+  );
+  const { note } = await readSharedNote(REF, POD, anonymous, account);
+  // A server that doesn't say who may write is asked by the first save.
+  expect(note).toMatchObject({ title: "Private", readOnly: false });
+  const allowed = async (allow: string, url = URL) =>
+    (
+      await readSharedNote(
+        encodeRef(url),
+        POD,
+        anonymous,
+        async () =>
+          new Response(body.replaceAll(URL, url), {
+            headers: { "content-type": "text/turtle", "wac-allow": allow },
+          }),
+      )
+    ).note;
+  expect((await allowed('user="read",public=""')).readOnly).toBe(true);
+  expect((await allowed('user="read write",public=""')).readOnly).toBe(false);
+  const archived = URL.replace("/notes/", "/notes/archive/");
+  expect(await allowed('user="read write"', archived)).toMatchObject({
+    location: "archived",
+    readOnly: false,
+  });
+  const trashed = URL.replace("/notes/", "/notes/.trash/");
+  expect(await allowed('user="read write"', trashed)).toMatchObject({
+    location: "trashed",
+    readOnly: true,
+  });
+  expect(anonymous).not.toHaveBeenCalled();
+  expect(account).toHaveBeenCalledExactlyOnceWith(
+    URL,
+    expect.objectContaining({ credentials: "omit", redirect: "manual" }),
+  );
+  const moved = vi.fn(
+    async () => new Response(null, { status: 302, headers: { location: `${URL}.other` } }),
+  );
+  await expect(readSharedNote(REF, POD, anonymous, moved)).rejects.toThrow("redirects");
 });
 it("refuses redirects and missing note bodies and propagates storage failures", async () => {
   await expect(
@@ -102,7 +160,16 @@ it("refuses redirects and missing note bodies and propagates storage failures", 
           }),
       ),
     ),
-  ).rejects.toThrow("This shared note could not be read");
+  ).rejects.toThrow(NotANoteError);
+  await expect(
+    readSharedNote(
+      REF,
+      POD,
+      vi.fn(
+        async () => new Response("Shopping list", { headers: { "content-type": "text/plain" } }),
+      ),
+    ),
+  ).rejects.toThrow(NotANoteError);
   await expect(
     readSharedNote(
       REF,
@@ -114,6 +181,9 @@ it("refuses redirects and missing note bodies and propagates storage failures", 
 it.each([
   ['user="read",public=""', true],
   ['user="read write",public=""', false],
+  ['user="read append",public="read"', true],
+  ['user="read",public="read"', undefined],
+  ['user="read append",public="read append"', undefined],
   [null, undefined],
 ])("respects WAC-Allow %s for own notes", async (allow, expected) => {
   const fixture = await harness();

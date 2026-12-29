@@ -5,7 +5,8 @@
 // tsc must NOT type-check the out-of-root library source (it is type-checked in
 // its own package, against its own node_modules). So we declare ONLY the public
 // surface the host imports — kept in lock-step with the real signatures in
-// ../src/ui/PhotoGallery.tsx and ../src/pod/type-index.ts + ../src/photos/vocab.ts.
+// ../src/ui/PhotoGallery.tsx and ../src/pod/type-index.ts + ../src/photos/vocab.ts (and
+// the guarded-fetch URL helpers re-exported by the library).
 // If any of those signatures change, update this declaration in the SAME change
 // (the skill/maintenance rule).
 
@@ -16,8 +17,7 @@ declare module "@jeswr/pod-photos/ui" {
     /** The container URL to open first (the gallery root). */
     rootUrl: string;
     /**
-     * The authenticated fetch for pod reads. Omit to use the ambient global
-     * fetch (patched by @solid/reactive-authentication in a real session).
+     * The authenticated fetch for pod reads. Omit to use unauthenticated global fetch.
      */
     fetch?: typeof fetch;
     /** Optional heading rendered above the gallery. */
@@ -60,13 +60,38 @@ declare module "@jeswr/pod-photos" {
     locate(classIri: string): RegisteredLocation[];
   }
 
+  /** Canonical slash-terminated container URL without a query or fragment. */
+  export function normalizePodBase(base: string): string;
+
+  /**
+   * guarded-fetch's pod-scope filter: the canonical URL when `url` is `base` or below it (same
+   * HTTP(S) origin, segment-boundary path prefix after dot segments are resolved, no userinfo,
+   * no encoded `/` or `\`), otherwise `undefined`. Fail-closed on an unusable base.
+   */
+  export function podScopedUrl(
+    base: string,
+    url: string,
+    options?: { readonly allowRoot?: boolean },
+  ): string | undefined;
+
+  /**
+   * guarded-fetch's strict pod-root check for an absolute address read from pod data: `true`
+   * when `url` is `podRoot` or below it, with no relative reference, slashless root,
+   * percent-encoded dot or delimiter, credentials, or other origin. Fail-closed.
+   */
+  export function isWithinPodRoot(
+    podRoot: string,
+    url: string,
+    options?: { readonly allowRoot?: boolean },
+  ): boolean;
+
   /**
    * Fetch + parse a pod RDF document, always revalidating any cached copy.
-   * `fetchImpl` is a test-only override; omit it in production so the
-   * auth-patched global fetch runs.
+   * Pass the session's authenticated `fetchImpl` for private reads; omit for public fetch.
    */
   export function freshRdf(
     url: string,
     fetchImpl?: typeof fetch,
+    signal?: AbortSignal,
   ): Promise<{ dataset: DatasetCore; etag: string | null }>;
 }

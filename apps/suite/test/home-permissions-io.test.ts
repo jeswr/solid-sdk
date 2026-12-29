@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/noNonNullAssertion: Explicit fixtures and cardinality assertions establish these entries.
@@ -19,6 +20,7 @@ import {
   isClientIdDocument,
 } from "../src/apps/home/lib/permissions/client";
 import { mergeRecord, recordForGrant, recordsFrom } from "../src/apps/home/lib/permissions/records";
+import { lineRole } from "../src/apps/home/lib/permissions/view";
 import { UnsupportedAccessError } from "../src/apps/home/lib/permissions/vocab";
 import { accessSystem, aclLink, acpHeaders } from "../src/apps/home/lib/permissions/walk";
 
@@ -80,6 +82,72 @@ function fixture(entries: Record<string, Doc> = {}) {
 }
 afterEach(() => vi.unstubAllGlobals());
 describe("bounded Home permission discovery", () => {
+  it("lists what a check that stopped early did not reach, and names items by their titles", async () => {
+    const sub = `${ROOT}docs/`;
+    const file = `${sub}4f1a.ttl`;
+    const parts = `${sub}4f1a/`;
+    const book = `${sub}77aa/`;
+    const pub = (url: string) => ({
+      body: acl(
+        url,
+        `<#public> a acl:Authorization; acl:agentClass <http://xmlns.com/foaf/0.1/Agent>; acl:accessTo <${url}>; acl:mode acl:Read.`,
+      ),
+    });
+    const titled = (name: string) => ({ body: `<#it> <https://schema.org/name> "${name}".` });
+    const pod = fixture({
+      [ROOT]: { body: listing(ROOT, [sub]) },
+      [sub]: { body: listing(sub, [file, parts, book]) },
+      [file]: titled("Launch plan"),
+      [parts]: { body: listing(parts) },
+      [book]: { body: listing(book, [`${book}index.ttl`]) },
+      [`${book}index.ttl`]: titled("Budget"),
+      ...Object.fromEntries([file, parts, book].map((url) => [`${url}.acl`, pub(url)])),
+    });
+    const full = await pod.load();
+    expect(full.unchecked).toBeUndefined();
+    const names = new Map(
+      full.rows.flatMap((r) => r.lines.flatMap((l) => l.resources.map((x) => [x.url, x.name]))),
+    );
+    expect(Object.fromEntries(names)).toEqual({
+      [file]: "Launch plan",
+      [parts]: "Launch plan",
+      [book]: "Budget",
+    });
+    expect((await pod.load({ maxDepth: 1 })).unchecked).toEqual([file, parts, book]);
+    const budget = await pod.load({ maxRequests: 5 });
+    expect(budget.truncated).toBe(true);
+    expect(budget.unchecked).toContain(book);
+  });
+  it("doesn't claim someone can only read a chat room when their folder there couldn't be read", async () => {
+    const room = `${ROOT}chat/rooms/team/`;
+    const mine = `${room}members/${"a".repeat(32)}/`;
+    const share = (url: string, rule: string, modes: string) => ({
+      body: acl(
+        url,
+        `<#${rule}> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${url}>; acl:default <${url}>; acl:mode ${modes}.`,
+      ),
+    });
+    const pod = fixture({
+      [ROOT]: { body: listing(ROOT, [room]) },
+      [room]: { body: listing(room, [`${room}members/`]) },
+      [`${room}.acl`]: share(room, "members", "acl:Read"),
+      [`${room}members/`]: { body: listing(`${room}members/`, [mine]) },
+      [mine]: { body: listing(mine) },
+      [`${mine}.acl`]: share(mine, "writer", "acl:Read, acl:Write"),
+    });
+    const role = async () => {
+      const { rows, truncated } = await pod.load();
+      expect(truncated).toBe(false);
+      return lineRole(rows.find((row) => row.id === BOB)!.lines[0]!);
+    };
+    expect(await role()).toBe("Can read and send messages");
+    for (const url of [`${mine}.acl`, `${room}members/`]) {
+      const before = pod.docs.get(url)!;
+      pod.docs.set(url, { status: 500 });
+      expect(await role(), url).toBe("Can read, and may be able to send messages");
+      pod.docs.set(url, before);
+    }
+  });
   it("resolves a detail resource at its nearest ACL without ancestor public bleed", async () => {
     const folder = `${ROOT}contacts/`;
     const secret = `${folder}secret.ttl`;
@@ -326,7 +394,8 @@ describe("bounded Home permission discovery", () => {
     });
     const snapshot = await pod.load();
     expect(snapshot.rows.map((r) => r.kind)).toEqual(["public", "authenticated", "app"]);
-    expect(snapshot.summary).toEqual({ apps: 1, people: 0, publicItems: 1 });
+    // Every account's top folder may be listed by anyone, which the person didn't choose.
+    expect(snapshot.summary).toEqual({ apps: 1, people: 0, publicItems: 1, publicSetUp: 1 });
   });
   it("counts CSS public Read with acl:origin as public exposure and warns for unknown enforcement", async () => {
     const pod = fixture({
@@ -587,17 +656,19 @@ describe("bounded Home permission discovery", () => {
       headers: { link: '<policy.acr>; rel="acl"' },
     });
     pod.docs.set(`${ROOT}sub/`, { body: listing(`${ROOT}sub/`) });
-    expect((await pod.load()).failures).toContainEqual({
+    // Folders add to what is inside them on Community Solid Server. Elsewhere that isn't known.
+    expect((await pod.load()).failures).toEqual([]);
+    expect((await pod.load({ implementation: "ess" })).failures).toContainEqual({
       url: `${ROOT}policy.acr`,
       reason: "unsupported",
     });
   });
-  it("reads ESS ACP modes and a typed ACR without acp:resource only with an established ESS dialect", async () => {
+  it("reads the modes of ESS and a typed ACR without acp:resource only with an established ESS dialect", async () => {
     const endpoint = `${ROOT}policy.acr`;
     const pod = fixture({
       [ROOT]: { body: listing(ROOT), headers: { link: `<${endpoint}>; rel="acl"` } },
       [endpoint]: {
-        body: `${PREFIX} <> a acp:AccessControlResource; acp:accessControl <#access>. <#access> acp:apply <#policy>. <#policy> acp:allow acp:Read; acp:anyOf <#match>. <#match> acp:agent <${BOB}>.`,
+        body: `${PREFIX} <> a acp:AccessControlResource; acp:accessControl <#access>. <#access> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:anyOf <#match>. <#match> acp:agent <${BOB}>.`,
       },
     });
     for (const implementation of [undefined, "css", "nss"] as const) {
@@ -633,6 +704,28 @@ describe("bounded Home permission discovery", () => {
     expect(aclLink(new Headers({ link: '<other>; rel="type"' }), ROOT)).toBeUndefined();
     expect(aclLink(new Headers(), ROOT)).toBeUndefined();
     expect(aclLink(new Headers({ link: '<other>; type="text/turtle"' }), ROOT)).toBeUndefined();
+  });
+  it("uses only an unambiguous access document for this resource", () => {
+    const link = (link: string) => aclLink(new Headers({ link }), ROOT);
+    expect(link('<other>; rel="acl"; anchor="sibling", <.acl>; rel="ACL"')).toBe(`${ROOT}.acl`);
+    expect(link('<other>; title="some; rel=acl"; rel="type", <.acl>; rel="acl"')).toBe(
+      `${ROOT}.acl`,
+    );
+    expect(link(`<.acr>; rel="${ACP}accessControl", <.acr>; rel=acl`)).toBe(`${ROOT}.acr`);
+    expect(link(`<.acr>; rel="${ACP}accessControl"`)).toBe(`${ROOT}.acr`);
+    expect(link('<other>; rel="acl"; anchor="sibling"')).toBeUndefined();
+  });
+  it.each([
+    "<.acl>; rel=acl, <other>; rel=acl",
+    `<.acl>; rel=acl, <.acr>; rel="${ACP}accessControl"`,
+    '<.acl>; rel="acl"; rel="type"',
+    '<.acl>; rel="acl"; anchor="./"; anchor="sibling"',
+    "<.acl#rule>; rel=acl",
+    "<./>; rel=acl",
+    "<.acl>; rel=acl, <bad address>; rel=acl",
+    `<.acl>; rel=acl, ${"<other>; rel=type, ".repeat(65)}<.acr>; rel=acl`,
+  ])("refuses ambiguous or incomplete access headers (%#)", (link) => {
+    expect(() => aclLink(new Headers({ link }), ROOT)).toThrow(UnsupportedAccessError);
   });
   it("reports inactive ACP credential matchers and ACP hints without a discoverable endpoint", async () => {
     const body = `${PREFIX} <> a acp:AccessControlResource; acp:resource <${ROOT}>; acp:accessControl <#access>. <#access> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:anyOf <#match>. <#match> acp:vc <urn:credential>.`;
@@ -804,6 +897,53 @@ describe("grant records and purpose labels", () => {
     expect(dpvPurposeLabel(`${DPV}Unknown`)).toBeUndefined();
     expect(dpvPurposeLabel("urn:Personalisation")).toBeUndefined();
   });
+  it("uses records only from an owner-only folder when asked, and can skip them (sst-6c73, sst-j3lo)", async () => {
+    const records = `${ROOT}settings/access-records/`;
+    const grant = `${records}grant.ttl`;
+    const pod = fixture({
+      [records]: { body: listing(records, [grant]) },
+      [grant]: { body: `${PREFIX} <> dct:created "2025-01-01"; accm:expiresAt "2030-01-01".` },
+      [`${ROOT}.acl`]: {
+        body: acl(
+          ROOT,
+          `<#bob> a acl:Authorization; acl:agent <${BOB}>; acl:accessTo <${ROOT}>; acl:mode acl:Read; accm:grantRef <${grant}>.`,
+        ),
+      },
+    });
+    const checked: string[] = [];
+    const trusted = await pod.load({
+      recordsOwnerOnly: async (folder) => {
+        checked.push(folder);
+        return true;
+      },
+    });
+    expect(checked).toEqual([records]);
+    expect(trusted.recordsUntrusted).toBeUndefined();
+    expect(trusted.rows[0]!.lines[0]!.expiresAt).toBe("2030-01-01T00:00:00.000Z");
+    for (const recordsOwnerOnly of [
+      async () => false,
+      async () => {
+        throw new Error("check failed");
+      },
+    ]) {
+      const untrusted = await pod.load({ recordsOwnerOnly });
+      expect(untrusted.recordsUntrusted).toBe(true);
+      expect(untrusted.rows[0]!.lines[0]!.expiresAt).toBeUndefined();
+      expect(untrusted.rows[0]!.id).toBe(BOB);
+    }
+    pod.fetch.mockClear();
+    const skipped = await pod.load({ records: "skip", recordsOwnerOnly: async () => false });
+    expect(skipped.recordsUntrusted).toBeUndefined();
+    expect(skipped.rows[0]!.id).toBe(BOB);
+    expect(pod.fetch.mock.calls.some(([url]) => String(url).startsWith(records))).toBe(false);
+    // An empty folder has nothing to believe, so it needs no check.
+    const empty = fixture({ [records]: { body: listing(records, []) } });
+    await empty.load({
+      recordsOwnerOnly: async () => {
+        throw new Error("not called");
+      },
+    });
+  });
   it("treats a missing records folder as empty, but reports unreadable records", async () => {
     const pod = fixture();
     expect((await readGrantRecords(pod.fetch, ROOT)).size).toBe(0);
@@ -820,6 +960,7 @@ describe("public Client ID Document resolver", () => {
   it("uses global public fetch once per 24h, coalesces concurrent calls and never retrieves the logo", async () => {
     const publicFetch = vi.fn<typeof fetch>(async () =>
       Response.json({
+        client_id: "https://journal.test/client.json",
         client_name: "Journal",
         client_uri: "https://journal.test/",
         logo_uri: "https://cdn.test/logo.png",
@@ -856,12 +997,51 @@ describe("public Client ID Document resolver", () => {
     expect(sessionFetch).not.toHaveBeenCalled();
     expect(publicFetch.mock.calls.every(([url]) => String(url) === clientId)).toBe(true);
   });
+  it("ignores a document whose client_id is not the URL fetched", async () => {
+    const id = "https://claims.test/client.json";
+    for (const clientId of [undefined, "https://other.test/client.json", 7]) {
+      const transport = vi.fn<typeof fetch>(async () =>
+        Response.json({ client_id: clientId, client_name: "Spotify" }),
+      );
+      expect(await resolveClientName(`${id}?c=${String(clientId)}`, transport)).toEqual({});
+    }
+  });
+  it("reads the body through a byte cap and cancels an oversized stream", async () => {
+    const id = "https://big.test/client.json";
+    let cancelled = false;
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(new Uint8Array(16 * 1024).fill(0x20));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const transport = vi.fn<typeof fetch>(
+      async () => new Response(body, { headers: { "content-type": "application/json" } }),
+    );
+    expect(await resolveClientName(id, transport)).toEqual({});
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(10);
+    const declared = vi.fn<typeof fetch>(
+      async () =>
+        new Response("{}", {
+          headers: { "content-type": "application/json", "content-length": "9999999" },
+        }),
+    );
+    expect(await resolveClientName("https://big.test/declared.json", declared)).toEqual({});
+  });
   it("accepts a JSON-LD Client ID Document", async () => {
     const transport = vi.fn<typeof fetch>(
       async () =>
-        new Response(JSON.stringify({ client_name: "MaraCoach" }), {
-          headers: { "content-type": "application/ld+json; charset=utf-8" },
-        }),
+        new Response(
+          JSON.stringify({ client_id: "https://ld.test/id.jsonld", client_name: "MaraCoach" }),
+          {
+            headers: { "content-type": "application/ld+json; charset=utf-8" },
+          },
+        ),
     );
     expect(await resolveClientName("https://ld.test/id.jsonld", transport)).toEqual({
       name: "MaraCoach",
@@ -903,12 +1083,43 @@ describe("public Client ID Document resolver", () => {
     }
   });
   it("never fetches a bare origin, only Client ID Documents with a path", async () => {
-    const transport = vi.fn<typeof fetch>(async () => Response.json({ client_name: "Origin" }));
+    const transport = vi.fn<typeof fetch>(async (input) =>
+      Response.json({ client_id: String(input), client_name: "Origin" }),
+    );
     for (const id of ["https://app.test", "https://app.test/", "https://app.test/?q=1"])
       expect(await resolveClientName(id, transport)).toEqual({});
     expect(transport).not.toHaveBeenCalled();
     expect(isClientIdDocument("https://app.test/id")).toBe(true);
     expect(isClientIdDocument("https://app.test/")).toBe(false);
+  });
+  it("refuses private, loopback and internal hosts before invoking any transport", async () => {
+    const transport = vi.fn<typeof fetch>();
+    for (const host of [
+      "localhost",
+      "localhost.",
+      "intranet.",
+      "foo..bar",
+      "foo.bar..",
+      ".foo.bar",
+      "sub.localhost.",
+      "printer.local",
+      "internal",
+      "service.internal",
+      "127.0.0.1",
+      "2130706433",
+      "10.0.0.1",
+      "172.16.0.1",
+      "192.168.1.1",
+      "169.254.169.254",
+      "[::1]",
+      "[fc00::1]",
+      "[::ffff:127.0.0.1]",
+    ]) {
+      expect(await resolveClientName(`https://${host}/client-id.jsonld`, transport)).toEqual({});
+    }
+    expect(transport).not.toHaveBeenCalled();
+    expect(isClientIdDocument("https://8.8.8.8/client.json")).toBe(true);
+    expect(isClientIdDocument("https://app.test./client.json")).toBe(true);
   });
   it("times out a hanging document and retries failures soon instead of caching them for a day", async () => {
     vi.useFakeTimers();
@@ -925,16 +1136,16 @@ describe("public Client ID Document resolver", () => {
       expect(signal?.aborted).toBe(true);
       expect(await resolveClientName(id, hanging, CLIENT_RETRY_MS - 1)).toEqual({});
       expect(hanging).toHaveBeenCalledTimes(1);
-      const recovered = vi.fn<typeof fetch>(async () => Response.json({ client_name: "Back" }));
+      const recovered = vi.fn<typeof fetch>(async (input) =>
+        Response.json({ client_id: String(input), client_name: "Back" }),
+      );
       expect((await resolveClientName(id, recovered, CLIENT_RETRY_MS)).name).toBe("Back");
       // A body that stalls after the headers is bounded by the same timeout.
       const stalled = vi.fn<typeof fetch>(
         async () =>
-          ({
-            ok: true,
-            headers: new Headers({ "content-type": "application/json" }),
-            json: () => new Promise(() => {}),
-          }) as unknown as Response,
+          new Response(new ReadableStream({ pull: () => new Promise(() => {}) }), {
+            headers: { "content-type": "application/json" },
+          }),
       );
       const slow = resolveClientName("https://stalled.test/id.json", stalled, 0);
       await vi.advanceTimersByTimeAsync(CLIENT_TIMEOUT_MS);

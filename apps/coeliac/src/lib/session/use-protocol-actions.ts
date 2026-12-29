@@ -1,6 +1,15 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 "use client";
+import {
+  advanceProtocol,
+  deriveConfirmedConclusion,
+  type ProtocolEvent,
+  type ProtocolOptions,
+  type ProtocolSafetyContext,
+  type StartProtocolInput,
+  startProtocol,
+} from "@jeswr/health-insights";
 /**
  * The elimination-protocol actions the UI calls — optimistic + non-blocking (UX
  * invariant #2), exactly like `useDiaryActions`. Starting or advancing a protocol
@@ -17,20 +26,16 @@
 import { useCallback } from "react";
 import type { PodStorage } from "../pod/client";
 import type { StoredConclusion, StoredProtocol } from "../cache/diary-store";
-import { syncConclusion, syncProtocol } from "../diary/sync";
-import { deriveConfirmedConclusion } from "../inference/conclude";
+import { flushProtocol, syncConclusion } from "../diary/sync";
 import {
-  advanceProtocol,
-  type ProtocolEvent,
-  type ProtocolOptions,
-  type ProtocolSafetyContext,
-  startProtocol,
-  type StartProtocolInput,
-} from "../protocol/fsm";
-import { newConclusionRecord, newProtocolRecord, storedProtocolToData, updateProtocolRecord } from "../protocol/persist";
-import { NotSignedInError } from "./use-diary-actions";
+  newConclusionRecord,
+  newProtocolRecord,
+  storedProtocolToData,
+  updateProtocolRecord,
+} from "../protocol/persist";
 import { podErrorMessage } from "../pod/errors";
 import { useSession } from "./context";
+import { NotSignedInError } from "./use-diary-actions";
 
 /** The result of a protocol mutation: the updated record + a settle-when-synced promise. */
 export interface ProtocolActionResult {
@@ -87,7 +92,7 @@ export function useProtocolActions() {
       }
       const record = newProtocolRecord(result.protocol, ctx.storageRoot, now);
       await ctx.store.putProtocol(record);
-      const syncing = flushProtocol(ctx, record);
+      const syncing = flushProtocol(ctx, ctx.store, record).then(() => undefined);
       return { protocol: record, syncing };
     },
     [requireCtx],
@@ -127,14 +132,19 @@ export function useProtocolActions() {
           patient: ctx.webId,
         });
         if (conclusionData) {
-          conclusionRecord = newConclusionRecord(conclusionData, ctx.storageRoot, updated.ulid, now);
+          conclusionRecord = newConclusionRecord(
+            conclusionData,
+            ctx.storageRoot,
+            updated.ulid,
+            now,
+          );
           await ctx.store.putConclusion(conclusionRecord);
         }
       }
 
       const syncing = (async () => {
-        await flushProtocol(ctx, updated);
-        if (conclusionRecord) await flushConclusion(ctx, conclusionRecord);
+        const result = await flushProtocol(ctx, ctx.store, updated);
+        if (result !== "superseded" && conclusionRecord) await flushConclusion(ctx, conclusionRecord);
       })();
       return { protocol: updated, conclusion: conclusionRecord, syncing };
     },
@@ -152,19 +162,6 @@ type Ctx = {
   webId: string;
   storage: PodStorage;
 };
-
-async function flushProtocol(ctx: Ctx, record: StoredProtocol): Promise<void> {
-  try {
-    await syncProtocol(
-      { storage: ctx.storage, webId: ctx.webId, storageRoot: ctx.storageRoot },
-      record,
-    );
-    await ctx.store.markProtocolSync(record.ulid, "synced");
-  } catch (err) {
-    await ctx.store.markProtocolSync(record.ulid, "error", podErrorMessage(err));
-    throw err;
-  }
-}
 
 async function flushConclusion(ctx: Ctx, record: StoredConclusion): Promise<void> {
   try {

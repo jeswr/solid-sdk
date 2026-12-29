@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import {
   assertWithinPodScope,
@@ -6,15 +7,24 @@ import {
   normalizePodBase,
   refuseRedirects,
 } from "@jeswr/guarded-fetch";
-import { NS } from "@jeswr/suite-vocab";
-import type { Quad } from "@rdfjs/types";
+import type { Money, Range, Transaction } from "@jeswr/solid-money";
+import {
+  createTransfer,
+  identifier,
+  latestBalance,
+  MoneyDocument,
+  monthKey,
+  monthKeys,
+  putTransaction,
+  runningBalance,
+  serialiseMoney,
+  transactionIdentifier,
+  V,
+  validateTransaction,
+} from "@jeswr/solid-money";
 import { Container } from "@solid/object";
 import { DataFactory } from "n3";
-import { latestBalance, monthKey, monthKeys, runningBalance } from "./helpers";
-import { MoneyDocument, putTransaction, serialiseMoney, V } from "./rdf";
-import { createTransfer } from "./transfer";
-import type { Money, Range, Transaction } from "./types";
-import { identifier, transactionIdentifier, validateTransaction } from "./validation";
+import { takeTransaction } from "./record";
 
 export type Precondition = { readonly etag: string } | { readonly create: true };
 export class MoneyIoError extends Error {
@@ -32,17 +42,16 @@ function checked(response: Response): Response {
   if (!response.ok) throw new MoneyIoError(response.status);
   return response;
 }
-function isMonetaryQuad(quad: Quad): boolean {
-  return (
-    quad.predicate.value === V.amount ||
-    quad.predicate.value === V.currency ||
-    quad.predicate.value === `${NS.FINANCE}amount` ||
-    quad.predicate.value === `${NS.FINANCE}currency` ||
-    (quad.predicate.value === V.type && quad.object.value === V.amountClass)
-  );
+export interface MoneyStoreOptions {
+  /** Runs before every write with the target URL; a rejection stops the write. */
+  readonly beforeWrite?: (url: string) => Promise<void>;
 }
 /** Caller supplies an authenticated transport and an already provisioned money container. */
-export function createMoneyStore(fetch: typeof globalThis.fetch, moneyContainer: string) {
+export function createMoneyStore(
+  fetch: typeof globalThis.fetch,
+  moneyContainer: string,
+  options: MoneyStoreOptions = {},
+) {
   const base = normalizePodBase(moneyContainer);
   const transport = createPodScopedFetch(base, { fetch: refuseRedirects(fetch) });
   function resolve(path: string): string {
@@ -76,8 +85,10 @@ export function createMoneyStore(fetch: typeof globalThis.fetch, moneyContainer:
   }
   async function put(path: string, body: BodyInit, contentType: string, condition: Precondition) {
     const headers = conditionalHeaders(condition);
+    const url = resolve(path);
+    await options.beforeWrite?.(url);
     return checked(
-      await transport(resolve(path), {
+      await transport(url, {
         method: "PUT",
         headers: { "content-type": contentType, ...headers },
         body,
@@ -87,6 +98,14 @@ export function createMoneyStore(fetch: typeof globalThis.fetch, moneyContainer:
   async function write(path: string, document: MoneyDocument, condition: Precondition) {
     conditionalHeaders(condition);
     return put(path, await serialiseMoney(document), "text/turtle", condition);
+  }
+  /** Deletes a document as it was read; one that is already gone counts as deleted. */
+  async function remove(path: string, condition: Precondition) {
+    const headers = conditionalHeaders(condition);
+    const url = resolve(path);
+    await options.beforeWrite?.(url);
+    const response = await transport(url, { method: "DELETE", headers });
+    if (response.status !== 404 && response.status !== 410) checked(response);
   }
   async function accounts() {
     const listing = await read("accounts/");
@@ -131,40 +150,49 @@ export function createMoneyStore(fetch: typeof globalThis.fetch, moneyContainer:
     }
     return saved;
   }
-  async function transfer(key: string, from: string, to: string, at: string, money: Money) {
+  /** Both legs in one write; `description` replaces the model's own text on each of them. */
+  async function transfer(
+    key: string,
+    from: string,
+    to: string,
+    at: string,
+    money: Money,
+    description?: string,
+  ) {
     const id = transactionId(key, at);
     // Validate all transfer inputs before issuing the first request.
     createTransfer(new MoneyDocument(), id, from, to, at, money);
     const path = `transactions/${monthKey(at)}.ttl`;
     const loaded = await read(path);
-    const pair = createTransfer(loaded.document, id, from, to, at, money);
+    const pair = createTransfer(loaded.document, id, from, to, at, money).map((leg) => {
+      if (description === undefined) return leg;
+      loaded.document.node(leg.id).description = description;
+      return { ...leg, description };
+    });
     await write(path, loaded.document, loaded.condition);
     return pair;
   }
-  async function deleteTransaction(key: string, at: string) {
+  /**
+   * Deletes a transaction with everything that belongs to it alone, and returns all that was
+   * stored about it so it can be put back.
+   */
+  async function deleteTransaction(key: string, at: string): Promise<MoneyDocument> {
     const path = `transactions/${monthKey(at)}.ttl`;
     const id = `${resolve(path)}#${transactionIdentifier(key)}`;
     const loaded = await read(path);
-    const node = loaded.document.node(id);
-    if (node.types.has(V.transferClass))
+    if (loaded.document.node(id).types.has(V.transferClass))
       throw new TypeError("Transfer legs must be changed together");
-    const amount = node.amountNode;
-    const subject = DataFactory.namedNode(id);
-    const referenced = [
-      ...loaded.document.dataset.match(null, DataFactory.namedNode(V.amountNode), subject),
-    ].some((quad) => !quad.subject.equals(subject));
-    for (const quad of [...loaded.document.dataset.match(subject)])
-      if (!referenced || !isMonetaryQuad(quad)) loaded.document.dataset.delete(quad);
-    if (amount !== undefined && loaded.document.dataset.match(null, null, amount).size === 0)
-      for (const quad of [...loaded.document.dataset.match(amount)])
-        if (isMonetaryQuad(quad)) loaded.document.dataset.delete(quad);
+    const removed = new MoneyDocument();
+    takeTransaction(loaded.document, id, removed);
     await write(path, loaded.document, loaded.condition);
+    return removed;
   }
   return {
     resolve,
     transactionId,
     read,
     write,
+    remove,
     put,
     accounts,
     transactions,

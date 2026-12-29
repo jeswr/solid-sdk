@@ -1,6 +1,51 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import type { PodAuthOptions } from "./types.js";
+// AUTHORED-BY Claude Sonnet 5.5
+import type { FetchAccount, FetchForOptions, Identity, PodAuthOptions } from "./types.js";
+
+/** Same scheme, port and host, treating a DNS trailing dot as the host it names. */
+export function sameServer(a: URL, b: URL): boolean {
+  const host = (url: URL) => url.hostname.replace(/\.$/, "");
+  return a.protocol === b.protocol && a.port === b.port && host(a) === host(b);
+}
+
+/** Snapshot caller-selected origins before any asynchronous work. Exact origins exclude URL tricks. */
+export function extraResourceOrigins(options?: FetchForOptions): readonly string[] {
+  if (options === undefined) return [];
+  if (
+    !options ||
+    typeof options !== "object" ||
+    Array.isArray(options) ||
+    Object.keys(options).some((key) => key !== "extraResourceOrigins")
+  )
+    throw new TypeError("Invalid account fetch options");
+  const origins = options.extraResourceOrigins;
+  if (origins === undefined) return [];
+  if (!Array.isArray(origins)) throw new TypeError("extraResourceOrigins must be an array");
+  return origins.map((value: unknown) => {
+    if (typeof value !== "string") throw new TypeError("Invalid resource origin");
+    const url = secureUrl(value, false, "resource origin");
+    // A DNS trailing dot names the same host under a different origin string, which would
+    // let a credential-endpoint exclusion and the allowlist disagree about one server.
+    if (value !== url.origin || url.hostname.includes("*") || url.hostname.endsWith("."))
+      throw new TypeError("Resource origins must be canonical HTTPS origins");
+    return value;
+  });
+}
+
+/** Reject malformed selectors and stale handles without exposing either account. */
+export function accountMatches(account: FetchAccount, identity: Identity | null): boolean {
+  return (
+    identity !== null &&
+    account !== null &&
+    typeof account === "object" &&
+    account.webId === identity.webId &&
+    account.issuer === identity.issuer &&
+    // Two sessions without a WebID at one issuer differ only by subject.
+    (account.subject === undefined || account.subject === identity.subject)
+  );
+}
 
 export function isLoopback(url: URL): boolean {
   return (
@@ -96,6 +141,11 @@ export function validateOptions(options: PodAuthOptions): void {
     (options.ui.chooseIssuer !== undefined && typeof options.ui.chooseIssuer !== "function")
   )
     throw new TypeError("ui requires getWebId, getCode and an optional chooseIssuer function");
+  if (options.fetch !== undefined) {
+    if (typeof options.fetch !== "function") throw new TypeError("fetch must be a function");
+    if (options.lws !== undefined && options.lws.subject !== "oidc-id-token")
+      throw new TypeError("fetch is not supported with a CID agent subject");
+  }
   if (options.clock !== undefined && typeof options.clock !== "function")
     throw new TypeError("clock must be a function");
   if (
@@ -106,6 +156,8 @@ export function validateOptions(options: PodAuthOptions): void {
     throw new TypeError(
       "sessionScope must be a public identifier of 1–128 letters, digits or hyphens",
     );
+  if (options.preemptive !== undefined && typeof options.preemptive !== "boolean")
+    throw new TypeError("preemptive must be a boolean");
   if (
     options.maxReplayBodyBytes !== undefined &&
     (!Number.isSafeInteger(options.maxReplayBodyBytes) || options.maxReplayBodyBytes < 0)
@@ -136,6 +188,17 @@ export function validateOptions(options: PodAuthOptions): void {
         throw new TypeError("storage requires sessions and caches key-value stores");
     }
   }
+  const tokens = options.refreshTokens;
+  if (options.onError !== undefined && typeof options.onError !== "function")
+    throw new TypeError("onError must be a function");
+  if (
+    tokens !== undefined &&
+    (!tokens ||
+      typeof tokens.get !== "function" ||
+      typeof tokens.set !== "function" ||
+      typeof tokens.delete !== "function")
+  )
+    throw new TypeError("refreshTokens requires get, set and delete");
 }
 
 export function validateCid(cid: import("./types.js").CidSubject): void {

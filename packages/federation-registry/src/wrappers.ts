@@ -9,7 +9,13 @@
 // SetFrom.subjectPredicate (term-type-preserving); writing uses NamedNodeFrom +
 // LiteralFrom + the dataset add, all from @rdfjs/wrapper.
 
-import { addHttpIriTriple, addLiteralTriple, objectTerms } from "@jeswr/rdf-serialize/wrapper";
+import { safeIri } from "@jeswr/rdf-serialize";
+import {
+  addHttpIriTriple,
+  addIriTriple,
+  addLiteralTriple,
+  objectTerms,
+} from "@jeswr/rdf-serialize/wrapper";
 import type { DataFactory as DataFactoryType, DatasetCore, Quad, Term } from "@rdfjs/types";
 import {
   BlankNodeFrom,
@@ -223,7 +229,12 @@ class WritableStorage extends TermWrapper {
   }
 
   addAcceptsSpec(iri: string): void {
-    addHttpIriTriple(this, FEDREG_ACCEPTS_SPEC, iri);
+    // A fedreg:acceptsSpec may identify an immutable concept snapshot.
+    if (/^urn:concept:\S+$/i.test(iri) && safeIri(iri)) {
+      addIriTriple(this, FEDREG_ACCEPTS_SPEC, iri);
+    } else {
+      addHttpIriTriple(this, FEDREG_ACCEPTS_SPEC, iri);
+    }
   }
 
   addSupportsSector(iri: string): void {

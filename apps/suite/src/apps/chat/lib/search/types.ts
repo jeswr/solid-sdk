@@ -26,6 +26,8 @@ export interface SearchMessage {
   /** Integer Unix milliseconds in UTC years 0001–9999. */
   readonly createdAt: number;
   readonly hasAttachment: boolean;
+  /** Whether the message links to something its `text` does not spell out, such as a chip. */
+  readonly hasLink?: boolean;
   readonly inReplyTo: string | null;
 }
 

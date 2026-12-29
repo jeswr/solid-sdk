@@ -1,4 +1,6 @@
+<!-- AUTHORED-BY GPT-6.3-Astra (OpenAI Codex) -->
 <!-- AUTHORED-BY Claude Opus 5.5 (workspace import edits) -->
+<!-- AUTHORED-BY Claude Opus 5.5 (Suite Calendar model, sst-q6hu) -->
 
 # @jeswr/solid-scheduling
 
@@ -144,19 +146,78 @@ These are **candidates**, not filed proposals — the sector is never edited her
 and the reused vocab constants/builders (`SCHED`, `TASK_CLASS`, `SCHED_SUMMARY`,
 `ATTENDANCE_STATUS`, `PREFIXES`, …).
 
+The Suite Calendar model (see [Suite Calendar](#suite-calendar)): `buildCalendarDocument`,
+`parseCalendarDocument`, `isCalendarDocument`, `CalendarDocumentView`,
+`CalendarDocumentData`/`CalendarDocumentInput`; `buildCalendarEventFields`,
+`parseCalendarEventFields`, `isCalendarEvent`, `CalendarEventView`,
+`CalendarEventFields`/`CalendarEventInput`; and `SUITE_SCHED`, `SUITE_CALENDAR_CLASS`,
+`SUITE_EVENT_CLASS`, `SCHEMA_EVENT_CLASS`.
+
 `./shape` (**Node-only** — `readFileSync`s the shipped `.ttl`s):
 `schedulingShapeTtl`, `schedulingProposalsTtl`, `SCHEDULING_SHAPE_PATH`,
 `SCHEDULING_PROPOSALS_PATH`. Kept off the root so a browser bundle never pulls in
 `node:fs`.
 
-Subpath exports: `@jeswr/solid-scheduling/vocab`, `/shape`,
+`./events` (no network, no storage access): the Suite's whole event model, shared by the
+Calendar app and the assistant server. `buildCalendar`/`parseCalendar`,
+`buildEvent`/`parseEvent`, `serializeDataset`/`deserializeDataset`, the validators,
+`expandEvent(event, from, to, timeZone, { maxDates }?)` for repeating events (pass `maxDates` for
+events other people may have written: it throws a `RangeError` past that many candidate dates), `wallClock`/`fromWallClock`
+for daylight-saving-safe conversion, and `computeFireTimes`. Its rules are described in
+[the app's model README](../../apps/suite/src/apps/calendar/lib/model/README.md).
+
+Subpath exports: `@jeswr/solid-scheduling/vocab`, `/shape`, `/events`,
 `/scheduling.shacl.ttl`, `/scheduling.proposals.ttl`.
+
+### Where the model comes from
+
+The model is a release of the Calendar and tasks ontology made in
+[Concord](https://github.com/standards-concord/standards-concord), copied into `codegen/concord/` and
+pinned in `codegen/concord.json` through
+[`@jeswr/concord-models`](../../tools/concord-models/README.md). It is an application profile: every
+class and property comes from the Solid Scheduling
+vocabulary, its core, schema.org or Dublin Core, except `jsched:timeZone`, which the Suite adds and the
+sector does not declare. The ontology says only which of them this package's files need, and in
+what form. Rules the sector grades SHOULD or MAY are advice in the release too.
+
+Tasks, recurrence rules and calendars follow this package's published `scheduling.shacl.ttl`, except:
+
+- Reminders are left out. A task carries any number of them and a composite link follows exactly one, so
+  they stay hand-written in `src/task.ts`.
+- `sched:frequency` is a list of its four values where the published profile has the equivalent pattern.
+- `sched:recurrence` has to link to a `sched:RecurrenceRule`. Builds already type the rule.
+
+Compared with the sector's shapes (`sectors/scheduling/scheduling.shacl.ttl`), tasks, recurrence rules
+and these calendars also:
+
+- use the older w3id addresses;
+- take only `xsd:dateTime` for `dueTime` and `until`, where the sector also allows `xsd:date`;
+- have exactly one summary on a task, where the sector sets no maximum;
+- need a `sched:summary` on a calendar, where the sector advises a `dcterms:title`;
+- have no `schema:byDay`, `byMonthDay`, `byMonth` or `exceptDate` on a recurrence rule.
+
+Suite calendar documents and events start from the sector's shapes:
+
+- A calendar has exactly one `dct:title`, which the sector only advises. `schema:color` is added.
+- An event has only the fields the generator can express exactly: `schema:name`, `schema:location`,
+  `schema:description`, `schema:identifier` (as `uid`) and the added `jsched:timeZone`. The sector
+  requires `sched:summary`; the app writes it beside `schema:name` and reads either, so neither is
+  required.
+- Start, end, recurrence end and exception dates are left out: each is a date or a date-time, and a
+  field has one datatype.
+- `jsched:summary` and `jsched:inCalendar` are left out: their older w3id addresses are current ones for
+  tasks, and one address can't be both.
+- Recurrence and reminders are left out: the app writes blank nodes, any number of them. So are the
+  organiser and attendees.
+
+Moving the w3id part of the package to the sector's current addresses is a decision tracked on
+sst-ild.7.5.
 
 ### Exact divergences from the hand-written model
 
 `buildSchedulingTask` / `parseSchedulingTask` and `buildCalendar` / `parseCalendar` now
-go through the model generated from `codegen/scheduling.shapes.ttl`, which runs on the
-audited `@jeswr/model-runtime` and follows that SHACL profile exactly. Compared with the
+go through the generated model, which runs on the audited `@jeswr/model-runtime` and follows its
+profile exactly (see [Where the model comes from](#where-the-model-comes-from)). Compared with the
 hand-written model imported in #279, they differ as follows, pinned in
 `test/compatibility.test.ts`:
 
@@ -187,6 +248,70 @@ hand-written model imported in #279, they differ as follows, pinned in
 - One malformed federation (`wf:`) value now drops only that field, and accepted
   federation IRIs come back exactly as stored (task-model's `parseTask` filters them).
 
+- Each label must be a literal and each reminder link an HTTP(S) IRI. Other term kinds
+  are skipped individually so a malformed member cannot hide the valid alarms.
+
+## Suite Calendar
+
+The Suite Calendar app (`apps/suite`, Calendar) stores calendar documents and events on
+the re-minted `https://jeswr.org/ns/sectors/scheduling#` namespace (`jsched:`) with
+`https://schema.org/` and `dct:`. Pods already hold that data, so the generated
+`CalendarDocument` and `CalendarEvent` entities keep those IRIs exactly; [Where
+the model comes from](#where-the-model-comes-from) states each mapping from the sector shapes.
+
+```turtle
+<#it> a jsched:Calendar ; dct:title "Work" ; schema:color "#123abc" .        # calendar.ttl
+<#it> a jsched:CalendarEvent, schema:Event ;                                  # event.ttl
+  schema:name "Meeting" ; schema:location "Home" ; schema:description "Notes" ;
+  schema:identifier "uid-1" ; jsched:timeZone "Europe/London" .
+```
+
+Reads accept the read-only aliases `http://schema.org/` for every schema.org field, the
+w3id `sched:timeZone`, and the classes `schema:Event` (the Pod Manager form),
+`http://schema.org/Event` and the w3id `sched:CalendarEvent`. Writes use only the
+canonical IRIs. `buildCalendarEventFields` adds `schema:Event` beside the generated
+`jsched:CalendarEvent` (facade policy: a generated entity stamps one class).
+
+Editing a field through `CalendarEventView` preserves both types and leaves other
+fields' aliases alone. On a single event with only its recognised types and no
+subclass edges, the runtime can check the field without copying unrelated untyped
+subjects. It checks again on every edit, including after the caller adds data. Other
+typed subjects and subclass edges require the general migration audit, which can
+still throw `MigrationError` before mutation at the shared 10,000-read limit.
+
+The generator cannot express the rest of an event, so the app keeps it:
+
+- start, end, recurrence `until` and exception dates are `xsd:date` OR `xsd:dateTime`
+  (the sector's `sh:or` union); a generated field has one datatype.
+- `jsched:summary` and `jsched:inCalendar` have legacy w3id aliases that are this
+  package's canonical `sched:summary` / `sched:inCalendar`; one manifest cannot alias
+  another owner's canonical predicate.
+- recurrence and reminder nodes are blank nodes (any number of reminders, untyped legacy
+  rules); composite links follow one named node per link.
+
+`jsched:timeZone` is a Suite extension the sector does not declare.
+
+### Exact divergences from the Suite Calendar's hand-written model
+
+Pinned in `test/suite-calendar-compatibility.test.ts`:
+
+- A calendar document typed only by the w3id `sched:Calendar` is no longer recognised
+  (the app canonicalised every legacy namespace; that class is this package's Vikunja
+  calendar).
+- A root typed by a data-graph subclass of a calendar or event class is recognised.
+- Two values, a language-tagged literal, an IRI or a non-`xsd:string` literal for
+  `title`, `color`, `name`, `location`, `description`, `uid` or `timeZone` drop the field
+  in this package's generated readers. The Suite Calendar app does not rely on that: its
+  event and calendar readers fall back to the first term's lexical value, so a load, edit
+  and full-document save keeps the value (and the event's time zone).
+- Control characters are stripped from written titles, colours, locations and
+  descriptions. Names (kept byte-equal to `jsched:summary`), UIDs and time zones are
+  written as given.
+- Built events list the generated fields first, so the written Turtle orders predicates
+  differently; the triples are the same.
+- A resource URL that is not a canonical absolute http(s) URL without a fragment makes
+  build throw a `TypeError` and the readers return `undefined`/`false`.
+
 ## Develop
 
 From the workspace root:
@@ -195,7 +320,9 @@ From the workspace root:
 pnpm exec turbo run lint build typecheck test --filter=@jeswr/solid-scheduling
 ```
 
-After editing anything in `codegen/`, regenerate and accept the input change:
+To change the model, change it in Concord and run `pnpm run concord pull <release>`, or edit
+the `fields` in `codegen/concord.json` and run `pnpm run concord sync`. Then regenerate and
+accept the input change:
 
 ```bash
 pnpm --filter @jeswr/solid-scheduling run codegen --update-lock

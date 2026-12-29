@@ -25,6 +25,7 @@
  * Type-Index registration (the typed `TermWrapper` below). NEVER hand-built triples.
  */
 
+import { RedirectRefusedError, refuseRedirects } from "@jeswr/guarded-fetch";
 import { type ContainerMember, readContainerMembers } from "@jeswr/ldp-container";
 import { serialize } from "@jeswr/rdf-serialize";
 import {
@@ -111,7 +112,8 @@ export class MemoryStore {
   constructor(options: MemoryStoreOptions) {
     // normalizeContainer throws on a non-http(s) / non-absolute container.
     this.container = normalizeContainer(options.container);
-    this.fetch = options.fetch;
+    // Redirect refusal is the shared, reviewed wrapper (sst-5ax.1), not a local copy.
+    this.fetch = refuseRedirects(options.fetch);
   }
 
   /**
@@ -127,17 +129,19 @@ export class MemoryStore {
    * on the new container URL).
    */
   private async request(url: string, init: RequestInit): Promise<Response> {
-    const res = await this.fetch(url, { ...init, redirect: "manual" });
-    // `opaqueredirect` is the browser's filtered response for a redirect under
-    // redirect:"manual" (status reads 0); Node's undici returns the raw 3xx.
-    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
-      const shown = res.status === 0 ? "opaque redirect" : `${res.status}`;
+    try {
+      // `this.fetch` is `refuseRedirects(options.fetch)`: it forces `redirect:"manual"` and
+      // throws on a 3xx redirect or a browser `opaqueredirect` (status 0).
+      return await this.fetch(url, { ...init, redirect: "manual" });
+    } catch (error) {
+      if (!(error instanceof RedirectRefusedError)) throw error;
+      const shown = error.status === 0 ? "opaque redirect" : `${error.status}`;
       throw new Error(
-        `[solid-memory] ${init.method ?? "GET"} ${url} responded with a redirect (${shown}) — ` +
+        `[solid-memory] ${init.method ?? "GET"} ${error.url} responded with a redirect (${shown}) — ` +
           "refused: redirects are never followed on a credentialed request (credential-exfiltration guard)",
+        { cause: error },
       );
     }
-    return res;
   }
 
   /**
@@ -200,7 +204,8 @@ export class MemoryStore {
    * Update the memory at `url`. Sets `dct:modified` to now in the written data,
    * serialises, and PUTs. Passes `If-Match: <etag>` when `opts.ifMatch` is given
    * (an optimistic-concurrency conditional write — fails if the resource changed
-   * since that ETag).
+   * since that ETag). Routine updates also require the version used for tombstone
+   * preservation, or conditional creation if the resource was absent.
    *
    * **STICKY-field preservation (`dct:created`, `prov:invalidatedAtTime`) — `created`
    * best-effort, the tombstone FAIL-CLOSED.** A PUT replaces the whole resource, and
@@ -249,6 +254,8 @@ export class MemoryStore {
     // per field; an explicit value is authoritative and is never overridden by the read.
     let created = data.created;
     let invalidatedAt = data.invalidatedAt;
+    const headers: Record<string, string> = { "content-type": "text/turtle" };
+    if (opts?.ifMatch) headers["if-match"] = opts.ifMatch;
     // `assumeNotForgotten` is the explicit write-only escape hatch: the caller asserts
     // the target carries no tombstone, so we neither read nor preserve one (it is treated
     // as already-resolved, like an explicit invalidatedAt).
@@ -278,14 +285,24 @@ export class MemoryStore {
       // existing is null for a clean 404/410 (no tombstone to preserve) — leaving
       // invalidatedAt undefined is correct: a non-existent resource cannot be forgotten.
       // When assumeNotForgotten is set, we intentionally do NOT carry a tombstone forward.
-      if (invalidatedAt === undefined && !opts?.assumeNotForgotten) {
+      if (!tombstoneResolved) {
+        // A forget between the read and the PUT must win over a stale edit.
+        if (existing) {
+          if (!existing.etag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(existing.etag))
+            throw new Error("[solid-memory] A strong ETag is required to preserve the tombstone");
+          if (opts?.ifMatch && opts.ifMatch !== "*" && opts.ifMatch !== existing.etag)
+            throw new Error(`[solid-memory] update ${url} failed: 412 Precondition Failed`);
+          headers["if-match"] = existing.etag;
+        } else {
+          if (opts?.ifMatch)
+            throw new Error(`[solid-memory] update ${url} failed: 412 Precondition Failed`);
+          headers["if-none-match"] = "*";
+        }
         invalidatedAt = existing?.data.invalidatedAt;
       }
     }
     const withModified: MemoryData = { ...data, created, invalidatedAt, modified: new Date() };
     const body = await this.serialize(url, withModified);
-    const headers: Record<string, string> = { "content-type": "text/turtle" };
-    if (opts?.ifMatch) headers["if-match"] = opts.ifMatch;
     const res = await this.request(url, { method: "PUT", headers, body });
     if (!res.ok) {
       throw new Error(`[solid-memory] update ${url} failed: ${res.status} ${res.statusText}`);

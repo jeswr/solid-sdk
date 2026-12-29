@@ -46,6 +46,8 @@ it.each([
     driveRoot: DRIVE,
     rootError: undefined,
     retryRoot: vi.fn(),
+    keepVersion: vi.fn(async () => {}),
+    keepVersionAgainst: vi.fn(async () => "kept" as const),
     session: {
       mode: "demo",
       webId: OWNER,
@@ -55,7 +57,13 @@ it.each([
       subscribe: () => () => {},
       reset: vi.fn(),
     },
-    prefs: { starred: [], openedShared: [], view: "list", sort: { key: "name", dir: "asc" } },
+    prefs: {
+      starred: [],
+      openedShared: [],
+      view: "list",
+      sort: { key: "name", dir: "asc" },
+      colours: {},
+    },
     updatePrefs: vi.fn(),
     uploads: {
       tasks: [],

@@ -152,6 +152,7 @@ describe('Client ID Document reachability (fixture fetches only)', () => {
       headers: { Accept: 'application/ld+json, application/json' },
       credentials: 'omit',
       redirect: 'error',
+      signal: expect.any(AbortSignal),
     });
   });
 });

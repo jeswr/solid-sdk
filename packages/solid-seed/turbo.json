@@ -1,0 +1,12 @@
+// AUTHORED-BY Claude Opus 5.5
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    // Lint bundles src/index.ts with esbuild (scripts/check-browser-safe.mjs), which
+    // resolves workspace dependencies through their built dist/.
+    "lint": {
+      "dependsOn": ["//#lint:root", "^build"]
+    }
+  }
+}

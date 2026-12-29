@@ -1,18 +1,28 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { ChunkSlices } from "./chunk-slices.js";
 import { MAX_CSV_HEADER_CHARS, parseCsv, parseCsvRows } from "./csv.js";
+import { DamagedExportError } from "./errors.js";
 import { type ImportFile, MAX_FILE_BYTES } from "./file-import.js";
+import { ExportTextDecoder } from "./text-encoding.js";
 
-/** Prefer File.stream(); text-only host implementations remain compatible. */
-export async function* fileText(file: ImportFile): AsyncGenerator<string> {
+/**
+ * A file's text, in the encoding it has (see `text-encoding.ts`). Prefer File.stream(); text-only
+ * host implementations remain compatible, and decode for themselves. Pass a larger `maxBytes`
+ * only for a scan that keeps no more than its own bounded records.
+ */
+export async function* fileText(
+  file: ImportFile,
+  maxBytes = MAX_FILE_BYTES,
+): AsyncGenerator<string> {
   if (!file.stream) {
     const text = await file.text();
-    if (new TextEncoder().encode(text).byteLength > MAX_FILE_BYTES) throw sizeError();
+    if (new TextEncoder().encode(text).byteLength > maxBytes) throw sizeError(maxBytes);
     yield text;
     return;
   }
   const reader = file.stream().getReader();
-  const decoder = new TextDecoder();
+  const decoder = new ExportTextDecoder();
   let bytes = 0;
   let ended = false;
   try {
@@ -23,10 +33,11 @@ export async function* fileText(file: ImportFile): AsyncGenerator<string> {
         break;
       }
       bytes += next.value.byteLength;
-      if (bytes > MAX_FILE_BYTES) throw sizeError();
-      yield decoder.decode(next.value, { stream: true });
+      if (bytes > maxBytes) throw sizeError(maxBytes);
+      const text = decoder.push(next.value);
+      if (text) yield text;
     }
-    const tail = decoder.decode();
+    const tail = decoder.finish();
     if (tail) yield tail;
   } finally {
     try {
@@ -37,8 +48,10 @@ export async function* fileText(file: ImportFile): AsyncGenerator<string> {
   }
 }
 
-function sizeError(): Error {
-  return new Error("Export exceeds the 64 MiB import limit. Please split the export.");
+function sizeError(maxBytes: number): Error {
+  return new Error(
+    `Export exceeds the ${Math.floor(maxBytes / (1024 * 1024))} MiB import limit. Please split the export.`,
+  );
 }
 
 export const MAX_XML_TAG_BYTES = 64 * 1024;
@@ -51,7 +64,7 @@ type OnSkip = () => void;
 /** Count UTF-8 bytes before slicing or retaining input. Overflow releases all
  * earlier slices; the scanner continues only to find a safe unit boundary.
  */
-class BoundedUnit {
+export class BoundedUnit {
   private readonly slices = new ChunkSlices();
   private bytes = 0;
   chars = 0;
@@ -136,7 +149,7 @@ export async function* csvRecords(
     }
     push(chunk, start, chunk.length);
   }
-  if (quoted) throw new Error("Unterminated quoted CSV record in export.");
+  if (quoted) throw new DamagedExportError("Unterminated quoted CSV record in export.");
   if (record.oversized) onSkip();
   else {
     const text = record.text();
@@ -306,6 +319,6 @@ export async function* xmlTags(
     else if (mode === "text") text.push(chunk, start, chunk.length, false);
     else if (mode === "cdata") cdataText.push(chunk, start, chunk.length, false);
   }
-  if (mode !== "text") throw new Error(`Unterminated XML ${mode} in export.`);
+  if (mode !== "text") throw new DamagedExportError(`Unterminated XML ${mode} in export.`);
   if (text.oversized) onSkip();
 }

@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { CodeProvider } from "../CodeProvider.js";
+import { ensureDisposeSymbols } from "../disposeSymbols.js";
 import type { IssuerProvider } from "../IssuerProvider.js";
 import {
   ReactiveAuthenticationClient,
@@ -50,11 +51,7 @@ export class WindowBridge {
 
   async request(kind: InteractionKind, url: string, signal: AbortSignal): Promise<string> {
     signal.throwIfAborted();
-    const client = await this.#pickClient();
-    // The lookup is asynchronous: cancellation may have happened meanwhile.
-    signal.throwIfAborted();
-
-    const channel = new MessageChannel();
+    let channel: MessageChannel | undefined;
     const { promise, resolve, reject } = Promise.withResolvers<string>();
     let settled = false;
     const finish = (error?: unknown, value?: string) => {
@@ -62,8 +59,8 @@ export class WindowBridge {
       settled = true;
       clearTimeout(timeout);
       signal.removeEventListener("abort", onAbort);
-      if (error !== undefined) channel.port1.postMessage(CANCEL);
-      channel.port1.close();
+      if (error !== undefined) channel?.port1.postMessage(CANCEL);
+      channel?.port1.close();
       error === undefined ? resolve(value!) : reject(error);
     };
     const onAbort = () => finish(signal.reason);
@@ -78,22 +75,27 @@ export class WindowBridge {
     );
 
     signal.addEventListener("abort", onAbort, { once: true });
-    channel.port1.onmessage = (event) => {
-      const reply = event.data;
-      if (!isInteractionReply(reply))
-        return finish(new ReactiveAuthenticationError("Malformed interaction reply from page"));
-      if (reply.ok) return finish(undefined, reply.value);
-      const error = new ReactiveAuthenticationError(reply.message);
-      error.name = reply.name;
-      finish(error);
-    };
+    // Start the deadline before lookup. A late lookup must never open a UI.
+    void this.#pickClient()
+      .then((client) => {
+        if (settled) return;
+        channel = new MessageChannel();
+        channel.port1.onmessage = (event) => {
+          const reply = event.data;
+          if (!isInteractionReply(reply))
+            return finish(new ReactiveAuthenticationError("Malformed interaction reply from page"));
+          if (reply.ok) return finish(undefined, reply.value);
+          const error = new ReactiveAuthenticationError(reply.message);
+          error.name = reply.name;
+          finish(error);
+        };
 
-    try {
-      const message: InteractionRequest = { type: REQUEST_TYPE, kind, url };
-      client.postMessage(message, [channel.port2]);
-    } catch (e) {
-      finish(e);
-    }
+        const message: InteractionRequest = { type: REQUEST_TYPE, kind, url };
+        client.postMessage(message, [channel.port2]);
+      })
+      .catch((error) =>
+        finish(error ?? new ReactiveAuthenticationError("Page interaction failed")),
+      );
     return await promise;
   }
 
@@ -127,6 +129,7 @@ export class BridgedCodeProvider implements CodeProvider {
   ): Promise<Disposable & { readonly value: string }> {
     const value = await this.bridge.request("code", authorizationUri.href, signal);
     // The page closes its popup when it answers; nothing to dispose here.
+    ensureDisposeSymbols();
     return { value, [Symbol.dispose]() {} };
   }
 }

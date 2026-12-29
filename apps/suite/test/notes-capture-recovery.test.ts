@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { StoredNote } from "../src/apps/notes/lib/model/store";
 import { act, click, deferred, h, mount } from "./drive-ui-dom";
@@ -6,7 +7,7 @@ import { act, click, deferred, h, mount } from "./drive-ui-dom";
 const webId = "https://pod.example/profile/card#me";
 const mocks = vi.hoisted(() => ({
   context: {} as Record<string, unknown>,
-  toast: { error: vi.fn() },
+  toast: { error: vi.fn(), success: vi.fn() },
 }));
 vi.mock("../src/apps/notes/state/notes-context", () => ({ useNotesContext: () => mocks.context }));
 vi.mock("@jeswr/suite-ui", async (original) => ({
@@ -18,10 +19,14 @@ beforeEach(() => {
   localStorage.clear();
   sessionStorage.clear();
   mocks.toast.error.mockClear();
+  mocks.toast.success.mockClear();
   vi.useFakeTimers();
   clock = 1_000;
   vi.spyOn(Date, "now").mockImplementation(() => clock);
   mocks.context = {
+    active: {},
+    archived: {},
+    trashed: {},
     session: { webId },
     labels: [],
     create: vi.fn().mockResolvedValue({} as StoredNote),
@@ -41,7 +46,7 @@ async function page() {
   return { CaptureBar, id, key: `notes-capture-draft:${id}` };
 }
 async function enter(host: HTMLElement, text: string) {
-  await act(() => host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus());
+  await act(() => host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click());
   const textarea = host.querySelector<HTMLTextAreaElement>("textarea");
   expect(textarea).not.toBeNull();
   await act(() => {
@@ -92,11 +97,13 @@ it("recovers both different captures after two duplicated tabs close, clearing e
   expect(create).toHaveBeenCalledExactlyOnceWith(
     {
       title: "A's unique <capture>",
-      body: "<p>A&#39;s unique &lt;capture&gt;</p>",
+      body: "",
       labels: [],
     },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   expect(localStorage.getItem(a.key)).not.toBeNull();
   expect(JSON.parse(localStorage.getItem(receiver.key) as string).body).toBe(
@@ -138,7 +145,7 @@ it.each([
     expect(localStorage.getItem(key)).toBeNull();
     // Open the replacement and press Close: completed text must not reappear.
     await act(() =>
-      replacement.host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.focus(),
+      replacement.host.querySelector<HTMLInputElement>('[aria-label="Take a note"]')?.click(),
     );
     await close(replacement.host);
     expect(create).toHaveBeenCalledTimes(1);
@@ -158,14 +165,17 @@ it.each([
     });
     await act(() => mocks.toast.error.mock.lastCall?.[1].action.onClick());
     expect(create).toHaveBeenCalledTimes(2);
+    expect(create.mock.calls[1]?.[4]).not.toBe(create.mock.calls[0]?.[4]);
     expect(create).toHaveBeenLastCalledWith(
       {
         title: "Edited after navigation",
-        body: "<p>Edited after navigation</p>",
+        body: "",
         labels: [],
       },
       false,
       "default",
+      [],
+      expect.any(String),
     );
     expect(localStorage.getItem(key)).toBeNull();
   }
@@ -213,7 +223,7 @@ it("keeps failed extra orphan recovery durable for a later mount, including lite
   const draft = {
     webId,
     title: "",
-    body: "[X] Keep <this>",
+    body: "[X] Keep <this>\nand <that>",
     labels: [],
     pinned: false,
     colour: "default",
@@ -235,21 +245,29 @@ it("keeps failed extra orphan recovery durable for a later mount, including lite
   const first = await mount(h(CaptureBar));
   expect(first.host.querySelector("textarea")?.value).toBe("Newest");
   expect(create).toHaveBeenCalledExactlyOnceWith(
-    { title: "[X] Keep <this>", body: "<p>[X] Keep &lt;this&gt;</p>", labels: [] },
+    { title: "[X] Keep <this>", body: "<p>and &lt;that&gt;</p>", labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   expect(localStorage.getItem("notes-capture-draft:older")).not.toBeNull();
+  expect(JSON.parse(localStorage.getItem("notes-capture-draft:older") as string).noteId).toBe(
+    create.mock.calls[0]?.[4],
+  );
   await close(first.host);
   // Once the bar is free, the orphan whose recovery failed is offered in it,
   // and the reset after the successful capture does not wipe it.
-  expect(first.host.querySelector("textarea")?.value).toBe("[X] Keep <this>");
+  expect(first.host.querySelector("textarea")?.value).toBe("[X] Keep <this>\nand <that>");
   // Navigation's plain-text fallback saves unsupported syntax.
   await first.unmount();
+  expect(create.mock.lastCall?.[4]).toBe(create.mock.calls[0]?.[4]);
   expect(create).toHaveBeenLastCalledWith(
-    { title: "[X] Keep <this>", body: "<p>[X] Keep &lt;this&gt;</p>", labels: [] },
+    { title: "[X] Keep <this>", body: "<p>and &lt;that&gt;</p>", labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   expect(localStorage.getItem("notes-capture-draft:older")).toBeNull();
   const reopened = await mount(h(CaptureBar));
@@ -322,12 +340,53 @@ it("retries from the toast even when no capture bar is mounted", async () => {
   create.mockResolvedValue({} as StoredNote);
   await act(() => onClick());
   expect(create).toHaveBeenCalledTimes(3);
+  expect(new Set(create.mock.calls.map((call) => call[4])).size).toBe(1);
   expect(create).toHaveBeenLastCalledWith(
-    { title: "Retry me later", body: "<p>Retry me later</p>", labels: [] },
+    { title: "Retry me later", body: "", labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   expect(localStorage.getItem(key)).toBeNull();
+});
+
+it("keeps the first account's text without offering a retry to the next account", async () => {
+  let active = true;
+  mocks.context.session = { webId, active: () => active };
+  const writing = deferred<StoredNote>();
+  const create = vi.fn().mockReturnValueOnce(writing.promise);
+  mocks.context.create = create;
+  const { CaptureBar, key } = await page();
+  const ui = await mount(h(CaptureBar));
+  await enter(ui.host, "First account's words");
+  await close(ui.host);
+  expect(create).toHaveBeenCalledOnce();
+  active = false;
+  await ui.unmount();
+  await act(() => writing.reject({ status: 403 }));
+  expect(mocks.toast.error).not.toHaveBeenCalled();
+  expect(JSON.parse(localStorage.getItem(key) as string)).toMatchObject({
+    webId,
+    body: "First account's words",
+    submitting: false,
+  });
+});
+
+it("does not retry another session's capture from a retained action", async () => {
+  let active = true;
+  mocks.context.session = { webId, active: () => active };
+  const create = vi.fn().mockRejectedValue(new Error("Offline"));
+  mocks.context.create = create;
+  const { CaptureBar } = await page();
+  const ui = await mount(h(CaptureBar));
+  await enter(ui.host, "First account's words");
+  await close(ui.host);
+  const retry = mocks.toast.error.mock.lastCall?.[1].action;
+  expect(retry.label).toBe("Retry");
+  active = false;
+  await act(() => retry.onClick());
+  expect(create).toHaveBeenCalledOnce();
 });
 
 it("never auto-creates a capture that was in flight when its page closed, and warns when offering it", async () => {
@@ -363,6 +422,7 @@ it("never auto-creates a capture that was in flight when its page closed, and wa
   await close(ui.host);
   expect(ui.host.querySelector("textarea")?.value).toBe("Maybe saved");
   await act(() => document.body.dispatchEvent(new Event("pointerdown", { bubbles: true })));
+  await act(() => document.body.dispatchEvent(new MouseEvent("click", { bubbles: true })));
   expect(ui.host.querySelector("textarea")?.value).toBe("Maybe saved");
   await act(() =>
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })),
@@ -416,9 +476,11 @@ it("offers Save anyway and Discard for a capture that may already have been save
     ) as HTMLButtonElement,
   );
   expect(create).toHaveBeenCalledExactlyOnceWith(
-    { title: "Check me", body: "<p>Check me</p>", labels: [] },
+    { title: "Check me", body: "", labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   expect(localStorage.getItem(key)).toBeNull();
   expect(second.host.querySelector("textarea")).toBeNull();
@@ -469,9 +531,11 @@ it("retries a failed Save anyway from the toast after the bar unmounts", async (
   await act(() => retry());
   expect(create).toHaveBeenCalledTimes(2);
   expect(create).toHaveBeenLastCalledWith(
-    { title: "Flagged", body: "<p>Flagged</p>", labels: [] },
+    { title: "Flagged", body: "", labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
   expect(localStorage.getItem(key)).toBeNull();
   // A late second click finds nothing kept and creates nothing more.
@@ -533,8 +597,278 @@ it("still retries from the toast when browser storage cannot be read", async () 
   }
   expect(create).toHaveBeenCalledTimes(2);
   expect(create).toHaveBeenLastCalledWith(
-    { title: "Only copy", body: "<p>Only copy</p>", labels: [] },
+    { title: "Only copy", body: "", labels: [] },
     false,
     "default",
+    [],
+    expect.any(String),
   );
+});
+
+/** A page load after a create was cut off: the box as it comes back, before the pod answers. */
+async function cutOff(draft: Record<string, unknown> = {}) {
+  localStorage.setItem(
+    "notes-capture-draft:gone",
+    JSON.stringify({
+      ...{ webId, title: "", body: "Milk <2 pints>\nBread", labels: ["Shop"], pinned: false },
+      ...{ colour: "default", tabId: "gone", updatedAt: 1, submitting: true, ...draft },
+    }),
+  );
+  mocks.context.active = { loading: true };
+  mocks.context.updatePrefs = vi.fn();
+  const { CaptureBar, key } = await page();
+  const ui = await mount(h(CaptureBar));
+  expect(ui.host.querySelector("textarea")?.value).toBe("Milk <2 pints>\nBread");
+  // Nobody is asked to look for a note that this device is about to find itself.
+  expect(ui.host.querySelector('[role="alert"]')).toBeNull();
+  expect(ui.host.textContent).toContain("Checking whether this note was already saved");
+  const answer = async (...notes: Partial<StoredNote>[]) => {
+    mocks.context.active = { data: notes };
+    await ui.render(h(CaptureBar));
+  };
+  return { ui, key, answer, open: () => !!ui.host.querySelector("textarea") };
+}
+const stored = {
+  url: "https://pod.example/notes/milk.ttl",
+  title: "Milk <2 pints>",
+  body: "<p>Bread</p>",
+  labels: ["Shop"],
+  location: "active",
+} satisfies Partial<StoredNote>;
+
+it.each([
+  "same page",
+  "reload",
+])("keeps an interrupted note when another account writes in the same tab (%s)", async (where) => {
+  const { ui, key } = await cutOff({ noteId: "first-account-note" });
+  await ui.unmount();
+  const first = localStorage.getItem(key);
+  if (where === "reload") {
+    await act(() => window.dispatchEvent(new Event("pagehide")));
+    vi.resetModules();
+  }
+  const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
+  mocks.context.session = { webId: "https://other.example/#me" };
+  const second = await mount(h(CaptureBar));
+  expect(second.host.querySelector("textarea")).toBeNull();
+  await enter(second.host, "Other account's shopping list");
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  expect(localStorage.getItem(key)).toBe(first);
+  await second.unmount();
+  expect(mocks.context.create).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ title: "Other account's shopping list" }),
+    false,
+    "default",
+    [],
+    expect.any(String),
+  );
+  mocks.context.session = { webId };
+  const back = await mount(h(CaptureBar));
+  expect(back.host.querySelector("textarea")?.value).toBe("Milk <2 pints>\nBread");
+  await back.unmount();
+  expect(mocks.context.create).toHaveBeenCalledOnce();
+});
+
+it("drops a draft that reached the pod before its page closed", async () => {
+  // It used to come back as an open box that asked the person to look for the note.
+  const { ui, key, answer, open } = await cutOff();
+  await answer({ ...stored, labels: ["Shop"] });
+  expect(open()).toBe(false);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(localStorage.getItem("notes-capture-draft:gone")).toBeNull();
+  expect(mocks.toast.success).toHaveBeenCalledExactlyOnceWith("Your last note was already saved");
+  expect(mocks.context.updatePrefs).not.toHaveBeenCalled();
+  expect(document.activeElement?.getAttribute("aria-label")).toBe("Take a note");
+  await ui.unmount();
+  expect(mocks.context.create).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["another word", { body: "<p>Breads</p>" }],
+  ["another label", { labels: [] }],
+  ["only in Trash", { location: "trashed" }],
+  ["another identity", { instanceId: "other" }],
+  ["another word and identity", { body: "<p>Breads</p>", instanceId: "other" }],
+  ["same words without an identity", {}],
+] satisfies [
+  string,
+  Partial<StoredNote>,
+][])("keeps a draft whose note isn't in the pod (%s), and says so", async (_why, other) => {
+  const { ui, key, answer, open } = await cutOff({ noteId: "sent-once" });
+  await answer({ ...stored, ...other });
+  expect(open()).toBe(true);
+  expect(ui.host.querySelector('[role="alert"]')?.textContent).toContain("may already have been");
+  expect(JSON.parse(localStorage.getItem(key) as string).body).toBe("Milk <2 pints>\nBread");
+  // Saving it all the same names the note as the first time, so there can't be two.
+  await click(
+    [...ui.host.querySelectorAll("button")].find(
+      (button) => button.textContent === "Save anyway",
+    ) as HTMLButtonElement,
+  );
+  expect(mocks.context.create).toHaveBeenCalledExactlyOnceWith(
+    { title: "Milk <2 pints>", body: "<p>Bread</p>", labels: ["Shop"] },
+    false,
+    "default",
+    [],
+    "sent-once",
+  );
+  await ui.unmount();
+});
+
+it("knows a cut-off note by its identity, and gives it the pin and colour it missed", async () => {
+  const kept = { src: "", alt: "Receipt", picture: "kept-1" };
+  const { ui, answer, open } = await cutOff({
+    ...{ noteId: "sent-once", pinned: true, colour: "yellow", images: [kept] },
+  });
+  await answer({ ...stored, body: "<p>Edited since</p>", instanceId: "sent-once" });
+  expect(open()).toBe(false);
+  const change = (mocks.context.updatePrefs as ReturnType<typeof vi.fn>).mock.lastCall?.[0];
+  expect(change({ pinned: [], colours: {} })).toEqual({
+    pinned: [stored.url],
+    colours: { [stored.url]: "yellow" },
+  });
+  // Chosen on another device meanwhile.
+  const chosen = { pinned: [stored.url], colours: { [stored.url]: "green" } };
+  expect(change(chosen)).toEqual(chosen);
+  await ui.unmount();
+});
+
+it.each([
+  [false, "default", "yellow"],
+  [true, "yellow", "default"],
+] as const)("keeps a pin and colour changed during recovery (originally pinned %s)", async (pinned, colour, chosen) => {
+  const { ui, key, answer, open } = await cutOff({ noteId: "sent-once", pinned, colour });
+  await click(
+    ui.host.querySelector(`[aria-label="${pinned ? "Unpin" : "Pin"} note"]`) as HTMLButtonElement,
+  );
+  await click(ui.host.querySelector('[aria-label="Note colour"]') as HTMLButtonElement);
+  await click(document.querySelector(`input[value="${chosen}"]`) as HTMLInputElement);
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  expect(JSON.parse(localStorage.getItem(key) as string)).toMatchObject({
+    pinned: !pinned,
+    colour: chosen,
+  });
+  await answer({ ...stored, instanceId: "sent-once" });
+  expect(open()).toBe(false);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(mocks.context.updatePrefs).toHaveBeenCalledOnce();
+  const change = (mocks.context.updatePrefs as ReturnType<typeof vi.fn>).mock.lastCall?.[0];
+  expect(change({ pinned: pinned ? [stored.url] : [], colours: { [stored.url]: colour } })).toEqual(
+    {
+      pinned: pinned ? [] : [stored.url],
+      colours: { [stored.url]: chosen },
+    },
+  );
+  await ui.unmount();
+});
+
+it("never drops words typed after the box came back, nor a picture that only this device has", async () => {
+  const typed = await cutOff({ noteId: "sent-once" });
+  const field = typed.ui.host.querySelector("textarea");
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value")?.set?.call(
+      field,
+      "Milk <2 pints>\nBread and eggs",
+    );
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await typed.answer({ ...stored, instanceId: "sent-once" });
+  expect(typed.open()).toBe(true);
+  await act(() => window.dispatchEvent(new Event("pagehide")));
+  const record = JSON.parse(localStorage.getItem(typed.key) as string);
+  expect(record.body).toBe("Milk <2 pints>\nBread and eggs");
+  // Those words are not in the note with that identity: after a reload they must not look so.
+  expect(record.noteId).toBeUndefined();
+  await typed.ui.unmount();
+  localStorage.clear();
+  const pictured = await cutOff({ images: [{ src: "", alt: "", picture: "kept-1" }] });
+  await pictured.answer(stored);
+  expect(pictured.open()).toBe(true);
+  await pictured.ui.unmount();
+});
+
+it("asks the pod, not the copy on this device, and leaves another tab's draft alone", async () => {
+  const { ui, key, open } = await cutOff();
+  const { CaptureBar } = await import("../src/apps/notes/components/capture-bar");
+  mocks.context.active = { data: [stored], fromDevice: true };
+  await ui.render(h(CaptureBar));
+  expect(open()).toBe(true);
+  expect(ui.host.querySelector('[role="alert"]')).not.toBeNull();
+  // An older draft that waited behind this one is settled as well.
+  const older = JSON.parse(localStorage.getItem(key) as string);
+  const kept = JSON.stringify({ ...older, tabId: "older", submitting: true });
+  localStorage.setItem("notes-capture-draft:older", kept);
+  const busy = JSON.stringify({ ...older, tabId: "live", submitting: true });
+  localStorage.setItem("notes-capture-draft:live", busy);
+  localStorage.setItem("suite.notes.heartbeat:live", String(Date.now()));
+  mocks.context.active = { data: [stored] };
+  await ui.render(h(CaptureBar));
+  expect(open()).toBe(false);
+  expect(localStorage.getItem("notes-capture-draft:older")).toBeNull();
+  expect(localStorage.getItem("notes-capture-draft:live")).toBe(busy);
+  await ui.unmount();
+});
+
+it("names a recovered draft before it is sent, so that one cut off again makes no second note", async () => {
+  const base = { webId, title: "", labels: [], pinned: false, colour: "default" };
+  const put = (tabId: string, updatedAt: number, body: string) =>
+    localStorage.setItem(
+      `notes-capture-draft:${tabId}`,
+      JSON.stringify({ ...base, body, tabId, updatedAt }),
+    );
+  put("older", 1, "Older");
+  put("newer", 2, "Newer");
+  const create = mocks.context.create as ReturnType<typeof vi.fn>;
+  create.mockReturnValue(new Promise(() => {}));
+  const { CaptureBar } = await page();
+  const ui = await mount(h(CaptureBar));
+  const [, , , , id] = create.mock.lastCall as unknown[];
+  const record = JSON.parse(localStorage.getItem("notes-capture-draft:older") as string);
+  expect(record).toMatchObject({ body: "Older", noteId: id });
+  // The page goes away without an answer, and the next one sends it under the same name.
+  await ui.unmount();
+  create.mockClear();
+  put("newer", 2, "Newer");
+  const { CaptureBar: Again } = await page();
+  const again = await mount(h(Again));
+  expect(create.mock.calls.find(([input]) => input.title === "Older")?.[4]).toBe(id);
+  await again.unmount();
+});
+
+it("keeps a refused capture readable and saves it once access returns", async () => {
+  const create = mocks.context.create as ReturnType<typeof vi.fn>;
+  create.mockRejectedValueOnce(Object.assign(new Error("Refused"), { status: 403 }));
+  const { CaptureBar, key } = await page();
+  const ui = await mount(h(CaptureBar));
+  await enter(ui.host, "Peel the apples");
+  await close(ui.host);
+  expect(ui.host.querySelector('[role="alert"]')?.textContent).toContain("You don't have access");
+  expect(ui.host.querySelector("textarea")?.value).toBe("Peel the apples");
+  expect(JSON.parse(localStorage.getItem(key) as string).body).toBe("Peel the apples");
+  await close(ui.host);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(localStorage.getItem(key)).toBeNull();
+  await ui.unmount();
+});
+
+it("keeps a picture description changed while checking the other copy", async () => {
+  const { ui, key, answer, open } = await cutOff({
+    noteId: "sent-once",
+    images: [{ src: "https://pod.example/notes/media/shop.png", alt: "Shop" }],
+  });
+  const field = ui.host.querySelector<HTMLInputElement>('[aria-label="Description of image 1"]');
+  await act(() => {
+    Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")?.set?.call(
+      field,
+      "Corner shop",
+    );
+    field?.dispatchEvent(new Event("input", { bubbles: true }));
+    window.dispatchEvent(new Event("pagehide"));
+  });
+  await answer({ ...stored, instanceId: "sent-once" });
+  expect(open()).toBe(true);
+  const record = JSON.parse(localStorage.getItem(key) as string);
+  expect(record.images[0].alt).toBe("Corner shop");
+  expect(record.noteId).toBeUndefined();
+  await ui.unmount();
 });

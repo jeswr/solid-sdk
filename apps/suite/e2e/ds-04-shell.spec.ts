@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, type TestInfo, test } from "@playwright/test";
+import { seedDemoSession } from "./demo-session";
 
 async function accessible(page: Page) {
   const result = await new AxeBuilder({ page }).analyze();
@@ -57,6 +58,9 @@ for (const [route, states] of Object.entries(fixtures)) {
       const dark = info.project.use.colorScheme === "dark";
       await expect(page.locator("html")).toHaveClass(dark ? /dark/ : /light/);
       await capture(page, info, `${route}-${state}`);
+      // On a phone it once stood as high as the top bar and hid it.
+      if (state === "refreshing")
+        await expect(page.locator(".suite-refresh-progress")).toHaveCSS("height", "2px");
       if (route === "details-pane") {
         const toggle = page.getByRole("button", { name: "Toggle details pane" });
         if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
@@ -70,17 +74,12 @@ for (const [route, states] of Object.entries(fixtures)) {
       }
       await reflow(page);
       if (state === "embedded") {
-        const sheet = page.getByRole("dialog", { name: "Details", exact: true });
-        // The responsive default closes desktop details at the breakpoint. Wait for the
-        // toggle to settle before deciding, so a mid-animation sheet isn't toggled closed.
+        const sheet = page.getByRole("dialog", { name: "File details", exact: true });
+        // Below the breakpoint the pane is a sheet, which may already be open: it then covers its toggle.
         const toggle = page.getByRole("button", { name: "Toggle details pane" });
-        await expect(toggle).toHaveAttribute("aria-expanded", /^(true|false)$/);
-        await expect(async () => {
-          const before = await toggle.getAttribute("aria-expanded");
-          await page.waitForTimeout(250);
-          expect(await toggle.getAttribute("aria-expanded")).toBe(before);
-        }).toPass();
-        if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+        await expect(toggle.or(sheet).first()).toBeVisible();
+        await page.waitForTimeout(250);
+        if (!(await sheet.isVisible())) await toggle.click();
         await expect(sheet).toBeVisible();
         const content = sheet.getByRole("region", { name: "Details", exact: true });
         await expect(content).toHaveCSS("padding", "0px");
@@ -110,10 +109,11 @@ test("responsive regions, sidebar groups and drawers", async ({ page }, info) =>
     await page.getByRole("button", { name: "Toggle sidebar" }).click();
     const drawer = page.getByRole("dialog", { name: "Drive sections" });
     await expect(drawer).toBeVisible();
-    await expect(page.getByRole("button", { name: "Close drive sections" })).toBeFocused();
+    const links = drawer.getByRole("link");
+    // The drawer opens at the page the person is on.
+    await expect(links.and(drawer.locator('[aria-current="page"]'))).toBeFocused();
     await capture(page, info, "shell-sidebar-drawer");
     // Radix must trap both directions of the keyboard path.
-    const links = drawer.getByRole("link");
     await links.last().focus();
     await page.keyboard.press("Tab");
     await expect(page.getByRole("button", { name: "Close drive sections" })).toBeFocused();
@@ -133,8 +133,9 @@ test("responsive regions, sidebar groups and drawers", async ({ page }, info) =>
     await expect(page.locator(".ds04-tabs")).toBeVisible();
     await expect(page.locator(".ds04-rail")).toBeHidden();
   } else await expect(page.locator(".ds04-rail")).toBeVisible();
+  // On phones the header is as tall as its controls, plus its border.
   expect(await page.getByRole("banner").evaluate((el) => el.getBoundingClientRect().height)).toBe(
-    width < 768 ? 48 : 56,
+    width < 768 ? 49 : 56,
   );
   await reflow(page);
 });
@@ -163,7 +164,7 @@ test("keyboard skip link, persistent preferences and editable shortcut guards", 
   await page.reload();
   await expect(page).toHaveTitle("My Drive · Drive · Solid Suite");
   if ((page.viewportSize()?.width ?? 1280) < 1024)
-    await expect(page.getByRole("dialog", { name: "Details" })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Q3 Budget" })).toBeVisible();
   else await expect(details).toHaveAttribute("aria-expanded", "true");
   await capture(page, info, "shell-persisted-details");
   await page.keyboard.press("]");
@@ -205,12 +206,10 @@ test("saved preferences with both regions open give one sheet below 1024px", asy
   await capture(page, info, "shell-saved-both-open");
   await page.keyboard.press("]");
   await expect(page.getByRole("dialog")).toHaveCount(1);
-  await expect(page.getByRole("dialog", { name: "Details" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Q3 Budget" })).toBeVisible();
   await expect(sidebar).toHaveAttribute("aria-expanded", "false");
   await expect(details).toHaveAttribute("aria-expanded", "true");
-  // DS-14: the auto-focused sheet close control exposes a tooltip above the sheet.
-  await expect(page.getByRole("tooltip")).toBeVisible();
-  await page.keyboard.press("Escape");
+  // The sheet's own close button shows no tooltip, which would take the first Escape.
   await expect(page.getByRole("tooltip")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -234,6 +233,22 @@ test("main scrolls independently and focus stays clear of both bars", async ({ p
   expect(await page.getByRole("main").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   await accessible(page);
+});
+
+// AUTHORED-BY Claude Opus 5.5
+test("at phone width main ends where the fixed bottom tab bar begins", async ({ page }, info) => {
+  test.skip((info.project.use.viewport?.width ?? 1280) >= 768, "the tab bar shows below 768px");
+  // The real shell, whose BottomTabBar is position: fixed; its grid row must reserve the bar's
+  // height so the bar never covers the end of main (sst-ig5t).
+  await seedDemoSession(page);
+  await page.goto("/drive");
+  const tabs = page.locator(".suite-bottom-tabs");
+  await expect(tabs).toBeVisible();
+  const main = await page.locator("main.suite-main").boundingBox();
+  const bar = await tabs.boundingBox();
+  if (!main || !bar) throw new Error("main or the tab bar has no box");
+  expect(Math.abs(main.y + main.height - bar.y)).toBeLessThanOrEqual(1);
+  expect(bar.y + bar.height).toBeCloseTo(page.viewportSize()?.height ?? 900, 0);
 });
 
 test("collapsing a focused region returns focus to its toggle", async ({ page }, info) => {

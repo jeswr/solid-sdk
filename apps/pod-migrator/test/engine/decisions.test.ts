@@ -1,9 +1,11 @@
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY GPT-6.1 Sol
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
 import { describe, expect, it, vi } from "vitest";
 import { executeMigration, finalizePlan, planMigration } from "../../src/engine/index.js";
-import { ACL, ACP, RdfNode, serialize } from "../../src/engine/rdf.js";
+import { ACL, ACP, serialize } from "../../src/engine/rdf.js";
 import { acl, grant, pods, policy, resolve, stranger } from "./helpers.js";
 
 async function scenario(from: "wac" | "acp" = "wac", to: "wac" | "acp" = "acp") {
@@ -244,4 +246,43 @@ describe("review, snapshots and exceptional execution", () => {
     expect(failed.failed[0]?.error).toBe("transport failed");
     storage.unstubAllGlobals();
   });
+});
+
+import { RdfNode } from "./rdf-node.js";
+
+it.each([
+  "content-version",
+  "access-version",
+  "permissions",
+  "choice",
+] as const)("identifies the item and cause of a blocked start (%s)", async (reason) => {
+  const { source, target, plan } = await scenario("wac", "wac");
+  const url = `${target.root}file`;
+  if (reason === "content-version" || reason === "choice") target.store(url, "mine");
+  if (reason === "content-version") {
+    const item = target.data.get(url);
+    if (item) item.etag = "";
+  }
+  if (reason === "access-version") {
+    const doc = target.access.get(target.acl(target.root));
+    if (doc) doc.etag = "";
+  }
+  if (reason === "permissions") target.setAcl(url, await acl(target, url, policy(grant())));
+  const p = await plan();
+  const answers = {
+    ...resolve(
+      p,
+      reason === "access-version"
+        ? { "protected-target": "merge" }
+        : reason === "content-version"
+          ? { "target-exists": "overwrite" }
+          : {},
+    ),
+  };
+  if (reason === "choice")
+    for (const i of p.report) if (i.kind === "target-exists") delete answers[i.id];
+  const resourceUrl =
+    reason === "choice" ? `${source.root}file` : reason === "access-version" ? target.root : url;
+  expect(() => finalizePlan(p, answers)).toThrow(expect.objectContaining({ reason, resourceUrl }));
+  expect(target.requests.some((r) => r.method === "PUT")).toBe(false);
 });

@@ -14,7 +14,8 @@
     "isolatedModules": true,
     "noEmit": true,
     "types": ["chrome"],
-    "sourceMap": true
+    "sourceMap": true,
+    "paths": { "@/*": ["../suite/src/*"] }
   },
   "include": ["src/**/*.ts", "test/**/*.ts", "vitest.config.ts"],
   "exclude": ["node_modules", "dist", "e2e"]

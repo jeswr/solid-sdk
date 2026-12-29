@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { mkdir } from "node:fs/promises";
@@ -25,12 +26,17 @@ test("signed-out entry shows welcome, sign-in links and an optional demo", async
 }, info) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/welcome$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Try the Solid Suite");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "Everyday apps that keep your data yours",
+  );
   await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveAttribute(
     "href",
     "/signin",
   );
-  await expect(page.getByRole("link", { name: "Create account", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Create account", exact: true })).toHaveAttribute(
+    "href",
+    "/signup",
+  );
   await expect(page.getByRole("button", { name: "Try it with a demo pod" })).toBeVisible();
   await accessible(page);
   await screenshot(page, "welcome", info.project.name);
@@ -40,7 +46,7 @@ test("different-account validation and unavailable production loopback auth", as
   page,
 }, info) => {
   await page.goto("/signin");
-  const address = page.getByRole("textbox", { name: "WebID", exact: true });
+  const address = page.getByRole("textbox", { name: "Account ID", exact: true });
   await expect(address).toBeVisible();
   await accessible(page);
   await screenshot(page, "signin", info.project.name);
@@ -126,6 +132,21 @@ test("session guard keeps a safe return route", async ({ page }) => {
   await accessible(page);
 });
 
+test("a chat link keeps the person's full address through sign-in", async ({ page, baseURL }) => {
+  const withPerson = new URLSearchParams({ with: "https://bob.example.org/profile/card#me" });
+  const path = `/chat/new?${withPerson}`;
+  await page.goto(path);
+  await expect(page).toHaveURL(
+    (url) => url.pathname === "/signin" && url.searchParams.get("next") === path,
+  );
+  await page.getByRole("button", { name: "Try it with a demo pod" }).click();
+  await expect(page).toHaveURL(new URL(path, baseURL).href);
+  const dialog = page.getByRole("dialog", { name: "New conversation", exact: true });
+  await expect(dialog.getByRole("list", { name: "Selected people", exact: true })).toContainText(
+    "bob.example.org",
+  );
+});
+
 test("unsafe next cannot redirect the demo outside the suite", async ({ page }) => {
   await page.goto("/signin?next=//evil.example");
   await accessible(page);
@@ -135,8 +156,13 @@ test("unsafe next cannot redirect the demo outside the suite", async ({ page }) 
 });
 
 test("expired sessions keep content inert until reauthentication or signout", async ({ page }) => {
+  // The storage answers, so the session has ended and the storage isn't merely out of reach. The
+  // real example.org can't be asked from every network.
+  await page.route(/^https:\/\/(?:id\.)?example\.org\//, (route) =>
+    route.fulfill({ status: 404, headers: { "access-control-allow-origin": "*" }, body: "" }),
+  );
   await page.goto("/signin");
-  await page.getByRole("textbox", { name: "WebID", exact: true }).fill("https://example.org/");
+  await page.getByRole("textbox", { name: "Account ID", exact: true }).fill("https://example.org/");
   await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect(page.getByRole("alert").filter({ hasText: /\S/ })).toBeVisible();
   await page.evaluate(() =>
@@ -174,11 +200,24 @@ test("expired sessions keep content inert until reauthentication or signout", as
   await accessible(page);
 });
 
-test("invalid Drive reference renders the not-found page", async ({ page }) => {
+test("a Drive link that leads nowhere says so, as does an unknown address", async ({ page }) => {
   await page.goto("/signin");
   await page.getByRole("button", { name: "Try it with a demo pod" }).click();
   await expect(page).toHaveURL(/\/home$/);
   await page.goto("/drive/f/not-a-ref");
+  await expect(
+    page.getByRole("heading", { name: "Nothing at this link", exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to My Drive" })).toHaveAttribute(
+    "href",
+    "/drive/my",
+  );
+  await expect(page.getByRole("link", { name: "Look in Trash" })).toHaveAttribute(
+    "href",
+    "/drive/trash",
+  );
+  await accessible(page);
+  await page.goto("/no-such-page");
   await expect(
     page.getByRole("heading", { name: "We couldn't find that page", exact: true }),
   ).toBeVisible();
@@ -211,9 +250,8 @@ test("client identity and callback bridge are served", async ({ page, request, b
   expect(await callback.text()).toContain("Signing you in…");
   await page.goto("/auth/callback.html?code=example&state=test");
   await expect(page).toHaveURL(/\/signin\?callback=1$/);
-  expect(await page.evaluate(() => sessionStorage.getItem("suite.auth.callback"))).toBe(
-    `${baseURL}/auth/callback.html?code=example&state=test`,
-  );
+  // Nothing reads the address again, so it is not stored.
+  expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain("code=example");
   await accessible(page);
 });
 

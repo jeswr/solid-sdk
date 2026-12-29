@@ -1,7 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 
-import { useSyncExternalStore } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { TasksCache } from "../../src/apps/tasks/state/tasks-cache";
 import { act, click, h, key, mount } from "../drive-ui-dom";
 import { webId } from "./pod";
@@ -18,19 +17,15 @@ vi.mock("@jeswr/suite-ui", async (original) => ({
   toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() },
 }));
 let cache: TasksCache;
-vi.mock("../../src/apps/tasks/state/tasks-context", () => ({
-  useTasks: () => {
-    const snapshot = useSyncExternalStore(cache.subscribe, cache.getSnapshot);
-    return {
-      ...snapshot,
-      cache,
-      inboxUrl: cache.inboxUrl,
-      createTask: cache.createTask.bind(cache),
-      updateTask: cache.updateTask.bind(cache),
-      deleteTask: cache.deleteTask.bind(cache),
-      addSection: cache.addSection,
-    };
-  },
+vi.mock("../../src/apps/tasks/state/tasks-context", async () => ({
+  ...(await import("./tasks-context-mock")).tasksContext(() => ({
+    cache,
+    inboxUrl: cache.inboxUrl,
+    createTask: cache.createTask.bind(cache),
+    updateTask: cache.updateTask.bind(cache),
+    deleteTask: cache.deleteTask.bind(cache),
+    addSection: cache.addSection,
+  })),
 }));
 
 import { TasksSidebar } from "../../src/apps/tasks/components/sidebar";
@@ -70,6 +65,39 @@ async function populated(titles: string[]) {
 }
 beforeEach(() => {
   localStorage.clear();
+});
+
+it("offers Skip this occurrence only on open recurring rows and advances without history", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-19T12:00:00Z") });
+  onTestFinished(() => void vi.useRealTimers());
+  const frame = await frameCache();
+  cache = frame.cache;
+  const recurring = await cache.createTask(frame.inbox, {
+    title: "Review",
+    allDay: "2026-11-20",
+    recurrence: { frequency: "MONTHLY", byDay: ["Friday"], bySetPos: 3 },
+  });
+  await cache.createTask(frame.inbox, { title: "Plain" });
+  if (!recurring) throw new Error("Missing recurring task");
+  await mount(h(Listing));
+  await key(
+    document.querySelector("button[aria-label=\"Actions for 'Plain'\"]") as Element,
+    "ArrowDown",
+  );
+  expect(
+    [...document.querySelectorAll('[role="menuitem"]')].some(
+      (item) => item.textContent === "Skip this occurrence",
+    ),
+  ).toBe(false);
+  await key(document.querySelector('[role="menu"]') as Element, "Escape");
+  await key(
+    document.querySelector("button[aria-label=\"Actions for 'Review'\"]") as Element,
+    "ArrowDown",
+  );
+  await click(button("Skip this occurrence"));
+  await act(() => vi.waitFor(() => expect(cache.getSnapshot().saving).toEqual([])));
+  expect((await frame.store.readTask(recurring.url)).task.allDay).toBe("2026-12-18");
+  expect(cache.getSnapshot().views).toHaveLength(2);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -125,7 +153,7 @@ it.each([
 });
 
 describe("Tasks row deletion and focus", () => {
-  it("prunes a selected task when rescheduling removes it from Today, so e edits the focused row", async () => {
+  it("prunes a selected task when rescheduling removes it from Today, so e completes only the focused row", async () => {
     const result = await frameCache();
     cache = result.cache;
     const today = new Date();
@@ -159,12 +187,12 @@ describe("Tasks row deletion and focus", () => {
     await act(() => remaining.focus());
     await key(remaining, "e");
     await act(async () => {
-      await vi.waitFor(() => expect(host.querySelector(".tsk-inline-title input")).toBeTruthy());
+      await vi.waitFor(async () =>
+        expect((await result.store.readTask(second.url)).task.state).toBe("closed"),
+      );
     });
     expect((await result.store.readTask(first.url)).task.state).toBe("open");
-    expect((await result.store.readTask(second.url)).task.state).toBe("open");
     // Returning to this view does not resurrect the old selection.
-    await key(host.querySelector(".tsk-inline-title input") as Element, "Escape");
     await act(() =>
       cache.updateTask(first, (task) => {
         task.allDay = dayKey(today);
@@ -303,6 +331,25 @@ it("opens the composer from Today's empty state over the current view", async ()
     expect(open).toHaveBeenCalledOnce();
   } finally {
     window.removeEventListener("tasks:quick-add", open);
+  }
+});
+
+// "New task" in the phone drawer used to leave the drawer open under the composer. The shell
+// closes its drawer on a submit from inside it.
+it("submits a form from the sidebar's New task, then opens the composer", async () => {
+  cache = (await frameCache()).cache;
+  const open = vi.fn();
+  const submitted = vi.fn((event: Event) => event.defaultPrevented);
+  window.addEventListener("tasks:quick-add", open);
+  document.addEventListener("submit", submitted);
+  try {
+    const { host } = await mount(h(TasksSidebar));
+    await click(button("New task", host));
+    expect(submitted).toHaveReturnedWith(true);
+    await act(() => vi.waitFor(() => expect(open).toHaveBeenCalledOnce()));
+  } finally {
+    window.removeEventListener("tasks:quick-add", open);
+    document.removeEventListener("submit", submitted);
   }
 });
 

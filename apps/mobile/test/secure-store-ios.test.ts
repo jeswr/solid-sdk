@@ -33,6 +33,33 @@ describe("iOS secure store guardrails", () => {
     expect(plugin).not.toMatch(/call\.(?:getString|options).*namespace/);
   });
 
+  test("keeps the unlock preference natively and enforces it on every write (sst-72th)", () => {
+    for (const method of ["unlockPreference", "setUnlockPreference"]) {
+      expect(plugin).toContain(
+        `CAPPluginMethod(name: "${method}", returnType: CAPPluginReturnPromise)`,
+      );
+    }
+    // A page asking for an ungated write cannot downgrade the preference.
+    expect(plugin).toContain(
+      "let gated = presence || (SecureStoreUnlockPreference.enabled && store.userPresence)",
+    );
+    expect(plugin).toContain(
+      'call.resolve(["version": try store.set(key: key, value: value, userPresence: gated, version: version)])',
+    );
+    // Only turning it off, while on, on a device that checks presence, asks the owner first.
+    expect(plugin).toContain(
+      "guard !enabled, SecureStoreUnlockPreference.enabled, userPresence else {",
+    );
+    expect(plugin).toMatch(
+      /case \.success:\s+SecureStoreUnlockPreference\.set\(false\)\s+call\.resolve\(\["enabled": false\]\)/,
+    );
+    expect(plugin).toContain("context.evaluatePolicy(.deviceOwnerAuthentication,");
+    expect(plugin).toContain("context.touchIDAuthenticationAllowableReuseDuration = 0");
+    expect(plugin).toContain("activationState == .foregroundActive else {");
+    expect(plugin).toContain("SecureStoreAuthenticationSession.failure(error)");
+    expect(plugin).toContain('static let key = "org.jeswr.suite.securestore.unlock"');
+  });
+
   test("pins device-bound Keychain storage and Secure Enclave user-presence flags", () => {
     expect(persistence).toContain('prefix = "org.jeswr.suite.securestore."');
     expect(keys).toContain("kSecClassGenericPassword");
@@ -113,7 +140,10 @@ describe("iOS secure store guardrails", () => {
     expect(plugin).toContain("UIScene.didEnterBackgroundNotification");
     expect(plugin).toContain("UIApplication.didEnterBackgroundNotification");
     expect(plugin).toContain("UIScene.didDisconnectNotification");
-    expect(plugin).toContain("@objc private func backgrounded() { cancelReads() }");
+    // Backgrounding ends prompts only; a read without one goes on (sst-5rq8).
+    expect(plugin).toMatch(
+      /@objc private func backgrounded\(\) \{\s+cancellation\.paused\(\)\s+queue\.async \{ \(try\? self\.loaded\?\.get\(\)\)\?\.cancelInvalidated\(\) \}/,
+    );
     expect(plugin).toMatch(
       /func navigationChanged\(\) \{\s+cancellation\.documentChanged\(\)\s+queue\.async/,
     );
@@ -125,7 +155,8 @@ describe("iOS secure store guardrails", () => {
       /DispatchQueue\.main\.async \{\s+(?:\/\/[^\n]*\s+)*cancellation\.deliver\(ticket, result\)/,
     );
     expect(plugin).toContain("store.teardown()");
-    expect(plugin).toContain("webView.observe(\\.url, options: [.new])");
+    // In-page moves change the URL but not the document (sst-5rq8).
+    expect(plugin).not.toContain("webView.observe(\\.url");
     expect(plugin).toContain("webView.observe(\\.isLoading, options: [.new])");
     expect(plugin).toContain("if change.newValue == true { navigated() }");
     const proxy = plugin.slice(plugin.indexOf("final class SecureStoreNavigationGuard:"));
@@ -137,7 +168,10 @@ describe("iOS secure store guardrails", () => {
     expect(proxy).toContain("override func forwardingTarget(for selector: Selector!) -> Any?");
     expect(proxy).toContain("return inner?.responds(to: selector) == true ? inner : nil");
     expect(proxy).toMatch(
-      /func webView\(_ webView: WKWebView, didCommit navigation: WKNavigation!\) \{\s+committed\(\)\s+inner\?\.webView\?\(webView, didCommit: navigation\)/,
+      /func webView\(_ webView: WKWebView, didCommit navigation: WKNavigation!\) \{\s+replaced\(\)\s+inner\?\.webView\?\(webView, didCommit: navigation\)/,
+    );
+    expect(proxy).toMatch(
+      /didStartProvisionalNavigation navigation: WKNavigation!\) \{\s+replaced\(\)\s+inner\?\.webView\?\(webView, didStartProvisionalNavigation: navigation\)/,
     );
     const main = read("App/MainViewController.swift");
     expect(main).toContain("private var navigationGuard: SecureStoreNavigationGuard?");
@@ -160,7 +194,7 @@ describe("iOS secure store guardrails", () => {
     const store = read("App/SecureStore.swift");
     expect(store).toContain("let documentGeneration: UInt64");
     expect(store).toContain("private var documentGeneration: UInt64 = 0");
-    expect(store).toContain("documentGeneration: documentGeneration)");
+    expect(store).toContain("documentGeneration: documentGeneration, pauses: pauses)");
     expect(store).toMatch(
       /func documentChanged\(\) \{\s+lock\.lock\(\)\s+defer \{ lock\.unlock\(\) \}[\s\S]*?documentGeneration &\+= 1/,
     );

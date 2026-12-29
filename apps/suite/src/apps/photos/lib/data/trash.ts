@@ -1,19 +1,17 @@
+// AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 
+import { buildPhoto, identifier, parseTrash, RestoreReceipt } from "@jeswr/solid-photos";
 import { DataFactory } from "n3";
 import { isomorphic } from "rdf-isomorphic";
 import {
-  buildPhoto,
   PhotoIoError,
   type PhotoStorage,
-  parseTrash,
   purgePhoto as purge,
-  RestoreReceipt,
   restorePhoto as restore,
   trashPhoto as trash,
 } from "../model";
-import { identifier } from "../model/validation";
-import { children, collect, requireEtag, statusOf } from "./shared";
+import { children, collect, type Failure, requireEtag, statusOf, WRITES_AT_ONCE } from "./shared";
 
 async function readTrash(io: PhotoStorage, url: string) {
   const { dataset, etag } = await io.read(url);
@@ -100,15 +98,28 @@ export function resumeTrash(io: PhotoStorage, url: string) {
     return outcome.value;
   });
 }
-export async function emptyTrash(io: PhotoStorage) {
-  const listing = await listTrash(io);
+/**
+ * Deletes these trash records and their photos for good, and nothing else that is in the trash.
+ * One that is no longer there was restored or deleted meanwhile, and is left out of both lists.
+ */
+export async function purgePhotos(
+  io: PhotoStorage,
+  urls: readonly string[],
+  progress: () => void = () => {},
+) {
   const purged: string[] = [];
-  const failures = [...listing.failures];
-  for (const item of listing.items) {
-    if (item.status === "needs-recovery") continue;
-    const outcome = await purgePhoto(io, item.url);
-    if (outcome.ok) purged.push(item.url);
-    else failures.push({ url: item.url, error: outcome.error });
-  }
+  const failures: Failure[] = [];
+  await collect(
+    urls,
+    async (url) => {
+      const outcome = await purgePhoto(io, url);
+      if (outcome.ok) purged.push(url);
+      else if (statusOf(outcome.error) !== 404 && statusOf(outcome.error) !== 410)
+        failures.push({ url, error: outcome.error });
+      progress();
+      return [];
+    },
+    WRITES_AT_ONCE,
+  );
   return { purged, failures };
 }

@@ -63,37 +63,54 @@ export interface LoadedTrace {
   readonly chain: LedgerCheck;
 }
 /** Fetch exactly the published prefix; don't follow arbitrary PROV links or list an unbounded container. */
-export async function loadTrace(io: AuditFetch, root: string): Promise<LoadedTrace> {
-  const base = auditBase(root);
+export async function loadTrace(
+  io: AuditFetch,
+  root: string,
+  recordEvidence?: Parameters<typeof verifyLedger>[1],
+): Promise<LoadedTrace> {
+  return loadChain(io, auditBase(root), recordEvidence);
+}
+/** Read a chain from an explicitly provisioned container. */
+export async function loadChain(
+  io: AuditFetch,
+  container: string,
+  recordEvidence?: Parameters<typeof verifyLedger>[1],
+): Promise<LoadedTrace> {
+  const base = storageRoot(container);
   const head = await readHead(io, base);
   if (!head) throw new Error("missing-prov: no audit head");
   const entries: LedgerEntry[] = [];
   for (let seq = 1; seq <= head.seq; seq++) {
-    const url = new URL(`${seq}.ttl`, base).href;
-    const res = await readDocument(io, url);
-    if (!res) throw new Error("missing-prov: audit entry absent");
-    const graph = await parseTurtle(res.body, url);
-    const n = node(graph, url);
-    const entry = parseAuditEntry({
-      seq,
-      at: n.text("http://www.w3.org/ns/prov#startedAtTime"),
-      prev: n.text(`${AGENT}prevHash`),
-      hash: n.text(`${AGENT}ledgerHash`),
-      record: JSON.parse(n.text(`${AGENT}record`)),
-    });
-    assertSameGraph(graph, entryGraph(url, entry));
-    entries.push(entry);
+    entries.push(await readEntry(io, base, seq));
   }
-  const chain = verifyLedger(entries);
+  const chain = verifyLedger(entries, recordEvidence);
   if (!chain.ok || !verifyLatestRange(entries, head).ok)
-    throw new Error("chain-integrity: hash chain or head mismatch");
+    throw new Error(`chain-integrity: ${chain.problem ?? "head mismatch"}`);
   return { entries, chain };
+}
+/** Shared strict projection reader; the caller verifies the hash and predecessor. */
+export async function readEntry(io: AuditFetch, base: string, seq: number): Promise<LedgerEntry> {
+  const url = new URL(`${seq}.ttl`, base).href;
+  const res = await readDocument(io, url);
+  if (!res) throw new Error("missing-prov: audit entry absent");
+  const graph = await parseTurtle(res.body, url);
+  const n = node(graph, url);
+  const entry = parseAuditEntry({
+    seq,
+    at: n.text("http://www.w3.org/ns/prov#startedAtTime"),
+    prev: n.text(`${AGENT}prevHash`),
+    hash: n.text(`${AGENT}ledgerHash`),
+    record: JSON.parse(n.text(`${AGENT}record`)),
+  });
+  assertSameGraph(graph, entryGraph(url, entry));
+  return entry;
 }
 export interface AuditOptions {
   readonly fetch: AuditFetch;
   readonly root: string;
   readonly proposal: string;
   readonly at?: string;
+  readonly recordEvidence?: Parameters<typeof verifyLedger>[1];
   /** Optional independent owner pin; absent, the report identifies the cryptographically verified issuer. */
   readonly ownerWebId?: string;
   readonly webIdKeyResolver?: VcMandateOptions["webIdKeyResolver"];
@@ -117,10 +134,11 @@ export async function auditArtifact(options: AuditOptions): Promise<AuditReport>
     const root = storageRoot(options.root);
     documentUrl(root, options.proposal);
     if (options.at !== undefined) instantSchema.parse(options.at);
-    const trace = await loadTrace(options.fetch, root);
+    const trace = await loadTrace(options.fetch, root, options.recordEvidence);
     chain = trace.chain;
     const events = trace.entries.filter(
-      (e): e is LedgerEntry & { record: AuditRecord } => e.record.type !== "ledger-checkpoint",
+      (e): e is LedgerEntry & { record: AuditRecord } =>
+        e.record.type !== "ledger-checkpoint" && e.record.type !== "personal-data-read",
     );
     const proposals = events.filter(
       (e) => e.record.type === "proposal" && e.record.id === options.proposal,
@@ -147,10 +165,11 @@ export async function auditArtifact(options: AuditOptions): Promise<AuditReport>
         ...init,
         headers: { Accept: "text/turtle,application/trig,application/ld+json,application/json" },
       });
-    const keys = options.webIdKeyResolver ?? createWebIdKeyResolver({ fetch: publicIo });
     for (const tx of transmissions) {
       const t = tx.record;
       const now = new Date(options.at ?? tx.at);
+      // A key that has ended since then still vouches for what it signed while in use.
+      const keys = options.webIdKeyResolver ?? createWebIdKeyResolver({ fetch: publicIo, now });
       const d = events.find(
         (e) => e.record.type === "decision" && e.record.id === t.decisionRecord,
       );
@@ -302,6 +321,8 @@ export async function auditArtifact(options: AuditOptions): Promise<AuditReport>
         !(created <= now.getTime() && created <= Date.parse(seen.at))
       )
         breaches.push("forged-approval");
+      // The owner's signature then covers the terms, but not the text they were shown.
+      else if (approval.approval.shownDigest === undefined) breaches.push("approval-text-unstated");
       if (transmissions.filter((e) => e.record.approval === t.approval).length !== 1)
         breaches.push("approval-reused");
       authority.push(`approval ${t.approval}`, `transmission ${t.id}`);

@@ -536,19 +536,65 @@ describe("conditional writes and discovery", () => {
   test.each([
     "share",
     "revoke",
-  ] as const)("refuses %s when WAC-Allow denies Control", async (operation) => {
+  ] as const)("refuses %s when the identified requester's WAC-Allow lacks Control", async (operation) => {
+    // A non-null `allow` is the identified requester's own modes; storage-client reports the
+    // anonymous view of a publicly readable resource as null (see reactive-allow.test.ts).
     const { client, target, storage, head } = await setup();
+    const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
+    vi.mocked(storage.readRdf).mockClear();
+    vi.mocked(storage.writeRdf).mockClear();
     head.mockResolvedValue({
       ...(await head(target)),
       allow: { read: true, write: true, append: true, control: false },
     });
-    const result =
+    await expect(
       operation === "share"
-        ? client.share(target, { agent: BOB, modes: ["read"] }, {})
-        : client.revoke(target, BOB);
-    await expect(result).rejects.toMatchObject({ code: "forbidden", status: 403 });
+        ? client.share(target, { agent: BOB, modes: ["write"] }, {})
+        : client.revoke(target, grant.id as string),
+    ).rejects.toMatchObject({ code: "forbidden", status: 403 });
     expect(storage.readRdf).not.toHaveBeenCalled();
     expect(storage.writeRdf).not.toHaveBeenCalled();
+  });
+  test.each([
+    "share",
+    "revoke",
+  ] as const)("%s with an unknown (anonymous) WAC-Allow defers to the server's conditional write", async (operation) => {
+    const { client, target, storage, head, accessUrl } = await setup();
+    head.mockResolvedValue({ ...(await head(target)), allow: null });
+    const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
+    vi.mocked(storage.writeRdf).mockClear();
+    await (operation === "share"
+      ? client.share(target, { agent: BOB, modes: ["write"] }, {})
+      : client.revoke(target, grant.id as string));
+    expect(storage.writeRdf).toHaveBeenCalledTimes(1);
+    expect(storage.writeRdf).toHaveBeenCalledWith(accessUrl, expect.anything(), {
+      ifMatch: expect.stringMatching(/^"/),
+    });
+  });
+  test.each([
+    "share",
+    "revoke",
+  ] as const)("a real server 403 on %s propagates as forbidden", async (operation) => {
+    const { client, target, storage, head, accessUrl } = await setup();
+    head.mockResolvedValue({ ...(await head(target)), allow: null });
+    const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
+    const denied = new StorageError("forbidden", { status: 403, method: "PUT", url: accessUrl });
+    vi.mocked(storage.writeRdf).mockRejectedValue(denied);
+    await expect(
+      operation === "share"
+        ? client.share(target, { agent: BOB, modes: ["write"] }, {})
+        : client.revoke(target, grant.id as string),
+    ).rejects.toBe(denied);
+  });
+  test("grants() lists even when the requester's WAC-Allow lacks Control", async () => {
+    const { client, target, storage, head } = await setup();
+    const grant = await client.share(target, { agent: BOB, modes: ["read"] }, {});
+    head.mockResolvedValue({
+      ...(await head(target)),
+      allow: { read: true, write: false, append: false, control: false },
+    });
+    expect(await client.grants(target)).toEqual([grant]);
+    expect(storage.readRdf).toHaveBeenCalled();
   });
   test("defers authorization to the server when WAC-Allow is absent, preserves forbidden mapping", async () => {
     const { client, target, storage, head, accessUrl } = await setup();
@@ -757,7 +803,7 @@ describe("untrusted access graphs", () => {
       const { storage, target, memory, accessUrl } = await setup(
         "acp",
         `<> a acp:AccessControlResource; acp:${predicate} <#policy>.
-        <#policy> acp:allow acp:Read, acp:Write; acp:allOf <#matcher>.
+        <#policy> acp:allow acl:Read, acl:Write; acp:allOf <#matcher>.
         <#matcher> acp:agent <${BOB}>.`,
       );
       const before = await (await memory.read(accessUrl)).text();
@@ -784,7 +830,7 @@ describe("untrusted access graphs", () => {
       const { target, storage, memory, accessUrl } = await setup(
         "acp",
         `${root} a acp:AccessControlResource; acp:accessControl <#control>.
-        <#control> acp:apply <#policy>. <#policy> acp:allow acp:Read; acp:allOf [acp:agent <${BOB}>].`,
+        <#control> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:allOf [acp:agent <${BOB}>].`,
       );
       const client = createAccessClient({ storage, acpDialect: "ess" });
       expect(
@@ -923,7 +969,7 @@ describe("untrusted access graphs", () => {
               : "public" in key
                 ? "acp:PublicAgent"
                 : "acp:AuthenticatedAgent";
-          const mode = acpDialect === "css" ? "acl:Read" : "acp:Read";
+          const mode = "acl:Read";
           const initial = `
             ${placement === "foreign-only" ? "" : `<> acp:resource <https://pod.example/note.txt>; acp:accessControl <#local-control>.`}
             <#foreign> acp:resource <https://pod.example/other>; acp:${predicate} <#${placement === "shared-control" ? "local" : "foreign"}-control>.
@@ -967,7 +1013,7 @@ describe("trusted ACP dialect selection", () => {
     const { storage, target } = await setup(
       "acp",
       `<> a acp:AccessControlResource; acp:accessControl <#control>.
-      <#control> acp:apply <#policy>. <#policy> acp:allow acp:Read; acp:allOf [acp:agent <${BOB}>].`,
+      <#control> acp:apply <#policy>. <#policy> acp:allow acl:Read; acp:allOf [acp:agent <${BOB}>].`,
     );
     const client = createAccessClient({ storage, acpDialect: "ess" });
     expect(await client.grants(target)).toHaveLength(1);
@@ -989,7 +1035,7 @@ describe("trusted ACP dialect selection", () => {
       "acp",
       `<> acp:resource <https://pod.example/note.txt>.
       <#self> acp:resource <>; acp:accessControl <#control>.
-      <#control> acp:apply <#policy>. <#policy> acp:allow acp:Read, acp:Write; acp:allOf [acp:agent <${BOB}>].`,
+      <#control> acp:apply <#policy>. <#policy> acp:allow acl:Read, acl:Write; acp:allOf [acp:agent <${BOB}>].`,
     );
     await expect(
       createAccessClient({ storage, acpDialect: "ess" }).revoke(target, BOB),
@@ -1041,7 +1087,11 @@ describe("trusted ACP dialect selection", () => {
     ).rejects.toMatchObject({ code: "unsupported" });
     expect(head).not.toHaveBeenCalled();
   });
-  test.each(["acl:Read", "acp:Control"])("refuses inactive ESS resource modes %s", async (mode) => {
+  test.each([
+    "acp:Read",
+    "acp:Control",
+    "acl:Control",
+  ])("refuses inactive ESS resource modes %s", async (mode) => {
     const { storage, target } = await setup(
       "acp",
       `<> acp:resource <https://pod.example/note.txt>; acp:accessControl <#control>.

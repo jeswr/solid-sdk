@@ -6,7 +6,7 @@ import { CAPTURE_CLEANUP_KEY } from '../src/background/agent-capture-cleanup';
 import { mountAgentSignIn } from '../src/popup/agent-sign-in-view';
 import { captureHarness, deferred, type Harness, phase } from './agent-capture-fixture';
 
-const html = readFileSync(`${import.meta.dirname}/../src/popup/popup.html`, 'utf8');
+const html = readFileSync(`${import.meta.dirname}/../src/popup/agent-sign-in.html`, 'utf8');
 beforeEach(() => vi.useFakeTimers());
 afterEach(() => {
   vi.clearAllTimers();

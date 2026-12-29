@@ -2,6 +2,7 @@
 export * from "./columns.js";
 export * from "./descriptor.js";
 export * from "./layout.js";
+export * from "./palette.js";
 export * from "./resource.js";
 export * from "./vocab.js";
 export {

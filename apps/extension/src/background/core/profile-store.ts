@@ -99,6 +99,7 @@ export class ProfileStore {
         avatar: p.avatar,
         sessionState: p.sessionState,
         dpopKeyRef: p.dpopKeyRef,
+        ...(p.addedByPage ? { addedByPage: true } : {}),
       })),
       defaultProfileId: state.defaultProfileId,
     };
@@ -128,8 +129,17 @@ export class ProfileStore {
     return { session: record.session, keyPair: record.keyPair as CryptoKeyPair };
   }
 
-  /** Re-login replaces only the same WebID. New WebIDs get fresh, empty capability scopes. */
-  login(session: StoredSession, keyPair: CryptoKeyPair, display: StoredProfile): Promise<Profile> {
+  /**
+   * Re-login replaces only the same WebID. New WebIDs get fresh, empty capability scopes.
+   * `byPage` marks an account that a web page, not the person, brought in. Signing in to it
+   * from the extension, or making it the default, takes the mark off; a page can never do so.
+   */
+  login(
+    session: StoredSession,
+    keyPair: CryptoKeyPair,
+    display: StoredProfile,
+    byPage = false,
+  ): Promise<Profile> {
     return this.locked(async () => {
       if (!(await this.keyMatches(session, keyPair))) throw new Error('Invalid profile DPoP key.');
       const state = await this.persistence.read();
@@ -141,6 +151,8 @@ export class ProfileStore {
       const id = existing ? existing.profile.id : String(state.nextId++);
       const bound = { ...session, dpopJkt: await dpopThumbprint(keyPair.publicKey) };
       const record = this.record(id, bound, keyPair, display);
+      if (byPage && (!existing || existing.profile.addedByPage))
+        record.profile = { ...record.profile, addedByPage: true };
       if (existing) {
         record.profile = { ...record.profile, label: existing.profile.label };
         record.grantedOrigins = existing.grantedOrigins;
@@ -150,7 +162,9 @@ export class ProfileStore {
       } else {
         state.records.push(record);
       }
-      state.defaultProfileId ??= id;
+      const current = state.records.find((r) => r.profile.id === state.defaultProfileId);
+      // The person's own account takes over from one that only a page has vouched for.
+      if (!current || (current.profile.addedByPage && !byPage)) state.defaultProfileId = id;
       await this.persistence.write(state);
       return { ...record.profile };
     });
@@ -171,6 +185,8 @@ export class ProfileStore {
       const record = this.find(state, id);
       if (record.profile.sessionState === 'removing') throw new Error('Profile removal pending.');
       state.defaultProfileId = id;
+      const { addedByPage: _chosen, ...profile } = record.profile;
+      record.profile = profile;
       await this.persistence.write(state);
     });
   }
@@ -235,7 +251,8 @@ export class ProfileStore {
     await this.purge(record.profile.webId);
     state.records = state.records.filter((r) => r !== record);
     if (state.defaultProfileId === record.profile.id) {
-      state.defaultProfileId = state.records[0]?.profile.id ?? null;
+      const next = state.records.find((r) => !r.profile.addedByPage) ?? state.records[0];
+      state.defaultProfileId = next?.profile.id ?? null;
     }
     await this.persistence.write(state);
   }

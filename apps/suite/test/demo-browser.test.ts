@@ -1,8 +1,9 @@
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { createRequire } from "node:module";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { Doc } from "yjs";
 import { deleteDocument, restoreDocument } from "../src/apps/docs/editor/operations";
 import { applySharing, loadSharing } from "../src/apps/drive/lib/sharing/adapter";
@@ -46,6 +47,7 @@ async function tab() {
   return import("../src/lib/demo-pod/browser");
 }
 
+/** What a tab on an earlier version does to the saved pod: save its record, or delete it. */
 async function stored(value: unknown) {
   const db = await new Promise<IDBDatabase>((resolve) => {
     const request = indexedDB.open("solid-suite-demo", 1);
@@ -54,12 +56,15 @@ async function stored(value: unknown) {
   });
   await new Promise<void>((resolve) => {
     const tx = db.transaction("pods", "readwrite");
-    tx.objectStore("pods").put(value, DEMO_ROOT);
+    if (value === undefined) tx.objectStore("pods").delete(DEMO_ROOT);
+    else tx.objectStore("pods").put(value, DEMO_ROOT);
     tx.oncomplete = () => resolve();
   });
   db.close();
 }
 
+// The first opening would otherwise count loading every app's sample against its own test.
+beforeAll(() => import("../src/lib/demo-pod/story"), 30_000);
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -296,6 +301,27 @@ it("resets persisted files and invalidates the old facade", async () => {
   expect(fresh.has(`${DEMO_ROOT}drive/notes.md`)).toBe(true);
 });
 
+it("discards the demo account's unsent Chat messages, so none replay into the fresh pod (PR 601 F14)", async () => {
+  storage();
+  const { createOutbox } = await import("@jeswr/suite-sdk/offline");
+  const { chatOutboxNamespace } = await import("../src/apps/chat/state/outbox");
+  const namespace = chatOutboxNamespace(DEMO_ROOT);
+  const queue = createOutbox({ webId: DEMO_WEBID, namespace });
+  await queue.ready;
+  await queue.enqueue({
+    op: "write",
+    url: `${DEMO_ROOT}chat/rooms/a/2026/06/01/chat.ttl`,
+    body: "{}",
+    contentType: "application/json",
+  });
+  queue.close();
+  await (await tab()).resetDemoPod();
+  const after = createOutbox({ webId: DEMO_WEBID, namespace });
+  await after.ready;
+  expect(after.pending()).toEqual([]);
+  after.close();
+});
+
 it("migrates a legacy persisted snapshot without losing bytes", async () => {
   storage();
   const pod = createDemoPod({
@@ -372,6 +398,44 @@ it("shares one durable snapshot commit for concurrent mutations, including their
   const reloaded = await (await tab()).getDemoPod();
   for (let index = 0; index < 16; index++)
     expect(reloaded.has(`${DEMO_ROOT}drive/batch-${index}`)).toBe(true);
+});
+
+it("gathers Health samples arriving in separate turns during a commit into one following batch", async () => {
+  storage();
+  const pod = await (await tab()).getDemoPod();
+  const writing = Promise.withResolvers<void>();
+  const original = IDBObjectStore.prototype.put;
+  const put = vi.spyOn(IDBObjectStore.prototype, "put").mockImplementationOnce(function (
+    this: IDBObjectStore,
+    ...args: Parameters<typeof original>
+  ) {
+    const request = original.apply(this, args);
+    writing.resolve();
+    return request;
+  });
+  const changed = vi.fn();
+  pod.subscribe(changed);
+  const sample = (id: number) =>
+    pod.fetch(`${DEMO_ROOT}health/batch-${id}`, { method: "PUT", body: String(id) });
+  const first = sample(0);
+  await writing.promise;
+  // Each body becomes ready separately while the initial IndexedDB transaction is open.
+  const waiting: Promise<Response>[] = [];
+  for (let index = 1; index <= 8; index++) {
+    waiting.push(sample(index));
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+  expect(changed).not.toHaveBeenCalled();
+  const responses = await Promise.all([first, ...waiting]);
+  expect(responses.every((response) => response.status === 201)).toBe(true);
+  expect(put).toHaveBeenCalledTimes(2);
+  expect(changed).toHaveBeenCalledTimes(9);
+  const reloaded = await (await tab()).getDemoPod();
+  for (let index = 0; index <= 8; index++)
+    expect(await (await reloaded.fetch(`${DEMO_ROOT}health/batch-${index}`)).text()).toBe(
+      String(index),
+    );
 });
 
 it("replays batched conditional creates after another tab wins without losing unrelated writes", async () => {
@@ -490,4 +554,247 @@ it.each([
   expect(trashDeletionIntents).toBe(4);
   expect(deletionIntents()).toBe(6);
   doc.destroy();
+});
+
+/** Every record the browser holds for the demo pod, by key. */
+async function records(): Promise<Map<string, unknown>> {
+  const db = await new Promise<IDBDatabase>((resolve) => {
+    const request = indexedDB.open("solid-suite-demo", 1);
+    request.onsuccess = () => resolve(request.result);
+  });
+  const store = db.transaction("pods").objectStore("pods");
+  const [keys, values] = await Promise.all(
+    [store.getAllKeys(), store.getAll()].map(
+      (request) =>
+        new Promise<unknown[]>((resolve) => {
+          request.onsuccess = () => resolve(request.result);
+        }),
+    ),
+  );
+  db.close();
+  return new Map((keys as unknown[]).map((key, i) => [JSON.stringify(key), values?.[i]]));
+}
+
+it("saves only what an edit changed, not the whole pod", async () => {
+  storage();
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/small`;
+  const put = vi.spyOn(IDBObjectStore.prototype, "put");
+  const read = vi.spyOn(IDBObjectStore.prototype, "getAll");
+  await pod.fetch(url, { method: "PUT", body: "1" });
+  await pod.fetch(url, { method: "PUT", body: "2" });
+  await pod.fetch(url, { method: "HEAD", headers: { "if-match": "*" } });
+  // Neither a write nor a conditional read loads the saved pod back.
+  expect(read).not.toHaveBeenCalled();
+  const written = put.mock.calls.map(
+    ([value]) => value as { resources: [string, unknown][]; containers: [string, unknown][] },
+  );
+  expect(written.map((entry) => entry.resources.map(([changed]) => changed))).toEqual([
+    [url],
+    [url],
+  ]);
+  expect(written[1]?.containers.map(([changed]) => changed)).toEqual([`${DEMO_ROOT}drive/`]);
+});
+
+it("folds a long log of edits into a new snapshot that other tabs still reconcile with", async () => {
+  storage();
+  const { MAX_LOG_ENTRIES } = await import("../src/lib/demo-pod/storage");
+  const pod = await (await tab()).getDemoPod();
+  const stale = await (await tab()).getDemoPod();
+  const url = (index: number) => `${DEMO_ROOT}drive/log-${index}`;
+  for (let index = 0; index < MAX_LOG_ENTRIES; index++)
+    await pod.fetch(url(index), { method: "PUT", body: String(index) });
+  await pod.fetch(url(0), { method: "DELETE" });
+  // The deletion was the commit over the limit: one snapshot remains.
+  expect((await records()).size).toBe(1);
+  expect((await stale.fetch(url(1), { method: "PUT", body: "late" })).status).toBe(205);
+  expect((await records()).size).toBe(2);
+  const reloaded = await (await tab()).getDemoPod();
+  expect(reloaded.has(url(0))).toBe(false);
+  expect(await (await reloaded.fetch(url(1))).text()).toBe("late");
+  expect(reloaded.has(url(MAX_LOG_ENTRIES - 1))).toBe(true);
+}, 30_000);
+
+it("folds the log when the files in it grow large, not only when it grows long", async () => {
+  storage();
+  const { MAX_LOG_BYTES } = await import("../src/lib/demo-pod/storage");
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/large`;
+  const put = (size: number) =>
+    pod.fetch(url, { method: "PUT", body: new Uint8Array(size).fill(1) });
+  await put(MAX_LOG_BYTES - 10);
+  expect((await records()).size).toBe(2);
+  await put(20);
+  expect((await records()).size).toBe(1);
+  const saved = await (await (await tab()).getDemoPod()).fetch(url);
+  expect((await saved.arrayBuffer()).byteLength).toBe(20);
+});
+
+it("makes room by folding the log when the browser's storage is full", async () => {
+  storage();
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/kept`;
+  await pod.fetch(url, { method: "PUT", body: "1" });
+  const put = IDBObjectStore.prototype.put;
+  let error = "QuotaExceededError";
+  vi.spyOn(IDBObjectStore.prototype, "put").mockImplementation(function (
+    this: IDBObjectStore,
+    value: unknown,
+    key?: IDBValidKey,
+  ) {
+    if (value && typeof value === "object" && "snapshot" in value)
+      return put.call(this, value, key);
+    Object.defineProperty(this.transaction, "error", {
+      get: () => new DOMException("No more commits", error),
+      set: () => {},
+    });
+    this.transaction.abort();
+    return {} as IDBRequest<IDBValidKey>;
+  });
+  expect((await pod.fetch(url, { method: "PUT", body: "2" })).ok).toBe(true);
+  expect((await records()).size).toBe(1);
+  error = "UnknownError";
+  await expect(pod.fetch(url, { method: "PUT", body: "3" })).rejects.toThrow("No more commits");
+  vi.restoreAllMocks();
+  expect(await (await (await (await tab()).getDemoPod()).fetch(url)).text()).toBe("2");
+});
+
+it.each([
+  ["resets the demo", undefined],
+  ["saves its own copy", { revision: "old-tab", snapshot: { version: 1 } }],
+])("keeps working when a tab on the version before this storage format %s", async (_, value) => {
+  storage();
+  const seed = await buildDemoSeed(Date.now());
+  const old = createDemoPod({ root: DEMO_ROOT, seed });
+  await stored({ revision: "old", snapshot: old.snapshot() });
+  const pod = await (await tab()).getDemoPod();
+  const url = `${DEMO_ROOT}drive/mine`;
+  await pod.fetch(url, { method: "PUT", body: "1" });
+  // The old record shared a key with the new snapshot, so this left commits without one:
+  // every later save waited for ever, and the edits before it were lost.
+  await stored(value);
+  expect((await pod.fetch(url, { method: "PUT", body: "2" })).ok).toBe(true);
+  const reopened = await (await tab()).getDemoPod();
+  expect(await (await reopened.fetch(url)).text()).toBe("2");
+});
+
+it("replays a deleted folder and starts again after another tab resets the pod", async () => {
+  storage();
+  const module = await tab();
+  const pod = await module.getDemoPod();
+  const other = await (await tab()).getDemoPod();
+  const folder = `${DEMO_ROOT}drive/temporary/`;
+  await pod.fetch(folder, { method: "PUT" });
+  await pod.fetch(folder, { method: "DELETE" });
+  expect((await (await tab()).getDemoPod()).has(folder)).toBe(false);
+  await module.resetDemoPod();
+  expect((await records()).size).toBe(0);
+  expect((await other.fetch(`${DEMO_ROOT}drive/new`, { method: "PUT", body: "n" })).status).toBe(
+    201,
+  );
+  expect((await (await tab()).getDemoPod()).has(`${DEMO_ROOT}drive/new`)).toBe(true);
+});
+
+it("keeps the demo working when the saved pod can't be cleared", async () => {
+  storage();
+  const module = await tab();
+  const pod = await module.getDemoPod();
+  const refuse = vi.spyOn(IDBObjectStore.prototype, "clear").mockImplementation(() => {
+    throw new DOMException("Blocked", "UnknownError");
+  });
+  await expect(module.resetDemoPod()).rejects.toThrow();
+  refuse.mockRestore();
+  const saved = await pod.fetch(`${DEMO_ROOT}drive/still`, { method: "PUT", body: "here" });
+  expect(saved.status).toBe(201);
+  await module.resetDemoPod();
+  expect((await records()).size).toBe(0);
+});
+
+it("gives every open tab the same new pod after one of them resets the demo", async () => {
+  storage(true);
+  const [first, second] = [await tab(), await tab()];
+  await first.getDemoPod();
+  const other = await second.getDemoPod();
+  await first.resetDemoPod();
+  await vi.waitFor(async () => {
+    const [mine, theirs] = [(await first.getDemoPod()).snapshot(), other.snapshot()];
+    // The second tab used to keep a story of its own, whose items nothing had saved.
+    expect(theirs.resources.map(([url]) => url)).toEqual(mine.resources.map(([url]) => url));
+    expect(theirs.resources[0]?.[1].modified).toBe(mine.resources[0]?.[1].modified);
+  }, 15_000);
+  const [url] = other
+    .snapshot()
+    .resources.find(([address]) => address.includes("/photos/items/")) as [string, unknown];
+  const read = await other.fetch(url);
+  const saved = await other.fetch(url, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle", "if-match": read.headers.get("etag") ?? "" },
+    body: await read.text(),
+  });
+  expect(saved.ok).toBe(true);
+});
+
+it("tries again after the demo could not be built", async () => {
+  storage();
+  const browser = await tab();
+  const build = vi.fn(async () => {
+    throw new Error("Loading chunk failed");
+  });
+  vi.doMock("../src/lib/demo-pod/story", () => ({ buildDemoStory: build }));
+  await expect(browser.getDemoPod()).rejects.toThrow("Loading chunk failed");
+  build.mockResolvedValueOnce(
+    createDemoPod({
+      root: DEMO_ROOT,
+      seed: await buildDemoSeed(Date.now()),
+    }).snapshot() as never,
+  );
+  await expect(browser.getDemoPod()).resolves.toHaveProperty("root", DEMO_ROOT);
+  vi.doUnmock("../src/lib/demo-pod/story");
+});
+
+it("serves the story's people read-only", async () => {
+  storage();
+  const demo = await (await tab()).getDemoPod();
+  const bob = "https://bob.demo.pod/profile/card";
+  expect(await (await demo.fetch(bob)).text()).toContain("Bob Meadow");
+  for (const method of ["PUT", "DELETE"])
+    expect((await demo.fetch(bob, { method })).status).toBe(405);
+});
+
+it("serves the friends' shares without the network, letting only the shared task list change", async () => {
+  storage();
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network"));
+  const demo = await (await tab()).getDemoPod();
+  const friends = "https://friends.demo.pod/";
+  const doc = await demo.fetch(`${friends}docs/launch.ttl`, { method: "HEAD" });
+  expect(doc.status).toBe(200);
+  expect(doc.headers.get("wac-allow")).toBe('user="read",public=""');
+  const put = (url: string) =>
+    demo.fetch(new Request(url, { method: "PUT", body: "<#it> a <x:y>.", headers }));
+  const headers = { "content-type": "text/turtle" };
+  expect((await put(`${friends}docs/launch.ttl`)).status).toBe(405);
+  const task = `${friends}tasks/projects/weekend-plans/picnic.ttl`;
+  expect((await put(task)).ok).toBe(true);
+  const saved = await demo.fetch(task);
+  expect(await saved.text()).toContain("<x:y>");
+  expect(saved.headers.get("wac-allow")).toContain("write");
+  expect(network).not.toHaveBeenCalled();
+  network.mockRestore();
+});
+
+it("opens the shared task list in Tasks, which can add a task to it for the visit", async () => {
+  storage();
+  const network = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network"));
+  const demo = await (await tab()).getDemoPod();
+  const { TaskStore } = await import("../src/apps/tasks/lib/model/store");
+  const tasks = new TaskStore({ storage: DEMO_ROOT, webId: DEMO_WEBID, fetch: demo.fetch });
+  const project = await tasks.readProject(
+    "https://friends.demo.pod/tasks/projects/weekend-plans.ttl",
+  );
+  expect(project.tracker.title).toBe("Weekend plans");
+  await tasks.createTask(project, { title: "Pack a picnic", state: "open" });
+  const listed = await tasks.listTasks(project.tracker.stateStore as string);
+  expect(listed.map((item) => item.task.title)).toEqual(["Pack a picnic"]);
+  expect(network).not.toHaveBeenCalled();
+  network.mockRestore();
 });

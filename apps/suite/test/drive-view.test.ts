@@ -39,6 +39,7 @@ describe("Drive listing presentation", () => {
       { id: "7d", label: "Last 7 days" },
       { id: "30d", label: "Last 30 days" },
       { id: "year", label: "This year" },
+      { id: "custom", label: "Custom" },
     ]);
     expect(Object.values(TYPE_FILTER_LABELS)).toEqual([
       "Folders",
@@ -186,6 +187,24 @@ describe("Modified and size copy", () => {
     expect(formatSize({ kind: "file", size: -2 }, "en")).toBe("0 B");
     expect(formatSize({ kind: "file", size: 12.6 }, "en")).toBe("13 B");
     expect(formatSize({ kind: "file", size: 1200 }, "en")).toBe("1.2 kB");
+  });
+});
+
+describe("documents kept by other apps", () => {
+  const slides = file("Pitch", {
+    app: "slides",
+    kind: "folder",
+    contentType: "text/turtle",
+  });
+  it("are named for what they are, whatever file or folder holds them", () => {
+    expect(friendlyType(slides)).toBe("Presentation");
+    expect(friendlyType({ ...slides, app: "notes", kind: "file" })).toBe("Note");
+  });
+  it("are found with the Documents filter, not among data files", () => {
+    const note = file("Ideas", { app: "notes", contentType: "text/turtle" });
+    const data = file("contacts.ttl", { contentType: "text/turtle" });
+    expect(viewItems([note, data], { types: ["documents"] })).toEqual([note]);
+    expect(viewItems([note, data], { types: ["data"] })).toEqual([data]);
   });
 });
 

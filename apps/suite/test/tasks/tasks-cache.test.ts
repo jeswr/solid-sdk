@@ -1,9 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import { duplicateTaskData } from "../../src/apps/tasks/lib/detail/task-data";
 import { ModelError } from "../../src/apps/tasks/lib/model/errors";
 import { TaskStore } from "../../src/apps/tasks/lib/model/store";
+import { archiveJournal } from "../../src/apps/tasks/state/archive-journal";
+
+/** Web Locks where every lock is free: each tab here stands for a page that has since unloaded. */
+const freeLocks = {
+  request: ((_name: string, _options: object, callback: (lock: object) => unknown) =>
+    Promise.resolve().then(() => callback({}))) as unknown as LockManager["request"],
+};
+
 import {
   changeProject,
   changeTask,
@@ -42,6 +51,20 @@ function deferred<T>() {
   return { resolve, reject, promise };
 }
 describe("Tasks cache and pure optimistic helpers", () => {
+  it("rejects an unsafe assignee without unassigning or breaking the snapshot (sst-drnj)", async () => {
+    const { cache, failures, inbox, pod } = await setup();
+    const created = await cache.createTask(inbox, { title: "Assigned", assignee: webId });
+    if (!created) throw new Error("Expected task");
+    const writes = pod.mutations().length;
+    const pending = cache.updateTask(created, (task) => {
+      task.assignee = "javascript:alert(1)";
+    });
+    expect(cache.getSnapshot().tasks[inbox.url]?.items[0]?.task.assignee).toBe(webId);
+    expect(await pending).toBeUndefined();
+    expect(failures).toHaveBeenCalledWith(expect.any(TypeError), expect.any(Function));
+    expect(pod.mutations()).toHaveLength(writes);
+    expect(cache.getSnapshot().tasks[inbox.url]?.items[0]?.task.assignee).toBe(webId);
+  });
   it("bootstraps once, publishes local rows immediately and retains conditional validators", async () => {
     const { cache, pod, inbox } = await setup();
     const listener = vi.fn();
@@ -69,6 +92,144 @@ describe("Tasks cache and pure optimistic helpers", () => {
     expect(copy.task.title).toBe("Different");
     expect(listener).toHaveBeenCalled();
     unsubscribe();
+  });
+  it("shows a new Inbox while it is being registered, and finishes before start() resolves", async () => {
+    const pod = new Pod();
+    const index = `${storage}settings/privateTypeIndex.ttl`;
+    const held = deferred<Response | undefined>();
+    pod.intercept = (request) =>
+      request.url === index && request.method === "PUT" ? held.promise : undefined;
+    const store = new TaskStore({
+      storage,
+      webId,
+      fetch: pod.fetch,
+      now: () => now,
+      ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+      ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    });
+    const cache = new TasksCache(store, vi.fn(), webId);
+    let finished = false;
+    const starting = cache.start().then(() => {
+      finished = true;
+    });
+    await vi.waitFor(() => expect(cache.getSnapshot().status).toBe("ready"));
+    const inbox = cache.getSnapshot().projects[0];
+    if (!inbox) throw new Error("Expected Inbox");
+    const task = await cache.createTask(inbox, { title: "Straight away" });
+    expect(task?.etag).toBeTruthy();
+    expect(finished).toBe(false);
+    pod.intercept = undefined;
+    held.resolve(undefined);
+    await starting;
+    expect(pod.files.has(index)).toBe(true);
+    // The screen holds the revision the registration left behind.
+    expect(cache.getSnapshot().projects[0]?.etag).toBe((await store.listProjects())[0]?.etag);
+  });
+  it("refuses like every later open when a new Inbox cannot be registered", async () => {
+    const pod = new Pod();
+    pod.intercept = (request) =>
+      request.url.startsWith(`${storage}settings/`) && request.method === "PUT"
+        ? new Response(null, { status: 403 })
+        : undefined;
+    const store = new TaskStore({
+      storage,
+      webId,
+      fetch: pod.fetch,
+      now: () => now,
+      ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+      ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    });
+    const cache = new TasksCache(store, vi.fn(), webId);
+    await cache.start();
+    expect(cache.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
+    // Reading the projects again, as after a change on the pod, does not wave it through.
+    await cache.refreshProjects();
+    expect(cache.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
+    const again = new TasksCache(store, vi.fn(), webId);
+    await again.start();
+    expect(again.getSnapshot()).toMatchObject({ status: "error", error: { status: 403 } });
+    pod.intercept = undefined;
+    again.retry();
+    await vi.waitFor(() =>
+      expect(again.getSnapshot()).toMatchObject({ status: "ready", error: undefined }),
+    );
+  });
+  it.each([
+    "a lost connection",
+    "a busy server",
+  ])("keeps a new Inbox in use when %s stops its registration, and registers it next time", async (why) => {
+    // The whole app used to be replaced by an error page under the person's hands.
+    const pod = new Pod();
+    const index = `${storage}settings/privateTypeIndex.ttl`;
+    pod.intercept = (request) => {
+      if (request.url !== index || request.method !== "PUT") return undefined;
+      if (why === "a busy server") return new Response(null, { status: 503 });
+      throw new TypeError("Failed to fetch");
+    };
+    const store = new TaskStore({
+      storage,
+      webId,
+      fetch: pod.fetch,
+      now: () => now,
+      ensurePrivateTasksAccess: pod.ensurePrivateIndexAccess,
+      ensurePrivateIndexAccess: pod.ensurePrivateIndexAccess,
+    });
+    const cache = new TasksCache(store, vi.fn(), webId);
+    await cache.start();
+    expect(cache.getSnapshot()).toMatchObject({ status: "ready", error: undefined });
+    const inbox = cache.getSnapshot().projects[0];
+    if (!inbox) throw new Error("Expected Inbox");
+    expect(await cache.createTask(inbox, { title: "Kept" })).toBeDefined();
+    pod.intercept = undefined;
+    const next = new TasksCache(store, vi.fn(), webId);
+    await next.start();
+    expect(next.getSnapshot().status).toBe("ready");
+    expect(pod.files.has(index)).toBe(true);
+  });
+  it("adds a task to a project the pod has not finished creating", async () => {
+    // It used to be written under the project's temporary address, which failed with a 404.
+    const { cache, failures, store } = await setup();
+    const saving = cache.createProject("Plot 12");
+    const pending = cache.getSnapshot().projects.find((item) => item.tracker.title === "Plot 12");
+    if (!pending) throw new Error("Expected the new project on screen");
+    expect(pending.etag).toBeNull();
+    const adding = cache.createTask(pending, { title: "Mend the fence" });
+    const [saved, task] = await Promise.all([saving, adding]);
+    if (!saved || !task) throw new Error("Expected both to be saved");
+    expect(task.url.startsWith(saved.tracker.stateStore as string)).toBe(true);
+    expect((await store.readTask(task.url)).task.title).toBe("Mend the fence");
+    expect((await cache.savedProject(pending))?.url).toBe(saved.url);
+    expect(failures).not.toHaveBeenCalled();
+  });
+  it("keeps a new project's first address until its place in the list is saved too", async () => {
+    const { cache, store } = await setup();
+    const release = deferred<void>();
+    const update = store.updateProject.bind(store);
+    const entered = deferred<void>();
+    vi.spyOn(store, "updateProject").mockImplementationOnce(async (...args) => {
+      entered.resolve();
+      await release.promise;
+      return update(...args);
+    });
+    const saving = cache.createProject("Plot 14");
+    const pending = cache.getSnapshot().projects.find((item) => item.tracker.title === "Plot 14");
+    if (!pending) throw new Error("Expected the new project on screen");
+    await entered.promise;
+    // A task entered now would otherwise look for a project that is not on screen yet.
+    expect(cache.addressOf(pending.url)).toBe(pending.url);
+    release.resolve();
+    const saved = await saving;
+    expect(cache.addressOf(pending.url)).toBe(saved?.url);
+  });
+  it("adds nothing when the new project could not be saved", async () => {
+    const { cache, failures, store } = await setup();
+    vi.spyOn(store, "createProject").mockRejectedValueOnce(new Error("offline"));
+    const saving = cache.createProject("Plot 13");
+    const pending = cache.getSnapshot().projects.find((item) => item.tracker.title === "Plot 13");
+    if (!pending) throw new Error("Expected the new project on screen");
+    expect(await cache.createTask(pending, { title: "Lost" })).toBeUndefined();
+    expect(await saving).toBeUndefined();
+    expect(failures).toHaveBeenCalledOnce();
   });
   it("rebases later edits after an earlier failure and uses the latest ETag", async () => {
     const { cache, store, failures, inbox } = await setup();
@@ -199,6 +360,134 @@ describe("Tasks cache and pure optimistic helpers", () => {
     expect(cache.getSnapshot().projects.map((project) => project.url)).not.toContain(home.url);
     await cache.deleteProject(work);
     expect(cache.getSnapshot().projects).toHaveLength(1);
+  });
+  it("resumes an archive the page left before it landed (sst-9w43)", async () => {
+    const { cache, pod, store } = await setup();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Expected project");
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    };
+    // Every lock is free, as when the owning page has unloaded.
+    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: freeLocks });
+    const journal = tab("left");
+    const left = new TasksCache(store, vi.fn(), webId, undefined, journal);
+    await left.start();
+    // The page unloads while the archive is still reading: its write never reaches the pod.
+    const stalled = deferred<Response | undefined>();
+    pod.intercept = (request) => (request.method === "PUT" ? stalled.promise : undefined);
+    void left.archiveProject(home);
+    expect(left.getSnapshot().archived?.map((project) => project.url)).toEqual([home.url]);
+    await vi.waitFor(() =>
+      expect(journal.entries()).toEqual([
+        expect.objectContaining({
+          url: home.url,
+          kind: "archive",
+          children: "promote",
+          owner: "left",
+        }),
+      ]),
+    );
+    pod.intercept = undefined;
+    const reloaded = new TasksCache(store, vi.fn(), webId, undefined, tab("reloaded"));
+    await reloaded.start();
+    await vi.waitFor(async () =>
+      expect((await store.readProject(home.url)).tracker.archivedAt).toBeInstanceOf(Date),
+    );
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    expect(reloaded.getSnapshot().archived?.map((project) => project.url)).toEqual([home.url]);
+    // Already archived on the pod: a stale entry is dropped without another write.
+    values.set(
+      "archives",
+      JSON.stringify([
+        { url: home.url, kind: "archive", children: "promote", owner: "gone", at: Date.now() },
+      ]),
+    );
+    const writes = pod.mutations().length;
+    await new TasksCache(store, vi.fn(), webId, undefined, tab("third")).start();
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    expect(
+      pod
+        .mutations()
+        .slice(writes)
+        .filter((request) => request.url === home.url),
+    ).toEqual([]);
+  });
+  it("journals a restore and a Retry from the archive's failure toast (sst-3bcb)", async () => {
+    const { pod, store } = await setup();
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => void values.set(key, value),
+      removeItem: (key: string) => void values.delete(key),
+    };
+    // Every lock is free, as when the owning page has unloaded.
+    const tab = (owner: string) => archiveJournal("archives", storage, { owner, locks: freeLocks });
+    const journal = tab("one");
+    const failures = vi.fn();
+    const cache = new TasksCache(store, failures, webId, undefined, journal);
+    await cache.start();
+    const home = await cache.createProject("Home");
+    if (!home) throw new Error("Expected project");
+    // The archive fails: its failure toast offers a Retry, which is journalled again.
+    pod.intercept = (request) =>
+      request.method === "PUT" && request.url === home.url
+        ? new Response(null, { status: 500 })
+        : undefined;
+    expect(await cache.archiveProject(home)).toBeUndefined();
+    expect(journal.entries()).toEqual([]);
+    const retry = failures.mock.calls.at(-1)?.[1] as () => void;
+    const stalled = deferred<Response | undefined>();
+    pod.intercept = (request) => (request.method === "PUT" ? stalled.promise : undefined);
+    retry();
+    await vi.waitFor(() =>
+      expect(journal.entries()).toEqual([expect.objectContaining({ kind: "archive" })]),
+    );
+    stalled.resolve(new Response(null, { status: 500 }));
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    pod.intercept = undefined;
+    await cache.archiveProject(home, "promote");
+    expect((await store.readProject(home.url)).tracker.archivedAt).toBeInstanceOf(Date);
+    // A restore the page leaves before it lands runs again on the next start.
+    const restoring = deferred<Response | undefined>();
+    pod.intercept = (request) => (request.method === "PUT" ? restoring.promise : undefined);
+    void cache.restoreProject(home);
+    await vi.waitFor(() =>
+      expect(journal.entries()).toEqual([
+        expect.objectContaining({ url: home.url, kind: "unarchive", owner: "one" }),
+      ]),
+    );
+    pod.intercept = undefined;
+    const reloaded = new TasksCache(store, vi.fn(), webId, undefined, tab("two"));
+    await reloaded.start();
+    await vi.waitFor(async () =>
+      expect((await store.readProject(home.url)).tracker.archivedAt).toBeUndefined(),
+    );
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    // Already restored on the pod: nothing to resume.
+    values.set(
+      "archives",
+      JSON.stringify([{ url: home.url, kind: "unarchive", owner: "gone", at: Date.now() }]),
+    );
+    const writes = pod.mutations().length;
+    await new TasksCache(store, vi.fn(), webId, undefined, tab("three")).start();
+    await vi.waitFor(() => expect(journal.entries()).toEqual([]));
+    expect(
+      pod
+        .mutations()
+        .slice(writes)
+        .filter((request) => request.url === home.url),
+    ).toEqual([]);
+    // Without a journal, a restore still runs.
+    const plain = new TasksCache(store, vi.fn(), webId);
+    await plain.start();
+    await plain.archiveProject(
+      plain.getSnapshot().projects.find((p) => p.url === home.url) ?? home,
+    );
+    expect(await plain.restoreProject(home)).toBe(1);
   });
   it("retains a cached empty list during refresh and re-reads when a notification arrives mid-read", async () => {
     const { cache, store, inbox } = await setup();

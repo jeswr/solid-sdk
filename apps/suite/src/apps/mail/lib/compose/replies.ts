@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
+import { formatDateTime } from "../../../../lib/dates";
 import { crlf } from "./encoding";
 import type { MailAddress, MessageDraft, OriginalMessage } from "./types";
 import {
@@ -31,10 +33,15 @@ function validate(original: OriginalMessage) {
 function textAddress(value: MailAddress): string {
   return value.name === undefined ? value.email : `${value.name} <${value.email}>`;
 }
+/** The writer's own clock and date format, as in other mail apps. */
+export function quotedDate(value: Date): string {
+  return formatDateTime(value);
+}
 function quote(original: OriginalMessage): string {
-  return `On ${original.date.toUTCString()}, ${textAddress(original.from)} wrote:\r\n${crlf(
+  return `On ${quotedDate(original.date)}, ${textAddress(original.from)} wrote:\r\n${crlf(
     original.text,
   )
+    .trimEnd()
     .split("\r\n")
     .map((line) => `> ${line}`)
     .join("\r\n")}`;

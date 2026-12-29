@@ -7,6 +7,7 @@ import { generateDPoPKey, withDPoPNonceRetry } from "./dpopNonce.js";
 import { FencedCache, type FenceTicket, type Stamped } from "./FencedCache.js";
 import type { SessionFence } from "./SessionFence.js";
 import { clientAuthFor } from "./serverQuirks.js";
+import { assertTokenBound } from "./signInAnswer.js";
 import type { TokenProvider } from "./TokenProvider.js";
 import { type HttpOptions, oauthOptions } from "./transport.js";
 
@@ -28,6 +29,15 @@ export interface ClientCredentialsOptions {
   readonly namespace?: string;
   /** Token cache (memory by default). Requires `namespace` and a `fence` shared by every instance using it. */
   readonly tokenStore?: KeyValueStore<Stamped<ClientCredentialsToken>>;
+  /**
+   * Supplies the DPoP key pair for each grant, in place of a fresh non-extractable key. For callers that
+   * must keep the key outside this process (a Node agent session file): generate it, retain a copy, and
+   * return a pair whose private key is a non-extractable import. The pair must be a signing
+   * `CryptoKeyPair` with a non-extractable private key and an exportable public key; anything else fails
+   * the grant before the token request is sent. Whether the two halves belong together is not checked
+   * here: a mismatched pair is sent and the authorization server rejects its proof.
+   */
+  readonly generateDpopKey?: (as: oauth.AuthorizationServer) => Promise<CryptoKeyPair>;
 }
 
 /**
@@ -136,7 +146,19 @@ export class ClientCredentialsTokenProvider implements TokenProvider {
     as: oauth.AuthorizationServer,
     ticket: FenceTicket,
   ): Promise<ClientCredentialsToken> {
-    const dpopKey = await generateDPoPKey(as);
+    const dpopKey = await (this.#options.generateDpopKey ?? generateDPoPKey)(as);
+    // Reject a malformed supplied pair with a fixed message, before any request carries a proof.
+    const { privateKey, publicKey } = (dpopKey ?? {}) as Partial<CryptoKeyPair>;
+    if (
+      !(privateKey instanceof CryptoKey) ||
+      !(publicKey instanceof CryptoKey) ||
+      privateKey.type !== "private" ||
+      privateKey.extractable ||
+      !privateKey.usages.includes("sign") ||
+      publicKey.type !== "public" ||
+      !publicKey.extractable
+    )
+      throw new TypeError("The DPoP key pair is not a usable signing key pair");
     const dpop = oauth.DPoP(this.#client, dpopKey);
     const result = await withDPoPNonceRetry(async () => {
       const response = await oauth.clientCredentialsGrantRequest(
@@ -148,6 +170,7 @@ export class ClientCredentialsTokenProvider implements TokenProvider {
       );
       return await oauth.processClientCredentialsResponse(as, this.#client, response);
     });
+    await assertTokenBound(as.issuer, result, dpop, this.#options.serverQuirks ?? true);
     const token: ClientCredentialsToken = { accessToken: result.access_token, dpopKey };
     if (result.expires_in !== undefined) token.expiresAt = Date.now() + result.expires_in * 1000;
     return token;

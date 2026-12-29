@@ -4,8 +4,14 @@
 
 ```ts
 
+import type { BlankNode } from '@rdfjs/types';
+import type { DataFactory } from '@rdfjs/types';
 import type { DatasetCore } from '@rdfjs/types';
+import type { EntityWrapper } from '@jeswr/model-runtime';
+import type { NamedNode } from '@rdfjs/types';
+import type { ParseOptions } from '@jeswr/model-runtime';
 import { Store } from 'n3';
+import type { Term } from '@rdfjs/types';
 import { TermWrapper } from '@rdfjs/wrapper';
 
 // @public
@@ -46,7 +52,7 @@ export function buildPeopleIndex(bookSubjectIri: string, entries: {
 // @public
 export function buildPerson(personDocUrl: string, data: ContactData): Store;
 
-// @public
+// @public (undocumented)
 export function buildTask(resourceUrl: string, data: TaskData): Store;
 
 // @public
@@ -57,13 +63,26 @@ export function canTransition(workflow: WorkflowDef, from: StatusSlug, to: Statu
 
 // @public
 export class Contact extends TermWrapper {
+    addAddress(address: ContactAddress): void;
+    get addressEntries(): {
+        node: BlankNode | NamedNode;
+        address: ContactAddress;
+    }[];
+    get addresses(): ContactAddress[];
+    get birthday(): string | undefined;
+    set birthday(value: string | undefined);
+    get birthdayMonthDay(): string | undefined;
+    set birthdayMonthDay(value: string | undefined);
     get created(): Date | undefined;
     set created(value: Date | undefined);
     get emails(): string[];
+    get emailTypes(): ContactPointTypes;
     get id(): string;
     get inAddressBook(): string | undefined;
     set inAddressBook(value: string | undefined);
     get isIndividual(): boolean;
+    get jobTitle(): string | undefined;
+    set jobTitle(value: string | undefined);
     mark(): this;
     get name(): string | undefined;
     set name(value: string | undefined);
@@ -72,13 +91,38 @@ export class Contact extends TermWrapper {
     get organization(): string | undefined;
     set organization(value: string | undefined);
     get phones(): string[];
-    setEmails(emails: string[]): void;
-    setPhones(phones: string[]): void;
+    get phoneTypes(): ContactPointTypes;
+    get photo(): string | undefined;
+    set photo(value: string | undefined);
+    removeAddress(node: Term): void;
+    get role(): string | undefined;
+    set role(value: string | undefined);
+    setAddresses(addresses: readonly ContactAddress[]): void;
+    setEmails(emails: readonly string[], types?: ContactPointTypes): void;
+    setPhones(phones: readonly string[], types?: ContactPointTypes): void;
     setWebId(webId: string | undefined): void;
+    setWebsites(websites: readonly string[]): void;
     get types(): Set<string>;
     get uid(): string | undefined;
     set uid(value: string | undefined);
     get webId(): string | undefined;
+    get websites(): string[];
+}
+
+// @public
+export interface ContactAddress {
+    // (undocumented)
+    country?: string;
+    // (undocumented)
+    kind?: "home" | "work";
+    // (undocumented)
+    locality?: string;
+    // (undocumented)
+    postalCode?: string;
+    // (undocumented)
+    region?: string;
+    // (undocumented)
+    street?: string;
 }
 
 // @public
@@ -101,14 +145,23 @@ export class ContactBook extends TermWrapper {
 
 // @public
 export interface ContactData {
+    addresses?: ContactAddress[];
+    birthday?: string;
+    birthdayMonthDay?: string;
     created?: Date;
     emails?: string[];
+    emailTypes?: ContactPointTypes;
     inAddressBook?: string;
+    jobTitle?: string;
     name: string;
     note?: string;
     organization?: string;
     phones?: string[];
+    phoneTypes?: ContactPointTypes;
+    photo?: string;
+    role?: string;
     webId?: string;
+    websites?: string[];
 }
 
 // @public
@@ -133,6 +186,20 @@ export interface ContactGroupData {
 }
 
 // @public
+export type ContactPointKind = "mobile" | "home" | "work" | "other";
+
+// @public
+export function contactPointKind(types: readonly ContactPointType[] | undefined): ContactPointKind;
+
+// Warning: (ae-forgotten-export) The symbol "TYPE_IRIS" needs to be exported by the entry point index.d.ts
+//
+// @public
+export type ContactPointType = keyof typeof TYPE_IRIS | (string & Record<never, never>);
+
+// @public
+export type ContactPointTypes = Record<string, ContactPointType[]>;
+
+// @public
 export const DC = "http://purl.org/dc/elements/1.1/";
 
 // @public
@@ -150,7 +217,7 @@ export const DEFAULT_WORKFLOW: WorkflowDef;
 // @public
 export function groupSubject(groupDocUrl: string): string;
 
-// @public
+// @public (undocumented)
 export function isAssignedTo(assignee: string | undefined, webId: string): boolean;
 
 // @public
@@ -174,10 +241,10 @@ export function parsePerson(personDocUrl: string, dataset: DatasetCore): Contact
 // @public
 export function parsePersonTtl(personDocUrl: string, body: string, contentType?: string | null): Promise<ContactData | undefined>;
 
-// @public
+// @public (undocumented)
 export function parseTask(resourceUrl: string, dataset: DatasetCore): TaskData | undefined;
 
-// @public
+// @public (undocumented)
 export function parseTaskTtl(url: string, body: string, contentType?: string | null): Promise<TaskData | undefined>;
 
 // @public
@@ -188,6 +255,19 @@ export function parseTrackerTtl(docUrl: string, body: string, contentType?: stri
 
 // @public
 export function personSubject(personDocUrl: string): string;
+
+// @public
+export function phoneIri(text: string): string | undefined;
+
+// @public
+export interface PhoneParts {
+    context?: string;
+    extension?: string;
+    number: string;
+}
+
+// @public
+export function phoneParts(iri: string): PhoneParts | undefined;
 
 // @public
 export const PREFIXES: {
@@ -202,7 +282,7 @@ export const PREFIXES: {
     readonly vcard: "http://www.w3.org/2006/vcard/ns#";
 };
 
-// @public
+// @public (undocumented)
 export const PRIORITIES: readonly TaskPriority[];
 
 // @public
@@ -253,13 +333,13 @@ export function serializePeopleIndex(bookSubjectIri: string, entries: {
 // @public
 export function serializePerson(personDocUrl: string, data: ContactData): Promise<string>;
 
-// @public
+// @public (undocumented)
 export function serializeTask(resourceUrl: string, data: TaskData): Promise<string>;
 
 // @public
 export function serializeTracker(docUrl: string, data: TrackerData): Promise<string>;
 
-// @public
+// @public (undocumented)
 export function sortTasks(tasks: readonly TaskData[]): TaskData[];
 
 // @public (undocumented)
@@ -271,49 +351,23 @@ export function statusState(workflow: WorkflowDef, slug: StatusSlug): "open" | "
 // @public
 export function storeToTurtle(store: Store): Promise<string>;
 
+// Warning: (ae-forgotten-export) The symbol "Wrapper" needs to be exported by the entry point index.d.ts
+//
 // @public
-export class Task extends TermWrapper {
-    get assignee(): string | undefined;
-    set assignee(value: string | undefined);
-    get blockedBy(): Set<string>;
-    get clonedFrom(): string | undefined;
-    set clonedFrom(value: string | undefined);
+export class Task extends Wrapper {
     // (undocumented)
-    get created(): Date | undefined;
-    set created(value: Date | undefined);
-    // (undocumented)
-    get creator(): string | undefined;
-    set creator(value: string | undefined);
     get description(): string | undefined;
     set description(value: string | undefined);
-    get dueDate(): Date | undefined;
-    set dueDate(value: Date | undefined);
-    get duplicateOf(): string | undefined;
-    set duplicateOf(value: string | undefined);
-    get endedAt(): Date | undefined;
-    set endedAt(value: Date | undefined);
-    get id(): string;
-    get isOpen(): boolean;
-    get isTask(): boolean;
-    mark(): this;
     // (undocumented)
-    get modified(): Date | undefined;
-    set modified(value: Date | undefined);
-    get parent(): string | undefined;
-    set parent(value: string | undefined);
+    get isOpen(): boolean;
+    // (undocumented)
+    get isTask(): boolean;
+    // (undocumented)
     get priority(): TaskPriority | undefined;
     set priority(value: TaskPriority | undefined);
-    get project(): string | undefined;
-    set project(value: string | undefined);
-    get rank(): number | undefined;
-    set rank(value: number | undefined);
-    get relatesTo(): Set<string>;
+    // (undocumented)
     get state(): TaskState;
     set state(value: TaskState);
-    // (undocumented)
-    get title(): string | undefined;
-    set title(value: string | undefined);
-    get types(): Set<string>;
 }
 
 // @public
@@ -346,7 +400,7 @@ export type TaskPriority = "high" | "medium" | "low";
 // @public
 export type TaskState = "open" | "closed";
 
-// @public
+// @public (undocumented)
 export function taskSubject(resourceUrl: string): string;
 
 // @public
@@ -393,6 +447,9 @@ export const vcard: (local: string) => string;
 export const VCARD_ADDRESS_BOOK: string;
 
 // @public
+export const VCARD_BDAY: string;
+
+// @public
 export const VCARD_CELL: string;
 
 // @public
@@ -409,6 +466,9 @@ export const VCARD_HAS_EMAIL: string;
 
 // @public
 export const VCARD_HAS_MEMBER: string;
+
+// @public
+export const VCARD_HAS_PHOTO: string;
 
 // @public
 export const VCARD_HAS_TELEPHONE: string;
@@ -481,6 +541,9 @@ export const WF_STATE_STORE: string;
 
 // @public
 export const WF_TRACKER: string;
+
+// @public
+export function withContactPointKind(types: readonly ContactPointType[] | undefined, kind: ContactPointKind): ContactPointType[];
 
 // @public
 export interface WorkflowDef {

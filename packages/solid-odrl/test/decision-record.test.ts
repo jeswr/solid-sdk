@@ -19,7 +19,7 @@ import {
 } from "../src/decision-record.js";
 import { evaluate } from "../src/evaluate.js";
 import { serialize } from "../src/serialize.js";
-import type { EvaluationResult, OdrlPolicy, RequestContext } from "../src/types.js";
+import type { EvaluationResult, OdrlAction, OdrlPolicy, RequestContext } from "../src/types.js";
 import {
   ACTION_IRI,
   LEFT_OPERAND_IRI,
@@ -59,6 +59,26 @@ const AGENT = "https://bob.example/profile/card#me";
 const TARGET = "https://alice.example/data/records.ttl";
 const PURPOSE = "https://w3id.org/dpv#ResearchAndDevelopment";
 const AT = new Date("2026-07-04T10:00:00Z");
+
+it.each([
+  ["decisionRecord", decisionRecord],
+  ["decisionRecordJsonLd", decisionRecordJsonLd],
+] as const)("%s requires a short name for a standard action on an active duty", (_name, write) => {
+  const request: RequestContext = { agent: AGENT, action: "read", target: TARGET };
+  const inputFor = (action: OdrlAction): DecisionRecordInput => {
+    const policy: OdrlPolicy = {
+      id: POLICY_ID,
+      permissions: [{ type: "permission", action: "read", duties: [{ action }] }],
+    };
+    const result = evaluate(policy, request, { now: AT });
+    expect(result.duties.map((duty) => duty.action)).toEqual([action]);
+    return { id: REC, policy, request, result, evaluatedAt: AT };
+  };
+  expect(() => write(inputFor("append"))).not.toThrow();
+  expect(() => write(inputFor(ACTION_IRI.append as OdrlAction))).toThrow(
+    /short action name "append"/,
+  );
+});
 
 /** Materialise a triple as `s p o` for easy `toContain` assertions. */
 function triples(quads: readonly Quad[]): string[] {
@@ -160,8 +180,8 @@ describe("decisionRecord — permit path", () => {
 });
 
 describe("decisionRecord — multi-valued request purpose", () => {
-  // `attributes.purpose` may be an ARRAY (the evaluator satisfies an isAnyOf purpose
-  // constraint from a multi-valued request attribute). ALL asserted string purposes
+  // `attributes.purpose` may be an ARRAY (an isAnyOf purpose
+  // constraint must then list every one of them). ALL asserted string purposes
   // must be recorded, on both paths (roborev Medium).
   const PurposeX = "https://w3id.org/dpv#ResearchAndDevelopment";
   const PurposeY = "https://w3id.org/dpv#AcademicResearch";
@@ -174,7 +194,11 @@ describe("decisionRecord — multi-valued request purpose", () => {
         target: TARGET,
         assignee: AGENT,
         constraints: [
-          { leftOperand: "purpose", operator: "isAnyOf", rightOperand: [PurposeX, PURPOSE] },
+          {
+            leftOperand: "purpose",
+            operator: "isAnyOf",
+            rightOperand: [PurposeX, PurposeY, PURPOSE],
+          },
         ],
       },
     ],

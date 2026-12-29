@@ -1,9 +1,13 @@
+// AUTHORED-BY GPT-6.3 Astra
+// AUTHORED-BY Claude Fable 5.2
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 "use client";
 
+import { downloadBlobUrl } from "@jeswr/suite-ui/blob-url";
 /**
  * Drive's UI state shared across routes: the open dialog, the preview, the
  * details pane, and the item actions (04-drive §4) with their toasts and
@@ -12,6 +16,7 @@
  */
 
 import { toast } from "@jeswr/suite-ui";
+import { OFFLINE_REASON } from "@jeswr/suite-ui/sync";
 import { useRouter } from "next/navigation";
 import {
   createContext,
@@ -26,7 +31,7 @@ import {
   useState,
 } from "react";
 import { NATIVE_SAVE_LIMIT, saveNatively } from "@/lib/native/save-file";
-import { PUBLIC_SUITE_URL } from "../../../lib/urls";
+import { mapConcurrent } from "@/lib/parallel";
 import { DriveAccessError } from "../lib/client/access";
 import {
   type DriveClient,
@@ -34,19 +39,40 @@ import {
   type DriveItem,
   DrivePartialFailureError,
   isMissingItem,
+  type MoveResult,
   nameOf,
+  parentOf,
+  type TransferWatch,
 } from "../lib/client/client";
 import { unconfirmedIdentityMessage } from "../lib/client/commit";
 import { DriveDeletePendingError } from "../lib/client/deletion";
+import { DriveDescriptionError } from "../lib/client/file-description";
 import { isOwnStorage } from "../lib/client/ownership";
-import { DriveOperationInProgressError } from "../lib/client/source-operations";
-import { hrefFor } from "../lib/files/urls";
-import { docsHref, isDocsDocument } from "../lib/open-with/docs";
+import { isCheckedTag } from "../lib/client/server-gaps";
+import { DriveOperationInProgressError, until, whenMade } from "../lib/client/source-operations";
+import type { FolderDocument } from "../lib/documents/document-access";
+import { documentApp, documentHref, documentNoun } from "../lib/documents/documents";
+import { type ManagedApp, managedBy } from "../lib/documents/rules";
 import {
+  appOfDocument,
+  isAnswer,
+  placeDocument,
+  readShortcut,
+  removePlacement,
+  subjectOf,
+} from "../lib/documents/shortcuts";
+import { wholesIn } from "../lib/documents/trashed";
+import { isShortcut } from "../lib/files/paths";
+import { foreignHrefFor, hrefFor, shareLink } from "../lib/files/urls";
+import type { FolderColour } from "../lib/model/prefs";
+import {
+  type BatchResult,
+  BoardFilesKeptError,
   childUrl,
   copyItem,
   createFolder,
   deleteForever,
+  isNameTaken,
   moveItems,
   renameItem,
   restoreItems,
@@ -56,22 +82,45 @@ import {
   trashFolderOf,
   trashItems,
 } from "../lib/operations/operations";
+import {
+  mergeBatches,
+  purgeOnServer,
+  restoreOnServer,
+  splitTrashEntries,
+  trashOnServer,
+  unavailable,
+} from "../lib/operations/server-trash";
 import type { TrashEntry } from "../lib/operations/trash-index";
 import { loadSharing } from "../lib/sharing/adapter";
+import { isPrivate } from "../lib/view/sharing-summary";
 import { accessSummary } from "./access";
+import { copyDriveItems } from "./clipboard";
+import { isUnplaced, noteTitle, placedRows } from "./documents";
 import { useDrive } from "./drive-context";
-import { pruneDeleted } from "./prefs";
+import { hold, leavingOf } from "./leaving";
+import { claimNativeSave, releaseNativeSave } from "./native-save";
+import { useOfferUndo } from "./offer-undo";
+import { useDriveOutbox } from "./outbox";
+import { offerPlacement } from "./placement-offers";
+import { type DrivePreferences, pruneDeleted, withFolderColour } from "./prefs";
+import { useDriveRules } from "./rules";
+import { discoverStorageServices } from "./storage-services";
 import { moveWithValidator } from "./undo";
+import { carryHistory, dropHistory } from "./versions";
+import { startZipDownload } from "./zip-downloads";
 
 export type DriveDialog =
   | { kind: "share"; item: DriveItem }
   | { kind: "new-folder"; parent: string }
-  | { kind: "rename"; item: DriveItem }
+  /** With a `name`, that name was typed in the listing and changes the file's type: ask. */
+  | { kind: "rename"; item: DriveItem; name?: string }
   | { kind: "move"; items: DriveItem[] }
+  /** Choose a folder for a document that stays in its app: a shortcut goes there. */
+  | { kind: "place"; items: DriveItem[] }
   | { kind: "delete-source"; items: DriveItem[] }
   | {
       kind: "delete-forever" | "empty-trash";
-      entries: TrashEntry[];
+      entries: readonly TrashEntry[];
       onRemoved?: (urls: readonly string[]) => void;
     };
 
@@ -86,11 +135,17 @@ interface DriveUiValue {
   readonly openDialog: (dialog: DriveDialog) => void;
   readonly closeDialog: () => void;
   readonly restoreDialogFocus: (event: Event) => void;
+  /** Edit the name in the listing where that is possible, otherwise in a dialog. */
+  readonly startRename: (item: DriveItem) => void;
+  /** A listing takes on renaming the items it shows; it answers false for the others. */
+  readonly registerRename: (inPlace: (item: DriveItem) => boolean) => () => void;
   readonly preview: PreviewState | undefined;
   readonly setPreview: (preview: PreviewState | undefined) => void;
   /** Editors register their dismissal check for dialog and page navigation. */
   readonly registerPreviewGuard: (guard: () => boolean) => () => void;
   readonly mayLeavePreview: () => boolean;
+  /** For a link inside the preview: closes it, after its question. False when the person stays. */
+  readonly leavePreview: () => boolean;
   readonly detailsOpen: boolean;
   readonly setDetailsOpen: (open: boolean | ((open: boolean) => boolean)) => void;
   /** Current Details targets, chosen by selection or explicitly opened. */
@@ -211,6 +266,12 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
     },
     [mayLeavePreview],
   );
+  const leavePreview = useCallback(() => {
+    if (!mayLeavePreview()) return false;
+    activePreview.current = undefined;
+    setPreviewState(undefined);
+    return true;
+  }, [mayLeavePreview]);
   const [detailsOpen, setDetailsOpenState] = useState(false);
   const [detailsItems, setDetailsItems] = useState<readonly DriveItem[]>([]);
   const detailsFocus = useRef<HTMLElement | null>(null);
@@ -228,7 +289,9 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
           : null;
     } else {
       restoreDetailsFocus.current = captureDriveFocusRemoval(
-        document.querySelector(".ish-details, .ish-details-sheet"),
+        document.querySelector(
+          ".ish-details, .ish-details-sheet, .suite-details-slot, .suite-sheet-right",
+        ),
       );
     }
     detailsVisible.current = open;
@@ -273,6 +336,21 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
     dialogOpen.current = id;
     setDialog({ ...next, id });
   }, []);
+  const renameInPlace = useRef<((item: DriveItem) => boolean) | undefined>(undefined);
+  const registerRename = useCallback((inPlace: (item: DriveItem) => boolean) => {
+    renameInPlace.current = inPlace;
+    return () => {
+      if (renameInPlace.current === inPlace) renameInPlace.current = undefined;
+    };
+  }, []);
+  const startRename = useCallback(
+    (item: DriveItem) => {
+      // A preview covers the listing.
+      if (activePreview.current || !renameInPlace.current?.(item))
+        openDialog({ kind: "rename", item });
+    },
+    [openDialog],
+  );
   const closeDialog = useCallback(() => {
     // Async submissions retain the close callback of their own opening.
     if (dialogOpen.current !== dialog?.id) return;
@@ -292,10 +370,13 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       openDialog,
       closeDialog,
       restoreDialogFocus,
+      startRename,
+      registerRename,
       preview,
       setPreview,
       registerPreviewGuard,
       mayLeavePreview,
+      leavePreview,
       detailsOpen,
       setDetailsOpen,
       detailsItems,
@@ -312,6 +393,7 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       setPreview,
       registerPreviewGuard,
       mayLeavePreview,
+      leavePreview,
       detailsOpen,
       detailsItems,
       uploadRequest,
@@ -319,6 +401,8 @@ export function DriveUiProvider({ children }: { children: ReactNode }) {
       openDialog,
       closeDialog,
       restoreDialogFocus,
+      startRename,
+      registerRename,
       setDetailsOpen,
     ],
   );
@@ -343,6 +427,12 @@ function deletionPending(error: unknown): boolean {
 }
 
 /** Explicit actions and background housekeeping surface the same refusal and Retry guidance. */
+/** When nothing went through, the failure itself says so, and a second message only confuses. */
+function tellWarnings({ done, failed, warnings = [] }: BatchResult<unknown>) {
+  if (done.length === 0 && failed.length > 0) return;
+  for (const warning of warnings) toast.error(errorMessage(warning, warning.message));
+}
+
 export function reportFailure(
   error: unknown,
   fallback: string,
@@ -392,7 +482,9 @@ function failureMessage(error: unknown, fallback: string): string {
   if (error instanceof DrivePartialFailureError) return failureMessage(error.cause, fallback);
   if (
     error instanceof DriveOperationInProgressError ||
+    error instanceof DriveDescriptionError ||
     error instanceof DriveAccessError ||
+    error instanceof BoardFilesKeptError ||
     error instanceof TrashMovingError ||
     error instanceof TrashRestorePartialError ||
     error instanceof TrashTraversalChangedError
@@ -412,6 +504,10 @@ function failureMessage(error: unknown, fallback: string): string {
         return "That item no longer exists";
       case "unauthenticated":
         return "Sign in again to continue";
+      case "failed":
+        if (error.status === 507)
+          return "Your pod is full. Empty the Trash, or ask your provider for more space.";
+        return fallback;
       default:
         return fallback;
     }
@@ -438,6 +534,25 @@ export function repointStarred(
   return [...new Set(repointed)];
 }
 
+/** Stars and folder colours both follow an item to its new address. */
+function repointPrefs(
+  current: DrivePreferences,
+  moves: readonly { from: string; to: string }[],
+): DrivePreferences {
+  const colours = Object.entries(current.colours ?? {});
+  return {
+    ...current,
+    starred: repointStarred(current.starred, moves),
+    ...(colours.length > 0
+      ? {
+          colours: Object.fromEntries(
+            colours.map(([url, colour]) => [repointStarred([url], moves)[0] as string, colour]),
+          ),
+        }
+      : {}),
+  };
+}
+
 function folderLabel(url: string, driveRoot: string | undefined): string {
   return url === driveRoot ? "My Drive" : nameOf(url);
 }
@@ -449,6 +564,7 @@ async function refreshAfter<T>(
   urls: Iterable<string>,
   operation: (client: DriveClient) => Promise<T>,
   onSuccess?: (result: T) => void,
+  watch?: TransferWatch,
 ): Promise<T> {
   const touched = new Set(urls);
   const tracked: DriveClient = {
@@ -456,12 +572,12 @@ async function refreshAfter<T>(
     copy(from, to, policy, options) {
       touched.add(from);
       touched.add(to);
-      return client.copy.call(this, from, to, policy, options);
+      return client.copy.call(this, from, to, policy, watch ? { ...options, watch } : options);
     },
     move(from, to, policy, options) {
       touched.add(from);
       touched.add(to);
-      return client.move.call(this, from, to, policy, options);
+      return client.move.call(this, from, to, policy, watch ? { ...options, watch } : options);
     },
     mergeContainer(from, to, policy, options) {
       touched.add(from);
@@ -482,8 +598,85 @@ async function refreshAfter<T>(
   }
 }
 
-/** Shared by every useDriveActions caller: the native share-out cache serves one save at a time. */
-let nativeSaveInFlight = false;
+interface CompletedMove {
+  readonly from: string;
+  readonly to: string;
+  readonly identity: MoveResult;
+}
+
+/** An unreadable or absent validator makes Undo fail closed: it is not offered. */
+const canReverse = (identity: MoveResult) =>
+  Boolean(identity.etag) &&
+  !identity.etag?.startsWith("W/") &&
+  (!identity.url.endsWith("/") || identity.tree !== undefined);
+
+interface TransferProgress {
+  readonly watch: TransferWatch;
+  /** Stopped by the person: what isn't done yet is no failure. */
+  readonly cancelled: () => boolean;
+  readonly end: () => void;
+}
+/**
+ * One message that counts as items are copied or moved, with a way to stop it. A single file is
+ * usually done before anybody needs to be told, so its message waits.
+ */
+function showTransfer(
+  label: string,
+  wait = 0,
+  { stoppable = true }: { stoppable?: boolean } = {},
+): TransferProgress {
+  const stop = new AbortController();
+  let id: string | number | undefined;
+  let text = `${label}…`;
+  const show = () => {
+    id = toast.loading(text, {
+      ...(id === undefined ? {} : { id }),
+      action: stoppable ? { label: "Cancel", onClick: cancel } : undefined,
+    });
+  };
+  const say = (next: string, canStop: boolean) => {
+    if (text === next) return;
+    text = next;
+    stoppable = canStop;
+    if (id !== undefined) show();
+  };
+  const cancel = (event: { preventDefault: () => void }) => {
+    // The message stays until what was copied has been taken away again.
+    event.preventDefault();
+    stop.abort();
+    say(`${label}: stopping…`, false);
+  };
+  const timer = wait > 0 ? setTimeout(show, wait) : undefined;
+  if (!timer) show();
+  return {
+    watch: {
+      signal: stop.signal,
+      onProgress: ({ done, total, removing }) => {
+        if (stop.signal.aborted) return;
+        if (removing) say(`${label}: finishing…`, false);
+        else if (total > 1) say(`${label}… ${done} of ${total}`, true);
+      },
+    },
+    cancelled: () => stop.signal.aborted,
+    end: () => {
+      clearTimeout(timer);
+      if (id !== undefined) toast.dismiss(id);
+      id = undefined;
+    },
+  };
+}
+const QUIET_MS = 1000;
+/** What the person stopped before its turn came. */
+const countWasnt = (count: number) => (count === 1 ? "1 item wasn't" : `${count} items weren't`);
+const wasCancelled = (error: unknown) => error instanceof Error && error.name === "AbortError";
+
+let checkedMoveExplained = false;
+/** Said the first time: what is, and what can't be, promised on a server with weak ETags. */
+function explainCheckedMove(): string | undefined {
+  if (checkedMoveExplained) return undefined;
+  checkedMoveExplained = true;
+  return "Your storage can't hold a file still while it is moved. Drive compared the copy with the original before removing it, but could miss a change made at that very moment.";
+}
 
 export function useDriveActions() {
   const { openDialog, setDetailsItems, mayLeavePreview } = useDriveUi();
@@ -509,25 +702,77 @@ export function useDriveActions() {
     [setDetailsItems],
   );
   const { client, driveRoot, session, updatePrefs, prefs, invalidate } = useDrive();
+  const storage = useDriveOutbox(session);
   const router = useRouter();
+  const rules = useDriveRules();
 
   const starred = useMemo(() => new Set(prefs.starred), [prefs.starred]);
+  const isStarred = useCallback(
+    (item: DriveItem) => starred.has(item.target ?? item.url),
+    [starred],
+  );
+
+  /** App-managed version history follows its file, or goes when the file goes (DRV-13). */
+  const offerUndo = useOfferUndo();
+  const followHistory = useCallback(
+    async (moves: readonly { from: string; to: string }[]) => {
+      const failed = await carryHistory({ client, driveRoot, webId: session.webId }, moves);
+      if (failed.length)
+        toast.error(`Couldn't keep the version history of ${nameOf(failed[0] as string)}`);
+    },
+    [client, driveRoot, session.webId],
+  );
+  const forgetHistory = useCallback(
+    async (urls: readonly string[]) => {
+      const failed = await dropHistory({ client, driveRoot }, urls);
+      if (failed.length)
+        toast.error(`Couldn't delete the version history of ${nameOf(failed[0] as string)}`, {
+          description: "Old versions may still use space in your pod.",
+        });
+    },
+    [client, driveRoot],
+  );
 
   const open = useCallback(
     (item: DriveItem, siblings?: readonly DriveItem[], setPreview?: DriveUiValue["setPreview"]) => {
+      // An inbox announcement (DRV-12) opens only as Drive's own page, marked so that page keeps
+      // it preview-only and records where it came from. That page hands on only what
+      // an app of the suite made, to that app, which reads it as cautiously: no account, no other
+      // site's address unasked, and nothing of the sender's written.
+      const app = item.app ?? documentApp(item, session.storageUrl);
+      const foreign = !isOwnStorage(item.url, session.storageUrl);
+      const { announced } = item as { announced?: boolean };
+      if (!foreign && !announced && isShortcut(item.url) && !item.target) {
+        // It isn't known yet which document this stands for.
+        const go = (target?: string) => {
+          if (!mayLeavePreview()) return;
+          const own = target && appOfDocument(target, session.storageUrl);
+          router.push(own ? documentHref(own, target) : hrefFor(item));
+        };
+        void readShortcut(client, item.url).then(go, (error) => {
+          if (isAnswer(error)) go();
+          else toast.error(`Couldn't read ${item.name}. Try again in a moment.`);
+        });
+        return;
+      }
+      if (announced || (foreign && app)) {
+        if (!mayLeavePreview()) return;
+        router.push(foreignHrefFor(announced ? item : subjectOf(item)));
+        return;
+      }
       if (item.kind === "folder") {
         if (!mayLeavePreview()) return;
         router.push(hrefFor(item));
         return;
       }
-      // Docs documents open in the Docs editor, not the generic preview.
-      if (isDocsDocument(item, session.storageUrl)) {
+      // Documents from other suite apps open in their editor, not the generic preview.
+      if (app) {
         if (!mayLeavePreview()) return;
-        router.push(docsHref(item.url));
+        router.push(documentHref(app, item.target ?? item.url));
         return;
       }
       if (setPreview && process.env.NEXT_PUBLIC_SUITE_TARGET !== "native") {
-        const files = (siblings ?? [item]).filter((entry) => entry.kind === "file");
+        const files = (siblings ?? [item]).filter((entry) => entry.kind === "file" && !entry.app);
         setPreview({
           activationId: crypto.randomUUID(),
           items: files,
@@ -538,17 +783,17 @@ export function useDriveActions() {
         });
       } else if (mayLeavePreview()) router.push(hrefFor(item));
     },
-    [router, session.storageUrl, mayLeavePreview],
+    [client, router, session.storageUrl, mayLeavePreview],
   );
 
   const download = useCallback(
     async (item: DriveItem) => {
       try {
+        await whenMade(item.url);
         if (process.env.NEXT_PUBLIC_SUITE_TARGET === "native") {
           // No blob: download in the shells: stage the file and open the share sheet instead.
           // One save at a time: a second staging could evict the file the open sheet points at.
-          if (nativeSaveInFlight) return;
-          nativeSaveInFlight = true;
+          if (!claimNativeSave()) return;
           const progress = toast.loading(`Preparing ${item.name}…`);
           try {
             const bounded = await client.readLimited(item.url, NATIVE_SAVE_LIMIT);
@@ -559,15 +804,15 @@ export function useDriveActions() {
             await saveNatively(bounded, item.name, item.contentType);
           } finally {
             toast.dismiss(progress);
-            nativeSaveInFlight = false;
+            releaseNativeSave();
           }
           return;
         }
         const blob = await client.read(item.url);
-        const href = URL.createObjectURL(blob);
+        const href = downloadBlobUrl(blob);
         const anchor = document.createElement("a");
         anchor.href = href;
-        anchor.download = item.name;
+        anchor.download = item.app ? nameOf(item.url) : item.name;
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(href), 1000);
       } catch (error) {
@@ -577,25 +822,120 @@ export function useDriveActions() {
     [client],
   );
 
-  const copyLink = useCallback(
-    async (item: DriveItem) => {
-      const link = `${process.env.NEXT_PUBLIC_SUITE_TARGET === "native" ? PUBLIC_SUITE_URL : location.origin}${hrefFor(item)}`;
+  /** Several items, or a folder with its contents, as one ZIP (04-drive §4.12). */
+  const downloadZip = useCallback(
+    async (items: readonly DriveItem[]) => {
+      const job = await startZipDownload(client, items);
+      if (job.status === "failed") toast.error(job.error ?? "Download failed");
+      else if (job.status === "done" && job.skipped)
+        toast.error(
+          job.skipped === 1
+            ? "1 file couldn't be added to the download"
+            : `${job.skipped} files couldn't be added to the download`,
+        );
+      if (job.status === "done" && job.documents)
+        toast(
+          job.documents === 1
+            ? "1 document isn't in this download"
+            : `${job.documents} documents aren't in this download`,
+          {
+            description: "Documents, spreadsheets and presentations are downloaded in their apps.",
+            duration: 8000,
+          },
+        );
+      return job;
+    },
+    [client],
+  );
+
+  /**
+   * Do something to rows as what they are. For a moment after a folder opens, a document in it is
+   * only known as the file that points to it: renaming that file would lose the document's place.
+   */
+  const whenKnown = useCallback(
+    <R,>(rows: readonly DriveItem[], act: (rows: readonly DriveItem[]) => R) => {
+      const first = rows.find((row) => isUnplaced(row, session.storageUrl));
+      if (!first) return act(rows);
+      const transfer = showTransfer(`Looking up ${first.name}`, QUIET_MS, { stoppable: false });
+      return placedRows(client, rows)
+        .finally(transfer.end)
+        .then(act, () => {
+          toast.error(`Couldn't read ${first.name}. Try again in a moment.`);
+          // By then the listing knows more, such as that this is only a file.
+          for (const row of rows) if (isUnplaced(row, session.storageUrl)) invalidate(row.url);
+          return undefined;
+        });
+    },
+    [client, session.storageUrl, invalidate],
+  );
+  const whenItemKnown = useCallback(
+    <R,>(row: DriveItem, act: (item: DriveItem) => R) =>
+      whenKnown([row], (rows) => act(rows[0] as DriveItem)),
+    [whenKnown],
+  );
+
+  /** Open Share for an item whose access Drive may change (04-drive §6: only while online). */
+  const shareKnown = useCallback(
+    (item: DriveItem) => {
+      if (!rules.canShare(item)) toast(rules.whyNotShare(item));
+      else if (navigator.onLine === false) toast(OFFLINE_REASON);
+      else openDialog({ kind: "share", item: subjectOf(item) });
+    },
+    [rules, openDialog],
+  );
+  const share = useCallback(
+    (item: DriveItem) => void whenItemKnown(item, shareKnown),
+    [whenItemKnown, shareKnown],
+  );
+
+  const copyLinkKnown = useCallback(
+    async (row: DriveItem) => {
+      const item = subjectOf(row);
+      // Only Drive's page can tell what another person's file is.
+      const page = isOwnStorage(item.url, session.storageUrl)
+        ? hrefFor(item)
+        : foreignHrefFor({ url: item.url, kind: item.kind });
+      const link = shareLink(page);
       try {
         await navigator.clipboard.writeText(link);
-        const description = await loadSharing(session, item.url).then(
-          (snapshot) => accessSummary(snapshot, session.webId),
-          () => "Access unknown",
-        );
-        toast("Link copied", { description });
+        const snapshot = await loadSharing(session, item.url).catch(() => undefined);
+        // 04-drive §4.13: a link nobody else can open offers Share straight away.
+        // Sharing is requiresOnline (04-drive §6): offline, the toast offers no Share.
+        if (
+          snapshot &&
+          rules.canShare(item) &&
+          !snapshot.contentsDiffer &&
+          isPrivate(snapshot.state, session.webId) &&
+          navigator.onLine !== false
+        )
+          toast("Link copied", {
+            description: "Only you can open this link",
+            action: {
+              label: "Share",
+              onClick: () => {
+                if (navigator.onLine === false) toast.error("Sharing needs a connection");
+                else openDialog({ kind: "share", item });
+              },
+            },
+          });
+        else
+          toast("Link copied", {
+            description: snapshot ? accessSummary(snapshot, session.webId) : "Access unknown",
+          });
       } catch {
         toast.error("Couldn't copy the link");
       }
     },
-    [session],
+    [session, openDialog, rules],
+  );
+  const copyLink = useCallback(
+    async (item: DriveItem) => whenItemKnown(item, copyLinkKnown),
+    [whenItemKnown, copyLinkKnown],
   );
 
-  const toggleStar = useCallback(
-    (items: readonly DriveItem[]) => {
+  const toggleStarKnown = useCallback(
+    (rows: readonly DriveItem[]) => {
+      const items = rows.map(subjectOf);
       const allStarred = items.every((item) => starred.has(item.url));
       updatePrefs((current) => {
         const next = new Set(current.starred);
@@ -614,16 +954,88 @@ export function useDriveActions() {
     },
     [starred, updatePrefs],
   );
+  const toggleStar = useCallback(
+    (rows: readonly DriveItem[]) => void whenKnown(rows, toggleStarKnown),
+    [whenKnown, toggleStarKnown],
+  );
 
-  const move = useCallback(
-    async (items: readonly DriveItem[], target: string, { undoable = true } = {}) => {
-      if (
-        !isOwnStorage(target, session.storageUrl) ||
-        items.some((item) => !isOwnStorage(item.url, session.storageUrl))
-      )
-        return;
-      const pending = toast.loading(
-        items.length === 1 ? `Moving ${items[0]?.name}…` : `Moving ${items.length} items…`,
+  const colours = prefs.colours;
+  const setFolderColour = useCallback(
+    (items: readonly DriveItem[], colour: FolderColour | undefined) =>
+      updatePrefs((current) =>
+        withFolderColour(
+          current,
+          items.map((item) => item.url),
+          colour,
+        ),
+      ),
+    [updatePrefs],
+  );
+
+  /** Put moved or renamed items back, each only while it is still the version that was moved. */
+  const undoMoves = useCallback(
+    async (moved: readonly CompletedMove[], what: "move" | "rename") => {
+      const failed: string[] = [];
+      let accessError: DriveAccessError | undefined;
+      const restored: { from: string; to: string }[] = [];
+      leavingOf(client).back(moved.map(({ from }) => from));
+      for (const { from, to, identity } of moved) {
+        try {
+          if (!identity?.etag) throw new Error("No validator for Undo");
+          await moveWithValidator(
+            {
+              storageUrl: session.storageUrl,
+              fetch: session.fetch,
+              webId: session.webId,
+              onProtectionChange: invalidate,
+              onPrivateFolder: (url) =>
+                toast(`${nameOf(url)} was restored as private`, {
+                  description:
+                    "Its original access was unknown. Only you can access this folder and new files in it.",
+                }),
+              ...(client.confirmAccess ? { confirmAccess: client.confirmAccess } : {}),
+            },
+            to,
+            from,
+            identity.etag,
+            identity.tree,
+            identity.verifyHeaders,
+          );
+          restored.push({ from: to, to: from });
+          retargetDetails([{ from: to, to: from }]);
+        } catch (error) {
+          if (error instanceof DriveAccessError) accessError = error;
+          if (recoveryLocations(error).length)
+            reportFailure(error, `Couldn't undo ${what}`, client, invalidate);
+          failed.push(nameOf(from));
+        } finally {
+          invalidate(to);
+          invalidate(from);
+        }
+      }
+      if (restored.length > 0) {
+        updatePrefs((current) => repointPrefs(current, restored));
+        await followHistory(restored);
+      }
+      if (failed.length > 0)
+        toast.error(
+          accessError
+            ? accessError.message
+            : `This ${what} cannot be safely undone: ${failed.join(", ")}`,
+        );
+      return failed.length === 0;
+    },
+    [client, invalidate, session, updatePrefs, retargetDetails, followHistory],
+  );
+
+  const moveListed = useCallback(
+    async (
+      items: readonly DriveItem[],
+      target: string,
+      { undoable, keepBoth, filed }: { undoable: boolean; keepBoth: boolean; filed: () => void },
+    ) => {
+      const transfer = showTransfer(
+        items.length === 1 ? `Moving ${items[0]?.name}` : `Moving ${items.length} items`,
       );
       const urls = items.map((item) => item.url);
       const result = await refreshAfter(
@@ -633,216 +1045,661 @@ export function useDriveActions() {
           ...urls,
           ...items.map((item) => childUrl(target, nameOf(item.url), item.kind === "folder")),
         ],
-        (tracked) => moveItems(tracked, items, target),
-        (result) => retargetDetails(result.done),
-      );
-      toast.dismiss(pending);
+        (tracked) => moveItems(tracked, items, target, { keepBoth, signal: transfer.watch.signal }),
+        (result) => {
+          leavingOf(client).back(result.done.map(({ to }) => to));
+          retargetDetails(result.done);
+        },
+        transfer.watch,
+      ).finally(transfer.end);
+      const failures = result.failed.filter(({ error }) => !wasCancelled(error));
+      if (transfer.cancelled() && result.done.length === 0 && failures.length === 0)
+        toast("Nothing was moved");
+      await followHistory(result.done);
       // A star follows the item; leaving it on the old URL would star a replacement.
-      updatePrefs((current) => ({
-        ...current,
-        starred: repointStarred(current.starred, result.done),
-      }));
-      if (result.failed.length > 0) {
+      updatePrefs((current) => repointPrefs(current, result.done));
+      const label = folderLabel(target, driveRoot);
+      if (failures.length > 0) {
         if (result.done.length > 0)
           toast.error(`Moved ${result.done.length} of ${items.length} items`);
-        for (const { error } of result.failed)
-          reportFailure(error, "Couldn't move", client, invalidate);
+        const taken = failures.filter(({ url, error }) =>
+          isNameTaken(error, childUrl(target, nameOf(url), url.endsWith("/"))),
+        );
+        for (const failure of failures)
+          if (!taken.includes(failure))
+            reportFailure(failure.error, "Couldn't move", client, invalidate);
+        // Nothing was moved or replaced: the person chooses whether to keep both.
+        const waiting = items.filter((item) => taken.some(({ url }) => url === item.url));
+        const [only] = waiting;
+        if (only)
+          toast.error(
+            waiting.length === 1
+              ? `${label} already has ${nameOf(only.url)}`
+              : `${label} already has ${waiting.length} of these names`,
+            {
+              action: {
+                label: "Keep both",
+                onClick: () =>
+                  void moveRef.current?.(waiting, target, { undoable, keepBoth: true }),
+              },
+            },
+          );
       }
       if (result.done.length === 0) return result;
-      // An unreadable/absent validator makes Undo fail closed for that item.
       const undo = result.done;
-      const canUndo =
-        undoable &&
-        undo.every(
-          ({ identity }) =>
-            identity.etag &&
-            !identity.etag.startsWith("W/") &&
-            (!identity.url.endsWith("/") || identity.tree !== undefined),
-        );
-      const label = folderLabel(target, driveRoot);
+      const canUndo = undoable && undo.every(({ identity }) => canReverse(identity));
+      // A bookmark can enter a shared folder through Move to or drag and drop.
+      // Include only completed moves, using the actual destination after Keep both.
+      const pointers = new Map(items.filter((item) => item.target).map((item) => [item.url, item]));
+      const added: FolderDocument[] = [];
+      for (const { from, to } of result.done) {
+        const item = pointers.get(from);
+        if (!item?.target || !isShortcut(to)) continue;
+        const app = appOfDocument(item.target, session.storageUrl);
+        if (app) added.push({ url: item.target, app, name: item.name, shortcut: to });
+      }
+      if (added.length) await offerPlacement(session, target, added, { moved: true });
       const first = result.done[0];
       const message =
         result.done.length === 1 && first
-          ? `Moved ${nameOf(first.from)} to ${label}`
+          ? `Moved ${pointers.get(first.from)?.name ?? nameOf(first.from)} to ${label}`
           : `Moved ${result.done.length} items to ${label}`;
-      toast.success(message, {
-        ...(canUndo
+      const stopped = result.failed.length - failures.length;
+      offerUndo(
+        stopped ? `${message}. ${countWasnt(stopped)} moved` : message,
+        canUndo ? () => undoMoves(undo, "move") : undefined,
+        {
+          show: toast.success,
+        },
+      );
+      if (canUndo) filed();
+      return result;
+    },
+    [
+      client,
+      driveRoot,
+      invalidate,
+      updatePrefs,
+      retargetDetails,
+      followHistory,
+      session,
+      undoMoves,
+      offerUndo,
+    ],
+  );
+  const move = useCallback(
+    async (
+      items: readonly DriveItem[],
+      target: string,
+      { undoable = true, keepBoth = false } = {},
+    ) => {
+      if (!rules.canMove(items)) return void toast.error(rules.whyNotMove(items));
+      if (!rules.canAddTo(target)) return void toast.error("Items can't be moved here from Drive");
+      return leavingOf(client).run(
+        items,
+        (filed) => moveListed(items, target, { undoable, keepBoth, filed }),
+        (result) => result.done.map(({ from }) => from),
+        { undoable },
+      );
+    },
+    [client, rules, moveListed],
+  );
+  const moveRef = useRef<typeof move>(undefined);
+  useLayoutEffect(() => {
+    moveRef.current = move;
+  }, [move]);
+
+  /** A document's name is its title, which its app changes. */
+  const retitle = useCallback(
+    async (
+      item: DriveItem,
+      app: ManagedApp,
+      title: string,
+      { undoing = false } = {},
+    ): Promise<boolean> => {
+      const { url } = subjectOf(item);
+      const transfer = showTransfer(`Renaming ${item.name}`, QUIET_MS, { stoppable: false });
+      try {
+        const { renameDocument } = await import("./document-work");
+        await renameDocument(session, app, url, title);
+        noteTitle(client, url, title);
+        if (!undoing)
+          offerUndo(
+            `Renamed to ${title}`,
+            () => retitle({ ...item, name: title }, app, item.name, { undoing: true }),
+            { show: toast.success },
+          );
+        return true;
+      } catch (error) {
+        toast.error(errorMessage(error, "Couldn't rename"));
+        return false;
+      } finally {
+        transfer.end();
+        invalidate(url);
+        if (item.url !== url) invalidate(item.url);
+      }
+    },
+    [client, session, invalidate, offerUndo],
+  );
+
+  const renameKnown = useCallback(
+    async (item: DriveItem, name: string, onRefused: (message: string) => void = toast.error) => {
+      const app = managedBy(item, session.storageUrl);
+      if (app) return (await retitle(item, app, name.trim())) ? item.url : undefined;
+      if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
+      let transfer: TransferProgress | undefined;
+      try {
+        let identity: MoveResult | undefined;
+        transfer = item.kind === "folder" ? showTransfer(`Renaming ${item.name}`) : undefined;
+        const url = await refreshAfter(
+          client,
+          invalidate,
+          [item.url],
+          (tracked) =>
+            renameItem(tracked, item, name, (moved) => {
+              identity = moved;
+            }),
+          (url) => retargetDetails([{ from: item.url, to: url }]),
+          transfer?.watch,
+        );
+        if (url !== item.url) {
+          await followHistory([{ from: item.url, to: url }]);
+          updatePrefs((current) => repointPrefs(current, [{ from: item.url, to: url }]));
+          const undo = identity && canReverse(identity) ? identity : undefined;
+          const message = `Renamed to ${nameOf(url)}`;
+          if (undo)
+            offerUndo(
+              message,
+              () => undoMoves([{ from: item.url, to: url, identity: undo }], "rename"),
+              { show: toast.success },
+            );
+          else toast.success(message);
+        }
+        return url;
+      } catch (error) {
+        const parent = parentOf(item.url);
+        if (wasCancelled(error)) toast(`${item.name} keeps its name`);
+        else if (
+          parent &&
+          isNameTaken(error, childUrl(parent, name.trim(), item.kind === "folder"))
+        )
+          onRefused(`There is already an item named ${name.trim()} here`);
+        else if (deletionPending(error) || error instanceof DrivePartialFailureError)
+          reportFailure(error, "Couldn't rename", client, invalidate);
+        else onRefused(errorMessage(error, "Couldn't rename"));
+        return undefined;
+      } finally {
+        transfer?.end();
+      }
+    },
+    [
+      client,
+      session.storageUrl,
+      invalidate,
+      updatePrefs,
+      rules,
+      retitle,
+      retargetDetails,
+      followHistory,
+      undoMoves,
+      offerUndo,
+    ],
+  );
+  const rename = useCallback(
+    async (row: DriveItem, name: string, onRefused?: (message: string) => void) =>
+      whenItemKnown(row, (item) => renameKnown(item, name, onRefused)),
+    [whenItemKnown, renameKnown],
+  );
+
+  /** Put documents into a folder. They stay in their apps; the folder shows them too. */
+  const place = useCallback(
+    async (items: readonly DriveItem[], folder: string, { quiet = false, undo = false } = {}) => {
+      if (!rules.canAddTo(folder)) return void toast.error("Items can't be added here from Drive");
+      const placed: string[] = [];
+      const added: FolderDocument[] = [];
+      let already = 0;
+      let failure: unknown;
+      for (const item of items) {
+        try {
+          const url = item.target ?? item.url;
+          const made = await placeDocument(client, folder, { url, title: item.name });
+          if (made.already) already += 1;
+          else {
+            placed.push(made.url);
+            const app = appOfDocument(url, session.storageUrl);
+            if (app) added.push({ url, app, name: item.name, shortcut: made.url });
+          }
+          leavingOf(client).back([made.url]);
+          invalidate(made.url);
+        } catch (error) {
+          failure ??= error;
+        }
+      }
+      if (failure !== undefined)
+        toast.error(errorMessage(failure, `Couldn't add to ${folderLabel(folder, driveRoot)}`));
+      if (failure !== undefined && placed.length + already === 0) return undefined;
+      const [first] = items;
+      const label = folderLabel(folder, driveRoot);
+      // This also runs for a quiet copy or a new spreadsheet or presentation, before
+      // navigation takes the person out of Drive. Existing shortcuts don't invite anyone.
+      // Undo just restores the pointer. It must leave the previous sharing alone.
+      if (!undo) await offerPlacement(session, folder, added);
+      if (quiet || !first || placed.length + already === 0) return placed;
+      if (placed.length === 0)
+        toast(`${label} already has ${items.length === 1 ? first.name : "them"}`);
+      else
+        toast.success(
+          placed.length === 1 && items.length === 1
+            ? `Added ${first.name} to ${label}`
+            : `Added ${placed.length} documents to ${label}`,
+        );
+      return placed;
+    },
+    [client, rules, driveRoot, invalidate, session],
+  );
+
+  /** A new spreadsheet or presentation, in this folder when there is one. Answers its page. */
+  const createDocument = useCallback(
+    async (app: Exclude<ManagedApp, "docs">, folder: string | undefined) => {
+      const what = documentNoun(app).toLowerCase();
+      const note = toast.loading(`Creating your ${what}…`);
+      try {
+        const work = await import("./document-work");
+        const url = await work.createDocument(session, app);
+        invalidate(url);
+        toast.dismiss(note);
+        if (folder)
+          await place([{ url, name: `Untitled ${what}`, kind: "file", app }], folder, {
+            quiet: true,
+          });
+        if (session.active?.() !== false && mayLeavePreview()) router.push(documentHref(app, url));
+      } catch (error) {
+        toast.error(errorMessage(error, `Couldn't create this ${what}`));
+      } finally {
+        toast.dismiss(note);
+      }
+    },
+    [session, invalidate, place, mayLeavePreview, router],
+  );
+
+  const copyItems = useCallback(
+    (items: readonly DriveItem[]) => {
+      if (!rules.canMove(items)) return void toast.error(rules.whyNotMove(items));
+      copyDriveItems(client, items);
+      const [first] = items;
+      toast(items.length === 1 && first ? `Copied ${first.name}` : `Copied ${items.length} items`, {
+        description: "Paste in any of your folders to make a copy",
+      });
+    },
+    [client, rules],
+  );
+
+  /** A copy keeps its source's access, wherever it lands, so say when others can open it. */
+  const noteSharedCopies = useCallback(
+    async (urls: readonly string[]) => {
+      const shared = (
+        await mapConcurrent(urls, async (url) => {
+          try {
+            const { state, contentsDiffer } = await loadSharing(session, url);
+            return contentsDiffer || !isPrivate(state, session.webId) ? [url] : [];
+          } catch {
+            // The copy was made. Not knowing who can open it is no reason to report a failure.
+            return [];
+          }
+        })
+      ).flat();
+      const [url] = shared;
+      if (!url) return;
+      const one = shared.length === 1;
+      toast(one ? `${nameOf(url)} is shared` : `${shared.length} of the copies are shared`, {
+        description: `People who can open the ${one ? "original" : "originals"} can open the ${one ? "copy" : "copies"} too.`,
+        duration: 8000,
+        ...(one
           ? {
               action: {
-                label: "Undo",
-                onClick: async () => {
-                  const failed: string[] = [];
-                  let accessError: DriveAccessError | undefined;
-                  const restored: { from: string; to: string }[] = [];
-                  for (const { from, to, identity } of undo) {
-                    try {
-                      if (!identity?.etag) throw new Error("No validator for Undo");
-                      await moveWithValidator(
-                        {
-                          storageUrl: session.storageUrl,
-                          fetch: session.fetch,
-                          webId: session.webId,
-                          onProtectionChange: invalidate,
-                          onPrivateFolder: (url) =>
-                            toast(`${nameOf(url)} was restored as private`, {
-                              description:
-                                "Its original access was unknown. Only you can access this folder and new files in it.",
-                            }),
-                          ...(client.confirmAccess ? { confirmAccess: client.confirmAccess } : {}),
-                        },
-                        to,
-                        from,
-                        identity.etag,
-                        identity.tree,
-                        identity.verifyHeaders,
-                      );
-                      restored.push({ from: to, to: from });
-                      retargetDetails([{ from: to, to: from }]);
-                    } catch (error) {
-                      if (error instanceof DriveAccessError) accessError = error;
-                      if (recoveryLocations(error).length)
-                        reportFailure(error, "Couldn't undo move", client, invalidate);
-                      failed.push(nameOf(from));
-                    } finally {
-                      invalidate(to);
-                      invalidate(from);
-                    }
-                  }
-                  if (restored.length > 0)
-                    updatePrefs((current) => ({
-                      ...current,
-                      starred: repointStarred(current.starred, restored),
-                    }));
-                  if (failed.length > 0)
-                    toast.error(
-                      accessError
-                        ? accessError.message
-                        : `This move cannot be safely undone: ${failed.join(", ")}`,
-                    );
-                },
+                label: "Change access",
+                onClick: () =>
+                  share({ url, name: nameOf(url), kind: url.endsWith("/") ? "folder" : "file" }),
               },
             }
           : {}),
       });
-      return result;
     },
-    [client, driveRoot, invalidate, session, updatePrefs, retargetDetails],
+    [session, share],
   );
 
-  const rename = useCallback(
-    async (item: DriveItem, name: string) => {
-      if (!isOwnStorage(item.url, session.storageUrl)) return;
+  const copyManaged = useCallback(
+    async (item: DriveItem, app: ManagedApp, into?: string, quiet = false) => {
+      const transfer = showTransfer(`Copying ${item.name}`, 0, { stoppable: false });
+      try {
+        const work = await import("./document-work");
+        const { url, title, missing } = await work.copyDocument(
+          session,
+          app,
+          subjectOf(item).url,
+          item.name,
+        );
+        invalidate(url);
+        const folder = into ?? (item.target ? parentOf(item.url) : undefined);
+        const row = folder
+          ? (await place([{ url, name: title, kind: "file", app }], folder, { quiet: true }))?.[0]
+          : undefined;
+        const lost = folder !== undefined && row === undefined;
+        const said = lost
+          ? `Copied ${item.name}, but the copy isn't in ${folderLabel(folder, driveRoot)}`
+          : `Copied ${item.name}`;
+        if (quiet && !lost && !missing) return row ?? url;
+        toast.success(said, {
+          action: { label: "Open", onClick: () => router.push(documentHref(app, url)) },
+          ...(missing
+            ? {
+                description: `${missing === 1 ? "1 picture" : `${missing} pictures`} couldn't be copied and may stop showing.`,
+              }
+            : {}),
+        });
+        return row ?? url;
+      } catch (error) {
+        toast.error(errorMessage(error, "Couldn't make a copy"));
+        return undefined;
+      } finally {
+        transfer.end();
+      }
+    },
+    [session, driveRoot, invalidate, place, router],
+  );
+
+  const makeCopyKnown = useCallback(
+    async (item: DriveItem, folder?: string, { quiet = false } = {}) => {
+      const app = managedBy(item, session.storageUrl);
+      if (folder && !rules.canAddTo(folder))
+        return void toast.error("Items can't be pasted here from Drive");
+      if (app) return copyManaged(item, app, folder, quiet);
+      // A note is copied in Notes. Here the other folder shows it too.
+      if (item.target && folder) return (await place([item], folder, { quiet }))?.[0];
+      if (!rules.canMove([item])) return void toast.error(rules.whyNotMove([item]));
+      // A folder is copied file by file, which can take a while.
+      const transfer = showTransfer(`Copying ${item.name}`, item.kind === "folder" ? 0 : QUIET_MS);
       try {
         const url = await refreshAfter(
           client,
           invalidate,
           [item.url],
-          (tracked) => renameItem(tracked, item, name),
-          (url) => retargetDetails([{ from: item.url, to: url }]),
+          (tracked) => (folder ? copyItem(tracked, item, folder) : copyItem(tracked, item)),
+          undefined,
+          transfer.watch,
         );
-        if (url !== item.url) {
-          updatePrefs((current) => ({
-            ...current,
-            starred: repointStarred(current.starred, [{ from: item.url, to: url }]),
-          }));
-          toast.success(`Renamed to ${nameOf(url)}`);
+        // It may have the name of something that was just deleted.
+        leavingOf(client).back([url]);
+        if (!quiet) {
+          toast.success(`Created ${nameOf(url)}`);
+          void noteSharedCopies([url]);
         }
         return url;
       } catch (error) {
-        reportFailure(error, "Couldn't rename", client, invalidate);
+        if (wasCancelled(error)) toast(`${item.name} wasn't copied`);
+        else reportFailure(error, "Couldn't make a copy", client, invalidate);
         return undefined;
+      } finally {
+        transfer.end();
       }
     },
-    [client, invalidate, updatePrefs, session.storageUrl, retargetDetails],
+    [client, session.storageUrl, invalidate, rules, noteSharedCopies, copyManaged, place],
+  );
+  const makeCopy = useCallback(
+    async (row: DriveItem, folder?: string, options?: { quiet?: boolean }) =>
+      whenItemKnown(row, (item) => makeCopyKnown(item, folder, options)),
+    [whenItemKnown, makeCopyKnown],
   );
 
-  const makeCopy = useCallback(
-    async (item: DriveItem) => {
-      if (!isOwnStorage(item.url, session.storageUrl)) return;
-      try {
-        const url = await refreshAfter(client, invalidate, [item.url], (tracked) =>
-          copyItem(tracked, item),
-        );
-        toast.success(`Created ${nameOf(url)}`);
-        return url;
-      } catch (error) {
-        reportFailure(error, "Couldn't make a copy", client, invalidate);
-        return undefined;
+  /**
+   * Cmd/Ctrl+V after Cmd/Ctrl+C (04-drive §8): copy each copied file and folder into `folder`,
+   * one at a time so every copy sees the names the earlier ones took.
+   */
+  const pasteCopies = useCallback(
+    async (items: readonly DriveItem[], folder: string) => {
+      const copyable = items.filter(
+        (item) => rules.canMove([item]) && !(item.kind === "folder" && folder.startsWith(item.url)),
+      );
+      const created: string[] = [];
+      for (const item of copyable) {
+        const url = await makeCopy(item, folder, { quiet: copyable.length > 1 });
+        if (url) created.push(url);
       }
+      if (copyable.length > 1 && created.length > 0)
+        toast.success(created.length === 1 ? "Pasted 1 item" : `Pasted ${created.length} items`);
+      if (copyable.length > 1) void noteSharedCopies(created.filter((url) => !isShortcut(url)));
+      const skipped = items.length - copyable.length;
+      if (skipped > 0)
+        toast(skipped === 1 ? "1 item wasn't pasted" : `${skipped} items weren't pasted`, {
+          description:
+            "Other people's items, documents from other apps and a folder into itself can't be pasted.",
+        });
+      return created;
     },
-    [client, invalidate, session.storageUrl],
+    [makeCopy, rules, noteSharedCopies],
   );
 
   const newFolder = useCallback(
-    async (parent: string, name: string) => {
-      if (!isOwnStorage(parent, session.storageUrl)) return;
+    async (parent: string, name: string, onTaken: (message: string) => void = toast.error) => {
+      if (!rules.canAddTo(parent))
+        return void toast.error("A folder can't be made here from Drive");
       try {
-        const url = await createFolder(client, parent, name);
-        invalidate(url);
-        toast.success(`Created ${nameOf(url)}`);
+        let queued = false;
+        const url = await createFolder(
+          client,
+          parent,
+          name,
+          storage
+            ? {
+                storage,
+                onQueued: () => {
+                  queued = true;
+                },
+              }
+            : undefined,
+        );
+        leavingOf(client).back([url]);
+        if (queued) toast.success("Saved on this device. It will sync when you're back online.");
+        else {
+          invalidate(url);
+          toast.success(`Created ${nameOf(url)}`);
+        }
         return url;
       } catch (error) {
-        reportFailure(error, "Couldn't create the folder", client, invalidate);
+        // A create never overwrites, so the pod refuses a taken name as it does a changed item.
+        if (isNameTaken(error, childUrl(parent, name.trim(), true)))
+          onTaken(`There is already a folder named ${name.trim()} here`);
+        else reportFailure(error, "Couldn't create the folder", client, invalidate);
         return undefined;
       }
     },
-    [client, invalidate, session.storageUrl],
+    [client, invalidate, rules, storage],
   );
 
   const restore = useCallback(
-    async (entries: readonly TrashEntry[]) => {
+    async (entries: readonly TrashEntry[], quiet = false) => {
       if (!driveRoot) return;
+      // What shows a document in the folders comes back with it.
+      const shown = entries.flatMap(({ original }) => [
+        ...(leavingOf(client).standIns.get(original) ?? []),
+      ]);
+      leavingOf(client).back([...entries.map((entry) => entry.original), ...shown]);
+      const transfer = showTransfer(
+        wholesIn(entries).length === 1
+          ? `Restoring ${wholesIn(entries)[0]?.name}`
+          : `Restoring ${wholesIn(entries).length} items`,
+        QUIET_MS,
+        { stoppable: false },
+      );
+      const isDeck = ({ original }: TrashEntry) =>
+        managedBy({ url: original }, session.storageUrl) === "slides";
       try {
+        // Otherwise it could still be closing what is shared again as soon as it is back.
+        if (entries.some(isDeck)) await leavingOf(client).closing;
         const result = await refreshAfter(
           client,
           invalidate,
           entries.flatMap((entry) => [entry.url, entry.original]),
-          (tracked) => restoreItems(tracked, driveRoot, entries),
+          async (tracked) => {
+            const { app, server } = splitTrashEntries(entries, trashFolderOf(driveRoot));
+            const empty = { done: [], failed: [] };
+            const fromServer = server.length
+              ? await discoverStorageServices(session).then(({ trashBatch }) =>
+                  trashBatch ? restoreOnServer(trashBatch(), server) : unavailable<never>(server),
+                )
+              : empty;
+            const fromApp =
+              app.length || !server.length ? await restoreItems(tracked, driveRoot, app) : empty;
+            return mergeBatches<{ entry: TrashEntry; url: string; renamed: boolean }>(
+              fromApp,
+              fromServer,
+            );
+          },
           (result) =>
             retargetDetails(result.done.map(({ entry, url }) => ({ from: entry.url, to: url }))),
         );
-        for (const warning of result.warnings ?? [])
-          toast.error(errorMessage(warning, warning.message));
-        const first = result.done[0];
+        // On LWS the server restores under a new identifier: refresh where it landed (L7).
+        for (const { entry, url } of result.done) if (url !== entry.original) invalidate(url);
+        for (const url of shown) invalidate(url);
+        tellWarnings(result);
+        await followHistory(result.done.map(({ entry, url }) => ({ from: entry.url, to: url })));
+        // Restoring half of a document brings the other half, which is no second item.
+        const wholes = new Set(wholesIn(result.done.map(({ entry }) => entry)));
+        const back = result.done.filter(({ entry }) => wholes.has(entry));
+        const first = back[0];
         for (const { error } of result.failed)
-          reportFailure(error, "Couldn't restore", client, invalidate);
-        if (first && result.done.length === 1) {
-          toast.success(
-            first.renamed ? `Restored as ${nameOf(first.url)}` : `Restored ${first.entry.name}`,
+          reportFailure(error, "Couldn't restore. Try again in a moment.", client, invalidate);
+        // Quiet: who asked says so itself, except that something has another name now.
+        const said = quiet && !result.done.some(({ renamed }) => renamed);
+        const decks = back.filter(({ entry }) => isDeck(entry)).length;
+        // A presentation's pictures were made private with it, so it doesn't come back shared.
+        if (decks > 0 && (said || back.length > 1))
+          toast(
+            decks === 1
+              ? "The presentation is only yours now"
+              : "The presentations are only yours now",
+            {
+              description: `Share ${decks === 1 ? "it" : "them"} again to let others in.`,
+            },
           );
-        } else if (result.done.length > 1) toast.success(`Restored ${result.done.length} items`);
+        if (said) return result;
+        if (first && back.length === 1) {
+          const name = entries.find(({ url }) => url === first.entry.url)?.name ?? first.entry.name;
+          const message =
+            first.renamed && !documentApp({ url: first.url, kind: "file" }, session.storageUrl)
+              ? `Restored as ${nameOf(first.url)}`
+              : `Restored ${name}`;
+          if (isDeck(first.entry))
+            toast.success(message, {
+              description: "Only you can open it. Share it again to let others in.",
+            });
+          else toast.success(message);
+        } else if (back.length > 1) toast.success(`Restored ${back.length} items`);
         return result;
       } catch (error) {
-        reportFailure(error, "Couldn't restore", client, invalidate);
+        reportFailure(error, "Couldn't restore. Try again in a moment.", client, invalidate);
         return undefined;
+      } finally {
+        transfer.end();
       }
     },
-    [client, driveRoot, invalidate, retargetDetails],
+    [client, driveRoot, invalidate, retargetDetails, followHistory, session],
   );
 
-  const trash = useCallback(
-    async (items: readonly DriveItem[]) => {
-      if (
-        !driveRoot ||
-        items.length === 0 ||
-        items.some((item) => !isOwnStorage(item.url, session.storageUrl))
-      )
-        return;
-      try {
-        items = await Promise.all(
-          items.map(async (item) =>
-            item.etag !== undefined ? item : { ...item, ...(await client.stat(item.url)) },
+  /** Lets nobody else open what belongs to deleted presentations. The page asks before it closes. */
+  const closeDecks = useCallback(
+    (decks: readonly { url: string; name: string }[]) => {
+      if (decks.length === 0) return;
+      const leaving = leavingOf(client);
+      hold(1);
+      leaving.closing = Promise.all([
+        import("./document-work").then(({ closeDeleted }) => closeDeleted(session, decks)),
+        leaving.closing,
+      ])
+        .then(() => undefined)
+        .catch((error) =>
+          reportFailure(
+            error,
+            "People you shared the presentation with may still be able to open its pictures and comments",
+            client,
+            invalidate,
           ),
+        )
+        .finally(() => hold(-1));
+    },
+    [client, session, invalidate],
+  );
+
+  /** Answers with the addresses that are gone. */
+  const trashListed = useCallback(
+    async (rows: readonly DriveItem[], filed: () => void): Promise<readonly string[]> => {
+      if (!driveRoot) return [];
+      let gone: readonly string[] = [];
+      let items = rows;
+      /** What goes along with a document, and isn't counted or named. */
+      const along = new Set<string>();
+      const transfer = showTransfer(
+        items.length === 1 ? `Deleting ${items[0]?.name}` : `Deleting ${items.length} items`,
+        QUIET_MS,
+      );
+      try {
+        items = await until(
+          Promise.all(
+            items.map(async (item): Promise<DriveItem[]> => {
+              const app = managedBy(item, session.storageUrl);
+              if (app === "docs") {
+                const { wholeDocument } = await import("./document-work");
+                const whole = await wholeDocument(client, session, item);
+                for (const { url } of whole.slice(1)) along.add(url);
+                return whole;
+              }
+              if (item.etag !== undefined) return [item];
+              const found = await client.stat(item.url);
+              // The storage knows a document's file name, and the listing its title.
+              return [{ ...item, ...found, ...(app ? { name: item.name } : {}) }];
+            }),
+          ).then((all) => all.flat()),
+          transfer.watch.signal,
         );
         const result = await refreshAfter(
           client,
           invalidate,
           [...items.map((item) => item.url), trashFolderOf(driveRoot)],
-          (tracked) => trashItems(tracked, driveRoot, items, { webId: session.webId }),
+          async (tracked) => {
+            // The storage's own TrashService when it has one (04-drive §6 `trash`).
+            const services = await discoverStorageServices(session);
+            // Before keeping the item itself, Drive asks once more about a trash it couldn't reach.
+            const { trash: server } = services.failed
+              ? await discoverStorageServices(session)
+              : services;
+            return server
+              ? trashOnServer(tracked, server, items, { webId: session.webId })
+              : trashItems(tracked, driveRoot, items, {
+                  webId: session.webId,
+                  signal: transfer.watch.signal,
+                });
+          },
+          undefined,
+          transfer.watch,
         );
-        for (const warning of result.warnings ?? [])
-          toast.error(errorMessage(warning, warning.message));
+        transfer.end();
+        gone = result.done.map((entry) => entry.original);
+        const done = result.done.filter((entry) => !along.has(entry.original));
+        const decks = done.filter(
+          ({ original }) => managedBy({ url: original }, session.storageUrl) === "slides",
+        );
+        closeDecks(decks.map(({ original, name }) => ({ url: original, name })));
+        // A new file at the old URL must not inherit this history; it stays with the trashed copy.
+        await followHistory(result.done.map((entry) => ({ from: entry.original, to: entry.url })));
+        tellWarnings(result);
+        const stopped = result.failed.filter(({ error }) => wasCancelled(error));
+        const first = done[0] ?? result.done[0];
+        if (!first && stopped[0])
+          toast(
+            `${stopped.length === 1 ? `${nameOf(stopped[0].url)} wasn't` : countWasnt(stopped.length)} deleted`,
+          );
         for (const { url, error: failure } of result.failed) {
+          if (wasCancelled(failure)) continue;
           if (failure instanceof DriveAccessError && !deletionPending(failure)) {
             toast.error(errorMessage(failure), {
               action: {
@@ -854,26 +1711,125 @@ export function useDriveActions() {
                   }),
               },
             });
-          } else reportFailure(failure, "Couldn't move to trash", client, invalidate);
+          } else
+            reportFailure(failure, "Couldn't delete. Try again in a moment.", client, invalidate);
         }
-        const first = result.done[0];
-        if (!first) return;
-        toast(
-          result.done.length === 1
-            ? `Moved ${first.name} to trash`
-            : `Moved ${result.done.length} items to trash`,
+        if (!first) return gone;
+        const message =
+          done.length <= 1 ? `Deleted '${first.name}'` : `Deleted ${done.length} items`;
+        offerUndo(
+          stopped.length ? `${message}. ${countWasnt(stopped.length)} deleted` : message,
+          result.warnings?.length
+            ? undefined
+            : async ({ quiet }) => {
+                const back = await restore(result.done, quiet);
+                return back?.failed.length === 0;
+              },
           {
-            duration: 8000,
-            ...(!result.warnings?.length
-              ? { action: { label: "Undo", onClick: () => void restore(result.done) } }
-              : {}),
+            description: items.some((item) => isCheckedTag(item.etag))
+              ? explainCheckedMove()
+              : undefined,
           },
         );
+        if (!result.warnings?.length) filed();
       } catch (error) {
-        toast.error(errorMessage(error, "Couldn't move to trash"));
+        if (wasCancelled(error)) toast("Nothing was deleted");
+        else toast.error(errorMessage(error, "Couldn't delete. Try again in a moment."));
+      } finally {
+        transfer.end();
       }
+      return gone;
     },
-    [client, driveRoot, invalidate, restore, session.webId, session.storageUrl, openDialog],
+    [
+      client,
+      driveRoot,
+      invalidate,
+      restore,
+      session,
+      openDialog,
+      followHistory,
+      offerUndo,
+      closeDecks,
+    ],
+  );
+
+  const trashKnown = useCallback(
+    async (rows: readonly DriveItem[]) => {
+      if (!driveRoot || rows.length === 0) return;
+      if (!rules.canDelete(rows)) return void toast.error(rules.whyNotDelete(rows));
+      // A document in a folder is the document itself. The file that put it there stays behind,
+      // out of sight, so that the document is in the folder again when it comes back.
+      const items = [
+        ...new Map(
+          rows
+            .map((row) => (managedBy(row, session.storageUrl) ? subjectOf(row) : row))
+            .map((item) => [item.url, item]),
+        ).values(),
+      ];
+      const shortcuts = rows.filter((row) => !items.some(({ url }) => url === row.url));
+      const { standIns } = leavingOf(client);
+      for (const { url, target } of shortcuts)
+        if (target) standIns.set(target, (standIns.get(target) ?? new Set()).add(url));
+      await leavingOf(client).run(
+        [...items, ...shortcuts],
+        (filed) => trashListed(items, filed),
+        (gone) => [
+          ...gone,
+          ...shortcuts.flatMap(({ url, target }) => (target && gone.includes(target) ? [url] : [])),
+        ],
+      );
+      // Their folder has to notice that what they stand for is gone.
+      for (const { url } of shortcuts) invalidate(url);
+    },
+    [client, driveRoot, session.storageUrl, rules, trashListed, invalidate],
+  );
+  const trash = useCallback(
+    async (rows: readonly DriveItem[]) => whenKnown(rows, trashKnown),
+    [whenKnown, trashKnown],
+  );
+
+  /** Take a document out of a folder. It stays in its app, and in any other folder. */
+  const unplace = useCallback(
+    async (items: readonly DriveItem[]) => {
+      const placed = items.filter((item) => item.target);
+      const [first] = placed;
+      if (!first || !rules.canMove(placed)) return;
+      const folder = folderLabel(parentOf(first.url) ?? first.url, driveRoot);
+      const removed: DriveItem[] = [];
+      const back = async () => {
+        const results = await Promise.all(
+          removed.map((item) =>
+            place([item], parentOf(item.url) as string, { quiet: true, undo: true }),
+          ),
+        );
+        return results.every((made) => made !== undefined);
+      };
+      await leavingOf(client).run(
+        placed,
+        async (filed) => {
+          const gone: string[] = [];
+          for (const item of placed) {
+            try {
+              await removePlacement(client, item);
+              gone.push(item.url);
+              removed.push(item);
+            } catch (error) {
+              reportFailure(error, `Couldn't remove ${item.name}`, client, invalidate);
+            } finally {
+              invalidate(item.url);
+            }
+          }
+          if (gone.length > 0) {
+            const what = removed.length === 1 ? removed[0]?.name : `${removed.length} documents`;
+            offerUndo(`Removed ${what} from ${folder}`, back);
+            filed();
+          }
+          return gone;
+        },
+        (gone) => gone,
+      );
+    },
+    [client, driveRoot, invalidate, offerUndo, place, rules],
   );
 
   const removeForever = useCallback(
@@ -883,10 +1839,21 @@ export function useDriveActions() {
         client,
         invalidate,
         entries.map((entry) => entry.url),
-        (tracked) => deleteForever(tracked, driveRoot, entries),
+        async (tracked): Promise<BatchResult<TrashEntry>> => {
+          const { app, server } = splitTrashEntries(entries, trashFolderOf(driveRoot));
+          const empty = { done: [], failed: [] };
+          const fromServer = server.length
+            ? await discoverStorageServices(session).then(({ trashBatch }) =>
+                trashBatch ? purgeOnServer(trashBatch(), server) : unavailable<TrashEntry>(server),
+              )
+            : empty;
+          const fromApp =
+            app.length || !server.length ? await deleteForever(tracked, driveRoot, app) : empty;
+          return mergeBatches(fromApp, fromServer);
+        },
       );
-      for (const warning of result.warnings ?? [])
-        toast.error(errorMessage(warning, warning.message));
+      tellWarnings(result);
+      await forgetHistory(result.done.map((entry) => entry.url));
       if (result.done.length) {
         const absent = await confirmedAbsent(
           client,
@@ -895,16 +1862,16 @@ export function useDriveActions() {
         updatePrefs((prefs) => pruneDeleted(prefs, absent));
       }
       for (const { error } of result.failed)
-        reportFailure(error, "Couldn't delete", client, invalidate);
+        reportFailure(error, "Couldn't delete. Try again in a moment.", client, invalidate);
       if (result.done.length > 0) toast.success("Deleted for ever");
       return result;
     },
-    [client, driveRoot, invalidate, updatePrefs],
+    [client, driveRoot, invalidate, updatePrefs, forgetHistory, session],
   );
 
   const removeSourcesForever = useCallback(
     async (items: readonly DriveItem[]) => {
-      if (items.some((item) => !isOwnStorage(item.url, session.storageUrl))) return;
+      if (!rules.canDelete(items)) return void toast.error(rules.whyNotDelete(items));
       const done: DriveItem[] = [];
       for (const item of items) {
         try {
@@ -919,11 +1886,13 @@ export function useDriveActions() {
           });
           done.push(item);
         } catch (error) {
-          reportFailure(error, "Couldn't delete", client, invalidate);
+          reportFailure(error, "Couldn't delete. Try again in a moment.", client, invalidate);
         } finally {
           invalidate(item.url);
         }
       }
+      closeDecks(done.filter((item) => managedBy(item, session.storageUrl) === "slides"));
+      await forgetHistory(done.map(({ url }) => url));
       if (done.length) {
         const absent = await confirmedAbsent(
           client,
@@ -934,19 +1903,29 @@ export function useDriveActions() {
       }
       return { done };
     },
-    [client, invalidate, session.storageUrl, updatePrefs],
+    [client, session.storageUrl, invalidate, rules, updatePrefs, forgetHistory, closeDecks],
   );
 
   return {
     starred,
+    isStarred,
+    colours,
+    setFolderColour,
     open,
     download,
+    downloadZip,
     copyLink,
+    share,
     toggleStar,
     move,
     rename,
+    copyItems,
     makeCopy,
+    pasteCopies,
     newFolder,
+    place,
+    unplace,
+    createDocument,
     trash,
     restore,
     removeForever,

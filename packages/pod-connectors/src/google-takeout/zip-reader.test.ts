@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { deflateSync, strToU8, Zip, ZipDeflate, ZipPassThrough, zipSync } from "fflate";
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ImportFile } from "../core/file-import.js";
 import {
   InflationBudget,
@@ -468,4 +468,103 @@ it("marks nested overlaps and duplicate names independently of entry data", asyn
 });
 it("rejects ZIP64 entries on another disk", async () => {
   await expect(zipDirectory(fixture({ zip64: true, disk: 1 }).file)).rejects.toThrow(/Multi-disk/);
+});
+
+it.each([
+  `Takeout/${"x".repeat(4096)}.txt`,
+  `Takeout/${"deep/".repeat(17)}a.txt`,
+  "Takeout//a.txt",
+  "Takeout/ /a.txt",
+  "Takeout/a\u009f.txt",
+  "",
+  "Takeout/Drive/a%2fb.txt",
+  "Takeout/Drive/a%2Fb.txt",
+  "Takeout/Drive/a%5cb.txt",
+  "Takeout/Drive/a%5Cb.txt",
+  "C:Takeout/a.txt",
+  "c:/Takeout/a.txt",
+  "/Takeout/a.txt",
+  "//server/a.txt",
+  "Takeout/../a.txt",
+  "Takeout/%ff/%2e%2e/a.txt",
+  "Takeout/%2e%2e/a.txt",
+  "Takeout/.%2E/a.txt",
+  "Takeout/./a.txt",
+  "Takeout/a\\b.txt",
+  "Takeout/a\u0000.txt",
+  "Takeout/a\u001f.txt",
+  "Takeout/a\u007f.txt",
+  "Takeout/a%00.txt",
+  "Takeout/a%0a.txt",
+  "Takeout/a%7f.txt",
+  "%43%3aTakeout/a.txt",
+])("rejects unsafe ZIP name before dispatch: %j", async (name) => {
+  const file = memory(zipSync({ [name]: strToU8("untrusted") }));
+  const entries = await zipDirectory(file);
+  expect(entries[0]?.invalid).toBe("unsafe-entry-path");
+  const entry = vi.fn(discard),
+    skip = vi.fn();
+  await readZip(file, { entry, skip }, entries);
+  expect(entry).not.toHaveBeenCalled();
+  expect(skip).toHaveBeenCalledWith(name, "unsafe-entry-path");
+});
+
+it("accepts undecodable percent escapes and 16 components below Takeout/", async () => {
+  const deep = `Takeout/${Array.from({ length: 16 }, (_, i) => `d${i}`).join("/")}`;
+  const entries = await zipDirectory(
+    memory(zipSync({ "Takeout/100%ab.txt": strToU8("a"), [deep]: strToU8("b") })),
+  );
+  expect(entries.map((entry) => entry.invalid)).toEqual([undefined, undefined]);
+  const tooDeep = `${deep}/x`;
+  const rejected = await zipDirectory(memory(zipSync({ [tooDeep]: strToU8("c") })));
+  expect(rejected[0]?.invalid).toBe("unsafe-entry-path");
+});
+
+it("retains safe Unicode and percent-encoded filenames and directory entries", async () => {
+  const entries = await zipDirectory(
+    memory(
+      zipSync({
+        "Takeout/": new Uint8Array(),
+        "Takeout/Drive/caf%C3%A9.txt": strToU8("ok"),
+        "Takeout/Drive/é.txt": strToU8("ok"),
+        "Takeout/Drive/100% complete.txt": strToU8("ok"),
+        "Takeout/Drive/percent%zz.txt": strToU8("ok"),
+      }),
+    ),
+  );
+  expect(entries.map((entry) => entry.invalid)).toEqual([
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
+describe("member names that are not UTF-8", () => {
+  /** A ZIP whose names are ASCII, with some letters replaced in both headers. */
+  function named(files: Record<string, string>, bytes: Readonly<Record<string, number>>) {
+    const zip = zipSync(
+      Object.fromEntries(Object.entries(files).map(([name, text]) => [name, strToU8(text)])),
+      { level: 0 },
+    );
+    return memory(zip.map((byte) => bytes[String.fromCharCode(byte)] ?? byte));
+  }
+  it("are read in the ZIP format's own code page instead of failing the archive", async () => {
+    const entries = await zipDirectory(named({ "uml~ut.csv": "a", "b.csv": "b" }, { "~": 0x84 }));
+    expect(entries.map(({ name, invalid }) => [name, invalid])).toEqual([
+      ["umläut.csv", undefined],
+      ["b.csv", undefined],
+    ]);
+  });
+  it("still go through every check of the path, and of names used twice", async () => {
+    const invalid = async (files: Record<string, string>, bytes: Record<string, number>) =>
+      (await zipDirectory(named(files, bytes))).map((entry) => entry.invalid);
+    expect(await invalid({ "../~.csv": "a" }, { "~": 0x84 })).toEqual(["unsafe-entry-path"]);
+    expect(await invalid({ "a/~/b.csv": "a" }, { "~": 0xff })).toEqual(["unsafe-entry-path"]);
+    expect(await invalid({ "~.csv": "a", "^.csv": "b" }, { "~": 0x84, "^": 0x84 })).toEqual([
+      "duplicate-entry",
+      "duplicate-entry",
+    ]);
+  });
 });

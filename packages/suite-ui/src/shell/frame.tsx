@@ -3,8 +3,10 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -13,6 +15,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { DetailsPane, type DetailsPaneProps } from "./details-pane.js";
+import { useShellNames } from "./names.js";
 import { SidebarNav, type SidebarNavProps } from "./navigation.js";
 import {
   isShellShortcut,
@@ -26,15 +29,21 @@ import { TopBar, type TopBarProps } from "./top-bar.js";
 const desktopQuery = "(min-width: 1024px)";
 const desktopSnapshot = () => window.matchMedia(desktopQuery).matches;
 const serverSnapshot = () => false;
+type Pane = "sidebar" | "details";
+/** The button in the top bar that opens a pane, whatever language its name is in. */
+const toggleOf = (pane: Pane) => `[data-slot="top-bar-${pane}-toggle"]`;
 
 export interface ShellFrameProps {
   pageTitle: string;
   topBar: Omit<TopBarProps, "sidebarToggle" | "detailsToggle">;
-  sidebar: SidebarNavProps;
-  details?: Omit<DetailsPaneProps, "onClose"> & {
+  /** Pass null for pages without app navigation. */
+  sidebar: SidebarNavProps | null;
+  details?: Omit<DetailsPaneProps, "onClose" | "heading"> & {
     /** Controlled visibility; when omitted, the shell preference owns visibility. */
     open?: boolean;
     onOpenChange?: (open: boolean) => void;
+    /** Where focus goes when the pane closes; defaults to the pane's toggle. */
+    returnFocus?: RefObject<HTMLElement | null>;
   };
   /** Supply AppRail / BottomTabBar; their app registration belongs to the shell app. */
   rail: ReactNode;
@@ -44,11 +53,22 @@ export interface ShellFrameProps {
   children: ReactNode;
   /** Root layouts may supply the suite-wide skip link instead. */
   skipLink?: boolean;
+  /** False when the host names the document itself, so a page's own title is not replaced. */
+  ownsTitle?: boolean;
   /**
    * Single-character `[` / `]` pane shortcuts (WCAG 2.1.4). Hosts with a "turn off
    * single-key shortcuts" setting pass false; the toggle buttons stay. Default true.
    */
   characterShortcuts?: boolean;
+  /** The app on screen, exposed as `data-app` for app-scoped layout rules. */
+  app?: string;
+  /**
+   * Who renders the page's one h1. "frame" (default) prints `pageTitle` above the content.
+   * "content" leaves it to the page, whose own heading would otherwise repeat it.
+   */
+  heading?: "frame" | "content";
+  /** Drop main's padding for apps that lay out their own edges (grids, editors, players). */
+  flush?: boolean;
 }
 
 /** Owns the page's one h1, main scroll container, landmarks and responsive overlays. */
@@ -63,21 +83,27 @@ export function ShellFrame({
   onPreferencesChange,
   children,
   skipLink = true,
+  ownsTitle = true,
   characterShortcuts = true,
+  app,
+  heading = "frame",
+  flush = false,
 }: ShellFrameProps) {
+  const t = useT();
+  const names = useShellNames();
   const frame = useRef<HTMLDivElement>(null);
   const sidebarRegion = useRef<HTMLDivElement>(null);
   const detailsRegion = useRef<HTMLDivElement>(null);
-  const breakpointFocus = useRef<string | null>(null);
+  const breakpointFocus = useRef<Pane | null>(null);
   const subscribe = useCallback((listener: () => void) => {
     const media = window.matchMedia(desktopQuery);
     const onChange = () => {
       // Capture focus before React removes the desktop content on a narrow viewport.
       breakpointFocus.current = !desktopSnapshot()
         ? sidebarRegion.current?.contains(document.activeElement)
-          ? "Toggle sidebar"
+          ? "sidebar"
           : detailsRegion.current?.contains(document.activeElement)
-            ? "Toggle details pane"
+            ? "details"
             : null
         : null;
       listener();
@@ -88,7 +114,13 @@ export function ShellFrame({
   const desktop = useSyncExternalStore(subscribe, desktopSnapshot, serverSnapshot);
   const sidebarId = useId();
   const detailsId = useId();
-  const sidebarOpen = preferences.sidebarOpen ?? desktop;
+  const sidebarOpen = sidebar !== null && (preferences.sidebarOpen ?? desktop);
+  const {
+    returnFocus: detailsReturnFocus,
+    open: _open,
+    onOpenChange: _onOpenChange,
+    ...detailsContent
+  } = details ?? ({ title: "" } as NonNullable<ShellFrameProps["details"]>);
   const detailsOpen = Boolean(details) && (details?.open ?? preferences.detailsOpen ?? desktop);
   // Below 1024px the regions are modal sheets, so at most one can be active. Saved
   // preferences may still say both are open (chosen on a wide viewport); the
@@ -105,6 +137,10 @@ export function ShellFrame({
           : null;
   const sidebarExpanded = desktop ? sidebarOpen : narrowSheet === "sidebar";
   const detailsExpanded = desktop ? detailsOpen : narrowSheet === "details";
+  // A drawer the person closed (Escape, overlay, close button, toggle) returns focus to its
+  // toggle. One closed by navigation (a link inside it, or the app on a route change) sends focus
+  // to the new page instead, so keyboard users are not pulled back to the toggle (#620 F2).
+  const drawerClosedByPerson = useRef(false);
   const setSidebar = (open: boolean) => {
     if (!desktop && detailsOpen) details?.onOpenChange?.(false);
     onPreferencesChange({
@@ -114,6 +150,8 @@ export function ShellFrame({
     });
   };
   const setDetails = (open: boolean) => {
+    // Swapping the drawer for the details sheet is the person's choice, not navigation.
+    if (!desktop && sidebarOpen) drawerClosedByPerson.current = true;
     details?.onOpenChange?.(open);
     onPreferencesChange({
       ...preferences,
@@ -121,13 +159,23 @@ export function ShellFrame({
       ...(!desktop && sidebarOpen ? { sidebarOpen: false } : {}),
     });
   };
-  const toggleSidebar = () => setSidebar(!sidebarExpanded);
+  const toggleSidebar = () => {
+    drawerClosedByPerson.current = sidebarExpanded;
+    setSidebar(!sidebarExpanded);
+  };
   const toggleDetails = () => setDetails(!detailsExpanded);
   const restoreFocus = useCallback(
-    (label: string) =>
-      frame.current?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.focus(),
+    (pane: Pane) => frame.current?.querySelector<HTMLElement>(toggleOf(pane))?.focus(),
     [],
   );
+
+  /** The opener may have left the page with the item it opened; main is the last resort. */
+  const restoreDetailsFocus = useCallback(() => {
+    const opener = detailsReturnFocus?.current;
+    if (opener?.isConnected) return opener.focus();
+    const toggle = frame.current?.querySelector<HTMLElement>(toggleOf("details"));
+    (toggle ?? frame.current?.querySelector<HTMLElement>("#main-content"))?.focus();
+  }, [detailsReturnFocus]);
 
   useLayoutEffect(() => {
     const previousFocus = breakpointFocus.current;
@@ -138,19 +186,21 @@ export function ShellFrame({
       return;
     }
     if (!sidebarOpen && sidebarRegion.current?.contains(document.activeElement))
-      restoreFocus("Toggle sidebar");
+      restoreFocus("sidebar");
     if (!detailsOpen && detailsRegion.current?.contains(document.activeElement))
-      restoreFocus("Toggle details pane");
+      restoreFocus("details");
   }, [desktop, sidebarOpen, detailsOpen, narrowSheet, restoreFocus]);
 
   useEffect(() => {
+    if (!ownsTitle) return;
     document.title = shellDocumentTitle(pageTitle, topBar.appName);
-  }, [pageTitle, topBar.appName]);
+  }, [ownsTitle, pageTitle, topBar.appName]);
 
   useEffect(() => {
     if (!characterShortcuts) return;
     const onKey = (event: KeyboardEvent) => {
       if (!isShellShortcut(event, event.target)) return;
+      if (event.key === "[" && !sidebar) return;
       // Other dialogs/editors own their keyboard paths; only our shell sheets opt in.
       const dialog =
         event.target instanceof Element
@@ -169,31 +219,38 @@ export function ShellFrame({
     <div
       ref={frame}
       className="suite-shell"
+      data-app={app}
       data-sidebar-open={desktop && sidebarOpen}
       data-details-open={desktop && detailsOpen}
     >
       {skipLink && (
         <a className="suite-skip-link" href="#main-content">
-          Skip to main content
+          {t("shell.skip")}
         </a>
       )}
       <div className="suite-rail-slot">{rail}</div>
-      <div
-        ref={sidebarRegion}
-        id={desktop ? sidebarId : undefined}
-        className="suite-sidebar-slot"
-        hidden={!desktop || !sidebarOpen}
-      >
-        {desktop && <SidebarNav {...sidebar} />}
-      </div>
+      {sidebar && (
+        <div
+          ref={sidebarRegion}
+          id={desktop ? sidebarId : undefined}
+          className="suite-sidebar-slot"
+          hidden={!desktop || !sidebarOpen}
+        >
+          {desktop && <SidebarNav {...sidebar} />}
+        </div>
+      )}
       <TopBar
         {...topBar}
-        sidebarToggle={{
-          open: sidebarExpanded,
-          controls: sidebarId,
-          onToggle: toggleSidebar,
-          keyShortcut: characterShortcuts,
-        }}
+        {...(sidebar
+          ? {
+              sidebarToggle: {
+                open: sidebarExpanded,
+                controls: sidebarId,
+                onToggle: toggleSidebar,
+                keyShortcut: characterShortcuts,
+              },
+            }
+          : {})}
         {...(details
           ? {
               detailsToggle: {
@@ -209,9 +266,12 @@ export function ShellFrame({
         id="main-content"
         tabIndex={-1}
         className="suite-main"
-        aria-labelledby="suite-page-title"
+        data-flush={flush ? "" : undefined}
+        {...(heading === "frame"
+          ? { "aria-labelledby": "suite-page-title" }
+          : { "aria-label": pageTitle })}
       >
-        <h1 id="suite-page-title">{pageTitle}</h1>
+        {heading === "frame" && <h1 id="suite-page-title">{pageTitle}</h1>}
         {children}
       </main>
       {/* biome-ignore lint/a11y/noStaticElementInteractions: Escape bubbles from the pane's own controls. */}
@@ -226,15 +286,15 @@ export function ShellFrame({
           if (!desktop || !shouldClosePaneOnEscape(event.nativeEvent, event.target)) return;
           event.preventDefault();
           setDetails(false);
-          restoreFocus("Toggle details pane");
+          restoreDetailsFocus();
         }}
       >
         {desktop && details && (
           <DetailsPane
-            {...details}
+            {...detailsContent}
             onClose={() => {
               setDetails(false);
-              restoreFocus("Toggle details pane");
+              restoreDetailsFocus();
             }}
           />
         )}
@@ -242,32 +302,43 @@ export function ShellFrame({
       <div className="suite-tabbar-slot">{tabBar}</div>
       {!desktop && (
         <>
-          <ShellSheet
-            id={sidebarId}
-            open={narrowSheet === "sidebar"}
-            onOpenChange={setSidebar}
-            side="left"
-            title={sidebar.label}
-            restoreFocus={() => restoreFocus("Toggle sidebar")}
-          >
-            <SidebarNav
-              {...sidebar}
-              onNavigate={() => {
-                sidebar.onNavigate?.();
-                setSidebar(false);
+          {sidebar && (
+            <ShellSheet
+              id={sidebarId}
+              open={narrowSheet === "sidebar"}
+              onOpenChange={(open) => {
+                drawerClosedByPerson.current = !open;
+                setSidebar(open);
               }}
-            />
-          </ShellSheet>
+              side="left"
+              title={sidebar.label}
+              restoreFocus={() => {
+                if (drawerClosedByPerson.current) restoreFocus("sidebar");
+                else frame.current?.querySelector<HTMLElement>("#main-content")?.focus();
+                drawerClosedByPerson.current = false;
+              }}
+            >
+              <SidebarNav
+                {...sidebar}
+                onNavigate={() => {
+                  sidebar.onNavigate?.();
+                  setSidebar(false);
+                }}
+              />
+            </ShellSheet>
+          )}
           {details && (
             <ShellSheet
               id={detailsId}
               open={narrowSheet === "details"}
               onOpenChange={setDetails}
               side="right"
-              title="Details"
-              restoreFocus={() => restoreFocus("Toggle details pane")}
+              title={detailsContent.title || t("shell.details")}
+              closeLabel={names.close(t("shell.details"))}
+              bare={detailsContent.bare ?? false}
+              restoreFocus={restoreDetailsFocus}
             >
-              <DetailsPane {...details} />
+              <DetailsPane {...detailsContent} heading={false} />
             </ShellSheet>
           )}
         </>

@@ -18,6 +18,8 @@ import { UploadDock } from "../src/components/upload-dock.js";
 import type { UploadItem } from "../src/uploads/queue.js";
 import { uploadQueueReducer } from "../src/uploads/queue.js";
 
+const zoneOf = () => document.querySelector(".su-drop-zone") as HTMLElement;
+
 const noop = () => {};
 const controls = { onPause: vi.fn(), onResume: vi.fn(), onCancel: vi.fn(), onRetry: vi.fn() };
 const item = (status: UploadItem["status"]): UploadItem => ({
@@ -275,7 +277,7 @@ describe("DropZoneOverlay", () => {
       action.focus();
       const picker = screen.getByLabelText("Choose files");
       if (failure === "read") {
-        fireEvent.drop(screen.getByRole("region"), {
+        fireEvent.drop(zoneOf(), {
           dataTransfer: {
             types: ["Files"],
             files: [],
@@ -341,7 +343,7 @@ describe("DropZoneOverlay", () => {
     const outside = screen.getByRole("button", { name: "Search" });
     outside.focus();
     await act(async () => settle());
-    expect(screen.getByRole("region").getAttribute("aria-busy")).toBe("false");
+    expect(zoneOf().getAttribute("aria-busy")).toBe("false");
     expect(Boolean(screen.queryByRole("alert"))).toBe(outcome === "failure");
     expect(document.activeElement).toBe(outside);
   });
@@ -396,7 +398,7 @@ describe("DropZoneOverlay", () => {
     const action = screen.getByRole("button", { name: "Open folder" });
     action.focus();
     const file = new File(["a"], "one.txt");
-    fireEvent.drop(screen.getByRole("region"), {
+    fireEvent.drop(zoneOf(), {
       dataTransfer: {
         types: ["Files"],
         items: [{ kind: "file", getAsFile: () => file }],
@@ -477,7 +479,7 @@ describe("DropZoneOverlay", () => {
     await accessible(container);
     choose();
     expect(screen.getByRole("button", { name: "Selected 1" })).toBe(selected);
-    await waitFor(() => expect(screen.getByRole("region").getAttribute("aria-busy")).toBe("false"));
+    await waitFor(() => expect(zoneOf().getAttribute("aria-busy")).toBe("false"));
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("button", { name: "Selected 1" })).toBe(selected);
   });
@@ -488,7 +490,7 @@ describe("DropZoneOverlay", () => {
         <p>Nested</p>
       </DropZoneOverlay>,
     );
-    const zone = screen.getByRole("region");
+    const zone = zoneOf();
     const transfer = { dataTransfer: { types: ["Files"] } };
     fireEvent.dragEnter(zone, transfer);
     fireEvent.dragEnter(screen.getByText("Nested"), transfer);
@@ -501,7 +503,7 @@ describe("DropZoneOverlay", () => {
   });
   it("reports synchronous entry-capture failures", async () => {
     render(<DropZoneOverlay folderName="Projects" onFiles={noop} />);
-    fireEvent.drop(screen.getByRole("region"), {
+    fireEvent.drop(zoneOf(), {
       dataTransfer: {
         types: ["Files"],
         files: [],
@@ -525,7 +527,7 @@ describe("DropZoneOverlay", () => {
         <p>Folder content</p>
       </DropZoneOverlay>,
     );
-    const zone = screen.getByRole("region");
+    const zone = zoneOf();
     fireEvent.dragEnter(zone, { dataTransfer: { types: ["text/plain"] } });
     expect(container.querySelector(".su-drop-overlay")?.hasAttribute("hidden")).toBe(true);
     fireEvent.dragEnter(zone, { dataTransfer: { types: ["Files"] } });
@@ -559,7 +561,7 @@ describe("DropZoneOverlay", () => {
         }),
     );
     render(<DropZoneOverlay folderName="Projects" onFiles={onFiles} />);
-    const zone = screen.getByRole("region");
+    const zone = zoneOf();
     const file = new File(["a"], "one.txt");
     const dataTransfer = {
       types: ["Files"],
@@ -613,6 +615,32 @@ describe("PreviewPane", () => {
       "type",
       "application/pdf",
     );
+  });
+  it.each([
+    ["text/html", undefined],
+    ["text/html", "image/png"],
+    ["image/svg+xml", undefined],
+    ["text/html", "audio/mpeg"],
+  ])("publishes a %s file declared as %s under no active type", async (type, contentType) => {
+    render(
+      <PreviewPane
+        source={{ ...source(type, "<svg/>"), ...(contentType ? { contentType } : {}) }}
+      />,
+    );
+    const link = await screen.findByRole("link", { name: "Download Example" });
+    const types = vi.mocked(URL.createObjectURL).mock.calls.map(([blob]) => (blob as Blob).type);
+    const index = vi
+      .mocked(URL.createObjectURL)
+      .mock.results.findIndex((result) => result.value === link.getAttribute("href"));
+    expect(types[index]).toBe("application/octet-stream");
+    expect(types.filter((item) => /html|svg/.test(item))).toEqual([]);
+  });
+  it("shows SVG from an opaque data URL", async () => {
+    // jsdom's FileReader takes jsdom's own Blob only.
+    const blob = new Blob(["<svg/>"], { type: "image/svg+xml" });
+    render(<PreviewPane source={{ name: "Example", blob }} />);
+    const image = await screen.findByRole("img");
+    expect(image.getAttribute("src")).toMatch(/^data:image\/svg\+xml;base64,/);
   });
   it("pans an image with pointer capture", async () => {
     render(<PreviewPane source={source("image/png")} />);
@@ -670,7 +698,7 @@ describe("PreviewPane", () => {
       <PreviewPane
         source={source(
           "text/markdown",
-          "# Notes\n\n**Ready**\n\n<script>bad()</script>\n\n[bad](javascript:alert(1))\n\n![private](https://example.org/tracker.png)",
+          "# Notes\n\n**Ready**\n\n<script>bad()</script>\n\n[bad](javascript:alert(1))\n\n[Source](https://example.org/notes)\n\n![private](https://example.org/tracker.png)",
         )}
       />,
     );
@@ -679,6 +707,10 @@ describe("PreviewPane", () => {
     expect(container.querySelector("script")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull();
+    const link = screen.getByRole("link", { name: "Source" });
+    expect(link.getAttribute("href")).toBe("https://example.org/notes");
+    expect(link.hasAttribute("target")).toBe(false);
+    expect(link.hasAttribute("rel")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Show raw" }));
     expect(container.querySelector("pre")?.textContent).toContain("**Ready**");
     fireEvent.click(screen.getByRole("button", { name: "Show rendered" }));

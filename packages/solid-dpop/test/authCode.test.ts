@@ -5,7 +5,7 @@
  * stub transport. The live CSS exercise lives in test/live-authcode.test.ts.
  */
 
-import { loopbackFetch } from "./loopbackMock.js";
+import { failNextBind, loopbackFetch } from "./loopbackMock.js";
 
 vi.mock("node:http", async () => ({
   createServer: (await import("./loopbackMock.js")).createServer,
@@ -348,6 +348,27 @@ describe("registerClient (DCR, RFC 7591) + staticClient", () => {
 // ─────────────────────────────────────────── loopback listener ───────────────────────────────
 
 describe("startLoopbackListener (RFC 8252 loopback redirect)", () => {
+  it("rejects a failed local bind", async () => {
+    const failure = new Error("local port unavailable");
+    failNextBind(failure);
+    await expect(startLoopbackListener()).rejects.toBe(failure);
+  });
+
+  it("closing releases a pending wait and clears its timer", async () => {
+    vi.useFakeTimers();
+    try {
+      const listener = await startLoopbackListener();
+      const done = listener.waitForCode().catch((error: Error) => error);
+      await listener.close();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(await done).toMatchObject({ message: expect.stringContaining("listener_closed") });
+      await listener.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("binds 127.0.0.1 on an ephemeral port and resolves the code/state from the redirect", async () => {
     const listener = await startLoopbackListener("/callback", "xyz");
     try {

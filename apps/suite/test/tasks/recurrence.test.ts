@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 
+import "./en-gb-reader";
 import { RRule } from "rrule";
 import { describe, expect, it } from "vitest";
 import { NS, node, parse, SCHEMA, Store, serialize } from "../../src/apps/tasks/lib/model/rdf";

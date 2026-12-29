@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import { File, LockKeyhole, Search, WifiOff } from "lucide-react";
 import type { ReactNode } from "react";
 
@@ -8,6 +9,7 @@ export type EmptyVariant =
   | "filtered-empty"
   | "no-access"
   | "not-available-offline";
+export type AsyncHeadingLevel = 2 | 3 | 4;
 export interface EmptyStateProps {
   variant?: EmptyVariant;
   title?: string | undefined;
@@ -18,6 +20,8 @@ export interface EmptyStateProps {
   secondaryAction?: ReactNode;
   onClearFilters?: (() => void) | undefined;
   onRetry?: (() => void) | undefined;
+  /** Heading level of the title (default 2: it usually sits directly below the page heading). */
+  headingLevel?: AsyncHeadingLevel | undefined;
 }
 
 export function EmptyState({
@@ -30,7 +34,9 @@ export function EmptyState({
   secondaryAction,
   onClearFilters,
   onRetry,
+  headingLevel = 2,
 }: EmptyStateProps) {
+  const Heading = `h${headingLevel}` as const;
   const filtered = variant === "filtered-empty" || variant === "no-results";
   const offline = variant === "not-available-offline";
   const Icon = offline ? WifiOff : variant === "no-access" ? LockKeyhole : filtered ? Search : File;
@@ -51,7 +57,10 @@ export function EmptyState({
         ? "Reconnect to load this item."
         : variant === "no-access"
           ? "Request access or switch to another account."
-          : "Add a file to get started.");
+          : // Someone else's heading may not be about files.
+            title
+            ? undefined
+            : "Add a file to get started.");
   const action =
     primaryAction ??
     (filtered && onClearFilters ? (
@@ -68,8 +77,8 @@ export function EmptyState({
       <span className="suite-async-tile" aria-hidden="true">
         {icon ?? <Icon size={24} strokeWidth={1.5} aria-hidden="true" />}
       </span>
-      <h3>{heading}</h3>
-      <p>{description}</p>
+      <Heading>{heading}</Heading>
+      {description && <p>{description}</p>}
       {(action || secondaryAction) && (
         <div className="suite-async-actions">
           {action}

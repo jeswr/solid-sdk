@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3 Astra
 import { mkdir } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Locator, type Page, test } from "@playwright/test";
@@ -37,24 +38,77 @@ async function tabTo(page: Page, target: Locator, limit = 30) {
   }
   await expect(target).toBeFocused();
 }
-const alert = (page: Page) => page.getByRole("alert").filter({ hasText: /\S/ });
+// Next's route announcer is also role="alert" and gains text after a client navigation.
+const alert = (page: Page) =>
+  page
+    .getByRole("alert")
+    .filter({ hasText: /\S/ })
+    .and(page.locator(":not(#__next-route-announcer__)"));
 
-test("signup is hidden and redirects to sign-in when registration is off", async ({ page }) => {
+test("a language chosen on Welcome follows a new account through setup", async ({ page }) => {
+  await offerRegistration(page, ["account-id"]);
   await page.goto("/welcome");
-  await expect(page.getByRole("link", { name: "Sign in", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Create account", exact: true })).toHaveCount(0);
-  await page.goto("/signin");
-  await expect(page.getByRole("textbox", { name: "WebID", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
-  await page.goto("/signup");
-  await expect(page).toHaveURL(/\/signin\?signup=unavailable$/);
-  await expect(
-    page.getByRole("status").filter({
-      hasText: "Account creation isn't offered here yet — sign in with an existing account.",
-    }),
-  ).toBeVisible();
-  await expect(page.getByRole("link", { name: "Create an account" })).toHaveCount(0);
+  const picker = page.locator(".shell-language select");
+  await picker.selectOption("es");
+  await expect(page.locator("h1")).toHaveText("Tus datos son tuyos en todas las aplicaciones");
+  await page.getByRole("link", { name: "Crear cuenta", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("Crea tu cuenta");
+  await expect(page).toHaveTitle("Crea tu cuenta · Solid Suite");
+  await page.getByRole("button", { name: "Crear mi cuenta", exact: true }).click();
+  const name = page.locator("#signup-display-name");
+  await expect(name).toBeFocused();
+  await expect(page.locator("#signup-display-name-error")).toHaveText("Escribe tu nombre.");
+  await picker.selectOption("ar");
+  await expect(page.locator("html")).toHaveAttribute("dir", "rtl");
+  await expect(page.locator("#signup-display-name-error")).toHaveText("أدخل اسمك.");
+  await name.fill("سلمى");
+  await expect(name).toHaveAttribute("dir", "auto");
+  await page.locator("#signup-username").fill("salma");
+  await expect(page.locator("#signup-username")).toHaveAttribute("dir", "ltr");
+  await page.locator("#signup-password").fill("correct horse battery staple");
+  await page.getByRole("checkbox").check();
   await accessible(page);
+  await page.getByRole("button", { name: "إنشاء حسابي", exact: true }).click();
+  await expect(alert(page)).toHaveText("تعذّر إنشاء معرّف حسابك. حاول مرة أخرى.");
+  await page.getByRole("button", { name: "إعادة المحاولة", exact: true }).click();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  await expect(page.locator("h1")).toHaveText("هذه مساحتك الخاصة");
+  await page.getByRole("button", { name: "التالي", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("اختر ما يناسبك");
+  await expect(page).toHaveTitle("اختر ما يناسبك · Solid Suite");
+  await expect(page.locator("h1")).toBeFocused();
+  await page.getByRole("button", { name: "التالي", exact: true }).click();
+  await expect(page.locator("h1")).toHaveText("أضف بياناتك");
+  await accessible(page);
+});
+
+test("without a provider of its own, sign-up leads to one and back to first run", async ({
+  page,
+}, info) => {
+  await page.goto("/welcome");
+  await page.getByRole("link", { name: "Create account", exact: true }).click();
+  await expect(page).toHaveURL(/\/signup$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Get your pod");
+  const provider = page
+    .getByRole("list", { name: "Providers" })
+    .getByRole("link", { name: /solidcommunity\.net/ });
+  await expect(provider).toHaveAttribute("href", /^https:\/\/solidcommunity\.net\//);
+  await expect(provider).toHaveAttribute("target", "_blank");
+  // Inrupt's service is offered for signing in only, so one provider is left to choose.
+  await expect(page.getByRole("list", { name: "Providers" }).getByRole("link")).toHaveCount(1);
+  await capture(page, "signup-providers", info.project.name);
+  // The provider's own page is another site: only that it is opened matters here.
+  await page
+    .context()
+    .route("https://solidcommunity.net/**", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<title>Sign up</title>" }),
+    );
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), provider.click()]);
+  await tab.close();
+  await expect(page.getByRole("button", { name: "Sign in with solidcommunity.net" })).toBeEnabled();
+  await accessible(page);
+  await page.getByRole("button", { name: "Try it with a demo pod" }).click();
+  await expect(page).toHaveURL(/\/home$/);
 });
 
 test("signup creates an account, retries a failed step and reaches onboarding", async ({
@@ -70,19 +124,15 @@ test("signup creates an account, retries a failed step and reaches onboarding", 
 
   const username = page.getByRole("textbox", { name: "Username" });
   const status = page.locator("#signup-username-status");
-  const rules = page.getByRole("list", { name: "Username rules" });
-  await expect(rules.getByRole("listitem")).toHaveText([
-    "3–30 characters (not met yet)",
-    "Lowercase letters, numbers and hyphens only (not met yet)",
-    "Starts and ends with a letter or number (not met yet)",
-  ]);
+  // The username follows the name until the person writes their own; a taken one gets a number.
+  const name = page.getByRole("textbox", { name: "Your name" });
+  await name.fill("Alice");
+  await expect(username).toHaveValue("alice-2");
+  await expect(status).toHaveText("alice-2 is available.");
+  await name.fill("Sam River");
+  await expect(username).toHaveValue("sam-river");
   await username.fill("Sam");
   await expect(status).toHaveText("Use only lowercase letters, numbers and hyphens.");
-  await expect(rules.getByRole("listitem")).toHaveText([
-    "3–30 characters (met)",
-    "Lowercase letters, numbers and hyphens only (not met yet)",
-    "Starts and ends with a letter or number (not met yet)",
-  ]);
   await accessible(page);
   await username.fill("sam-");
   await expect(status).toHaveText("Start and end with a letter or number.");
@@ -94,10 +144,9 @@ test("signup creates an account, retries a failed step and reaches onboarding", 
   await expect(
     page.getByText("Your pod will be at https://sam-river.demo.example.org/"),
   ).toBeVisible();
-  await expect(
-    page.getByText("Your account ID: https://sam-river.demo.example.org/profile/card#me"),
-  ).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Display name" })).toHaveValue("Sam River");
+  await expect(name).toHaveValue("Sam River");
+  // The demo sends nothing anywhere, so it asks for no email address.
+  await expect(page.getByRole("textbox", { name: "Email" })).toHaveCount(0);
   // The demo provider offers no passkeys, so there is no method choice.
   await expect(page.getByRole("radio")).toHaveCount(0);
   await capture(page, "signup-available", info.project.name);
@@ -148,7 +197,7 @@ test("signup creates an account, retries a failed step and reaches onboarding", 
 test("a pod failure can go back to the form with the details kept", async ({ page }) => {
   await offerRegistration(page, ["pod"]);
   await page.goto("/signup");
-  await page.getByRole("textbox", { name: "Username" }).fill("rowan-vale");
+  await page.getByRole("textbox", { name: "Your name" }).fill("Rowan Vale");
   await expect(page.locator("#signup-username-status")).toHaveText("rowan-vale is available.");
   await page.getByLabel("Password", { exact: true }).fill("a quiet orchard at dusk");
   await page.getByRole("checkbox", { name: "I've read how my data is stored" }).check();
@@ -170,14 +219,11 @@ test("signup works with the keyboard alone", async ({ page }) => {
   await tabTo(page, create);
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/signup$/);
-  const username = page.getByRole("textbox", { name: "Username" });
-  await tabTo(page, username);
-  await page.keyboard.type("kit-moss");
+  await tabTo(page, page.getByRole("textbox", { name: "Your name" }));
+  await page.keyboard.type("Kit Moss");
   await expect(page.locator("#signup-username-status")).toHaveText("kit-moss is available.");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("textbox", { name: "Display name" })).toBeFocused();
-  await page.keyboard.press("ControlOrMeta+A");
-  await page.keyboard.type("Kit Moss");
+  await expect(page.getByRole("textbox", { name: "Username" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByLabel("Password", { exact: true })).toBeFocused();
   await page.keyboard.type("lantern meadow pebble rain");

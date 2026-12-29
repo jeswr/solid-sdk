@@ -64,12 +64,22 @@ constraints; everything else is prohibited or carries a duty of owner-confirmati
     duty) → send **only** on an explicit human confirm;
   - `prohibited` (an explicit ODRL prohibition) → **never** sent, even if confirmed.
 - **Fail-closed:** if the mandate is absent, unsigned, tampered, bound to a substituted policy, or
-  not issued by the owner, the executor **refuses ALL actions**.
+  not issued by the owner, the executor **refuses ALL actions**. So it does when the mandate names a
+  status list and no `resolveStatus` was given, or names more than one policy. A constraint, duty or
+  prohibition the evaluator cannot read, or whose value the proposal leaves out, never permits.
 - **The agent cannot rewrite its own mandate.** It holds no send tokens, and its only writable pod
   surface is the `proposals/` container — never the mandate (the OpenClaw failure mode the design
   rejects, §3.1).
 - Every autonomous action's PROV receipt references the mandate + the specific permit that authorized
   it; a confirmed action records the owner's confirmation as the authorizing basis.
+- **A confirmation counts only while nobody but the owner can write its container.** If someone else
+  can and the container holds anything, `writeConfirmation` refuses and changes nothing; an empty one it
+  closes to everyone but the owner. `resetConfirmations` deletes every record and folder and closes the
+  container; the owner then confirms again. If two devices make the very first confirmation at the same
+  moment, one can fail and ask for this reset. Do not repair the container's access control
+  by hand without emptying it: records left in it would then read as the owner's. For the same reason
+  never give another account Control of it: that account could write a record and then set owner-only
+  access itself, which this check cannot see.
 
 ### The default mandate, and loosening it
 
@@ -160,6 +170,26 @@ callers must inject `discoveryFetch` to enable writes.
 npm install            # ignore-scripts=true; @jeswr git deps ship committed dist
 npm run gate           # lint + typecheck + test + build + check:dist
 ```
+
+### Tests in a sandbox (listen and spawn)
+
+Some tests need a listening socket on 127.0.0.1 or a child process, which sandboxes often
+forbid (`EPERM`). The Vitest global setup (`src/test-support/capability-setup.ts`) probes both
+once per run. Each such test declares what it needs with `needs("listen")` or `needs("spawn")`
+from `src/test-support/requires.ts`. When the capability is missing, the test fails before it
+starts, with the probe's reason, for example
+`sandbox forbids listen: EPERM (listen EPERM: operation not permitted 127.0.0.1:0)`.
+The capability reporter then prints one summary of the probe result and every affected test.
+It also lists any other failure or unhandled error that hit a `listen`/`spawn` refusal during
+execution (an undeclared need, or a refusal the probe did not see).
+
+A missing capability fails the run. An operator who knowingly runs in a sandbox can set
+`AWP_TEST_SANDBOXED=1`. When the probe saw a permission denial (`EPERM` or `EACCES`), the
+affected tests are then recorded as skipped with the reason. Any other probe failure, such as
+a listener that never answers or a child that exits nonzero, still fails. The summary lists
+each skipped test as not run, so they must run elsewhere before the change is verified.
+Any value other than unset, empty or `1` is refused. A custom `--reporter` flag
+replaces the configured reporters and so drops the summary, but the per-test messages remain.
 
 GitHub-installable with no build step (committed `dist/`):
 

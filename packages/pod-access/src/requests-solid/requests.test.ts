@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import { parseRdf } from "@jeswr/fetch-rdf";
 import { DataFactory, Store } from "n3";
@@ -24,6 +25,7 @@ import {
   MAX_MEMBERS,
   MAX_NOTIFICATION_BYTES,
   RequestConflictError,
+  requestsInbox,
   UnsupportedAccessModelError,
 } from "./index.js";
 import { turtle, values } from "./rdf.js";
@@ -87,6 +89,18 @@ describe("bounded untrusted inbox", () => {
     expect(await listRequests({ ...options(pod), inbox: INBOX })).toHaveLength(1);
     await expect(
       listRequests({ ...options(pod), inbox: "https://evil.example/" }),
+    ).rejects.toThrow();
+  });
+
+  it("reports the inbox a listing resolves, so callers can pass it back", async () => {
+    const pod = buildPod();
+    expect(await requestsInbox(options(pod))).toBe(INBOX);
+    expect(await requestsInbox({ ...options(pod), inbox: `${POD}other/` })).toBe(`${POD}other/`);
+    expect(await requestsInbox({ ...options(pod), profile: new Store() })).toBeUndefined();
+    pod.delete(`${POD}profile/card`);
+    expect(await requestsInbox(options(pod))).toBeUndefined();
+    await expect(
+      requestsInbox({ ...options(pod), inbox: "https://evil.example/" }),
     ).rejects.toThrow();
   });
 
@@ -326,8 +340,12 @@ describe("decision state machine", () => {
       );
     expect(pod.log.slice(before).some(({ method }) => method === "PUT")).toBe(false);
     expect(await entry(pod)).toMatchObject({ status: "approving" });
-    // Retrying without choices finishes the pinned approval.
-    const result = await decide({ id: ID }, { approve: true }, options(pod));
+    // Retrying with the recorded expiry finishes the pinned approval.
+    const result = await decide(
+      { id: ID },
+      { approve: true, expiresAt: new Date("2028-01-01Z") },
+      options(pod),
+    );
     expect(result.status).toBe("approved");
     expect(pod.has(`${POD}contacts/new.ttl.acl`)).toBe(false);
     expect(pod.etag(result.receiptUrl)).toBe('"v1"');

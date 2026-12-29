@@ -9,7 +9,6 @@ import { Suspense, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, ExternalLink, Eye, Loader2, ShieldCheck, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { categoryById } from "@/lib/categories";
 import { deleteResource, nameFromUrl } from "@/lib/pod-data";
 import { ResourceDeleteError } from "@/lib/errors";
@@ -21,10 +20,14 @@ import { useResource } from "@/components/use-resource";
 import { ResourceViewer } from "@/components/resource-viewer";
 import { SharingPanel } from "@/components/sharing-panel";
 import { ErrorState } from "@/components/states";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Skeleton,
+  toast,
+} from "@jeswr/suite-ui";
 
 export function ItemView({ categoryId }: { categoryId: string }) {
   // useSearchParams requires a Suspense boundary in a prerendered page.

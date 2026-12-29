@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 import { assertSafeUrl, createGuardedFetch, SsrfError } from "@jeswr/guarded-fetch";
 import { describe, expect, it, vi } from "vitest";
@@ -21,6 +22,52 @@ function requestHeaders(call: { init: RequestInit } | undefined): Headers {
 }
 
 describe("fetchDav", () => {
+  it("reports malformed UTF-8 as an unreadable response", async () => {
+    const fetch = async () => new Response(Uint8Array.of(0xff));
+    await expect(fetchDav("https://example.org/", { fetch })).rejects.toMatchObject({
+      name: "DavFetchError",
+      status: 200,
+      cause: expect.any(TypeError),
+    });
+  });
+  it("wraps interrupted response streams with the response status and cause", async () => {
+    const cause = new Error("interrupted");
+    const fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(cause);
+          },
+        }),
+      );
+    await expect(fetchDav("https://example.org/", { fetch })).rejects.toMatchObject({
+      name: "DavFetchError",
+      status: 200,
+      cause,
+    });
+  });
+
+  it("cancels an oversized stream before collecting the rest", async () => {
+    const cancel = vi.fn();
+    const fetch = async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(8));
+            controller.enqueue(new Uint8Array(1));
+          },
+          pull(controller) {
+            controller.close();
+          },
+          cancel,
+        }),
+      );
+    await expect(fetchDav("https://example.org/", { fetch, maxBytes: 4 })).rejects.toThrow(
+      "exceeds",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("returns the raw DAV body from an endpoint", async () => {
     const { fetchFn } = textFetch(veventWithRrule);
     const text = await fetchDav("https://dav.example.com/cal/", { fetch: fetchFn });
@@ -182,7 +229,8 @@ describe("redirect handling (guarded-fetch re-validates + strips creds per hop)"
     }) as unknown as typeof globalThis.fetch;
     // deterministic public-IP resolver so host classification passes for the example hosts
     const dnsLookup = (async () => [{ address: "93.184.216.34", family: 4 }]) as never;
-    const guarded = createGuardedFetch({ fetch: fetcher, dnsLookup });
+    // Inert fixture transport: no socket or independent DNS lookup is opened.
+    const guarded = createGuardedFetch({ pinningFetch: fetcher, dnsLookup });
 
     const res = await guarded("https://origin-a.example/cal", {
       headers: { authorization: "Basic SECRETCREDS" },
@@ -201,7 +249,8 @@ describe("redirect handling (guarded-fetch re-validates + strips creds per hop)"
         headers: { location: "https://169.254.169.254/latest/meta-data/" },
       })) as unknown as typeof globalThis.fetch;
     const dnsLookup = (async () => [{ address: "93.184.216.34", family: 4 }]) as never;
-    const guarded = createGuardedFetch({ fetch: fetcher, dnsLookup });
+    // Inert fixture transport: no socket or independent DNS lookup is opened.
+    const guarded = createGuardedFetch({ pinningFetch: fetcher, dnsLookup });
     await expect(guarded("https://origin-a.example/cal")).rejects.toBeInstanceOf(SsrfError);
   });
 });

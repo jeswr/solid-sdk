@@ -1,17 +1,30 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5 (sst-1ihp)
 
 import { assertJsonBounds, canonicalJson, digestBytes, validateMessage } from "@jeswr/agent-model";
 import type { CarriageProfile, ChannelBinding } from "../binding.js";
 import { accountId, assertGrant } from "../direct/shared.js";
-import { summaryLines } from "../email/bodies.js";
+import { proseLines, summaryLines } from "../email/bodies.js";
 import { assertFooter, decodeEmailProposal } from "../email-mime.js";
 import { ChannelParseError, ProviderRejectedError } from "../errors.js";
 import { createOriginScopedFetch, type OriginFetchOptions } from "../origins.js";
 import { AGENT_FOOTER, DISCORD_FOOTER } from "../profiles.js";
 import { sendAttempt } from "../provider/attempt.js";
-import type { AccountRef, RenderableProposal, Wire } from "../types.js";
+import type {
+  AccountRef,
+  EnvelopeVerifier,
+  ProposalContext,
+  RenderableProposal,
+  Wire,
+} from "../types.js";
+import { preview } from "./preview.js";
 import { readJson, snowflake } from "./shared.js";
+
+const PREFIX = "Sent by a software agent.";
+function contentFits(text: string): boolean {
+  return text.length <= 2000 && !/[\p{Cc}\p{Cf}]/u.test(text.replaceAll("\n", ""));
+}
 
 export interface DiscordSendOptions {
   readonly account: AccountRef;
@@ -19,7 +32,7 @@ export interface DiscordSendOptions {
   readonly recipients: ReadonlyMap<string, string>;
   readonly footer?: string;
   /** Pure local verifier of the pinned signing key and intended audience. */
-  readonly verify: (compactJws: string) => Promise<unknown>;
+  readonly verify: EnvelopeVerifier;
   /** Load the signed proposal from the executor's local outbox, by the approved wire digest.
    * Discord carries no signed envelope, so it cannot be recovered from wire bytes. */
   readonly resolveProposal: (wire: Wire) => Promise<RenderableProposal>;
@@ -53,13 +66,13 @@ export function createDiscordSend(
     )
       throw new ChannelParseError("Discord message is expired or not yet valid");
   }
-  async function prepare(proposal: RenderableProposal) {
+  async function prepare(proposal: RenderableProposal, context: ProposalContext | undefined) {
     // Snapshot both the signed bytes and proposed content before an async verifier can yield.
     const compactJws = proposal.compactJws;
     const decoded = decodeEmailProposal(compactJws);
     assertJsonBounds(proposal.message);
     const proposed = canonicalJson(proposal.message);
-    const payload = await verify(compactJws);
+    const payload = await verify(compactJws, context);
     assertJsonBounds(payload);
     const result = validateMessage(payload);
     if (
@@ -71,8 +84,8 @@ export function createDiscordSend(
     const message = decoded.message;
     const channel = message.to && recipients.get(message.to.actor);
     if (!channel) throw new ChannelParseError("no pinned Discord recipient");
-    const content = ["Sent by a software agent.", ...summaryLines(message)].join("\n");
-    if (content.length > 2000 || /[\p{Cc}\p{Cf}]/u.test(content.replaceAll("\n", "")))
+    const content = [PREFIX, ...summaryLines(message)].join("\n");
+    if (!contentFits(content))
       throw new ChannelParseError("Discord content exceeds limit or contains controls");
     const body = {
       content,
@@ -86,13 +99,17 @@ export function createDiscordSend(
       "sha-256:".length,
     );
     const nonce = Buffer.from(identity, "hex").toString("base64url").slice(0, 25);
-    const bytes = canonicalJson({ ...body, nonce });
+    const request = { ...body, nonce };
+    // The wire names the channel beside the exact request body, so the approval preview
+    // shows where the message goes. Only `request` is posted.
+    const bytes = canonicalJson({ channel, request });
     if (Buffer.byteLength(bytes) > DISCORD_FOOTER.maxBytes)
       throw new ChannelParseError("Discord message exceeds local byte cap");
     return {
       wire: { bytes, mediaType: "application/json", digest: digestBytes(bytes) },
       message,
       channel,
+      request: canonicalJson(request),
     };
   }
   function snapshot(input: Wire): Wire {
@@ -111,17 +128,25 @@ export function createDiscordSend(
       throw new ChannelParseError("invalid Discord wire");
     return wire;
   }
-  async function render(proposal: RenderableProposal, carriage: CarriageProfile) {
+  async function render(
+    proposal: RenderableProposal,
+    carriage: CarriageProfile,
+    context?: ProposalContext,
+  ) {
     if (canonicalJson(carriage) !== canonicalJson(DISCORD_FOOTER))
       throw new ChannelParseError("unsupported Discord carriage");
-    return (await prepare(proposal)).wire;
+    return (await prepare(proposal, context)).wire;
   }
   return {
+    carriesProse(text) {
+      return contentFits([PREFIX, ...proseLines(text, "")].join("\n"));
+    },
     render,
-    async validate(wire, proposal) {
+    preview,
+    async validate(wire, proposal, context) {
       try {
         const copy = snapshot(wire);
-        const expected = await prepare(proposal);
+        const expected = await prepare(proposal, context);
         current(expected.message);
         return copy.bytes === expected.wire.bytes
           ? { ok: true }
@@ -136,7 +161,7 @@ export function createDiscordSend(
         if (accountId(io.account) !== account.id)
           throw new ProviderRejectedError("Discord account differs from configured bot");
         const copy = snapshot(wire);
-        const expected = await prepare(await resolveProposal(copy));
+        const expected = await prepare(await resolveProposal(copy), io.expected);
         if (expected.wire.bytes !== copy.bytes)
           throw new ChannelParseError("Discord wire differs from signed proposal");
         current(expected.message);
@@ -159,7 +184,7 @@ export function createDiscordSend(
               authorization: `Bot ${grant.accessToken}`,
               "content-type": "application/json",
             },
-            body: copy.bytes,
+            body: expected.request,
           },
         );
         if ([400, 401, 403, 404, 405, 413, 429].includes(response.status))

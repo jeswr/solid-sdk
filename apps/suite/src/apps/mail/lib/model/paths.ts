@@ -30,7 +30,7 @@ export function mailDocument(
   if (!id.trim()) throw new TypeError("Empty mail identifier");
   return new URL(documentSlug(kind, id), root).href;
 }
-/** A literal colon reserves system keys; custom label colons are escaped by pathId. */
+/** The `system%3A` prefix reserves system keys; custom label colons are escaped by pathId. */
 export function systemFolderDocument(root: string, id: string): string {
   return new URL(systemFolderSlug(id), root).href;
 }
@@ -40,4 +40,10 @@ export function attachmentUrl(storage: string, account: string, id: string, inde
     attachmentPath(account, id, index),
     storage.endsWith("/") ? storage : `${storage}/`,
   ).href;
+}
+/** The document that describes this subject. */
+export function documentOf(iri: string): string {
+  const url = new URL(iri);
+  url.hash = "";
+  return url.href;
 }

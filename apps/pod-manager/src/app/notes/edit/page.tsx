@@ -11,17 +11,19 @@ import { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronRight, Eye, Loader2, Pencil, Save, Trash2 } from "lucide-react";
-import { toast } from "sonner";
 import { notesStore, type Note } from "@/lib/notes";
 import { useStore, useItem } from "@/components/use-productivity";
 import { ErrorState } from "@/components/states";
 import { Markdown } from "@/components/markdown";
 import { ResourceWriteError } from "@/lib/errors";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Button,
+  Input,
+  Label,
+  Skeleton,
+  Textarea,
+  toast,
+} from "@jeswr/suite-ui";
 
 export default function NoteEditorPage() {
   // useSearchParams requires a Suspense boundary in a prerendered page.

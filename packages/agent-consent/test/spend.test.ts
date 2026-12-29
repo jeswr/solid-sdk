@@ -62,6 +62,15 @@ describe("money", () => {
     expect(isMoney({ minor: 1.5, currency: "USD" })).toBe(false);
     expect(isMoney({ minor: 1, currency: 5 })).toBe(false);
   });
+
+  it("uses the currency's precision for parsed and stored amounts", () => {
+    expect(money(123, "JPY")).toEqual({ minor: 123, currency: "JPY" });
+    expect(formatMoney({ minor: 123, currency: "JPY" })).toBe("123 JPY");
+    expect(() => money("123.1", "JPY")).toThrow(RangeError);
+    expect(money("12.345", "KWD")).toEqual({ minor: 12345, currency: "KWD" });
+    expect(formatMoney({ minor: 12340, currency: "KWD" })).toBe("12.340 KWD");
+    expect(() => money("12.3456", "KWD")).toThrow(RangeError);
+  });
 });
 
 describe("rules", () => {

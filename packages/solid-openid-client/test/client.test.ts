@@ -796,6 +796,47 @@ describe("the authed fetch — DPoP proof bound to the access token (ath)", () =
     expect(proof?.payload.nonce).toBe("server-nonce-xyz");
   });
 
+  it.each([
+    null,
+    undefined,
+    "",
+  ])("applies Request body inheritance with body %j on each attempt", async (body) => {
+    const { op, client } = await login();
+    op.challengeNextResourceWithNonce("retry");
+    const request = new Request("https://op.example/resource/doc.ttl", {
+      method: "PUT",
+      body: "draft",
+    });
+    await client.fetch(request, { body } as RequestInit);
+    const sent = op.captured.filter((r) => r.url.includes("/resource/"));
+    expect(sent.map((r) => r.body)).toEqual([body ?? "draft", body ?? "draft"]);
+    expect(request.bodyUsed).toBe(body !== "");
+  });
+
+  it("captures caller headers before starting async work", async () => {
+    const { op, client } = await login();
+    const headers = new Headers({ "X-Request-Id": "first" });
+    const pending = client.fetch("https://op.example/resource/doc.ttl", { headers });
+    headers.set("X-Request-Id", "next");
+    await pending;
+    expect(op.captured.find((r) => r.url.includes("/resource/"))?.headers["x-request-id"]).toBe(
+      "first",
+    );
+  });
+
+  it("inherits an aborted Request signal when init.signal is undefined", async () => {
+    const { op, client } = await login();
+    const request = new Request("https://op.example/resource/doc.ttl", {
+      method: "PUT",
+      body: "draft",
+      signal: AbortSignal.abort(),
+    });
+    await expect(
+      client.fetch(request, { signal: undefined } as unknown as RequestInit),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(op.captured.some((r) => r.url.includes("/resource/"))).toBe(false);
+  });
+
   // Regression (roborev Medium): a Request input with NO init must keep its method + body.
   it("preserves the method AND body of a Request input passed with no init", async () => {
     const { op, client } = await login();
@@ -899,6 +940,8 @@ describe("the authed fetch — DPoP proof bound to the access token (ath)", () =
       signal: ac.signal,
     });
     await client2.fetch(req);
+    expect(seenInit?.signal).toBe(req.signal);
+    await client2.fetch(req, { signal: undefined } as unknown as RequestInit);
     // ALL the carried-over transport fields reach the underlying fetch.
     expect(seenInit?.credentials).toBe("include");
     expect(seenInit?.mode).toBe("cors");

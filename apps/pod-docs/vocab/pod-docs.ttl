@@ -1,4 +1,6 @@
 # AUTHORED-BY Codex GPT-6.1-Sol
+# An earlier draft that nothing reads. The pod-docs terms are defined by the Concord release in
+# packages/solid-docs/codegen/concord/ontology.ttl, which has more of them; change them there.
 @prefix pd: <https://jeswr.org/ns/pod-docs#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .

@@ -8,6 +8,7 @@
 // fetches so the resolution order is deterministic.
 
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { useLayoutEffect } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { usePhotoGallery } from '../../src/ui/index.js';
 
@@ -70,47 +71,32 @@ function gatedFetch(
 
 describe('usePhotoGallery — stale-response guard', () => {
   it('drops a slow earlier listing that resolves after a navigation (then-branch)', async () => {
-    let releaseA: () => void = () => {};
-    const gateA = new Promise<void>((r) => {
-      releaseA = r;
+    // A completed listing may already be queued for delivery when navigation
+    // aborts the earlier request. Exercise this independently of fetch cancellation.
+    const gallery = await import('../../src/ui/gallery.js');
+    const first = 'https://pod.example/a/';
+    const second = 'https://pod.example/b/';
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    // A is an EMPTY container, so its load RESOLVES cleanly (no photo-walk that
-    // would observe the aborted signal and reject) — exercising the then-branch
-    // staleness guard rather than the catch-branch one.
-    const fetch = gatedFetch(
-      {
-        'https://pod.example/a/': A_EMPTY,
-        'https://pod.example/b/': B,
-        'https://pod.example/b/y.ttl': B_PHOTO,
-      },
-      // Only A's container GET is gated; B resolves immediately.
-      { 'https://pod.example/a/': gateA },
-    );
-
-    const { result } = renderHook(() => usePhotoGallery('https://pod.example/a/', { fetch }));
-
-    // Navigate to B before A's GET has resolved — A is now stale.
-    act(() => {
-      result.current.navigate('https://pod.example/b/');
+    const spy = vi.spyOn(gallery, 'listGallery').mockImplementation(async (url) => {
+      if (url === first) await gate;
+      return { url, photos: [], folders: [] };
     });
-
-    // B loads (immediately).
-    await waitFor(() => expect(result.current.listing?.url).toBe('https://pod.example/b/'));
-    expect(result.current.currentUrl).toBe('https://pod.example/b/');
-
-    // Now let A's GET finally resolve — its result must be DROPPED (the stale
-    // then-branch return), leaving B's listing in place. Release the gate and
-    // flush A's whole continuation chain (container GET → a/x.ttl read →
-    // listGallery resolve → the hook's stale-checked `.then`) past several
-    // macrotask boundaries so the then-branch staleness guard actually runs.
-    await act(async () => {
-      releaseA();
-      for (let i = 0; i < 5; i++) {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      }
-    });
-    expect(result.current.listing?.url).toBe('https://pod.example/b/');
-    expect(result.current.listing?.photos.map((p) => p.photo.name)).toEqual(['B photo']);
+    try {
+      const { result } = renderHook(() => usePhotoGallery(first));
+      act(() => result.current.navigate(second));
+      await waitFor(() => expect(result.current.listing?.url).toBe(second));
+      await act(async () => {
+        release();
+        await gate;
+      });
+      expect(result.current.listing?.url).toBe(second);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('clears the previous listing on navigate so no stale grid shows under the new breadcrumb', async () => {
@@ -130,11 +116,22 @@ describe('usePhotoGallery — stale-response guard', () => {
       { 'https://pod.example/b/': gateB },
     );
 
-    const { result } = renderHook(() => usePhotoGallery('https://pod.example/a/', { fetch }));
+    const committed: ReturnType<typeof usePhotoGallery>[] = [];
+    const { result } = renderHook(() => {
+      const state = usePhotoGallery('https://pod.example/a/', { fetch });
+      useLayoutEffect(() => {
+        committed.push(state);
+      }, [state]);
+      return state;
+    });
     await waitFor(() => expect(result.current.listing?.url).toBe('https://pod.example/a/'));
 
     act(() => {
       result.current.navigate('https://pod.example/b/');
+    });
+    expect(committed.find((state) => state.currentUrl === 'https://pod.example/b/')).toMatchObject({
+      loading: true,
+      listing: null,
     });
     // Breadcrumb is already on B, but the listing is cleared — no stale A grid.
     expect(result.current.currentUrl).toBe('https://pod.example/b/');
@@ -301,4 +298,24 @@ describe('usePhotoGallery — stale-response guard', () => {
     await waitFor(() => expect(spy.mock.calls.length).toBeGreaterThan(callsAfterFirst));
     expect(result.current.listing?.url).toBe('https://pod.example/a/');
   });
+});
+
+it('reloads the gallery when the current folder becomes its root', async () => {
+  const child = 'https://pod.example/b/';
+  const fetch = gatedFetch(
+    {
+      'https://pod.example/a/': A_EMPTY,
+      [child]: B,
+      'https://pod.example/b/y.ttl': B_PHOTO,
+    },
+    {},
+  );
+  const { result, rerender } = renderHook((root) => usePhotoGallery(root, { fetch }), {
+    initialProps: 'https://pod.example/a/',
+  });
+  act(() => result.current.navigate(child));
+  await waitFor(() => expect(result.current.listing?.url).toBe(child));
+  rerender(child);
+  expect(result.current.loading).toBe(true);
+  await waitFor(() => expect(result.current.listing?.photos[0]?.photo.name).toBe('B photo'));
 });

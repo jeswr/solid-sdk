@@ -137,6 +137,21 @@ describe("DiaryStore", () => {
     expect(pending.symptoms[0].error).toBe("offline");
   });
 
+  it("tells subscribers after each write, and stops once unsubscribed", async () => {
+    const s = store();
+    const meal = newMealRecord({ storageRoot: ROOT, items: [{ name: "Toast" }] });
+    let calls = 0;
+    const unsubscribe = s.subscribe(() => {
+      calls += 1;
+    });
+    await s.putMeal(meal);
+    await s.markMealSync(meal.ulid, "error", "403");
+    expect(calls).toBe(2);
+    unsubscribe();
+    await s.markMealSync(meal.ulid, "synced");
+    expect(calls).toBe(2);
+  });
+
   it("stores + updates a protocol in place, and lists conclusions", async () => {
     const s = store();
     const proto = {
@@ -187,7 +202,7 @@ describe("DiaryStore", () => {
     const pending = await s.pending();
     expect(pending.protocols).toHaveLength(1);
     expect(pending.conclusions).toHaveLength(0);
-    await s.markProtocolSync("01ARZ3NDEKTSV4RRFFQ69G5FAV", "synced");
+    await s.markProtocolSync(pending.protocols[0], "synced");
     expect((await s.pending()).protocols).toHaveLength(0);
   });
 

@@ -1,33 +1,24 @@
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+// AUTHORED-BY Codex GPT-6
 import { chromium } from 'playwright';
 import { startTestSiteServer } from '../../test-site/server';
+import { chromiumChannel, extensionArgs } from '../fixtures';
 import { startCSSServer } from './css-server';
-
-// This package is `"type": "module"`; Playwright loads this file as ESM, where `__dirname`
-// is not defined. Derive it from `import.meta.url`.
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const TEST_SITE_PORT = 8080;
 const APP_SITE_PORT = 8081;
 
 async function discoverExtensionId(): Promise<string> {
-  const extPath = path.resolve(__dirname, '../../dist');
   const ctx = await chromium.launchPersistentContext('', {
-    channel: 'chromium',
+    ...chromiumChannel,
     headless: true,
-    args: [
-      '--disable-crash-reporter',
-      '--disable-breakpad',
-      `--disable-extensions-except=${extPath}`,
-      `--load-extension=${extPath}`,
-    ],
+    args: extensionArgs(),
   });
-  let sw = ctx.serviceWorkers()[0];
-  if (!sw) sw = await ctx.waitForEvent('serviceworker');
-  const extensionId = sw.url().split('/')[2];
-  await ctx.close();
-  return extensionId;
+  try {
+    const sw = ctx.serviceWorkers()[0] ?? (await ctx.waitForEvent('serviceworker'));
+    return sw.url().split('/')[2];
+  } finally {
+    await ctx.close();
+  }
 }
 
 async function globalSetup() {

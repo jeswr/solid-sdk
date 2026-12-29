@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
 import { describe, expect, it, vi } from "vitest";
 import type { CalendarEvent, StoredItem } from "../src/apps/calendar/lib/model";
@@ -99,7 +100,7 @@ describe("applySeriesPlan", () => {
     const plan = planSeriesEdit(single.data, single.data.start, moved(single.data), "all", zone);
     const { value, calls } = mutations();
     const replacement: SeriesReplacement = { current: undefined };
-    await applySeriesPlan({
+    const kept = await applySeriesPlan({
       plan,
       source: single,
       mode: "all",
@@ -107,6 +108,7 @@ describe("applySeriesPlan", () => {
       mutations: value,
       replacement,
     });
+    expect(kept).toBe(url);
     expect(calls).toEqual([
       ["resolve", url, '"e1"', false],
       ["update", url, plan.original, '"e1"', false],
@@ -128,7 +130,8 @@ describe("applySeriesPlan", () => {
     const created = `${work.container}id-1.ttl`;
     expect(calls).toEqual([
       ["resolve", url, '"e1"', true],
-      ["create", created, { ...plan.created, uid: "id-2" }, true],
+      // The replacement keeps the series' Place or IRI location (sst-j7vy).
+      ["create", created, { ...plan.created, uid: "id-2", retainFrom: url }, true],
       ["resolve", created, null, undefined],
       ["update", url, plan.original, '"e1"', true],
     ]);
@@ -313,7 +316,7 @@ describe("applySeriesPlan", () => {
   it("creates a new event without resolving a source", async () => {
     const data = { ...series, recurrence: undefined };
     const { value, calls } = mutations();
-    await applySeriesPlan({
+    const saved = await applySeriesPlan({
       plan: { original: data },
       source: { url: "", etag: null, data },
       mode: "all",
@@ -322,6 +325,7 @@ describe("applySeriesPlan", () => {
       replacement: { current: undefined },
       newId: () => "fresh",
     });
+    expect(saved).toBe(`${work.container}fresh.ttl`);
     expect(calls).toEqual([
       ["create", `${work.container}fresh.ttl`, { ...data, uid: "fresh" }, false],
     ]);
@@ -406,12 +410,13 @@ it.each([
     {
       kind: "create",
       url: `${home.container}id-1.ttl`,
-      data: { ...(mode === "all" ? plan.original : plan.created), uid: "id-2" },
+      data: { ...(mode === "all" ? plan.original : plan.created), uid: "id-2", retainFrom: url },
     },
     mode === "this"
       ? { kind: "update", url, etag: '"e1"', data: plan.original }
       : { kind: "delete", url, etag: '"e1"' },
     { current: undefined },
+    { mode, action: "edit" },
   );
   expect(calls.map(([name]) => name)).toEqual(["resolve"]);
   expect(release).toHaveBeenCalledOnce();
@@ -449,4 +454,18 @@ it("accepts durable success without a preview", async () => {
     mutations: mutations({ compound: async () => true }).value,
     replacement: { current: undefined },
   });
+});
+
+it("keeps compatibility with a compound adapter that declines journal ownership", async () => {
+  const { value, calls } = mutations({ compound: async () => false });
+  await applySeriesPlan({
+    plan: { created: series, original: null },
+    source,
+    mode: "following",
+    target: work,
+    mutations: value,
+    replacement: { current: undefined },
+    newId: counter(),
+  });
+  expect(calls.map(([name]) => name)).toEqual(["resolve", "create", "resolve", "delete"]);
 });

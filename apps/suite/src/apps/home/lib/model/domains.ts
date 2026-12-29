@@ -2,12 +2,31 @@
 // Taxonomy ported from Pod Manager categories.ts; Home spec §5.1 is authoritative.
 import { canonicalize, LEGACY_NAMESPACES, NS } from "@jeswr/suite-vocab";
 
+/** The apps that show their own kind of data, which Home summarises and links to. */
+export type HomeApp =
+  | "drive"
+  | "docs"
+  | "sheets"
+  | "slides"
+  | "whiteboard"
+  | "publish"
+  | "journal"
+  | "recipes"
+  | "tasks"
+  | "calendar"
+  | "media"
+  | "places"
+  | "trips"
+  | "wallet";
+
 export interface DataType {
   readonly id: string;
   readonly label: string;
   readonly description: string;
   readonly classes: readonly string[];
-  readonly app?: "drive" | "docs" | "tasks" | "calendar";
+  readonly app?: HomeApp;
+  /** What to call one item that has no name of its own, such as "Journal entry". */
+  readonly unnamed?: string;
   readonly manualForm?: string;
   readonly container?: string;
 }
@@ -41,7 +60,7 @@ function dataType(
   label: string,
   description: string,
   classes: string[],
-  options: Pick<DataType, "app" | "manualForm" | "container"> = {},
+  options: Pick<DataType, "app" | "manualForm" | "container" | "unnamed"> = {},
 ): DataType {
   return { id, label, description, classes: classes.flatMap(classAliases), ...options };
 }
@@ -91,44 +110,105 @@ export const DOMAINS: readonly DataCategory[] = [
       "Email and telephone details from your profile.",
       [],
     ),
-  ]),
-  domain("documents", "Documents", "file-text", "Your files, documents, notes and bookmarks.", [
-    dataType("files", "Files", "Files in your Drive.", [`${NS.POD_DRIVE}DriveRoot`], {
-      app: "drive",
-      container: "drive/",
-    }),
-    dataType("docs", "Documents", "Documents you can edit in Docs.", [`${NS.POD_DOCS}Document`], {
-      app: "docs",
-      container: "docs/",
-    }),
+    // Any other digital document stays unclaimed: see classifySubject.
     dataType(
-      "notes",
-      "Notes",
-      "Short notes and text documents.",
-      schema("TextDigitalDocument", "NoteDigitalDocument"),
-      { manualForm: `${NS.SCHEMA}TextDigitalDocument`, container: "notes/" },
-    ),
-    dataType(
-      "bookmarks",
-      "Bookmarks",
-      "Links you have saved.",
-      ["http://www.w3.org/2002/01/bookmark#Bookmark", `${NS.BOOKMARK}Bookmark`],
-      { manualForm: "http://www.w3.org/2002/01/bookmark#Bookmark", container: "bookmarks/" },
+      "wallet",
+      "Cards and documents",
+      "Passports, tickets, memberships and other cards in Wallet.",
+      schema("DigitalDocument"),
+      { app: "wallet", unnamed: "Card" },
     ),
   ]),
+  domain(
+    "documents",
+    "Documents",
+    "file-text",
+    "Your files, documents, notes, bookmarks and recipes.",
+    [
+      dataType("files", "Files", "Files in your Drive.", [`${NS.POD_DRIVE}DriveRoot`], {
+        app: "drive",
+        container: "drive/",
+      }),
+      dataType("docs", "Documents", "Documents you can edit in Docs.", [`${NS.POD_DOCS}Document`], {
+        app: "docs",
+        container: "docs/",
+      }),
+      dataType(
+        "spreadsheets",
+        "Spreadsheets",
+        "Spreadsheets you can edit in Sheets.",
+        schema("SpreadsheetDigitalDocument"),
+        { app: "sheets", unnamed: "Spreadsheet" },
+      ),
+      dataType(
+        "presentations",
+        "Presentations",
+        "Presentations you can edit in Slides.",
+        schema("PresentationDigitalDocument"),
+        { app: "slides", unnamed: "Presentation" },
+      ),
+      dataType(
+        "whiteboards",
+        "Whiteboards",
+        "Drawings you keep in Whiteboard.",
+        [`${NS.DRAWING_APP}Scene`],
+        { app: "whiteboard", unnamed: "Whiteboard" },
+      ),
+      dataType(
+        "notes",
+        "Notes",
+        "Short notes and text documents.",
+        schema("TextDigitalDocument", "NoteDigitalDocument"),
+        { manualForm: `${NS.SCHEMA}TextDigitalDocument`, container: "notes/" },
+      ),
+      dataType(
+        "bookmarks",
+        "Bookmarks",
+        "Links you have saved.",
+        ["http://www.w3.org/2002/01/bookmark#Bookmark", `${NS.BOOKMARK}Bookmark`],
+        { manualForm: "http://www.w3.org/2002/01/bookmark#Bookmark", container: "bookmarks/" },
+      ),
+      dataType(
+        "recipes",
+        "Recipes",
+        "Recipes and meal plans you keep in Recipes.",
+        [...schema("Recipe"), "https://jeswr.org/ns/recipe#MealPlan"],
+        { app: "recipes" },
+      ),
+      dataType(
+        "journal",
+        "Journal",
+        "What you wrote in your journal.",
+        ["https://jeswr.org/ns/journal#Entry"],
+        { app: "journal", unnamed: "Journal entry" },
+      ),
+      dataType(
+        "websites",
+        "Websites",
+        "Websites you made in Publish.",
+        schema("WebSite", "WebPage"),
+        { app: "publish", unnamed: "Website" },
+      ),
+    ],
+  ),
   domain("calendar", "Calendar", "calendar", "Events and things to do.", [
     dataType(
       "agenda",
       "Agenda",
-      "Your events and appointments.",
-      [...schema("Event"), `${NS.CAL}Vevent`, `${NS.SCHEDULING}CalendarEvent`],
+      "Your events, appointments and calendars.",
+      [
+        ...schema("Event"),
+        `${NS.CAL}Vevent`,
+        `${NS.SCHEDULING}CalendarEvent`,
+        `${NS.SCHEDULING}Calendar`,
+      ],
       { app: "calendar", manualForm: `${NS.SCHEMA}Event`, container: "calendar/" },
     ),
     dataType(
       "tasks",
       "Tasks",
-      "Things you plan to do.",
-      [`${NS.WF}Task`, `${NS.CAL}Vtodo`, `${NS.SCHEDULING}Task`],
+      "Things you plan to do, and the lists they are in.",
+      [`${NS.WF}Task`, `${NS.WF}Tracker`, `${NS.CAL}Vtodo`, `${NS.SCHEDULING}Task`],
       { app: "tasks", container: "tasks/" },
     ),
   ]),
@@ -203,6 +283,13 @@ export const DOMAINS: readonly DataCategory[] = [
       ...schema("MusicRecording", "MusicPlaylist", "ListenAction"),
       ...["Track", "Playlist", "Record"].map((name) => `http://purl.org/ontology/mo/${name}`),
     ]),
+    dataType(
+      "media-log",
+      "Watched and read",
+      "Films, series and books you keep track of in Media.",
+      ["https://jeswr.org/ns/media-log#LogEntry"],
+      { app: "media", unnamed: "Watched or read" },
+    ),
     dataType("books", "Books", "Your reading library.", schema("Book"), {
       manualForm: `${NS.SCHEMA}Book`,
       container: "media/books/",
@@ -251,9 +338,17 @@ export const DOMAINS: readonly DataCategory[] = [
     dataType(
       "journeys",
       "Journeys",
-      "Travel and vehicles.",
-      schema("TravelAction", "Trip", "Vehicle"),
+      "Travel, places you visited and vehicles.",
+      schema("TravelAction", "Vehicle"),
     ),
+    dataType("trips", "Trips", "Trips you plan in Trips.", schema("Trip"), {
+      app: "trips",
+      unnamed: "Trip",
+    }),
+    dataType("places", "Places", "Places you saved in Places.", schema("Place"), {
+      app: "places",
+      unnamed: "Place",
+    }),
   ]),
   domain("socials", "Socials", "message-circle", "Your contacts and communities.", [
     dataType(
@@ -263,6 +358,11 @@ export const DOMAINS: readonly DataCategory[] = [
       [`${NS.VCARD}AddressBook`, `${NS.VCARD}Individual`, `${NS.VCARD}Group`],
       { manualForm: `${NS.VCARD}Individual`, container: "contacts/" },
     ),
+    dataType("conversations", "Conversations", "Emails and chats.", [
+      ...schema("EmailMessage"),
+      `${NS.MEETING}LongChat`,
+      `${NS.POD_CHAT}ChatRoom`,
+    ]),
     dataType("following", "Following", "Posts, messages and social accounts.", [
       ...schema("SocialMediaPosting", "Message"),
       `${NS.FOAF}Group`,

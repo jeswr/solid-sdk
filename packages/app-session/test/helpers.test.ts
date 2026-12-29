@@ -1,4 +1,6 @@
+// AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY GPT-6.1 Sol
+// AUTHORED-BY Codex GPT-6
 import { Agent } from "@solid/object";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -75,6 +77,23 @@ it("reads a minimal public profile without a display name or photo", async () =>
   expect(fetch).toHaveBeenCalled();
 });
 
+it.each([
+  ["https://images.example/a.png", "https://images.example/a.png"],
+  ["http://images.example/a.png", undefined],
+  ["https://user:pass@images.example/a.png", undefined],
+  ["https://user@images.example/a.png", undefined],
+  ["data:image/png;base64,AAAA", undefined],
+  ["javascript:alert(1)", undefined],
+  ["not a url", undefined],
+  [null, undefined],
+])("accepts only an absolute HTTPS avatar without credentials: %s", async (photo, expected) => {
+  vi.spyOn(Agent.prototype, "photoUrl", "get").mockReturnValue(photo);
+  const fetch = vi.fn<typeof globalThis.fetch>(
+    async () => new Response("", { headers: { "content-type": "text/turtle" } }),
+  );
+  expect((await readProfile(WEB_ID, fetch)).avatarUrl).toBe(expected);
+});
+
 it("normalizes a storage root without a slash and omits a missing display name", () => {
   expect(
     deriveSession({
@@ -119,7 +138,28 @@ it("the public testing helper supports subscriptions, empty events, transport an
   expect(first).toHaveBeenCalledTimes(1);
   expect(await fake.auth.identity()).toBeNull();
   expect(await (await fake.auth.fetch("https://storage.example/")).text()).toBe("private files");
+  expect(await (await fake.auth.nonInteractiveFetch("https://storage.example/")).text()).toBe(
+    "private files",
+  );
+  // Account-pinned reads use the same transport mock as the default fetch.
+  const pinned = fake.auth.fetchFor({ webId: WEB_ID, issuer: identity.issuer });
+  expect(pinned).toBe(fake.auth.fetch);
+  expect(await (await pinned("https://storage.example/")).text()).toBe("private files");
   const pending = deferred<void>();
   pending.resolve();
   await expect(pending.promise).resolves.toBeUndefined();
+});
+
+it("the testing core declines retirement without emitting logout or clearing its identity seam", async () => {
+  const { auth } = fakePodAuth();
+  const logout = vi.fn();
+  auth.on("logout", logout);
+  auth.identity.mockResolvedValue(identity);
+  await expect(auth.retireIfOwnedBy(identity)).resolves.toEqual({
+    retired: false,
+    reason: "no-grant",
+  });
+  expect(logout).not.toHaveBeenCalled();
+  expect(auth.logout).not.toHaveBeenCalled();
+  expect(await auth.identity()).toEqual(identity);
 });

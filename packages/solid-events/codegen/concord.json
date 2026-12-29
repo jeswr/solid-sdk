@@ -1,0 +1,78 @@
+{
+  "fields": {
+    "https://schema.org/Event": {
+      "https://schema.org/name": "name",
+      "https://schema.org/description": "description",
+      "https://schema.org/startDate": "startDate",
+      "https://schema.org/endDate": "endDate",
+      "https://schema.org/location": "location",
+      "https://schema.org/address": "address",
+      "https://schema.org/url": {
+        "name": "onlineUrl",
+        "links": "http"
+      },
+      "https://schema.org/image": {
+        "name": "image",
+        "links": "http"
+      },
+      "https://schema.org/organizer": {
+        "name": "organizer",
+        "links": "http"
+      },
+      "https://schema.org/eventStatus": {
+        "name": "eventStatus",
+        "links": "http"
+      },
+      "https://schema.org/maximumAttendeeCapacity": "capacity",
+      "https://jeswr.org/ns/events#guestListVisible": "guestListVisible",
+      "https://jeswr.org/ns/events#visibility": "visibility",
+      "https://jeswr.org/ns/events#publication": "publication",
+      "https://jeswr.org/ns/events#rsvpDeadline": "rsvpDeadline",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://jeswr.org/ns/events#repeats": "repeats",
+      "https://jeswr.org/ns/events#timeZone": "timeZone",
+      "https://jeswr.org/ns/events#skippedDate": "skippedDates"
+    },
+    "https://schema.org/RsvpAction": {
+      "https://schema.org/agent": {
+        "name": "agent",
+        "links": "http"
+      },
+      "https://schema.org/object": {
+        "name": "event",
+        "links": "http"
+      },
+      "https://schema.org/rsvpResponse": {
+        "name": "response",
+        "links": "http"
+      },
+      "https://schema.org/additionalNumberOfGuests": "additionalGuests",
+      "https://schema.org/comment": "comment",
+      "https://schema.org/startTime": "repliedAt",
+      "https://schema.org/name": "displayName",
+      "https://jeswr.org/ns/events#guestKey": "guestKey",
+      "https://jeswr.org/ns/events#onDate": "onDate"
+    },
+    "https://schema.org/InviteAction": {
+      "https://schema.org/recipient": {
+        "name": "webId",
+        "links": "http"
+      },
+      "https://schema.org/name": "displayName",
+      "https://schema.org/object": {
+        "name": "event",
+        "links": "http"
+      },
+      "https://schema.org/startTime": "invitedAt"
+    }
+  },
+  "release": {
+    "ontology": "https://jeswr.org/ns/events",
+    "version": "0.2.0",
+    "sha256": {
+      "ontology.ttl": "7775b2909c154f0aabae307874cb84543c1dad5f7d712f2aac1f2f980fbc4482",
+      "ontology.shacl.ttl": "60223d1b80c7efa87f01f905651f8751e5e0f3802fcb0a99278993e98bb6eebe"
+    }
+  }
+}

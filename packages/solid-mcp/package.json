@@ -63,36 +63,47 @@
   "homepage": "https://github.com/jeswr/solid-mcp#readme",
   "dependencies": {
     "@jeswr/guarded-fetch": "workspace:*",
+    "@jeswr/mcp-oauth": "workspace:*",
     "@jeswr/pkg-memory": "workspace:*",
+    "@jeswr/pod-access": "workspace:*",
+    "@jeswr/pod-type-index": "workspace:*",
     "@jeswr/rdf-serialize": "workspace:*",
+    "@jeswr/solid-bookmark": "workspace:*",
     "@jeswr/solid-chat-interop": "workspace:*",
+    "@jeswr/solid-docs": "workspace:*",
     "@jeswr/solid-dpop": "workspace:*",
     "@jeswr/solid-memory": "workspace:*",
-    "@modelcontextprotocol/sdk": "^1.29.0",
+    "@jeswr/solid-scheduling": "workspace:*",
+    "@jeswr/solid-task-model": "workspace:*",
+    "@jeswr/storage-capabilities": "workspace:*",
+    "@jeswr/storage-client": "workspace:*",
+    "@jeswr/suite-vocab": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.31.0",
     "@rdfjs/types": "^2.0.1",
     "@rdfjs/wrapper": "^0.34.0",
     "@solid/object": "^0.6.0",
+    "canonicalize": "^2.0.0",
     "content-type": "^2.0.0",
+    "jsonld-context-parser": "^3.1.0",
     "jsonld-streaming-parser": "^5.0.0",
     "n3": "^2.1.1",
-    "zod": "^4.4.3",
-    "@jeswr/mcp-oauth": "workspace:*",
-    "@jeswr/storage-client": "workspace:*"
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.3",
     "@jeswr/fetch-rdf": "workspace:*",
+    "@jeswr/mcp-connections": "workspace:*",
     "@jeswr/mcp-oauth": "workspace:*",
     "@microsoft/api-extractor": "7.58.9",
     "@types/n3": "^1.16.0",
     "@types/node": "^26.1.1",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.12",
     "ajv": "^8.18.0",
     "ajv-formats": "3.0.1",
     "esbuild": "^0.28.1",
     "fflate": "0.8.3",
     "typescript": "^7.0.2",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.12"
   },
   "engines": {
     "node": ">=24"
@@ -104,7 +115,15 @@
     "inlined": [
       "@jeswr/mcp-oauth",
       "@jeswr/pkg-memory",
-      "@jeswr/storage-client"
+      "@jeswr/pod-access",
+      "@jeswr/pod-type-index",
+      "@jeswr/solid-bookmark",
+      "@jeswr/solid-docs",
+      "@jeswr/solid-scheduling",
+      "@jeswr/solid-task-model",
+      "@jeswr/storage-client",
+      "@jeswr/storage-capabilities",
+      "@jeswr/suite-vocab"
     ]
   },
   "securityCritical": true,

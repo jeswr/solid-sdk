@@ -9,6 +9,7 @@ test.each([
   { maxEntries: NaN },
   { timeoutMs: 0 },
   { timeoutMs: Infinity },
+  { timeoutMs: 2_147_483_648 },
 ])("rejects invalid cache options %j", (options) => {
   expect(() => createDiscoveryCache(Date.now, options)).toThrow("limits");
 });
@@ -74,7 +75,11 @@ test("timeout aborts the transport, preserves the previous expiry and ignores la
     await vi.advanceTimersByTimeAsync(10);
     await rejected;
     expect(signal?.aborted).toBe(true);
+    // The failed refresh must not extend the original ten-minute lifetime.
+    await vi.advanceTimersByTimeAsync(599_989);
     expect(cache.peek("a")).toBe(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(cache.peek("a")).toBeUndefined();
     const replacement = Promise.withResolvers<number>();
     const fresh = cache("a", () => replacement.promise, true);
     pending.resolve(99);
@@ -82,7 +87,6 @@ test("timeout aborts the transport, preserves the previous expiry and ignores la
     expect(cache.pending("a")).toBe(true);
     replacement.resolve(2);
     expect(await fresh).toBe(2);
-    // A failed refresh never extends the lifetime of the prior value.
     await vi.advanceTimersByTimeAsync(600_000);
     expect(cache.peek("a")).toBeUndefined();
   } finally {

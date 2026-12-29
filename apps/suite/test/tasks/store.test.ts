@@ -1,8 +1,16 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.6
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import type { OwnerOnlySweep } from "@jeswr/pod-access";
 import { Writer } from "n3";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { classifyError, ModelError } from "../../src/apps/tasks/lib/model/errors";
+import {
+  classifyError,
+  ModelError,
+  ProjectFolderError,
+} from "../../src/apps/tasks/lib/model/errors";
 import { RdfIO, requireEtag } from "../../src/apps/tasks/lib/model/io";
 import {
   DataFactory,
@@ -39,6 +47,12 @@ function store(pod: Pod, extra = {}) {
 }
 afterEach(() => vi.restoreAllMocks());
 
+/** An Inbox whose creator never recorded that it finished, so opening it must adopt it. */
+async function unfinish(pod: Pod, url: string) {
+  const dataset = await pod.dataset(url);
+  node(`${url}#this`, dataset).clear(initializationState);
+  pod.seed(url, await serialize(dataset));
+}
 describe("project discovery and first use", () => {
   it.each([
     "create",
@@ -84,7 +98,9 @@ describe("project discovery and first use", () => {
         entered();
         await protection;
         protectedRoot = true;
-      } else expect(protectedRoot).toBe(true);
+      }
+      // The projects folder is only looked at beside the root; nothing is written until both pass.
+      else if (url !== projects) expect(protectedRoot).toBe(true);
       return true;
     });
     pod.intercept = (request) => {
@@ -174,13 +190,76 @@ describe("project discovery and first use", () => {
     const tracker = { ...pod.files.get(inbox.url) };
     const container = { ...pod.files.get(inbox.tracker.stateStore as string) };
     const writes = pod.mutations().length;
-    const verify = vi.fn(async (url: string) => url !== denied);
+    const verify = vi.fn(
+      async (url: string, _owner: string, _sweep?: OwnerOnlySweep) => url !== denied,
+    );
     const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
     await expect(tasks.bootstrapInbox()).rejects.toMatchObject({ status: 403, url: denied });
-    expect(verify).toHaveBeenCalledWith(denied, webId);
+    // Reopening shares reads, except for the folder that tasks are written into next.
+    expect(verify).toHaveBeenCalledWith(denied, webId, expect.anything());
+    const sweeps = new Map(verify.mock.calls.map(([url, , sweep]) => [url, sweep]));
+    expect(sweeps.get(`${projects}inbox.ttl`)).toBe(sweeps.get(projects));
+    expect(sweeps.get(`${projects}inbox/`)).not.toBe(sweeps.get(projects));
     expect(pod.mutations()).toHaveLength(writes);
     expect(pod.files.get(inbox.url)).toEqual(tracker);
     expect(pod.files.get(inbox.tracker.stateStore as string)).toEqual(container);
+  });
+  it.each([
+    "create",
+    "adopt",
+  ])("shares no privacy reads between the checks that %s an Inbox", async (mode) => {
+    const pod = new Pod();
+    if (mode === "adopt") {
+      await store(pod).bootstrapInbox();
+      // Finished except for its registration, which has to be written again.
+      pod.seed(indexUrl, "");
+    }
+    const calls: unknown[][] = [];
+    const verify = async (...target: [string, string, unknown?]) => {
+      calls.push([...target, pod.mutations().length]);
+      return true;
+    };
+    const before = pod.mutations().length;
+    await store(pod, {
+      ensurePrivateTasksAccess: verify,
+      ensurePrivateIndexAccess: verify,
+    }).bootstrapInbox();
+    expect(pod.mutations().length).toBeGreaterThan(before);
+    // Shared reads belong to the first look alone: none once a check has gone without them,
+    // and nothing is written while checks still share.
+    const first = calls.findIndex((call) => call.length === 3);
+    expect(calls.slice(first).every((call) => call.length === 3)).toBe(true);
+    for (const call of calls.slice(0, first)) expect(call.at(-1)).toBe(before);
+    const alone = (target: string) => calls.some((call) => call[0] === target && call.length === 3);
+    for (const target of [
+      `${storage}tasks/`,
+      projects,
+      `${projects}inbox.ttl`,
+      `${projects}inbox/`,
+      indexUrl,
+    ])
+      expect(alone(target), target).toBe(true);
+  });
+  it("checks a new project's tracker and folder side by side, and writes only after both", async () => {
+    // One after another, these two walks made the first ever visit to Tasks half a second slower.
+    const pod = new Pod();
+    const targets = [`${projects}private.ttl`, `${projects}private/`];
+    const waiting = new Map<string, () => void>();
+    const verify = vi.fn((url: string) =>
+      targets.includes(url)
+        ? new Promise<boolean>((resolve) => waiting.set(url, () => resolve(true)))
+        : Promise.resolve(true),
+    );
+    const tasks = store(pod, { ensurePrivateTasksAccess: verify, typeIndex: false });
+    const creating = tasks.createProject("Private");
+    await vi.waitFor(() => expect([...waiting.keys()]).toEqual(targets));
+    for (const target of targets) {
+      expect(pod.files.has(`${projects}private.ttl`)).toBe(false);
+      expect(pod.files.has(`${projects}private/`)).toBe(false);
+      waiting.get(target)?.();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await expect(creating).resolves.toMatchObject({ url: targets[0] });
   });
   it.each(["create", "adopt"])("awaits stateStore privacy before %s writes", async (mode) => {
     const pod = new Pod();
@@ -276,7 +355,10 @@ describe("project discovery and first use", () => {
     const url = `${projects}home.ttl`;
     pod.intercept = (request) => {
       if (request.method === "PUT" && request.url === `${projects}home/`) {
-        pod.seed(url, `<#this> a <${NS.WF}Tracker>; <${NS.DCT}title> "Concurrent".`);
+        pod.seed(
+          url,
+          `<#this> a <${NS.WF}Tracker>; <${NS.WF}stateStore> <home/>; <${NS.DCT}title> "Concurrent".`,
+        );
         return new Response(null, { status: 503 });
       }
       return undefined;
@@ -362,6 +444,7 @@ describe("project discovery and first use", () => {
     const pod = new Pod();
     const tasks = store(pod, { typeIndex: false });
     const inbox = await tasks.bootstrapInbox();
+    await unfinish(pod, inbox.url);
     let writes = 0;
     let conflicted = false;
     pod.intercept = async (request) => {
@@ -532,9 +615,10 @@ describe("project discovery and first use", () => {
     const tasks = store(pod, { typeIndex: false });
     const inbox = await tasks.bootstrapInbox();
     const container = inbox.tracker.stateStore as string;
+    await unfinish(pod, inbox.url);
     let reads = 0;
     pod.intercept = async (request) => {
-      if (request.method === "GET" && request.url === inbox.url && ++reads === 2) {
+      if (request.method === "GET" && request.url === inbox.url && ++reads === 3) {
         const dataset = await pod.dataset(inbox.url);
         const marker = node(inbox.tracker.id, dataset);
         marker.setText(initializationState, "cleanup");
@@ -552,6 +636,101 @@ describe("project discovery and first use", () => {
       pod.requests.some((request) => request.method === "DELETE" && request.url === container),
     ).toBe(true);
   });
+  it("reopens a finished Inbox without writing, and records that an adopted one is finished", async () => {
+    const pod = new Pod();
+    const inbox = await store(pod).bootstrapInbox();
+    const writes = pod.mutations().length;
+    const again = await store(pod).bootstrapInbox();
+    expect(again.etag).toBe(inbox.etag);
+    expect(again.tracker.title).toBe("Inbox");
+    expect(pod.mutations()).toHaveLength(writes);
+    await unfinish(pod, inbox.url);
+    await store(pod).bootstrapInbox();
+    const adopted = pod.mutations().length;
+    expect(adopted).toBeGreaterThan(writes);
+    await store(pod).bootstrapInbox();
+    expect(pod.mutations()).toHaveLength(adopted);
+  });
+  it.each([
+    "folder",
+    "registration",
+    "index",
+  ])("repairs a finished Inbox whose %s has gone", async (missing) => {
+    const pod = new Pod();
+    const inbox = await store(pod).bootstrapInbox();
+    const container = inbox.tracker.stateStore as string;
+    if (missing === "folder") pod.files.delete(container);
+    else if (missing === "registration") {
+      const dataset = await pod.dataset(indexUrl);
+      for (const quad of dataset.match(null, null, DataFactory.namedNode(container)))
+        dataset.delete(quad);
+      pod.seed(indexUrl, await serialize(dataset));
+    } else {
+      const preferences = `${storage}settings/prefs.ttl`;
+      const dataset = await pod.dataset(preferences);
+      node(webId, dataset).clear(`${NS.SOLID}privateTypeIndex`);
+      pod.seed(preferences, await serialize(dataset));
+    }
+    await store(pod).bootstrapInbox();
+    expect(pod.files.has(container)).toBe(true);
+    expect(
+      (await pod.dataset(indexUrl)).match(null, null, DataFactory.namedNode(container)).size,
+    ).toBe(1);
+  });
+  it("refuses to reopen a finished Inbox when the private Type Index is not private", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    const writes = pod.mutations().length;
+    await expect(
+      store(pod, { ensurePrivateIndexAccess: async () => false }).bootstrapInbox(),
+    ).rejects.toMatchObject({ status: 403, url: indexUrl });
+    await expect(
+      store(pod, { ensurePrivateIndexAccess: undefined }).bootstrapInbox(),
+    ).rejects.toThrow("access verifier");
+    expect(pod.mutations()).toHaveLength(writes);
+  });
+  it("refuses to reopen a finished Inbox without a privacy verifier", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    const writes = pod.mutations().length;
+    await expect(
+      store(pod, { ensurePrivateTasksAccess: undefined }).bootstrapInbox(),
+    ).rejects.toThrow("Tasks ACL/ACP access verifier");
+    expect(pod.mutations()).toHaveLength(writes);
+  });
+  it("creates no project beside an access document it cannot read", async () => {
+    const pod = new Pod();
+    pod.intercept = (request) =>
+      request.url === `${projects}garden/.acl` ? new Response(null, { status: 503 }) : undefined;
+    await expect(store(pod).createProject("Garden")).rejects.toMatchObject({ status: 503 });
+    expect(pod.files.has(`${projects}garden.ttl`)).toBe(false);
+  });
+  it("drops its own unfinished cleanup when someone else has finished the Inbox", async () => {
+    const pod = new Pod();
+    const url = `${projects}inbox.ttl`;
+    const tasks = store(pod, { typeIndex: false });
+    pod.intercept = async (request) =>
+      request.url === `${projects}inbox/` && request.method === "PUT"
+        ? new Response(null, { status: 500 })
+        : request.method === "DELETE"
+          ? new Response(null, { status: 503 })
+          : undefined;
+    await expect(tasks.bootstrapInbox()).rejects.toThrow();
+    pod.intercept = undefined;
+    await store(pod, { typeIndex: false }).bootstrapInbox();
+    expect((await tasks.bootstrapInbox()).url).toBe(url);
+    expect(pod.files.has(url)).toBe(true);
+    const writes = pod.mutations().length;
+    await tasks.bootstrapInbox();
+    expect(pod.mutations()).toHaveLength(writes);
+  });
+  it("fails to list projects when the Type Index cannot be read", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    pod.intercept = async (request) =>
+      request.url === indexUrl ? new Response(null, { status: 500 }) : undefined;
+    await expect(store(pod).listProjects()).rejects.toMatchObject({ status: 500 });
+  });
   it("adopts an existing Inbox without a modification timestamp", async () => {
     const pod = new Pod();
     const url = `${projects}inbox.ttl`;
@@ -560,6 +739,7 @@ describe("project discovery and first use", () => {
     const dataset = await pod.dataset(url);
     node(`${url}#this`, dataset).clear(`${NS.DCT}modified`);
     pod.seed(url, await serialize(dataset));
+    await unfinish(pod, url);
     expect((await tasks.bootstrapInbox()).tracker.modified).toEqual(new Date(now.getTime() + 1));
   });
   it("creates and adopts projects when all successful PUTs omit ETags", async () => {
@@ -634,6 +814,70 @@ describe("project discovery and first use", () => {
         .filter((request) => request.method === "DELETE")
         .map((request) => request.url),
     ).toEqual([`${projects}home.ttl`]);
+  });
+  it.each([
+    "matching",
+    "different slug",
+    "duplicate slug",
+    "conflicting owner",
+    "nonempty",
+    "missing ETag",
+    "weak ETag",
+    "edited before DELETE",
+  ])("fences cleanup after CSS discards the container PUT body (%s)", async (scenario) => {
+    const pod = new Pod();
+    pod.omitPutEtags = true;
+    const tasks = store(pod, { typeIndex: false });
+    const tracker = `${projects}home.ttl`;
+    const container = `${projects}home/`;
+    const cssSlug = "urn:npm:solid:community-server:http:slug";
+    let failed = false;
+    pod.intercept = async ({ method, url, headers }) => {
+      if (method === "PUT" && url === container) {
+        // CSS stores request metadata, drops the body, and omits the PUT ETag.
+        const dataset = new Store();
+        const value = node(url, dataset);
+        value.types.add(`${NS.LDP}BasicContainer`);
+        const slug = headers.get("Slug");
+        if (slug) value.setText(cssSlug, scenario === "different slug" ? "other" : slug);
+        if (scenario === "duplicate slug")
+          value.nodes(cssSlug).add(new Node(DataFactory.literal("other"), dataset, DataFactory));
+        if (scenario === "conflicting owner") value.setText(initializationOwner, "other");
+        if (scenario === "nonempty") await pod.emptyContainer(`${url}child/`);
+        const body = await serialize(dataset);
+        if (scenario === "missing ETag") pod.files.set(url, { body, version: 1, etag: null });
+        else if (scenario === "weak ETag") pod.files.set(url, { body, version: 1, etag: 'W/"1"' });
+        else pod.seed(url, body);
+        return new Response(null, { status: 201, headers: { Location: url } });
+      }
+      if (method === "PUT" && url === tracker && headers.has("If-Match") && !failed) {
+        failed = true;
+        if (scenario === "edited before DELETE") await pod.emptyContainer(container);
+        return new Response(null, { status: 503 });
+      }
+      return undefined;
+    };
+    await expect(tasks.createProject("Home")).rejects.toMatchObject({ status: 503 });
+    expect(failed).toBe(true);
+    const puts = pod.mutations().filter(({ method }) => method === "PUT");
+    const create = puts.find(({ url }) => url === container);
+    const submitted = node(container, await parse(container, create?.body ?? ""));
+    const token = submitted.text(initializationOwner);
+    expect(token).toBeTruthy();
+    expect(create?.headers.get("If-None-Match")).toBe("*");
+    expect(create?.headers.get("Slug")).toBe(token);
+    expect(puts.filter(({ headers }) => headers.has("Slug"))).toEqual([create]);
+    const deletes = pod.mutations().filter(({ method }) => method === "DELETE");
+    expect(deletes.map(({ url, headers }) => [url, headers.get("If-Match")])).toEqual(
+      scenario === "matching" || scenario === "edited before DELETE"
+        ? [
+            [container, '"1"'],
+            [tracker, '"2"'],
+          ]
+        : [[tracker, '"2"']],
+    );
+    expect(pod.files.has(container)).toBe(scenario !== "matching");
+    expect(pod.files.has(tracker)).toBe(false);
   });
   it("uses a container without a read-back generation token without claiming cleanup ownership", async () => {
     const pod = new Pod();
@@ -757,7 +1001,10 @@ describe("project discovery and first use", () => {
         return new Response(null, { status: 503 });
       if (request.method === "DELETE" && request.url === url) {
         deletions++;
-        pod.seed(url, `<#this> a <${NS.WF}Tracker>; <${NS.DCT}title> "Adopted".`);
+        pod.seed(
+          url,
+          `<#this> a <${NS.WF}Tracker>; <${NS.WF}stateStore> <home/>; <${NS.DCT}title> "Adopted".`,
+        );
       }
       return undefined;
     };
@@ -815,6 +1062,107 @@ describe("project discovery and first use", () => {
         true,
       );
   });
+  it("hands over a new Inbox before it is registered, and marks it ready afterwards", async () => {
+    const pod = new Pod();
+    const tasks = store(pod);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    pod.intercept = async (request) => {
+      if (request.url === indexUrl && request.method !== "GET") await held;
+      return undefined;
+    };
+    let finishing: Promise<unknown> | undefined;
+    const inbox = await tasks.bootstrapInbox((rest) => {
+      finishing = rest;
+    });
+    const stateOf = async () =>
+      node(inbox.tracker.id, await pod.dataset(inbox.url)).text(initializationState);
+    expect(pod.files.has(indexUrl)).toBe(false);
+    expect(await stateOf()).not.toBe("ready");
+    // It already takes tasks.
+    expect((await tasks.createTask(inbox, { title: "First", state: "open" })).task.title).toBe(
+      "First",
+    );
+    // Someone else changes the tracker while the first claim on it is on its way.
+    let raced = false;
+    pod.intercept = (request) => {
+      if (request.url === inbox.url && request.method === "PUT" && !raced) {
+        raced = true;
+        pod.seed(inbox.url, pod.files.get(inbox.url)?.body as string);
+      }
+      return undefined;
+    };
+    release();
+    expect(await finishing).toMatchObject({ url: inbox.url });
+    expect(raced).toBe(true);
+    expect(await stateOf()).toBe("ready");
+    expect(
+      (await pod.dataset(indexUrl)).match(null, DataFactory.namedNode(`${NS.SOLID}forClass`)).size,
+    ).toBe(2);
+    // Finished: opening again has nothing to hand over or to write.
+    const writes = pod.mutations().length;
+    const later = vi.fn();
+    await tasks.bootstrapInbox(later);
+    expect(later).not.toHaveBeenCalled();
+    expect(pod.mutations()).toHaveLength(writes);
+  });
+  it("registers an Inbox on the next open when that failed the first time", async () => {
+    const pod = new Pod();
+    const tasks = store(pod);
+    pod.intercept = (request) =>
+      request.url === indexUrl && request.method === "PUT"
+        ? new Response(null, { status: 503 })
+        : undefined;
+    let finishing: Promise<unknown> | undefined;
+    await tasks.bootstrapInbox((rest) => {
+      finishing = rest;
+    });
+    await expect(finishing).rejects.toMatchObject({ status: 503 });
+    expect(pod.files.has(indexUrl)).toBe(false);
+    pod.intercept = undefined;
+    await tasks.bootstrapInbox();
+    expect(
+      (await pod.dataset(indexUrl)).match(null, DataFactory.namedNode(`${NS.SOLID}forClass`)).size,
+    ).toBe(2);
+  });
+  it("gives up marking an Inbox ready when it changes every time", async () => {
+    const pod = new Pod();
+    const tasks = store(pod);
+    let finishing: Promise<unknown> | undefined;
+    await tasks.bootstrapInbox((rest) => {
+      finishing = rest;
+      pod.intercept = (request) =>
+        request.url === `${projects}inbox.ttl` && request.method === "PUT"
+          ? new Response(null, { status: 412 })
+          : undefined;
+    });
+    await expect(finishing).rejects.toMatchObject({ status: 412 });
+  });
+  it("says whether it made a folder, and refuses one it cannot make", async () => {
+    const pod = new Pod();
+    const io = new RdfIO(pod.fetch);
+    const url = `${storage}made/`;
+    expect(await io.folder(url)).toBe(true);
+    expect(await io.folder(url)).toBe(false);
+    pod.seed(`${storage}file/`, `<${storage}file/> <${NS.DCT}title> "Not a folder".`);
+    await expect(io.folder(`${storage}file/`)).rejects.toThrow();
+    // Someone else makes it between the look and the request.
+    const raced = `${storage}raced/`;
+    pod.intercept = (request) => {
+      if (request.method === "PUT" && !pod.files.has(raced))
+        pod.seed(raced, `<${raced}> a <${NS.LDP}BasicContainer>.`);
+      return undefined;
+    };
+    expect(await io.folder(raced)).toBe(false);
+    pod.intercept = (request) =>
+      request.method === "PUT"
+        ? new Response(null, { status: request.url.includes("denied") ? 403 : 409 })
+        : undefined;
+    await expect(io.folder(`${storage}denied/`)).rejects.toMatchObject({ status: 403 });
+    await expect(io.folder(`${storage}conflict/`)).rejects.toMatchObject({ status: 409 });
+  });
   it("uses deterministic slugs and retries a concurrent project reservation", async () => {
     const pod = new Pod();
     const tasks = store(pod);
@@ -860,7 +1208,7 @@ describe("project discovery and first use", () => {
     expect((await store(pod).bootstrapInbox()).tracker.title).toBe("Inbox");
     const invalid = new Pod();
     invalid.seed(`${projects}inbox.ttl`, `<#this> a <${NS.WF}Tracker>.`);
-    await expect(store(invalid).bootstrapInbox()).rejects.toThrow("stateStore");
+    await expect(store(invalid).bootstrapInbox()).rejects.toThrow(ProjectFolderError);
     const conflicting = new Pod();
     conflicting.intercept = (request) =>
       request.method === "PUT" && request.url === `${projects}inbox.ttl`
@@ -882,18 +1230,18 @@ describe("project discovery and first use", () => {
     const tasks = store(pod);
     const home = await tasks.createProject("Home");
     const team = `${storage}issues/team.ttl`;
-    const teamDataset = createTracker(
-      team,
-      "Team",
-      `${storage}issues/state/`,
-      [webId],
-      now,
-    ).dataset;
+    const teamDataset = createTracker(team, "Team", `${storage}issues/team/`, [webId], now).dataset;
     node(`${team}#this`, teamDataset).setIri(`${NS.WF}issueClass`, `${storage}workflow#Issue`);
     pod.seed(team, await serialize(teamDataset));
     const foreign = `${storage}foreign/`;
     await pod.emptyContainer(foreign);
-    const archive = createTracker(`${foreign}archive.ttl`, "Archived", foreign, [], now);
+    const archive = createTracker(
+      `${foreign}archive.ttl`,
+      "Archived",
+      `${foreign}archive/`,
+      [],
+      now,
+    );
     archive.tracker.position = -1;
     archive.tracker.archivedAt = now;
     pod.seed(`${foreign}archive.ttl`, await serialize(archive.dataset));
@@ -952,7 +1300,7 @@ describe("project discovery and first use", () => {
     const inbox = await tasks.bootstrapInbox();
     const deleted = `${storage}issues/deleted.ttl`;
     const active = `${storage}issues/active.ttl`;
-    const tracker = createTracker(active, "Active", `${storage}issues/state/`, [webId], now);
+    const tracker = createTracker(active, "Active", `${storage}issues/active/`, [webId], now);
     pod.seed(active, await serialize(tracker.dataset));
     const index = new TypeIndex(new RdfIO(pod.fetch), storage, webId, pod.ensurePrivateIndexAccess);
     await index.register([
@@ -1199,6 +1547,15 @@ describe("task conditional CRUD", () => {
     });
     expect(updated.task.state).toBe("closed");
     expect(updated.task.endedAt).toEqual(now);
+    // sst-drnj: an unsafe assignee is rejected, never written as an unassignment.
+    const beforeUnsafe = pod.mutations().length;
+    await expect(
+      tasks.updateTask(updated, (item) => {
+        item.assignee = "javascript:alert(1)";
+      }),
+    ).rejects.toThrow(TypeError);
+    expect(pod.mutations()).toHaveLength(beforeUnsafe);
+    expect(updated.task.assignee).toBe(webId);
     expect(node(updated.task.id, updated.dataset).text(`${NS.DCT}source`)).toBe(
       "foreign app metadata",
     );
@@ -1255,11 +1612,11 @@ describe("task conditional CRUD", () => {
     ).rejects.toThrow("identifier");
     home.tracker.stateStore = undefined;
     await expect(tasks.createTask(home, { title: "No", state: "open" })).rejects.toThrow(
-      "stateStore",
+      ProjectFolderError,
     );
     home.tracker.stateStore = `${projects}home.ttl`;
     await expect(tasks.createTask(home, { title: "No", state: "open" })).rejects.toThrow(
-      "stateStore",
+      ProjectFolderError,
     );
     expect(pod.mutations()).toHaveLength(before);
   });
@@ -1557,6 +1914,19 @@ describe("Type Index merge and bootstrap", () => {
         .some((request) => request.url === indexUrl && request.headers.has("If-Match")),
     ).toBe(false);
   });
+  it("reports an unreadable linked index before a failed check of its access", async () => {
+    const pod = new Pod();
+    await store(pod).bootstrapInbox();
+    const failing = vi.fn(async () => {
+      throw new Error("The access check failed");
+    });
+    const index = () => new TypeIndex(new RdfIO(pod.fetch), storage, webId, failing);
+    const wanted = [{ forClass: `${NS.WF}Task`, location: projects, kind: "instance" as const }];
+    await expect(index().register(wanted)).rejects.toThrow("The access check failed");
+    pod.intercept = (request) =>
+      request.url === indexUrl ? new Response(null, { status: 503 }) : undefined;
+    await expect(index().register(wanted)).rejects.toMatchObject({ status: 503 });
+  });
   it("propagates unreadable access policy failures without linking the empty index", async () => {
     const pod = new Pod();
     const index = new TypeIndex(new RdfIO(pod.fetch), storage, webId, async () => {
@@ -1693,7 +2063,7 @@ describe("transport failures and typed classification", () => {
     ] as const) {
       const error = new ModelError(status, storage);
       expect(error.category).toBe(category);
-      expect(classifyError({ status })).toBe(status === 0 ? "unknown" : category);
+      expect(classifyError({ status })).toBe(category);
     }
     expect(classifyError({ code: "unsupported" })).toBe("unsupported");
     expect(classifyError({ code: "network" }, false)).toBe("offline");
@@ -1704,6 +2074,36 @@ describe("transport failures and typed classification", () => {
       expect(() => requireEtag(etag)).toThrow("ETag");
     expect(requireEtag('"valid"')).toBe('"valid"');
     expect(new ModelError(412, storage, '"remote"').etag).toBe('"remote"');
+  });
+  it("propagates a locked response body and cancels unsupported representations", async () => {
+    const empty = await new RdfIO(async () => new Response(null, { status: 204 })).read(storage);
+    expect(empty.dataset.size).toBe(0);
+    const locked = new Response("unavailable body");
+    const reader = locked.body?.getReader();
+    await expect(new RdfIO(async () => locked).read(storage)).rejects.toMatchObject({ status: 0 });
+    reader?.releaseLock();
+    const cancel = vi.fn();
+    const unsupported = new Response(new ReadableStream<Uint8Array>({ cancel }), {
+      headers: { "content-type": "application/octet-stream" },
+    });
+    await expect(new RdfIO(async () => unsupported).read(storage)).rejects.toThrow(
+      "Invalid RDF document",
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+    const malformedCancel = vi.fn();
+    const malformed = new Response(
+      new ReadableStream<Uint8Array>({
+        start(stream) {
+          stream.enqueue(new TextEncoder().encode("!invalid RDF\n"));
+        },
+        cancel: malformedCancel,
+      }),
+      { headers: { "content-type": "text/turtle" } },
+    );
+    await expect(new RdfIO(async () => malformed).read(storage)).rejects.toThrow(
+      "Invalid RDF document",
+    );
+    expect(malformedCancel).toHaveBeenCalledOnce();
   });
   it("retains absent response ETags and rejects failed/non-RDF reads without inventing empty data", async () => {
     const pod = new Pod();
@@ -1990,4 +2390,44 @@ describe("detail project moves", () => {
     expect(pod.files.has(task.url)).toBe(true);
     expect(pod.files.has(`${target.tracker.stateStore}task-1.ttl`)).toBe(true);
   });
+});
+
+it("reports directly registered trackers without a folder of their own in a scoped family listing", async () => {
+  const pod = new Pod();
+  const tasks = store(pod);
+  const inbox = await tasks.bootstrapInbox();
+  const importedUrl = `${projects}imported`;
+  const foreignUrl = `${storage}elsewhere/imported`;
+  for (const url of [importedUrl, foreignUrl]) {
+    const imported = createTracker(url, "Imported", `${url}-state/`, [], now);
+    pod.seed(url, await serialize(imported.dataset));
+  }
+  const index = new TypeIndex(new RdfIO(pod.fetch), storage, webId, pod.ensurePrivateIndexAccess);
+  await index.register([
+    { forClass: `${NS.WF}Tracker`, location: `${importedUrl}#this`, kind: "instance" },
+    { forClass: `${NS.WF}Tracker`, location: `${foreignUrl}#this`, kind: "instance" },
+  ]);
+  const reported = vi.fn();
+  const family = await tasks.listProjects(reported, { strict: true, collection: projects });
+  expect(family.map((project) => project.url)).toEqual([inbox.url]);
+  expect(reported).toHaveBeenCalledExactlyOnceWith(importedUrl, expect.any(ProjectFolderError));
+});
+
+// Browsers refuse a keepalive request once 64 KiB of them are being sent.
+it("lets a save outlive the page unless it is too large for the browser to keep", async () => {
+  const pod = new Pod();
+  const tasks = store(pod);
+  const project = await tasks.createProject("Home");
+  const small = await tasks.createTask(project, { title: "Pay rent", state: "open" });
+  const saves = () =>
+    pod.requests.filter((request) => request.method === "PUT" && request.url === small.url);
+  expect(saves().at(-1)?.keepalive).toBe(true);
+  const large = await tasks.updateTask(small, (task) => {
+    task.description = "a".repeat(61 * 1024);
+  });
+  expect(saves().at(-1)?.keepalive).toBeFalsy();
+  await tasks.updateTask(large, (task) => {
+    task.description = "Short again";
+  });
+  expect(saves().at(-1)?.keepalive).toBe(true);
 });

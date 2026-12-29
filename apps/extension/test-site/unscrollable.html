@@ -1,0 +1,17 @@
+<!-- AUTHORED-BY Claude Fable 5.2 -->
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>A page that cannot be scrolled</title>
+<!-- ?via=body sets the overflow on the body, which hands it to the viewport. -->
+<script>
+  const via = new URLSearchParams(location.search).get('via') === 'body' ? 'body' : 'html';
+  document.write(`<style>${via}{overflow:hidden}</style>`);
+</script></head>
+<body>
+  <h1>Sign up</h1>
+  <!-- The page cannot be scrolled, so only the first form can ever be seen. -->
+  <form data-case="in-view"><input autocomplete="email" aria-label="Email"></form>
+  <form data-case="far-below"><input autocomplete="email" aria-label="Email" style="position:absolute;top:6000px"></form>
+  <form data-case="far-right"><input autocomplete="email" aria-label="Email" style="position:absolute;left:250vw"></form>
+</body>
+</html>

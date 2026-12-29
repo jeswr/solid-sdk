@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { ensureSample } from "../src/apps/money/demo/sample";
 import { createAccount, listAccounts, renameAccount } from "../src/apps/money/lib/data/accounts";
@@ -247,7 +248,7 @@ it.each([
           ((phase === "shard" || phase === "conflict") &&
             url.includes("transactions/") &&
             url.endsWith(".ttl") &&
-            ++writes === 8) ||
+            ++writes === 2) ||
           (phase === "completion" && url.endsWith(".sample-complete")) ||
           (phase === "lost response" && url.endsWith("accounts/current.ttl"))) &&
         fail
@@ -276,7 +277,7 @@ it.each([
     );
   await ensureSample(recovering, new Date("2026-11-02"));
   expect(pod.has(store.resolve(".sample-complete"))).toBe(true);
-  expect(await listAccounts(session, today)).toHaveLength(2);
+  expect(await listAccounts(session, today)).toHaveLength(3);
   const complete = await allTransactions(session);
   expect(complete.length).toBeGreaterThan(65);
   expect(new Set(complete.map((row) => row.id)).size).toBe(complete.length);

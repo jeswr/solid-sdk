@@ -355,6 +355,33 @@ describe("store creation and scope", () => {
       status: 507,
     });
   });
+  // Community Solid Server answers 409 for a folder that is there already. A 409 for anything
+  // else must not look like a name that is taken, or creating would try new names for ever.
+  it("reports a conflict that isn't a folder already there", async () => {
+    const s = await server();
+    const f: typeof fetch = async (url, init) =>
+      String(url).endsWith("/updates/")
+        ? new Response(null, { status: init?.method === "PUT" ? 409 : 404 })
+        : s.fetchImpl(url, init);
+    await expect(new DocsStore(POD, WEBID, f).create({ title: "Fail" })).rejects.toMatchObject({
+      status: 409,
+    });
+  });
+  it("takes another name when the server says with a 409 that the folder is there", async () => {
+    const s = await server();
+    let taken = "";
+    const f: typeof fetch = async (url, init) => {
+      const address = String(url);
+      if (address.endsWith("/updates/") && (!taken || address === taken)) {
+        taken = address;
+        return new Response(null, { status: init?.method === "PUT" ? 409 : 200 });
+      }
+      return s.fetchImpl(url, init);
+    };
+    const { url } = await new DocsStore(POD, WEBID, f).create({ title: "Plan" });
+    expect(taken).toBeTruthy();
+    expect(taken.startsWith(url.replace(/\.ttl$/, "/"))).toBe(false);
+  });
   it("permits legacy reads but rejects writes and foreign resources before fetch", async () => {
     const s = await server();
     const legacy = `${POD}pod-docs/old.ttl`;
@@ -419,6 +446,40 @@ describe("listing", () => {
     ]);
     expect(s.calls.some((c) => c.url.includes("evil.example"))).toBe(false);
   });
+  // The whole list failed on Community Solid Server, which writes the size of a file as text.
+  it.each([
+    "1236",
+    '"1236"',
+  ])("lists documents whose folder gives their size as %s, and reads one again when it changed", async (size) => {
+    const s = await server();
+    const folder = (bytes: string) =>
+      s.resources.set(`${POD}docs/`, {
+        body: `${listing([DOC])} <${DOC}> <http://www.w3.org/ns/posix/stat#size> ${bytes}; <http://purl.org/dc/terms/modified> "2026-10-25T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+        etag: '"c"',
+        contentType: "text/turtle",
+      });
+    const reads = () => s.calls.filter(({ url }) => url === DOC).length;
+    folder(size);
+    const listed = await s.store.list();
+    expect(listed.map(({ title }) => title)).toEqual(["Plan"]);
+    expect(await s.store.list(listed)).toEqual(listed);
+    expect(reads()).toBe(1);
+    folder("7");
+    await s.store.list(listed);
+    expect(reads()).toBe(2);
+  });
+  it("reads a document once when its folder gives a date and no size", async () => {
+    const s = await server();
+    s.resources.set(`${POD}docs/`, {
+      body: `${listing([DOC])} <${DOC}> <http://purl.org/dc/terms/modified> "2026-10-25T12:00:00Z"^^<http://www.w3.org/2001/XMLSchema#dateTime>.`,
+      etag: '"c"',
+      contentType: "text/turtle",
+    });
+    const listed = await s.store.list();
+    expect(listed.map(({ title }) => title)).toEqual(["Plan"]);
+    expect(await s.store.list(listed)).toEqual(listed);
+    expect(s.calls.filter(({ url }) => url === DOC)).toHaveLength(1);
+  });
   it("ignores unregistered legacy containers and absent canonical locations", async () => {
     for (const status of [404]) {
       const s = await server();
@@ -461,6 +522,38 @@ describe("listing", () => {
     const f: typeof fetch = async (url, init) =>
       String(url) === `${POD}docs/` ? new Response(null, { status: 500 }) : s.fetchImpl(url, init);
     await expect(new DocsStore(POD, WEBID, f).list()).rejects.toMatchObject({ status: 500 });
+  });
+});
+
+describe("documents written by other tools", () => {
+  it("keeps language-tagged content, revision bodies and the creation date through a metadata-only save", async () => {
+    const s = await server();
+    s.resources.set(DOC, {
+      body: `@prefix pd: <https://jeswr.org/ns/pod-docs#> .
+@prefix dct: <http://purl.org/dc/terms/> .
+@prefix prov: <http://www.w3.org/ns/prov#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<${DOC}#it> a pd:Document ; dct:identifier "other-tool" ; dct:title "Trip"@en ;
+  pd:body "<p>précieux</p>"@fr ; dct:created "2024-01-01"^^xsd:date ;
+  pd:currentRevision <${DOC}#rev-0> .
+<${DOC}#rev-0> a prov:Entity ; pd:body "<p>v0</p>"@fr ;
+  prov:generatedAtTime "2024-01-01T00:00:00Z"^^xsd:dateTime .`,
+      etag: '"other"',
+      contentType: "text/turtle",
+    });
+    const store = new DocsStore(POD, WEBID, s.fetchImpl);
+    const stored = await store.read(DOC);
+    assert(stored);
+    const saved = await store.save(stored, { title: "Renamed" }, { wait: WAIT });
+    const reread = await store.read(DOC);
+    for (const data of [saved.data, reread?.data]) {
+      expect(data).toMatchObject({
+        title: "Renamed",
+        body: "<p>précieux</p>",
+        created: "2024-01-01T00:00:00.000Z",
+      });
+      expect(data?.revisions.map((revision) => revision.body)).toContain("<p>v0</p>");
+    }
   });
 });
 
@@ -903,10 +996,12 @@ describe("makeCopy", () => {
       );
     expect(s.resources.has(`${POD}docs/plan-copy-2.ttl`)).toBe(false);
   });
+  // Without an ETag in the answer, the one read back names the reservation itself: the server
+  // refuses the last save if another writer has been there since.
   it.each([
-    'W/"reservation"',
-    null,
-  ])("refuses to finalize a copy with an unusable reservation validator (%j)", async (etag) => {
+    ['W/"reservation"', ConcurrencyValidatorError],
+    [null, ResourceWriteError],
+  ])("refuses to finalize a copy over another writer's (validator %j)", async (etag, refusal) => {
     const s = await server();
     const copyUrl = `${POD}docs/plan-copy.ttl`;
     const fetchImpl: typeof fetch = async (url, init) => {
@@ -930,12 +1025,13 @@ describe("makeCopy", () => {
           s.resources.set(copyUrl, remote);
         },
       }),
-    ).rejects.toBeInstanceOf(ConcurrencyValidatorError);
+    ).rejects.toBeInstanceOf(refusal);
     expect(s.resources.get(copyUrl)).toEqual(remote);
     const writes = s.calls.filter((call) => call.url === copyUrl && call.method === "PUT");
-    expect(writes).toHaveLength(1);
+    expect(writes).toHaveLength(etag === null ? 2 : 1);
     expect(writes[0]?.headers["if-none-match"]).toBe("*");
     expect(writes[0]?.headers["if-match"]).toBeUndefined();
+    if (etag === null) expect(writes[1]?.headers["if-match"]).not.toBe(remote.etag);
   });
 
   it.each([
@@ -1080,6 +1176,34 @@ describe("makeCopy", () => {
     ).rejects.toBeInstanceOf(OutOfScopeError);
     expect(s.calls).toHaveLength(0);
   });
+  it.each([
+    404, 410, 403,
+  ])("uses a placeholder only for a confirmed missing picture (HTTP %i)", async (status) => {
+    const s = await server();
+    const source = await document();
+    const asset = `${docContainerUrls(DOC).assets}chart.png`;
+    const persistFullState = vi.fn(async () => {});
+    const snapshot = vi.fn((mapping: ReadonlyMap<string, string>) => {
+      expect(mapping.get(asset)).toBe("");
+      return { format: "text/html", body: "<p>Picture unavailable</p>" };
+    });
+    const copy = s.store.makeCopy(source, {
+      assets: [asset],
+      readAsset: async () => new Response(null, { status }),
+      allowMissingAssets: true,
+      snapshot,
+      persistFullState,
+    });
+    if (status === 403) {
+      await expect(copy).rejects.toBeInstanceOf(ResourceReadError);
+      expect(persistFullState).not.toHaveBeenCalled();
+      expect(snapshot).not.toHaveBeenCalled();
+    } else {
+      expect((await copy).data.body).toBe("<p>Picture unavailable</p>");
+      expect(persistFullState).toHaveBeenCalledOnce();
+    }
+  });
+
   it("propagates asset read/write and state-persistence failures", async () => {
     for (const status of [404, 403]) {
       const s = await server();

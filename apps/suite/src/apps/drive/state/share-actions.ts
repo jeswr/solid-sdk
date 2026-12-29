@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import type { ShareBatch, ShareTextItem, ShareUrlItem } from "@jeswr/suite-native";
+import { appFolderFetch } from "@/lib/app-folder";
 import type { PodSession } from "@/lib/session/pod-session";
 import {
   createManualItem,
@@ -17,7 +18,7 @@ import { captureTitle, escapeHtml } from "../../notes/lib/ui/capture";
 /** Existing Home bookmarks and Notes writes, invoked only by the intake screen's buttons. */
 export function createShareActions(session: PodSession) {
   const notes = createNotesStore({
-    fetch: session.fetch,
+    fetch: appFolderFetch(session, "notes"),
     podRoot: session.storageUrl,
     webId: session.webId,
   });

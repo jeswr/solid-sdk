@@ -1,5 +1,7 @@
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6 -->
+<!-- AUTHORED-BY Claude Opus 5.5 -->
+<!-- AUTHORED-BY Claude Fable 5.2 -->
 
 # Reactive authentication
 
@@ -88,9 +90,17 @@ More examples: [LWS suites, service worker, client credentials, custom protocols
   admits verified storage roots.
 - **Providers** decide whether they can answer a challenge (`matches(request, challenge)`) and attach
   credentials (`upgrade`). Optional `invalidate` renews rejected credentials; `forget` logs out.
-- **Reactive algorithm.** Bodies are buffered (bounded, abortable) for replay; one retry for DPoP nonces and
-  one renewal after a rejected token; credentialed redirects are followed hop by hop with credentials
-  re-evaluated per URL; an authenticated write answered by a browser-hidden redirect is returned, not repeated.
+- **Reactive algorithm.** Bodies are buffered (bounded, abortable) for replay; a body over `maxReplayBodyBytes`
+  (default 16 MiB) rejects with `ReplayBodyTooLargeError` and a stream is cancelled once past it. One retry for
+  DPoP nonces and one renewal after a rejected token; credentialed redirects are followed hop by hop with
+  credentials re-evaluated per URL; an authenticated write answered by a browser-hidden redirect is returned,
+  not repeated.
+- **Non-interactive requests.** `client.fetch(input, init, { interactive: false })` passes
+  `{ interactive: false }` as `upgrade`'s third argument (interactive upgrades keep the two-argument call).
+  `DPoPTokenProvider`, `SolidUmaTokenProvider` and `OidcIdTokenSource` (via `CredentialRequest.interactive`)
+  then use only cached sessions and refresh grants (`OidcSession.get(..., "never")`, which skips even the
+  `silentAfterRefreshFailure` `prompt=none` grant) and throw `InteractionRequiredError` otherwise; the client
+  answers with the challenged 401. Providers that ignore the option may still interact.
 - **Composable Solid-OIDC.** `IssuerProvider` (picker, `WebIdIssuerProvider`, `HintIssuerProvider`,
   `PatternIssuerProvider`) → `XASProvider` (discovery) → `ClientProvider` (dynamic registration or a Client
   Identifier Document) → `CodeProvider` (popup element, service-worker bridge, or your own) →
@@ -104,6 +114,9 @@ More examples: [LWS suites, service worker, client credentials, custom protocols
 `fence` to `SolidUmaTokenProvider`'s `session` option to reuse the Solid credential context, or to
 `OidcIdTokenSource`'s `session` and `context` options for LWS exchange. A different fence is rejected.
 Without these options, the providers retain their independent-session behavior.
+`oidcSessionKey(callbackUri, options, issuer, context)` returns the key an `OidcSession` built with that
+callback and those `namespace`/`account`/`scopes` options uses for one stored session (cache, session store
+and lock), so a composing layer can address it without re-deriving the formula.
 
 ## Automatic credential boundary
 
@@ -261,6 +274,19 @@ await manager.logout() // aborts in-flight upgrades and fences writes in every t
   JavaScript ([OAuth 2.0 for Browser-Based Applications](https://www.rfc-editor.org/rfc/rfc10017.html)).
 - Storage failures reject; there is no silent fallback to memory.
 
+### Supplying the client-credentials DPoP key
+
+`ClientCredentialsTokenProvider` generates a fresh non-extractable DPoP key for every grant. A Node
+agent that must resume a session in another process can pass `generateDpopKey(as)` instead: it is
+called once per grant and returns the `CryptoKeyPair` to bind the token to. Generate an extractable
+pair, retain its JWK, and return a non-extractable import (as `importServerDpopKey` does): the pair
+must be a signing pair with a non-extractable private key and an exportable public key. A factory
+that throws, or returns anything else, fails the grant before the token request is sent. Whether the
+two halves belong together is not checked: a mismatched pair is sent, and the server rejects its
+proof, so the grant fails after the
+token request is sent. Without the option nothing changes. `@jeswr/pod-auth/node` uses this for its
+opt-in `sessionStore`; browser code should not.
+
 ## Service workers
 
 `installReactiveAuthentication(self, {boundary, providers})` (from `@jeswr/reactive-authentication/service-worker`)
@@ -329,6 +355,24 @@ The paradigm originates in [@langsamu](https://github.com/langsamu)'s research p
 [.NET ReactiveAuthentication](https://github.com/ReactiveAuthentication/ReactiveAuthentication). This version
 builds on [solid-contrib/reactive-authentication](https://github.com/solid-contrib/reactive-authentication).
 MIT licensed; see [LICENSE](LICENSE).
+
+## What a provider must send
+
+Before a code is used, the answer must name the provider the sign-in was started with (`iss`, RFC 9207). An answer
+that names another provider, or none, is refused with `ProviderNotIdentifiedError` (`issuer`, `reason`). A short
+reviewed list in `src/serverQuirks.ts` names the public issuers known to leave `iss` out; it currently holds only
+`https://datapod.igrant.io`. Community Solid Server 7 and later, Node Solid Server 6 and Inrupt send it. Community
+Solid Server 5 and 6 do not, and need an upgrade.
+[Which providers name themselves](docs/protocols.md#which-providers-name-themselves-in-the-answer) has the evidence and
+what is not known.
+
+Where DPoP is on (the default for Solid), every code, refresh and client-credentials response must say
+`token_type: DPoP` in any letter case, or it is refused with `UnboundTokenError`. Node Solid Server labels bound tokens
+`Bearer`; for the reviewed issuers in the same file, such a token is accepted only when it names this client's key.
+Set `dpop: false` on a session for a provider that issues plain Bearer tokens.
+
+Both messages are written for the person signing in. `ProviderNotIdentifiedError` and `UnboundTokenError` extend
+`ReactiveAuthenticationError`.
 
 ## Server login brokers
 

@@ -1,13 +1,17 @@
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { fetchRdf, RdfFetchError } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
+import { isDirectChild } from "@jeswr/solid-docs/layout";
+import { DCT, OA, PD, RDF_TYPE } from "@jeswr/solid-docs/vocab";
 import { httpIri, SheetResource, workbookLayout } from "@jeswr/solid-sheets";
+import { wacUserAllow } from "@jeswr/storage-client";
 import { LiteralAs, LiteralFrom, OptionalAs, OptionalFrom } from "@rdfjs/wrapper";
 import { Container } from "@solid/object";
 import { DataFactory, Store } from "n3";
-import { isDirectChild } from "../../../docs/lib/model/layout";
-import { deleteRdf, readRdf, writeRdf } from "../../../docs/lib/model/rdf-io";
-import { DCT, OA, PD, RDF_TYPE } from "../../../docs/lib/model/vocab";
+import { containerExists } from "@/lib/existing-container";
+import { mapConcurrent } from "@/lib/parallel";
+import { deleteRdf, REVALIDATE_HEADERS, readRdf, writeRdf } from "../../../docs/lib/model/rdf-io";
 import { type CellAnchor, formatCellSelector, parseCellSelector } from "./selector";
 
 const ANNOTATION = "http://www.w3.org/ns/oa#";
@@ -17,8 +21,13 @@ const FRAGMENT = `${ANNOTATION}FragmentSelector`;
 const VALUE = "http://www.w3.org/1999/02/22-rdf-syntax-ns#value";
 // Reuse Docs' resolved vocabulary; selector provenance is Sheets-specific.
 const DELETED = "https://jeswr.org/ns/sheets#cellDeleted";
+const SIZE = "http://www.w3.org/ns/posix/stat#size";
 const WORKBOOK_REVISION = "https://jeswr.org/ns/sheets#workbookRevision";
 export const MAX_COMMENT_LENGTH = 10_000;
+/** Anyone who can write to a spreadsheet's folder decides how many comments it lists. */
+export const MAX_COMMENTS = 1000;
+/** Room for the longest comment, with every character escaped, and its details. */
+const MAX_COMMENT_BYTES = 128 * 1024;
 export interface CellComment {
   url: string;
   etag: string | null;
@@ -43,10 +52,16 @@ export interface CommentPermissions {
   write: boolean;
 }
 
-function userModes(headers: Headers): string[] {
-  return (
-    /(?:^|,)\s*user\s*=\s*"([^"]*)"/i.exec(headers.get("wac-allow") ?? "")?.[1]?.split(/\s+/) ?? []
-  );
+/**
+ * What the caller may do per WAC-Allow. A header that cannot speak for the signed-in agent (an
+ * anonymous-looking `user` group) is unknown, so the actions stay available and the server
+ * decides; only an absent header or a proven identified requester withholds them.
+ */
+function userModes(headers: Headers): { write: boolean; append: boolean } {
+  const allow = wacUserAllow(headers);
+  if (allow.state === "known") return allow;
+  const unknown = allow.state === "unknown";
+  return { write: unknown, append: unknown };
 }
 function body(text: string): string {
   if (!text.trim() || text.length > MAX_COMMENT_LENGTH)
@@ -69,6 +84,11 @@ function stamp(node: SheetResource, predicate: string, value: string) {
 export class CellCommentStore {
   readonly container: string;
   readonly workbook: string;
+  /** Whether the last list left comments out because the folder held more than MAX_COMMENTS. */
+  partial = false;
+  /** What the folder listed when the comments were last read. */
+  private seen: string | undefined;
+  private undated: CellComment[] = [];
   private readonly http: typeof fetch;
   constructor(container: string, transport: typeof fetch) {
     const layout = workbookLayout(container);
@@ -88,7 +108,11 @@ export class CellCommentStore {
     url: string,
   ): Promise<{ dataset: Awaited<ReturnType<typeof readRdf>>["dataset"]; comment: CellComment }> {
     this.location(url);
-    const { dataset, etag, headers } = await readRdf(url, this.http);
+    const { dataset, etag, headers } = await fetchRdf(url, {
+      fetch: this.http,
+      headers: REVALIDATE_HEADERS,
+      maxBytes: MAX_COMMENT_BYTES,
+    });
     const node = new SheetResource(url, dataset, DataFactory);
     const motivation = node.iri(OA.motivatedBy);
     const target = node.iri(OA.hasTarget);
@@ -129,7 +153,7 @@ export class CellCommentStore {
         url,
         etag,
         creator,
-        writable: userModes(headers).includes("write"),
+        writable: userModes(headers).write,
         created: date(node, DCT.created),
         modified: date(node, DCT.modified),
         text,
@@ -146,29 +170,64 @@ export class CellCommentStore {
         method: "HEAD",
         cache: "no-store",
       });
-    const modes = response.ok ? userModes(response.headers) : [];
-    return {
-      append: modes.includes("append") || modes.includes("write"),
-      write: modes.includes("write"),
-    };
+    const modes = response.ok ? userModes(response.headers) : { write: false, append: false };
+    return { append: modes.append || modes.write, write: modes.write };
   }
-  async list(): Promise<CellThread[]> {
+  /** The comments the folder lists, and a summary that tells two listings apart. */
+  private async listing() {
+    const undated = new Set<string>();
     let listing: Awaited<ReturnType<typeof readRdf>>;
     try {
       listing = await readRdf(this.container, this.http);
     } catch (error) {
-      if (error instanceof RdfFetchError && error.status === 404) return [];
+      if (error instanceof RdfFetchError && error.status === 404)
+        return { urls: [], seen: "", undated };
       throw error;
     }
-    const entries: CellComment[] = [];
-    for (const child of new Container(this.container, listing.dataset, DataFactory).contains) {
-      if (!isDirectChild(child.id, this.container) || !child.id.endsWith(".ttl")) continue;
-      try {
-        entries.push((await this.read(child.id)).comment);
-      } catch {
-        /* Isolate hostile, missing or inaccessible children. */
-      }
-    }
+    const urls = [...new Container(this.container, listing.dataset, DataFactory).contains]
+      .map((child) => child.id)
+      .filter((url) => isDirectChild(url, this.container) && url.endsWith(".ttl"));
+    // As they are written: servers give a size and a date different types.
+    const seen = urls.map((url) => {
+      const child = new SheetResource(url, listing.dataset, DataFactory);
+      const modified = child.text(DCT.modified);
+      if (!modified) undated.add(url);
+      return `${url} ${modified} ${child.text(SIZE)}`;
+    });
+    return { urls, seen: seen.sort().join("\n"), undated };
+  }
+  /** Whether comments were added, changed or deleted since they were last read. */
+  async changed(): Promise<boolean> {
+    if ((await this.listing()).seen !== this.seen) return true;
+    // A names-only listing (CSS 8) misses edits in place. Rotate through just the
+    // readable, undated comments, so a large folder cannot force a full read each tick.
+    const batch = this.undated.splice(0, 4);
+    this.undated.push(...batch);
+    const changes = await Promise.all(
+      batch.map(async (before) => {
+        if (before.etag) {
+          const response = await this.http(before.url, { method: "HEAD", cache: "no-store" });
+          return !response.ok || response.headers.get("etag") !== before.etag;
+        }
+        const after = await this.read(before.url).catch(() => undefined);
+        return !after || JSON.stringify(before) !== JSON.stringify(after.comment);
+      }),
+    );
+    return changes.some(Boolean);
+  }
+  async list(): Promise<CellThread[]> {
+    const { urls, seen, undated } = await this.listing();
+    this.partial = urls.length > MAX_COMMENTS;
+    const read = await mapConcurrent(urls.slice(0, MAX_COMMENTS), (url) =>
+      this.read(url).then(
+        ({ comment }) => [comment],
+        // Isolate hostile, missing or inaccessible children.
+        () => [],
+      ),
+    );
+    const entries = read.flat();
+    this.seen = seen;
+    this.undated = entries.filter(({ url }) => undated.has(url));
     const order = (a: CellComment, b: CellComment) =>
       a.created.localeCompare(b.created) || a.url.localeCompare(b.url);
     return entries
@@ -190,7 +249,15 @@ export class CellCommentStore {
     try {
       await writeRdf(this.container, dataset, { fetchImpl: this.http, createOnly: true });
     } catch (error) {
-      if (!(error instanceof Error && "status" in error && error.status === 412)) throw error;
+      if (
+        !(
+          error instanceof Error &&
+          "status" in error &&
+          typeof error.status === "number" &&
+          containerExists({ status: error.status })
+        )
+      )
+        throw error;
     }
   }
   async create(

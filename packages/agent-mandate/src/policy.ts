@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.5
 import {
   constraintSatisfied,
   evaluate,
@@ -34,13 +35,15 @@ const operands = new Set<string>([
   ...LIMIT_OPERANDS,
   ...["recipientSet", "binding", "costExceeds"].map((x) => `${AGENT}${x}`),
 ]);
+// The mandate engines have no PartyCollection membership seam, so the profile
+// refuses `isPartOf`: an unresolved membership prohibition must never read as
+// "does not apply" (solid-odrl denies it without a matched rule).
+const operators = new Set<string>(OPERATORS.filter((o) => o !== "isPartOf"));
 
 function supportedDuty(d: OdrlDuty): boolean {
   return (
     (ODRL_ACTIONS as readonly string[]).includes(d.action) &&
-    (d.constraints ?? []).every(
-      (c) => operands.has(c.leftOperand) && (OPERATORS as readonly string[]).includes(c.operator),
-    )
+    (d.constraints ?? []).every((c) => operands.has(c.leftOperand) && operators.has(c.operator))
   );
 }
 
@@ -55,8 +58,7 @@ export function supportedPolicy(p: Policy): boolean {
         actions.has(r.action) &&
         (r.duties ?? []).every(supportedDuty) &&
         (r.constraints ?? []).every(
-          (c) =>
-            operands.has(c.leftOperand) && (OPERATORS as readonly string[]).includes(c.operator),
+          (c) => operands.has(c.leftOperand) && operators.has(c.operator),
         ),
     )
   );
@@ -267,6 +269,9 @@ export const solidOdrlEngine: PolicyEngine = {
     );
     // A definite prohibition takes precedence even when another rule lacks context.
     if (result.matchedProhibitions.length > 0) return { effect: "prohibited" };
+    // Any other deny is an indeterminate prohibition (the conflict strategy is
+    // fixed to prohibit): never report it as not-applicable.
+    if (result.decision === "deny") return { effect: "indeterminate" };
     // Policy obligations remain active even when the evaluator returns no matching rules/duties.
     const unmetDuty = [...(p.obligations ?? []), ...activeDuties].some((d) => {
       const fulfilled = attributes[`fulfilled:${d.action}`];

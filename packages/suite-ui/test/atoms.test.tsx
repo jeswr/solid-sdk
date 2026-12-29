@@ -43,6 +43,20 @@ const appExpectations = [
   ["money", "wallet", 130],
   ["health", "heart-pulse", 10],
   ["permissions", "shield-check", 225],
+  ["bookmarks", "bookmark", 55],
+  ["insights", "chart-line", 187],
+  ["forms", "clipboard-list", 265],
+  ["recipes", "chef-hat", 70],
+  ["media", "clapperboard", 310],
+  ["journal", "notebook-pen", 100],
+  ["events", "party-popper", 0],
+  ["whiteboard", "pen-tool", 160],
+  ["wallet", "id-card", 115],
+  ["places", "map-pin", 140],
+  ["slides", "presentation", 290],
+  ["publish", "globe", 215],
+  ["trips", "plane", 237],
+  ["ask", "message-circle-question-mark", 30],
   ["agent", "bot", 205],
 ] as const;
 describe("§3 app mapping", () => {
@@ -100,13 +114,17 @@ describe("§3 file mappings", () => {
     it(`${mime}: expected glyph, badge and hue token`, async () => {
       expect(getFileType(mime)).toBe(type);
       expect(FILE_TYPES[type]).toMatchObject({ glyph, badge, app });
-      const { container, unmount } = render(<FileTypeIcon contentType={mime} />);
+      const { container, rerender, unmount } = render(
+        <FileTypeIcon contentType={mime} size={32} />,
+      );
       const icon = screen.getByRole("img", { name: FILE_TYPES[type].label });
       expect(icon.dataset.glyph).toBe(glyph);
       expect(icon.style.getPropertyValue("--file-accent")).toBe(
         app ? `var(--app-${app})` : "var(--foreground-muted)",
       );
       expect(container.querySelector(".suite-file-badge")?.textContent ?? null).toBe(badge);
+      rerender(<FileTypeIcon contentType={mime} />);
+      expect(container.querySelector(".suite-file-badge")).toBeNull();
       unmount();
       await accessible(<FileTypeIcon contentType={mime} />);
     });

@@ -1,6 +1,18 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 import { describe, expect, it, vi } from "vitest";
-import { assertJsonBounds, BoundsError, resolveLimits } from "./limits.js";
+import { assertJsonBounds, BoundsError, parseBoundedJson, resolveLimits } from "./limits.js";
+
+it("counts UTF-8 bytes in browser runtimes without Buffer", () => {
+  vi.stubGlobal("Buffer", undefined);
+  try {
+    expect(parseBoundedJson('"日"', resolveLimits({ maxEnvelopeBytes: 5 }))).toBe("日");
+    expect(() => parseBoundedJson('"日"', resolveLimits({ maxEnvelopeBytes: 4 }))).toThrow(
+      BoundsError,
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 describe("JSON node allocation bounds", () => {
   it.each([

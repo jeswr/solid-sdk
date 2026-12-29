@@ -27,6 +27,10 @@ class/controller re-exports with `react`, `react-dom`, and `@lit/react`. The opt
 `@jeswr/guarded-fetch` peer is required for untrusted remote graph sources and scoped
 `DataWriter` writes.
 
+The browser bundle includes fetch-rdf and its `jsonld-context-parser`, `canonicalize`,
+`content-type` and `n3` dependencies. The SHACL graph wrapper still accepts only
+Turtle, N-Triples, N-Quads and TriG. fetch-rdf refuses remote JSON-LD contexts by default.
+
 ## Minimal usage
 
 ```ts
@@ -95,6 +99,30 @@ true only for `ok: true` with non-empty grants, including partial approvals. Thi
 does not prove the original resource is readable. The caller controls any retry;
 the helper never reads data or calls login. Extension rejections propagate, and
 a missing callable capability rejects with `RequestAccessUnavailableError`.
+
+The read elements (`jeswr-task-list`, `jeswr-contact-list`, `jeswr-collection` and the
+others built on the shared read base) can show the button for you. It is opt-in: set
+`onRequestAccess` and a read denied with `AccessDeniedError` (401/403) adds a
+`part="request-access"` button under the error message. A click calls the handler with
+that error, inside the user gesture, so the handler can call `requestAccessAfterDenial`.
+Without a handler, and for other read failures, the error view is unchanged.
+
+```ts
+list.onRequestAccess = (error) => {
+  if (canRequestAccess())
+    void requestAccessAfterDenial(error, { classes: [TASK_CLASS], modes: ["read"], duration: "P30D" });
+};
+```
+
+## Saving an editable form
+
+Keep the inputs to `jeswr-shacl-form` stable while `save()` validates the draft. Replacing
+`shapes`, `values` or `resolveOptions` with an equivalent object still reloads the graphs.
+The task, contact and bookmark forms supply fresh graph sources each time they rerender.
+
+If the graphs reload or the `mergeSave` callback changes during validation, `save()` resolves
+to `false` without starting a write. A write that has already started can still complete
+against its original target.
 
 ## Key API
 

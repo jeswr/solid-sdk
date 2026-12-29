@@ -1,8 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
+
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { Parser, Store } from "n3";
 import { NS } from "../../src/apps/tasks/lib/model/rdf";
+import { seedDemoSession } from "../demo-session";
+import { savedText } from "../demo-storage";
 
 const bob = "https://bob.example/profile#me";
 const homeUrl = "https://alice.demo.pod/tasks/projects/home.ttl";
@@ -23,34 +27,16 @@ test.beforeEach(async ({ page }) => {
     });
   });
   await page.unroute("**/__share-reset");
+  // Tasks sits behind the session guard: start with the demo account remembered.
+  await seedDemoSession(page);
 });
 async function data(page: Page, url: string) {
-  const body = await page.evaluate(async (url) => {
-    const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("solid-suite-demo", 1);
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        const request = db.transaction("pods").objectStore("pods").get("https://alice.demo.pod/");
-        request.onsuccess = () => {
-          const resource = (
-            request.result.snapshot.resources as [string, { body: Uint8Array }][]
-          ).find(([key]) => key === url);
-          resolve(new TextDecoder().decode(resource?.[1].body));
-        };
-        request.onerror = () => reject(request.error);
-      });
-    } finally {
-      db.close();
-    }
-  }, url);
+  const body = (await savedText(page, url)) ?? "";
   return new Store(new Parser({ baseIRI: url }).parse(body));
 }
 async function sidebar(page: Page) {
   if (!(await page.getByRole("navigation", { name: "Tasks", exact: true }).isVisible()))
-    await page.getByRole("button", { name: "Open navigation", exact: true }).click();
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
   return page.getByRole("navigation", { name: "Tasks", exact: true });
 }
 
@@ -79,15 +65,19 @@ test("shares from both entry points, assigns without notification, and unassigns
   await expect(row).toBeVisible();
   const taskUrl = await row.getAttribute("data-task-url");
   if (!taskUrl) throw new Error("Missing task URL");
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  if ((page.viewportSize()?.width ?? 0) >= 768) {
+    await page.getByRole("button", { name: "Share", exact: true }).click();
+  } else {
+    await page.getByRole("button", { name: "More options", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Share…", exact: true }).click();
+  }
   let dialog = page.getByRole("dialog", { name: "Share Home", exact: true });
   await expect(dialog).toContainText("Only you");
   const people = dialog.getByRole("combobox").first();
   await people.fill(bob);
   await people.press("Enter");
-  await dialog.getByRole("combobox", { name: "New person's role", exact: true }).click();
-  await page.getByRole("option", { name: "Editor", exact: true }).click();
-  await dialog.getByRole("button", { name: "Add", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Editor", exact: true }).check();
+  await dialog.getByRole("button", { name: "Share anyway", exact: true }).click();
   await expect(dialog).toContainText(bob);
   await expect(dialog.getByLabel("Notify people")).toHaveCount(0);
   await expect

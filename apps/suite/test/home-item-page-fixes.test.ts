@@ -1,8 +1,10 @@
+// AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 import { beforeEach, expect, it, vi } from "vitest";
 import type { HomeSession } from "../src/apps/home/state/use-domain-items";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { encodeRef } from "../src/lib/refs";
+import { leavingNeedsWarning } from "../src/shell/lib/leave-warning";
 import { act, click, h, mount } from "./drive-ui-dom";
 
 const { current, router } = vi.hoisted(() => ({
@@ -16,6 +18,7 @@ vi.mock("next/navigation", () => ({
 vi.mock("../src/apps/home/components/home-app", () => ({ useHomeSession: () => current.session }));
 
 import { ItemPage } from "../src/apps/home/components/item/item-page";
+import { itemHref } from "../src/apps/home/state/presentation";
 import { domainStore } from "../src/apps/home/state/use-domain-items";
 
 const root = "https://pod.example/alice/";
@@ -209,4 +212,160 @@ it("finding 10: offline, Edit stays disabled and the saved copy says when it was
   } finally {
     connection.mockRestore();
   }
+});
+
+it("offline navigation opens the primary imported record even when its sibling sorts first", async () => {
+  const historyUrl = `${root}integrations/netflix/media/viewing-history.ttl`;
+  const pod = createDemoPod({
+    root,
+    seed: [
+      {
+        path: "integrations/netflix/media/viewing-history.ttl",
+        contentType: "text/turtle",
+        body: `@prefix s: <https://schema.org/>. @prefix prov: <http://www.w3.org/ns/prov#>.
+        <#garden> a s:WatchAction; s:name "The Garden"; prov:wasGeneratedBy <#import>.
+        <#weekend> a s:WatchAction; s:name "A Quiet Weekend"; prov:wasGeneratedBy <#import>.`,
+      },
+    ],
+  });
+  const fetch = vi.fn(pod.fetch);
+  const session: HomeSession = {
+    mode: "demo",
+    fetch,
+    storageUrl: root,
+    webId: `${root}profile/card#me`,
+    displayName: "Alice",
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  current.session = session;
+  await domainStore(session).refresh();
+  const items = domainStore(session).getSnapshot().items;
+  expect(items.map((item) => item.title)).toEqual(["A Quiet Weekend", "The Garden"]);
+  const garden = items.find((item) => item.title === "The Garden");
+  if (!garden) throw new Error("Missing Garden card");
+  expect(itemHref(garden)).not.toContain("?s=");
+  const connection = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  fetch.mockClear();
+  try {
+    const view = await mount(h(ItemPage, { domain: "media", itemRef: encodeRef(historyUrl) }));
+    try {
+      await settle(view.host);
+      expect(view.host.querySelector("h1")?.textContent).toBe("The Garden");
+      expect(view.host.textContent).toContain("Showing saved copies");
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    connection.mockRestore();
+  }
+});
+
+// #551 F7: the Identity and Contact details cards share the profile's URL and subject.
+it("offline, the Identity link opens the identity card, not the contact details that sort first", async () => {
+  const profile = `${root}profile/card`;
+  const pod = createDemoPod({
+    root,
+    seed: [
+      {
+        path: "profile/card",
+        contentType: "text/turtle",
+        body: `@prefix foaf: <http://xmlns.com/foaf/0.1/>. @prefix vcard: <${VCARD}>.
+        <#me> a foaf:Person; foaf:name "Zed Example"; vcard:hasEmail <mailto:zed@example.org>.`,
+      },
+    ],
+  });
+  const session: HomeSession = {
+    mode: "demo",
+    fetch: pod.fetch,
+    storageUrl: root,
+    webId: `${profile}#me`,
+    displayName: "Zed",
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  current.session = session;
+  await domainStore(session).refresh();
+  const cards = domainStore(session)
+    .getSnapshot()
+    .items.filter((item) => item.url === profile);
+  expect(cards.map((item) => item.dataType?.id)).toEqual(["contact-details", "identity"]);
+  const connection = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    const view = await mount(h(ItemPage, { domain: "identity", itemRef: encodeRef(profile) }));
+    try {
+      await settle(view.host);
+      expect(view.host.textContent).toContain("Showing saved copies");
+      expect(view.host.querySelector("h1")?.textContent).not.toBe("Contact details");
+      expect(view.host.querySelector("h1")?.textContent).toBe("Zed Example");
+    } finally {
+      await view.unmount();
+    }
+  } finally {
+    connection.mockRestore();
+  }
+});
+
+// AUTHORED-BY Claude Opus 5.6
+it("keeps what is being typed when the session ends and the person signs in again", async () => {
+  const { view, pod } = await open(oneEmail);
+  await click(button(view.host, "Edit") as HTMLButtonElement);
+  await type(inputLabelled(view.host, "Name (required)"), "Typed work");
+  // Expiry and signing in again each give the page a new session object for the same account.
+  const signedIn = current.session as HomeSession;
+  const page = () => h(ItemPage, { domain: "socials", itemRef: encodeRef(url) });
+  current.session = {
+    ...signedIn,
+    fetch: async () => Promise.reject(new Error("Sign in to continue")),
+  };
+  await view.render(page());
+  expect(inputLabelled(view.host, "Name (required)").value).toBe("Typed work");
+  current.session = { ...signedIn };
+  await view.render(page());
+  await act(async () => {});
+  expect(inputLabelled(view.host, "Name (required)").value).toBe("Typed work");
+  // The save goes through the new session.
+  await click(view.host.querySelector('button[type="submit"]') as HTMLButtonElement);
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(view.host.querySelector("h1")?.textContent).toBe("Typed work");
+  });
+  expect(await (await pod.fetch(url)).text()).toContain("Typed work");
+  await view.unmount();
+});
+
+it("loads an item that the ended session could not read once the person is back", async () => {
+  const { view } = await open(oneEmail);
+  const signedIn = current.session as HomeSession;
+  const page = () => h(ItemPage, { domain: "socials", itemRef: encodeRef(url) });
+  await view.unmount();
+  current.session = {
+    ...signedIn,
+    fetch: async () => Promise.reject(new Error("Sign in to continue")),
+  };
+  const ended = await mount(page());
+  await settle(ended.host);
+  expect(ended.host.querySelector('[role="alert"]')).not.toBeNull();
+  current.session = { ...signedIn };
+  await ended.render(page());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(ended.host.querySelector("h1")?.textContent).toBe("Ada");
+  });
+  await ended.unmount();
+});
+
+it("asks before leaving only while the edit form holds something unsaved", async () => {
+  const { view } = await open(oneEmail);
+  await click(button(view.host, "Edit") as HTMLButtonElement);
+  expect(leavingNeedsWarning()).toBe(false);
+  await type(inputLabelled(view.host, "Name (required)"), "Ada L");
+  expect(leavingNeedsWarning()).toBe(true);
+  await type(inputLabelled(view.host, "Name (required)"), "Ada");
+  expect(leavingNeedsWarning()).toBe(false);
+  await type(inputLabelled(view.host, "Name (required)"), "Ada L");
+  await click(button(view.host, "Cancel") as HTMLButtonElement);
+  expect(leavingNeedsWarning()).toBe(false);
+  await view.unmount();
 });

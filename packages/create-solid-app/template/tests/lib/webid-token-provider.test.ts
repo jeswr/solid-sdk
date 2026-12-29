@@ -97,6 +97,7 @@ vi.mock("oauth4webapi", () => {
     authorizationCodeGrantRequest: vi.fn(async () => ({})),
     processAuthorizationCodeResponse: vi.fn(async () => ({
       access_token: authState.accessToken,
+      token_type: "dpop",
     })),
     getValidatedIdTokenClaims: vi.fn(() => ({
       iss: "https://issuer.example/",
@@ -176,7 +177,7 @@ beforeEach(() => {
 const WEBID_A = "https://alice.example/profile/card#me";
 const WEBID_B = "https://bob.example/profile/card#me";
 
-const REDIRECT = "https://app.example/callback.html?code=auth-code&state=state";
+const REDIRECT = "https://app.example/callback.html?code=auth-code&state=state&iss=https%3A%2F%2Fissuer.example%2F";
 
 /** Build a provider whose getWebId returns the WebID currently in `authState`. */
 function makeProvider(
@@ -960,7 +961,7 @@ describe("REDIRECT autologin — beginRedirectLogin / completeRedirectLogin", ()
 
   const RETURN_URI = "https://app.example/";
   const CALLBACK =
-    "https://app.example/?code=auth-code&state=state";
+    "https://app.example/?code=auth-code&state=state&iss=https%3A%2F%2Fissuer.example%2F";
 
   it("(begin) persists a record with the expected fields and returns an auth URL with the right params", async () => {
     const provider = makeRedirectProvider();
@@ -1107,6 +1108,38 @@ describe("REDIRECT autologin — beginRedirectLogin / completeRedirectLogin", ()
     // The record is cleared even on failure (the finally), so a stale flow can't
     // satisfy a later callback.
     expect(hasPendingRedirectLogin()).toBe(false);
+  });
+
+  it.each([
+    ["names no issuer", "", /did not confirm that this answer came from it/],
+    ["names another issuer", "&iss=https%3A%2F%2Fother.example%2F", /A different provider answered/],
+  ])("(complete) an answer that %s stops before the code is used", async (_name, iss, message) => {
+    const provider = makeRedirectProvider();
+    await provider.beginRedirectLogin(RETURN_URI);
+    vi.mocked(oauth.authorizationCodeGrantRequest).mockClear();
+
+    await expect(
+      provider.completeRedirectLogin(`${RETURN_URI}?code=auth-code&state=state${iss}`),
+    ).rejects.toThrow(message);
+    expect(oauth.authorizationCodeGrantRequest).not.toHaveBeenCalled();
+    expect(provider.authenticatedWebId()).toBeUndefined();
+    expect(provider.tokensAttachedCount()).toBe(0);
+    expect(hasPendingRedirectLogin()).toBe(false);
+  });
+
+  it("(complete) a token that is not bound to the app's key seeds no session", async () => {
+    const provider = makeRedirectProvider();
+    await provider.beginRedirectLogin(RETURN_URI);
+    vi.mocked(oauth.processAuthorizationCodeResponse).mockResolvedValueOnce({
+      access_token: "tok-A",
+      token_type: "bearer",
+    });
+
+    await expect(provider.completeRedirectLogin(CALLBACK)).rejects.toThrow(
+      /issuer\.example does not support/,
+    );
+    expect(provider.authenticatedWebId()).toBeUndefined();
+    expect(provider.tokensAttachedCount()).toBe(0);
   });
 
   it("(complete) with NO pending record throws and writes nothing", async () => {
@@ -1375,6 +1408,17 @@ describe("REDIRECT autologin — beginRedirectLogin / completeRedirectLogin", ()
     expect(provider.tokensAttachedCount()).toBe(0);
   });
 
+  it("(abort) an error that names another issuer leaves the pending record alone", async () => {
+    const provider = makeRedirectProvider();
+    await provider.beginRedirectLogin(RETURN_URI);
+    await expect(
+      provider.abortRedirectLogin(
+        `${ERROR_CALLBACK_GOOD_STATE}&iss=https%3A%2F%2Fother.example%2F`,
+      ),
+    ).rejects.toThrow(/A different provider answered/);
+    expect(hasPendingRedirectLogin()).toBe(true);
+  });
+
   it("(abort) a callback that VALIDATES but carries no error (only state) is rejected WITHOUT consuming the record", async () => {
     const provider = makeRedirectProvider();
     await provider.beginRedirectLogin(RETURN_URI);
@@ -1385,7 +1429,7 @@ describe("REDIRECT autologin — beginRedirectLogin / completeRedirectLogin", ()
       new URLSearchParams({ state: "state" }),
     );
     await expect(
-      provider.abortRedirectLogin("https://app.example/?state=state"),
+      provider.abortRedirectLogin(`${RETURN_URI}?state=state&iss=https%3A%2F%2Fissuer.example%2F`),
     ).rejects.not.toBeInstanceOf(RedirectAbortedError);
     // The record is intact — a state-only callback is not an abortable error return.
     expect(hasPendingRedirectLogin()).toBe(true);
@@ -1419,5 +1463,69 @@ describe("REDIRECT autologin — beginRedirectLogin / completeRedirectLogin", ()
     await expect(inflight).rejects.toBeInstanceOf(ReactiveAuthResetError);
     // reset() itself cleared the record (its own contract); the abort did not consume it.
     expect(provider.authenticatedWebId()).toBeUndefined();
+  });
+});
+
+describe("the provider's answer to the popup sign-in", () => {
+  const upgradeWith = (...answers: string[]) => {
+    const getCode = vi.fn(async () => answers.shift() as string);
+    const provider = new WebIdDPoPTokenProvider(
+      "https://app.example/callback.html",
+      getCode,
+      async () => authState.webId,
+    );
+    return {
+      provider,
+      getCode,
+      upgrade: () => provider.upgrade(new Request("https://alice.example/storage/")),
+    };
+  };
+  const answer = "https://app.example/callback.html?code=auth-code&state=state";
+
+  beforeEach(() => {
+    vi.mocked(oauth.authorizationCodeGrantRequest).mockClear();
+  });
+
+  it.each([
+    ["names no issuer", answer, /did not confirm that this answer came from it/],
+    [
+      "names another issuer",
+      `${answer}&iss=https%3A%2F%2Fother.example%2F`,
+      /A different provider answered/,
+    ],
+  ])("stops an answer that %s before the code is used", async (_name, url, message) => {
+    const { provider, getCode, upgrade } = upgradeWith(url);
+    await expect(upgrade()).rejects.toThrow(message);
+    expect(getCode).toHaveBeenCalledTimes(1);
+    expect(oauth.authorizationCodeGrantRequest).not.toHaveBeenCalled();
+    expect(provider.authenticatedWebId()).toBeUndefined();
+  });
+
+  it("checks the answer to the interactive retry too", async () => {
+    vi.mocked(oauth.validateAuthResponse).mockImplementationOnce(() => {
+      throw Object.assign(
+        new oauth.AuthorizationResponseError("login_required", {
+          cause: new URLSearchParams({ error: "login_required" }),
+        }),
+        { error: "login_required" },
+      );
+    });
+    const { getCode, upgrade } = upgradeWith(
+      "https://app.example/callback.html?error=login_required&state=state",
+      answer,
+    );
+    await expect(upgrade()).rejects.toThrow(/did not confirm that this answer came from it/);
+    expect(getCode).toHaveBeenCalledTimes(2);
+    expect(oauth.authorizationCodeGrantRequest).not.toHaveBeenCalled();
+  });
+
+  it("does not attach a token that is not bound to the app's key", async () => {
+    vi.mocked(oauth.processAuthorizationCodeResponse).mockResolvedValueOnce({
+      access_token: "tok-A",
+      token_type: "bearer",
+    });
+    const { provider, upgrade } = upgradeWith(REDIRECT);
+    await expect(upgrade()).rejects.toThrow(/issuer\.example does not support/);
+    expect(provider.tokensAttachedCount()).toBe(0);
   });
 });

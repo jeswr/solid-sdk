@@ -200,6 +200,11 @@ describe("Sheets failure and scope handling", () => {
     const h = await harness();
     h.setHook(() => new Response(null, { status: 503 }));
     await expect(h.service.list()).rejects.toMatchObject({ status: 503 });
+    // Removal deletes workbook.json before listing (sst-47g8), so that request fails first.
+    await expect(h.service.remove(`${ROOT}failed/`)).rejects.toMatchObject({
+      cause: { status: 503 },
+    });
+    h.setHook((c) => (c.method === "GET" ? new Response(null, { status: 503 }) : undefined));
     await expect(h.service.remove(`${ROOT}failed/`)).rejects.toMatchObject({ status: 503 });
   });
 

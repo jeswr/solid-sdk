@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Fable 5.2
 import AxeBuilder from '@axe-core/playwright';
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures';
@@ -29,6 +30,7 @@ export async function checkPermissionAccessibility(
   scope: string,
   containers: string,
   artifact: string,
+  exclude?: string,
 ): Promise<void> {
   expect(
     await page.evaluate(() => ({
@@ -69,8 +71,10 @@ export async function checkPermissionAccessibility(
       document.head.append(style);
     });
   }
-  const result = await new AxeBuilder({ page })
-    .include(scope)
+  const builder = new AxeBuilder({ page }).include(scope);
+  // Only for content the caller has proved is not visible (for example text under an opaque image).
+  if (exclude) builder.exclude(exclude);
+  const result = await builder
     .options({ rules: { 'color-contrast': { enabled: true } } })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa', 'wcag22aa'])
     .analyze()

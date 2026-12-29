@@ -136,7 +136,7 @@ it("round27 aborted offline local transactions never claim device success", asyn
   expect(runtime.localState).toBe("retrying");
   expect(runtime.hasUnsavedChanges).toBe(true);
   expect(saveStatus(runtime.state, runtime.localState, false, 0, 0)).toBe(
-    "Offline — Not saved — retrying on this device",
+    "Offline. Not saved. Trying again on this device",
   );
   expect(runtime.body).toContain("Visible but not saved");
   // Abort deltas in retained draft mirrors too, and drain them before restoring
@@ -153,7 +153,7 @@ it("round27 aborted offline local transactions never claim device success", asyn
   expect(runtime.localState).toBe("saved");
   expect(runtime.hasUnsavedChanges).toBe(false);
   expect(saveStatus(runtime.state, runtime.localState, false, 0, 0)).toBe(
-    "Offline — Saved on this device",
+    "Offline. Saved on this device",
   );
   await runtime.destroy();
   const reopened = client();

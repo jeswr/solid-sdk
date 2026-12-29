@@ -1,0 +1,139 @@
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+"use client";
+import { ErrorState, LoadingSkeleton } from "@jeswr/suite-ui";
+import { CircleAlert } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { isCurrent, summaryDoses } from "../lib/data/doses";
+import { followsSchedule } from "../lib/data/records";
+import { shift } from "../lib/diary-time";
+import { useDoses } from "../state/doses";
+import { useHealth, useRecords } from "../state/health-context";
+import { AsNeededRow, active, asNeeded } from "./as-needed";
+import { DoseReview, DoseRow } from "./dose-row";
+import { scheduleText, UNKNOWN_TIME } from "./medication-detail";
+
+function summary(states: readonly string[]) {
+  const missed = states.filter((state) => state === "missed").length;
+  const due = states.filter((state) => state === "due").length;
+  const later = states.filter((state) => state === "later").length;
+  return [
+    missed ? `${missed} not logged yesterday` : "",
+    due
+      ? `${due} to take now`
+      : later
+        ? `${later} later today`
+        : missed
+          ? ""
+          : "All done for today",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+export function MedicationToday() {
+  const { clock, invalidate } = useHealth();
+  const records = useRecords("medications");
+  const doses = useDoses(records);
+  const [receipt, setReceipt] = useState<{ statement: string; time: number }>();
+  const midnight = shift(clock, 0);
+  const failed = records.status === "error" || doses.status === "error";
+  const loading = records.status === "loading" || doses.doses === null;
+  const today =
+    failed || loading ? [] : summaryDoses(records.data, doses.doses ?? [], clock, receipt);
+  const optional =
+    failed || loading
+      ? []
+      : records.data.filter((record) => asNeeded(record) && active(record, clock));
+  // Never "nothing to take" for a medication whose due time nobody could work out.
+  const untimed =
+    failed || loading
+      ? []
+      : records.data.filter(
+          (record) =>
+            isCurrent(record, clock) && (record.frequency === "other" || !followsSchedule(record)),
+        );
+  return (
+    <section className="hlt-panel hlt-medication" aria-label="Medicines">
+      <div className="hlt-section-heading">
+        <h2>Medicines</h2>
+        <Link href="/health/medications">
+          {records.status === "empty" ? "Add a medicine" : "All medicines"}
+        </Link>
+      </div>
+      {!failed && !loading && <DoseReview entries={doses.review} now={clock} />}
+      {failed ? (
+        <ErrorState error="unreachable" actions={{ retry: invalidate }}>
+          <p>Couldn't load medicines.</p>
+        </ErrorState>
+      ) : loading ? (
+        <LoadingSkeleton count={1} label="Loading medicines" />
+      ) : today.length ? (
+        <>
+          <p className="hlt-muted">{summary(today.map(({ state }) => state))}</p>
+          <ul className="hlt-doses">
+            {today.map((entry) => (
+              <DoseRow
+                key={`${entry.record.iri} ${entry.scheduledAt.getTime()}`}
+                entry={entry}
+                now={clock}
+                doses={{
+                  ...doses,
+                  log(record, at, outcome) {
+                    if (at && at < midnight)
+                      setReceipt({ statement: record.iri, time: at.getTime() });
+                    return doses.log(record, at, outcome);
+                  },
+                }}
+                several={today.some(
+                  (other) =>
+                    other !== entry &&
+                    other.record.iri === entry.record.iri &&
+                    other.scheduledAt >= midnight,
+                )}
+              />
+            ))}
+          </ul>
+        </>
+      ) : (
+        !untimed.length &&
+        !optional.length && (
+          <p className="hlt-muted">
+            {records.status === "empty"
+              ? "Add what you take to see here when it is due."
+              : "Nothing to take today."}
+          </p>
+        )
+      )}
+      {untimed.length > 0 && (
+        <ul className="hlt-doses">
+          {untimed.map((record) => (
+            <li key={record.iri} className="hlt-dose">
+              <span className="hlt-dose-icon">
+                <CircleAlert size={18} aria-hidden="true" />
+              </span>
+              <div className="hlt-dose-text">
+                <p>
+                  <strong>{record.name}</strong>
+                </p>
+                <p className="hlt-muted hlt-small">
+                  {record.frequency === "other" ? scheduleText(record) : UNKNOWN_TIME}
+                </p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {optional.length > 0 && (
+        <>
+          <h3 className="hlt-as-needed">As needed</h3>
+          <ul aria-label="As needed" className="hlt-doses">
+            {optional.map((record) => (
+              <AsNeededRow key={record.iri} record={record} doses={doses} now={clock} />
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

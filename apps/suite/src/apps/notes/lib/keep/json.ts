@@ -8,10 +8,10 @@ import {
 } from "./types";
 
 /** Top-level arrays whose item counts are bounded before JSON.parse materialises them. */
-const BOUNDED_ARRAYS: Readonly<Record<string, number>> = {
-  listContent: MAX_KEEP_LIST_ITEMS,
-  labels: MAX_KEEP_LABELS,
-};
+const BOUNDED_ARRAYS: ReadonlyMap<string, number> = new Map([
+  ["listContent", MAX_KEEP_LIST_ITEMS],
+  ["labels", MAX_KEEP_LABELS],
+]);
 
 /** Bounded UTF-8 byte counting: stop before parsing or allocating decoded data. */
 function checkSize(json: string): void {
@@ -75,16 +75,18 @@ export function decodeKeepJson(json: string): unknown {
         previousString = undefined;
       } else {
         if (character === "{" || character === "[") {
+          // A map lookup, so an inherited name such as "constructor" is never a limit.
+          const limit =
+            previousString === undefined ? undefined : BOUNDED_ARRAYS.get(previousString);
           const bounded =
+            limit !== undefined &&
             character === "[" &&
             frames.length === 1 &&
-            !frames[0]!.array &&
-            previousString !== undefined &&
-            Object.hasOwn(BOUNDED_ARRAYS, previousString) &&
+            !frames.some((frame) => frame.array) &&
             afterKey(start);
           frames.push({
             array: character === "[",
-            limit: bounded ? BOUNDED_ARRAYS[previousString!]! : Number.POSITIVE_INFINITY,
+            limit: bounded ? limit : Number.POSITIVE_INFINITY,
             separators: 0,
           });
           // The pending key is consumed once its value starts, so later

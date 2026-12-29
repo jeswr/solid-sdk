@@ -16,7 +16,15 @@ function nonEmpty(value: string, what: string): string {
   return value;
 }
 
-export const SYSTEM_FOLDERS = ["Inbox", "Sent", "Drafts", "Trash", "Archive", "Starred"] as const;
+export const SYSTEM_FOLDERS = [
+  "Inbox",
+  "Sent",
+  "Drafts",
+  "Trash",
+  "Archive",
+  "Starred",
+  "Spam",
+] as const;
 
 /** Relative to an account root; callers retain their own identifier validation. */
 export function documentSlug(kind: "messages" | "threads" | "folders", id: string): string {
@@ -25,7 +33,22 @@ export function documentSlug(kind: "messages" | "threads" | "folders", id: strin
 
 /** Relative to an account root; the caller supplies the system key (usually lowercase). */
 export function systemFolderSlug(id: string): string {
-  return `folders/system:${pathId(id)}.ttl`;
+  return `folders/system%3A${pathId(id)}.ttl`;
+}
+
+/** Whether a folder's slug is a system folder's, in this spelling or the older literal colon. */
+export function isSystemFolderSlug(slug: string): boolean {
+  return /\/folders\/system(?::|%3A)/i.test(slug);
+}
+
+/**
+ * A system folder's IRI in the current spelling, whichever one it was written with. Imports from
+ * before Spam was a system folder kept that mail under a label of the same name.
+ */
+export function currentFolderIri(iri: string): string {
+  return iri
+    .replace(/\/folders\/system:(?=[^/]*$)/, "/folders/system%3A")
+    .replace(/\/folders\/Spam\.ttl(?=(?:#it)?$)/, "/folders/system%3Aspam.ttl");
 }
 
 /** Relative layout only; attachmentSlug additionally validates the connector account. */
@@ -49,7 +72,11 @@ export function threadSlug(account: string, key: string): string {
   return `${accountRoot(account)}${documentSlug("threads", nonEmpty(key, "thread id"))}`;
 }
 
-/** System folders use the reserved literal `system:` prefix; custom label colons are escaped. */
+/**
+ * System folders use the reserved prefix `system%3A`; a custom label's colon is escaped with `~`.
+ * The colon is percent-encoded because Community Solid Server checks the DPoP proof against its own
+ * encoded spelling of the path, and so answers 401 to its owner for a URL with a literal colon.
+ */
 export function folderSlug(account: string, title: string): string {
   const system = (SYSTEM_FOLDERS as readonly string[]).includes(title);
   return system

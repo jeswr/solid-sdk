@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 import { CATEGORY_SYSTEM, LOINC_SYSTEM, METRIC_CODES, UCUM_SYSTEM } from "./codes";
 import type {
   CodedConcept,
@@ -91,7 +92,7 @@ function observation(input: Record<string, unknown>, resourceId: string): Observ
     ["resourceType", "id", "status", "category", "code", "effectiveDateTime", "note"],
     ["subject", "valueQuantity", "component"],
   );
-  valid(value.status === "final" && date(value.effectiveDateTime, false));
+  valid(value.status === "final" && date(value.effectiveDateTime));
   const code = coding(value.code, LOINC_SYSTEM);
   const mapping = Object.values(METRIC_CODES).find((entry) => entry.code === code.coding[0].code);
   valid(mapping !== undefined);
@@ -167,13 +168,18 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         "effectivePeriod",
         "dosage",
         "onsetDateTime",
+        "vaccineCode",
+        "patient",
+        "occurrenceDateTime",
       ],
     );
     valid(id(resource.id));
     valid(
       resource.resourceType === "Observation" ||
         resource.resourceType === "MedicationStatement" ||
-        resource.resourceType === "Condition",
+        resource.resourceType === "MedicationAdministration" ||
+        resource.resourceType === "Condition" ||
+        resource.resourceType === "Immunization",
     );
     const key = `${resource.resourceType}/${resource.id}`;
     valid(!ids.has(key));
@@ -210,6 +216,47 @@ export function assertFhirBundle(input: unknown): FhirBundle {
         subject: patient,
         effectivePeriod,
         dosage: annotation(medication.dosage),
+      };
+    } else if (resource.resourceType === "MedicationAdministration") {
+      const administration = fields(resource, [
+        "resourceType",
+        "id",
+        "status",
+        "medicationCodeableConcept",
+        "subject",
+        "effectiveDateTime",
+      ]);
+      const { status, effectiveDateTime } = administration;
+      valid(status === "completed" || status === "not-done");
+      const concept = fields(administration.medicationCodeableConcept, ["text"]);
+      valid(text(concept.text) && date(effectiveDateTime, false));
+      materialized = {
+        resourceType: "MedicationAdministration",
+        id: resource.id,
+        status,
+        medicationCodeableConcept: { text: concept.text },
+        subject: subject(administration.subject),
+        effectiveDateTime,
+      };
+    } else if (resource.resourceType === "Immunization") {
+      const immunization = fields(resource, [
+        "resourceType",
+        "id",
+        "status",
+        "vaccineCode",
+        "patient",
+        "occurrenceDateTime",
+      ]);
+      const { status, occurrenceDateTime } = immunization;
+      const vaccine = fields(immunization.vaccineCode, ["text"]);
+      valid(status === "completed" && text(vaccine.text) && date(occurrenceDateTime));
+      materialized = {
+        resourceType: "Immunization",
+        id: resource.id,
+        status,
+        vaccineCode: { text: vaccine.text },
+        patient: subject(immunization.patient),
+        occurrenceDateTime,
       };
     } else {
       const condition = fields(resource, [

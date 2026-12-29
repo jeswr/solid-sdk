@@ -2,9 +2,11 @@
 // AUTHORED-BY Claude Opus 5.5
 "use client";
 import { Button, LoadingSkeleton } from "@jeswr/suite-ui";
-import Link from "next/link";
 import { useEffect, useState } from "react";
-import { loadPermissions, type PermissionsSnapshot } from "../../lib/permissions";
+import { wacView } from "@/lib/wac-view";
+import { ShellLink } from "@/shell/shell-link";
+import type { PermissionsSnapshot } from "../../lib/permissions";
+import { loadPermissions } from "../../lib/permissions/walk";
 import type { HomeSession } from "../../state/use-domain-items";
 import { accessSummary } from "./data";
 import { openShare } from "./open-share";
@@ -51,10 +53,11 @@ function PodAccess({
     setFailed(false);
     setSnapshot(undefined);
     loadPermissions({
-      fetch: session.fetch,
+      fetch: wacView(session.fetch, session.storageUrl),
       storage: session.storageUrl,
       webId: session.webId,
       resource: url,
+      records: "skip",
       signal: controller.signal,
     }).then(
       (result) => {
@@ -115,7 +118,7 @@ function PodAccess({
         </Button>
       ) : null}
       <Button variant="outline" asChild>
-        <Link href={openShare(url)}>Manage</Link>
+        <ShellLink href={openShare(url)}>Manage</ShellLink>
       </Button>
     </section>
   );

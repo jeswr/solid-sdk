@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 import { NS } from "@jeswr/suite-vocab";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
@@ -43,7 +45,12 @@ const assignment = (decimal = "100", currency = "GBP", categoryId = category) =>
 });
 function setup() {
   const pod = createDemoPod({ root, latency: 0 });
-  const client = { storageUrl: root, fetch: pod.fetch };
+  const client = {
+    storageUrl: root,
+    fetch: pod.fetch,
+    webId: `${root}profile#me`,
+    mode: "demo" as const,
+  };
   return { pod, client, store: storeOf(client) };
 }
 const budgetNode = (doc: MoneyDocument, id: string) =>
@@ -126,6 +133,19 @@ describe("monthly budget RDF", () => {
 });
 
 describe("budget persistence against the demo pod", () => {
+  it("confirms a write only to the caller that changed the assignment", async () => {
+    const { client } = setup();
+    await provision(client);
+    await expect(saveBudgetAssignments(client, "2026-11", [assignment()], [])).resolves.toBe(
+      "written",
+    );
+    await expect(
+      saveBudgetAssignments(client, "2026-11", [assignment()], []),
+    ).resolves.toBeUndefined();
+    await expect(
+      saveBudgetAssignments(client, "2026-12", [assignment()], [], "unchanged"),
+    ).resolves.toBe("written");
+  });
   it("loads missing months, validates ranges, discovers shards and creates then updates conditionally", async () => {
     const { client, pod } = setup();
     expect(await loadBudgetHistory(client)).toEqual([]);
@@ -630,11 +650,17 @@ it("resumes partial demo budgets using the reserved month and never overwrites a
   await expect(ensureSample(session, new Date("2026-11-11T12:00:00Z"))).rejects.toMatchObject({
     status: 500,
   });
-  expect((await loadBudgetHistory(session)).map((file) => file.month)).toEqual(["2026-10"]);
+  expect((await loadBudgetHistory(session)).map((file) => file.month)).toEqual([
+    "2026-06",
+    "2026-07",
+    "2026-08",
+    "2026-09",
+    "2026-10",
+  ]);
   await ensureSample(session, new Date("2026-12-02T12:00:00Z"));
-  const files = await loadBudgetHistory(session);
+  const files = (await loadBudgetHistory(session)).slice(-2);
   expect(files.map((file) => file.month)).toEqual(["2026-10", "2026-11"]);
-  expect(files.every((file) => file.assignments.length === 2)).toBe(true);
+  expect(files.every((file) => file.assignments.length === 14)).toBe(true);
   const groceries = must(
     files[1]?.assignments.find((row) => row.categoryId.endsWith("#groceries")),
   );
@@ -646,8 +672,35 @@ it("resumes partial demo budgets using the reserved month and never overwrites a
   );
   await ensureSample(session, new Date("2026-12-03T12:00:00Z"));
   expect(
-    (await loadBudgetHistory(session))[1]?.assignments.find(
-      (row) => row.categoryId === groceries.categoryId,
-    )?.amount.minor,
+    (await loadBudgetHistory(session))
+      .at(-1)
+      ?.assignments.find((row) => row.categoryId === groceries.categoryId)?.amount.minor,
   ).toBe(30000);
+});
+
+it.each([
+  "2026-12-23",
+  "2026-12-31",
+  "2027-03-01",
+  "2026-06-15",
+])("gives the demo a budget that adds up on %s", async (day) => {
+  const { ensureSample } = await import("../src/apps/money/demo/sample");
+  const { pod, client } = setup();
+  const session = {
+    ...client,
+    fetch: pod.fetch,
+    mode: "demo" as const,
+    webId: `${root}profile#me`,
+    displayName: "Example",
+    subscribe: pod.subscribe,
+    reset: async () => {},
+  };
+  await ensureSample(session, new Date(`${day}T12:00:00Z`));
+  const { current } = await loadBudget(client, day.slice(0, 7));
+  const budget = must(current.currencies[0]);
+  expect(budget.availableToBudget).toBeGreaterThan(0);
+  // Spending in an earlier month that had no budget used to leave every envelope overspent.
+  expect(
+    budget.envelopes.filter(({ available }) => available < 0).map((e) => e.categoryId),
+  ).toEqual([]);
 });

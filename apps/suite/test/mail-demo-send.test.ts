@@ -102,8 +102,10 @@ describe("demo Send", () => {
     await client.sendDemo(previous.iri, previous.etag);
     const saved = await client.saveDraft(account, { ...fields, to: [], cc: ["cara@example.org"] });
     const label = await client.createLabel(account, "Garden");
-    await client.label(saved.iri, label, true);
+    // Labelled by another client: Mail itself leaves an unsent draft's labels alone.
+    await client.store.mutate(documentOf(label), (box) => box.folder(label).addMessage(saved.iri));
     const loaded = await client.store.load(documentOf(saved.iri));
+    loaded.mailbox.message(saved.iri).folderIris.add(label);
     loaded.mailbox.message(saved.iri).sender = "mailto:alice@example.org";
     await client.store.save(loaded);
     const draft = await client.draft(saved.iri);
@@ -180,6 +182,21 @@ describe("demo Send", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("sends to people only in Bcc, and the copy in Sent says who they were", async () => {
+    const { client } = setup();
+    const saved = await client.saveDraft("personal", {
+      to: [],
+      cc: [],
+      bcc: ["dee@example.org"],
+      subject: "Surprise",
+      text: "Shh",
+    });
+    const sent = await client.sendDemo(saved.iri, saved.etag);
+    const { messages } = await client.thread(sent.thread);
+    expect(messages[0]).toMatchObject({ to: [], cc: [], bcc: ["dee@example.org"] });
+    const [row] = await client.search("personal", "to:dee");
+    expect(row).toMatchObject({ subject: "Surprise" });
+  });
   it("rejects imported/non-draft messages, no recipients and invalid stored fields without writes", async () => {
     const { client, fetch, root, drafts } = setup();
     for (const iri of [`${root}messages/imported.ttl#it`, `${root}messages/draft-x.ttl#it`])
@@ -266,7 +283,7 @@ describe("demo Send", () => {
     let conflicts = 0;
     const { client, drafts, sent } = setup(
       (fetch) => async (url, init) =>
-        init?.method === "PUT" && String(url).includes(`system:${kind}`) && conflicts-- > 0
+        init?.method === "PUT" && String(url).includes(`system%3A${kind}`) && conflicts-- > 0
           ? new Response(null, { status: 412 })
           : fetch(url, init),
     );
@@ -292,7 +309,7 @@ describe("demo Send", () => {
       (fetch) => async (url, init) =>
         armed &&
         init?.method === "PUT" &&
-        String(url).includes(phase === "thread" ? "/threads/" : `system:${phase}`)
+        String(url).includes(phase === "thread" ? "/threads/" : `system%3A${phase}`)
           ? new Response(null, { status })
           : fetch(url, init),
     );

@@ -10,38 +10,50 @@ import {
   Input,
 } from "@jeswr/suite-ui";
 import { ChevronDown, ChevronRight, Ellipsis, Plus } from "lucide-react";
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { memo, type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import type { Swimlane } from "../lib/board/swimlanes";
 import type { DropContainer } from "../lib/dnd/types";
 import type { StoredProject } from "../lib/model/store";
 import type { Category } from "../lib/model/tracker";
 import type { ProjectGroups, Row } from "../lib/views/project-groups";
 import { expandedRows } from "../lib/views/tree";
 import { focusAddTask } from "../state/add-focus";
-import { TaskListFocus, useTaskListFocus } from "../state/list-focus";
+import { deleteSection } from "../state/delete-with-undo";
+import { TaskListFocus, useListFocusNow, useTaskListFocus } from "../state/list-focus";
+import { useNearRows } from "../state/near-rows";
 import { useTasksPreferences } from "../state/preferences";
+import { sameData } from "../state/task-data";
 import { useTasks } from "../state/tasks-context";
 import { AddTaskRow } from "./add-task-row";
+import { WipLimitDialog } from "./board/wip-limit-dialog";
 import { useDropTarget } from "./dnd/use-task-drag";
-import { TaskRow } from "./task-row";
+import { LightRow } from "./light-row";
+import { TaskRow, type TaskRowProps } from "./task-row";
 import { useCollapsedTasks } from "./tree-controls";
 
 /** A drop zone appending to a section (or No section): the add row in lists. */
 export function SectionEnd({
   project,
   sectionId,
+  lane,
   className,
   children,
 }: {
   project: StoredProject;
   sectionId?: string | undefined;
+  lane?: Swimlane | undefined;
   className?: string;
   children: ReactNode;
 }) {
-  const drop = useDropTarget(`section-end:${project.url}#${sectionId ?? ""}`, {
-    kind: "section-end",
-    projectUrl: project.url,
-    sectionId,
-  });
+  const drop = useDropTarget(
+    `section-end:${project.url}#${sectionId ?? ""}${lane ? `:${lane.group}:${lane.value}` : ""}`,
+    {
+      kind: "section-end",
+      projectUrl: project.url,
+      sectionId,
+      lane,
+    },
+  );
   return (
     <div ref={drop.ref} className={className} data-drop-over={drop.over || undefined}>
       {children}
@@ -67,6 +79,9 @@ export function SectionHeader({
 }) {
   const { preferences, dispatch } = useTasksPreferences();
   const tasks = useTasks();
+  const [wipOpen, setWipOpen] = useState(false);
+  const warningId = useId();
+  const overLimit = section.wipLimit !== undefined && count > section.wipLimit;
   const root = useRef<HTMLDivElement | null>(null);
   const collapsed = !board && preferences.collapsedSections.includes(section.id);
   const drop = useDropTarget(`section-start:${project.url}#${section.id}`, {
@@ -82,6 +97,8 @@ export function SectionHeader({
     <div
       className="tsk-section-header"
       data-drop-over={drop.over || undefined}
+      data-over-wip={overLimit || undefined}
+      aria-describedby={overLimit ? warningId : undefined}
       ref={(node) => {
         root.current = node;
         drop.ref(node);
@@ -95,7 +112,7 @@ export function SectionHeader({
           onClick={() => dispatch({ type: "collapse", sectionId: section.id })}
         >
           {collapsed ? (
-            <ChevronRight size={16} aria-hidden="true" />
+            <ChevronRight className="suite-rtl-mirror" size={16} aria-hidden="true" />
           ) : (
             <ChevronDown size={16} aria-hidden="true" />
           )}
@@ -109,7 +126,14 @@ export function SectionHeader({
           void tasks.renameSection(project, section.id, value);
         }}
       />
-      <span className="tsk-count">{count}</span>
+      <span className="tsk-count">
+        {section.wipLimit === undefined ? count : `${count} / ${section.wipLimit}`}
+      </span>
+      {overLimit && (
+        <span id={warningId} className="tsk-sr-only">
+          Over WIP limit
+        </span>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <IconButton label={`Section actions for ${section.name}`} variant="ghost">
@@ -118,6 +142,18 @@ export function SectionHeader({
         </DropdownMenuTrigger>
         <DropdownMenuContent>
           <DropdownMenuItem onSelect={rename}>Rename</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setWipOpen(true)}>Set WIP limit…</DropdownMenuItem>
+          {section.wipLimit !== undefined && (
+            <DropdownMenuItem
+              onSelect={() => {
+                void tasks.cache.updateProject(project, (tracker) =>
+                  tracker.setSectionWipLimit(section.id, undefined),
+                );
+              }}
+            >
+              Remove WIP limit
+            </DropdownMenuItem>
+          )}
           <DropdownMenuItem
             onSelect={() => {
               if (collapsed) dispatch({ type: "collapse", sectionId: section.id });
@@ -144,13 +180,23 @@ export function SectionHeader({
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {
-              void tasks.deleteSection(project, section.id);
+              void deleteSection(project, section, tasks);
             }}
           >
-            Delete section
+            Delete
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
+      {wipOpen && (
+        <WipLimitDialog
+          project={project}
+          section={section}
+          close={() => setWipOpen(false)}
+          restoreFocus={() =>
+            root.current?.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')?.focus()
+          }
+        />
+      )}
     </div>
   );
 }
@@ -162,6 +208,109 @@ export function TaskList(props: Parameters<typeof TaskListBody>[0]) {
     <TaskListFocus>
       <TaskListBody {...props} />
     </TaskListFocus>
+  );
+}
+
+type FullRowProps = Pick<
+  TaskRowProps,
+  "row" | "container" | "showProject" | "tabIndex" | "selected" | "selecting"
+> & {
+  /** Set where rows nest. */
+  setExpanded: ReturnType<typeof useCollapsedTasks>["setExpanded"] | undefined;
+  expanded: boolean;
+  hasChildren: boolean;
+};
+/** Rows and where they sit are worked out again at every change, mostly to the same result. */
+function sameRow(a: FullRowProps, b: FullRowProps) {
+  const { row: rowA, container: containerA, ...restA } = a;
+  const { row: rowB, container: containerB, ...restB } = b;
+  return sameData(rowA, rowB) && sameData(containerA, containerB) && sameData(restA, restB);
+}
+/** A change to one task must not draw every row of the list again. */
+const FullRow = memo(function FullRow({
+  row,
+  setExpanded,
+  expanded,
+  hasChildren,
+  ...props
+}: FullRowProps) {
+  const focus = useListFocusNow();
+  const { url } = row.task;
+  return (
+    <TaskRow
+      {...props}
+      row={row}
+      tree={setExpanded && { expanded, hasChildren, setExpanded }}
+      onFocus={() => focus()?.onFocus(url)}
+      onMove={(direction) => focus()?.onMove(url, direction)}
+    />
+  );
+}, sameRow);
+
+/** One table of rows, with nesting where `tree` is given. */
+function TaskTable({
+  rows,
+  label,
+  container,
+  tree,
+  showProject,
+}: {
+  rows: Row[];
+  label: string;
+  container: DropContainer | undefined;
+  tree: ReturnType<typeof useCollapsedTasks> | undefined;
+  showProject: boolean;
+}) {
+  const focus = useTaskListFocus();
+  const nearRows = useNearRows();
+  const shown = tree ? expandedRows(rows, tree.collapsed) : rows;
+  const complete = nearRows.complete(shown.map((row) => row.task.url));
+  // Completing the focused row replaces it, so focus is handed to the one that takes its place.
+  const completed = complete.size;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Runs again when rows are completed.
+  useLayoutEffect(() => focus?.refresh(), [completed]);
+  // A row is a parent when a deeper row of this table names it.
+  const depths = new Map<string, number>();
+  for (const { task, depth } of tree ? rows : [])
+    if (task.parentId) depths.set(task.parentId, Math.max(depth, depths.get(task.parentId) ?? 0));
+  return (
+    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both branches are interactive grids supporting multiple selection.
+    <table
+      role={tree ? "treegrid" : "grid"}
+      aria-multiselectable="true"
+      aria-label={label}
+      className="tsk-list"
+    >
+      <tbody>
+        {shown.map((row) => {
+          const { id, url } = row.task;
+          const tabIndex = url === focus?.activeUrl ? 0 : -1;
+          return complete.has(url) ? (
+            <FullRow
+              key={url}
+              row={row}
+              container={container}
+              showProject={showProject}
+              tabIndex={tabIndex}
+              selected={focus?.selection.has(url) ?? false}
+              selecting={Boolean(focus?.selection.size)}
+              setExpanded={tree?.setExpanded}
+              expanded={tree ? !tree.collapsed.has(id) : false}
+              hasChildren={(depths.get(id) ?? 0) > row.depth}
+            />
+          ) : (
+            <LightRow
+              key={url}
+              task={row.task}
+              depth={row.depth}
+              tabIndex={tabIndex}
+              selected={focus?.selection.has(url) ?? false}
+              watch={nearRows.watch}
+            />
+          );
+        })}
+      </tbody>
+    </table>
   );
 }
 
@@ -192,38 +341,13 @@ function TaskListBody({
   // A group can collapse without rerendering the persistent focus owner.
   useLayoutEffect(() => focus?.refresh());
   const renderRows = (rows: Row[], label: string, container: DropContainer | undefined) => (
-    // biome-ignore lint/a11y/useAriaPropsSupportedByRole: both branches are interactive grids supporting multiple selection.
-    <table
-      role={groups ? "treegrid" : "grid"}
-      aria-multiselectable="true"
-      aria-label={label}
-      className="tsk-list"
-    >
-      <tbody>
-        {(groups ? expandedRows(rows, tree.collapsed) : rows).map((row) => (
-          <TaskRow
-            key={row.task.url}
-            row={row}
-            tree={
-              groups
-                ? {
-                    expanded: !tree.collapsed.has(row.task.id),
-                    setExpanded: tree.setExpanded,
-                    hasChildren: rows.some(
-                      (child) => child.task.parentId === row.task.id && child.depth > row.depth,
-                    ),
-                  }
-                : undefined
-            }
-            showProject={showProject}
-            tabIndex={row.task.url === focus?.activeUrl ? 0 : -1}
-            onFocus={() => focus?.onFocus(row.task.url)}
-            onMove={(direction) => focus?.onMove(row.task.url, direction)}
-            container={container}
-          />
-        ))}
-      </tbody>
-    </table>
+    <TaskTable
+      rows={rows}
+      label={label}
+      container={container}
+      tree={groups ? tree : undefined}
+      showProject={showProject}
+    />
   );
   return (
     <div className="tsk-task-list">
@@ -275,6 +399,7 @@ function TaskListBody({
             }}
           >
             <Input
+              dir="auto"
               ref={sectionInput}
               aria-label="Section name"
               placeholder="Section name"

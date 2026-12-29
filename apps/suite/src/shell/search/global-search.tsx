@@ -1,5 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
+import { useT } from "@jeswr/suite-i18n/react";
 import {
   type AppSlug,
   Button,
@@ -13,32 +16,52 @@ import {
   SheetTrigger,
 } from "@jeswr/suite-ui";
 import { Search } from "lucide-react";
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 import {
+  emptySearchMessage,
   groupSearchResults,
   readRecentSearches,
   recentSearchesKey,
-  type SearchResponse,
+  recentSearchesKeyFor,
   type SearchResult,
   type SearchSource,
-  searchHintKey,
+  searchCoverageNote,
+  searchPageHref,
   updateRecentSearches,
 } from "../lib/search-results";
+import { runSearch, type SearchOutcome } from "../lib/search-run";
+import { useOptionalAccounts } from "../session/accounts-context";
 import { useShortcut } from "../shortcuts/provider";
+import {
+  CREATES_LABEL,
+  PLACES_LABEL,
+  PlaceRow,
+  useMatchingCreates,
+  useMatchingPlaces,
+} from "./places";
 import { SearchResultRow } from "./result-row";
+import { ScopeChip } from "./scope-chip";
 import styles from "./search.module.css";
+import { useActiveOption } from "./use-active-option";
+
+/** Stands for "See all results" among the options; no result or recent search has this ID. */
+const SEE_ALL = "\u0000all";
 
 export type { SearchResult, SearchSource } from "../lib/search-results";
 export interface GlobalSearchProps {
   source: SearchSource;
+  /** The app the box is in: its matches come first, until the person removes the limit. */
   scope?: { app: AppSlug; label: string };
-  onOpen: (result: SearchResult) => void;
+  /** What the page is already searching for, kept in the box. */
+  query?: string;
+  onOpen: (result: Pick<SearchResult, "href" | "title">) => void;
   onSeeAll: (query: string, scope?: AppSlug) => void;
 }
 
 function SearchBox({
   source,
   scope,
+  query: pageQuery = "",
   onOpen,
   onSeeAll,
   scopeEnabled,
@@ -49,70 +72,76 @@ function SearchBox({
   setScopeEnabled: (enabled: boolean) => void;
   onClose?: () => void;
 }) {
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(pageQuery);
+  useEffect(() => setQuery(pageQuery), [pageQuery]);
   const [expanded, setExpanded] = useState(false);
   const [recent, setRecent] = useState<string[]>([]);
-  const [hintDismissed, setHintDismissed] = useState(true);
-  const [response, setResponse] = useState<SearchResponse | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const [active, setActive] = useState(-1);
+  // Recent searches belong to the signed-in account, never to the device (02 §5).
+  const accountId = useOptionalAccounts()?.active?.id;
+  const recentKey = recentSearchesKeyFor(accountId);
+  const t = useT();
+  const [outcome, setOutcome] = useState<SearchOutcome | null>(null);
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  /** Where the person was before `/` or a click brought them here, for Escape to return to. */
+  const cameFrom = useRef<HTMLElement | null>(null);
   const id = useId();
   const term = query.trim();
   const app = scopeEnabled ? scope?.app : undefined;
-  const groups = groupSearchResults(response?.results ?? []);
+  const apps = useMatchingPlaces(term, 3);
+  // Only the sheet on a phone can be closed.
+  const creates = useMatchingCreates(term, !!onClose);
+  const places = [...apps, ...creates].map((place) => ({ ...place, title: place.names[0] }));
+  const placeGroups = [
+    { label: PLACES_LABEL, matches: places.slice(0, apps.length) },
+    { label: CREATES_LABEL, matches: places.slice(apps.length) },
+  ].filter(({ matches }) => matches.length);
+  const response = outcome?.kind === "results" ? outcome : undefined;
+  const found = response?.results ?? [];
+  const inApp = found.filter((result) => !app || result.app === app);
+  const elsewhere = found.filter((result) => !inApp.includes(result)).slice(0, 5);
+  const groups: { type: string; label: string; results: readonly SearchResult[] }[] = [
+    ...groupSearchResults(inApp),
+    ...(elsewhere.length ? [{ type: "other", label: "In other apps", results: elsewhere }] : []),
+  ];
+  const note = found.length && response ? searchCoverageNote(response) : undefined;
   const results = groups.flatMap((group) => group.results);
-  const count = term ? results.length + 1 : recent.length;
+  // The apps and settings come first: they are known at once, so nothing moves below the pointer.
+  const matches = [...places, ...results];
+  const options = term ? [...matches.map((match) => match.id), SEE_ALL] : recent;
+  const count = options.length;
+  const { active, setActive, move } = useActiveOption(id, options);
   const open = expanded && (!!term || recent.length > 0);
   useEffect(() => {
     try {
-      setRecent(readRecentSearches(localStorage.getItem(recentSearchesKey)));
-      setHintDismissed(localStorage.getItem(searchHintKey) === "dismissed");
+      // The old device-wide list cannot be attributed to an account, so it is retired unread.
+      if (recentKey !== recentSearchesKey) localStorage.removeItem(recentSearchesKey);
+      setRecent(readRecentSearches(localStorage.getItem(recentKey)));
     } catch {
-      setHintDismissed(false);
+      setRecent([]);
     }
-  }, []);
+  }, [recentKey]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `setActive(-1)` needs nothing of this render
   useEffect(() => {
     const controller = new AbortController();
-    setResponse(null);
-    setFailed(false);
+    setOutcome(null);
     setActive(-1);
-    setLoading(!!term);
-    if (!term) return () => controller.abort();
-    const timer = setTimeout(() => {
-      void Promise.resolve()
-        .then(() =>
-          source.search(term, { ...(app ? { scope: app } : {}), signal: controller.signal }),
-        )
-        .then((value) => {
-          if (!controller.signal.aborted) {
-            setResponse(value);
-            setLoading(false);
-          }
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) {
-            setFailed(true);
-            setLoading(false);
-          }
-        });
-    }, 250);
+    // The query a page put in the box is searched there only when someone comes to the box.
+    if (!term || !expanded) return;
+    const timer = setTimeout(
+      () => void runSearch(source, term, { signal: controller.signal }, setOutcome),
+      250,
+    );
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [source, term, app]);
-  useEffect(() => {
-    if (active >= 0)
-      document.getElementById(`${id}-option-${active}`)?.scrollIntoView({ block: "nearest" });
-  }, [active, id]);
+  }, [source, term, expanded]);
   const remember = () => {
     const updated = updateRecentSearches(recent, term);
     setRecent(updated);
     try {
-      localStorage.setItem(recentSearchesKey, JSON.stringify(updated));
+      localStorage.setItem(recentKey, JSON.stringify(updated));
     } catch {
       /* Search still works without browser storage. */
     }
@@ -127,7 +156,7 @@ function SearchBox({
     close();
     onSeeAll(term, app);
   };
-  const selectResult = (result: SearchResult) => {
+  const selectResult = (result: Pick<SearchResult, "href" | "title">) => {
     remember();
     close();
     onOpen(result);
@@ -143,20 +172,14 @@ function SearchBox({
       event.preventDefault();
       close();
       input.current?.blur();
+      if (cameFrom.current?.isConnected) cameFrom.current.focus();
     } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       setExpanded(true);
-      if (count)
-        setActive((current) =>
-          event.key === "ArrowDown"
-            ? (current + 1) % count
-            : current <= 0
-              ? count - 1
-              : current - 1,
-        );
+      if (count) move(event.key);
     } else if (event.key === "Enter" && term) {
       event.preventDefault();
-      const result = results[active];
+      const result = matches[active];
       if (result) selectResult(result);
       else seeAll();
     } else if (event.key === "Enter" && recent[active]) {
@@ -165,6 +188,29 @@ function SearchBox({
     }
   };
   let index = 0;
+  const optionLink = (match: Pick<SearchResult, "id" | "href" | "title">, row: ReactNode) => {
+    const option = index++;
+    return (
+      <a
+        href={match.href}
+        role="option"
+        aria-selected={active === option}
+        tabIndex={-1}
+        id={`${id}-option-${option}`}
+        key={match.id}
+        className={styles.option}
+        onPointerMove={() => setActive(option)}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={(event) => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          selectResult(match);
+        }}
+      >
+        {row}
+      </a>
+    );
+  };
   return (
     <search
       ref={root}
@@ -173,30 +219,22 @@ function SearchBox({
         if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
       }}
     >
-      <Label htmlFor={`${id}-input`}>Search</Label>
+      <Label className="sr-only" htmlFor={`${id}-input`}>
+        {t("search.label")}
+      </Label>
       <div className={styles.field}>
+        <Search className={styles.icon} aria-hidden="true" size={18} strokeWidth={1.75} />
         {scope ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            aria-label={
-              // Visible text leads the name (WCAG 2.5.3 label in name).
-              scopeEnabled
-                ? `in ${scope.label}, remove scope`
-                : `Everywhere, search only in ${scope.label}`
-            }
-            onClick={() => {
+          <ScopeChip
+            label={scope.label}
+            enabled={scopeEnabled}
+            onToggle={() => {
               setScopeEnabled(!scopeEnabled);
               setExpanded(true);
               input.current?.focus();
             }}
-          >
-            {scopeEnabled ? `in ${scope.label} ×` : "Everywhere"}
-          </Button>
-        ) : (
-          <span className="text-xs text-muted-foreground">Everywhere</span>
-        )}
+          />
+        ) : null}
         <Input
           ref={input}
           id={`${id}-input`}
@@ -210,13 +248,19 @@ function SearchBox({
           }
           value={query}
           autoComplete="off"
-          placeholder="Search your storage"
+          placeholder={scope && scopeEnabled ? `Search in ${scope.label}` : t("search.placeholder")}
           onChange={(event) => {
             setQuery(event.target.value);
             setExpanded(true);
             setActive(-1);
           }}
-          onFocus={() => setExpanded(true)}
+          onFocus={({ relatedTarget }) => {
+            // Within the search itself (its scope chip, a result), or back from another tab of the
+            // browser, the way back stays the same.
+            if (!root.current?.contains(relatedTarget) && (relatedTarget || !expanded))
+              cameFrom.current = relatedTarget as HTMLElement | null;
+            setExpanded(true);
+          }}
           onKeyDown={keydown}
         />
       </div>
@@ -224,23 +268,26 @@ function SearchBox({
         <div className={styles.panel}>
           {response && (
             <p role="status" className="sr-only">
-              {results.length} search suggestions
+              {t("search.count", { count: matches.length })}
             </p>
           )}
-          {loading && (
+          {term && !outcome && (
             <p role="status" className="p-3">
               Searching…
             </p>
           )}
-          {failed && (
+          {outcome?.kind === "error" && (
             <p role="status" className="p-3">
               Search couldn't finish. Try another search.
             </p>
           )}
-          {!loading && !failed && term && results.length === 0 && (
+          {response && !found.length && (
             <p role="status" className="p-3">
-              No results for “{term}”
+              {emptySearchMessage(term, response, places.length > 0)}
             </p>
+          )}
+          {!!elsewhere.length && !inApp.length && scope && (
+            <p className="p-3 pb-0">Nothing in {scope.label} matches.</p>
           )}
           <div
             id={`${id}-list`}
@@ -250,6 +297,17 @@ function SearchBox({
           >
             {term ? (
               <>
+                {placeGroups.map(({ label, matches }) => (
+                  <fieldset aria-label={label} key={label}>
+                    <div
+                      aria-hidden="true"
+                      className="px-2 py-1 text-xs font-semibold text-muted-foreground"
+                    >
+                      {label}
+                    </div>
+                    {matches.map((place) => optionLink(place, <PlaceRow place={place} />))}
+                  </fieldset>
+                ))}
                 {groups.map((group) => (
                   <fieldset aria-label={group.label} key={group.type}>
                     <div
@@ -258,50 +316,24 @@ function SearchBox({
                     >
                       {group.label}
                     </div>
-                    {group.results.map((result) => {
-                      const option = index++;
-                      return (
-                        <a
-                          href={result.href}
-                          role="option"
-                          aria-selected={active === option}
-                          tabIndex={-1}
-                          id={`${id}-option-${option}`}
-                          key={result.id}
-                          className={styles.option}
-                          onPointerMove={() => setActive(option)}
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={(event) => {
-                            if (
-                              !event.metaKey &&
-                              !event.ctrlKey &&
-                              !event.shiftKey &&
-                              !event.altKey
-                            ) {
-                              event.preventDefault();
-                              selectResult(result);
-                            }
-                          }}
-                        >
-                          <SearchResultRow result={result} />
-                        </a>
-                      );
-                    })}
+                    {group.results.map((result) =>
+                      optionLink(result, <SearchResultRow result={result} />),
+                    )}
                   </fieldset>
                 ))}
                 <a
                   role="option"
-                  aria-selected={active === results.length}
+                  aria-selected={active === matches.length}
                   tabIndex={-1}
-                  id={`${id}-option-${results.length}`}
+                  id={`${id}-option-${matches.length}`}
                   className={styles.option}
-                  href={`/search?${new URLSearchParams({ q: term, ...(app ? { scope: app } : {}) })}`}
+                  href={searchPageHref(term, app)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={(event) => {
                     event.preventDefault();
                     seeAll();
                   }}
-                  onPointerMove={() => setActive(results.length)}
+                  onPointerMove={() => setActive(matches.length)}
                 >
                   See all results
                 </a>
@@ -331,7 +363,7 @@ function SearchBox({
               onClick={() => {
                 setRecent([]);
                 try {
-                  localStorage.removeItem(recentSearchesKey);
+                  localStorage.removeItem(recentKey);
                 } catch {
                   /* Storage may be disabled. */
                 }
@@ -340,31 +372,9 @@ function SearchBox({
               Clear recent searches
             </Button>
           )}
-          {response?.source === "local" && (
+          {note && (
             <div className={styles.footer}>
-              <p>Searching your saved copies</p>
-              {!response.serverSearch && !hintDismissed && (
-                <>
-                  <p>
-                    Your storage doesn't offer search, so results come from items you've opened or
-                    synced.
-                  </p>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      setHintDismissed(true);
-                      try {
-                        localStorage.setItem(searchHintKey, "dismissed");
-                      } catch {
-                        /* Dismiss for this visit. */
-                      }
-                    }}
-                  >
-                    Dismiss search hint
-                  </Button>
-                </>
-              )}
+              <p>{note}</p>
             </div>
           )}
         </div>
@@ -374,10 +384,13 @@ function SearchBox({
 }
 
 export function GlobalSearch(props: GlobalSearchProps) {
+  const t = useT();
   const [mobile, setMobile] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [scopeEnabled, setScopeEnabled] = useState(true);
   const trigger = useRef<HTMLButtonElement>(null);
+  /** Where the person was: the search key opens the sheet from anywhere on the page. */
+  const cameFrom = useRef<Element | null>(null);
   useEffect(() => {
     const media = matchMedia("(max-width: 767px)");
     const update = () => {
@@ -405,15 +418,21 @@ export function GlobalSearch(props: GlobalSearchProps) {
     />
   );
   return mobile ? (
-    <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
+    <Sheet
+      open={sheetOpen}
+      onOpenChange={(open) => {
+        if (open) cameFrom.current = document.activeElement;
+        setSheetOpen(open);
+      }}
+    >
       <SheetTrigger asChild>
-        <IconButton ref={trigger} data-global-search label="Search" variant="ghost">
+        <IconButton ref={trigger} data-global-search label={t("search.label")} variant="ghost">
           <Search aria-hidden="true" />
         </IconButton>
       </SheetTrigger>
       <SheetContent
         side="top"
-        className="h-dvh overflow-auto p-4"
+        className={styles.sheet}
         onOpenAutoFocus={(event) => {
           event.preventDefault();
           requestAnimationFrame(() =>
@@ -424,12 +443,16 @@ export function GlobalSearch(props: GlobalSearchProps) {
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          trigger.current?.focus();
+          const place = cameFrom.current;
+          const back = place instanceof HTMLElement && place.isConnected && place !== document.body;
+          (back ? place : trigger.current)?.focus();
         }}
       >
-        <SheetTitle>Search your storage</SheetTitle>
-        <SheetDescription>Find files, documents, tasks, people, and data.</SheetDescription>
+        <SheetTitle className="sr-only">{t("search.placeholder")}</SheetTitle>
         <div className={styles.mobile}>{box}</div>
+        <SheetDescription className={styles.hint}>
+          Find files, documents, tasks, people, apps and settings.
+        </SheetDescription>
       </SheetContent>
     </Sheet>
   ) : (

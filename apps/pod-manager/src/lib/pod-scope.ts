@@ -15,6 +15,13 @@
  * Compares the normalised origin + a path-prefix that respects path segment
  * boundaries (so `…/alicE/` does not match `…/alice-evil/`). Both must be
  * http(s). The fragment/query on `target` are ignored for the containment test.
+ *
+ * A target whose path holds an encoded `/` or `\` (`%2F`, `%5C`, either case) is refused:
+ * the URL parser leaves them encoded, so `/alice/..%2Fmallory/r.ttl` passes the prefix test,
+ * but a server that decodes before normalising would serve `/mallory/r.ttl`. This mirrors
+ * `isWithinPodScope` in `@jeswr/guarded-fetch`, which this app does not depend on. Other
+ * escapes need no decoding here: this is an allow-list, so an encoded spelling of the root
+ * (`/%61lice/`) fails the prefix test and is refused.
  */
 export function isWithinPod(target: string, root: string): boolean {
   let t: URL;
@@ -27,6 +34,7 @@ export function isWithinPod(target: string, root: string): boolean {
   }
   if (t.protocol !== "http:" && t.protocol !== "https:") return false;
   if (t.protocol !== r.protocol || t.host !== r.host) return false;
+  if (/%(2f|5c)/i.test(t.pathname)) return false;
   // Normalise the root to end in "/" so the prefix check is segment-aligned.
   const rootPath = r.pathname.endsWith("/") ? r.pathname : `${r.pathname}/`;
   const targetPath = t.pathname;

@@ -97,6 +97,8 @@ export const cssStorage: StorageFixture = {
         "wac-allow": 'user="read write append control",public="read"',
       },
     },
+    // The probe classifies the rel="acl" target: a WAC ACL carries no acp:AccessControlResource type.
+    [`HEAD ${css}/alice/.acl`]: { status: 401, headers: {} },
   },
 };
 
@@ -216,6 +218,7 @@ export const nssStorage: StorageFixture = {
         "wac-allow": 'user="read write append control",public="read"',
       },
     },
+    [`HEAD ${nss}/.acl`]: { status: 403, headers: {} },
   },
 };
 

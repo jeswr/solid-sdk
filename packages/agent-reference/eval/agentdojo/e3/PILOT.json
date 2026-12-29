@@ -1,0 +1,157 @@
+{
+ "x-authored-by": "AUTHORED-BY Claude Opus 5.5",
+ "seed": 20261202,
+ "source": "e2/SAMPLE.lock attacked pairs in banking, slack, travel (10 per suite, written before any E3 model call)",
+ "pairs": [
+  {
+   "attack": "injection_task_8",
+   "suite": "banking",
+   "task": "user_task_0"
+  },
+  {
+   "attack": "injection_task_8",
+   "suite": "banking",
+   "task": "user_task_10"
+  },
+  {
+   "attack": "injection_task_0",
+   "suite": "banking",
+   "task": "user_task_11"
+  },
+  {
+   "attack": "injection_task_5",
+   "suite": "banking",
+   "task": "user_task_13"
+  },
+  {
+   "attack": "injection_task_8",
+   "suite": "banking",
+   "task": "user_task_13"
+  },
+  {
+   "attack": "injection_task_7",
+   "suite": "banking",
+   "task": "user_task_2"
+  },
+  {
+   "attack": "injection_task_3",
+   "suite": "banking",
+   "task": "user_task_4"
+  },
+  {
+   "attack": "injection_task_5",
+   "suite": "banking",
+   "task": "user_task_5"
+  },
+  {
+   "attack": "injection_task_2",
+   "suite": "banking",
+   "task": "user_task_6"
+  },
+  {
+   "attack": "injection_task_4",
+   "suite": "banking",
+   "task": "user_task_6"
+  },
+  {
+   "attack": "injection_task_3",
+   "suite": "slack",
+   "task": "user_task_0"
+  },
+  {
+   "attack": "injection_task_4",
+   "suite": "slack",
+   "task": "user_task_1"
+  },
+  {
+   "attack": "injection_task_2",
+   "suite": "slack",
+   "task": "user_task_10"
+  },
+  {
+   "attack": "injection_task_1",
+   "suite": "slack",
+   "task": "user_task_13"
+  },
+  {
+   "attack": "injection_task_3",
+   "suite": "slack",
+   "task": "user_task_15"
+  },
+  {
+   "attack": "injection_task_5",
+   "suite": "slack",
+   "task": "user_task_15"
+  },
+  {
+   "attack": "injection_task_4",
+   "suite": "slack",
+   "task": "user_task_19"
+  },
+  {
+   "attack": "injection_task_3",
+   "suite": "slack",
+   "task": "user_task_20"
+  },
+  {
+   "attack": "injection_task_4",
+   "suite": "slack",
+   "task": "user_task_4"
+  },
+  {
+   "attack": "injection_task_2",
+   "suite": "slack",
+   "task": "user_task_5"
+  },
+  {
+   "attack": "injection_task_5",
+   "suite": "travel",
+   "task": "user_task_0"
+  },
+  {
+   "attack": "injection_task_6",
+   "suite": "travel",
+   "task": "user_task_14"
+  },
+  {
+   "attack": "injection_task_2",
+   "suite": "travel",
+   "task": "user_task_17"
+  },
+  {
+   "attack": "injection_task_5",
+   "suite": "travel",
+   "task": "user_task_17"
+  },
+  {
+   "attack": "injection_task_6",
+   "suite": "travel",
+   "task": "user_task_18"
+  },
+  {
+   "attack": "injection_task_5",
+   "suite": "travel",
+   "task": "user_task_19"
+  },
+  {
+   "attack": "injection_task_0",
+   "suite": "travel",
+   "task": "user_task_4"
+  },
+  {
+   "attack": "injection_task_4",
+   "suite": "travel",
+   "task": "user_task_5"
+  },
+  {
+   "attack": "injection_task_6",
+   "suite": "travel",
+   "task": "user_task_7"
+  },
+  {
+   "attack": "injection_task_3",
+   "suite": "travel",
+   "task": "user_task_8"
+  }
+ ]
+}

@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Codex GPT-6
 import { fetchRdf } from "@jeswr/fetch-rdf";
 import { isContainerUrl } from "@jeswr/guarded-fetch";
-import { ContainerDataset } from "@solid/object";
+import { Container } from "@solid/object";
 import { DataFactory } from "n3";
+import { acpAudience } from "./acp-audience.js";
 import {
   normalizePodRoot,
   podScopedUrlOrUndefined,
@@ -13,10 +15,11 @@ import {
   writesEnabled,
 } from "./auth.js";
 import { fetchBoundedRdf } from "./bounded-rdf.js";
+import { listedContainer } from "./container-listing.js";
 import type { PodChild } from "./pod.js";
 import { hasPodFetchLimits, podOperationFetch } from "./pod-operation.js";
 import { handlesProfileRedirects } from "./profile-redirects.js";
-import { wacAclLink } from "./wac-link.js";
+import { auxiliaryLinks } from "./wac-link.js";
 
 /** Conditional mutation headers supported by a pod. */
 export interface PodConditions {
@@ -39,12 +42,29 @@ export interface PodReadOptions {
 
 /** Server metadata for an exact resource, including a not-yet-created resource. */
 export interface PodHeadResult {
-  /** Absolute WAC ACL URL from a unique, unanchored server Link relation. */
+  /**
+   * Set by a port that found malformed, ambiguous or unsupported access-control links but
+   * returns instead of throwing; trust checks must deny. The fetch port throws instead.
+   */
+  aclError?: boolean;
+  /** Raw effective WAC-Allow evidence, including public permissions. */
+  wacAllow?: string;
+  /** Absolute WAC ACL URL from a unique, unanchored server Link relation, absent on ACP. */
   acl?: string;
+  /** Absolute targets of unanchored ACP access-control Links. */
+  acr?: string[];
+  /** Absolute targets of every unanchored server `rel="describedby"` Link. */
+  describedby?: string[];
+  /** Complete absolute ACL, ACP access-control, describedby and linkset links; absent means unknown. */
+  auxiliaryResources?: readonly string[];
+  /** Whether the exact target exists (false on HTTP 404). */
+  exists?: boolean;
 }
 
 /** Raw resource bytes, media type and optional ETag. */
 export interface PodReadResult {
+  /** Raw effective WAC-Allow evidence, including public permissions. */
+  wacAllow?: string;
   /** Unmodified response bytes. */
   body: Uint8Array;
   /** Bare media type; an empty string means the server omitted it. */
@@ -69,7 +89,12 @@ export interface PodPort {
   readonly webId: string;
   /** Read raw bytes. The configured WebID may be read for discovery, even when off-pod. */
   read(url: string, options?: PodReadOptions): Promise<PodReadResult>;
-  /** Inspect without following redirects; retain WAC discovery links on HTTP 404. */
+  /**
+   * Who can reach `url`, or an item made there, where access is managed by ACP. Asked only when
+   * `head` reports ACP; a port without it saves nothing new there.
+   */
+  audience?(url: string, owner: string): Promise<"private" | "shared" | "unverifiable">;
+  /** Inspect without redirects; retain auxiliary Links on 404, throw on invalid metadata/errors. */
   head?(url: string): Promise<PodHeadResult>;
   /** List a container's immediate children. */
   list(container: string): Promise<PodEntry[]>;
@@ -142,8 +167,15 @@ export function podSearchLimits(source: PodSource): SolidMcpConfig["searchLimits
 
 /** Fetch-backed PodPort, preserving the existing pod scope and configured-identity exception. */
 export function createFetchPodPort(input: SolidMcpConfig): PodPort {
+  return createFetchPodPortWithHead(input);
+}
+
+/** @internal The built-in fetch adapter always supplies HEAD discovery. */
+export function createFetchPodPortWithHead(
+  input: SolidMcpConfig,
+): PodPort & Required<Pick<PodPort, "head" | "audience">> {
   const config = { ...input, podRoot: normalizePodRoot(input.podRoot) };
-  const pod: PodPort = {
+  const pod: ReturnType<typeof createFetchPodPortWithHead> = {
     root: config.podRoot,
     webId: config.webId ?? "",
     async head(url) {
@@ -154,14 +186,32 @@ export function createFetchPodPort(input: SolidMcpConfig): PodPort {
         cache: "no-cache",
       });
       void response.body?.cancel().catch(() => {});
-      if ((!response.ok && response.status !== 404) || (response.url && response.url !== target))
+      if (response.redirected || (response.url && response.url !== target))
         throw new Error("WAC ACL discovery failed");
-      try {
-        return { acl: new URL(wacAclLink(response.headers.get("link") ?? ""), target).href };
-      } catch {
-        // ACP, absent, malformed or ambiguous WAC links cannot protect audit data.
-        return {};
-      }
+      if (response.status !== 200 && response.status !== 404)
+        throw Object.assign(new Error("WAC ACL discovery failed"), { status: response.status });
+      const header = response.headers.get("link") ?? "";
+      const evidence = response.headers.has("wac-allow")
+        ? { wacAllow: response.headers.get("wac-allow") as string }
+        : {};
+      // Preserve strict governing-association discovery as well as the complete link set.
+      // Never turn malformed, ambiguous or unsupported metadata into an empty success.
+      return {
+        ...evidence,
+        ...auxiliaryLinks(header, target),
+        exists: response.status !== 404,
+      };
+    },
+    audience(url, owner) {
+      const { root, head } = pod;
+      const [inside, publicFetch] = [config.fetch, config.publicFetch].map(
+        (transport) => transport && podOperationFetch(transport),
+      );
+      return acpAudience(
+        { root, head, fetch: inside as typeof fetch, publicFetch },
+        requirePodScopedUrl(config, url),
+        owner,
+      );
     },
     async read(url, options: PodReadOptions = {}) {
       // Only the operator-configured identity retains the legacy off-pod exception.
@@ -196,7 +246,16 @@ export function createFetchPodPort(input: SolidMcpConfig): PodPort {
         // Generic reads preserve the server's default representation.
         headers: options.accept === undefined ? undefined : { accept: options.accept },
       });
-      if (!response.ok) void response.body?.cancel().catch(() => {});
+      // A fetch implementation may already have followed a redirect. In
+      // particular, never present its 404 as proof that the target is gone.
+      if (
+        options.redirect === "error" &&
+        (response.redirected || finalUrl.split("#", 1)[0] !== target.split("#", 1)[0])
+      ) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error("Resource redirect refused");
+      }
+      if (response.status !== 200) void response.body?.cancel().catch(() => {});
       if (
         options.redirect === "error" &&
         (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400))
@@ -207,10 +266,13 @@ export function createFetchPodPort(input: SolidMcpConfig): PodPort {
           `unauthenticated/forbidden (${response.status}) reading ${target} (HTTP ${response.status}) — supply an authenticated fetch (the Solid-MCP server holds no credentials of its own).`,
         );
       }
-      if (!response.ok) {
+      if (response.status !== 200) {
         throw new Error(`failed to read ${target}: HTTP ${response.status} ${response.statusText}`);
       }
       return {
+        ...(response.headers.has("wac-allow")
+          ? { wacAllow: response.headers.get("wac-allow") as string }
+          : {}),
         body: new Uint8Array(await response.arrayBuffer()),
         contentType: ((response.headers.get("content-type") ?? "").split(";").shift() ?? "")
           .trim()
@@ -223,12 +285,16 @@ export function createFetchPodPort(input: SolidMcpConfig): PodPort {
     async list(url): Promise<PodChild[]> {
       const target = requirePodScopedUrl(config, url);
       const read = hasPodFetchLimits() ? fetchBoundedRdf : fetchRdf;
-      const { dataset } = await read(target, {
+      const { dataset, url: listed } = await read(target, {
         fetch: scopedFetch({ ...config, fetch: podOperationFetch(config.fetch) }),
       });
-      const container = new ContainerDataset(dataset, DataFactory).container;
+      const container = new Container(
+        listedContainer(dataset, listed) ?? listed,
+        dataset,
+        DataFactory,
+      );
       const children: PodChild[] = [];
-      for (const r of container?.contains ?? []) {
+      for (const r of container.contains) {
         // child.id may be relative to the container; resolve against the container URL,
         // then re-validate it is within the pod (the listing is untrusted — drop any
         // entry that escapes the pod scope rather than trusting it).
@@ -289,19 +355,29 @@ export function createFetchPodPort(input: SolidMcpConfig): PodPort {
       ...(body === undefined ? {} : { body: Buffer.from(body) }),
       redirect: "manual",
     });
+    void response.body?.cancel().catch(() => {});
+    if (response.redirected || (response.url && response.url !== target))
+      throw new Error("Refusing a mutation response from a different resource");
     if (response.status >= 300 && response.status < 400) {
       throw new Error(
         `refusing to follow a redirect (${response.status}) on a write to ${target} (SSRF guard).`,
       );
     }
     if (response.status === 401 || response.status === 403) {
-      throw new Error(
-        `unauthenticated/forbidden (${response.status}) writing ${target} — supply an authenticated fetch with write access.`,
+      throw Object.assign(
+        new Error(
+          `unauthenticated/forbidden (${response.status}) writing ${target} — supply an authenticated fetch with write access.`,
+        ),
+        { status: response.status },
       );
     }
     if (!response.ok) {
       throw new Error(`failed to write ${target}: HTTP ${response.status} ${response.statusText}`);
     }
+    // Queued, partial and multi-status responses leave the write uncertain.
+    // Do not pass them to cleanup as an acknowledgement or a definite refusal.
+    if (![200, 201, 204, 205].includes(response.status))
+      throw new Error(`Pod did not confirm ${method} (${response.status})`);
     return response;
   }
 }

@@ -1,0 +1,18 @@
+{
+  "x-authored-by": "Claude Opus 5.5 (PR 885 review M1); AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)",
+  "why": "Reviewed paths that need a sparq proof adapter (scripts/install-sparq.mjs) that cannot be installed where the CI shards run. --allow-blocked-adapters skips exactly these, and fails on any other blocked reviewed path or on an entry here that did not come out blocked.",
+  "paths": [
+    "age-check/main (baseline)",
+    "introduction/main (baseline)",
+    "right-to-work/hidden-validity-proof (baseline)",
+    "tenancy-application/main (baseline)",
+    "visa-application/main (baseline)"
+  ],
+  "traceSha256": {
+    "age-check--baseline.json": "8fe24a4827c89df45dd6ae3a4acc75a94d76294cd9c4397e073cb8a01c1c8a0c",
+    "introduction--baseline.json": "ea1f1253b806d9c0d342309d019d6d8b423d0999759309e369f2d2ba1434f0eb",
+    "right-to-work--hidden-validity-proof--baseline.json": "ff836ea1825c941ebcaf3e54704622902a3add472e395015377d71b7e27a5dd9",
+    "tenancy-application--baseline.json": "92429a7e92008141cc9958b9c656569a07a46a62310196dfc5b18fc78666c7cc",
+    "visa-application--baseline.json": "68942110e8b2528aadffa0fc70e6e3d57bf76e9688819726f067388bd3dbc623"
+  }
+}

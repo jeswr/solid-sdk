@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import assert from "node:assert/strict";
 import { StorageError } from "@jeswr/storage-client";
 import { createTrashClient } from "@jeswr/storage-client/trash";
@@ -89,12 +90,13 @@ export const versioningProbe: SupportProbe = async (target) => {
   return response.ok ? true : serviceAbsent(response.status);
 };
 
-const trash: ConformanceCase = {
-  id: "SC-TRASH-roundtrip",
+/** `folder` only names the scenario's fresh container, so SC and SQ-8 runs never collide. */
+const trashCase = (id: string, folder: string): ConformanceCase => ({
+  id,
   requires: ["trash"],
   checks: { trash: trashProbe },
   async run(target) {
-    const parent = await container(target, "trash-roundtrip");
+    const parent = await container(target, folder);
     const item = await text(target.storage, parent);
     const client = createTrashClient(target.storage);
     const copy = await client.trash(item.url);
@@ -118,14 +120,14 @@ const trash: ConformanceCase = {
     await expectStorageError(target.storage.head(purged.url), "not-found", 404);
     assert(!(await client.listTrash()).some((entry) => entry.url === purged.url));
   },
-};
+});
 
-const versions: ConformanceCase = {
-  id: "SC-VERSIONS-roundtrip",
+const versionsCase = (id: string, folder: string): ConformanceCase => ({
+  id,
   requires: ["versioning"],
   checks: { versioning: versioningProbe },
   async run(target) {
-    const parent = await container(target, "versions-roundtrip");
+    const parent = await container(target, folder);
     const item = await text(target.storage, parent);
     const client = createVersionsClient(target.storage);
     const first = await client.versions(item.url);
@@ -162,13 +164,16 @@ const versions: ConformanceCase = {
     const unrelated = await text(target.storage, parent, "unrelated.txt");
     await expectStorageError(client.restoreVersion(item.url, unrelated.url), "not-found");
   },
-};
+});
 
 /** Reusable service scenarios, also used by the sparq SQ-8 acceptance group. */
-export const optionalServiceCases: readonly ConformanceCase[] = [trash, versions];
+export const optionalServiceCases: readonly ConformanceCase[] = [
+  trashCase("SC-TRASH-roundtrip", "trash-roundtrip"),
+  versionsCase("SC-VERSIONS-roundtrip", "versions-roundtrip"),
+];
 
-/** SQ-8 shares both the operation and its independent absence check with SC groups. */
-export const sq8Cases: readonly ConformanceCase[] = optionalServiceCases.map((scenario) => ({
-  ...scenario,
-  id: scenario.id.replace(/^SC-(TRASH|VERSIONS)/, "SQ-8-$1"),
-}));
+/** SQ-8 shares the operation and its independent absence check; only its folders differ. */
+export const sq8Cases: readonly ConformanceCase[] = [
+  trashCase("SQ-8-TRASH-roundtrip", "sq8-trash-roundtrip"),
+  versionsCase("SQ-8-VERSIONS-roundtrip", "sq8-versions-roundtrip"),
+];

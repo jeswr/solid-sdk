@@ -1,7 +1,8 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-export { importCsv, parseCsv, sniffDelimiter } from "./csv";
+// AUTHORED-BY Claude Opus 5.6
+export { cellText, importCsv, isMarker, parseCsv, saysOut, sniffDelimiter } from "./csv";
 export { detectDuplicates, transactionHash } from "./duplicates";
-export { BankImportError } from "./errors";
+export { AmountFormatError, BankImportError, DateFormatError } from "./errors";
 export { importOfx } from "./ofx";
 export { categoriseTransactions } from "./rules";
 export type {

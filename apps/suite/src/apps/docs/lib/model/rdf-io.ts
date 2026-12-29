@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY Claude Opus 5.6
 // Ported from apps/pod-docs/src/rdf-io.ts.
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate
 /**
@@ -10,8 +11,8 @@
  * `@jeswr/fetch-rdf` + `n3.Writer`, never a bespoke parser).
  */
 import { type FetchedRdf, fetchRdf } from "@jeswr/fetch-rdf";
+import { serializeTurtle } from "@jeswr/solid-docs";
 import type { DatasetCore } from "@rdfjs/types";
-import { Writer } from "n3";
 import { ConcurrencyValidatorError, ResourceDeleteError, ResourceWriteError } from "./errors.js";
 
 /**
@@ -24,28 +25,34 @@ import { ConcurrencyValidatorError, ResourceDeleteError, ResourceWriteError } fr
 export const REVALIDATE_HEADERS = { "cache-control": "no-cache" } as const;
 
 /**
+ * For a document itself. Its whole text is one literal and each earlier version another, so a long
+ * report passes the usual limits (1 MB for a literal, 16 MB in all). Anything that could be saved
+ * must open again.
+ */
+export const DOCUMENT_BUDGET = {
+  maxBytes: 128 * 1024 * 1024,
+  maxTermLength: 32 * 1024 * 1024,
+  maxTotalTermLength: 128 * 1024 * 1024,
+} as const;
+
+/**
  * Fetch + parse a pod RDF document, always revalidating any cached copy.
  *
  * Same contract as `fetchRdf` (errors propagate as `RdfFetchError`; keep the
  * returned `etag` for conditional writes).
  *
  * @param fetchImpl - required account-scoped fetch implementation.
+ * @param budget - {@link DOCUMENT_BUDGET} for a document; otherwise the library's limits.
  */
-export function readRdf(url: string, fetchImpl: typeof fetch): Promise<FetchedRdf> {
-  return fetchRdf(url, { fetch: fetchImpl, headers: REVALIDATE_HEADERS });
+export function readRdf(
+  url: string,
+  fetchImpl: typeof fetch,
+  budget?: typeof DOCUMENT_BUDGET,
+): Promise<FetchedRdf> {
+  return fetchRdf(url, { ...budget, fetch: fetchImpl, headers: REVALIDATE_HEADERS });
 }
 
-/** Serialise an in-memory dataset to Turtle (promisified n3.Writer). */
-export function serializeTurtle(
-  dataset: DatasetCore,
-  prefixes?: Record<string, string>,
-): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const writer = new Writer({ format: "text/turtle", prefixes });
-    for (const quad of dataset) writer.addQuad(quad);
-    writer.end((err, result) => (err ? reject(err) : resolve(result)));
-  });
-}
+export { serializeTurtle };
 
 /** Options for {@link writeRdf}. */
 export interface WriteOptions {
@@ -53,6 +60,11 @@ export interface WriteOptions {
   etag?: string | null | undefined;
   /** Send `If-None-Match: *` — create only, never overwrite (412 if it exists). */
   createOnly?: boolean | undefined;
+  /**
+   * What was written is saved again next, which needs its validator. Some servers (Community Solid
+   * Server) don't send one with the answer: read it back.
+   */
+  readBack?: boolean | undefined;
   /** Required account-scoped fetch implementation. */
   fetchImpl: typeof fetch;
   /** Optional Turtle prefix map for readable documents. */
@@ -91,6 +103,56 @@ export async function writeRdf(
   const init: RequestInit = { method: "PUT", redirect: "error", headers, body };
   const res = await opts.fetchImpl(url, init);
   if (!res.ok) throw new ResourceWriteError(url, res.status);
+  const etag = res.headers.get("etag");
+  if (!etag && opts.readBack) return { etag: await validatorOf(url, body, opts.fetchImpl) };
+  return { etag };
+}
+
+/**
+ * The validator of what was just written at `url`, read back from a server that doesn't send it
+ * with the write. Null unless it still holds exactly those bytes: another writer's version is not
+ * this one's to replace or delete.
+ */
+export async function validatorOf(
+  url: string,
+  written: string | Uint8Array,
+  fetchImpl: typeof fetch,
+): Promise<string | null> {
+  const res = await fetchImpl(url, { redirect: "error", headers: { "cache-control": "no-cache" } });
+  if (!res.ok) return null;
+  const held = new Uint8Array(await res.arrayBuffer());
+  const bytes = typeof written === "string" ? new TextEncoder().encode(written) : written;
+  return held.length === bytes.length && held.every((byte, index) => byte === bytes[index])
+    ? res.headers.get("etag")
+    : null;
+}
+
+/**
+ * Create a new member of `container` with `POST` and a `Slug`. WAC needs only Append on the
+ * container for this, whereas a `PUT` create also needs Append on the new resource itself.
+ * The dataset names its subject up front, so the server must honour the slug exactly.
+ *
+ * @throws ResourceWriteError on any non-2xx answer, or (status 502) when the server created
+ *   the member under another URL than `${container}${slug}`.
+ */
+export async function createRdfChild(
+  container: string,
+  slug: string,
+  dataset: DatasetCore,
+  fetchImpl: typeof fetch,
+): Promise<{ etag: string | null }> {
+  const expected = new URL(encodeURIComponent(slug), container).href;
+  const body = await serializeTurtle(dataset);
+  const res = await fetchImpl(container, {
+    method: "POST",
+    redirect: "error",
+    headers: { "content-type": "text/turtle", slug },
+    body,
+  });
+  if (!res.ok) throw new ResourceWriteError(expected, res.status);
+  const location = res.headers.get("location");
+  if (!location || new URL(location, container).href !== expected)
+    throw new ResourceWriteError(expected, 502);
   return { etag: res.headers.get("etag") };
 }
 

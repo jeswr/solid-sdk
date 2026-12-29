@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+import "./en-gb-reader";
 import type { RecurrenceRule as EditorRule } from "@jeswr/suite-ui/date-time/model";
 import { describe, expect, it } from "vitest";
 import {
@@ -79,7 +81,6 @@ describe("detail recurrence adapter", () => {
     });
   });
   it.each<EditorRule>([
-    { freq: "MONTHLY", interval: 1, byDay: ["Friday"], bySetPos: 3 },
     { freq: "MONTHLY", interval: 1, byMonthDay: [-1] },
     { freq: "MONTHLY", interval: 1, byMonthDay: [1, 15] },
     { freq: "YEARLY", interval: 1, byMonth: [10, 11] },
@@ -90,6 +91,12 @@ describe("detail recurrence adapter", () => {
     { freq: "DAILY", interval: 1, count: 1, until: "2027-01-01" },
   ])("rejects unrepresentable/invalid editor patterns %j", (rule) => {
     expect(() => fromEditorRule(rule, due)).toThrow();
+  });
+  it.each<EditorRule>([
+    { freq: "MONTHLY", interval: 1, byDay: ["Monday", "Tuesday"], bySetPos: 2 },
+    { freq: "MONTHLY", interval: 1, byDay: ["Monday"], bySetPos: 3, byMonthDay: [4] },
+  ])("reports an ordinal the model cannot hold as a RangeError (int10 533-5) %j", (rule) => {
+    expect(() => fromEditorRule(rule, due)).toThrow(RangeError);
   });
   it("validates model rules on read", () => {
     expect(() => toEditorRule({ frequency: "MONTHLY", byMonthDay: -1 })).toThrow();

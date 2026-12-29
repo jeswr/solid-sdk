@@ -1,6 +1,10 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import { useEffect, useId, useRef, useState } from "react";
+import { dateLocale } from "@/lib/dates";
+import { shortDay } from "../lib/format";
 import type { AggregatedBucket } from "../lib/stats";
 
 /** Keep SVG text in screen pixels when a chart is narrow. */
@@ -11,50 +15,73 @@ export function useSvgWidth() {
     const element = ref.current;
     if (!element) return;
     const observer = new ResizeObserver(([entry]) => {
-      if (entry) setWidth(Math.max(220, Math.min(680, entry.contentRect.width)));
+      if (entry) setWidth(Math.max(220, Math.min(1200, entry.contentRect.width)));
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
   return { ref, width };
 }
-export function Sparkline({ values }: { values: number[] }) {
-  const min = Math.min(...values),
-    max = Math.max(...values);
-  const points = values
-    .map(
-      (value, index) =>
-        `${4 + (index / Math.max(1, values.length - 1)) * 212},${44 - ((value - min) / (max - min || 1)) * 36}`,
-    )
-    .join(" ");
-  return (
-    <svg viewBox="0 0 220 52" className="hlt-sparkline" aria-hidden="true">
-      <polyline
-        points={points}
-        fill="none"
-        stroke="var(--primary)"
-        strokeWidth="1.75"
-        vectorEffect="non-scaling-stroke"
-      />
-    </svg>
-  );
-}
 export interface ChartSeries {
   label: string;
   aggregation: "sum" | "mean";
   buckets: readonly AggregatedBucket[];
 }
-function bucketText(series: ChartSeries, bucket: AggregatedBucket, unit: string) {
-  return `${series.label}, ${bucket.key}: ${series.aggregation === "sum" ? "total" : "average"} of ${bucket.count} ${bucket.count === 1 ? "reading" : "readings"}: ${bucket.value.toLocaleString("en", { maximumFractionDigits: 1 })} ${unit}`;
+const plain = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 1 });
+const dayText = (key: string) => shortDay(new Date(`${key}T12:00:00`), new Date());
+type Format<T = string> = (value: number) => T;
+function bucketText(
+  series: ChartSeries,
+  bucket: AggregatedBucket,
+  format: Format,
+  weekly: boolean,
+) {
+  const noun = weekly && series.aggregation === "sum" ? "days" : "readings";
+  const how = series.aggregation === "sum" && !weekly ? "total" : "average";
+  const from = bucket.count > 1 ? ` ${how} of ${bucket.count} ${noun}:` : "";
+  return `${series.label}, ${weekly ? "week from " : ""}${dayText(bucket.key)}:${from} ${format(bucket.value)}`;
+}
+/** Round numbers for the scale, three to five steps of it. */
+function axis(low: number, high: number) {
+  const rough = (high - low || 1) / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(rough));
+  const step = ([1, 2, 5, 10].find((size) => size * magnitude >= rough) as number) * magnitude;
+  const bottom = Math.floor(low / step) * step;
+  const count = Math.max(1, Math.ceil((high - bottom) / step));
+  return {
+    bottom,
+    top: bottom + step * count,
+    ticks: Array.from({ length: count + 1 }, (_, index) => bottom + step * index),
+  };
+}
+/** How many days or weeks the first and last points are apart. */
+function slots(keys: readonly string[]) {
+  const days = keys.map((key) => Date.parse(key) / 86_400_000);
+  const gaps = days.slice(1).map((day, index) => day - (days[index] as number));
+  return gaps.length ? ((days.at(-1) as number) - (days[0] as number)) / Math.min(...gaps) : 1;
 }
 export function TrendChart({
   series,
   unit,
   label,
+  format = (value) => `${plain(value)} ${unit}`,
+  scale: inUnit = (value) => value,
+  weekly = false,
+  bounds,
+  goal,
 }: {
   series: ChartSeries[];
+  /** What the axis counts in. */
   unit: string;
+  /** A bucket's value in that unit, when it is kept in another. */
+  scale?: Format<number>;
   label: string;
+  /** A value with its unit, for the readout. */
+  format?: Format;
+  weekly?: boolean;
+  /** First and last calendar day shown, including any days with no readings. */
+  bounds?: readonly [string, string];
+  goal?: { value: number; label: string } | undefined;
 }) {
   const id = useId();
   const { ref, width } = useSvgWidth();
@@ -63,7 +90,7 @@ export function TrendChart({
   const pointLabels = new Map<string, string>(
     series.flatMap((item, index) =>
       item.buckets.map(
-        (bucket) => [`${index}:${bucket.key}`, bucketText(item, bucket, unit)] as const,
+        (bucket) => [`${index}:${bucket.key}`, bucketText(item, bucket, format, weekly)] as const,
       ),
     ),
   );
@@ -72,28 +99,46 @@ export function TrendChart({
   const latest = series
     .flatMap((item) => {
       const bucket = item.buckets.at(-1);
-      return bucket ? [`Latest plotted ${bucketText(item, bucket, unit)}.`] : [];
+      return bucket ? [`Latest: ${bucketText(item, bucket, format, weekly)}.`] : [];
     })
     .join(" ");
   const keys = [
     ...new Set(series.flatMap((item) => item.buckets.map((bucket) => bucket.key))),
   ].sort();
-  const values = series.flatMap((item) => item.buckets.map((bucket) => bucket.value));
-  const bottom = Math.floor(Math.min(...values) * 0.95);
-  const top = Math.ceil(Math.max(...values) * 1.05) || 1;
+  const values = series.flatMap((item) => item.buckets.map((bucket) => inUnit(bucket.value)));
+  if (goal) values.push(inUnit(goal.value));
+  // Totals are bars, which only compare honestly from zero.
+  const bars = series.every((item) => item.aggregation === "sum");
+  const lowest = Math.min(...values);
+  const highest = Math.max(...values);
+  const pad = Math.max((highest - lowest) * 0.15, unit === "st" || unit === "ft" ? 0.25 : 1);
+  const {
+    bottom,
+    top,
+    ticks: scale,
+  } = axis(bars ? 0 : Math.max(0, lowest - pad), bars ? highest : highest + pad);
+  const first = Date.parse(bounds?.[0] ?? keys[0] ?? "2000-01-01");
+  const last = Date.parse(bounds?.[1] ?? keys.at(-1) ?? "2000-01-01");
+  const span = last - first;
+  const count = bounds ? 1 + span / (86_400_000 * (weekly ? 7 : 1)) : slots(keys);
+  const barWidth = Math.max(2, Math.min(28, ((width - 110) / Math.max(1, count)) * 0.7));
+  // Half a bar at each end, so the first one stays clear of the axis numbers.
+  const inset = bars ? barWidth / 2 + 4 : 0;
   const x = (key: string) =>
     70 +
-    ((Date.parse(key) - Date.parse(keys[0] ?? "2000-01-01")) /
-      (Date.parse(keys.at(-1) ?? "2000-01-01") - Date.parse(keys[0] ?? "2000-01-01") || 1)) *
-      (width - 110);
+    inset +
+    // A partial first week can start before the first day of the selected period.
+    (Math.max(0, Date.parse(key) - first) / (span || 1)) * (width - 110 - inset * 2);
   const y = (value: number) => 218 - ((value - bottom) / (top - bottom || 1)) * 180;
-  const ticks = [
-    ...new Set(
-      [keys[0], keys[Math.floor(keys.length / 2)], keys.at(-1)].filter(
-        (key): key is string => !!key,
-      ),
-    ),
-  ];
+  const ticks = bounds
+    ? [bounds[0], new Date(first + span / 2).toISOString().slice(0, 10), bounds[1]]
+    : [
+        ...new Set(
+          [keys[0], keys[Math.floor(keys.length / 2)], keys.at(-1)].filter(
+            (key): key is string => !!key,
+          ),
+        ),
+      ];
   return (
     <div className="hlt-chart-wrap">
       {/* biome-ignore lint/a11y/useSemanticElements: SVG group exposes keyboard points; a fieldset cannot replace this SVG. */}
@@ -101,17 +146,16 @@ export function TrendChart({
         ref={ref}
         viewBox={`0 0 ${width} 268`}
         role="group"
-        aria-label={`${label} ${latest}`}
+        aria-label={`${label} ${latest}${goal ? ` Dashed line. ${goal.label}.` : ""}`}
         className="hlt-chart"
         aria-describedby={id}
       >
         <text x="12" y="20">
           {unit}
         </text>
-        {[0, 1, 2, 3].map((tick) => {
-          const value = bottom + ((top - bottom) * tick) / 3;
+        {scale.map((value) => {
           return (
-            <g key={tick}>
+            <g key={value}>
               <line
                 x1="70"
                 x2={width - 40}
@@ -120,40 +164,62 @@ export function TrendChart({
                 className="hlt-chart-grid"
               />
               <text x="58" y={y(value) + 4} textAnchor="end">
-                {value.toLocaleString("en", { maximumFractionDigits: 1 })}
+                {value.toLocaleString(undefined, {
+                  maximumFractionDigits: 1,
+                })}
               </text>
             </g>
           );
         })}
         {ticks.map((key) => (
           <text key={key} x={x(key)} y="248" textAnchor="middle">
-            {new Date(key).toLocaleDateString("en-GB", {
+            {new Date(`${key}T12:00:00`).toLocaleDateString(dateLocale(), {
               day: "numeric",
               month: "short",
-              timeZone: "UTC",
             })}
           </text>
         ))}
         {series.map((item, seriesIndex) => (
           <g key={item.label}>
-            <polyline
-              fill="none"
-              stroke={seriesIndex ? "var(--info)" : "var(--primary)"}
-              strokeDasharray={seriesIndex ? "5 3" : undefined}
-              strokeWidth="1.75"
-              points={item.buckets.map((bucket) => `${x(bucket.key)},${y(bucket.value)}`).join(" ")}
-            />
+            {bars ? (
+              item.buckets.map((bucket) => (
+                // biome-ignore lint/a11y/noStaticElementInteractions: The focusable point below carries the same readout.
+                <rect
+                  key={bucket.key}
+                  className="hlt-chart-bar"
+                  x={x(bucket.key) - barWidth / 2}
+                  y={y(inUnit(bucket.value))}
+                  width={barWidth}
+                  height={218 - y(inUnit(bucket.value))}
+                  rx="2"
+                  data-active={tooltipPoint === `${seriesIndex}:${bucket.key}` || undefined}
+                  onMouseEnter={() => setTooltip(`${seriesIndex}:${bucket.key}`)}
+                  onMouseLeave={() => setTooltip("")}
+                />
+              ))
+            ) : (
+              <polyline
+                fill="none"
+                stroke={seriesIndex ? "var(--info)" : "var(--app-health)"}
+                strokeDasharray={seriesIndex ? "5 3" : undefined}
+                strokeWidth="2"
+                strokeLinejoin="round"
+                points={item.buckets
+                  .map((bucket) => `${x(bucket.key)},${y(inUnit(bucket.value))}`)
+                  .join(" ")}
+              />
+            )}
             {item.buckets.map((bucket) => {
-              const text = bucketText(item, bucket, unit);
+              const text = bucketText(item, bucket, format, weekly);
               const pointId = `${seriesIndex}:${bucket.key}`;
               return (
                 // biome-ignore lint/a11y/useSemanticElements: SVG points expose keyboard tooltips through button semantics.
                 <circle
                   key={bucket.key}
                   cx={x(bucket.key)}
-                  cy={y(bucket.value)}
-                  r="4"
-                  fill={seriesIndex ? "var(--info)" : "var(--primary)"}
+                  cy={y(inUnit(bucket.value))}
+                  r={bars || keys.length > 40 ? 3 : 4}
+                  fill={bars ? "transparent" : seriesIndex ? "var(--info)" : "var(--app-health)"}
                   tabIndex={selected === pointId ? 0 : -1}
                   role="button"
                   aria-label={text}
@@ -197,10 +263,23 @@ export function TrendChart({
             })}
           </g>
         ))}
+        {goal && (
+          <line
+            className="hlt-chart-goal"
+            x1="70"
+            x2={width - 40}
+            y1={y(inUnit(goal.value))}
+            y2={y(inUnit(goal.value))}
+            stroke="var(--foreground)"
+            strokeWidth="2"
+            strokeDasharray="6 4"
+            pointerEvents="none"
+          />
+        )}
       </svg>
       <p id={id} className="hlt-chart-tooltip" role="status">
         {tooltip ||
-          "Focus or hover on a point to see its value. Use arrow keys to move between points. Dates use UTC."}
+          `Tap or point at a ${bars ? "bar" : "point"}, or use the arrow keys, to see its value.`}
       </p>
       {series.length > 1 && (
         <div className="hlt-legend">
@@ -219,20 +298,33 @@ export function TrendChart({
     </div>
   );
 }
-export function BucketTable({ series, unit }: { series: ChartSeries[]; unit: string }) {
+export function BucketTable({
+  series,
+  unit,
+  format = plain,
+  weekly = false,
+}: {
+  series: ChartSeries[];
+  unit: string;
+  format?: Format;
+  weekly?: boolean;
+}) {
   const keys = [
     ...new Set(series.flatMap((item) => item.buckets.map((bucket) => bucket.key))),
   ].sort();
   return (
     <div className="hlt-table-scroll">
       <table className="hlt-table">
-        <caption>Chart data ({unit}) · UTC bucket start dates</caption>
+        <caption>
+          {weekly ? "Week by week" : "Day by day"}
+          {unit ? `, in ${unit}` : ""}
+        </caption>
         <thead>
           <tr>
-            <th scope="col">Date</th>
+            <th scope="col">{weekly ? "Week from" : "Day"}</th>
             {series.map((item) => (
               <th scope="col" key={item.label}>
-                {item.label} ({unit})
+                {item.label}
               </th>
             ))}
           </tr>
@@ -240,14 +332,11 @@ export function BucketTable({ series, unit }: { series: ChartSeries[]; unit: str
         <tbody>
           {keys.map((key) => (
             <tr key={key}>
-              <th scope="row">{key}</th>
-              {series.map((item) => (
-                <td key={item.label}>
-                  {item.buckets
-                    .find((bucket) => bucket.key === key)
-                    ?.value.toLocaleString("en", { maximumFractionDigits: 1 }) ?? "—"}
-                </td>
-              ))}
+              <th scope="row">{dayText(key)}</th>
+              {series.map((item) => {
+                const bucket = item.buckets.find((entry) => entry.key === key);
+                return <td key={item.label}>{bucket ? format(bucket.value) : "—"}</td>;
+              })}
             </tr>
           ))}
         </tbody>

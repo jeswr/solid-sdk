@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import assert from "node:assert/strict";
 import { afterEach, test, vi } from "vitest";
 import {
   AutomaticCredentialBoundary,
   CredentialBoundary,
   ReactiveAuthenticationClient,
+  SessionFence,
 } from "../src/mod.js";
 import { withMockedDate } from "./helpers/clock.js";
 
@@ -117,6 +119,62 @@ test("boundary removal while discarding a challenge is enforced at the send", as
   await assert.rejects(client.fetch("https://pod.example/private"), /Credential boundary/);
   assert.equal(fetch.mock.calls.length, 1);
 });
+
+for (const fenced of [false, true]) {
+  test(`a revoke can never land between the send-time boundary check and transport${fenced ? " under session fences" : ""}`, async () => {
+    // Revoking the boundary is synchronous, so a revoke can only run between two awaits. The send-time
+    // check must start transport in the same synchronous step: if any await separated them, the revoke
+    // queued by the passing check would run first and the credentialed request would go out after it.
+    const roots = new CredentialBoundary(["https://pod.example/"]);
+    let armed = false;
+    let revoked = false;
+    let checksAfterUpgrade = 0;
+    const boundary = {
+      allows: (url) => {
+        const allowed = roots.allows(url);
+        if (armed && allowed) {
+          checksAfterUpgrade++;
+          queueMicrotask(() => {
+            roots.delete("https://pod.example/");
+            revoked = true;
+          });
+        }
+        return allowed;
+      },
+    };
+    const fence = fenced ? new SessionFence(`send-${fenced}`, { broadcast: false }) : undefined;
+    const sent = [];
+    const client = new ReactiveAuthenticationClient({
+      boundary,
+      ...(fence === undefined ? {} : { fence }),
+      providers: [
+        {
+          ...provider,
+          ...(fence === undefined ? {} : { fence }),
+          upgrade: async (request) => {
+            const upgraded = await provider.upgrade(request);
+            armed = true;
+            return upgraded;
+          },
+        },
+      ],
+      fetch: async (request) => {
+        sent.push({ credentialed: request.headers.has("authorization"), revoked });
+        return new Response(null, { status: request.headers.has("authorization") ? 200 : 401 });
+      },
+    });
+    const response = await client.fetch("https://pod.example/private");
+    assert.equal(response.status, 200);
+    assert.deepEqual(sent, [
+      { credentialed: false, revoked: false },
+      { credentialed: true, revoked: false },
+    ]);
+    // The check ran once after the upgrade and its queued revoke did run, so the probe was live.
+    assert.equal(checksAfterUpgrade, 1);
+    assert.equal(revoked, true);
+    assert.equal(boundary.allows("https://pod.example/private"), false);
+  });
+}
 
 test("the client exposes its boundary and defaults to the current pristine transport", async () => {
   vi.stubGlobal("fetch", async () => new Response("default"));

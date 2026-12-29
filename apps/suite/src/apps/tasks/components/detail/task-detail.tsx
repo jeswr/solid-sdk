@@ -1,4 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Claude Opus 5.6
 "use client";
 import {
   Button,
@@ -14,69 +16,35 @@ import {
   toast,
 } from "@jeswr/suite-ui";
 import { ArrowLeft, Ellipsis, Plus, X } from "lucide-react";
-import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { duplicateTaskData } from "../../lib/detail/task-data";
+import { formatDue, isOverdue } from "../../lib/format/due";
+import { readerLocale } from "../../lib/format/locale";
+import { isIssuesProject } from "../../lib/issues/model";
+import { IssuesTaskStore } from "../../lib/issues/store";
 import type { StoredProject, StoredTask } from "../../lib/model/store";
 import { compareTasks, treeRows } from "../../lib/views/project-groups";
 import { expandedRows, taskLevel, taskProgress } from "../../lib/views/tree";
 import { toTaskView } from "../../lib/views/types";
-import { completeTask, deleteTask } from "../../state/actions";
+import { completeTask, deleteTask, skipTask } from "../../state/actions";
+import { useNow } from "../../state/clock";
+import { draftKey } from "../../state/session-draft";
 import { useTasks } from "../../state/tasks-context";
+import { undoMove } from "../../state/undo-move";
+import { useSavedDraft } from "../../state/use-saved-draft";
+import { undoToast } from "../../state/view-actions";
+import { Composer } from "../composer/composer";
+import { IssuesDetail } from "../issues/issues-detail";
+import { TaskLink } from "../task-link";
+import { DueText } from "../task-signs";
 import { TaskProgress, TreeToggle, useCollapsedTasks } from "../tree-controls";
 import { TaskAttachments } from "./attachments";
+import { TaskComments } from "./comments";
+import { ConvertProjectDialog } from "./convert-project-dialog";
+import { DescriptionField, DescriptionText } from "./description";
 import { ProjectFields, TaskProperties } from "./fields";
-
-function descriptionNodes(text: string) {
-  const seen = new Map<string, number>();
-  return text.split(/(https?:\/\/[^\s<>]+)/gi).map((part) => {
-    const occurrence = (seen.get(part) ?? 0) + 1;
-    seen.set(part, occurrence);
-    if (/^https?:\/\//i.test(part)) {
-      try {
-        const url = new URL(part);
-        if (url.protocol === "http:" || url.protocol === "https:")
-          return (
-            <a
-              key={`${part}-${occurrence}`}
-              href={url.href}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {part}
-            </a>
-          );
-      } catch {
-        /* Malformed URLs remain text. */
-      }
-    }
-    return part;
-  });
-}
-
-/** Saved-value changes may reconcile a submitted edit, but never a newer local draft. */
-function useDetailDraft(saved: string) {
-  const [value, setValue] = useState(saved);
-  const dirty = useRef(false);
-  useEffect(() => {
-    if (!dirty.current) setValue(saved);
-  }, [saved]);
-  return {
-    value,
-    change: (text: string) => {
-      dirty.current = true;
-      setValue(text);
-    },
-    blur: (normalise: (text: string) => string = (text) => text) => {
-      const next = dirty.current ? normalise(value) : saved;
-      dirty.current = false;
-      setValue(next);
-      return next;
-    },
-  };
-}
 
 export function TaskDetail({
   stored,
@@ -88,23 +56,45 @@ export function TaskDetail({
   onClose: () => void;
 }) {
   const tasks = useTasks();
+  const now = useNow();
   const pathname = usePathname();
   const params = useSearchParams();
   const view = toTaskView(stored, project);
   const id = useId();
+  const pane = useRef<HTMLElement>(null);
   const titleField = useRef<HTMLTextAreaElement>(null);
-  const titleDraft = useDetailDraft(view.title);
-  const descriptionDraft = useDetailDraft(view.description ?? "");
+  const saving = tasks.saving.includes(stored.url);
+  const saveText = async (change: (task: StoredTask["task"]) => void, retry: () => void) =>
+    Boolean(await tasks.updateTask(stored, change, retry));
+  const titleDraft = useSavedDraft({
+    key: draftKey(tasks.webId, `${stored.url} title`),
+    saved: view.title,
+    saving,
+    tidy: (text) => text.trim() || view.title,
+    save: (text, retry) =>
+      saveText((task) => {
+        task.title = text;
+      }, retry),
+    changedElsewhere: `The title of '${view.title}' changed somewhere else while you were editing it.`,
+  });
+  const descriptionDraft = useSavedDraft({
+    key: draftKey(tasks.webId, `${stored.url} description`),
+    saved: view.description ?? "",
+    saving,
+    save: (text, retry) =>
+      saveText((task) => {
+        task.description = text || undefined;
+      }, retry),
+    changedElsewhere: `The description of '${view.title}' changed somewhere else while you were editing it.`,
+  });
   const title = titleDraft.value;
-  const description = descriptionDraft.value;
-  const [editingDescription, setEditingDescription] = useState(false);
-  const [childTitle, setChildTitle] = useState("");
   const [addingChild, setAddingChild] = useState(false);
-  const childField = useRef<HTMLInputElement>(null);
   const childTrigger = useRef<HTMLButtonElement>(null);
   const [moveOpen, setMoveOpen] = useState(false);
   useEffect(() => {
-    titleField.current?.focus();
+    // On a phone the keyboard would cover the task that was just opened, so focus the pane.
+    if (window.matchMedia("(pointer: coarse)").matches) pane.current?.focus();
+    else titleField.current?.focus();
   }, []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Resize after each draft title change.
   useEffect(() => {
@@ -119,9 +109,12 @@ export function TaskDetail({
     query.set("task", encodeRef(url));
     return `${pathname}?${query}`;
   };
+  const [confirmConvert, setConfirmConvert] = useState(false);
   const move = async (target: StoredProject) => {
     setMoveOpen(false);
-    await tasks.moveTaskToProject(stored, target);
+    const undo = undoMove(stored, project.url, tasks);
+    if (await tasks.moveTaskToProject(stored, target))
+      undoToast(`Moved to ${target.tracker.title || "Project"}`, [undo]);
   };
   const { open } = taskProgress(tasks.views, view.id);
   const tree = useCollapsedTasks();
@@ -143,13 +136,6 @@ export function TaskDetail({
   const [activeChild, setActiveChild] = useState<string>();
   const parent = tasks.views.find((task) => task.id === view.parentId);
   const section = project.tracker.sections.find((section) => section.id === view.sectionId);
-  const commitTitle = () => {
-    const value = titleDraft.blur((text) => text.trim() || view.title);
-    if (value !== view.title)
-      void tasks.updateTask(stored, (task) => {
-        task.title = value;
-      });
-  };
   const toggle = async (item: StoredTask, closed: boolean) => {
     const owner = tasks.projects.find((project) =>
       tasks.tasks[project.url]?.items.some((task) => task.url === item.url),
@@ -164,46 +150,78 @@ export function TaskDetail({
       toast.success("Reopened");
   };
   const formatDate = (date: Date) =>
-    new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" }).format(date);
+    new Intl.DateTimeFormat(readerLocale(), { day: "numeric", month: "short" }).format(date);
   const creator = stored.task.creator;
   const creatorName =
     !creator || creator === tasks.webId
       ? "You"
       : (new URL(creator).pathname.split("/").filter(Boolean).at(-1) ?? new URL(creator).hostname);
+  const issue = isIssuesProject(project);
+  if (
+    issue &&
+    tasks.cache.store instanceof IssuesTaskStore &&
+    !tasks.cache.store.canEdit(project, stored)
+  )
+    return (
+      <section className="tsk-detail" aria-label={`Issue details: ${view.title}`}>
+        <Button variant="ghost" onClick={onClose}>
+          Close
+        </Button>
+        <h2 dir="auto">{view.title}</h2>
+        <p>You can view this tracker but not edit it</p>
+        <DescriptionText text={view.description ?? ""} />
+        <p>Due: {view.due?.toLocaleString(readerLocale()) ?? "None"}</p>
+        <p>Assignee: {view.assignee ?? "Unassigned"}</p>
+        <p>
+          Labels:{" "}
+          {project.tracker.labels
+            .filter((label) => view.labelIds.includes(label.id))
+            .map((label) => label.name)
+            .join(", ")}
+        </p>
+        <IssuesDetail stored={stored} readOnly />
+      </section>
+    );
   return (
-    <section className="tsk-detail" aria-labelledby={`${id}-heading`}>
+    <section ref={pane} tabIndex={-1} className="tsk-detail" aria-labelledby={`${id}-heading`}>
       <h2 id={`${id}-heading`} className="sr-only">
         Task details: {view.title}
       </h2>
       <header className="tsk-detail-header">
         <Button className="tsk-detail-back" variant="ghost" size="sm" onClick={onClose}>
-          <ArrowLeft size={16} aria-hidden="true" />
+          <ArrowLeft size={16} className="suite-rtl-mirror" aria-hidden="true" />
           Back
         </Button>
-        <Popover open={moveOpen} onOpenChange={setMoveOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              className="tsk-detail-breadcrumb"
-              variant="ghost"
-              size="sm"
-              aria-label={`${view.projectTitle} › ${section?.name ?? "No section"}, move task`}
-            >
-              {view.projectTitle} › {section?.name ?? "No section"}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent className="tsk-detail-popover" align="start">
-            <div className="tsk-detail-stack">
-              <ProjectFields
-                stored={stored}
-                project={project}
-                view={view}
-                onMove={(target) => {
-                  void move(target);
-                }}
-              />
-            </div>
-          </PopoverContent>
-        </Popover>
+        {issue ? (
+          <span dir="auto" className="tsk-detail-breadcrumb">
+            {view.projectTitle}
+          </span>
+        ) : (
+          <Popover open={moveOpen} onOpenChange={setMoveOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                className="tsk-detail-breadcrumb"
+                variant="ghost"
+                size="sm"
+                aria-label={`${view.projectTitle} › ${section?.name ?? "No section"}, move task`}
+              >
+                {view.projectTitle} › {section?.name ?? "No section"}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="tsk-detail-popover" align="start">
+              <div className="tsk-detail-stack">
+                <ProjectFields
+                  stored={stored}
+                  project={project}
+                  view={view}
+                  onMove={(target) => {
+                    void move(target);
+                  }}
+                />
+              </div>
+            </PopoverContent>
+          </Popover>
+        )}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <IconButton label="Task actions" variant="ghost">
@@ -212,7 +230,7 @@ export function TaskDetail({
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem
-              disabled={!stored.etag}
+              disabled={issue || !stored.etag}
               onSelect={() => {
                 void tasks.createTask(project, duplicateTaskData(stored, tasks.webId));
               }}
@@ -230,16 +248,32 @@ export function TaskDetail({
               Copy link
             </DropdownMenuItem>
             <DropdownMenuItem
-              disabled={!stored.etag}
-              onSelect={() => {
-                void deleteTask(view, tasks);
-                onClose();
-              }}
+              disabled={issue || !stored.etag}
+              onSelect={() => setConfirmConvert(true)}
             >
+              Convert to project
+            </DropdownMenuItem>
+            <DropdownMenuItem disabled={!stored.etag} onSelect={() => void deleteTask(view, tasks)}>
               Delete
             </DropdownMenuItem>
+            {view.recurring && view.state === "open" && (
+              <DropdownMenuItem
+                disabled={!stored.etag || tasks.saving.includes(stored.url)}
+                onSelect={() => {
+                  void skipTask(view, tasks);
+                }}
+              >
+                Skip this occurrence
+              </DropdownMenuItem>
+            )}
           </DropdownMenuContent>
         </DropdownMenu>
+        <ConvertProjectDialog
+          view={view}
+          description={Boolean(stored.task.description?.trim())}
+          open={confirmConvert}
+          onOpenChange={setConfirmConvert}
+        />
         <IconButton
           className="tsk-detail-close"
           label="Close task details"
@@ -263,13 +297,14 @@ export function TaskDetail({
           />
         </label>
         <Textarea
+          dir="auto"
           ref={titleField}
           className="tsk-detail-title"
           aria-label="Task title"
           rows={1}
           value={title}
           onChange={(event) => titleDraft.change(event.target.value)}
-          onBlur={commitTitle}
+          onBlur={titleDraft.commit}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault();
@@ -278,58 +313,30 @@ export function TaskDetail({
           }}
         />
       </div>
-      <div className="tsk-detail-description">
-        <Textarea
-          className={!editingDescription && description ? "sr-only" : undefined}
-          aria-label="Description"
-          placeholder="Description"
-          value={description}
-          onFocus={() => {
-            setEditingDescription(true);
-          }}
-          onChange={(event) => descriptionDraft.change(event.target.value)}
-          onBlur={() => {
-            setEditingDescription(false);
-            const value = descriptionDraft.blur();
-            if (value !== (view.description ?? ""))
-              void tasks.updateTask(stored, (task) => {
-                task.description = value || undefined;
-              });
-          }}
-        />
-        {!editingDescription && description && (
-          <>
-            <p className="tsk-detail-description-text">{descriptionNodes(description)}</p>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                setEditingDescription(true);
-                requestAnimationFrame(() =>
-                  document
-                    .querySelector<HTMLTextAreaElement>(
-                      ".tsk-detail textarea[aria-label='Description']",
-                    )
-                    ?.focus(),
-                );
-              }}
-            >
-              Edit description
-            </Button>
-          </>
-        )}
-      </div>
       {view.parentId && (
         <p className="tsk-detail-muted">
           Part of{" "}
-          <Link href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
+          <TaskLink dir="auto" href={href(parent?.url ?? (view.parentId.split("#")[0] as string))}>
             {parent?.title ?? "parent task"}
-          </Link>
+          </TaskLink>
         </p>
       )}
+      <TaskProperties
+        stored={stored}
+        project={project}
+        view={view}
+        onMove={(target) => {
+          void move(target);
+        }}
+      />
+      <DescriptionField
+        value={descriptionDraft.value}
+        onChange={descriptionDraft.change}
+        onCommit={descriptionDraft.commit}
+      />
       <section className="tsk-detail-subtasks" aria-labelledby={`${id}-subtasks`}>
         <h3 id={`${id}-subtasks`}>
-          Sub-tasks <TaskProgress tasks={tasks.views} id={view.id} />
+          Sub-tasks <TaskProgress {...taskProgress(tasks.views, view.id)} />
         </h3>
         {view.state === "closed" && open > 0 && (
           <p role="status" className="tsk-detail-muted">
@@ -349,7 +356,7 @@ export function TaskDetail({
                 role="treeitem"
                 className="tsk-detail-tree-row"
                 style={{ "--tsk-depth": depth } as CSSProperties}
-                aria-label={child.title}
+                aria-label={child.due ? `${child.title}, ${formatDue(child, now)}` : child.title}
                 aria-level={taskLevel(child, tasks.views)}
                 aria-expanded={hasChildren ? expanded : undefined}
                 tabIndex={
@@ -395,6 +402,7 @@ export function TaskDetail({
                     type="checkbox"
                     aria-label={`${child.state === "closed" ? "Reopen" : "Complete"} '${child.title}'`}
                     checked={child.state === "closed"}
+                    data-priority={child.priority}
                     onChange={() => {
                       const item = tasks.tasks[child.projectUrl]?.items.find(
                         (item) => item.url === child.url,
@@ -403,52 +411,39 @@ export function TaskDetail({
                     }}
                   />
                 </label>
-                <Link href={href(child.url)}>{child.title}</Link>
-                <TaskProgress tasks={tasks.views} id={child.id} />
+                <TaskLink dir="auto" href={href(child.url)}>
+                  {child.title}
+                </TaskLink>{" "}
+                {(child.due || child.allDay) && (
+                  <span
+                    className="tsk-due"
+                    data-overdue={(child.state === "open" && isOverdue(child, now)) || undefined}
+                  >
+                    <DueText task={child} now={now} />
+                  </span>
+                )}
+                <TaskProgress {...taskProgress(tasks.views, child.id)} />
               </li>
             );
           })}
         </ul>
         {addingChild ? (
-          <form
-            className="tsk-detail-inline"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (!childTitle.trim()) return;
-              void tasks.createTask(project, {
-                title: childTitle.trim(),
-                parent: view.id,
-                sectionId: view.sectionId,
-              });
-              setChildTitle("");
+          <Composer
+            key={stored.url}
+            project={project}
+            sectionId={view.sectionId}
+            parent={stored}
+            onClose={() => {
+              setAddingChild(false);
+              requestAnimationFrame(() => childTrigger.current?.focus());
             }}
-          >
-            <input
-              ref={childField}
-              aria-label="Sub-task title"
-              placeholder="+ Add sub-task"
-              value={childTitle}
-              onChange={(event) => setChildTitle(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setAddingChild(false);
-                  setChildTitle("");
-                  requestAnimationFrame(() => childTrigger.current?.focus());
-                }
-              }}
-            />
-          </form>
+          />
         ) : (
           <button
             ref={childTrigger}
             type="button"
             className="tsk-ghost"
-            onClick={() => {
-              setAddingChild(true);
-              requestAnimationFrame(() => childField.current?.focus());
-            }}
+            onClick={() => setAddingChild(true)}
           >
             <Plus size={16} aria-hidden="true" />
             Add sub-task
@@ -456,14 +451,11 @@ export function TaskDetail({
         )}
       </section>
       <TaskAttachments key={stored.url} stored={stored} />
-      <TaskProperties
-        stored={stored}
-        project={project}
-        view={view}
-        onMove={(target) => {
-          void move(target);
-        }}
-      />
+      {issue && <IssuesDetail stored={stored} />}
+      {/* Issues carry their own comments section; the Tasks comment store rejects `#this` subjects. */}
+      {!issue && (
+        <TaskComments key={`${tasks.webId} ${stored.url}`} stored={stored} project={project} />
+      )}
       <footer className="tsk-detail-footer">
         {view.created && (
           <p>

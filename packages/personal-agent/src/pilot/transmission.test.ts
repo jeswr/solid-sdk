@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 /**
  * Phase-2 review items 1 and 2: provider transmission is an effect boundary.
  *  1. Authorisation and expiry are re-decided when the message is actually transmitted
@@ -11,9 +12,9 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DirectBus } from "./bindings/direct.js";
-import { emailMessageIdFor } from "./bindings/email.js";
+import { emailDigest, emailMessageIdFor } from "./bindings/email.js";
 import {
   createGmailRestTransport,
   GmailProviderAdapter,
@@ -24,7 +25,7 @@ import {
 import { buildMeetingTerms, MEETING_MODEL, SCHEDULE_OP } from "./domains/scheduling.js";
 import { CONFIG_ED25519 } from "./profile/configurations.js";
 import type { OutboundMessage } from "./runtime/agent.js";
-import type { TransmissionIo } from "./runtime/transmission.js";
+import { type TransmissionIo, wireDigest } from "./runtime/transmission.js";
 import {
   ALICE,
   BOB,
@@ -114,8 +115,8 @@ async function world(opts: { dir?: boolean } = {}) {
   const dir = opts.dir ? mkdtempSync(join(tmpdir(), "awp-tx-")) : undefined;
   if (dir) dirs.push(dir);
   const { alice: pa, bob: pb } = await provisionPair({ now: clock.now, ...(dir ? { dir } : {}) });
-  const open = async (store?: StateStore) =>
-    startAgent(pa, londonCalendar(), {
+  const open = async (store?: StateStore, provisioned = pa) =>
+    startAgent(provisioned, londonCalendar(), {
       now: clock.now,
       accepted: [CONFIG_ED25519],
       ...(dir ? { dir } : {}),
@@ -138,7 +139,7 @@ async function alicePropose(alice: PersonalAgent, bob: PersonalAgent, now: Date)
     operation: SCHEDULE_OP,
     terms: buildMeetingTerms({
       calendar: alice.calendar,
-      title: "Synthetic catch-up",
+      title: "catch-up",
       durationMinutes: 30,
       window: { start: "2026-10-20T13:00:00Z", end: "2026-10-20T17:00:00Z" },
       now: now.toISOString(),
@@ -171,16 +172,38 @@ async function item(alice: PersonalAgent, out: OutboundMessage, now: Date) {
   return i as ProcessedOutbound;
 }
 
-function adapter(alice: PersonalAgent, transport: GmailTransport) {
+function adapter(alice: PersonalAgent, transport: GmailTransport, dryRun = false) {
   return new GmailProviderAdapter(transport, {
     allowedRecipients: [BOB.email as string],
     sourceAccount: ALICE.email as string,
     verifier: alice.runtime.outboundVerifier(),
-    dryRun: false,
+    dryRun,
   });
 }
 
 describe("review item 1 — authorisation and expiry are re-decided at transmission", () => {
+  it("reports an unexpected waiting transmission as unsent without retrying", async () => {
+    const { alice, bob, clock } = await world();
+    const { propose } = await alicePropose(alice, bob, clock.now());
+    const reviewed = await item(alice, propose, clock.now());
+    const mb = mailbox();
+    const send = vi.spyOn(alice.runtime, "transmit").mockResolvedValueOnce({
+      status: "waiting",
+      reason: "pending-agreement",
+      detail: "Unresolved agreement.",
+    });
+    try {
+      expect(await adapter(alice, mb.transport).sendReviewed(reviewed)).toEqual({
+        status: "not-sent",
+        reason: "Unresolved agreement.",
+      });
+      expect(send).toHaveBeenCalledOnce();
+      expect(mb.sends()).toBe(0);
+    } finally {
+      send.mockRestore();
+    }
+  });
+
   it("reproduction: a propose prepared before revocation is not transmitted after it", async () => {
     const { alice, bob, clock } = await world();
     const { propose } = await alicePropose(alice, bob, clock.now());
@@ -196,7 +219,7 @@ describe("review item 1 — authorisation and expiry are re-decided at transmiss
     await alice.runtime.revokeMandate();
     const r = await adapter(alice, mb.transport).sendReviewed(i);
     expect(r.status).toBe("refused");
-    expect((r as { reason: string }).reason).toMatch(/^not-authorised: .*revoked/);
+    expect((r as { reason: string }).reason).toMatch(/^not-authorised: .*mandate-withdrawn/);
     // Two days later: still refused (now also expired) — and nothing ever reached the provider.
     clock.advance(2 * 86_400_000);
     const later = await adapter(alice, mb.transport).sendReviewed(i);
@@ -270,6 +293,56 @@ describe("review item 1 — authorisation and expiry are re-decided at transmiss
 });
 
 describe("review item 2 — durable provider-send records", () => {
+  it("starts a new attempt with newly reviewed MIME after a definitive Gmail refusal", async () => {
+    const { alice, bob, clock, open, pa } = await world({ dir: true });
+    const { propose } = await alicePropose(alice, bob, clock.now());
+    const original = await item(alice, propose, clock.now());
+    const mb = mailbox();
+    mb.set("reject");
+    expect(await adapter(alice, mb.transport).sendReviewed(original)).toEqual({
+      status: "not-sent",
+      reason: "HTTP 400",
+    });
+    expect(mb.sends()).toBe(1);
+    alice.runtime.close();
+
+    const descriptionUrl = "https://fictional.example/alice/new-description";
+    const restarted = await open(undefined, {
+      ...pa,
+      identity: { ...pa.identity, descriptionUrl },
+    });
+    const revised = await item(restarted, propose, clock.now());
+    const raw = revised.email?.raw;
+    if (!raw) throw new Error("No revised email");
+    expect(raw).toContain(`Agent-Description: ${descriptionUrl}\r\n`);
+    const gmail = adapter(restarted, mb.transport);
+    const dryRun = adapter(restarted, mb.transport, true);
+    for (const binding of [dryRun, gmail]) {
+      expect(await binding.sendReviewed(original)).toMatchObject({
+        status: "refused",
+        reason: expect.stringContaining("Agent-Description differs"),
+      });
+    }
+    expect(await dryRun.sendReviewed(revised)).toMatchObject({ status: "dry-run" });
+    expect(restarted.runtime.transmissions()).toMatchObject([{ status: "not-sent", attempts: 1 }]);
+    expect(mb.sends()).toBe(1);
+
+    mb.set("ok");
+    mb.onAccept(() => {
+      expect(restarted.runtime.transmissions()).toMatchObject([
+        { status: "attempting", attempts: 2, mimeDigest: emailDigest(raw) },
+      ]);
+    });
+    expect(await gmail.sendReviewed(revised)).toEqual({
+      status: "sent",
+      providerId: "g1",
+      reconciled: false,
+    });
+    expect(mb.accepted).toMatchObject([{ raw }]);
+    expect(mb.sends()).toBe(2);
+    restarted.runtime.close();
+  });
+
   it("a repeated send of a sent message transmits nothing", async () => {
     const { alice, bob, clock } = await world();
     const { propose } = await alicePropose(alice, bob, clock.now());
@@ -311,6 +384,126 @@ describe("review item 2 — durable provider-send records", () => {
     expect(await a.sendReviewed(i)).toEqual({ status: "sent", providerId: "g1", reconciled: true });
     expect(mb.accepted).toHaveLength(1);
     expect(mb.sends()).toBe(1);
+  });
+
+  it.each([
+    "header",
+    "footer",
+  ] as const)("refuses a replacement review with a different %s after restart", async (part) => {
+    const { alice, bob, clock, open } = await world({ dir: true });
+    const { propose } = await alicePropose(alice, bob, clock.now());
+    const reviewed = await item(alice, propose, clock.now());
+    if (!reviewed.email) throw new Error("No reviewed email");
+    const original = reviewed.email.raw;
+    const replacement =
+      part === "header"
+        ? original.replace(/^Subject: .*\r$/m, "Subject: A different review\r")
+        : historicalEmail(original);
+    expect(replacement).not.toBe(original);
+    const mb = mailbox();
+    mb.set("lose-response");
+    expect((await adapter(alice, mb.transport).sendReviewed(reviewed)).status).toBe("uncertain");
+    alice.runtime.close();
+    const restarted = await open();
+    const gmail = adapter(restarted, mb.transport);
+    const copy = mb.accepted[0];
+    if (!copy) throw new Error("Provider did not record the original send");
+    copy.raw = replacement;
+    const revised = {
+      ...reviewed,
+      email: {
+        ...reviewed.email,
+        raw: replacement,
+        gmailSend: { raw: Buffer.from(replacement).toString("base64url") },
+      },
+    };
+    expect(await gmail.sendReviewed(revised)).toMatchObject({
+      status: "refused",
+      reason: expect.stringContaining("different payload"),
+    });
+    expect(restarted.runtime.transmissions()).toMatchObject([
+      { status: "uncertain", mimeDigest: emailDigest(original) },
+    ]);
+    copy.raw = original;
+    expect(await gmail.sendReviewed(reviewed)).toEqual({
+      status: "sent",
+      providerId: "g1",
+      reconciled: true,
+    });
+    expect(mb.sends()).toBe(1);
+    restarted.runtime.close();
+  });
+
+  it.each([
+    { label: "with a footer", historical: false },
+    { label: "before the footer existed", historical: true },
+  ])("reconciles a headerless email reviewed $label", async ({ historical }) => {
+    const { alice, bob, clock, open } = await world({ dir: true });
+    const { propose } = await alicePropose(alice, bob, clock.now());
+    const reviewed = await item(alice, propose, clock.now());
+    if (!reviewed.email) throw new Error("No reviewed email");
+    const headerless = reviewed.email.raw.replace(/^Agent-Description: [^\r\n]+\r\n/im, "");
+    const raw = historical ? historicalEmail(headerless) : headerless;
+    const legacy = {
+      ...reviewed,
+      email: { ...reviewed.email, raw, gmailSend: { raw: Buffer.from(raw).toString("base64url") } },
+    };
+    const mb = mailbox();
+    const verifier = alice.runtime.outboundVerifier();
+    const gmail = (runtime: PersonalAgent["runtime"], agentDescription?: string) =>
+      new GmailProviderAdapter(mb.transport, {
+        allowedRecipients: [BOB.email as string],
+        sourceAccount: ALICE.email as string,
+        verifier: {
+          ...runtime.outboundVerifier(),
+          emailDescriptionAddress: () => agentDescription,
+        },
+        dryRun: false,
+      });
+    const url = "https://descriptions.example/alice/v2";
+    expect(await gmail(alice.runtime, url).sendReviewed(legacy)).toMatchObject({
+      status: "refused",
+      reason: expect.stringContaining("Agent-Description differs"),
+    });
+    expect(alice.runtime.transmissions()).toEqual([]);
+    mb.set("lose-response");
+    const attempt = await verifier.transmit(
+      {
+        messageId: propose.id,
+        binding: "gmail-api",
+        externalId: emailMessageIdFor(propose.id),
+        wireDigest: wireDigest(propose.wire),
+      },
+      {
+        send: async () => {
+          const accepted = await mb.transport.send(legacy.email.gmailSend);
+          return { outcome: "accepted", providerRef: accepted.id };
+        },
+      },
+    );
+    expect(attempt).toMatchObject({ status: "uncertain" });
+    alice.runtime.close();
+    const restarted = await open();
+    const current = gmail(restarted.runtime, url);
+    expect(restarted.runtime.transmissions()[0]).not.toHaveProperty("mimeDigest");
+    const copy = mb.accepted[0];
+    if (!copy) throw new Error("Provider did not record the original send");
+    expect(copy.raw).toBe(raw);
+    copy.raw = `Agent-Description: ${url}\r\n${raw}`;
+    expect(await current.sendReviewed(legacy)).toMatchObject({ status: "uncertain" });
+    if (historical) {
+      copy.raw = headerless;
+      expect(await current.sendReviewed(legacy)).toMatchObject({ status: "uncertain" });
+    }
+    copy.raw = raw;
+    expect(await current.sendReviewed(legacy)).toEqual({
+      status: "sent",
+      providerId: "g1",
+      reconciled: true,
+    });
+    expect(mb.sends()).toBe(1);
+    expect(restarted.runtime.transmissions()[0]).not.toHaveProperty("mimeDigest");
+    restarted.runtime.close();
   });
 
   it("process death after provider acceptance is reconciled after restart without a duplicate", async () => {
@@ -361,6 +554,20 @@ describe("review item 2 — durable provider-send records", () => {
     expect(r2).toEqual({ status: "not-sent", reason: "HTTP 400" });
   });
 });
+
+function historicalEmail(raw: string): string {
+  return raw
+    .replace(/^Agent-Description: [^\r\n]+\r\n/im, "")
+    .replace(
+      /(Content-Type: text\/(?:plain|html); charset=utf-8\r\nContent-Transfer-Encoding: base64\r\n\r\n)([A-Za-z0-9+/=\r\n]+?)(?=\r\n--)/g,
+      (_, head: string, body: string) => {
+        const text = Buffer.from(body, "base64").toString("utf8");
+        const oldRendering = text.replace(/\n\nSent by [\s\S]+$|<p>Sent by [\s\S]+?<\/p>/, "");
+        expect(oldRendering).not.toBe(text);
+        return head + Buffer.from(oldRendering).toString("base64");
+      },
+    );
+}
 
 /** A deferred value, resolved by the test. */
 function deferred<T>() {
@@ -522,6 +729,7 @@ describe("phase-3 review — the generic transmission contract", () => {
       lookup?: () => Promise<unknown>;
       finalAbsence?: true;
       idempotentResend?: true;
+      maxAttempts?: number;
     }) =>
       alice.runtime.transmit(checked.request, {
         ...io,
@@ -530,12 +738,124 @@ describe("phase-3 review — the generic transmission contract", () => {
           return (io.send ?? (async () => ({ outcome: "accepted", providerRef: "p1" })))();
         },
       } as TransmissionIo);
-    return { alice, transmit, sends: () => sends, open };
+    const check = (maxAttempts?: number) =>
+      alice.runtime.checkTransmission(checked.request, maxAttempts);
+    return { alice, transmit, check, sends: () => sends, open };
   }
   const fail = async () => {
     throw new Error("connection reset");
   };
   const absent = async () => ({ outcome: "absent" });
+
+  it("keeps a definitive rejection when an overlapping provider lookup comes back unknown", async () => {
+    const g = await gate();
+    const sending = deferred<void>();
+    const response = deferred<unknown>();
+    const first = g.transmit({
+      send: () => {
+        sending.resolve(undefined);
+        return response.promise;
+      },
+    });
+    await sending.promise;
+    const lookingUp = deferred<void>();
+    const search = deferred<unknown>();
+    const second = g.transmit({
+      lookup: () => {
+        lookingUp.resolve(undefined);
+        return search.promise;
+      },
+    });
+    await lookingUp.promise;
+    response.resolve({ outcome: "rejected", detail: "HTTP 400" });
+    expect(await first).toMatchObject({ status: "not-sent" });
+    search.resolve({ outcome: "unknown", detail: "search unavailable" });
+    expect(await second).toMatchObject({ status: "not-sent" });
+    expect(g.alice.runtime.transmissions()).toMatchObject([{ status: "not-sent", attempts: 1 }]);
+    expect(g.sends()).toBe(1);
+  });
+
+  it("does not report a newer attempt's provider reference to an overlapping lookup (sst-ans.22)", async () => {
+    const g = await gate();
+    const sending = deferred<void>();
+    const response = deferred<unknown>();
+    const first = g.transmit({
+      send: () => {
+        sending.resolve(undefined);
+        return response.promise;
+      },
+    });
+    await sending.promise;
+    const lookingUp = deferred<void>();
+    const search = deferred<unknown>();
+    const second = g.transmit({
+      lookup: () => {
+        lookingUp.resolve(undefined);
+        return search.promise;
+      },
+    });
+    await lookingUp.promise;
+    response.resolve({ outcome: "rejected", detail: "HTTP 400" });
+    expect(await first).toMatchObject({ status: "not-sent" });
+    expect(await g.transmit({})).toMatchObject({ status: "sent", providerRef: "p1" });
+    search.resolve({ outcome: "unknown", detail: "search unavailable" });
+    expect(await second).toEqual({
+      status: "uncertain",
+      detail: "the attempt changed during provider lookup",
+    });
+    expect(g.alice.runtime.transmissions()).toMatchObject([{ status: "sent", attempts: 2 }]);
+  });
+
+  it.each([
+    [
+      "is rejected",
+      (d: ReturnType<typeof deferred<unknown>>) =>
+        d.resolve({ outcome: "rejected", detail: "HTTP 400" }),
+      "rejected",
+    ],
+    [
+      "fails",
+      (d: ReturnType<typeof deferred<unknown>>) =>
+        d.resolve(Promise.reject(new Error("socket closed"))),
+      "unknown",
+    ],
+  ])("keeps a message that an overlapping lookup found when the send %s (sst-ans.22)", async (_, settle, outcome) => {
+    const g = await gate();
+    const sending = deferred<void>();
+    const response = deferred<unknown>();
+    const first = g.transmit({
+      send: () => {
+        sending.resolve(undefined);
+        return response.promise;
+      },
+    });
+    await sending.promise;
+    expect(
+      await g.transmit({ lookup: async () => ({ outcome: "found", providerRef: "found-1" }) }),
+    ).toMatchObject({ status: "sent", providerRef: "found-1" });
+    settle(response);
+    expect(await first).toEqual({ status: "sent", providerRef: "found-1", reconciled: true });
+    expect(g.alice.runtime.transmissions()).toMatchObject([
+      { status: "sent", attempts: 1, providerRef: "found-1" },
+    ]);
+    expect(await g.transmit({})).toMatchObject({ status: "duplicate" });
+    expect(g.sends()).toBe(1);
+    expect(g.alice.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "transmission-late-response", attempt: 1, outcome }),
+    );
+  });
+
+  it("applies a binding's attempt bound to the dry run (sst-ans.24)", async () => {
+    const g = await gate();
+    const reject = async () => ({ outcome: "rejected", detail: "HTTP 400" });
+    for (let n = 0; n < 3; n++)
+      expect(await g.transmit({ send: reject, maxAttempts: 5 })).toMatchObject({
+        status: "not-sent",
+      });
+    expect(await g.check()).toMatchObject({ status: "refused", reason: "attempt-limit" });
+    expect(await g.check(5)).toEqual({ ok: true });
+    expect(await g.transmit({ maxAttempts: 5 })).toMatchObject({ status: "sent" });
+  });
 
   it("phase-7 review: a LATE refusal of an idempotent resend keeps the earlier uncertainty (and across a restart)", async () => {
     const g = await gate({ dir: true });
@@ -620,24 +940,22 @@ describe("phase-3 review — the generic transmission contract", () => {
     expect(g.sends()).toBe(1);
   });
 
-  it("a malformed send result is uncertain, never sent", async () => {
-    for (const bad of [
-      { outcome: "acepted", providerRef: "p1" },
-      { outcome: "accepted" },
-      { outcome: "accepted", providerRef: "p 1\n" },
-      { outcome: "accepted", providerRef: "p1", extra: true },
-      { outcome: "rejected" },
-      null,
-      "accepted",
-    ]) {
-      const g = await gate();
-      const r = await g.transmit({ send: async () => bad });
-      expect(r, JSON.stringify(bad)).toEqual({
-        status: "uncertain",
-        detail: "malformed provider send result",
-      });
-      expect(g.alice.runtime.transmissions()[0]?.status).toBe("uncertain");
-    }
+  it.each([
+    { outcome: "acepted", providerRef: "p1" },
+    { outcome: "accepted" },
+    { outcome: "accepted", providerRef: "p 1\n" },
+    { outcome: "accepted", providerRef: "p1", extra: true },
+    { outcome: "rejected" },
+    null,
+    "accepted",
+  ])("a malformed send result (%#) is uncertain, never sent", async (bad) => {
+    const g = await gate();
+    const r = await g.transmit({ send: async () => bad });
+    expect(r, JSON.stringify(bad)).toEqual({
+      status: "uncertain",
+      detail: "malformed provider send result",
+    });
+    expect(g.alice.runtime.transmissions()[0]?.status).toBe("uncertain");
   });
 
   it("a malformed lookup result is unknown: no reconciliation and no resend", async () => {

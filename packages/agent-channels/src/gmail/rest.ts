@@ -32,25 +32,34 @@ export function messageId(value: unknown): string {
     throw new ChannelParseError("invalid Gmail message id");
   return value;
 }
+export class GmailMimeSizeRefusedError extends ChannelParseError {
+  constructor() {
+    super("Gmail MIME exceeds the local byte bound", "bounds-exceeded");
+  }
+}
 export function rawMessage(
   value: unknown,
   id: string,
 ): { id: string; raw: Uint8Array; historyId: string | undefined } {
   const body = record(value);
-  if (
-    body.id !== id ||
-    typeof body.raw !== "string" ||
-    body.raw.length > Math.ceil(MAX_EMAIL_BYTES / 3) * 4 ||
-    !/^[A-Za-z0-9_-]+={0,2}$/.test(body.raw)
-  )
+  if (body.id !== id || typeof body.raw !== "string" || !/^[A-Za-z0-9_-]+={0,2}$/.test(body.raw))
     throw new ChannelParseError("invalid Gmail raw message");
   const padding = body.raw.indexOf("=");
   if (padding >= 0 && body.raw.length % 4 !== 0)
     throw new ChannelParseError("invalid Gmail raw encoding");
   const encoded = padding < 0 ? body.raw : body.raw.slice(0, padding);
+  // Check canonical padding bits before classifying a permanent size refusal.
+  // The final four-character group is all that needs decoding for oversized mail.
+  if (encoded.length > Math.ceil(MAX_EMAIL_BYTES / 3) * 4) {
+    const tail = encoded.slice(encoded.length - (encoded.length % 4));
+    if (Buffer.from(tail, "base64url").toString("base64url") !== tail)
+      throw new ChannelParseError("invalid Gmail raw encoding");
+    throw new GmailMimeSizeRefusedError();
+  }
   const raw = Buffer.from(encoded, "base64url");
-  if (raw.toString("base64url") !== encoded || raw.length > MAX_EMAIL_BYTES)
+  if (raw.toString("base64url") !== encoded)
     throw new ChannelParseError("invalid Gmail raw encoding");
+  if (raw.length > MAX_EMAIL_BYTES) throw new GmailMimeSizeRefusedError();
   return {
     id,
     raw: new Uint8Array(raw),

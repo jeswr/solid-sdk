@@ -94,13 +94,22 @@ export const steamFileAdapter: FileImportAdapter = {
         category: "media",
         forClass: CLASSES.VideoGame,
         dataset: games,
+        writeMode: "merge",
       });
     }
 
     if (account.steamid || account.personaname) {
-      const acctDoc = ctx.resolve("social/steam-account.ttl");
+      const slug = "social/steam-account.ttl";
+      const first = `${ctx.resolve(slug)}#account`;
+      const stored = await ctx.read(slug);
+      const holder = stored && new OnlineAccount(first, stored, DataFactory).identifier;
+      // A second account gets its own record instead of taking over the first one's.
+      const subject =
+        holder && account.steamid && holder !== account.steamid
+          ? `${first}-${recordFragment("steam", account.steamid)}`
+          : first;
       const accounts = new Store();
-      const acct = new OnlineAccount(`${acctDoc}#account`, accounts, DataFactory).mark();
+      const acct = new OnlineAccount(subject, accounts, DataFactory).mark();
       acct.name = account.personaname ?? "Steam account";
       acct.accountName = account.personaname ?? account.steamid;
       acct.accountServiceHomepage = "https://store.steampowered.com/";
@@ -109,10 +118,11 @@ export const steamFileAdapter: FileImportAdapter = {
         acct.sourceUrl = sourceItemUrl("https://steamcommunity.com/profiles/", account.steamid);
       }
       await ctx.write({
-        slug: "social/steam-account.ttl",
+        slug,
         category: "social",
         forClass: CLASSES.OnlineAccount,
         dataset: accounts,
+        writeMode: "merge",
       });
     }
   },

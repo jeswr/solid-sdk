@@ -2,11 +2,21 @@
 // AUTHORED-BY GPT-5.6 Codex
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { describe, expect, test } from "vitest";
+import { validatePredecessorOrigins } from "@jeswr/suite-native";
+import { describe, expect, test, vi } from "vitest";
 import { DEFAULT_SUITE_URL } from "../src/config.ts";
 import {
   checkBundle,
@@ -15,6 +25,9 @@ import {
   withAppBoundDomain,
   withLocalNetworking,
 } from "../src/www.ts";
+
+vi.mock("@jeswr/suite-native", { spy: true });
+vi.mock("node:fs", { spy: true });
 
 const read = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -167,6 +180,7 @@ describe("iOS project", () => {
       return dir;
     };
     const good = {
+      predecessorOrigins: ["https://suite.example"],
       target: "native",
       clientIdUrl: "https://suite.example/.well-known/solid-client-id-mobile.jsonld",
     };
@@ -181,11 +195,86 @@ describe("iOS project", () => {
       }
     };
 
-    test("copies a checked native export into www-bundled and drops app-bound domains", () =>
+    test.each([
+      "same",
+      "nested",
+      "alias",
+    ])("preserves an overlapping %s bundle instead of deleting the source", (kind) =>
+      withRoot((root) => {
+        const target = join(root, "www-bundled");
+        const dir = kind === "same" ? target : exportTree(target, good);
+        if (kind === "same") renameSync(exportTree(root, good), target);
+        const alias = join(root, "alias");
+        if (kind === "alias") symlinkSync(dir, alias, "dir");
+        expect(() =>
+          prepareNative(pathToFileURL(`${root}/`), {
+            SUITE_MODE: "bundled",
+            SUITE_EXPORT_DIR: kind === "alias" ? alias : dir,
+          }),
+        ).toThrow(/overlap/);
+        expect(readFileSync(join(dir, "index.html"), "utf8")).toBe("index.html");
+      }));
+
+    test.each([
+      "copy",
+      "publish",
+    ])("a failed %s leaves the last usable bundle intact", async (operation) => {
+      const real = await vi.importActual<typeof import("node:fs")>("node:fs");
       withRoot((root) => {
         const dir = exportTree(root, good);
-        mkdirSync(join(root, "www-bundled"));
-        writeFileSync(join(root, "www-bundled/stale.html"), "stale");
+        const target = join(root, "www-bundled");
+        mkdirSync(target);
+        writeFileSync(join(target, "index.html"), "old");
+        const fail = () => {
+          throw new Error("disk full");
+        };
+        if (operation === "copy") vi.mocked(cpSync).mockImplementationOnce(fail);
+        else
+          vi.mocked(renameSync)
+            .mockImplementationOnce(real.renameSync)
+            .mockImplementationOnce(fail);
+        expect(() =>
+          prepareNative(pathToFileURL(`${root}/`), {
+            SUITE_MODE: "bundled",
+            SUITE_EXPORT_DIR: dir,
+          }),
+        ).toThrow("disk full");
+        expect(readFileSync(join(target, "index.html"), "utf8")).toBe("old");
+      });
+    });
+
+    test("restores a relative symlink after publish fails", async () => {
+      const real = await vi.importActual<typeof import("node:fs")>("node:fs");
+      withRoot((root) => {
+        const dir = exportTree(root, good);
+        mkdirSync(join(root, "previous"));
+        writeFileSync(join(root, "previous/index.html"), "old");
+        symlinkSync("previous", join(root, "www-bundled"), "dir");
+        vi.mocked(renameSync)
+          .mockImplementationOnce(real.renameSync)
+          .mockImplementationOnce(() => {
+            throw new Error("publish failed");
+          });
+        expect(() =>
+          prepareNative(pathToFileURL(`${root}/`), {
+            SUITE_MODE: "bundled",
+            SUITE_EXPORT_DIR: dir,
+          }),
+        ).toThrow("publish failed");
+        expect(readFileSync(join(root, "www-bundled/index.html"), "utf8")).toBe("old");
+      });
+    });
+
+    test.each([
+      true,
+      false,
+    ])("installs a checked native export and drops app-bound domains (upgrade=%s)", (upgrade) =>
+      withRoot((root) => {
+        const dir = exportTree(root, good);
+        if (upgrade) {
+          mkdirSync(join(root, "www-bundled"));
+          writeFileSync(join(root, "www-bundled/stale.html"), "stale");
+        }
         prepareNative(pathToFileURL(`${root}/`), { SUITE_MODE: "bundled", SUITE_EXPORT_DIR: dir });
         expect(readFileSync(join(root, "www-bundled/_next/static/a.js"), "utf8")).toBe(
           "_next/static/a.js",
@@ -197,10 +286,49 @@ describe("iOS project", () => {
       }));
 
     test.each([
+      "list",
+      "origin",
+    ] as const)("refuses a plan rejected by the SDK for %s validation", (reason) =>
+      withRoot((root) => {
+        const dir = exportTree(root, good);
+        vi.mocked(validatePredecessorOrigins).mockReturnValueOnce({ valid: false, reason });
+        expect(() => checkBundle(pathToFileURL(`${dir}/`))).toThrow(/^Invalid predecessorOrigins$/);
+        expect(validatePredecessorOrigins).toHaveBeenLastCalledWith(good.predecessorOrigins);
+      }));
+
+    test("accepts an intentional empty predecessor plan", () =>
+      withRoot((root) => {
+        const dir = exportTree(root, { ...good, predecessorOrigins: [] });
+        expect(() => checkBundle(pathToFileURL(`${dir}/`))).not.toThrow();
+      }));
+
+    test.each<[string, Record<string, unknown>, string, string]>([
       ["a web export", { ...good, target: "web" }, "", "native target"],
       ["an http Client ID", { ...good, clientIdUrl: "http://suite.example/id" }, "", "https"],
       ["no Client ID", { target: "native" }, "", "https"],
       ["credentials", { ...good, clientIdUrl: "https://a:b@suite.example/id" }, "", "https"],
+      ["no predecessor list", { ...good, predecessorOrigins: undefined }, "", "predecessorOrigins"],
+      [
+        "hostile predecessor",
+        { ...good, predecessorOrigins: ["https://suite.example", "https://localhost"] },
+        "",
+        "predecessorOrigins",
+      ],
+      [
+        "duplicate predecessors",
+        { ...good, predecessorOrigins: ["https://old.example", "https://old.example"] },
+        "",
+        "Duplicate predecessorOrigins",
+      ],
+      [
+        "an invalid origin after duplicate predecessors",
+        {
+          ...good,
+          predecessorOrigins: ["https://old.example", "https://old.example", "https://localhost"],
+        },
+        "",
+        "Invalid predecessorOrigins",
+      ],
       ["no route manifest", good, "route-manifest.json", "route-manifest.json"],
       ["no 404 page", good, "404.html", "404.html"],
     ])("refuses %s", (_, info, skip, message) =>
@@ -253,13 +381,49 @@ describe("iOS project", () => {
     expect(ui).toContain('name: "e2e-result.json"');
     expect(ui).toContain("attachment.lifetime = .keepAlways");
     expect(ui).not.toMatch(/evaluateJavaScript|@testable import/);
+    // Safari can take the foreground after an immediate activate(); wait for it, then reactivate.
+    const tap = ui.indexOf("foreign.tap()");
+    expect(ui.indexOf("safari.wait(for: .runningForeground", tap)).toBeGreaterThan(tap);
+    expect(ui.indexOf("app.activate()", tap)).toBeGreaterThan(
+      ui.indexOf("safari.wait(for: .runningForeground", tap),
+    );
+    expect(ui).toMatch(/step: "initial fixture", timeout: 120\)/);
     for (const file of ["MainViewController.swift", "BridgeOriginGuard.swift"]) {
       expect(read(`ios/App/App/${file}`)).not.toMatch(/__e2e|AppUITests|launchArguments/);
     }
   });
 
-  test("registers no URL types (ASWebAuthenticationSession receives the callback)", () => {
-    expect(plist).not.toContain("CFBundleURLTypes");
+  // The sign-in redirect stays unregistered: ASWebAuthenticationSession receives it without, and
+  // a registered scheme could be answered by another app.
+  test("registers only the link scheme, never the sign-in redirect", () => {
+    const schemes = [
+      ...plist.matchAll(/<key>CFBundleURLSchemes<\/key>\s*<array>([\s\S]*?)<\/array>/g),
+    ];
+    expect(schemes.map(([, list]) => list?.trim())).toEqual([
+      "<string>org.jeswr.suite.link</string>",
+    ]);
+  });
+
+  test("opens links at launch and while running, by a path DeepLink has checked", () => {
+    const scene = read("ios/App/App/SceneDelegate.swift");
+    expect(scene).toContain(
+      "connectionOptions.urlContexts.first?.url { controller.open(link: link) }",
+    );
+    expect(scene).toContain("URLContexts.first?.url { suite?.open(link: link) }");
+    const controller = read("ios/App/App/MainViewController.swift");
+    expect(controller).toContain(
+      "guard let path = DeepLink.path(link.absoluteString) else { return false }",
+    );
+  });
+
+  // The app used to close at every launch while old sign-ins could not be cleared.
+  test("a failed clean-up of old sign-ins shows a screen before any page loads", () => {
+    const scene = read("ios/App/App/SceneDelegate.swift");
+    expect(scene).toMatch(
+      /try controller\.prepare\(\)\s+window\?\.rootViewController = controller\s+\} catch \{\s+window\?\.rootViewController = StartFailureController\(/,
+    );
+    const screen = read("ios/App/App/StartFailureController.swift");
+    expect(screen).not.toMatch(/WKWebView|import Capacitor|localizedDescription/);
   });
 
   test("UI result timeouts attach step and hierarchy diagnostics without querying a vanished element", () => {
@@ -724,6 +888,51 @@ describe("mobile CI emulator guardrails", () => {
   });
 });
 
+// AUTHORED-BY Claude Opus 5.5
+describe("mobile CI triggers (sst-fe8d)", () => {
+  const paths = (workflow: string, event: string) =>
+    workflow
+      .match(new RegExp(`^ {2}${event}:\\n[\\s\\S]*?(?=^ {2}\\w)`, "m"))?.[0]
+      .match(/^ {6}- "([^"]+)"$/gm)
+      ?.map((line) => line.trim().slice(3, -1)) ?? [];
+
+  test("native export inputs start the real-suite emulator run on pull requests", () => {
+    const pr = paths(read("../../.github/workflows/mobile-real-suite.yml"), "pull_request");
+    for (const path of [
+      "apps/mobile/**",
+      "packages/suite-native/**",
+      "packages/pod-auth/**",
+      "apps/suite/package.json",
+      "apps/suite/scripts/build-native.mjs",
+      "apps/suite/scripts/stage-native.mjs",
+      "apps/suite/scripts/check-native.mjs",
+      "apps/suite/scripts/csp-hashes.mjs",
+      "apps/suite/src/lib/native/**",
+      ".github/workflows/mobile-real-suite.yml",
+    ])
+      expect(pr).toContain(path);
+    // Focused: an ordinary suite change waits for the night or manual dispatch.
+    expect(pr).not.toContain("apps/suite/**");
+    expect(pr).not.toContain("pnpm-lock.yaml");
+  });
+
+  test("a csp-hashes change starts the mobile workflow and its native jobs", () => {
+    const workflow = read("../../.github/workflows/mobile.yml");
+    expect(paths(workflow, "pull_request")).toContain("apps/suite/scripts/csp-hashes.mjs");
+    const scope = workflow.match(/^ {2}scope:\n[\s\S]*?(?=^ {2}android:)/m)?.[0] ?? "";
+    const runDiff = scope.slice(scope.lastIndexOf("git diff --quiet"));
+    expect(runDiff.slice(0, runDiff.indexOf("; then"))).toContain(
+      "apps/suite/scripts/csp-hashes.mjs",
+    );
+  });
+
+  test("runs the Android JVM unit tests through Gradle", () => {
+    const workflow = read("../../.github/workflows/mobile.yml");
+    const android = workflow.match(/^ {2}android:\n[\s\S]*?(?=^ {2}android-e2e:)/m)?.[0] ?? "";
+    expect(android).toMatch(/\.\/gradlew [^\n]*\btestDebugUnitTest\b/);
+  });
+});
+
 describe("mobile CI iOS fixture guardrails", () => {
   const workflow = read("../../.github/workflows/mobile.yml");
   const job = workflow.match(/^ {2}ios-e2e:\n[\s\S]*?(?=^ {2}[\w-]+:|$(?![\s\S]))/m)?.[0] ?? "";
@@ -735,7 +944,10 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(ios).toContain("pnpm --filter @jeswr/app-mobile run sync:ios");
     expect(ios.replace(releaseGuard, "")).not.toMatch(/MOBILE_DEBUG|SUITE_URL|ios-e2e\.mjs/);
     expect(job).toContain("runs-on: macos-15");
-    expect(job).toContain("timeout-minutes: 45");
+    expect(job).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+      "timeout-minutes: ${{ needs.scope.outputs.bundled == 'false' && 45 || 75 }}",
+    );
     expect(job).toContain("node-version: 24");
     expect(job).toContain("SUITE_URL: http://localhost:4173");
     expect(job).toContain('MOBILE_DEBUG: "1"');
@@ -780,10 +992,36 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("version >= (16,)");
     expect(job).toContain("['simctl', 'bootstatus', udid, '-b']");
     expect(job).toContain("timeout: 240000");
-    expect(job).toContain("timeout-minutes: 6");
+    expect(job).toContain("timeout-minutes: 9");
     expect(job.indexOf("bootstatus")).toBeLessThan(job.indexOf("run sync:ios"));
+    // sst-3090: Safari's first launch happens before the fixture test, and never fails the step.
+    const warm = job.indexOf("['simctl', 'launch', udid, 'com.apple.mobilesafari']");
+    expect(warm).toBeGreaterThan(job.indexOf("bootstatus"));
+    expect(warm).toBeLessThan(job.indexOf("run sync:ios"));
+    expect(job).toContain("['simctl', 'terminate', udid, 'com.apple.mobilesafari']");
+    expect(job).toContain("Safari warm-up skipped");
     // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
     expect(job).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
+  });
+
+  test("runs the bundled-origin check after the remote fixture, without the fixture origin (MOB-P3c)", () => {
+    const step =
+      job.match(/ {6}- name: Exercise the bundled origin[\s\S]*?(?= {6}- |$(?![\s\S]))/)?.[0] ?? "";
+    expect(step).toContain("node apps/mobile/e2e/ios-bundled.mjs");
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+    expect(step).toContain("TEST_DESTINATION: ${{ steps.simulator.outputs.destination }}");
+    // Main pushes and manual dispatch only, to keep pull-request macOS time down (sst-tp82).
+    expect(step).toContain(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: Literal GitHub Actions expression.
+      "if: ${{ !cancelled() && steps.simulator.outcome == 'success' && needs.scope.outputs.bundled != 'false' }}",
+    );
+    expect(workflow).toMatch(/^ {2}workflow_dispatch:$/m);
+    expect(job.indexOf("node apps/mobile/e2e/ios-e2e.mjs")).toBeLessThan(job.indexOf(step));
+    const driver = read("e2e/ios-bundled.mjs");
+    expect(driver).toContain('"-only-testing:AppUITests/FixtureTests/testBundledOrigin"');
+    expect(driver).toContain('SUITE_MODE: "bundled"');
+    expect(driver).toContain("delete env.SUITE_URL");
+    expect(read("ios/App/AppUITests/FixtureTests.swift")).toContain("func testBundledOrigin()");
   });
 
   test("uploads the result bundle and artifacts on failure", () => {
@@ -793,7 +1031,9 @@ describe("mobile CI iOS fixture guardrails", () => {
     expect(job).toContain("path: apps/mobile/e2e/artifacts/");
     const driver = read("e2e/ios-e2e.mjs");
     expect(driver).toContain('join(artifacts, "AppUITests.xcresult")');
-    expect(driver).toContain('"-only-testing:AppUITests"');
+    expect(driver).toContain(
+      '"-only-testing:AppUITests/FixtureTests/testFixtureAndForeignNavigation"',
+    );
     expect(driver).toMatch(/"-configuration",\s*"Debug"/);
   });
 });
@@ -806,23 +1046,65 @@ describe("bundled-mode wiring (MOB-P3 E4, E5)", () => {
     );
     const serve = intercept.indexOf("bundled.serve(");
     expect(serve).toBeGreaterThan(-1);
-    expect(intercept.indexOf("BundledServer.isNativeFilePath(")).toBeLessThan(serve);
+    expect(intercept.indexOf("BundledServer.nativeFileAction(")).toBeLessThan(serve);
     expect(
       intercept.indexOf("return super.shouldInterceptRequest(view, request);"),
     ).toBeGreaterThan(serve);
     expect(client).toContain('getAssets().open("public/route-manifest.json")');
     expect(client).toContain("if (isDocumentRequest(request)) return forbidden();");
     // Capacitor's local server answers http://localhost too; only the exact app origin is served.
-    expect(
-      intercept.indexOf("isOtherLocalOrigin(request.getUrl())) return forbidden();"),
-    ).toBeLessThan(intercept.indexOf("BundledServer.isNativeFilePath("));
-    expect(
-      intercept.indexOf("isOtherLocalOrigin(request.getUrl())) return forbidden();"),
-    ).toBeGreaterThan(-1);
+    expect(intercept.indexOf("isOtherLocalOrigin(url)) return forbidden();")).toBeLessThan(
+      intercept.indexOf("BundledServer.nativeFileAction("),
+    );
+    expect(intercept.indexOf("isOtherLocalOrigin(url)) return forbidden();")).toBeGreaterThan(-1);
     const activity = read("android/app/src/main/java/org/jeswr/suite/MainActivity.java");
     expect(activity).toMatch(
       /client = new SuiteWebViewClient\(bridge\);\s*\} catch \(RuntimeException e\) \{/,
     );
+  });
+
+  test("Android refuses device-file documents in remote mode too (sst-gths review)", () => {
+    const client = read("android/app/src/main/java/org/jeswr/suite/SuiteWebViewClient.java");
+    const intercept = client.slice(
+      client.indexOf("public WebResourceResponse shouldInterceptRequest("),
+      client.indexOf("public boolean shouldOverrideUrlLoading("),
+    );
+    // The decision is not gated on bundled mode; only SANDBOX (bundled) serves the file itself.
+    expect(intercept).toMatch(
+      /switch \(BundledServer\.nativeFileAction\(url\.getPath\(\), isLocalHost\(url\), bundled != null,\s*isDocumentRequest\(request\)\)\) \{\s*case REFUSE:\s*return forbidden\(\);/,
+    );
+    const override = client.slice(client.indexOf("public boolean shouldOverrideUrlLoading("));
+    expect(override).toContain(
+      "if (isLocalHost(url) && BundledServer.isNativeFilePath(url.getPath())) return true;",
+    );
+    expect(override).not.toContain(
+      "bundled != null && isLocal(url) && BundledServer.isNativeFilePath",
+    );
+  });
+
+  test("Android deep links navigate only once the shell is hardened (sst-gths review)", () => {
+    const activity = read("android/app/src/main/java/org/jeswr/suite/MainActivity.java");
+    const load = activity.slice(
+      activity.indexOf("protected void load()"),
+      activity.indexOf("/** Reopening the task from Recents"),
+    );
+    // ready is the last statement of load(), after the hardened first load.
+    expect(load).toMatch(
+      /webView\.loadUrl\(start != null \? start : bridge\.getAppUrl\(\)\);\s*ready = true;\s*\}\s*$/,
+    );
+    expect(load.match(/ready = true/g)).toHaveLength(1);
+    expect(load).toContain(
+      "restored || launchedFromHistory(getIntent()) ? null : deepLink(getIntent())",
+    );
+    expect(activity).toContain("Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY");
+    expect(activity).toMatch(
+      /super\.onNewIntent\(intent\);\s*if \(!ready \|\| bridge == null \|\| bridge\.getWebView\(\) == null\) return;/,
+    );
+    // A warm link moves the running page; only a quoted path reaches it, and only a page without
+    // the hook is loaded afresh.
+    expect(activity).toContain("if (target != null) openInPage(target);");
+    expect(activity).toContain('window.suiteOpenPath(" + JSONObject.quote(path) + ")');
+    expect(activity).toContain('if (!"true".equals(moved)) webView.loadUrl(target);');
   });
 
   test("iOS wraps Capacitor's local scheme handler and blocks device-file navigations first", () => {

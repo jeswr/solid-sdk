@@ -1,0 +1,22 @@
+{
+  "generator": {
+    "name": "@jeswr/federation-codegen",
+    "specVersion": "1"
+  },
+  "adapter": "owl-rdfs-v1",
+  "runtime": {
+    "name": "@jeswr/model-runtime",
+    "major": 0
+  },
+  "inputs": {
+    "ontology.ttl": "91594b4e8ae147c27e48f717f65ece733e3b131efe576719ee2aa772b9e6a8ce",
+    "shapes.shacl.ttl": "cdf4ac434406cfa2f67203dab20e5e724ad381ee8852e1bcfaad124c903921fa",
+    "codegen.config.json": "be1921a7aa0fd9925fc5a4a6756e626748a2cd7e45ec8466ce170fe81e971484"
+  },
+  "outputs": {
+    "model.d.ts": "77c4a6e370c32ab7630e4ee5364503f03772275389743491f6f8e9fbaa383f62",
+    "model.js": "7deef372e3c2a3179f5402a4618590c22f82776d58c7f5a1bd02b15a00b1bd7f",
+    "model.json": "a7ebf6a14d00fa90784dd1a8afe65f3e81c9743d0d2723edbbf6a6b358d43a32",
+    "shapes.ttl": "a746a1f3edd58eaa7be184be9e2516dfaa2a885c0488912d6ef59e331ce18806"
+  }
+}

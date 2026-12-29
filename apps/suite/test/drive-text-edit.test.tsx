@@ -1,6 +1,9 @@
+// AUTHORED-BY Codex GPT-6.2-Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
+// AUTHORED-BY Claude Opus 5.5
 import "./drive-ui-dom";
 import { createRequire } from "node:module";
+import { StorageError } from "@jeswr/storage-client";
 import { toast } from "@jeswr/suite-ui";
 import type { ReactNode } from "react";
 import { afterEach, expect, test, vi } from "vitest";
@@ -8,22 +11,36 @@ import { DetailsPane } from "../src/apps/drive/components/details";
 import { type MenuEntry, useItemMenu } from "../src/apps/drive/components/item-menu";
 import { PreviewBody, PreviewDialog, PreviewPage } from "../src/apps/drive/components/preview";
 import { TextPreview } from "../src/apps/drive/components/text-preview";
+import { DriveAccessError } from "../src/apps/drive/lib/client/access";
 import {
   createSolidDriveClient,
   DriveError,
   type DriveItem,
 } from "../src/apps/drive/lib/client/client";
 import { decodePreviewText } from "../src/apps/drive/lib/files/text";
+import { folderGuard, textGuard } from "../src/apps/drive/lib/offline/guards";
 import { docsHref } from "../src/apps/drive/lib/open-with/docs";
 import type { DriveContextValue } from "../src/apps/drive/state/drive-context";
 import { type OpenWithDocsControl, useOpenWithDocs } from "../src/apps/drive/state/open-with-docs";
 import { DriveUiProvider, useDriveActions, useDriveUi } from "../src/apps/drive/state/ui";
+import { keepVersionAgainst } from "../src/apps/drive/state/versions";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
 import { act, deferred, h, key, mount } from "./drive-ui-dom";
 
 vi.mock("../src/apps/drive/state/drive-context", () => ({ useDrive: () => drive }));
-const mocks = vi.hoisted(() => ({ push: vi.fn(), convert: vi.fn() }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ push: mocks.push }) }));
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  convert: vi.fn(),
+  outbox: null as null | { write: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn> },
+}));
+vi.mock("../src/apps/drive/state/outbox", async (original) => ({
+  ...(await original<typeof import("../src/apps/drive/state/outbox")>()),
+  useDriveOutbox: () => mocks.outbox,
+}));
+vi.mock("next/navigation", () => ({
+  usePathname: () => "/drive/my",
+  useRouter: () => ({ push: mocks.push }),
+}));
 vi.mock("../src/apps/docs/hooks/open-with-docs", () => ({ openWithDocs: mocks.convert }));
 vi.mock("../src/apps/drive/lib/open-with/docs", async (original) => ({
   ...(await original<typeof import("../src/apps/drive/lib/open-with/docs")>()),
@@ -61,6 +78,7 @@ function contents(children?: ReactNode) {
   return h(DriveUiProvider, null, h(Probe), children);
 }
 afterEach(() => {
+  mocks.outbox = null;
   vi.restoreAllMocks();
   vi.clearAllMocks();
   localStorage.clear();
@@ -108,6 +126,8 @@ async function setup(
     updatePrefs: vi.fn(),
     invalidate: vi.fn(),
     changes: { subscribe: () => () => {}, subscribeSubtree: () => () => {} },
+    keepVersion: vi.fn(async () => {}),
+    keepVersionAgainst: vi.fn(async () => "kept"),
   } as unknown as DriveContextValue;
   // Deliberately disagree with the GET: saves must use the GET's validator.
   const item: DriveItem = { ...(await client.stat(FILE)), etag: '"head-only-hint"' };
@@ -148,6 +168,21 @@ test("New folder uses only guarded inherit-verified provisioning and reports err
   expect(create).toHaveBeenLastCalledWith(`${DRIVE}Later/`, { kind: "inherit-verified" });
   expect(pod.has(`${DRIVE}Later/`)).toBe(false);
   expect(toast.error).toHaveBeenCalled();
+});
+
+test("New folder says when the name is taken, and hands the message to the form that asked", async () => {
+  await setup();
+  await act(async () => void (await actions.newFolder(DRIVE, "Receipts")));
+  vi.mocked(toast.error).mockClear();
+  await act(async () => expect(await actions.newFolder(DRIVE, " Receipts ")).toBeUndefined());
+  expect(toast.error).toHaveBeenCalledExactlyOnceWith(
+    "There is already a folder named Receipts here",
+  );
+  vi.mocked(toast.error).mockClear();
+  const taken = vi.fn();
+  await act(async () => expect(await actions.newFolder(DRIVE, "Receipts", taken)).toBeUndefined());
+  expect(taken).toHaveBeenCalledExactlyOnceWith("There is already a folder named Receipts here");
+  expect(toast.error).not.toHaveBeenCalled();
 });
 
 test("Save carries the GET validator and exact discovery assertion through the guarded client", async () => {
@@ -274,11 +309,15 @@ test("a save without a returned validator requires Reload before another save", 
   expect(get.queryByRole("textbox")).toBeNull();
 });
 
-test.each([
-  "missing",
-  "weak",
-] as const)("a %s ETag disables Save with a reason and never permits a conditional write", async (etag) => {
-  const { get } = await setup({ preview: true, etag });
+test("a weak ETag allows Save, and says what the storage can't promise", async () => {
+  const { get } = await setup({ preview: true, etag: "weak" });
+  await editText(get);
+  expect((get.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(false);
+  expect(get.getByText(/can't hold a file still while it is saved/)).not.toBeNull();
+});
+
+test("a missing ETag disables Save with a reason and never permits a conditional write", async () => {
+  const { get } = await setup({ preview: true, etag: "missing" });
   const write = vi.spyOn(drive.client, "write");
   await editText(get);
   const button = get.getByRole("button", { name: "Save" }) as HTMLButtonElement;
@@ -296,6 +335,12 @@ test("Save uses Drive's guarded conditional write and survives reopening", async
   const write = vi.spyOn(drive.client, "write");
   await editText(get);
   await save(get);
+  // sst-0435: the replaced content is kept as a version before the write, checked against
+  // the same validator the write sends (review dec16 M4).
+  expect(drive.keepVersionAgainst).toHaveBeenCalledWith(FILE, opened.etag);
+  expect(vi.mocked(drive.keepVersionAgainst).mock.invocationCallOrder[0]).toBeLessThan(
+    write.mock.invocationCallOrder[0] as number,
+  );
   expect(write).toHaveBeenCalledWith(
     FILE,
     "Changed text",
@@ -315,7 +360,8 @@ test.each([
   { contentType: "text/csv" },
   { contentType: "text/html" },
   { contentType: "application/json" },
-  { permission: 'user="read",public="read write"' },
+  { permission: 'user="read",public=""' },
+  { permission: 'user="read append",public="read"' },
   { permission: "" },
   { permission: null },
   { permission: 'user="read custom-write"' },
@@ -324,12 +370,52 @@ test.each([
   expect(get.queryByRole("button", { name: "Edit" })).toBeNull();
 });
 
+// Reactive authentication answers a public file without credentials, so the header is the
+// anonymous view (CSS: user="read",public="read" even for the owner). Only the save, which the
+// server checks after authenticating, can tell; the owner must not be shown a read-only file.
+test.each([
+  'user="read",public="read"',
+  'user="read",public="read write"',
+])("a public file's anonymous WAC-Allow (%s) keeps Edit", async (permission) => {
+  const { get } = await setup({ preview: true, permission });
+  expect(get.getByRole("button", { name: "Edit" })).toBeTruthy();
+});
+
 test("Markdown and an exactly 1 MiB plain text file can be edited", async () => {
   const { get, view } = await setup({ preview: true, contentType: "text/markdown" });
   expect(get.getByRole("button", { name: "Edit" })).toBeTruthy();
   await view.unmount();
   const large = await setup({ preview: true, body: "x".repeat(1024 * 1024) });
   expect(large.get.getByRole("button", { name: "Edit" })).toBeTruthy();
+});
+
+test("Markdown stays readable and editable as plain text when its formatter cannot load", async () => {
+  const formatter = "../src/apps/drive/lib/preview/markdown";
+  // The test before may leave the real formatter still loading; a slow runner then handed that
+  // load to this test and never asked for the mock.
+  await import(formatter);
+  const load = vi.fn(() => {
+    throw new Error("Loading chunk failed");
+  });
+  vi.doMock(formatter, load);
+  try {
+    const { get, view } = await setup({
+      preview: true,
+      contentType: "text/markdown",
+      body: "# Plans",
+    });
+    // The formatter is imported on demand, which can take over a second on a busy machine.
+    await vi.waitFor(() => expect(load).toHaveBeenCalled(), 5_000);
+    await act(async () => {});
+    expect(get.getByText("# Plans")).toBeTruthy();
+    expect(get.queryByRole("heading", { name: "Plans" })).toBeNull();
+    expect(get.getByRole("button", { name: "Edit" })).toBeTruthy();
+    await view.unmount();
+  } finally {
+    vi.doUnmock(formatter);
+  }
+  const { view } = await setup({ preview: true, contentType: "text/markdown", body: "# Plans" });
+  await vi.waitFor(() => expect(view.host.querySelector("h1")?.textContent).toBe("Plans"), 5_000);
 });
 
 test("Escape and Cancel preserve changed drafts until confirmed, and return focus to Edit", async () => {
@@ -1067,4 +1153,235 @@ test.each([
   await act(async () => pending.reject(new Error("Failed")));
   confirm.mockReturnValue(true);
   expect(await clickLocation()).toBe(false);
+});
+
+function queueing(result: object = { queued: true }) {
+  const outbox = {
+    write: vi.fn(async (url: string) => ({ url, etag: null, created: false, ...result })),
+    create: vi.fn(async (container: string, _body: unknown, opts: { name: string }) => ({
+      url: `${container}${encodeURIComponent(opts.name)}/`,
+      etag: null,
+      created: true,
+      ...result,
+    })),
+  };
+  mocks.outbox = outbox;
+  return outbox;
+}
+
+test("offline, Save queues through the outbox with Drive's text guard and the GET validator", async () => {
+  const outbox = queueing();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const { get, view } = await setup({ preview: true });
+  const opened = await drive.client.readVersion(FILE);
+  const write = vi.spyOn(drive.client, "write");
+  await editText(get);
+  const button = get.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+  expect(button.disabled).toBe(false);
+  await save(get);
+  expect(write).not.toHaveBeenCalled();
+  expect(outbox.write).toHaveBeenCalledExactlyOnceWith(FILE, "Changed text", {
+    contentType: "text/plain",
+    ifMatch: opened.etag,
+    offline: "queue",
+    guard: textGuard(opened.discovery as NonNullable<typeof opened.discovery>, FILE),
+  });
+  expect(toast.success).toHaveBeenCalledWith(
+    "Saved on this device. It will sync when you're back online.",
+  );
+  expect(drive.invalidate).not.toHaveBeenCalled();
+  expect(view.host.querySelector(".drv-preview-text")?.textContent).toBe("Changed text");
+  // A queued save has no version yet: the next edit needs a fresh read.
+  await editText(get, "Again");
+  expect((get.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test.each([
+  '"replayed"',
+  null,
+])("an outbox delivery with ETag %s refreshes the file and uses the receipt for the next edit", async (etag) => {
+  const outbox = queueing({ queued: undefined, etag });
+  const { get } = await setup({ preview: true });
+  const write = vi
+    .spyOn(drive.client, "write")
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await editText(get);
+  await save(get);
+  expect(outbox.write).toHaveBeenCalledOnce();
+  expect(toast.success).toHaveBeenCalledWith("Saved");
+  expect(drive.invalidate).toHaveBeenCalledWith(FILE);
+  await editText(get, "Second edit");
+  expect((get.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(
+    etag === null,
+  );
+  if (etag === null) {
+    expect(get.getByText("Reload this file to get a current version before saving.")).toBeTruthy();
+  } else {
+    write.mockResolvedValueOnce({ etag: '"next"' });
+    await save(get);
+    expect(write).toHaveBeenLastCalledWith(
+      FILE,
+      "Second edit",
+      expect.objectContaining({ ifMatch: etag }),
+      { kind: "protect-ancestors" },
+    );
+  }
+});
+
+test("without a captured discovery, Drive neither queues nor enables an offline save", async () => {
+  const outbox = queueing();
+  const { item, view } = await setup();
+  const { discovery: _discovery, ...opened } = await drive.client.readVersion(FILE);
+  vi.spyOn(drive.client, "readVersion").mockResolvedValue(opened);
+  await view.render(contents(h(PreviewBody, { item, metadataStatus: "ready" })));
+  const get = within(view.host);
+  await vi.waitFor(() => expect(get.getByRole("button", { name: "Edit" })).toBeTruthy());
+  vi.spyOn(drive.client, "write").mockRejectedValue(new TypeError("Failed to fetch"));
+  await editText(get);
+  await save(get);
+  expect(outbox.write).not.toHaveBeenCalled();
+  expect(get.getByText("Couldn't save this file. Your changes are still here.")).toBeTruthy();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => window.dispatchEvent(new Event("offline")));
+  expect((get.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("New folder queues offline with Drive's folder guard and reports the queue", async () => {
+  const outbox = queueing();
+  await setup();
+  const create = vi.spyOn(drive.client, "createFolder");
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => expect(await actions.newFolder(DRIVE, "Plans")).toBe(`${DRIVE}Plans/`));
+  expect(create).not.toHaveBeenCalled();
+  expect(outbox.create).toHaveBeenCalledExactlyOnceWith(DRIVE, null, {
+    name: "Plans",
+    kind: "container",
+    offline: "queue",
+    guard: folderGuard,
+  });
+  expect(toast.success).toHaveBeenCalledWith(
+    "Saved on this device. It will sync when you're back online.",
+  );
+  expect(drive.invalidate).not.toHaveBeenCalled();
+});
+
+test("New folder queues only after an unanswered request, and reports a delivered create", async () => {
+  const outbox = queueing({ queued: undefined });
+  await setup();
+  const create = vi
+    .spyOn(drive.client, "createFolder")
+    .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+  await act(async () => expect(await actions.newFolder(DRIVE, "Later")).toBe(`${DRIVE}Later/`));
+  expect(outbox.create).toHaveBeenCalledOnce();
+  expect(toast.success).toHaveBeenCalledWith("Created Later");
+  expect(drive.invalidate).toHaveBeenCalledWith(`${DRIVE}Later/`);
+  create.mockRejectedValueOnce(new DriveError("forbidden", 403, `${DRIVE}Denied/`));
+  await act(async () => expect(await actions.newFolder(DRIVE, "Denied")).toBeUndefined());
+  expect(outbox.create).toHaveBeenCalledOnce();
+  expect(toast.error).toHaveBeenCalled();
+});
+
+test("a network failure inside Drive's access discovery still queues the save", async () => {
+  const outbox = queueing();
+  const { get } = await setup({ preview: true });
+  vi.spyOn(drive.client, "write").mockRejectedValue(
+    new DriveAccessError(new TypeError("Load failed")),
+  );
+  await editText(get);
+  await save(get);
+  expect(outbox.write).toHaveBeenCalledOnce();
+  expect(toast.success).toHaveBeenCalledWith(
+    "Saved on this device. It will sync when you're back online.",
+  );
+});
+
+test("a conflict found while delivering a fallback save shows the conflict state", async () => {
+  const outbox = queueing();
+  outbox.write.mockRejectedValue(
+    new StorageError("precondition-failed", { url: FILE, method: "PUT", status: 412 }),
+  );
+  const { get } = await setup({ preview: true });
+  vi.spyOn(drive.client, "write").mockRejectedValue(new TypeError("Failed to fetch"));
+  await editText(get);
+  await save(get);
+  expect(get.getByRole("alert").textContent).toBe("This file changed since you opened it");
+});
+
+// Review dec16 M4: the version a save keeps is read once and tied to the save's If-Match.
+test("a file changed since it was opened keeps no version and is never written", async () => {
+  const { get, pod } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockImplementation((url, ifMatch) =>
+    keepVersionAgainst(drive, url, ifMatch),
+  );
+  const write = vi.spyOn(drive.client, "write");
+  await editText(get);
+  await pod.fetch(FILE, {
+    method: "PUT",
+    headers: { "content-type": "text/plain" },
+    body: "Their version",
+  });
+  await save(get);
+  expect(get.getByRole("alert").textContent).toBe("This file changed since you opened it");
+  // Neither the version copy nor the save was written.
+  expect(write).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+  expect(toast.success).not.toHaveBeenCalled();
+});
+
+test("the version kept before a save is the opened content", async () => {
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockImplementation((url, ifMatch) =>
+    keepVersionAgainst(drive, url, ifMatch),
+  );
+  const write = vi.spyOn(drive.client, "write");
+  await editText(get);
+  await save(get);
+  await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith("Saved"));
+  expect(toast.error).not.toHaveBeenCalled();
+  const [copy] = write.mock.calls;
+  const saved = write.mock.calls.at(-1);
+  expect(copy?.[0]).toMatch(/\/\.versions\//);
+  expect((copy as unknown[])[1]).toBeInstanceOf(Blob);
+  expect(await ((copy as unknown[])[1] as Blob).text()).toBe("Original text");
+  expect(saved?.[0]).toBe(FILE);
+});
+
+test("a lost version is reported only after the save is written", async () => {
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockResolvedValue("lost");
+  const write = vi.spyOn(drive.client, "write").mockResolvedValue({ etag: '"next"' });
+  await editText(get);
+  await save(get);
+  expect(toast.success).toHaveBeenCalledWith("Saved");
+  expect(toast.error).toHaveBeenCalledWith(
+    "Couldn't keep the previous version of note.txt",
+    expect.anything(),
+  );
+  expect(vi.mocked(toast.error).mock.invocationCallOrder[0]).toBeGreaterThan(
+    write.mock.invocationCallOrder[0] as number,
+  );
+});
+
+test("a lost version is not reported when the save then fails with 412", async () => {
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockResolvedValue("lost");
+  vi.spyOn(drive.client, "write").mockRejectedValue(new DriveError("conflict", 412, FILE));
+  await editText(get);
+  await save(get);
+  expect(get.getByRole("alert").textContent).toBe("This file changed since you opened it");
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+test("a lost version is not reported when the connection fails and the save is queued", async () => {
+  const outbox = queueing();
+  const { get } = await setup({ preview: true });
+  vi.mocked(drive.keepVersionAgainst).mockResolvedValue("lost");
+  vi.spyOn(drive.client, "write").mockRejectedValue(new TypeError("Failed to fetch"));
+  await editText(get);
+  await save(get);
+  expect(outbox.write).toHaveBeenCalledOnce();
+  expect(toast.success).toHaveBeenCalledWith(
+    "Saved on this device. It will sync when you're back online.",
+  );
+  expect(toast.error).not.toHaveBeenCalled();
 });

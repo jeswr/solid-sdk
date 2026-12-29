@@ -2,6 +2,7 @@
   "name": "@jeswr/site-model",
   "version": "0.1.0",
   "private": true,
+  "securityCritical": false,
   "description": "Semantic agent browser: the RDF site model (actions a website offers, mapped to its own HTTP calls) and its typed projection.",
   "type": "module",
   "license": "MIT",

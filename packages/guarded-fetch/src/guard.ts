@@ -7,8 +7,9 @@
  * top-level `import` of any `node:` builtin (the IP-literal classifier is the pure-JS
  * `classifyIpLiteral`, and the only `node:dns/promises` use is a LAZY `await import(...)`
  * reached ONLY on the Node branch). A browser bundler resolves + tree-shakes it with no
- * polyfill shim. The full DNS-pinning closure of the rebinding window lives in the SEPARATE
- * Node-only `./node` entry, which is the ONLY place `undici` / `node:*` are imported.
+ * polyfill shim. On the Node branch the default transport lazily loads undici and pins
+ * each hostname request to that hop's validated DNS answers. The separate `./node` entry
+ * also supplies a connect-time validating dispatcher and additional Node transport options.
  *
  * Consolidated from the four suite copies; the consolidated guard is a strict SUPERSET of
  * every defence any one of them had. On every request AND every redirect hop it:
@@ -20,6 +21,8 @@
  *   - refuses a cloud-internal HOSTNAME denylist (`metadata.google.internal`,
  *     `*.svc.cluster.local`, `*.internal`, …) BEFORE any DNS so a split-horizon resolver
  *     cannot map an internal name to a reachable endpoint;
+ *   - refuses `local`, `*.local`, `localhost` and `*.localhost` BY NAME in every branch, also
+ *     before any DNS (`allowLoopback` re-permits the two localhost forms, never `.local`);
  *   - normalises alternate IPv4 encodings (decimal/octal/hex/short-form) to dotted-decimal
  *     before classifying (belt-and-braces over `new URL()`'s own canonicalisation);
  *   - classifies the host via the active BRANCH, selected by CAPABILITY DETECTION (is
@@ -27,8 +30,8 @@
  *       * NODE branch (DNS available): an IP literal is checked directly; a hostname is
  *         DNS-resolved and EVERY resolved A/AAAA record must be public — a DNS-rebinding
  *         mitigation (one record public, one 127.0.0.1 is refused);
- *       * DNS-LESS branch (no `node:dns`): a syntactic guard — reject `localhost`,
- *         `*.localhost`, `*.local`, and any private/loopback/link-local/metadata IP LITERAL,
+ *       * DNS-LESS branch (no `node:dns`): a syntactic guard — reject any
+ *         private/loopback/link-local/metadata IP LITERAL,
  *         and otherwise ALLOW a public-looking https hostname ONLY in a positively-identified
  *         BROWSER (the inherent browser residual); any OTHER DNS-less runtime (edge / Workers
  *         / Deno) FAILS CLOSED unless the caller sets `allowUnresolvedHosts`;
@@ -44,9 +47,21 @@
  * are the security boundary; `GuardError` is the policy boundary. Both are caught the same
  * way (a guarded fetch never silently succeeds on a refused target).
  */
-import { classifyIpLiteral, isLoopbackAddress, isPublicAddress } from "./addresses.js";
+import {
+  classifyIpLiteral,
+  isLocalhostName,
+  isLoopbackAddress,
+  isPublicAddress,
+  refusedLocalName,
+} from "./addresses.js";
+import {
+  pinningRuntimeUnavailable,
+  preparePinnedTransport,
+  validatingLookup,
+} from "./pinned-transport.js";
 import {
   cancelBody,
+  isOpaqueRedirect,
   isRedirect,
   normalizeRequest,
   rewriteInitForRedirect,
@@ -61,6 +76,16 @@ export class SsrfError extends Error {
   constructor(message: string, options?: { cause?: unknown }) {
     super(message, options);
     this.name = "SsrfError";
+  }
+}
+
+/** A response crossed the byte cap before the caller could inspect it. */
+export class ResponseBodyTooLargeError extends SsrfError {
+  constructor(
+    message: string,
+    readonly responseOk: boolean,
+  ) {
+    super(message);
   }
 }
 
@@ -94,8 +119,8 @@ export type DnsLookup = (host: string) => Promise<ResolvedAddress[]>;
  * DNS gaps. Override / extend via {@link GuardOptions.hostnameDenylist}.
  *
  * Deliberately does NOT include `localhost` / `*.localhost` / `*.local`: those are handled by
- * the host-classification BRANCHES (refused in production; `localhost` reachable under the dev
- * `allowLoopback` hatch; `.local` always refused as an mDNS LAN name) so the legitimate
+ * a separate name check in every branch (refused in production; `localhost` reachable under the
+ * dev `allowLoopback` hatch; `.local` always refused as an mDNS LAN name) so the legitimate
  * `allowLoopback` dev path is not broken by an unconditional denylist hit. The denylist is for
  * cloud-internal METADATA / CLUSTER names that must never be reached in ANY mode.
  */
@@ -115,11 +140,20 @@ export interface GuardOptions {
    * A refusal is propagated unchanged; no request has been issued for that hop. */
   readonly beforeDispatch?: () => void;
   /**
+   * Shows the body of a successful final response while it is still arriving: a copy of each
+   * chunk, and the bare lower-cased content-type. Redirects, errors, a content-type outside
+   * {@link GuardOptions.allowedContentTypes} and bytes past {@link GuardOptions.maxBytes} are
+   * never shown. What was shown can still be followed by a refusal, so act only on the returned
+   * response. Must be synchronous; a throw cancels the read. Only an own property counts.
+   */
+  readonly onResponseChunk?: (chunk: Uint8Array, contentType: string) => void;
+  /**
    * The underlying `fetch` to issue the (guarded, `redirect:"manual"`) requests with.
-   * Defaults to `globalThis.fetch`. Pass an authenticated fetch here — the guard threads it
-   * through unchanged. A plain auth/custom `fetch` does NOT, by itself, pin DNS, so supplying
-   * it does NOT satisfy {@link GuardOptions.requireDnsPinning}; pass {@link
-   * GuardOptions.pinningFetch} for that.
+   * Defaults to a lazily loaded undici fetch for DNS-pinned Node hostname requests and
+   * `globalThis.fetch` otherwise. A custom/authenticated fetch does not establish DNS
+   * pinning: Node hostname requests refuse it by default. Supply {@link
+   * GuardOptions.pinningFetch}, or explicitly accept the rebinding window with
+   * `requireDnsPinning: false`.
    */
   readonly fetch?: typeof globalThis.fetch;
   /**
@@ -137,8 +171,9 @@ export interface GuardOptions {
    * A DNS lookup for hostname classification — selects the guard BRANCH. Defaults to Node's
    * `dns/promises.lookup(host, { all: true })` when running on Node (the NODE branch: full
    * DNS-resolve + every-record-public + rebinding mitigation). Pass `null` to FORCE the
-   * DNS-less branch (a syntactic guard). Injected in tests to drive the rebinding cases
-   * (Node branch) and the DNS-less cases (`null`) deterministically.
+   * DNS-less branch (a syntactic guard). On a Node server, hostname requests still need
+   * `pinningFetch` or an explicit `requireDnsPinning: false`. Injected in tests to drive
+   * rebinding and DNS-less cases deterministically.
    */
   readonly dnsLookup?: DnsLookup | null;
   /** Maximum response body size in bytes (default 1 MiB). Declared over-cap rejected up front. */
@@ -161,17 +196,20 @@ export interface GuardOptions {
    * GuardOptions.requireDnsPinning} is set, since a socket cannot be pinned without a
    * resolver. Regardless of this flag, `localhost` / `*.local` NAMES, private/loopback/
    * metadata IP LITERALS, and `http:` to a non-loopback name are ALWAYS refused. Default
-   * `false`. Inert on the Node branch (DNS is always available there).
+   * `false`. Does not disable Node pinning, even when `dnsLookup: null` is forced.
+   * Bun/Deno also need an explicit pinning opt-out or caller-attested transport.
    */
   readonly allowUnresolvedHosts?: boolean;
   /**
-   * **DNS-rebinding posture (security-strict).** When `true`, the guard **refuses a hostname
-   * target unless a {@link GuardOptions.pinningFetch} was supplied** — the explicit, branded
-   * pinning attestation. A hostname through the default `globalThis.fetch` OR a plain
-   * (non-pinning) {@link GuardOptions.fetch} is rejected. IP-literal targets (no rebinding
-   * window) are always allowed. Default `false` — the usable best-effort posture (DNS
-   * validation + redirect re-validation, documented residual window). Set `true` (plus
-   * `pinningFetch`, e.g. the `./node` entry) for a hardened deployment.
+   * Require a DNS-pinned transport for hostname requests. Defaults to `true` on the
+   * DNS-resolving Node branch: the built-in transport pins that hop's validated answers;
+   * a custom {@link GuardOptions.fetch} must instead be supplied as an explicitly attested
+   * {@link GuardOptions.pinningFetch}. Set `false` to opt into the weaker, separate
+   * validation/connect DNS lookups (DNS rebinding remains possible). IP literals need no
+   * pinning. DNS-less browser/edge defaults are unchanged; explicitly setting `true` there
+   * requires {@link GuardOptions.allowUnresolvedHosts} to accept the no-resolver residual.
+   * Recognised Bun/Deno runtimes fail closed by default even with Node compatibility APIs;
+   * use `false` or an explicitly attested {@link GuardOptions.pinningFetch} there.
    */
   readonly requireDnsPinning?: boolean;
   /**
@@ -208,6 +246,10 @@ const DEFAULT_MAX_REDIRECTS = 5;
  * (gated by `hasNodeDns()`).
  */
 const NODE_DNS_SPECIFIER = ["node:dns", "promises"].join("/");
+interface PinnedTarget {
+  readonly hostname: string;
+  readonly addresses: ResolvedAddress[];
+}
 
 /**
  * Marker error thrown by {@link loadNodeDnsLookup} when the `node:dns/promises` MODULE itself
@@ -249,7 +291,11 @@ export function guardedFetch(
   input: RequestInfo | URL,
   init?: RequestInit & GuardOptions,
 ): Promise<Response> {
-  return new SsrfGuard(init ?? {}).fetch(input, init);
+  const guard = new SsrfGuard(init ?? {});
+  if (!init || !Object.hasOwn(init, "onResponseChunk")) return guard.fetch(input, init);
+  // The observer is for the guard alone: the transport must not get hold of it.
+  const { onResponseChunk: _observer, ...request } = init;
+  return guard.fetch(input, request);
 }
 
 /**
@@ -260,7 +306,7 @@ export function guardedFetch(
  * config time) before wiring it into a guarded fetch.
  */
 export async function assertSafeUrl(rawUrl: string, options: GuardOptions = {}): Promise<void> {
-  await new SsrfGuard(options).assertAllowed(rawUrl);
+  await new SsrfGuard(options, true).assertAllowed(rawUrl);
 }
 
 /**
@@ -307,7 +353,10 @@ export function normalizeHostForClassification(hostname: string): string {
 
 /** The guard implementation: URL validation, redirect re-validation, body cap, timeout. */
 class SsrfGuard {
+  // Track the first cause without forwarding caller reasons or changing the transport signal.
+  private readonly callerAborts = new WeakSet<AbortController>();
   private readonly beforeDispatch: (() => void) | undefined;
+  private readonly onResponseChunk: GuardOptions["onResponseChunk"];
   private readonly fetcher: typeof globalThis.fetch;
   private readonly injectedLookup: DnsLookup | undefined;
   private readonly maxBytes: number;
@@ -317,6 +366,8 @@ class SsrfGuard {
   private readonly allowUnresolvedHosts: boolean;
   private readonly requireDnsPinning: boolean;
   private readonly havePinningFetch: boolean;
+  private readonly haveCustomFetch: boolean;
+  private readonly explicitRequireDnsPinning: boolean;
   private readonly isBrowser: boolean;
   private readonly usingDefaultNodeLookup: boolean;
   private readonly hostnameDenylist: readonly string[];
@@ -324,9 +375,14 @@ class SsrfGuard {
   private readonly enforcePortGate: boolean;
   private defaultLookup: Promise<DnsLookup> | undefined;
 
-  constructor(options: GuardOptions) {
+  constructor(options: GuardOptions, validateOnly = false) {
     this.beforeDispatch = options.beforeDispatch;
+    this.onResponseChunk = Object.hasOwn(options, "onResponseChunk")
+      ? options.onResponseChunk
+      : undefined;
     this.havePinningFetch = options.pinningFetch !== undefined;
+    this.haveCustomFetch = options.fetch !== undefined;
+    this.explicitRequireDnsPinning = !validateOnly && options.requireDnsPinning === true;
     this.isBrowser = isBrowserContext();
     this.fetcher = options.pinningFetch ?? options.fetch ?? globalThis.fetch;
     this.injectedLookup = options.dnsLookup === null ? undefined : (options.dnsLookup ?? undefined);
@@ -344,7 +400,8 @@ class SsrfGuard {
     validateLimit("timeoutMs", this.timeoutMs, false);
     this.allowLoopback = options.allowLoopback ?? false;
     this.allowUnresolvedHosts = options.allowUnresolvedHosts ?? false;
-    this.requireDnsPinning = options.requireDnsPinning ?? false;
+    this.requireDnsPinning =
+      !validateOnly && (options.requireDnsPinning ?? (hasNodeDns() || pinningRuntimeUnavailable()));
     this.hostnameDenylist = options.hostnameDenylist ?? DEFAULT_HOSTNAME_DENYLIST;
     this.allowedContentTypes = options.allowedContentTypes
       ? options.allowedContentTypes.map((t) => t.toLowerCase())
@@ -357,10 +414,14 @@ class SsrfGuard {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.timeoutMs);
     const callerSignal = effectiveInit?.signal ?? undefined;
-    const onCallerAbort = () => controller.abort();
+    const onCallerAbort = () => {
+      if (controller.signal.aborted) return;
+      this.callerAborts.add(controller);
+      controller.abort();
+    };
     if (callerSignal) {
       if (callerSignal.aborted) {
-        controller.abort();
+        onCallerAbort();
       } else {
         callerSignal.addEventListener("abort", onCallerAbort, { once: true });
       }
@@ -396,7 +457,33 @@ class SsrfGuard {
       }
       seen.add(currentUrl);
       this.throwIfAborted(currentUrl, controller);
-      await this.waitFor(this.assertAllowed(currentUrl, prevWasHttps), currentUrl, controller);
+      const target = await this.waitFor(
+        this.assertAllowed(currentUrl, prevWasHttps),
+        currentUrl,
+        controller,
+      );
+      let fetcher = this.fetcher;
+      if (target) {
+        try {
+          fetcher = await this.waitFor(
+            preparePinnedTransport({
+              url: currentUrl,
+              hostname: target.hostname,
+              lookup: validatingLookup(
+                async () => target.addresses,
+                this.allowLoopback,
+                safeProtocol(currentUrl) === "http:",
+              ),
+            }),
+            currentUrl,
+            controller,
+          );
+        } catch (cause) {
+          throw new SsrfError(
+            `DNS-pinning transport unavailable for ${sanitizeUrl(currentUrl)}: ${message(cause)}`,
+          );
+        }
+      }
       // A late DNS result must never start a transport after the deadline/caller abort.
       this.throwIfAborted(currentUrl, controller);
 
@@ -409,20 +496,28 @@ class SsrfGuard {
       this.beforeDispatch?.();
       let res: Response;
       try {
-        res = await this.fetcher(currentUrl, dispatchInit);
+        res = await this.waitFor(
+          Promise.resolve(fetcher(currentUrl, dispatchInit)),
+          currentUrl,
+          controller,
+          cancelBody,
+        );
       } catch (cause) {
         // Raw errors can retain secret-bearing URLs in their stack, cause or custom fields.
         // Keep only the sanitised diagnostic in our message, including on timeout.
-        if (controller.signal.aborted) {
-          throw new SsrfError(
-            `Fetch timed out for ${sanitizeUrl(currentUrl)} (${this.timeoutMs}ms).`,
-          );
-        }
+        this.throwIfAborted(currentUrl, controller);
         throw new SsrfError(`Fetch failed for ${sanitizeUrl(currentUrl)}: ${message(cause)}`);
       }
 
+      if (isOpaqueRedirect(res)) {
+        // It has no body or headers to check, and a status 0 response cannot be rebuilt.
+        if (redirectMode === "manual") return res;
+        throw new SsrfError(
+          `Redirect refused for ${sanitizeUrl(currentUrl)} (this runtime hides its target).`,
+        );
+      }
       if (!isRedirect(res.status) || redirectMode === "manual") {
-        return await this.finalize(res, currentUrl, controller);
+        return await this.finalize(res, currentUrl, controller, dispatchInit.method);
       }
 
       try {
@@ -434,7 +529,7 @@ class SsrfGuard {
         const location = res.headers.get("location");
         if (!location) {
           // A 3xx with no Location is not followable — return it as-is (finalised).
-          return await this.finalize(res, currentUrl, controller);
+          return await this.finalize(res, currentUrl, controller, dispatchInit.method);
         }
         let nextUrl: string;
         try {
@@ -458,21 +553,41 @@ class SsrfGuard {
     );
   }
 
-  private throwIfAborted(url: string, controller: AbortController): void {
-    if (controller.signal.aborted) {
-      throw new SsrfError(`Fetch timed out for ${sanitizeUrl(url)} (${this.timeoutMs}ms).`);
-    }
+  private abortError(url: string, controller: AbortController): SsrfError {
+    return new SsrfError(
+      this.callerAborts.has(controller)
+        ? `Fetch aborted by caller for ${sanitizeUrl(url)}.`
+        : `Fetch timed out for ${sanitizeUrl(url)} (${this.timeoutMs}ms).`,
+    );
   }
 
-  /** Bound DNS and body reads even if the injected resolver/stream ignores abort. */
-  private waitFor<T>(work: Promise<T>, url: string, controller: AbortController): Promise<T> {
+  private throwIfAborted(url: string, controller: AbortController): void {
+    if (controller.signal.aborted) throw this.abortError(url, controller);
+  }
+
+  /** Bound each stage even when an injected transport ignores its signal. */
+  private waitFor<T>(
+    work: Promise<T>,
+    url: string,
+    controller: AbortController,
+    discardLate?: (value: T) => void,
+  ): Promise<T> {
     const signal = controller.signal;
     return new Promise<T>((resolve, reject) => {
-      const onAbort = () =>
-        reject(new SsrfError(`Fetch timed out for ${sanitizeUrl(url)} (${this.timeoutMs}ms).`));
+      const onAbort = () => reject(this.abortError(url, controller));
       signal.addEventListener("abort", onAbort, { once: true });
       if (signal.aborted) onAbort();
-      work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+      work.then(
+        (value) => {
+          signal.removeEventListener("abort", onAbort);
+          if (signal.aborted) discardLate?.(value);
+          else resolve(value);
+        },
+        (error) => {
+          signal.removeEventListener("abort", onAbort);
+          reject(error);
+        },
+      );
     });
   }
 
@@ -481,20 +596,21 @@ class SsrfGuard {
     res: Response,
     url: string,
     controller: AbortController,
+    method: string | undefined,
   ): Promise<Response> {
     try {
       if (this.allowedContentTypes && isBodyBearingStatus(res.status)) {
-        const contentType = (res.headers.get("content-type") ?? "")
-          .split(";")[0]
-          ?.trim()
-          .toLowerCase();
+        const contentType = bareContentType(res);
         if (!contentType || !this.allowedContentTypes.includes(contentType)) {
           throw new GuardError(
             `Disallowed content-type "${contentType || "(none)"}" for ${sanitizeUrl(url)}; expected one of ${this.allowedContentTypes.join(", ")}.`,
           );
         }
       }
-      return await this.capBody(res, url, controller);
+      // HEAD and 304 may report the size of the corresponding GET representation.
+      const metadataOnly =
+        res.body === null && (res.status === 304 || method?.toUpperCase() === "HEAD");
+      return await this.capBody(res, url, controller, metadataOnly);
     } catch (error) {
       cancelBody(res);
       throw error;
@@ -505,16 +621,18 @@ class SsrfGuard {
     res: Response,
     url: string,
     controller: AbortController,
+    metadataOnly: boolean,
   ): Promise<Response> {
     const declared = Number(res.headers.get("content-length") ?? Number.NaN);
-    if (!Number.isNaN(declared) && declared > this.maxBytes) {
+    if (!metadataOnly && declared > this.maxBytes) {
       controller.abort();
-      throw new SsrfError(
+      throw new ResponseBodyTooLargeError(
         `Response body for ${sanitizeUrl(url)} exceeds cap (Content-Length ${declared} > ${this.maxBytes}).`,
+        res.ok,
       );
     }
     const bytes = await this.readCapped(res, url, controller);
-    const body = isNullBodyStatus(res.status) ? null : bytes.buffer;
+    const body = metadataOnly || isNullBodyStatus(res.status) ? null : bytes.buffer;
     const out = new Response(body, {
       status: res.status,
       statusText: res.statusText,
@@ -551,11 +669,13 @@ class SsrfGuard {
           total += value.byteLength;
           if (total > this.maxBytes) {
             controller.abort();
-            throw new SsrfError(
+            throw new ResponseBodyTooLargeError(
               `Response body for ${sanitizeUrl(url)} exceeds cap (${total} bytes > ${this.maxBytes}).`,
+              res.ok,
             );
           }
           chunks.push(value);
+          if (res.ok) this.onResponseChunk?.(value.slice(), bareContentType(res));
         }
       }
     } catch (error) {
@@ -582,7 +702,7 @@ class SsrfGuard {
    * with no userinfo, an allowed port, a non-denied host, and a host allowed by the active
    * branch. `prevWasHttps` rejects a scheme-downgrade redirect (https → http).
    */
-  async assertAllowed(rawUrl: string, prevWasHttps = false): Promise<void> {
+  async assertAllowed(rawUrl: string, prevWasHttps = false): Promise<PinnedTarget | undefined> {
     let url: URL;
     try {
       url = new URL(rawUrl);
@@ -625,7 +745,31 @@ class SsrfGuard {
       this.assertResolvedAddressesAllowed(url, hostname, [
         { address: hostname, family: literalKind },
       ]);
+      // Use the same built-in transport/configuration checks for Node literals: bypassing
+      // DNS does not justify silently ignoring the configured proxy or TLS dispatcher.
+      if (
+        this.requireDnsPinning &&
+        !this.havePinningFetch &&
+        !this.haveCustomFetch &&
+        hasNodeDns() &&
+        !pinningRuntimeUnavailable()
+      ) {
+        return { hostname, addresses: [{ address: hostname, family: literalKind }] };
+      }
       return;
+    }
+
+    // Local NAMES are refused here, for the resolver and the DNS-less branches alike, before any
+    // lookup: a resolver may answer them with a public address.
+    const localName = refusedLocalName(hostname, this.allowLoopback);
+    if (localName !== undefined) {
+      throw new SsrfError(`URL refused — ${localName}. Use a public https host.`);
+    }
+
+    if (this.requireDnsPinning && !this.havePinningFetch && pinningRuntimeUnavailable()) {
+      throw new SsrfError(
+        "DNS pinning is unavailable in Bun/Deno; explicitly set requireDnsPinning: false or supply pinningFetch.",
+      );
     }
 
     // HOSTNAME targets (non-literal). Determine the active resolver, separating DNS
@@ -649,13 +793,11 @@ class SsrfGuard {
       return;
     }
 
-    // --- NODE branch: a resolver IS available. The DNS-rebinding fail-closed posture fires
-    // BEFORE any host query (no DNS leak for a request the strict posture will refuse): a
-    // HOSTNAME (validated but, on plain fetch, not socket-pinned) is refused under
-    // `requireDnsPinning` unless a branded `pinningFetch` was supplied.
-    if (this.requireDnsPinning && !this.havePinningFetch) {
+    // A custom fetch may ignore undici dispatchers. Refuse before querying DNS unless
+    // the caller attests it pins, or explicitly accepts the weaker posture.
+    if (this.requireDnsPinning && !this.havePinningFetch && this.haveCustomFetch) {
       throw new SsrfError(
-        `URL refused — requireDnsPinning is set and "${hostname}" is a hostname, which cannot be DNS-pinned without an explicit pinningFetch. Pass a pinningFetch (asserted to pin DNS), or use an IP literal.`,
+        `URL refused — requireDnsPinning requires an explicit pinningFetch for a custom fetch to "${hostname}". Supply a DNS-pinning transport, omit fetch to use the built-in pinned transport, or explicitly set requireDnsPinning: false to accept DNS rebinding.`,
       );
     }
     let resolved: ResolvedAddress[];
@@ -668,6 +810,12 @@ class SsrfGuard {
       throw new SsrfError(`Host resolved to no addresses: ${hostname}.`);
     }
     this.assertResolvedAddressesAllowed(url, hostname, resolved);
+    if (this.requireDnsPinning && !this.havePinningFetch) {
+      return {
+        hostname,
+        addresses: resolved.map(({ address, family }) => ({ address, family })),
+      };
+    }
   }
 
   /** Port gate: in production an explicit port must be 443 (https). Inert under allowLoopback. */
@@ -695,35 +843,35 @@ class SsrfGuard {
 
   /** DNS-LESS branch hostname guard (no resolver). The IP-literal cases are handled by the caller. */
   private assertDnslessHostnameAllowed(protocol: string, hostname: string): void {
-    const lower = hostname.toLowerCase().replace(/\.$/, "");
+    // Forcing dnsLookup:null on a Node server must not silently turn pinning off.
+    // A failed capability probe, real browsers and DNS-less edge runtimes retain
+    // their existing policy below; an intentionally unpinned Node transport must opt out.
+    if (
+      this.requireDnsPinning &&
+      hasNodeDns() &&
+      !this.isBrowser &&
+      !this.usingDefaultNodeLookup &&
+      !this.havePinningFetch
+    ) {
+      throw new SsrfError(
+        `URL refused — requireDnsPinning cannot pin "${hostname}" with DNS disabled on Node. Supply a pinningFetch or explicitly set requireDnsPinning: false to accept DNS rebinding.`,
+      );
+    }
 
     // STRICT-PINNING GATE FIRST: requireDnsPinning asks for a socket pinned to a validated
     // address, impossible without a resolver. Fails closed for EVERY DNS-less hostname target
     // — incl. a loopback name — unless the caller accepted the residual via allowUnresolvedHosts.
     // Runs BEFORE any allow path so the allowLoopback dev hatch cannot bypass the strict posture.
-    if (this.requireDnsPinning && !this.allowUnresolvedHosts) {
+    if (this.explicitRequireDnsPinning && !this.allowUnresolvedHosts) {
       throw new SsrfError(
         `URL refused — requireDnsPinning is set but no DNS resolver is available in this runtime to pin "${hostname}". A browser cannot pin a socket; set allowUnresolvedHosts to accept the residual, or run on Node with a pinningFetch.`,
       );
     }
 
-    // `.local` / `local` is the mDNS LAN namespace (RFC 6762) — a LINK-LOCAL/private target,
-    // NOT loopback. Refused outright and NOT re-permitted by allowLoopback.
-    if (lower === "local" || lower.endsWith(".local")) {
-      throw new SsrfError(
-        `URL refused — "${hostname}" is an mDNS/link-local (.local) name denoting a private LAN target. Use a public https host.`,
-      );
-    }
-
-    // `localhost` / `*.localhost` is the loopback namespace (RFC 6761). Permit ONLY under
-    // the dev allowLoopback escape hatch; refused otherwise.
-    if (lower === "localhost" || lower.endsWith(".localhost")) {
-      if (this.allowLoopback) {
-        return;
-      }
-      throw new SsrfError(
-        `URL refused — "${hostname}" is a loopback name (localhost/*.localhost), which denotes a private target. Use a public https host.`,
-      );
+    // `localhost` / `*.localhost` gets this far only under allowLoopback: assertAllowed refused it,
+    // and every `.local` name, by name.
+    if (isLocalhostName(hostname)) {
+      return;
     }
 
     // http: reaches here only under allowLoopback. It is dev-loopback-only — a public-looking
@@ -777,6 +925,11 @@ class SsrfGuard {
 }
 
 // --- small helpers ----------------------------------------------------------
+
+/** The media type of a response without its parameters, in lower case. */
+function bareContentType(res: Response): string {
+  return (res.headers.get("content-type") ?? "").replace(/;.*$/s, "").trim().toLowerCase();
+}
 
 /**
  * Whether a status code is a "null body status" per the Fetch spec — `new Response` MUST be

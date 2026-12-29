@@ -40,6 +40,7 @@ import {
   ODRL_POLICY,
   ODRL_PROFILE,
   ODRL_PROHIBITION,
+  ODRL_REFINEMENT,
   ODRL_RIGHT_OPERAND,
   ODRL_SET,
   ODRL_TARGET,
@@ -104,6 +105,43 @@ class AliasedTermSet extends Set<TermWrapperType> {
     this.canonical.clear();
     this.legacy.clear();
   }
+}
+
+/** Every ODRL-namespace predicate stated about `node` in its dataset. */
+export function odrlPredicates(node: TermWrapperType): Set<string> {
+  return new Set(
+    [...predicates(node)].filter((iri) => /^https?:\/\/www\.w3\.org\/ns\/odrl\//.test(iri)),
+  );
+}
+
+/** Vocabularies whose terms describe a rule and never limit it. */
+const DESCRIBING = [
+  "http://www.w3.org/1999/02/22-rdf-syntax-ns#",
+  "http://www.w3.org/2000/01/rdf-schema#",
+  "http://www.w3.org/2004/02/skos/core#",
+  "http://www.w3.org/ns/prov#",
+  "http://purl.org/dc/terms/",
+  "http://purl.org/dc/elements/1.1/",
+];
+
+/** The predicates stated about `node` that may limit it: a profile can define its own. */
+export function limitingPredicates(node: TermWrapperType): Set<string> {
+  return new Set(
+    [...predicates(node)].filter(
+      (iri) => !DESCRIBING.some((vocabulary) => iri.startsWith(vocabulary)),
+    ),
+  );
+}
+
+function predicates(node: TermWrapperType): Set<string> {
+  return new Set(
+    [...node.dataset.match(node as unknown as Term)].map((quad) => quad.predicate.value),
+  );
+}
+
+/** Whether `term` carries an `odrl:refinement`: it then stands for only part of what it names. */
+export function isRefined(term: TermWrapperType): boolean {
+  return objectTerms(term, ODRL_REFINEMENT).size > 0;
 }
 
 /** A typed view of an `odrl:Constraint` node. */
@@ -171,6 +209,14 @@ export class PolicyNode extends TermWrapper {
   }
   get uids(): Set<TermWrapperType> {
     return objectTerms(this, ODRL_UID);
+  }
+  /** Policy-level `odrl:action`, shared by the rules that name none. */
+  get actions(): Set<TermWrapperType> {
+    return objectTerms(this, ODRL_ACTION);
+  }
+  /** Policy-level `odrl:target`, shared by the rules that name none. */
+  get targets(): Set<TermWrapperType> {
+    return objectTerms(this, ODRL_TARGET);
   }
   get profiles(): Set<TermWrapperType> {
     return objectTerms(this, ODRL_PROFILE);
@@ -337,10 +383,10 @@ export class GraphBuilder {
    * match a legitimate one (fail-closed) rather than laundering an injection
    * through the serialiser. (Explicit http(s)-contract fields — target/
    * assignee/assigner/profile — get an ADDITIONAL, stricter guard upstream in
-   * policy.ts: `requireHttpIri` refuses to serialise rather than silently drop
+   * policy.ts: `requirePolicyIri` refuses to serialise rather than silently drop
    * an unsafe EXPLICIT value, since dropping would widen the policy to a
    * wildcard match — a privilege escalation. Escaping here is the universal
-   * breakout guard; `requireHttpIri` is the additional fail-closed reject for
+   * breakout guard; `requirePolicyIri` is the additional fail-closed reject for
    * evaluation-critical fields.)
    */
   private iriTerm(value: string): Term {

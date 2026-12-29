@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex
+// AUTHORED-BY GPT-6.3 Astra
 
 import { Fragment } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -13,7 +14,7 @@ import { nonWacPod } from "./drive-non-wac-pod";
 import { act, click, deferred, h, key, mount } from "./drive-ui-dom";
 
 const mocks = vi.hoisted(() => ({
-  client: { list: vi.fn(), stat: vi.fn(), move: vi.fn() },
+  client: { list: vi.fn(), stat: vi.fn(), move: vi.fn(), readRdf: vi.fn(async () => undefined) },
   undoMove: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn() },
   toast: Object.assign(vi.fn(), {
@@ -45,6 +46,7 @@ vi.mock("../src/apps/drive/state/undo", () => ({ moveWithValidator: mocks.undoMo
 
 import { DriveError } from "../src/apps/drive/lib/client/client";
 import * as operations from "../src/apps/drive/lib/operations/operations";
+import { leavingOf } from "../src/apps/drive/state/leaving";
 import {
   DriveUiProvider,
   repointStarred,
@@ -114,6 +116,8 @@ function row(host: Element, item = items[0]) {
   return found;
 }
 afterEach(() => {
+  // The next test has the same files again.
+  leavingOf(drive.client).back(items.map(({ url }) => url));
   vi.restoreAllMocks();
   vi.clearAllMocks();
   mocks.client.stat.mockReset();
@@ -350,7 +354,9 @@ it.each([
     });
   }
   expect(operation).toHaveBeenCalledTimes(1);
-  await key(document.querySelector('[role="dialog"]') as Element, "Escape");
+  // Move closes as soon as it is asked: a message shows how far it is.
+  if (kind === "move") expect(document.querySelector('[role="dialog"]')).toBeNull();
+  else await key(document.querySelector('[role="dialog"]') as Element, "Escape");
   await act(async () => ui.openDialog({ kind: "new-folder", parent: ROOT }));
   const create = [...document.querySelectorAll("button")].find(
     (button) => button.textContent === "Create",
@@ -738,7 +744,7 @@ it("catches unexpected trash failures and shows an error toast", async () => {
   await act(async () => {
     await expect(actions.trash([items[0] as DriveItem])).resolves.toBeUndefined();
   });
-  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't move to trash");
+  expect(mocks.toast.error).toHaveBeenCalledWith("Couldn't delete. Try again in a moment.");
   await view.unmount();
   trash.mockRestore();
 });
@@ -800,6 +806,20 @@ it("navigates up from an empty listing once its last focused item is gone", asyn
     );
   });
   expect(mocks.router.push).toHaveBeenCalledWith("/drive/my");
+  await view.unmount();
+});
+
+it("moves left to the next card in a right-to-left grid and right to return", async () => {
+  const { DirectionProvider } = await import("@jeswr/suite-ui");
+  drive.prefs.view = "grid";
+  const view = await mount(h(DirectionProvider, { dir: "rtl" }, tree(items)));
+  const first = row(view.host);
+  const second = row(view.host, items[1]);
+  await act(() => first.focus());
+  await key(first, "ArrowLeft");
+  expect(document.activeElement).toBe(second);
+  await key(second, "ArrowRight");
+  expect(document.activeElement).toBe(first);
   await view.unmount();
 });
 
@@ -1147,9 +1167,10 @@ it.each([
     else await actions.removeForever([entry]);
   });
   expect(mocks.toast.error).toHaveBeenCalledWith(warning.message);
-  expect(mocks.toast.success).toHaveBeenCalledWith(
+  // A second argument adds a line for presentations, whose pictures come back private.
+  expect(mocks.toast.success.mock.calls.map(([message]) => message)).toEqual([
     operation === "restore" ? "Restored A.txt" : "Deleted for ever",
-  );
+  ]);
   expect(drive.invalidate).toHaveBeenCalledWith(entry.url);
   await view.unmount();
   restore.mockRestore();
