@@ -7,6 +7,12 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { a2aRequest, a2aResponse } from "../src/bindings/a2a.js";
+import {
+  type ByteMessage,
+  copyOf,
+  envelopeBytes,
+  type HttpExchange,
+} from "../src/bindings/bytes.js";
 import { writeEmail } from "../src/bindings/email.js";
 import { FictionalAuthorizationServer, mcpRequest, mcpResponse } from "../src/bindings/mcp.js";
 import { digestBytes } from "../src/core/canonical.js";
@@ -18,6 +24,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
+import { signedReadable } from "../src/runtime/carriage-gate.js";
 import { FileLedger } from "../src/store/ledger.js";
 import { FileStateStore } from "../src/store/state.js";
 import { carriageBytes } from "../src/wire/carriage.js";
@@ -73,22 +80,100 @@ it("distinguishes a rate refusal from a permanent size limit", async () => {
 });
 
 it.each([
-  "legacy",
-  "native",
-  "native packet",
   "email",
   "a2a-request",
   "a2a-result",
   "mcp-request",
   "mcp-result",
+] as const)("admits %s with an oversized unrelated copy", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const invocation = f.message(1);
+  const packet = await writeMessagePacket(
+    MessageNode.toNode({
+      ...invocation,
+      kind: "invoke",
+      body: { ...invocation.body, basis: { kind: "public" } },
+    }),
+    {
+      suite: "jws",
+      key: f.peer.actorKey,
+      verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+      created: f.now().toISOString(),
+    },
+  );
+  const message = carriageBytes(packet);
+  let frame: ByteMessage | HttpExchange;
+  let server: FictionalAuthorizationServer | undefined;
+  if (carriage === "email") {
+    const unselected = carriageBytes({
+      ...f.unsigned(2),
+      payload: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes),
+    });
+    const readable = await signedReadable(
+      packet,
+      f.peer.actorKey,
+      (id) => id ?? "the represented party",
+    );
+    const mail = writeEmail(message, readable);
+    frame = {
+      ...mail,
+      bytes: new TextEncoder().encode(
+        `X-Unrelated-Copy: ${copyOf(unselected).bytes}\r\n${new TextDecoder().decode(mail.bytes)}`,
+      ),
+    };
+  } else {
+    let http: HttpExchange;
+    if (carriage === "a2a-request") http = a2aRequest(message, "id", "/a2a");
+    else if (carriage === "a2a-result") http = a2aResponse(message, "id", "/a2a");
+    else if (carriage === "mcp-result") http = mcpResponse(message, "id");
+    else {
+      const channel = await carriageChannel();
+      server = channel.server;
+      http = mcpRequest("tools/call", "id", "/mcp", channel.token, server.resource, message);
+    }
+    frame = withMetadata(http, nativeCopy("x".repeat(3 * 1024 * 1024)));
+  }
+  expect(await runtime.receive({ carriage, frame, server })).toMatchObject({ admitted: true });
+});
+
+function nativeCopy(jsonld: string): ByteMessage {
+  return carriageBytes({ format: "awp-jsonld/0.1", jsonld, attachments: [] });
+}
+
+function withMetadata(http: HttpExchange, metadata: ByteMessage): HttpExchange {
+  const body = JSON.parse(new TextDecoder().decode(http.body));
+  return { ...http, body: envelopeBytes({ ...body, metadata: copyOf(metadata) }) };
+}
+
+async function carriageChannel() {
+  const server = new FictionalAuthorizationServer(
+    "https://channel-authority.example",
+    "https://lender.example/mcp",
+    await testKey("channel-authority"),
+  );
+  const grant = server.authorize({ resource: server.resource });
+  const token = await server.token({ code: grant.code, resource: server.resource, iss: grant.iss });
+  return { server, token };
+}
+
+it.each([
+  "legacy",
+  "native",
+  "native packet",
+  "email",
+  "email message copy",
+  "a2a-request",
+  "a2a-result",
+  "mcp-request",
+  "mcp-result",
+  "mcp text copy",
 ] as const)("charges oversized %s carriage once and batches subsequent size refusals", async (kind) => {
   const f = await controlsFixture();
   const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
-  const native = carriageBytes({
-    format: "awp-jsonld/0.1",
-    jsonld: "x".repeat(3 * 1024 * 1024),
-    attachments: [],
-  });
+  const native = nativeCopy("x".repeat(3 * 1024 * 1024));
+  // A readable native copy allows the wider envelope bounds even when the selected copy fails.
+  const metadata = nativeCopy("{}");
   let wrapper: unknown = native;
   if (kind === "legacy") {
     wrapper = carriageBytes(
@@ -101,28 +186,37 @@ it.each([
     wrapper = { ...native, bytes: new Uint8Array(12 * 1024 * 1024 + 1) };
   } else if (kind === "email") {
     wrapper = { carriage: kind, frame: writeEmail(native, "readable") };
+  } else if (kind === "email message copy") {
+    const message = carriageBytes({
+      ...f.unsigned(1),
+      payload: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes),
+    });
+    wrapper = { carriage: "email", frame: writeEmail(message, "readable") };
   } else if (kind === "a2a-request" || kind === "a2a-result") {
     const send = kind === "a2a-request" ? a2aRequest : a2aResponse;
-    wrapper = { carriage: kind, frame: send(native, "id", "/a2a") };
+    wrapper = { carriage: kind, frame: withMetadata(send(native, "id", "/a2a"), metadata) };
   } else if (kind === "mcp-request") {
-    const server = new FictionalAuthorizationServer(
-      "https://channel-authority.example",
-      "https://lender.example/mcp",
-      await testKey("channel-authority"),
-    );
-    const grant = server.authorize({ resource: server.resource });
-    const token = await server.token({
-      code: grant.code,
-      resource: server.resource,
-      iss: grant.iss,
-    });
+    const { server, token } = await carriageChannel();
     wrapper = {
       carriage: kind,
       server,
-      frame: mcpRequest("tools/call", "id", "/mcp", token, server.resource, native),
+      frame: withMetadata(
+        mcpRequest("tools/call", "id", "/mcp", token, server.resource, native),
+        metadata,
+      ),
     };
   } else if (kind === "mcp-result") {
-    wrapper = { carriage: kind, frame: mcpResponse(native, "id") };
+    const frame = mcpResponse(native, "id");
+    const body = JSON.parse(new TextDecoder().decode(frame.body));
+    // Send only the structured copy to exercise its bound independently of the text limit.
+    body.result.content = [];
+    wrapper = {
+      carriage: kind,
+      frame: withMetadata({ ...frame, body: envelopeBytes(body) }, metadata),
+    };
+  } else if (kind === "mcp text copy") {
+    const message = nativeCopy("x".repeat(1_000_000));
+    wrapper = { carriage: "mcp-result", frame: mcpResponse(message, "id") };
   }
   const refuse = async () => {
     const result = await runtime.receive(wrapper);

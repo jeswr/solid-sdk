@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 /** Separate, finite bounds for a transport envelope carrying a document packet. */
 
-import { assertJsonBounds, BoundsError, DEFAULT_LIMITS, resolveLimits } from "../core/limits.js";
+import { assertJsonBounds, DEFAULT_LIMITS, resolveLimits } from "../core/limits.js";
 import { Buffer } from "../platform/index.js";
 import { parseBoundedJson } from "./bounded-json.js";
 import { carriageWire, DOCUMENT_MEDIA_TYPE, MAX_DOCUMENT_PACKET_BYTES } from "./carriage.js";
@@ -36,12 +36,7 @@ export function readCarrierEnvelope(bytes: Uint8Array): unknown {
           try {
             carriageWire({ bytes: decoded, mediaType: DOCUMENT_MEDIA_TYPE });
             document = true;
-          } catch (error) {
-            if (
-              error instanceof BoundsError &&
-              (error.code === "too-large" || error.code === "string-too-long")
-            )
-              throw error;
+          } catch {
             // A media-type marker or an invalid copy cannot relax control bounds.
           }
         }
