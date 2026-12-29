@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
@@ -144,8 +145,15 @@ it("keeps an approved held message usable until its conversation exists (sst-ans
     reason: "protocol-violation",
   });
   expect(f.store.load().seen[late.id]).toBeUndefined();
-  expect(f.store.load().usedApprovals).toEqual({});
-  expect(runtime.pendingTrustRequests()[held.id]).toBeDefined();
+  const recorded = runtime.description().recordPolicy;
+  if (recorded) {
+    expect(Object.keys(f.store.load().usedApprovals)).toHaveLength(1);
+    expect(runtime.pendingTrustRequests()).toEqual({});
+    expect((await held.submit()).reason).toBe("approval-denied");
+  } else {
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(runtime.pendingTrustRequests()[held.id]).toBeDefined();
+  }
 
   const first = propose(1, 1);
   await runtime.receive(await craftSigned(f.peer, first));
@@ -154,7 +162,7 @@ it("keeps an approved held message usable until its conversation exists (sst-ans
     ["urn:test:receiver:1", "propose"],
   ]);
 
-  expect(await held.submit()).toMatchObject({
+  expect(recorded ? await runtime.receive(lateWire) : await held.submit()).toMatchObject({
     disposition: "accepted",
     outbound: [{ kind: "refuse" }],
   });
@@ -294,7 +302,7 @@ it("evaluates a held message again when it comes back after its sender is truste
 });
 
 /** A message that needs the principal's decision on its sender and then on its configuration. */
-async function bothApprovals() {
+async function bothApprovals(recordPolicy?: { period: string }, expireDuringHold = false) {
   const f = await controlsFixture();
   f.onInvoke.mockReturnValue({ type: "none" } as never);
   const entry = alternativeWireId("entry-email");
@@ -316,6 +324,7 @@ async function bothApprovals() {
       mandateJws: receiver.mandateJws,
       representationJws: receiver.representationJws,
       accepted: [CONFIG_ED25519, entry],
+      recordPolicy,
       gates: trustGate,
     });
   let runtime = await make();
@@ -328,19 +337,224 @@ async function bothApprovals() {
   await (await approveSender(f, runtime, strong)).submit();
   const calls = f.onInvoke.mock.calls.length;
 
-  // The remembered sender pin lapses, then a weaker message needs both decisions.
-  const state = f.store.load();
-  state.trustPins = [];
-  runtime.close();
-  f.store.save(state);
-  runtime = await make();
+  if (expireDuringHold) {
+    f.advance(50 * 60_000);
+  } else {
+    // The remembered sender pin lapses before the weaker message arrives.
+    const state = f.store.load();
+    state.trustPins = [];
+    runtime.close();
+    f.store.save(state);
+    runtime = await make();
+  }
   const weak = invoke(2, entry);
-  expect(await runtime.receive(await craftSigned(f.peer, weak))).toMatchObject({
+  const held = await runtime.receive(await craftSigned(f.peer, weak));
+  expect(held).toMatchObject({
+    disposition: "pending-approval",
+    reason: expireDuringHold ? "approval-required" : "source-unknown",
+  });
+  if (expireDuringHold) f.advance(15 * 60_000);
+  return { f, make, runtime, weak, calls, held };
+}
+
+const recordPolicy = { period: "P30D" };
+
+it("keeps the new trust question on restart when the pin expires during a configuration hold", async () => {
+  const { f, make, runtime, weak, held, calls } = await bothApprovals(recordPolicy, true);
+  const yes = await f.cast.approval(
+    principal.name,
+    required(held.pendingApproval).actionDigest,
+    weak.conversation,
+  );
+  expect(await runtime.submitApproval(yes)).toMatchObject({
     disposition: "pending-approval",
     reason: "source-unknown",
   });
-  return { f, make, runtime, weak, calls };
-}
+  const before = f.ledger.entries().length;
+  const pending = runtime.pendingTrustRequests();
+  runtime.close();
+  const next = await make();
+  expect(next.pendingTrustRequests()).toEqual(pending);
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .filter(({ record }) => record.type === "gate-decision"),
+  ).toEqual([]);
+  const trusted = await (await approveSender(f, next, weak)).submit();
+  expect(trusted).toMatchObject({ disposition: "pending-approval", reason: "approval-required" });
+  const fresh = await f.cast.approval(
+    principal.name,
+    required(trusted.pendingApproval).actionDigest,
+    weak.conversation,
+  );
+  expect((await next.submitApproval(fresh)).disposition).toBe("accepted");
+  expect(f.onInvoke).toHaveBeenCalledTimes(calls + 1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it.each([
+  "approve",
+  "deny",
+  "close",
+  "expire",
+] as const)("records one configuration answer on %s", async (how) => {
+  const { f, runtime, weak, calls } = await bothApprovals(recordPolicy);
+  const second = await (await approveSender(f, runtime, weak)).submit();
+  const digest = required(second.pendingApproval).actionDigest;
+  const signed = await f.cast.approval(
+    principal.name,
+    digest,
+    weak.conversation,
+    how === "deny" ? "deny" : "approve",
+  );
+  if (how === "close") {
+    await runtime.closeConversation(weak.conversation, "over");
+    expect(await runtime.submitApproval(signed)).toMatchObject({ reason: "approval-denied" });
+    const again = await runtime.receive(await craftSigned(f.peer, weak));
+    expect(again.pendingApproval?.actionDigest).toBe(digest);
+    expect(await runtime.submitApproval(signed)).toMatchObject({ reason: "approval-denied" });
+    expect(f.onInvoke).toHaveBeenCalledTimes(calls);
+    expect(
+      await runtime.submitApproval(
+        await f.cast.approval(principal.name, digest, weak.conversation),
+      ),
+    ).toMatchObject({ admitted: true });
+  } else if (how === "expire") {
+    f.advance(2 * 3600_000);
+    await runtime.removeExpiredRecord();
+  } else {
+    expect((await runtime.submitApproval(signed)).disposition).toBe(
+      how === "approve" ? "accepted" : "rejected",
+    );
+  }
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(
+    rows.filter((r) => r.type === "approval" && r.actionDigest === digest).map((r) => r.decision),
+  ).toEqual(how === "close" ? ["deny", "approve"] : [how === "expire" ? "timeout" : how]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("ends a trust question when the approved retry meets a full replay set", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate, limits: { maxSeenMessages: 1 } });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
+  const held = await approveSender(f, runtime, message);
+  const other = f.message(2);
+  await runtime.receive(await craftSigned(f.peer, { ...other, body: { ...other.body, purpose } }));
+  expect((await (await approveSender(f, runtime, other)).submit()).disposition).toBe("accepted");
+  expect(await held.submit()).toMatchObject({ disposition: "rejected", reason: "capacity" });
+  expect(runtime.pendingTrustRequests()).toEqual({});
+  expect((await held.submit()).reason).toBe("approval-denied");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval")).toHaveLength(2);
+  expect(
+    rows
+      .filter((r) => r.type === "gate-decision" && r.messageId === message.id)
+      .map((r) => r.outcome),
+  ).toEqual(["ask-principal", "refuse"]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("keeps a first trust answer usable after it reaches the action method", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
+  await runtime.closeConversation(message.conversation, "withdrawn");
+  await runtime.receive(wire);
+  const held = await approveSender(f, runtime, message);
+  expect(await runtime.preflightApproval(held.approval)).toEqual({
+    ok: false,
+    reason: "approval-denied",
+  });
+  expect(await runtime.submitApproval(held.approval)).toMatchObject({ disposition: "rejected" });
+  expect(f.store.load().usedApprovals).toEqual({});
+  expect((await held.submit()).disposition).toBe("accepted");
+  expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("keeps a configuration answer usable after it reaches the trust method", async () => {
+  const { f, runtime, weak } = await bothApprovals(recordPolicy);
+  const trust = await approveSender(f, runtime, weak);
+  const held = await trust.submit();
+  const digest = required(held.pendingApproval).actionDigest;
+  const signed = await f.cast.approval(principal.name, digest, weak.conversation);
+  const before = f.store.load().usedApprovals;
+  expect((await runtime.submitTrustDecision(trust.id, signed)).disposition).toBe("rejected");
+  expect(f.store.load().usedApprovals).toEqual(before);
+  expect(await runtime.preflightApproval(signed)).toEqual({ ok: true });
+  expect(await runtime.submitApproval(signed)).toMatchObject({ admitted: true });
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("spends a refused trust signature even if the sender asks again", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
+  const held = await approveSender(f, runtime, message);
+  await runtime.closeConversation(message.conversation, "withdrawn");
+  expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+  const head = f.ledger.head();
+  expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+  expect(f.ledger.head()).toEqual(head);
+  expect(await runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+  expect(await held.submit()).toMatchObject({ reason: "approval-denied" });
+  expect(f.onInvoke).not.toHaveBeenCalled();
+  expect(await (await approveSender(f, runtime, message)).submit()).toMatchObject({
+    disposition: "accepted",
+  });
+  expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it.each([
+  "purpose-not-permitted",
+  "unknown-key",
+])("ends a trust question immediately on %s after a yes", async (reason) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ recordPolicy, gates: trustGate });
+  const message = f.message(1);
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
+  const held = await approveSender(f, runtime, message);
+  const hold = required(runtime.pendingTrustRequests()[held.id]);
+  const no = await f.cast.approval(principal.name, hold.digest, message.conversation, "deny");
+  runtime.close();
+  const next = await f.make({
+    recordPolicy,
+    gates: reason === "unknown-key" ? trustGate : { ...trustGate, purposes: {} },
+  });
+  if (reason === "unknown-key") {
+    const { kid, alg, publicJwk } = f.peer.actorKey;
+    next["state"].trustHolds[held.id] = {
+      ...hold,
+      verifiedKey: { kid, alg, publicJwk, role: "party", subject: sender.party },
+    };
+  }
+  expect(await next.submitTrustDecision(held.id, held.approval)).toMatchObject({
+    disposition: "rejected",
+    reason,
+  });
+  expect(next.pendingTrustRequests()).toEqual({});
+  expect(Object.keys(f.store.load().usedApprovals)).toHaveLength(1);
+  expect((await next.submitTrustDecision(held.id, held.approval)).disposition).toBe("rejected");
+  expect((await next.submitTrustDecision(held.id, no)).disposition).toBe("rejected");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual(["approve"]);
+  expect(
+    rows
+      .filter((r) => r.type === "gate-decision" && r.messageId === message.id)
+      .map((r) => r.outcome),
+  ).toEqual(["ask-principal", "refuse"]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
 
 it("carries a sender approval through the configuration hold (sst-ans.180)", async () => {
   const { f, make, weak, calls, ...opened } = await bothApprovals();
