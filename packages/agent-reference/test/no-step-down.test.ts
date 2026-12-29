@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
@@ -493,6 +494,42 @@ it("bounds a configuration hold by the local record period", async () => {
     ),
   ).toMatchObject({ disposition: "rejected" });
   expect(runtime.pendingApprovals()).toEqual([]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("finishes an interrupted configuration answer on restart before redelivery", async () => {
+  const f = await fixture();
+  const extra = { recordPolicy: { period: "P30D" } };
+  const runtime = await f.make(undefined, f.store, extra);
+  await f.send(runtime, f.invoke(1));
+  const offer = f.invoke(2, entry);
+  const wire = await craftSigned(f.peer, offer);
+  const digest = required((await runtime.receive(wire)).pendingApproval).actionDigest;
+  const yes = await f.cast.approval(principal.name, digest, offer.conversation);
+  // Stop at the first lookup and reopen only the last durable state and ledger.
+  const lookup = vi
+    .spyOn(runtime["inbound"], "verifyIntegrity")
+    .mockRejectedValueOnce(new Error("interrupted"));
+  await expect(runtime.submitApproval(yes)).rejects.toThrow("interrupted");
+  lookup.mockRestore();
+  runtime.close();
+  const next = await f.make(undefined, f.store, extra);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(next.pendingApprovals()).toEqual([]);
+  expect(rows.filter((r) => r.type === "approval" && r.actionDigest === digest)).toHaveLength(1);
+  expect(
+    rows
+      .filter((r) => r.type === "gate-decision" && r.messageId === offer.id)
+      .map((r) => r.outcome),
+  ).toEqual(["ask-principal", "refuse"]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+  expect((await next.submitApproval(yes)).disposition).toBe("rejected");
+  expect((await next.receive(wire)).pendingApproval?.actionDigest).toBe(digest);
+  expect(
+    f.ledger.entries().filter(({ record }) => record.type === "configuration-approval-requested"),
+  ).toHaveLength(2);
+  const fresh = await f.cast.approval(principal.name, digest, offer.conversation);
+  expect((await next.submitApproval(fresh)).disposition).toBe("accepted");
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
