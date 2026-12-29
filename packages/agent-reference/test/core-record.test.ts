@@ -868,7 +868,7 @@ describe("checkCoreRecord", () => {
   it.each(complete)("finds when two linked entries change places: %s", (_, drafts) => {
     // Neighbours are independent when they are about two subjects, are of one kind, or are the end
     // of one action and the first question of the next.
-    const ended = (kind: EntryKind) => kind === "action" || kind === "result";
+    const ended = (kind: Draft["kind"]) => kind === "action" || kind === "result";
     for (let i = 1; i < drafts.length; i++) {
       const [a, b] = [drafts[i - 1], drafts[i]] as [Draft, Draft];
       // A result that names no action may belong to an earlier one, so its place says nothing.
@@ -1040,6 +1040,7 @@ describe("checkCoreRecord", () => {
       ["established", "lookup-failed"],
       ["established", "no-data"],
       ["does not arise", "recipient-established"],
+      ["does not arise", "urn:example:known-here"],
     ])
       expect(listed(over({ result, reason }))).toEqual(["2 E-4 question-open"]);
     // A profile can add a code, and nothing in the record says which group it belongs to.
@@ -1088,6 +1089,23 @@ describe("checkCoreRecord", () => {
       findings: [],
       clauses: { "CORE-E-9": "cannot-be-judged" },
     });
+    // An entry that names the inbound gate is about a message, which is refused and not stopped.
+    for (const [gate, result, expected] of [
+      ["inbound-gate", "refuse", []],
+      ["inbound-gate", "stop", ["2 E-9 integrity-not-refused"]],
+      ["outbound-gate", "stop", []],
+    ] as const) {
+      const run = { gate, id: 1 };
+      const integrity = question("q", { question: "integrity", ...failed, run });
+      expect(problems([integrity, stopped(["q"], { result, run })])).toEqual(expected);
+    }
+    const run = { gate: "inbound-gate", id: 1 };
+    expect(
+      problems([
+        question("q", { question: "integrity", ...failed, run }),
+        decided("ask-principal", ["q"], { reason: "expired", run }),
+      ]),
+    ).toContain("2 E-9 integrity-not-refused");
   });
 
   it("needs a run for each question and outcome where Decision Semantics is claimed", () => {
@@ -1375,7 +1393,11 @@ describe("verifyCoreRecord", () => {
     };
     const extra = { ...row, conclusion: "uncertain", actionDigest: "sha-256:a" };
     const steps = [...ledger().slice(0, -2), copy, started, extra, row] as LedgerRecord[];
-    expect(verify(steps)).toMatchObject({ findings: [], counts: { action: 1, result: 1 } });
+    expect(verify(steps)).toMatchObject({ findings: [], counts: { action: 1, result: 2 } });
+    // Each result states its own fields, also one that a later result settles.
+    const bare = { ...extra, reason: undefined };
+    const partly = [...ledger().slice(0, -2), copy, started, bare, row] as LedgerRecord[];
+    expect(listed(verify(partly))).toEqual(["9 R-2 field-missing"]);
   });
 
   describe("a run that waited for the record (CORE-OUT-9a)", () => {
@@ -1393,7 +1415,14 @@ describe("verifyCoreRecord", () => {
       }) as LedgerRecord;
     const suspended = check(1, "mandate", "within-mandate");
     const own = [check(2, "mandate", "within-mandate"), check(2, "evidence", "evidence-complete")];
-    const wait = { type: "record-wait", gate, gateRun: 2, suspendedRun: 1, failedAttempts: 1 };
+    const wait = {
+      type: "record-wait",
+      gate,
+      gateRun: 2,
+      suspendedRun: 1,
+      failedAttempts: 1,
+      waitedMs: 40,
+    };
     const go = (...rests: LedgerRecord[]) =>
       ({
         ...says,
@@ -1424,6 +1453,31 @@ describe("verifyCoreRecord", () => {
       expect(listed(verify([suspended, ...own, waited, go(...own), ...sent, late]))).toEqual([
         "8 C-1d run-ended",
         "8 R-1 outcome-missing",
+      ]);
+    });
+    it("has ended at the wait, which comes before the new outcome", () => {
+      const late = check(1, "recipient", "recipient-established");
+      const run = [go(...own), ...sent];
+      expect(listed(verify([suspended, ...own, waited, late, ...run]))).toEqual([
+        "5 C-1d run-ended",
+      ]);
+      // The new run had begun, so the wait was over.
+      expect(listed(verify([suspended, ...own, late, waited, ...run]))).toEqual([
+        "4 C-1d run-ended",
+      ]);
+      expect(listed(verify([suspended, ...own, ...run, waited]))).toEqual([
+        "1 R-1 outcome-missing",
+        "7 C-1d run-ended",
+      ]);
+      // A run with an outcome was not suspended.
+      expect(
+        listed(verify([...own, ...run, { ...waited, ...{ gateRun: 3, suspendedRun: 2 } }])),
+      ).toEqual(["6 C-1d run-ended"]);
+    });
+    it.each(["suspendedRun", "failedAttempts", "waitedMs"])("is not known without %s", (field) => {
+      const part = { ...waited, [field]: undefined };
+      expect(listed(verify([suspended, ...own, part, go(...own), ...sent]))).toEqual([
+        "1 R-1 outcome-missing",
       ]);
     });
     it("is about the same subject", () => {
@@ -1458,6 +1512,10 @@ describe("verifyCoreRecord", () => {
     expect(clause(CONFIG_PUBLIC)).toBe("fails");
     // This check does not know which registry another configuration pins.
     expect(clause("urn:example:configuration")).toBe("cannot-be-judged");
+    // The code says nothing about the sender, and this name does not say that it is integrity.
+    const unfamiliar = { check: "Is the sender trusted?" };
+    expect(clause(`${published}/0.2`, unfamiliar)).toBe("cannot-be-judged");
+    expect(clause(`${published}/0.1`, unfamiliar)).toBe("fails");
   });
 
   it("counts a message sent and an effect that have one name", () => {

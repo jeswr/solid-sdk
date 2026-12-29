@@ -41,12 +41,12 @@
  * 8. An outcome that turns something down gives the reason of a question of its evaluation that was
  *    not established (CORE-E-9). Only the decision of rule 4, after a no or a timeout, needs none.
  *    One that says it is settled gives none. After a failed integrity question the outcome is
- *    `refuse`, or `stop` where the subject is an action.
+ *    `refuse`. Where no entry says that the gate is `inbound-gate`, `stop` will do.
  * 9. A run is one evaluation of one subject by one gate (CORE-C-1d). It ends with its decision, and
  *    nothing after that has its identifier. An outcome names questions of its own run only. Once
  *    one question or outcome in a record has a run, each of them needs one, and with
- *    `decisionSemantics` they always do. A run that waited for the record has no outcome, where the
- *    outcome of the run that replaced it names it (CORE-OUT-9a).
+ *    `decisionSemantics` they always do. A wait for the record ends the run it suspends, which then
+ *    has no outcome, if the run that replaces it comes to its outcome after the wait (CORE-OUT-9a).
  * 10. Where an entry says too little to judge a clause, the entry is in `unjudged` and the clause
  *    `cannot-be-judged`: a question under a name this check does not know, a reason in no group it
  *    knows, or `unsigned-public-request` under a configuration whose registry it does not know.
@@ -166,7 +166,8 @@ export type EntryKind = (typeof ENTRY_KINDS)[number];
 
 export interface CoreRecordEntry {
   readonly position: number;
-  readonly kind: EntryKind;
+  /** A `wait` comes before the outcome of the run that replaces the suspended one. */
+  readonly kind: EntryKind | "wait";
   /** The writer's own name for this type of entry. */
   readonly label: string;
   /** What other entries name this one by. For a reply, the identifier of the approval:
@@ -202,9 +203,16 @@ export interface CoreRecordEntry {
   /** For a question or an outcome, the run that gave it. Its identifier is unique for its gate.
    * A record gives it for all of them or for none. */
   readonly run?: Run;
-  /** For an outcome, the run that was suspended while the record could not be written, and that this
-   * run replaces (CORE-OUT-9a). */
-  readonly replaces?: Run;
+  /** For a result, that a later one about the same attempt says how the action came out. */
+  readonly superseded?: boolean;
+  /** For a wait, what CORE-OUT-9a lists: the run that was suspended while the record could not be
+   * written, how many attempts failed and how long it took. Its `run` is the one that replaces it.
+   * Without all of these it accounts for no run. */
+  readonly wait?: {
+    readonly suspended?: Run;
+    readonly failedAttempts?: number;
+    readonly milliseconds?: number;
+  };
 }
 interface Run {
   readonly gate: string;
@@ -271,11 +279,13 @@ const FAILED = new Set<unknown>(["fail", "not established"]);
 type Standing = "settled" | "open" | "contradicted" | "unknown";
 function standingOf({ question, result, reason, configuration }: CoreRecordEntry): Standing {
   if (result !== ESTABLISHED && result !== NOT_ARISING) return "open";
-  if ((result === ESTABLISHED ? PASSES : DOES_NOT_ARISE).has(reason)) return "settled";
-  if (result === ESTABLISHED && reason === PUBLIC_REQUEST) {
+  // No profile adds a reason why a question does not arise.
+  if (result === NOT_ARISING) return DOES_NOT_ARISE.has(reason) ? "settled" : "contradicted";
+  if (PASSES.has(reason)) return "settled";
+  if (reason === PUBLIC_REQUEST) {
     if (question !== INTEGRITY && QUESTIONS.has(question)) return "contradicted";
-    if (configuration === LISTS_PUBLIC_REQUEST) return "settled";
-    return EARLIER_CONFIGURATIONS.has(configuration) ? "contradicted" : "unknown";
+    if (EARLIER_CONFIGURATIONS.has(configuration)) return "contradicted";
+    return question === INTEGRITY && configuration === LISTS_PUBLIC_REQUEST ? "settled" : "unknown";
   }
   return reason === undefined || KNOWN_CODES.has(reason) ? "contradicted" : "unknown";
 }
@@ -304,6 +314,8 @@ function subjectsOf(record: LedgerEntry["record"]) {
 interface Activities {
   /** Rows that another one says more about, so they are not entries that CORE-R-1 names. */
   readonly repeated: ReadonlySet<LedgerEntry>;
+  /** The uncertain outcomes that a later one about the same attempt settles. */
+  readonly settled: ReadonlySet<LedgerEntry>;
   /** The outcomes that say that an activity which never began did not run. */
   readonly neverRan: ReadonlySet<LedgerEntry>;
 }
@@ -312,13 +324,14 @@ interface Activities {
  * activity and the same subject. An attempt starts with the row that says so and ends with an
  * outcome that is not uncertain, so the next row belongs to another one.
  *
- * Three rows only repeat another: the copy of a message kept before it is decided on, where a later
- * row says that this message was sent; an activity that was intended, where a later row says that it
- * began or never ran; and an uncertain outcome that a later one about the same attempt settles. An
- * older record has no row for the start, and its copy or intention counts as the action.
+ * Two rows only repeat another: the copy of a message kept before it is decided on, where a later
+ * row says that this message was sent, and an activity that was intended, where a later row says
+ * that it began or never ran. An older record has no row for the start, and its copy or intention
+ * counts as the action.
  */
 function activitiesOf(entries: readonly LedgerEntry[]): Activities {
   const repeated = new Set<LedgerEntry>();
+  const settled = new Set<LedgerEntry>();
   const neverRan = new Set<LedgerEntry>();
   const attempts = new Map<string, { started: boolean; uncertain?: LedgerEntry }>();
   /** The copies and intentions that no later row has been matched with. */
@@ -337,7 +350,7 @@ function activitiesOf(entries: readonly LedgerEntry[]): Activities {
     const final = !starts && conclusion !== "uncertain";
     const none = final && !attempt.started && conclusion === "not-executed";
     if (none) neverRan.add(entry);
-    if (attempt.uncertain) repeated.add(attempt.uncertain);
+    if (attempt.uncertain) settled.add(attempt.uncertain);
     if (final) attempts.delete(key);
     else attempts.set(key, { ...attempt, uncertain: starts ? undefined : entry });
     // The first row about an attempt is the one that its copy and its intention are matched with.
@@ -363,19 +376,9 @@ function activitiesOf(entries: readonly LedgerEntry[]): Activities {
     if (starts) for (const row of matched) repeated.add(row);
     copies = copies.filter((row) => !matched.has(row));
   }
-  return { repeated, neverRan };
+  return { repeated, settled, neverRan };
 }
 
-/** The runs that a later one replaced after a wait for the record (CORE-OUT-9a), by the later one. */
-function replacedRuns(entries: readonly LedgerEntry[]): ReadonlyMap<string, Run> {
-  return new Map(
-    entries.flatMap(({ record }) => {
-      const earlier = runIn(record, "suspendedRun");
-      const later = runIn(record, "gateRun");
-      return record.type === "record-wait" && earlier && later ? [[runKey(later), earlier]] : [];
-    }),
-  );
-}
 function runIn(record: LedgerEntry["record"], field: string): Run | undefined {
   const gate = textOf(record, "gate");
   const id = record[field];
@@ -383,18 +386,34 @@ function runIn(record: LedgerEntry["record"], field: string): Run | undefined {
 }
 const runKey = ({ gate, id }: Run) => JSON.stringify([gate, id]);
 
+/** The row about a wait for the record (CORE-OUT-9a). */
+function readWait({ record, seq, at }: LedgerEntry): CoreRecordEntry {
+  const suspended = runIn(record, "suspendedRun");
+  const run = runIn(record, "gateRun");
+  const number = (name: string) => (typeof record[name] === "number" ? record[name] : undefined);
+  return {
+    position: seq,
+    kind: "wait",
+    label: record.type,
+    time: textOf(record, "at") ?? at,
+    ...(run ? { run } : {}),
+    wait: {
+      ...(suspended ? { suspended } : {}),
+      failedAttempts: number("failedAttempts"),
+      milliseconds: number("waitedMs"),
+    },
+  };
+}
+
 /** The verdicts that say a question is settled. The others stay as they are written. */
 const SETTLED = new Map<unknown, string>([
   ["pass", ESTABLISHED],
   ["not-applicable", NOT_ARISING],
 ]);
 
-function readEntry(
-  entry: LedgerEntry,
-  activities: Activities,
-  replaced: ReadonlyMap<string, Run>,
-): CoreRecordEntry | undefined {
+function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry | undefined {
   const { record, seq, at } = entry;
+  if (record.type === "record-wait") return readWait(entry);
   const kind = kindOf.get(record.type);
   if (!kind || activities.repeated.has(entry)) return undefined;
   const text = (name: string) => textOf(record, name);
@@ -404,7 +423,6 @@ function readEntry(
   const names = kind === "outcome" && Array.isArray(record.checks) ? record.checks.map(String) : [];
   const activity = text("activity");
   const run = runIn(record, "gateRun");
-  const replaces = kind === "outcome" && run ? replaced.get(runKey(run)) : undefined;
   return {
     position: seq,
     kind,
@@ -415,6 +433,7 @@ function readEntry(
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
     ...(kind === "question" && text("statementDigest") ? { part: text("statementDigest") } : {}),
     question: text("check"),
+    ...(activities.settled.has(entry) ? { superseded: true } : {}),
     result: neverRan
       ? NOT_TAKEN
       : (SETTLED.get(record.verdict) ??
@@ -429,7 +448,6 @@ function readEntry(
     noConfiguration: record.configuration === CONFIGURATION_NONE_SELECTED,
     names: kind !== "result" ? names : activity && !neverRan ? [activity] : [],
     ...(run ? { run } : {}),
-    ...(replaces ? { replaces } : {}),
   };
 }
 
@@ -445,6 +463,7 @@ const NOT_TAKEN = "not taken";
 /** The outcomes that let a subject through, and the hold. Any other turns it down. */
 const LETS_THROUGH = new Set(["go", "admit"]);
 const HOLD = "ask-principal";
+const INBOUND = "inbound-gate";
 const runName = ({ run }: CoreRecordEntry) => (run ? `${run.gate} run ${run.id}` : "no run");
 const nameOf = ({ subject }: CoreRecordEntry) => subject?.id ?? subject?.digest ?? "no subject";
 const digestIn = ({ subject }: CoreRecordEntry) =>
@@ -465,6 +484,14 @@ interface About {
   /** The outcomes that turned it down and that no result says more about. */
   turnedDown: number;
 }
+interface OwnRun {
+  subject?: string;
+  first?: CoreRecordEntry;
+  last?: CoreRecordEntry;
+  ended?: boolean;
+  /** The suspended run that this one replaces. */
+  replaces?: string;
+}
 interface Release {
   readonly go: CoreRecordEntry;
   /** An entry says that no action came of it. */
@@ -481,9 +508,8 @@ export function readReferenceRecord(
   head: LedgerHead | undefined,
 ): CoreRecord {
   const activities = activitiesOf(entries);
-  const replaced = replacedRuns(entries);
   return {
-    entries: entries.flatMap((entry) => readEntry(entry, activities, replaced) ?? []),
+    entries: entries.flatMap((entry) => readEntry(entry, activities) ?? []),
     integrity: verifyLedgerAtHead(entries, head),
   };
 }
@@ -542,7 +568,7 @@ export function checkCoreRecord(
   /** The approvals already used, anywhere in the record. */
   const approvals = new Set<string>();
   /** What each run is about, and whether it has had its decision. */
-  const runs = new Map<string, { subject?: string; ended?: boolean }>();
+  const runs = new Map<string, OwnRun>();
   const numbered = record.some(
     ({ kind, run }) =>
       (kind === "question" || kind === "outcome") && (decisionSemantics || run !== undefined),
@@ -621,13 +647,11 @@ export function checkCoreRecord(
     const { hold, evaluations } = about;
     const evaluation = evaluations.get(runOf(outcome)) ?? [];
     evaluations.delete(runOf(outcome));
-    // The run that waited for the record ends without an outcome, and nothing rests on it.
-    const { replaces } = outcome;
-    const waited = replaces && runs.get(runKey(replaces));
-    if (replaces && waited && !waited.ended && waited.subject === keyOf(outcome)) {
-      waited.ended = true;
-      for (const question of evaluations.get(runKey(replaces)) ?? []) used.add(question);
-      evaluations.delete(runKey(replaces));
+    // The run that waited for the record has no outcome, and nothing rests on it.
+    const suspended = runs.get(runOf(outcome))?.replaces;
+    if (suspended !== undefined) {
+      for (const question of evaluations.get(suspended) ?? []) used.add(question);
+      evaluations.delete(suspended);
     }
     const ahead = LETS_THROUGH.has(result);
     const turnsDown = result !== "" && result !== HOLD && !ahead;
@@ -652,7 +676,8 @@ export function checkCoreRecord(
     const founded = own.some((q) => standingOf(q) === "open" && q.reason === reason);
     if (turnsDown && reason && !founded && !follows)
       find("CORE-E-9", "reason-unfounded", `${result} ${reason}`, outcome);
-    if (turnsDown && !DENIED.has(result)) {
+    const allowed = outcome.run?.gate === INBOUND ? result === "refuse" : DENIED.has(result);
+    if (!allowed && (turnsDown || (result === HOLD && outcome.run?.gate === INBOUND))) {
       const failures = own.filter((q) => FAILED.has(q.result));
       const other = failures.find((q) => !q.part && !QUESTIONS.has(q.question));
       if (failures.some((q) => q.question === INTEGRITY))
@@ -699,7 +724,34 @@ export function checkCoreRecord(
     }
   };
 
+  /** A wait ends the run it suspends, and the run that replaces it has its outcome after that. */
+  const suspend = (entry: CoreRecordEntry) => {
+    const { run, wait: { suspended, failedAttempts, milliseconds } = {} } = entry;
+    if (!run || !suspended || typeof failedAttempts !== "number") return;
+    if (typeof milliseconds !== "number") return;
+    const [earlier, later] = [suspended, run].map((own) => {
+      const known = runs.get(runKey(own)) ?? {};
+      runs.set(runKey(own), known);
+      return known;
+    }) as [OwnRun, OwnRun];
+    if (earlier === later || earlier.ended || later.ended) {
+      const { gate, id } = earlier.ended ? suspended : run;
+      find("CORE-C-1d", "run-ended", `${gate} run ${id}`, entry);
+      return;
+    }
+    // The new run starts after the wait, so the suspended one had ended by its first entry.
+    const { last } = earlier;
+    if (last && later.first && before(later.first, last))
+      find("CORE-C-1d", "run-ended", runName(last), last);
+    earlier.ended = true;
+    later.replaces = runKey(suspended);
+  };
+
   for (const entry of record) {
+    if (entry.kind === "wait") {
+      suspend(entry);
+      continue;
+    }
     const missing = missingFields(entry);
     if (missing.length) find("CORE-R-2", "field-missing", missing.join(", "), entry);
     if (entry.placeholder) find("CORE-R-2", "subject-placeholder", entry.placeholder, entry);
@@ -714,6 +766,8 @@ export function checkCoreRecord(
       else if (own.subject && subject && own.subject !== subject)
         find("CORE-C-1d", "run-shared", `${runName(entry)}, ${nameOf(entry)}`, entry);
       own.subject ??= subject;
+      own.first ??= entry;
+      own.last = entry;
       own.ended ||= kind === "outcome";
       runs.set(runOf(entry), own);
     } else if (numbered && (kind === "question" || kind === "outcome"))
@@ -743,6 +797,8 @@ export function checkCoreRecord(
         strays.push(entry);
         find("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
+    } else if (entry.superseded) {
+      // The later result is the one that belongs to the action.
     } else if (entry.result === NOT_TAKEN) {
       const free = released.find((own) => !own.action && !own.notTaken);
       if (free) free.notTaken = true;

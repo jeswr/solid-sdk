@@ -79,14 +79,17 @@ its own run only, and its reason comes from one of them. Once one question or ou
 each of them has to. A record without runs is judged by subject alone, so two evaluations of one
 subject that overlap count as one there. That is enough for Core. An implementation that claims
 Decision Semantics adds `--decision-semantics`, and then every question and outcome needs a run
-(CORE-C-1d). A run that waited for the record ends without an outcome, and the outcome of the run
-that replaced it names it (`replaces`, CORE-OUT-9a). A hold ends an evaluation, and so does the answer to it.
+(CORE-C-1d). A run that waited for the record ends without an outcome. An entry of the kind `wait`
+says so, before the outcome of the run that replaces it. It gives the suspended run, the failed
+attempts and the time, and without all three it accounts for no run (CORE-OUT-9a). A hold ends an evaluation, and so does the answer to it.
 One outcome covers every question of its evaluation, whether it names one of them or states it. `go`
 and `admit` fail when one of those questions was not established. A check that passed counts as
 established only with a reason from the Pass group of section 9 of Core, and a question that does
 not arise only with one of the five reasons listed there. One that says it is settled and gives
 another reason stops `go` and `admit`, and it is no ground to turn anything down. After a failed
-integrity question an outcome that turns the message down has to be `refuse`. A `go` is followed by the action and its
+integrity question the inbound gate has to give `refuse`. In a record that does not name the gate
+`inbound-gate`, `stop` is accepted too. Every result states its own fields, also one that a later
+result about the same attempt settles. A `go` is followed by the action and its
 result, or by a result that says it was not taken. Each question, answer, action and result is used
 once, and so is an approval in the whole record. After a no or a timeout, the next decision stands
 alone with `approval-denied` (CORE-C-7). An entry does not say whether its subject is a message or
@@ -113,7 +116,8 @@ clause and lists the entry under `unjudged`:
 
 A record also has limits that the check does not report. An older row for a message that has no
 result can be the copy of a later message with the same identifier, so it is not counted as sent.
-An outcome that asks a person after a failed integrity question is not reported.
+Where no entry names the inbound gate, asking a person after a failed integrity question is not
+reported.
 
 In a trace, two events belong together when no identifier or digest differs and they share a
 message, an action digest, or the identifier and digest of one message. An event that states nothing
