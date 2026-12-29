@@ -105,18 +105,24 @@ interface Supply {
   readonly contents: readonly Content[];
 }
 
-export async function couldPass(input: CurabilityInput, claimType: string): Promise<boolean> {
+function hasRoute(input: CurabilityInput, claimType: string, issuer?: Iri): boolean {
   const { rootQuestion, gate, at } = input;
-  if (rootQuestion && gate.trustRoots) {
-    const question = { ...rootQuestion, claimTypes: [claimType] };
-    const { store, domain } = gate.trustRoots.settings();
-    const routes = routesFor(question, {
-      roots: store.roots,
-      requiresRegister: domain?.requiresRegister === true,
-      at,
-    });
-    if (!routes.some(({ inScope }) => inScope)) return false;
-  }
+  if (!rootQuestion || !gate.trustRoots) return true;
+  const { store, domain } = gate.trustRoots.settings();
+  const question: RootQuestion = {
+    ...rootQuestion,
+    claimTypes: [claimType],
+    ...(issuer && { identifier: issuer, party: issuer, role: "issuer", actions: [] }),
+  };
+  return routesFor(question, {
+    roots: store.roots,
+    requiresRegister: domain?.requiresRegister === true,
+    at,
+  }).some(({ inScope }) => inScope);
+}
+
+export async function couldPass(input: CurabilityInput, claimType: string): Promise<boolean> {
+  if (!hasRoute(input, claimType)) return false;
   try {
     return await new Curability(input).passes(claimType);
   } catch (error) {
@@ -300,6 +306,7 @@ class Curability {
     const issuers = [...candidates].filter(
       (issuer) =>
         (!roots || !named || named.includes(issuer)) &&
+        hasRoute(this.input, kind, issuer) &&
         (!policy ||
           !roots ||
           !sourceVeto(

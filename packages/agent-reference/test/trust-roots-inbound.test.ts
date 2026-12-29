@@ -6,6 +6,7 @@ import ts from "typescript";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { digestBytes, digestContent } from "../src/core/canonical.js";
 import type { AnyMessage, EvidenceItem } from "../src/core/types.js";
+import { ruleSchema } from "../src/derive/rules.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
@@ -1216,6 +1217,66 @@ describe("inbound trust roots", () => {
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 
+  it("checks the issuer at each handler read of a restored rule input", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const rule = ruleSchema.parse({
+      id: "urn:rule:registered",
+      template: "all-of",
+      inputsFrom: [WEB.bank],
+      params: { inputs: [CLAIM] },
+      output: "registered",
+    });
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      taskId: "urn:task:registration",
+      rules: [rule],
+    });
+    const item = {
+      ...(await f.claim()),
+      value: await signCompact(world.key("bank"), TYP.statement, {
+        id: "urn:claim:registration",
+        issuer: WEB.bank,
+        claimType: CLAIM,
+        subject: WEB.bank,
+        method: "observed",
+        asOf: START,
+        value: true,
+      }),
+    };
+    expect(await f.runtime.receive(await f.signed(f.message(1, from, [item])))).toMatchObject({
+      admitted: true,
+    });
+    const restarted = await f.make();
+    const fact = restarted.admittedFacts()[0]!;
+    f.onInvoke.mockImplementation(async (ctx) => {
+      expect(ctx.evaluateRule?.(rule.id, WEB.bank, PURPOSE)).toMatchObject({
+        ok: true,
+        statement: { value: true },
+      });
+      expect(ctx.admittedStatement(fact.id, fact.digest!)).toBe(true);
+      expect(ctx.evaluateRule?.(rule.id, WEB.bank, "urn:purpose:other")).toMatchObject({
+        ok: false,
+      });
+      world.set({
+        policy: {
+          ...world.settings.policy,
+          blockedKeys: [{ kid: world.key("bank").kid, from: START }],
+        },
+      });
+      expect(ctx.evaluateRule?.(rule.id, WEB.bank, PURPOSE)).toMatchObject({ ok: false });
+      expect(ctx.admittedStatement(fact.id, fact.digest!)).toBe(false);
+      return { type: "none" };
+    });
+    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({ admitted: true });
+    expect(restarted.admittedFacts()).toEqual([fact]);
+    f.onInvoke.mockImplementationOnce(async (ctx) => {
+      expect(ctx.evaluateRule?.(rule.id, WEB.bank, PURPOSE)).toMatchObject({ ok: false });
+      return { type: "none" };
+    });
+    expect(await restarted.receive(await f.signed(f.message(3)))).toMatchObject({ admitted: true });
+    expect(f.onInvoke).toHaveBeenCalledTimes(3);
+  });
+
   it("refuses to rely on a restored fact without a current issuer path", async () => {
     const world = await TrustWorld.create();
     world.accept(acceptedRoot({ actions: [operation.id] }));
@@ -1229,22 +1290,23 @@ describe("inbound trust roots", () => {
     });
     const restarted = await f.make();
     expect(restarted.admittedStatements()).toMatchObject([{ id: "urn:claim:registration" }]);
+    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({ admitted: true });
     world.set({
       policy: {
         ...world.settings.policy,
         blockedKeys: [{ kid: world.key("bank").kid, from: START }],
       },
     });
-    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({
+    expect(await restarted.receive(await f.signed(f.message(3)))).toMatchObject({
       disposition: "rejected",
       reason: "evidence-missing",
     });
-    expect(f.onInvoke).toHaveBeenCalledOnce();
-    expect(await restarted.receive(await f.signed(f.message(3, from, [item])))).toMatchObject({
+    expect(f.onInvoke).toHaveBeenCalledTimes(2);
+    expect(await restarted.receive(await f.signed(f.message(4, from, [item])))).toMatchObject({
       disposition: "rejected",
       reason: "prohibited",
     });
-    expect(f.onInvoke).toHaveBeenCalledOnce();
+    expect(f.onInvoke).toHaveBeenCalledTimes(2);
   });
 
   it("publishes only the admitted credential in a mixed document", async () => {
@@ -1388,6 +1450,35 @@ describe("inbound trust roots", () => {
       rule === "open" || rule === "named" ? "ask-more" : "fail",
     );
     expect(f.store.load().conversations).toEqual({});
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [WEB.bank, false, "fail"],
+    [WEB.robin, false, "ask-more"],
+    [WEB.root, true, "fail"],
+  ] as const)("tests the issuer route for %s with requiresRegister=%s", async (issuer, requiresRegister, verdict) => {
+    const world = await TrustWorld.create();
+    world.set({ domain: { requiresRegister } });
+    // The register covers Bank but cannot answer for itself. Its direct route is disabled.
+    if (requiresRegister)
+      world.accept(acceptedRoot({ actions: [operation.id] }), robinRoot({ root: WEB.root }));
+    else world.accept(direct);
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+      claimSources: { [CLAIM]: [issuer] },
+    });
+    const wire = requiresRegister
+      ? await f.signed()
+      : await f.signed(f.message(1, robin), world.key("robinAgent"));
+    expect(await f.runtime.receive(wire)).toMatchObject({ reason: "evidence-missing" });
+    expect(f.events().findLast((e) => e.check === "fitness")).toMatchObject({
+      verdict,
+      reason: "evidence-missing",
+    });
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe(
+      verdict === "fail" ? "refuse" : "ask-more",
+    );
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 

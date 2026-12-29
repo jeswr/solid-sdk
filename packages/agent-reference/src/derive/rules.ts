@@ -301,6 +301,8 @@ export function evaluateRule(options: {
   rules: readonly DerivationRule[];
   rule: string;
   memory: GateMemory;
+  /** The caller's current authority for each input, including inputs of nested rules. */
+  canRead?: (item: ContextItem) => boolean;
   task: string;
   subject: string;
   deriver: string;
@@ -337,6 +339,7 @@ export function evaluateRule(options: {
         i.accepted === true &&
         memory.facts.get(i.id)?.digest === i.digest &&
         i.subject === subject &&
+        (!options.canRead || options.canRead(i)) &&
         i.statement &&
         (!options.reliance ||
           fitnessOf(

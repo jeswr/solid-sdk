@@ -1530,13 +1530,14 @@ export class AgentRuntime {
     memory.restoreFacts();
     // Brief 31 §2.2: a register this agent reads from signed answers sees only the entries
     // of answers its own inbound gate admitted (never a local table).
-    gate.resolver?.bindAnswers(() =>
-      registerAnswers(
-        Object.values(memory.contexts)
-          .flat()
-          .filter((item) => item.kind === "statement" && item.accepted === true),
-      ),
-    );
+    if (!gate.trustRoots)
+      gate.resolver?.bindAnswers(() =>
+        registerAnswers(
+          Object.values(memory.contexts)
+            .flat()
+            .filter((item) => item.kind === "statement" && item.accepted === true),
+        ),
+      );
     this.inbound = new InboundGate({
       identity: this.identity,
       trust: this.trust,
@@ -8803,13 +8804,19 @@ export class AgentRuntime {
         const evidence = (msg.evidence ?? []).filter((item) =>
           credentials.has(digestBytes(item.value)),
         );
-        const rootEvidence = { ...this.state.rootEvidence };
-        if (askMore) {
-          const state = { ...refused(), rootEvidence };
+        // Keep the snapshot's RootEvidence field order when credentials survive a checkpoint.
+        const rootEvidence: NonNullable<RuntimeState["rootEvidence"]> = {
+          pendingContinuity: undefined,
+          ...this.state.rootEvidence,
+        };
+        if (evidence.length) {
           const saved = new Map(Object.entries(rootEvidence.credentials ?? {}));
           for (const item of evidence) saved.set(digestBytes(item.value), item.value);
           rootEvidence.credentials = Object.fromEntries([...saved].slice(-4096));
-          const publish = this.inbound.stageCredentials(msg, credentials);
+        }
+        const publish = this.inbound.stageCredentials(msg, credentials);
+        if (askMore) {
+          const state = { ...refused(), rootEvidence };
           return (decide, pendingContinuity) => {
             rootEvidence.pendingContinuity = pendingContinuity;
             this.commitInbound(state, decide, publish, memory);
@@ -8877,7 +8884,6 @@ export class AgentRuntime {
         );
         const packet = isMessagePacket(wire);
         const proof = packet ? encodeMessageProof(wire) : (wire as { jws: string }).jws;
-        const publishCredentials = packet && this.inbound.stageCredentials(msg, credentials);
         state.recordMessages[msg.id] = {
           direction: "in",
           conversation: conv.id,
@@ -8901,7 +8907,7 @@ export class AgentRuntime {
               for (const [party, eviction] of evictions)
                 this.configurationEvictions.set(party, eviction);
               this.retainedMessageViews.set(msg.id, msg);
-              if (publishCredentials) publishCredentials();
+              publish();
               for (const emit of presentation) emit();
             },
             memory,
@@ -17755,13 +17761,20 @@ export class AgentRuntime {
     return admission ? items.filter((item) => admission.allowsEvidence(item)) : items;
   }
 
+  private handlerFact(id: string, digest: string, purpose?: Iri): boolean {
+    const fact = this.gateMemory.facts.get(id);
+    if (!fact || fact.digest !== digest) return false;
+    if (!this.inbound.roots) return true;
+    return this.inbound.assessFactUse(fact, { purpose, at: this.now() }).usable;
+  }
+
   private coreEvidence(items: readonly EvidenceItem[]): EvidenceItem[] {
     return this.usableCarriedEvidence(items).filter((item) => {
       if (this.options.gates?.accessPod && isAccessPointer(item)) return false;
       if (!isClaimEvidence(item)) return true;
       try {
         const claim = unverifiedEvidenceClaim(item);
-        return this.gateMemory.facts.get(String(claim.id))?.digest === digestOf(claim);
+        return this.handlerFact(String(claim.id), digestOf(claim), this.admission?.purpose);
       } catch {
         return false;
       }
@@ -17857,7 +17870,7 @@ export class AgentRuntime {
       ...(representation ? { representation } : {}),
       trust: this.trust,
       mintIdentifier: () => this.newId(),
-      admittedStatement: (id, digest) => this.gateMemory.facts.get(id)?.digest === digest,
+      admittedStatement: (id, digest) => this.handlerFact(id, digest, this.admission?.purpose),
       ...(this.options.gates?.accessPod
         ? {
             referenceResource: (id: string, agreedDays: number) => {
@@ -17897,6 +17910,9 @@ export class AgentRuntime {
           at: this.now(),
           reliance: this.options.gates?.reliance,
           sources: this.options.gates?.sourceAliases,
+          ...(this.inbound.roots && {
+            canRead: (item: ContextItem) => this.handlerFact(item.id, item.digest, purpose),
+          }),
         });
         this.record({
           type: "rule-evaluation",

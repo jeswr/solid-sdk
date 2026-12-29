@@ -176,6 +176,7 @@ import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../
 import { assessSourceAuthority, type Resolution, type SourceQuery } from "../trust/resolver.js";
 import { isRootIdentifier } from "../trust/roots/entry.js";
 import { type Answer, InboundRootResolver, methodFor, rootTrace } from "../trust/roots/inbound.js";
+import type { RootQuestion } from "../trust/roots/question.js";
 import type { AnswerInUse, Cutoff, SignedAnswer } from "../trust/signed-answers.js";
 import {
   type AdmittedFact,
@@ -225,7 +226,7 @@ export interface InboundDeps {
   readonly record: (record: { readonly type: string }) => void;
   readonly gate: GateContext;
   readonly pendingContinuity?: () => import("../trust/roots/continuity.js").Continuity | undefined;
-  readonly rootQuestion?: import("../trust/roots/question.js").RootQuestion;
+  readonly rootQuestion?: RootQuestion;
   /** Labels of admitted facts, shared with this agent's outbound gate. */
   readonly memory: GateMemory;
   /** The agreed terms in force in a conversation, if an agreement was made. */
@@ -394,6 +395,8 @@ export class InboundGate {
   private repeatedChecks?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
+  /** Verified issuer paths for this evaluation only. Saved facts never supply a cached verdict. */
+  private readonly rootFacts = new Map<string, { proof: string; answer: Answer }>();
   private readonly registrationRefused = new WeakSet<RepresentationAssessment>();
   /** Each open list takes every source question answered yes. See `withSourceQuestions`. */
   private readonly sourceQuestions = new Set<SourceQuery[]>();
@@ -443,6 +446,50 @@ export class InboundGate {
     for (const [digest, value] of Object.entries(saved ?? {}))
       if (credentialDigest(value) === digest && this.credentialBytes.size < 4096)
         this.credentialBytes.set(digest, value);
+  }
+
+  /** Prepare synchronous reads of retained inputs with the same issuer lookup and proof check
+   * as carried evidence. Only the current task's accepted revisions can prompt a lookup. */
+  async refreshRootFacts(msg: AnyMessage, sender: RootQuestion): Promise<void> {
+    const { memory, gate, limits } = this.deps;
+    const task = gate.taskId ?? msg.conversation;
+    const pending = new Map<string, AdmittedFact>();
+    for (const item of memory.context(task)) {
+      const fact = memory.facts.get(item.id);
+      if (
+        item.accepted &&
+        fact?.compactProofDigest &&
+        item.digest === fact.digest &&
+        fact.admittedPurpose === sender.purpose &&
+        !this.rootFacts.has(item.digest)
+      )
+        pending.set(fact.compactProofDigest, fact);
+    }
+    let remaining = limits.maxEvidenceItems - (msg.evidence?.length ?? 0);
+    if (!pending.size || remaining <= 0) return;
+    for (const value of this.credentialBytes.values()) {
+      const fact = pending.get(digestOf(value));
+      if (!fact) continue;
+      const checked = await this.assessClaim(
+        { role: "credential", format: "jws-compact", value },
+        fact.subject,
+        undefined,
+        task,
+        sender.purpose,
+        sender.identifier,
+      );
+      if (checked.rootAnswer)
+        this.verdictEvent(
+          "source",
+          checked.verdict,
+          "Current authority for a retained statement.",
+          {
+            reason: checked.reason,
+            ...rootTrace(checked.rootAnswer.result),
+          },
+        );
+      if (--remaining === 0) break;
+    }
   }
 
   /** A published mapping version cannot change within this agent's lifetime (SM-1). */
@@ -640,6 +687,7 @@ export class InboundGate {
 
   /** The message that came in has been dealt with. What the gate does next is not about it. */
   leave(): void {
+    if (this.roots) this.rootFacts.clear();
     this.recordSubject = undefined;
     this.activePaymentDocument = undefined;
     this.repeatedChecks = undefined;
@@ -1670,8 +1718,21 @@ export class InboundGate {
       return { usable: false };
 
     const authorities = factAuthorities(fact);
+    if (this.roots) {
+      const path = fact.digest && this.rootFacts.get(fact.digest);
+      return {
+        usable: !!(
+          authorities &&
+          path &&
+          path.proof === fact.compactProofDigest &&
+          path.answer.question.party === fact.source &&
+          path.answer.question.claimTypes[0] === fact.claimType &&
+          path.answer.question.purpose === request.purpose &&
+          this.roots.current(path.answer).verdict === "pass"
+        ),
+      };
+    }
     // The current admission checked the source trust store even without an own-list resolver.
-    if (this.roots) return { usable: fresh && authorities !== undefined };
     if (fresh && !gate.resolver && authorities !== undefined) return { usable: true };
     const authorityRefusal = recheckRetainedAuthorities(gate.resolver, authorities, request.at);
     return authorityRefusal ? { usable: false, authorityRefusal } : { usable: true };
@@ -2224,6 +2285,7 @@ export class InboundGate {
         question.purpose !== purpose
       )
         return { verdict: "fail", reason: "evidence-invalid", rootAnswer };
+      this.rootFacts.set(digestOf(s), { proof: digestOf(item.value), answer: rootAnswer });
       return { verdict: "pass", reason: "source-accepted", claim: s, rootAnswer };
     }
     const resolution = this.deps.gate.resolver?.resolveSource({ ...input, purpose });
@@ -4384,6 +4446,10 @@ export class Admission {
     return this.outcome === "admit";
   }
 
+  get purpose(): Iri | undefined {
+    return this.paths[0]?.question.purpose;
+  }
+
   private organizations(): OrganizationChecks | undefined {
     const organizations = this.deps.gate.organizations;
     return organizations
@@ -4571,6 +4637,7 @@ export class Admission {
     msg: AnyMessage,
     required: readonly string[],
     task: string,
+    request: FactUseRequest,
   ): string | undefined {
     const input =
       msg.kind === "invoke" ? msg.body.input : msg.kind === "deliver" ? msg.body.output : undefined;
@@ -4596,7 +4663,8 @@ export class Admission {
         fact?.subject &&
         fact.digest === item.digest &&
         fact.statement &&
-        fact.digest === digestOf(fact.statement)
+        fact.digest === digestOf(fact.statement) &&
+        (!this.gate.roots || this.gate.assessFactUse(fact, request).usable)
       )
         subjects.add(fact.subject);
     }
@@ -4717,6 +4785,7 @@ export class Admission {
         ...rootTrace(answer.result),
       });
     }
+    await this.gate.refreshRootFacts(msg, sender.question);
     return recheck();
   }
 
@@ -5386,7 +5455,7 @@ export class Admission {
     // Operation support remains admitted when claim coverage needs more evidence.
     // Other message paths keep their existing runtime admission boundary.
     const task = this.deps.gate.taskId ?? conv.id;
-    const subject = this.operationSubject(msg, required, task);
+    const subject = this.operationSubject(msg, required, task, need);
     if (required.length > 0)
       for (const c of this.admittedClaims) {
         const fact = this.deps.memory.facts.get(c.id ?? digestOf(c));
