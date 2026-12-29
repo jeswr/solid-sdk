@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:cc978d5c1b405723f4fa2fb7688d34660edc9a5076f9df90ce26f5602f80d87e"
   },
@@ -321,7 +321,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:99e6fbec6e2ce344c85754850ad2d1d5cdc8e293f6002fd0ed98d80bc446b859"
+        "sha-256:b482b3a4285ab97d84e38d7e774bb63a59b2f41d507c28c2414b513f40084e94"
       ]
     },
     {
@@ -646,7 +646,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:da1e086613689edaf8e4a4988cf966e0347d8e32f1f453997a4f8d9a16d0ac26"
+        "sha-256:58545e5fb8f322dee1d4b62b8a81c34ae8ebc04da4dd8b19295657fc12a562be"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:00f4696586bfcdc29886cc4b86b53be5e9d68adfd58cabeb03ac6392930434ed"
+        "sha-256:74feb33be452d7f8d4eb8c8b816d9a2de950d8a1ab8719dda430026690f6b26e"
       ]
     },
     {
@@ -2003,7 +2003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9fc8d38816a0ddace7bd6636e0fdb8c5772c487ded49d5a9c25811085bb5db24"
+        "sha-256:c29df3597f8bd6d8ad92ca37e28dcce1d26dea334e0e316e0ac623288dee56da"
       ]
     },
     {
@@ -2294,7 +2294,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2ce6be42595c96385bad1dded6611859883d0bc5fa6aa74b396cce698bf2d7b0"
+        "sha-256:4170eb70c5b8294599137bd9c116f07611d7b5ec89fdc8827df1124884448abb"
       ]
     },
     {
@@ -2638,7 +2638,7 @@
       "caption": "The message is refused (protocol-violation: delivery does not answer an outstanding peer request); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6466d7df34af275aae61b4579f318eb3b57339d249e7c28ce93afec7f6a9cfe9"
+        "sha-256:bd62779695983cc4f5b19f6d9f4ea8990a355f0382db5a9a49eb46c3fbe14c80"
       ]
     }
   ],

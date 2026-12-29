@@ -95,8 +95,20 @@
     }
   ],
   "generated": {
-    "commit": "aaa56ee825dcb74c7541c6cb476344b846049cdc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
+    "profile": {
+      "id": "mortgage",
+      "changes": [
+        {
+          "labels": {
+            "https://w3id.org/jeswr/awp#op/accept-trust-root": "Accept this federation as a trust root",
+            "https://w3id.org/jeswr/awp#op/mortgage-product-search": "Search for mortgage products",
+            "https://w3id.org/jeswr/awp#op/mortgage-prequalification": "Ask for a mortgage in principle"
+          }
+        }
+      ]
+    },
     "statement": "sha-256:e5c51a721e2c2b8f6c12fffd283bff0aa204f707bc210acd1aae3ddcac3c6179"
   },
   "standIns": [
@@ -344,11 +356,16 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:a1319ffd2f50bd40304eaed0c18bbc442b9e2fd764a85671851f5a7be1b5a8a6",
       "chat": {
         "who": "agent",
         "text": "Sam, the fictional applicant asks me to take the next step in Accept this federation as a trust root with Sam, the fictional applicant for Mortgage Application. May I go ahead? Parameters: {\"root\":\"https://fictional-federation.example/authority\",\"thumbprint\":\"UO2OKn3o31pd1l19tL2CyoYKmhMzYWAjsBnRumUFQQM\"}"
       },
       "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:awp:rule:trust-root-with-approval",
+        "text": "Sam, the fictional applicant's mandate lets the agent use Accept this federation as a trust root, after Sam, the fictional applicant approves."
+      },
       "addedBy": "trust-federation"
     },
     {
@@ -614,7 +631,7 @@
       "addedBy": "trust-federation",
       "segmentEnd": "added",
       "linked": [
-        "sha-256:7b1d9c7070a5b8a15e95eed60e672a3b14154e0ec343d49d40ff573c7a440ad9"
+        "sha-256:9785dacadc6dc7d86eac6e51fb1e2954f8f73e407181889d7e0264edd18aa4c5"
       ]
     },
     {
@@ -1309,7 +1326,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:9ec684fca3671927657a700dd2fd53bb1de32105f91fa186956911a0f675c879"
+        "sha-256:1541e0f3f893fca2dd54d53461cb07c185d4478641ac44630962467f807b8243"
       ]
     },
     {
@@ -2948,7 +2965,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e5036dc6cb970d6d8da89e4fd5f9ed9df644ad7677b19244ced4ea4a3d077765"
+        "sha-256:46567d33f14f5ee736879a89a73bd3b7289c4d265e66b4d62896888850a3be88"
       ]
     },
     {
@@ -3255,7 +3272,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:88bee68bafb93039e3e14855075f0a89f8580febc4a7662b8616ce2457f413a3"
+        "sha-256:db84440ecfe905580f2a881082895cbd05678189a9ddc54d46d1be008b59b175"
       ]
     },
     {
@@ -5001,7 +5018,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e9a4fc16996ec4b9defad9eee3ddceb08890eb9c99c71db0ad48e7d64c85bbe8"
+        "sha-256:746366ee5c2f3bbe76b961494ec4607c0e527ce73b612c5e4c01223277a6d029"
       ]
     },
     {
@@ -5295,7 +5312,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:d45bcb514332a8e10ae604cb8d11fa6ce16f76d327a2c678aa284fedc51fca28"
+        "sha-256:f884b9d421576a8b5fff26e9dddc83f5d72af31587dec56fd8dc3ff156f146e7"
       ]
     },
     {
@@ -5741,7 +5758,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a1fcdd7c227c2edefcc8246bcda70b3d4081f8614da3cd917e068ac98a666b1a"
+        "sha-256:c43f659eb3d61fca52eda819978b64c21e9f6a28b31a88ea405cf4e79861238e"
       ]
     },
     {
@@ -6024,7 +6041,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:be21444f0c61894c32ebec78f1cbb72fbb1ba079fb689980dedaf2dbcafe4c5f"
+        "sha-256:427e2bad83dc1e03fe74d9c27f0c7d4908ed617ce045df932fd8d07230f22a52"
       ]
     },
     {

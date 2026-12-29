@@ -80,7 +80,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:99aa8a4cd9ef6214127252fbdc8cfdf4ab36f3361eeee10ee18c7eb8f8410097"
   },
@@ -260,7 +260,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1230ad71b2b38eab77dc1699d9f8acf85d39eb64db35829ae91e7f027a031f79"
+        "sha-256:3ed0537922c7e91acbccbc89051435dcacb0e2de70c160d2c120ff3237bb7f02"
       ]
     },
     {
@@ -846,7 +846,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:4f19315574e5bb9973faf2b86454bdaaec395b3c11682005d0f7c8243c7e57c6"
+        "sha-256:83393d0dbb801877f1f2c31eafaba9921294387887dabff5d3b3a1b284e27237"
       ]
     },
     {
@@ -1345,7 +1345,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:256a19ffc23c7e72ca14a0ad50fdb01ac399040451fbaff096f3163ac401b975"
+        "sha-256:8638c3ec10fc6d4d2b2835896649a24f04557ecc4f69f9cefa57bb4a8c3cfe54"
       ]
     },
     {
@@ -2253,7 +2253,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:7eb2e631d6d6da8d02d0cacc694811eb926f006d9e9c416afb0b48ebe3fa7bd2"
+        "sha-256:744d55e9227d30d067d8908d51ba30668347975da5cdc46d22c198d1e4ed246a"
       ]
     },
     {
@@ -2501,7 +2501,7 @@
       "caption": "The accept message goes to The employee’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:05ac400ad899d6ebc3f2560c0a7413d27f7ba10fccf48a7aa5ed2aaba3042116"
+        "sha-256:832464bd59b3fce8dbb2803378815af383a25188b7df848470959b5e63019789"
       ]
     },
     {
@@ -2933,7 +2933,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:bbbda5d41fe312afde8fb0c8042e271b6bbe6a90db7cd4a9bcf4cae060027809"
+        "sha-256:949a620bff2821285efbeea910e483002d98912c5d29530b2d791d0720ccffd6"
       ]
     },
     {
@@ -3166,7 +3166,7 @@
       "caption": "The receipt message goes to The finance agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:67552a529e5e40e55e483b4ddddb60d8df1d4868850094f303b7b112a26d8ff0"
+        "sha-256:31e7f639eb1028175c6a26ab42b63cf46418cfdf59e91242b9ea3779393922fd"
       ]
     },
     {
@@ -3518,7 +3518,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:dadf458725c89d5af69c1c9bb367a45462e610f025fdd31028d69826ebe4e8ef"
+        "sha-256:593e7d905ca391b13217014bf134b1da8105437cdf73cfb425a44f447cdddd7c"
       ]
     },
     {
@@ -3826,7 +3826,7 @@
       "caption": "The invoke message goes to The finance agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:5674ebf9a8f1c0529cd116917aa56f342936c74a2d91daa0f655f0b212082419"
+        "sha-256:a9eb15d4559aa1c87f826f6bf5ae298fbf0779439b6aa7ea0c34235064e168a6"
       ]
     },
     {
@@ -4362,7 +4362,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:1f79a48d2ab6317260f065692683d430995f7607284d70354bde65b98cc75302"
+        "sha-256:7f72d597e2b2a130ac422deed63d2cadc63319569c39ff3a332e2ed7baaa6e9a"
       ]
     },
     {
@@ -4548,7 +4548,7 @@
       "caption": "The reimbursement bank's payee account statement is admitted.",
       "gateRun": 5,
       "linked": [
-        "sha-256:d4b9356f8119655a6d2871c806cbb3e7cc4c94d0bdc81c0f2b18ad8b51088a11"
+        "sha-256:e1be37df6ccb1e2a2796e09dd62928a1565ecebee80d3498cd8b6ca7d9b2e1d9"
       ]
     },
     {
@@ -4738,7 +4738,7 @@
       "caption": "The reimbursement bank's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3fdce2b43e77d01d06e1ea0172cf668cc78c4adb2f226498e29a3aee1e1f2981"
+        "sha-256:10a065a424184eaf71fafe9f7bd981ff35c9502cb7a4dfc85480dabba4bcd97f"
       ]
     },
     {
@@ -5955,7 +5955,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:075d64b62e7145f2f1f9c69db13acead3cf64b74739da5a00675a88a2e66afd6"
+        "sha-256:9b9f525d49ab282241813408b7e1a86d6c4911ade5774dadb9227bd954276bd8"
       ]
     },
     {
@@ -7556,7 +7556,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:d7eca7b648cbb6f994c833f9477ad6c03d397572384314cefb0ece680b7742af"
+        "sha-256:fd3857fc9d0462f74c525f9889bf00595e18cc60b70b3d1391a616834fdbd4a5"
       ]
     },
     {
@@ -7803,7 +7803,7 @@
       "caption": "The action goes: take the next step in Settle the checked payment with The reimbursement bank.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d66b2901826e5b1e52e07e0e892efbe0c3be91d2aa6e13ef80f3cf2c57cfe64a"
+        "sha-256:5e8e246c02af4e851a7b6b053f2982177108f365f5c40e3dbea5d4378eda5a51"
       ]
     },
     {
@@ -8351,7 +8351,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:8d898c43f710e4ae5d5cd3892557f0481478391a1146d133c2d1ab172dccef2d"
+        "sha-256:b9e711a21f2891e1ab14044283db4d4a1c5b84c90a1bfd8f32df3aac0b570dde"
       ]
     },
     {
@@ -9292,7 +9292,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:5992ce8f2caa580887118ffade626e546012f2217150602ff6e015994a16c121"
+        "sha-256:f0406433df2e22a29e2d592e22897e7e5332f4afeb4907ed2e50033df073731e"
       ]
     },
     {
@@ -10003,7 +10003,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:a53a72796c97cba337554ad6502a0d6653ef43ffb0a2c3163110edfb657f70fa"
+        "sha-256:574b3a58d3596b7affc880cda42aba2a727b40b0ca9ec5b6aea023308425f262"
       ]
     },
     {
@@ -10948,7 +10948,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:d19022db73d3f2e8693240f5d0b32790716f14c9425d0c904dc21f1a67772cc5"
+        "sha-256:c7bb697dc783105cee93bd1877790775d26f3068a83715240147ea3c0d3ac2b0"
       ]
     },
     {
@@ -11245,7 +11245,7 @@
       "caption": "The receipt message goes to The finance agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:114868f7de4b72b57949b1a8d3195749c22e3c45619a37e2d922c758a8e5def4"
+        "sha-256:f881cf2aea9658f51f41ea51b7cd59780de5e4df4b16c1720fd5a47eaeaa1ba2"
       ]
     },
     {
@@ -11607,7 +11607,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 7,
       "linked": [
-        "sha-256:1aa0b359793ade7f901040444061e7378dda2545f7c329597f8c3cb4689f10ec"
+        "sha-256:0b6ceaea56e8b19e74077db2b22a4a1edda33dac489fa8aa846e7cd0c4459935"
       ]
     },
     {
@@ -11616,9 +11616,9 @@
       "agent": "business-agent",
       "part": "record",
       "kind": "record",
-      "caption": "113 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "119 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:3f90223a1e6c896fe9e4af93dc2188fceee30a1e42148f90a752624e5a2507a8"
+        "sha-256:da623202b7b0cc60face45a791cec11db446876267603f43fa26d8a20db2046c"
       ]
     },
     {
@@ -11627,9 +11627,9 @@
       "agent": "bank-agent",
       "part": "record",
       "kind": "record",
-      "caption": "40 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "43 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:8d898c43f710e4ae5d5cd3892557f0481478391a1146d133c2d1ab172dccef2d"
+        "sha-256:9201f935765290d029afc8f35a86b585f73b7ff3efd58b1387c6585a04c53793"
       ]
     }
   ],

@@ -87,7 +87,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:5cc7f836819d996efc244069bb8fc7d00664b62dc5c6fac8a1d5f03554ab6d61"
   },
@@ -267,7 +267,7 @@
       "caption": "The payment provider's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e6b2b428f3cd33812ba0953ded8a2c44d415f22d69bdb42f942193e2d3b5ecf5"
+        "sha-256:60b0adb88a43b7f553b158822ec35a2acc9d0d61100dbabfe9af1f41a98efc02"
       ]
     },
     {
@@ -454,7 +454,7 @@
       "caption": "The chosen merchant's invoice statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c6a72c8a67d5d4501ddddcfacec013d8e99677381165b12ca407f30ca675cfd0"
+        "sha-256:a375840e22be125ba418a5927854f5e12ebe9a47e8a1ef106c529d1a2c114e49"
       ]
     },
     {
@@ -637,7 +637,7 @@
       "caption": "The other merchant's other offer statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b1847eff059a5320237f490929b141e7b90ee1cad1e56348577722da53c2fe42"
+        "sha-256:cfb5949e97a3bc06468484e3f289de3e8ab8cf785bd5f61b994431cda212f7fb"
       ]
     },
     {
@@ -1071,7 +1071,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:4db4438a25642708f8a6af50862037b70769098e86d24b5afeb70c90591c7c88"
+        "sha-256:6111d4ff180b2c0af5594a706343d6f5240b58f6aab09ce2074d6d187c9e977a"
       ]
     },
     {
@@ -2129,7 +2129,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:7570dbcbc348b3a064dc538a90ebd56346ef497b0c03b9ef549c67af1a15dfc4"
+        "sha-256:1db3d84cb6b5f2d7adf54f1ec45f154a28376f0de9ba1e15abfa5ab9620b3dc9"
       ]
     },
     {
@@ -2377,7 +2377,7 @@
       "caption": "The accept message goes to The chosen merchant’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e0cc5e5176f412d3899b2dfbb38161cab4555cf3f307dd343eeccc3fd12daf1e"
+        "sha-256:e4a9ae7af0a4009f5327e40fa35b5dec7e12a60b53d3f31f099e74efdf9204b4"
       ]
     },
     {
@@ -2799,7 +2799,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7ca70c14da44a1f5af87f2c7641e3232899f437789a1cefa3fd98e6fa51cc4d6"
+        "sha-256:00bd0ac0f422a17a25ba8e173f71a8e697b647f0da8396b48b87e4b193316d51"
       ]
     },
     {
@@ -3032,7 +3032,7 @@
       "caption": "The receipt message goes to The shopper’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f29b05561e6d7de90ae80ed23bd8fdb536212647ffd1881930611a649f57d722"
+        "sha-256:fc628c17b2404debb95b8e85228ac479c343266bad64c1398aac1d5e19655e79"
       ]
     },
     {
@@ -3384,7 +3384,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:9f0627f280b880a0239cb163fe3d7a10b19da5eecc67fd6e59bb9fb837a67c48"
+        "sha-256:01fa039c7a139c8a231ec985cd28f6d5b576bcc7ebc41ae7bf99be23a1a69c27"
       ]
     },
     {
@@ -3761,7 +3761,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:68f8299d978be7a81e3142f0609459c0c00ec5929876566c67da3a88630096ca"
+        "sha-256:9fe8f9ae86ad5d2c610282eab51710a1ef793b050e29d8ba2c442d65d0cfe50c"
       ]
     },
     {
@@ -4481,7 +4481,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:5d33726a956acc94096e56737b0ad8e8109b2e28c549fc453529bdf5c4cf5e34"
+        "sha-256:5d75ac047fad19d53adb72eb0e6b7dee0abd93e291d25a744fb702a0aa2f83fd"
       ]
     },
     {
@@ -5420,7 +5420,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:4088ebae39404bb95e26faab5554c391ac28bf38985d93e222117892e82312a8"
+        "sha-256:42d51dc60004a924261c2b221478d77ed1f63826885cb07a5eac0cbeedbe3271"
       ]
     },
     {
@@ -5429,6 +5429,11 @@
       "agent": "business-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e1c4d9c0d81f532fbc09745062cfa34bc815d1279044b688be3454f68854ccab",
+      "rule": {
+        "id": "urn:rule:monthly-payments",
+        "text": "The shopper's mandate lets the agent pay shopping-agent, on its own."
+      },
       "caption": "The gate asks for approval of the agreement and exact order.",
       "chat": {
         "who": "agent",
