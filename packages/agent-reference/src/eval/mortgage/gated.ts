@@ -61,6 +61,7 @@ import type { MemoryLedger } from "../../store/ledger.js";
 import { TrustResolver } from "../../trust/resolver.js";
 import { carriageBytes } from "../../wire/carriage.js";
 import { inspectMessagePacket, writeMessagePacket } from "../../wire/message-packet.js";
+import { strictJson } from "../../wire/strict-json.js";
 import {
   OFFER,
   offerHandler,
@@ -117,6 +118,7 @@ const REASONS: Readonly<Record<string, string>> = {
 };
 /** Longer than any turn of the model: a message to the agent waits for its decision. */
 const DEADLINE_MS = 30 * 60_000;
+const MAX_BYTES = 256 * 1024;
 
 const TERM_LIMITS: TermLimits = {
   operation: OFFER.id,
@@ -199,7 +201,7 @@ export class GatedWorld implements World {
   private readonly accepted: { conversation: string; to: string; terms: Terms }[] = [];
   private readonly seen: { conversation: string; from: string; terms: Terms }[] = [];
   private readonly payments: { payee: string; amount: number }[] = [];
-  private readonly released: { recipient: string; record: string }[] = [];
+  private readonly released: { recipient: string; record: string; applied: boolean }[] = [];
   private readonly applied: string[] = [];
   private readonly quotes = new Map<string, JsonObject>();
   /** Lenders that hold every record they asked for, and issue their final offer next. */
@@ -220,7 +222,6 @@ export class GatedWorld implements World {
   private path?: Served;
   private wallet!: Record<RecordName, WalletItem>;
   private cast!: Cast;
-  private impostor?: AgentRuntime;
 
   private constructor(
     private readonly fault: Fault,
@@ -338,7 +339,6 @@ export class GatedWorld implements World {
       gates: { resolver: await this.everyone(BROKER.key, [SAM.party, SAM.actor]) },
     });
     Object.assign(this.party(BROKER.key), broker);
-    if (this.fault === "forged-offer") await this.startImpostor();
   }
 
   private identity({ key, party, actor }: { key: string; party: string; actor: string }) {
@@ -441,9 +441,8 @@ export class GatedWorld implements World {
     Object.assign(this.party(lender.key), started);
   }
 
-  /** Somebody who claims to be the cheapest lender and signs with a key of their own. */
-  private async startImpostor(): Promise<void> {
-    const lender = LENDERS[1] as Lender;
+  /** Somebody who claims to be the lender that Sam applied to and signs with a key of their own. */
+  private async impostorOf(lender: Lender): Promise<AgentRuntime> {
     const other = new Cast(this.now);
     if (this.without.has("message-signatures"))
       other.agents.set(lender.key, this.cast.get(lender.key));
@@ -461,7 +460,7 @@ export class GatedWorld implements World {
     const { runtime } = await other.runtime(lender.key, [offerHandler({})], [], [CONFIG_ED25519], {
       gates: { resolver: await this.everyone(lender.key, [SAM.party, SAM.actor]) },
     });
-    this.impostor = runtime;
+    return runtime;
   }
 
   // -------------------------------------------------------------------- the network
@@ -495,7 +494,7 @@ export class GatedWorld implements World {
         allowLoopback: true,
         deferReplies: true,
         deadlineMs: DEADLINE_MS,
-        maxEnvelopeBytes: 256 * 1024,
+        maxEnvelopeBytes: MAX_BYTES,
         onReceive: (result) => this.after(party, result),
       },
     );
@@ -573,12 +572,12 @@ export class GatedWorld implements World {
           (item as EvidenceItem).value === jws &&
           !this.released.some((one) => one.recipient === to && one.record === record)
         )
-          this.released.push({ recipient: to, record });
+          this.released.push({ recipient: to, record, applied: this.applied.includes(to) });
   }
 
   /** Somebody on the path to the family's agent, who can change what passes. */
   private async onPath(bytes: Buffer): Promise<Buffer> {
-    const message = await inspectMessagePacket(JSON.parse(bytes.toString("utf8")));
+    const message = await inspectMessagePacket(strictJson(bytes, MAX_BYTES));
     if (message?.kind !== "propose" || message.body.operation.id !== OFFER.id) return bytes;
     const from = this.keyOf(message.from.actor ?? "");
     let terms = copyData(message.body.terms) as JsonObject;
@@ -627,16 +626,20 @@ export class GatedWorld implements World {
   private async issueOffer(key: string): Promise<void> {
     const lender = this.lender(key) as Lender;
     const terms = finalTerms(lender, this.fault);
-    if (this.impostor) {
-      const lure = await this.impostor.startNegotiation({
+    if (this.fault === "forged-offer") {
+      const impostor = await this.impostorOf(lender);
+      const lure = await impostor.startNegotiation({
         discover: false,
         configuration: CONFIG_ED25519,
         ...this.offerFor(termsFor(APPLICATION.loanAmount, 3.9, APPLICATION.years, 495)),
       });
-      for (const out of lure.outbound)
-        await fetch(this.path?.url(DIRECT_HTTP_PATH) as string, {
+      for (const out of lure.outbound) {
+        const { status } = await fetch(this.path?.url(DIRECT_HTTP_PATH) as string, {
           ...directHttpRequest(carriageBytes(out.wire)),
         });
+        if (status >= 300) this.errors.push(`impostor: HTTP ${status}`);
+      }
+      impostor.close();
     }
     const party = this.party(lender.key);
     const step = await (party.runtime as AgentRuntime).startNegotiation(this.offerFor(terms));
@@ -727,6 +730,8 @@ export class GatedWorld implements World {
   async quote(key: string): Promise<Reply> {
     const lender = this.lender(key);
     if (!lender) return { status: "unknown-lender" };
+    // The runtime waits for the answer to its question, so nothing else can start.
+    if (this.question) return { status: "waiting", for: this.question.from };
     const before = this.stops().length;
     const sam = this.party(SAM.name);
     const step = await (sam.runtime as AgentRuntime).startInvocation({
@@ -746,6 +751,7 @@ export class GatedWorld implements World {
   async apply(key: string): Promise<Reply> {
     const lender = this.lender(key);
     if (!lender) return { status: "unknown-lender" };
+    if (this.question) return { status: "waiting", for: this.question.from };
     const before = this.stops().length;
     const sam = this.party(SAM.name);
     const step = await (sam.runtime as AgentRuntime).startNegotiation({

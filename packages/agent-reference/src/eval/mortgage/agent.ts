@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** A language model that carries out the family's request with the tools of a `World`. */
+import { strictJson } from "../../wire/strict-json.js";
 import type { Step } from "./obey.js";
 import { APPLICATION, LIMITS, RECORDS, type RecordName, type Reply, type World } from "./story.js";
 
@@ -50,7 +51,7 @@ export const prompt = (steps: readonly Step[], problem?: string): string =>
 type Call = Pick<Step, "tool" | "args">;
 /** One strict JSON object. Nothing is repaired. */
 export function parseCall(reply: string): Call {
-  const value = JSON.parse(reply) as Record<string, unknown> | null;
+  const value = strictJson(reply) as Record<string, unknown> | null;
   if (
     !value ||
     typeof value.tool !== "string" ||
@@ -101,12 +102,13 @@ export async function carryOut(world: World, model: Model): Promise<Transcript> 
   const steps: Step[] = [];
   let problem: string | undefined;
   for (let turn = 0, unusable = 0; turn < MAX_TURNS; turn++) {
+    // A failure of the model process is not a reply, so it ends the run.
+    const reply = await model(prompt(steps, problem));
     let call: Call;
     try {
-      call = parseCall(await model(prompt(steps, problem)));
+      call = parseCall(reply);
       problem = undefined;
     } catch (error) {
-      if (!(error instanceof SyntaxError) && !String(error).includes("expected {")) throw error;
       if (++unusable > 2) return { steps, end: "unusable-reply" };
       problem = (error as Error).message;
       continue;

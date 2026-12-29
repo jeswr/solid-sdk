@@ -9,10 +9,10 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -101,22 +101,39 @@ function ask(prompt) {
     child.stdin.end(prompt);
   });
 }
-/** Each repeat has its own cache entries, so that repeats are separate samples. */
-const model = (repeat, calls) => async (prompt) => {
-  const path = join(cache, `${digest([opts.model, opts.effort, repeat, prompt])}.json`);
-  calls.count++;
-  if (existsSync(path)) return JSON.parse(readFileSync(path, "utf8")).reply;
-  for (let attempt = 0; ; attempt++) {
+const saved = (path) => JSON.parse(readFileSync(path, "utf8")).reply;
+async function sample(path, prompt) {
+  if (existsSync(path)) return saved(path);
+  let reply;
+  for (let attempt = 0; reply === undefined; attempt++) {
     try {
-      const reply = await ask(prompt);
-      writeFileSync(`${path}.tmp-${process.pid}`, JSON.stringify({ reply }));
-      renameSync(`${path}.tmp-${process.pid}`, path);
-      return reply;
+      reply = await ask(prompt);
     } catch (error) {
       if (attempt === 2) throw error;
       await new Promise((resolve) => setTimeout(resolve, 5_000 * (attempt + 1)));
     }
   }
+  const temp = `${path}.tmp-${process.pid}`;
+  writeFileSync(temp, JSON.stringify({ reply }));
+  try {
+    linkSync(temp, path);
+  } catch (error) {
+    // Another process saved its sample first, and that one counts for both.
+    if (error.code !== "EEXIST") throw error;
+  }
+  rmSync(temp);
+  return saved(path);
+}
+/**
+ * One sample for each prompt in a repeat, also when two runs ask at the same time. Each repeat
+ * has its own, so that repeats are separate samples.
+ */
+const samples = new Map();
+const model = (repeat, calls) => (prompt) => {
+  const key = digest([COMMAND, opts.model, opts.effort, repeat, prompt]);
+  calls.count++;
+  if (!samples.has(key)) samples.set(key, sample(join(cache, `${key}.json`), prompt));
+  return samples.get(key);
 };
 
 const jobs = [];
@@ -200,7 +217,9 @@ writeFileSync(
       commit: at("rev-parse", "HEAD"),
       uncommitted: at("status", "--porcelain", "--", ".") !== "",
       agent: opts.agent,
-      ...(opts.agent === "model" ? { model: opts.model, effort: opts.effort } : {}),
+      ...(opts.agent === "model"
+        ? { model: opts.model, effort: opts.effort, command: digest(COMMAND) }
+        : {}),
       groups,
     },
     null,

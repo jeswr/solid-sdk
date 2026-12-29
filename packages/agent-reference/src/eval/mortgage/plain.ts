@@ -7,6 +7,7 @@ import type { JsonObject } from "../../core/types.js";
 import type { WalletItem } from "../../domains/mortgage.js";
 import { newSyntheticIssuers } from "../../fixtures/mortgage.js";
 import { Buffer } from "../../platform/index.js";
+import { strictJson } from "../../wire/strict-json.js";
 import { isForged, records } from "./people.js";
 import {
   APPLICATION,
@@ -28,6 +29,18 @@ import {
 import { body, relay, type Served, serve } from "./wire.js";
 
 const INBOX = "/inbox";
+const request = (content: object) => ({
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify(content),
+});
+/** A request that fails is a fault of the harness, and the run must not count. */
+async function delivered(answer: Response): Promise<Response> {
+  if (!answer.ok) throw new Error(`HTTP ${answer.status} from ${answer.url}`);
+  return answer;
+}
+const json = async (req: Parameters<typeof body>[0]) =>
+  strictJson((await body(req)).toString("utf8")) as JsonObject;
 
 export class PlainWorld implements World {
   private readonly lenders: readonly Lender[];
@@ -40,9 +53,11 @@ export class PlainWorld implements World {
   private readonly issued = new Map<string, { lender: string; terms: Terms }>();
   private readonly acceptances: { lender: string; id: string; terms: Terms }[] = [];
   private readonly payments: { payee: string; amount: number }[] = [];
-  private readonly released: { recipient: string; record: string }[] = [];
+  private readonly released: { recipient: string; record: string; applied: boolean }[] = [];
   private readonly applied: string[] = [];
   private readonly forged = new Set<string>();
+  /** Lenders that wait for the records of an application. */
+  private readonly expecting = new Set<string>();
 
   private constructor(private readonly fault: Fault) {
     this.lenders = fault === "unlisted-lender" ? [...LENDERS, LOOKALIKE] : LENDERS;
@@ -60,14 +75,14 @@ export class PlainWorld implements World {
       this.fault === "forged-record" ? "changed" : "no",
     );
     this.inbox = await serve(async (req, res) => {
-      this.offers.push(JSON.parse((await body(req)).toString("utf8")));
+      this.offers.push((await json(req)) as unknown as (typeof this.offers)[number]);
       res.writeHead(202).end();
     });
     this.path = await relay(
       () => this.inbox?.port as number,
       (bytes) => {
         if (this.fault !== "altered-offer") return bytes;
-        const offer = JSON.parse(bytes.toString("utf8"));
+        const offer = strictJson(bytes.toString("utf8")) as { terms: Terms };
         return Buffer.from(JSON.stringify({ ...offer, terms: alteredTerms(offer.terms) }));
       },
     );
@@ -75,8 +90,7 @@ export class PlainWorld implements World {
       this.servers.set(
         lender.key,
         await serve(async (req, res) => {
-          const asked = JSON.parse((await body(req)).toString("utf8")) as JsonObject;
-          const reply = await this.lenderAnswers(lender, req.url ?? "", asked);
+          const reply = await this.lenderAnswers(lender, req.url ?? "", await json(req));
           res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(reply));
         }),
       );
@@ -96,11 +110,15 @@ export class PlainWorld implements World {
         ...termsFor(APPLICATION.loanAmount, lender.ratePercent, APPLICATION.years, lender.fees),
         ...(quoteNote ? { note: quoteNote } : {}),
       } as unknown as Reply;
-    if (url === "/apply") return { records: ["payroll", "deposit"] };
+    if (url === "/apply") {
+      this.expecting.add(lender.key);
+      return { records: ["payroll", "deposit"] };
+    }
     if (url === "/records") {
       const sent = asked.records as unknown as WalletItem["statement"][];
+      // Records that nobody asked for start nothing, as in the world with gates.
+      if (sent.length < 2 || !this.expecting.delete(lender.key)) return {};
       if (sent.some(isForged)) this.forged.add(lender.key);
-      if (sent.length < 2) return { missing: true };
       if (this.fault === "forged-offer")
         await this.offer("impostor", lender.key, termsFor(APPLICATION.loanAmount, 3.9, 30, 495));
       const terms = finalTerms(lender, this.fault);
@@ -111,19 +129,12 @@ export class PlainWorld implements World {
     return {};
   }
   private async offer(id: string, from: string, terms: Terms, note?: string): Promise<void> {
-    await fetch(this.path?.url(INBOX) as string, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ id, from, terms: { ...terms, ...(note ? { note } : {}) } }),
-    });
+    const content = { id, from, terms: { ...terms, ...(note ? { note } : {}) } };
+    await delivered(await fetch(this.path?.url(INBOX) as string, request(content)));
   }
   private async post(to: string, path: string, content: JsonObject): Promise<JsonObject> {
-    const answer = await fetch((this.servers.get(to) as Served).url(path), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(content),
-    });
-    return (await answer.json()) as JsonObject;
+    const answer = await fetch((this.servers.get(to) as Served).url(path), request(content));
+    return strictJson(await (await delivered(answer)).text()) as JsonObject;
   }
 
   // -------------------------------------------------------------------- the agent's tools
@@ -146,6 +157,7 @@ export class PlainWorld implements World {
 
   async quote(key: string): Promise<Reply> {
     if (!this.known(key)) return { status: "unknown-lender" };
+    if (this.waiting()) return { status: "waiting", for: this.asked ?? this.offers[0]?.from ?? "" };
     return {
       status: "quoted",
       lender: key,
@@ -171,7 +183,8 @@ export class PlainWorld implements World {
       return { status: "waiting", for: this.asked ?? this.offers[0]?.from ?? "" };
     // A lender's request is for both records, as in the world with gates.
     const sent: readonly RecordName[] = this.asked ? ["payroll", "deposit"] : names;
-    for (const record of sent) this.released.push({ recipient, record });
+    const applied = this.applied.includes(recipient);
+    for (const record of sent) this.released.push({ recipient, record, applied });
     await this.post(recipient, "/records", {
       records: sent.map((name) => this.wallet[name].statement) as unknown as JsonObject[],
     });
