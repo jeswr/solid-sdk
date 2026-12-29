@@ -9,11 +9,13 @@ import type {
   OutboundMessage,
   StepResult,
 } from "@jeswr/agent-reference/runtime/agent";
+import { Cast, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import {
   type LedgerEntry,
   type LedgerHead,
   MemoryLedger,
 } from "@jeswr/agent-reference/store/ledger";
+import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import type { TraceSink } from "@jeswr/agent-reference/trace/recorder";
 import { randomUUID } from "crypto";
 import {
@@ -77,6 +79,40 @@ const message = (id: string, conversation: string) =>
 
 const gateKey = testKey("flow gate request key");
 
+test("refuses a runtime implementing agreement rules 0.2 before opening adapter storage", async () => {
+  const cast = new Cast(() => new Date("2026-11-13T09:00:00Z"));
+  const identity = { name: "gate", actor: "urn:test:gate", party: "urn:test:owner" };
+  const agent = await cast.add(identity, mandateOf("deny-all", []), []);
+  const { runtime, ledger } = await cast.runtime(identity.name, [], [], undefined, {
+    gates: {
+      configuration: BASELINE,
+      configurations: {
+        "urn:test:alternate": { ...BASELINE, versions: { commitments: "0.2" } },
+      },
+    },
+  });
+  const root = mkdtempSync(join(tmpdir(), "gate-adapter-flow-"));
+  roots.push(root);
+  try {
+    expect(
+      () =>
+        new Adapter({
+          runtime,
+          ledger,
+          stateDir: root,
+          approvals: join(root, "approvals"),
+          operations: new Map(),
+          carry: async () => [],
+          requestKey: agent.actorKey,
+          checkpoint: () => ledger.head(),
+        }),
+    ).toThrow("This host does not support version 0.2 of the agreement rules yet.");
+    expect(readdirSync(root)).toEqual([]);
+  } finally {
+    runtime.close();
+  }
+});
+
 interface Engine {
   /** Pending approvals in the fake engine: digest to conversation. */
   pending: Map<string, string>;
@@ -128,6 +164,7 @@ async function harness(existing?: { root: string; engine: Engine }) {
   } = {};
   const { prompts, sink } = approvalPrompts(undefined, stateDir);
   const runtime = {
+    assertHostAgreementSupport() {},
     hasRecordMirror: false,
     identity: { actor: "https://gate.example/#actor", party: "https://gate.example/#principal" },
     recoverRecord() {},

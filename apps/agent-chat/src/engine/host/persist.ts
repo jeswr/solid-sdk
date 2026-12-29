@@ -1023,6 +1023,7 @@ export class RuntimeCursor {
   }: Omit<AgentRuntimeOptions, "ledger" | "store"> & {
     recordedMessages?: RecordedMessageRestore;
   }): Promise<AgentRuntime> {
+    AgentRuntime.assertHostAgreementSupport(options.gates);
     const { state, ledger } = this;
     const store: AgentRuntimeOptions["store"] = {
       load: () => {

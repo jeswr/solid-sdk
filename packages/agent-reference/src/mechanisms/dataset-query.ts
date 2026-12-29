@@ -30,9 +30,11 @@ import {
   validateRules,
 } from "../derive/rules.js";
 import { type ContextItem, GateMemory, type ItemTerms } from "../gates/common.js";
-import { acceptsOfferedTerms, unsupportedTerms } from "../gates/quality.js";
+import { acceptsOfferedTerms, evaluateItemTerms, unsupportedTerms } from "../gates/quality.js";
+import { type NativePolicy, policyDataset, policyFromStore } from "../model/store/policy.js";
 import { randomUUID } from "../platform/index.js";
 import type { RuntimeState, StateStore } from "../store/state.js";
+import { profileVersion } from "../suites/registry.js";
 import type { TraceEventInput } from "../trace/types.js";
 import { decodeCompactPayload } from "../wire/inspect.js";
 import { peekHeader, type SigningKey } from "./jws.js";
@@ -66,6 +68,7 @@ const constraint = z.strictObject({
   leftOperand: z.string(),
   operator: z.string(),
   rightOperand: z.union([z.string(), z.number(), z.array(z.union([z.string(), z.number()]))]),
+  datatype: z.string().optional(),
 });
 const policyRule = z.strictObject({
   id: id.optional(),
@@ -915,7 +918,7 @@ export class LocalDatasetHolder {
     const grant = subjectQueryGrantSchema.parse(value);
     if (grant.issuer !== this.options.identity || grant.dataset !== this.options.dataset)
       throw new Error("Subject query grant does not belong to this holder and dataset");
-    const consent = await this.checkConsent(grant);
+    const { consent } = await this.checkConsent(grant);
     if (!consent) throw new Error("Subject query consent is not accepted");
     const jws = await signStatement(this.options.key, TYP.subjectQueryGrant, grant);
     if (this.unavailable(grant, consent))
@@ -945,6 +948,60 @@ export class LocalDatasetHolder {
     return this.gate.verify(jws, TYP.subjectQueryConsent, subjectQueryConsentSchema, "party");
   }
 
+  private consentFailure(
+    consent: SubjectQueryConsent,
+    grant: SubjectQueryGrant,
+    aggregateCount?: number,
+  ): ReasonCode | undefined {
+    const configuration = this.options.configuration;
+    const current = profileVersion(configuration, "usage-control") === "0.2";
+    if (current) {
+      const at = this.options.now();
+      const count =
+        spentConsent(
+          this.options.holderState.store.load(),
+          consent,
+          consentKey(digestOf(consent)),
+        ) + 1;
+      const aggregate = grant.protocol.some(({ rules }) =>
+        rules.some((rule) =>
+          releaseInputKinds(rule).some((kind) => calculation(rule, kind).aggregate !== "value"),
+        ),
+      );
+      const actions = aggregate ? (["derive", "aggregate"] as const) : (["derive"] as const);
+      for (const action of actions) {
+        const verdict = evaluateItemTerms(
+          consent.terms as ItemTerms,
+          {
+            agent: grant.reader.actor,
+            party: consent.reader.party,
+            target: consent.subject,
+            action,
+            count,
+            aggregateCount,
+            purpose: consent.purpose,
+            admittedAt: at,
+            at,
+          },
+          undefined,
+          configuration,
+        );
+        // The input count is only available once the holder has selected the rows.
+        if (
+          action === "aggregate" &&
+          aggregateCount === undefined &&
+          verdict.reason === "missing-context"
+        )
+          continue;
+        if (verdict.verdict !== "pass")
+          return (verdict.reason ?? "terms-not-acceptable") as ReasonCode;
+      }
+    }
+    return acceptsConsentTerms(consent, current, grant.reader.actor)
+      ? undefined
+      : "terms-not-acceptable";
+  }
+
   private async verifyCoConsents(
     tokens: readonly string[],
     grant: SubjectQueryGrant,
@@ -964,7 +1021,8 @@ export class LocalDatasetHolder {
         return { reason: "not-authorised" };
       if (subjects.has(consent.subject)) return { reason: "malformed" };
       if (consent.purpose !== grant.purpose) return { reason: "purpose-not-permitted" };
-      if (!acceptsConsentTerms(consent)) return { reason: "terms-not-acceptable" };
+      const reason = this.consentFailure(consent, grant);
+      if (reason) return { reason };
       subjects.add(consent.subject);
       verified.push({ consent, digest: digestOf(consent) });
     }
@@ -991,15 +1049,22 @@ export class LocalDatasetHolder {
       reason = "purpose-not-permitted";
     else if (!instantAtOrBefore(grant.validUntil, consent.validUntil)) reason = "expired";
     else if (grant.relatedQueryCap > consent.maxAnswers) reason = "limit-exceeded";
-    else if (!acceptsConsentTerms(consent)) reason = "terms-not-acceptable";
-    else reason = this.unavailable(grant, consent);
+    else reason = this.consentFailure(consent, grant) ?? this.unavailable(grant, consent);
     if (consent)
       this.gate.record("subject-query-consent", {
         grant: digestOf(grant),
         consent: digestOf(consent),
         ...(reason ? { reason } : {}),
+        ...(reason &&
+          profileVersion(this.options.configuration, "usage-control") === "0.2" && {
+            publicReason: subjectRefusal.reason,
+          }),
       });
-    return reason ? undefined : consent;
+    return {
+      consent: reason ? undefined : consent,
+      reason:
+        profileVersion(this.options.configuration, "usage-control") === "0.2" ? reason : undefined,
+    };
   }
 
   private acceptsProtocol(protocol: Protocol): boolean {
@@ -1079,7 +1144,9 @@ export class LocalDatasetHolder {
     const events: TraceEventInput[] = [];
     const emit = (event: TraceEventInput) => events.push(event);
     const requestGate = new ServiceGate({ ...this.options, sink: emit }, gateRun);
-    const refuse = () => {
+    const refuse = (reason?: ReasonCode) => {
+      if (reason && profileVersion(this.options.configuration, "usage-control") === "0.2")
+        this.gate.record("query-refusal", { gateRun, reason, publicReason: subjectRefusal.reason });
       this.emitTrace({
         part: "inbound-gate",
         kind: "decision",
@@ -1098,8 +1165,7 @@ export class LocalDatasetHolder {
       datasetRequestSchema,
       DATASET_QUERY_OPERATION,
     );
-    if (!checked.ok) return refuse();
-
+    if (!checked.ok) return refuse(checked.reason);
     const r = checked.request;
     const subjectQuery = peekHeader(r.grant).typ === TYP.subjectQueryGrant;
     if (subjectQuery) {
@@ -1113,16 +1179,15 @@ export class LocalDatasetHolder {
         } catch {
           // The ledger may still be unavailable after the failed answer append.
         }
-        return refuse();
+        return refuse("prohibited");
       }
-      if (!result.ok) return refuse();
+      if (!result.ok) return refuse(result.reason);
       for (const event of events) this.emitTrace(event);
       return result;
     }
 
     if (r.subject !== undefined || r.coConsents !== undefined) {
-      requestGate.fail("not-authorised");
-      return refuse();
+      return refuse(requestGate.fail("not-authorised").reason);
     }
     this.options.holderState.prune(this.options.now());
     const verified = await this.gate.verify(
@@ -1137,8 +1202,7 @@ export class LocalDatasetHolder {
       verified.signer?.subject !== this.options.identity ||
       !this.matchesRequest(grant, r)
     ) {
-      requestGate.fail("not-authorised");
-      return refuse();
+      return refuse(requestGate.fail("not-authorised").reason);
     }
 
     // Population queries keep their detailed release checks after request admission.
@@ -1177,8 +1241,9 @@ export class LocalDatasetHolder {
       request.subject !== grant.subject
     )
       return requestGate.fail("not-authorised");
-    const consent = await this.checkConsent(grant);
-    if (!consent) return requestGate.fail("not-authorised");
+    const { consent, reason } = await this.checkConsent(grant);
+    if (!consent)
+      return requestGate.fail(reason ?? "not-authorised", reason ? "terms" : "authority");
     if (!Object.hasOwn(this.options.holderState.load().grants, digestOf(grant)))
       return requestGate.fail("not-authorised");
     return this.answer(gateRun, request, grant, requestGate, emit, consent);
@@ -1416,6 +1481,9 @@ export class LocalDatasetHolder {
           asOf: String(statement.asOf),
           terms: inputTerms as unknown as ContextItem["terms"],
           admittedPurpose: g.purpose,
+          ...(profileVersion(this.options.configuration, "usage-control") === "0.2" && {
+            admittedAt: at,
+          }),
           accepted: true,
           statement,
         };
@@ -1458,6 +1526,7 @@ export class LocalDatasetHolder {
             terms: inputTerms as unknown as JsonObject,
           });
       const evaluated = evaluateRule({
+        configuration: this.options.configuration,
         rules: protocol.rules,
         rule: protocol.rule,
         memory,
@@ -1502,7 +1571,10 @@ export class LocalDatasetHolder {
       derivation.queryGrant = digestOf(g);
       derivation.query = count;
       if (g.type === "SubjectQueryGrant") derivation.subjectConsent = digestBytes(g.consent);
-      statement.terms = (consent?.terms ?? inputTerms) as unknown as JsonObject;
+      statement.terms = (consent &&
+      profileVersion(this.options.configuration, "usage-control") === "0.2"
+        ? answerTerms(consent)
+        : (consent?.terms ?? inputTerms)) as unknown as JsonObject;
       release("evidence");
       const answer = await signStatement(this.options.key, TYP.statement, statement);
       // Signing yields to other queries. Recheck and record against one snapshot before replying.
@@ -1530,6 +1602,20 @@ export class LocalDatasetHolder {
           return required(release("limits-approval", "limit-exceeded"));
         const refused = checkCoConsents(latest, latestRegistry);
         if (refused) return refused;
+        if (
+          g.type === "SubjectQueryGrant" &&
+          profileVersion(this.options.configuration, "usage-control") === "0.2"
+        ) {
+          for (const c of [consent, ...checked.charged.map((entry) => entry.consent)]) {
+            const inputs = new Set(
+              coverage.leaves.flatMap(({ records }) =>
+                records.filter((record) => record.person === c.subject).map(atomKey),
+              ),
+            ).size;
+            const failure = this.consentFailure(c, g, inputs);
+            if (failure) return required(release("data-terms", failure));
+          }
+        }
         committed.count++;
         committed.sequence = Math.max(count, committed.sequence ?? 0);
         committed.requests[r.id] = requestDigest;
@@ -1608,17 +1694,73 @@ export function presentedSubjectGrant(request: DatasetRequest) {
   };
 }
 
-function acceptsConsentTerms(consent: SubjectQueryConsent): boolean {
+/** Consent counts constrain the holder's releases, never the reader's use. */
+function answerTerms({ terms, reader, purpose, validUntil, subject }: SubjectQueryConsent) {
+  const { policy } = terms;
+  const answerRule = <T extends { target?: string; constraints?: { leftOperand: string }[] }>(
+    rule: T,
+  ) => {
+    const { target, ...rest } = rule;
+    return {
+      ...rest,
+      ...(target !== subject && target !== undefined && { target }),
+      ...(rule.constraints?.some((c) => c.leftOperand === "count") && {
+        constraints: rule.constraints.filter((c) => c.leftOperand !== "count"),
+      }),
+    };
+  };
+  const permissions = policy.permissions ?? [];
+  const output = {
+    ...policy,
+    ...(policy.prohibitions && { prohibitions: policy.prohibitions.map(answerRule) }),
+    ...(policy.obligations && { obligations: policy.obligations.map(answerRule) }),
+  };
+  if (permissions.some((rule) => rule.action === "use"))
+    return { policy: { ...output, permissions: permissions.map(answerRule) } };
+  const grant: NativePolicy = {
+    id: policy.id,
+    assignee: reader.party,
+    assigner: subject,
+    permissions: [
+      {
+        type: "permission",
+        action: "use",
+        constraints: [
+          { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
+          { leftOperand: "dateTime", operator: "lteq", rightOperand: validUntil },
+        ],
+      },
+    ],
+  };
+  return { policy: { ...output, ...policyFromStore(policyDataset(grant), grant.id) } };
+}
+
+function acceptsConsentTerms(
+  consent: SubjectQueryConsent,
+  validated: boolean,
+  actor: string,
+): boolean {
   const { terms, purpose, reader } = consent;
   const assignee = terms.policy.assignee;
+  if (
+    !validated &&
+    [terms.policy.permissions, terms.policy.prohibitions, terms.policy.obligations].some((rules) =>
+      rules?.some((rule) => rule.constraints?.some((c) => c.datatype !== undefined)),
+    )
+  )
+    return false;
   return (
-    (!assignee || assignee === reader.party) &&
-    !unsupportedTerms(terms as ItemTerms) &&
+    (!assignee || assignee === reader.party || (validated && assignee === actor)) &&
+    (validated || !unsupportedTerms(terms as ItemTerms)) &&
     acceptsOfferedTerms(terms as ItemTerms, [purpose]) &&
     (terms.policy.permissions ?? []).every(
       (rule) =>
-        (!rule.assignee || rule.assignee === reader.party) &&
+        (!rule.assignee ||
+          rule.assignee === reader.party ||
+          (validated && rule.assignee === actor)) &&
         (rule.action === "use" ||
+          (validated &&
+            ["derive", "aggregate", "http://www.w3.org/ns/odrl/2/derive"].includes(rule.action)) ||
           rule.action === "read" ||
           (rule.action === "distribute" &&
             rule.constraints?.some((constraint) => {

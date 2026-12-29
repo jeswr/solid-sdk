@@ -85,6 +85,7 @@ export {
   type OutboundMessage,
   type RecordAuditResult,
   type StepResult,
+  UnsupportedHostAgreementVersion,
 } from "./runtime/agent.js";
 export type * from "./runtime/operations.js";
 export { Ledger as PaymentLedger } from "./settlement/ledger.js";

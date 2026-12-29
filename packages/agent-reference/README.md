@@ -232,9 +232,11 @@ completes a plain invocation. Under an agreement it fulfils only the outstanding
 The conversation's idle limit governs when a reply can be proposed, and a replacement
 challenge may impose a shorter deadline. When the disclosure check asks the principal,
 approval binds the whole held document. Approval must arrive within the held document's
-validity window. A proposal that needs action-level approval returns `approval-required`
-without creating an approval request. Combined action and document approval is tracked in
-sst-ans.116.
+validity window. When the mandate permits the action only with the principal's own approval,
+the principal gets one question for the action and the document. It shows the exact text, the
+recipient and each rule that asks, and one yes releases that one reply. A payment, a bound
+effect, a rule with named approvers or an exceeded limit still returns `approval-required`
+without creating an approval request.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 
@@ -679,8 +681,10 @@ and `vocab/answerable-stores.shacl.ttl`. The separately pinned
 `vocab/context/store-v1.1.jsonld` context is for display. It imports
 `vocab/context/store-v1.jsonld`, which is unchanged so that views written before it read the
 same, and adds the gate attribution terms (awp's `recordAction` is `recordActionId` there,
-because store/v1 protects `recordAction` as `odrl:action`). Both are pinned by SHA-256 in
-`src/wire/store-contexts.ts`; changing a definition needs a new version. Gate rows record
+because store/v1 protects `recordAction` as `odrl:action`). `vocab/context/store-v1.2.jsonld`
+adds the terms of a counted run of refusals and is used only for a view that has them. All three
+are pinned by SHA-256 in `src/wire/store-contexts.ts`; changing a definition needs a new
+version. Gate rows record
 the clause (`recordRule`) apart from the rule or policy applied (`recordAppliedRule` when it
 is an IRI, `recordAppliedRuleId` otherwise), what their digest is a digest of
 (`recordDigestBasis`), the one statement a check is about when it is not about the whole message

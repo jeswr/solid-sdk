@@ -68,6 +68,12 @@ import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
+  /** The profile selection that governed this delivery, fixed across restarts. */
+  readonly usageControl?: {
+    readonly configuration: string;
+    readonly version: string;
+    readonly vocabularies: readonly string[];
+  };
   readonly digest: string;
   /** Digest of the received wire bytes for replay budgeting. */
   readonly wireDigest?: string;
@@ -112,6 +118,13 @@ export interface OutboxEntry {
   readonly approval?: string;
   /** The digest of the message that this approval let go: its content and its recipient. */
   readonly approvedMessage?: string;
+  /** The exact held prose release, with its action rule when that also needed a yes. */
+  readonly heldRelease?: {
+    readonly intent: ActionIntent;
+    readonly rule?: string;
+    readonly ruleText?: string;
+    readonly ruleDigest?: string;
+  };
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
@@ -150,6 +163,7 @@ export interface EffectState {
   readonly conversation: Iri;
   readonly basis: Iri;
   readonly params: Json;
+  readonly erasedParamsDigest?: string;
   readonly intentDigest: string;
   /** Parties whose identities or authority were checked before executing this effect. */
   readonly authorities?: readonly Iri[];
@@ -247,6 +261,8 @@ export interface ConfigurationHold {
   readonly binding?: string;
   readonly admissionReceipt?: string;
   readonly settlement?: boolean;
+  /** Verified delivery identity retained until the principal answers a settlement question. */
+  readonly settlementReplay?: { key: string; entry: SeenEntry };
   readonly messageId: Iri;
   readonly expiresAt: string;
 }
@@ -277,12 +293,28 @@ export interface RuntimeState {
       direction: "in" | "out";
       conversation: string;
       digest: string;
-      jws: string;
+      /** A deletion leaves only the message metadata and proof digest. */
+      jws?: string;
+      proofDigest?: string;
+      kind?: string;
       /** Local recording time and digest of the original envelope bytes. */
       recordedAt?: string;
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
+      /** A verified answer to an acceptance, even after the conversation is compacted. */
+      /** The first final decision on this offer, checkpointed before release. */
+      requestPurpose?: Iri;
+      performancePending?: boolean;
+      settledAccept?: Iri;
+      settledDigest?: string;
+      settledWire?: string;
+      settledConfiguration?: string;
+      settledUsage?: string;
+      settledUntil?: string;
+      refusalReason?: import("../core/types.js").ReasonCode;
+      answer?: Iri;
+      acceptanceReceipt?: boolean;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;

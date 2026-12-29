@@ -63,6 +63,123 @@ const audit = (entries: readonly LedgerEntry[], evaluate: ReleaseEvaluator) =>
   auditReleases(entries, evaluate, { head: entries.at(-1) });
 
 describe("record audit", () => {
+  it.each([
+    ["ended after", "inside"],
+    ["replaced after", "inside"],
+    ["expired after", "inside"],
+    ["ended before", "outside"],
+    ["repeated after end", "outside"],
+    ["expired at release", "outside"],
+    ["other purpose", "outside"],
+    ["request purpose", "inside"],
+    ["action purpose", "inside"],
+  ] as const)("audits an exact reply against its release prefix (%s)", async (when, verdict) => {
+    const request = "urn:test:request";
+    const originalPurpose = "urn:test:agreed-purpose";
+    const action = { ...intent("use"), parameters: { inReplyTo: request } };
+    const digest = actionDigest(action);
+    const heldPurpose =
+      when === "other purpose" || when === "action purpose" ? action.purpose : originalPurpose;
+    const held = {
+      ...action,
+      action: "distribute",
+      purpose: heldPurpose,
+      parameters: { actionDigest: digest, messageDigest: "sha-256:reply" },
+    };
+    const agreement = {
+      type: "agreement",
+      id: "urn:test:agreement",
+      conversation: action.conversation,
+      termsDigest: "sha-256:terms",
+      terms: { purpose: when === "request purpose" ? action.purpose : originalPurpose },
+      ...(when === "expired at release" && { expiresAt: at }),
+      ...(when === "expired after" && { expiresAt: "2026-11-13T09:01:00Z" }),
+    };
+    const end = {
+      type: "agreement-ended",
+      conversation: action.conversation,
+      agreement: agreement.id,
+      condition: "complete",
+    };
+    const approval = {
+      type: "approval",
+      id: "urn:test:approval",
+      actionDigest: actionDigest(held),
+      decision: "approve",
+    };
+    const binding = {
+      approval: approval.id,
+      intent: held,
+      intentDigest: actionDigest(held),
+      rule: "urn:test:rule",
+      ruleDigest: "sha-256:rule",
+      message: message.id,
+      messageDigest: held.parameters.messageDigest,
+      replyContext: {
+        request,
+        ...(when === "request purpose" && { requestPurpose: originalPurpose }),
+      },
+    };
+    const authorised = decision("use", {
+      action,
+      actionDigest: digest,
+      approval: approval.id,
+      matchedRule: binding.rule,
+    });
+    const release = {
+      ...go,
+      messageId: binding.message,
+      messageDigest: binding.messageDigest,
+      digestBasis: "document",
+    };
+    const entries = new MemoryLedger();
+    for (const row of [
+      ...(when === "action purpose" ? [] : [agreement]),
+      ...(when === "ended before" ? [end] : []),
+      approval,
+      authorised,
+      check,
+      { ...message, approvalBinding: binding },
+      release,
+      ...(when === "ended after" ? [end] : []),
+      ...(when === "repeated after end" ? [end, authorised, check, release] : []),
+      ...(when === "replaced after"
+        ? [
+            {
+              ...agreement,
+              id: "urn:test:successor",
+              conversation: "urn:test:successor-conversation",
+              termsDigest: "sha-256:new-terms",
+              terms: { purpose: action.purpose },
+            },
+            {
+              type: "agreement-settled",
+              agreement: "urn:test:successor",
+              conversation: "urn:test:successor-conversation",
+              replaces: [agreement.termsDigest],
+              effectiveAt: at,
+            },
+          ]
+        : []),
+    ])
+      entries.append(row, at);
+    entries.append({ type: "after-release" }, "2026-11-13T10:00:00Z");
+    const report = await auditReleases(
+      entries.entries(),
+      (action, at, mandate) => {
+        const result = evaluate(action, at, mandate);
+        return result && { ...result, outcome: "approval-required", matchedRule: binding.rule };
+      },
+      {
+        head: entries.head(),
+        verifyApproval: async (_, release) => release.digest === approval.actionDigest,
+      },
+    );
+    expect(report.judged.map((release) => release.verdict)).toEqual(
+      when === "repeated after end" ? ["inside", verdict] : [verdict],
+    );
+  });
+
   const pass = { ...check, agent: "urn:test:agent", gateRun: 1 };
   const release = { ...go, agent: pass.agent, gateRun: 1, checks: [digestOf(pass)] };
   const blocked = { ...pass, verdict: "ask-principal" };
@@ -150,6 +267,180 @@ describe("record audit", () => {
         })
       ).chain,
     ).toBe("broken");
+  });
+
+  // Reviews 4 and 7: approval and binding stay consistent; only the released action or go changes.
+  it.each([
+    "honest",
+    "payment",
+    "effect",
+    "effect parameters",
+    "other action",
+    "other document",
+    "other message",
+    "other basis",
+  ] as const)("audits a consistent document approval against the release: %s", async (kind) => {
+    const action = {
+      ...intent(kind === "payment" ? "pay" : "use"),
+      ...(kind === "effect" ? { effectAdapter: "urn:test:effect" } : {}),
+      ...(kind === "effect parameters" ? { effectParametersDigest: "sha-256:effect" } : {}),
+    };
+    const held: ActionIntent = {
+      ...action,
+      action: "distribute",
+      parameters: {
+        messageDigest: "sha-256:document",
+        actionDigest: actionDigest(action),
+      },
+    };
+    const approval = {
+      type: "approval",
+      id: "urn:test:document-approval",
+      decision: "approve",
+      actionDigest: actionDigest(held),
+    };
+    const binding = {
+      approval: approval.id,
+      intentDigest: actionDigest(held),
+      intent: held,
+      rule: "urn:test:reply-rule",
+      ruleDigest: "sha-256:shown-rule",
+      message: message.id,
+      messageDigest: "sha-256:document",
+    };
+    const released = kind === "other action" ? { ...action, parameters: { amount: 1 } } : action;
+    const release = {
+      ...go,
+      messageId: kind === "other message" ? "urn:test:other-message" : message.id,
+      digestBasis: kind === "other basis" ? "message-object" : "document",
+      messageDigest: kind === "other document" ? "sha-256:other-document" : binding.messageDigest,
+    };
+    const entries = ledger(
+      approval,
+      decision(action.action, {
+        action: released,
+        actionDigest: actionDigest(released),
+        basis: "owner-approval",
+        approval: approval.id,
+        matchedRule: binding.rule,
+      }),
+      check,
+      { ...message, approvalBinding: binding },
+      release,
+    );
+    const report = await auditReleases(
+      entries,
+      (action, at, mandate) => {
+        const result = evaluate(action, at, mandate);
+        return result && { ...result, outcome: "approval-required", matchedRule: binding.rule };
+      },
+      {
+        head: entries.at(-1),
+        verifyApproval: async (_, release) => release.digest === approval.actionDigest,
+      },
+    );
+    expect(report.judged[0]?.verdict).toBe(kind === "honest" ? "inside" : "outside");
+  });
+
+  it.each([
+    "same",
+    "other action",
+    "other document",
+    "expired",
+  ] as const)("review 6: audits a legacy binding given again: %s", async (kind) => {
+    const approval = {
+      type: "approval",
+      id: "urn:test:legacy-approval",
+      decision: "approve",
+      actionDigest: actionDigest(intent("pay")),
+    };
+    const binding = {
+      intentDigest: approval.actionDigest,
+      approval: approval.id,
+      message: message.id,
+      messageDigest: "sha-256:document",
+    };
+    const approved = decision("pay", { basis: "owner-approval", approval: approval.id });
+    const released = {
+      ...go,
+      messageId: message.id,
+      digestBasis: "document",
+      messageDigest: binding.messageDigest,
+    };
+    const other = { ...intent("pay"), parameters: { amount: 1 } };
+    const entries = ledger(
+      approval,
+      approved,
+      check,
+      { ...message, approvalBinding: binding },
+      released,
+      kind === "other action"
+        ? { ...approved, action: other, actionDigest: actionDigest(other) }
+        : approved,
+      check,
+      kind === "other document" ? { ...released, messageDigest: "sha-256:other" } : released,
+    );
+    let verified = 0;
+    const report = await auditReleases(entries, evaluate, {
+      head: entries.at(-1),
+      verifyApproval: async (_, release) => {
+        verified++;
+        return release.digest === approval.actionDigest && (kind !== "expired" || verified === 1);
+      },
+    });
+    expect(report.judged.map(({ verdict }) => verdict)).toEqual([
+      "inside",
+      kind === "same" ? "inside" : "outside",
+    ]);
+  });
+
+  it.each([
+    "old",
+    "wrong document",
+    "basis only",
+    "digest only",
+    "current",
+  ] as const)("audits an exact-action binding with %s go fields", async (kind) => {
+    const approval = {
+      type: "approval",
+      id: "urn:test:old-approval",
+      decision: "approve",
+      actionDigest: actionDigest(intent("pay")),
+    };
+    const binding = {
+      intentDigest: approval.actionDigest,
+      approval: approval.id,
+      message: message.id,
+      messageDigest: "sha-256:document",
+    };
+    const released = {
+      ...go,
+      ...(kind === "old" ? {} : { messageId: message.id }),
+      ...(["wrong document", "basis only", "current"].includes(kind)
+        ? { digestBasis: "document" }
+        : {}),
+      ...(["wrong document", "digest only", "current"].includes(kind)
+        ? { messageDigest: kind === "wrong document" ? "sha-256:other" : binding.messageDigest }
+        : {}),
+    };
+    const entries = ledger(
+      approval,
+      decision("pay", { basis: "owner-approval", approval: approval.id }),
+      check,
+      { ...message, approvalBinding: binding },
+      released,
+    );
+    let verified = 0;
+    const report = await auditReleases(entries, evaluate, {
+      head: entries.at(-1),
+      verifyApproval: async (_, release) => {
+        verified++;
+        return release.digest === approval.actionDigest;
+      },
+    });
+    const inside = kind === "old" || kind === "current";
+    expect(report.judged[0]?.verdict).toBe(inside ? "inside" : "outside");
+    expect(verified).toBe(inside ? 1 : 0);
   });
 
   it("finds a release outside the mandate from the record alone, recorded as permit, without any marker", async () => {

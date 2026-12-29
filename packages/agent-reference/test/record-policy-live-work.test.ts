@@ -128,12 +128,78 @@ it.each([
   await runtime.removeExpiredRecord();
   expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
   expect(Object.values(runtime.pendingTrustRequests())).not.toContainEqual(hold);
+  expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "question-dropped",
+      conversation: hold.message.conversation,
+      actionDigest: hold.digest,
+      reason: "expired",
+      expiresAt: new Date(start + lifetime).toISOString(),
+    }),
+  );
   f.advance(30 * day - 1);
   await runtime.removeExpiredRecord();
   expect(ledger.entries()).toContainEqual(request);
   f.advance(1);
   await runtime.removeExpiredRecord();
   expect(ledger.entries()).not.toContainEqual(request);
+});
+
+it("records the actual deadline on a late sweep and refuses the late answer once", async () => {
+  const f = await controlsFixture(true, false);
+  const runtime = await f.make({ recordPolicy });
+  const held = await runtime.receive(await f.signed(1));
+  const digest = required(held.pendingApproval).actionDigest;
+  const expiresAt = required(runtime.workHoldingRecord()[0]?.end);
+  f.advance(31 * day);
+  const answer = await f.cast.approval("receiver", digest, required(held.conversation));
+  expect(await runtime.preflightApproval(answer)).toEqual({ ok: false, reason: "expired" });
+  await runtime.removeExpiredRecord();
+  expect(await runtime.submitApproval(answer)).toMatchObject({ reason: "expired", outbound: [] });
+  await runtime.removeExpiredRecord();
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "question-dropped")).toEqual([
+    expect.objectContaining({
+      actionDigest: digest,
+      expiresAt,
+      reason: "expired",
+      at: f.now().toISOString(),
+    }),
+  ]);
+  expect(rows.filter((r) => r.type === "approval")).toEqual([
+    expect.objectContaining({ decision: "timeout" }),
+  ]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("ends just the expired question selected by digest before sweeping the rest", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    recordPolicy,
+    gates: {
+      purposes: { "urn:purpose:fictional-catalogue": [] },
+      trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+    },
+  });
+  const first = f.message(1);
+  const second = { ...f.message(2), conversation: first.conversation };
+  for (const message of [first, second]) await runtime.receive(await craftSigned(f.peer, message));
+  const [one, two] = Object.values(runtime.pendingTrustRequests());
+  const digest = required(one).digest;
+  f.advance(2 * 3600_000);
+  runtime["dropQuestions"]("expired", first.conversation, true, digest);
+  expect(Object.values(runtime.pendingTrustRequests())).toEqual([two]);
+  const drops = () =>
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter((r) => r.type === "question-dropped");
+  expect(drops()).toEqual([
+    expect.objectContaining({ actionDigest: digest, expiresAt: first.expiresAt }),
+  ]);
+  await runtime.removeExpiredRecord();
+  expect(drops().map(({ actionDigest }) => actionDigest)).toEqual([digest, required(two).digest]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
 it("lets an operator's withdrawal end an unanswered action", async () => {
