@@ -74,6 +74,7 @@ import {
   evaluateDelegated,
   ODRL_ACTIONS,
   parsePolicy,
+  policyInstantMilliseconds,
   policyToRdf,
 } from "@jeswr/solid-odrl";
 import type {
@@ -667,8 +668,8 @@ function temporal(c: OdrlConstraint): boolean {
   return c.leftOperand === "dateTime" || c.datatype === XSD_DATE_TIME || c.datatype === XSD_DATE;
 }
 
-/** An XSD date, optionally zoned; `Date.parse` reads a bare date as UTC midnight. */
-const XSD_DATE_LEXICAL = /^(-?\d{4,})-(\d{2})-(\d{2})(Z|[+-]\d{2}:\d{2})?$/;
+/** This profile admits only explicit UTC day boundaries. */
+const UTC_DATE = /^\d{4}-\d{2}-\d{2}Z$/;
 
 /**
  * Operators under which a whole-day `xsd:date` bound read as its UTC midnight
@@ -687,15 +688,7 @@ function temporalOperand(value: unknown, c: OdrlConstraint): boolean {
   if (exactInstant(value)) return true;
   if (c.datatype !== XSD_DATE || typeof value !== "string") return false;
   if (!DATE_BOUND_OPERATORS.has(c.operator)) return false;
-  const m = XSD_DATE_LEXICAL.exec(value);
-  // `Date.parse` reads a bare or `Z` date but not one with an offset, which the
-  // evaluator would then compare as text.
-  return (
-    m !== null &&
-    (m[4] === undefined || m[4] === "Z") &&
-    zonedDateTime(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`) &&
-    Number.isFinite(Date.parse(value))
-  );
+  return UTC_DATE.test(value) && Number.isFinite(policyInstantMilliseconds(value));
 }
 
 /** solid-odrl's own number test: a finite number, or a non-blank string that reads as one. */
@@ -820,7 +813,7 @@ function unresolvedProhibition(
           ? now.toISOString()
           : undefined;
       if (value === undefined || typeof value === "boolean") return false;
-      if (temporal(c)) return Number.isFinite(Date.parse(String(value)));
+      if (temporal(c)) return Number.isFinite(policyInstantMilliseconds(value));
       return !numericConstraint(c) || numeric(value);
     };
     const suspects = (policy.prohibitions ?? [])

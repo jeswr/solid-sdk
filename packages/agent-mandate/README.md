@@ -73,6 +73,9 @@ anywhere in a mandate sends every intent under that mandate to confirmation, and
 grants or silently lifts a prohibition. `Intent.attributes` is trusted executor context, including duty-discharge
 flags; it must not be copied from model assertions.
 
+Policy dates and times require a zone. An `xsd:date` means midnight in its stated
+zone. Use `Z` or an explicit offset, and keep dateTime precision to milliseconds.
+
 Typed decimal values must retain their decimal identity through the evaluator's `Number`
 conversion; insignificant zeros and exponent formatting do not change that identity.
 Date-time operands must have millisecond precision (additional trailing zeros are accepted).

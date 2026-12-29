@@ -1,6 +1,12 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { evaluate, type OdrlConstraint, type OdrlPolicy, OPERATOR_IRI } from "@jeswr/solid-odrl";
+import {
+  evaluate,
+  type OdrlConstraint,
+  type OdrlPolicy,
+  OPERATOR_IRI,
+  policyInstantMilliseconds,
+} from "@jeswr/solid-odrl";
 import { SPECIAL_CATEGORIES } from "./categories.js";
 import type { Nanopublication } from "./model.js";
 import { dateTime, iri, NS } from "./rdf.js";
@@ -41,12 +47,11 @@ function evaluableConstraint(constraint: OdrlConstraint): boolean {
   return rights.every((value) => {
     if (typeof value !== "string" || value.length === 0) return false;
     if (leftOperand === "purpose") return true;
-    // The delegated evaluator uses Date.parse and compares milliseconds only.
-    // Deny unsupported precision before it can erase a prohibition's boundary.
+    // The memory policy profile allows only millisecond precision.
     if (/\.\d{4}/.test(value)) return false;
     try {
       dateTime(value);
-      return Number.isFinite(Date.parse(value));
+      return Number.isFinite(policyInstantMilliseconds(value));
     } catch {
       return false;
     }

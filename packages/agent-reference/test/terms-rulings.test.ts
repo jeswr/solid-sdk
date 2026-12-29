@@ -10,6 +10,7 @@ import { runScenario } from "../src/engine/run.js";
 import { factProvenance, GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { acceptsOfferedTerms, evaluateItemTerms } from "../src/gates/quality.js";
+import { translateTerms, withinTerms } from "../src/mechanisms/access-translation.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TrustResolver } from "../src/trust/resolver.js";
@@ -25,6 +26,62 @@ const need = {
 const base = (): ItemTerms => ({
   policy: { id: "urn:test:terms", permissions: [{ type: "permission", action: "use" }] },
 });
+it.each([
+  "2027-01-01",
+  "2027-01-01T00:00:00",
+])("cannot decide terms on %s without a zone", (rightOperand) => {
+  const policy = base().policy;
+  const constraints = [{ leftOperand: "dateTime", operator: "lt", rightOperand }] as const;
+  const permission = { type: "permission", action: "use", constraints } as const;
+  expect(
+    evaluateItemTerms({ policy: { ...policy, permissions: [permission] } }, need).verdict,
+  ).not.toBe("pass");
+  const prohibition = {
+    ...permission,
+    type: "prohibition",
+    constraints: [{ ...constraints[0], operator: "gt" }],
+  } as const;
+  expect(
+    evaluateItemTerms({ policy: { ...policy, prohibitions: [prohibition] } }, need),
+  ).toMatchObject({
+    verdict: "indeterminate",
+    reason: "indeterminate-policy",
+  });
+});
+
+it("does not translate a mandate with a local deadline into a read grant", () => {
+  const item = need.target;
+  const grant = { id: "urn:test:grant", assignee: need.agent };
+  const permission = (target: string) =>
+    ({ id: target + ":read", type: "permission", action: "read", target }) as const;
+  const terms = {
+    supplier: { id: "urn:test:supplier", assignee: need.agent, permissions: [permission(item)] },
+    grant: { ...grant, permissions: [permission(grant.id + "#evidence")] },
+    mandate: permission(item),
+    mandateTarget: item,
+    item,
+    resource: item,
+    agent: need.agent,
+    recipient: need.agent,
+    purpose: need.purpose,
+    at,
+    until: "2026-12-01T00:00:00Z",
+  };
+  const rule = translateTerms(terms).rule;
+  expect(rule).toBeDefined();
+  const local = {
+    ...terms,
+    mandate: {
+      ...terms.mandate,
+      constraints: [
+        { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01T00:00:00" },
+      ],
+    },
+  } as const;
+  expect(translateTerms(local).rule).toBeUndefined();
+  expect(withinTerms(rule!, local)).toBe(false);
+});
+
 it("never turns unknown permissions, prohibitions, constraints or duties into permission, including inherited policies", () => {
   for (const action of ["training", "profile-person", "resell-insights"]) {
     for (const kind of ["permissions", "prohibitions", "obligations"] as const) {

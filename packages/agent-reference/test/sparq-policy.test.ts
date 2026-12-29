@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 import { expect, it, vi } from "vitest";
+import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { SPARQ_DECIDE_API, sparqPolicyEngine } from "../src/mechanisms/sparq-policy.js";
 
 const { decide } = vi.hoisted(() => ({ decide: vi.fn<() => unknown[]>() }));
@@ -15,6 +16,44 @@ vi.mock("child_process", () => ({
     }),
   }),
 }));
+
+it.each([
+  "2027-01-01",
+  "2027-01-01T00:00:00",
+])("blocks a permission duty or policy obligation with an unreadable boundary %s", (rightOperand) => {
+  const request = {
+    agent: "urn:actor",
+    action: "read",
+    target: "urn:target",
+    at: "2026-11-13T09:00:00Z",
+  };
+  const permission = { id: "urn:rule:permit", type: "permission", action: "read" } as const;
+  const policy = { id: "urn:policy", type: "Set", permissions: [permission] } as const;
+  const duty = {
+    action: "inform",
+    constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+  } as const;
+  decide.mockClear();
+  for (const engine of [solidOdrlEngine, sparqPolicyEngine({ binary: "/fictional/decide" })]) {
+    for (const rules of [
+      { permissions: [permission, { ...permission, id: "urn:other", duties: [duty] }] },
+      { obligations: [duty] },
+    ]) {
+      expect(engine.evaluate({ ...policy, ...rules }, request)).toEqual({
+        effect: "indeterminate",
+        reason: "unreadable policy time",
+      });
+    }
+  }
+  expect(decide).not.toHaveBeenCalled();
+  decide.mockReturnValue([permission.id]);
+  const unrelated = { ...permission, id: "urn:other", target: "urn:unrelated", duties: [duty] };
+  for (const engine of [solidOdrlEngine, sparqPolicyEngine({ binary: "/fictional/decide" })]) {
+    expect(
+      engine.evaluate({ ...policy, permissions: [permission, unrelated] }, request).effect,
+    ).toBe("permit");
+  }
+});
 
 it("permits only when the evaluator's rule ID identifies one permission in the evaluated policy", () => {
   decide.mockReturnValue(["urn:rule:permit"]);
@@ -52,6 +91,24 @@ it("permits only when the evaluator's rule ID identifies one permission in the e
       request,
     ),
   ).toMatchObject({ effect: "indeterminate" });
+
+  for (const rightOperand of ["2027-01-01", "2027-01-01T00:00:00"]) {
+    const timed = {
+      ...permission,
+      constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+    } as const;
+    expect(engine.evaluate({ ...policy, permissions: [timed] }, request).effect).not.toBe("permit");
+    expect(
+      engine.evaluate(
+        {
+          ...policy,
+          permissions: [permission],
+          prohibitions: [{ ...timed, type: "prohibition" }],
+        },
+        request,
+      ).effect,
+    ).toBe("indeterminate");
+  }
 
   const second = { ...permission, id: "urn:rule:second" };
   const evaluated = { ...policy, permissions: [permission, second] };

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6
-import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
+import { type OdrlPolicy, type OdrlRule, policyInstantMilliseconds } from "@jeswr/solid-odrl";
 import { z } from "zod";
 import { isoDateTime } from "../core/schema.js";
 import type { AccessMode } from "../model/solid-storage.js";
@@ -40,9 +40,9 @@ function scopeMatches(rule: OdrlRule, terms: TranslationTerms, target: string): 
   if (!readable.has(rule.action) || rule.target !== target) return false;
   return (rule.constraints ?? []).every(({ leftOperand, operator, rightOperand }) => {
     if (leftOperand === "dateTime") {
-      const instant = typeof rightOperand === "string" ? Date.parse(rightOperand) : NaN;
+      const instant = policyInstantMilliseconds(rightOperand);
       if (!Number.isFinite(instant)) return false;
-      const now = Date.parse(terms.at);
+      const now = policyInstantMilliseconds(terms.at);
       if (operator === "lt" || operator === "lteq") return now < instant;
       if (operator === "gt") return now > instant;
       return operator === "gteq" && now >= instant;
@@ -68,6 +68,7 @@ function governingPermissions(t: TranslationTerms) {
     [t.supplier, t.item],
     [t.grant, grantTarget],
   ] as const;
+  if (!(policyInstantMilliseconds(t.until) > policyInstantMilliseconds(t.at))) return undefined;
   if (t.grant.assignee !== t.recipient || !scopeMatches(t.mandate, t, t.mandateTarget))
     return undefined;
   const groups = policies.map(([policy, target]) => {
@@ -90,11 +91,11 @@ function governingPermissions(t: TranslationTerms) {
 }
 
 function endOf(t: TranslationTerms, permissions: readonly OdrlRule[]): string {
-  let end = Date.parse(t.until);
+  let end = policyInstantMilliseconds(t.until);
   for (const rule of [...permissions, t.mandate])
     for (const c of rule.constraints ?? [])
       if (c.leftOperand === "dateTime" && (c.operator === "lt" || c.operator === "lteq"))
-        end = Math.min(end, Date.parse(String(c.rightOperand)));
+        end = Math.min(end, policyInstantMilliseconds(c.rightOperand));
   return new Date(end).toISOString();
 }
 
@@ -144,7 +145,7 @@ export function withinTerms(rule: TranslatedRule, t: TranslationTerms): boolean 
     ruleShape.safeParse(rule).success &&
     rule.resource === t.resource &&
     rule.agent === t.agent &&
-    Date.parse(rule.until) > Date.parse(t.at) &&
+    Date.parse(rule.until) > policyInstantMilliseconds(t.at) &&
     Date.parse(rule.until) <= Date.parse(endOf(t, groups.flat())) &&
     permitsReadPeriod(t, rule.until) &&
     groups.every((group) => group.some((r) => r.id && rule.policies.includes(r.id))) &&

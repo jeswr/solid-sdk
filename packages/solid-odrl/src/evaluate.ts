@@ -40,7 +40,7 @@
 //     unsatisfied conjunct) can rule it out; unavailable evidence cannot grant.
 
 import { safeIri } from "@jeswr/rdf-serialize";
-import { compareInstants } from "./instant.js";
+import { compareInstants, missingZone } from "./instant.js";
 import type {
   ActiveDuty,
   Decision,
@@ -114,6 +114,21 @@ function evaluateStandard(
   const duties = collectDuties(policy, matchedPermissionRules, request, now, options);
 
   // --- resolve the decision -------------------------------------------------
+  // An unreadable boundary cannot make a duty optional, even under odrl:perm.
+  const unreadableDuty = (duty: OdrlDuty) => duty.constraints?.some(unreadablePolicyTime);
+  if (
+    policy.obligations?.some(unreadableDuty) ||
+    matchedPermissionRules.some((rule) => rule.duties?.some(unreadableDuty))
+  )
+    return result(
+      "deny",
+      "An active duty has an unreadable time constraint.",
+      matchedPermissions,
+      matchedProhibitions,
+      duties,
+      conflict,
+    );
+
   if (
     statuses.includes(undefined) ||
     (statuses.includes("unsupplied") && !(hasPermit && policy.conflict === "perm"))
@@ -469,6 +484,7 @@ export function constraintStatus(
       return undefined;
     }
   }
+  if (unreadablePolicyTime(c)) return undefined;
   if (supplied === undefined) return "unsupplied";
   return compare(supplied, c, side);
 }
@@ -591,10 +607,17 @@ function cmp3<T extends string | number>(a: T, b: T): number {
 }
 
 /** Whether the constraint compares instants (by its left operand or its datatype). */
-function isTemporal(c: OdrlConstraint): boolean {
+type TemporalOperand = Pick<OdrlConstraint, "datatype" | "rightOperand"> & { leftOperand: string };
+
+function isTemporal(c: TemporalOperand): boolean {
   return (
     c.leftOperand === "dateTime" || c.datatype === `${XSD}dateTime` || c.datatype === `${XSD}date`
   );
+}
+
+/** A policy boundary without a readable instant cannot be overridden by a permission. */
+export function unreadablePolicyTime(c: TemporalOperand): boolean {
+  return isTemporal(c) && asArray(c.rightOperand).some(missingZone);
 }
 
 /** The XSD numeric datatypes. */

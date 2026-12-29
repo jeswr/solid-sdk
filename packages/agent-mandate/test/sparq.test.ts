@@ -666,10 +666,10 @@ it.each([
   },
   {
     datatype: "date",
-    left: "2026-10-26",
-    right: "2026-10-26",
+    left: "2026-10-26Z",
+    right: "2026-10-26Z",
     type: "dateTime",
-    value: "2026-10-26",
+    value: "2026-10-26Z",
   },
   {
     datatype: "dateTime",
@@ -736,7 +736,7 @@ it.each([
     stdout: response(backend),
     status: 0,
   }));
-  const request = intent({ action: "read", attributes: { purpose: "2026-10-26" } });
+  const request = intent({ action: "read", attributes: { purpose: "2026-10-26Z" } });
   const p: Policy = {
     id: policy.id,
     permissions: [
@@ -747,7 +747,7 @@ it.each([
           {
             leftOperand: "purpose",
             operator: "eq",
-            rightOperand: "2026-10-26",
+            rightOperand: "2026-10-26Z",
             datatype: `${XSD}string`,
           },
         ],
@@ -761,7 +761,7 @@ it.each([
           {
             leftOperand: "purpose",
             operator: "eq",
-            rightOperand: "2026-10-26",
+            rightOperand: "2026-10-26Z",
             datatype: `${XSD}date`,
           },
         ],
@@ -774,7 +774,7 @@ it.each([
   expect(run).toHaveBeenCalledOnce();
   const doc = JSON.parse((run.mock.calls[0] as [string, ProcessOptions])[1].input);
   expect(doc.request.context).toEqual([
-    { leftOperand: `${ODRL}purpose`, value: { type: "dateTime", value: "2026-10-26" } },
+    { leftOperand: `${ODRL}purpose`, value: { type: "dateTime", value: "2026-10-26Z" } },
   ]);
   const store = await parseRdf(doc.policy.text, "text/turtle");
   const lowered = node(store, "urn:example:sparq-envelope")
@@ -806,7 +806,7 @@ it.each([
         constraints: ["string", "date"].map((datatype) => ({
           leftOperand: "purpose",
           operator: "eq",
-          rightOperand: "2026-10-26",
+          rightOperand: "2026-10-26Z",
           datatype: `${XSD}${datatype}`,
         })),
       },
@@ -821,7 +821,7 @@ it.each([
   };
   const request = intent({
     action: "read",
-    attributes: { purpose: "2026-10-26", count: matches ? 2 : 1 },
+    attributes: { purpose: "2026-10-26Z", count: matches ? 2 : 1 },
   });
   expect(await sparqPolicyEngine({ binary: "test", run }).evaluate(p, request)).toEqual({
     effect: matches ? "prohibited" : "indeterminate",
@@ -841,7 +841,7 @@ it.each([
     (datatype) => ({
       leftOperand: "purpose",
       operator: "eq",
-      rightOperand: datatype === "date" ? "2026-10-26" : "other",
+      rightOperand: datatype === "date" ? "2026-10-26Z" : "other",
       datatype: `${XSD}${datatype}`,
     }),
   );
@@ -861,7 +861,7 @@ it.each([
       constraints: [c],
     })),
   };
-  const request = intent({ action: "read", attributes: { purpose: "2026-10-26" } });
+  const request = intent({ action: "read", attributes: { purpose: "2026-10-26Z" } });
   expect(await sparqPolicyEngine({ binary: "test", run }).evaluate(p, request)).toEqual({
     effect: "prohibited",
   });
@@ -900,14 +900,14 @@ it("skips an internally conflicting prohibition and retains an independent prohi
             constraints: ["string", "date"].map((datatype) => ({
               leftOperand: "purpose",
               operator: "eq",
-              rightOperand: "2026-10-26",
+              rightOperand: "2026-10-26Z",
               datatype: `${XSD}${datatype}`,
             })),
           },
           { type: "prohibition", action: "read" },
         ],
       },
-      intent({ action: "read", attributes: { purpose: "2026-10-26" } }),
+      intent({ action: "read", attributes: { purpose: "2026-10-26Z" } }),
     ),
   ).toEqual({ effect: "prohibited" });
   expect(run).toHaveBeenCalledOnce();
@@ -922,14 +922,14 @@ const fallbackPolicy = (prohibitions: readonly Rule[]): Policy => ({
       constraints: ["string", "date"].map((datatype) => ({
         leftOperand: "purpose",
         operator: "eq",
-        rightOperand: "2026-10-26",
+        rightOperand: "2026-10-26Z",
         datatype: `${XSD}${datatype}`,
       })),
     },
   ],
   prohibitions,
 });
-const fallbackRequest = intent({ action: "read", attributes: { purpose: "2026-10-26" } });
+const fallbackRequest = intent({ action: "read", attributes: { purpose: "2026-10-26Z" } });
 const fallbackProhibitions: Rule[] = ["string", "date", "string"].map((datatype) => ({
   type: "prohibition",
   action: "read",
@@ -937,7 +937,7 @@ const fallbackProhibitions: Rule[] = ["string", "date", "string"].map((datatype)
     {
       leftOperand: "purpose",
       operator: "eq",
-      rightOperand: "2026-10-26",
+      rightOperand: "2026-10-26Z",
       datatype: `${XSD}${datatype}`,
     },
   ],
@@ -1125,13 +1125,13 @@ it.each([
         constraints: ["string", "date"].map((datatype) => ({
           leftOperand: "purpose",
           operator: "eq",
-          rightOperand: "2026-10-26",
+          rightOperand: "2026-10-26Z",
           datatype: `${XSD}${datatype}`,
         })),
       },
     ],
   };
-  const request = intent({ action: "read", attributes: { purpose: "2026-10-26" } });
+  const request = intent({ action: "read", attributes: { purpose: "2026-10-26Z" } });
   const adapter = sparqPolicyEngine({ binary: "test", run });
   expect(await adapter.evaluate(p, request)).toEqual({ effect: "indeterminate" });
   expect(run).not.toHaveBeenCalled();
@@ -1209,7 +1209,7 @@ it.each<{
     constraint: {
       leftOperand: "dateTime",
       operator: "lt",
-      rightOperand: "2026-10-27",
+      rightOperand: "2026-10-27Z",
       datatype: `${XSD}date`,
     },
     datatype: `${XSD}date`,
@@ -1516,7 +1516,7 @@ it.each([
     left: "2026-10-26T12:00:00Z",
     datatype: "dateTime",
   },
-  { right: ["2026-10-26", "2026-10-27"], left: "2026-10-26", datatype: "date" },
+  { right: ["2026-10-26Z", "2026-10-27Z"], left: "2026-10-26Z", datatype: "date" },
 ])("rejects typed set comparisons that SPARQ cannot preserve: %j", async ({
   right,
   left,
@@ -1911,7 +1911,7 @@ it("types a definite prohibition independently of permissions in an unsupported 
           {
             leftOperand: "purpose",
             operator: "eq",
-            rightOperand: "2026-10-26",
+            rightOperand: "2026-10-26Z",
             datatype: `${XSD}string`,
           },
         ],
@@ -1925,14 +1925,14 @@ it("types a definite prohibition independently of permissions in an unsupported 
           {
             leftOperand: "purpose",
             operator: "eq",
-            rightOperand: "2026-10-26",
+            rightOperand: "2026-10-26Z",
             datatype: `${XSD}date`,
           },
         ],
       },
     ],
   };
-  const request = intent({ action: "read", attributes: { purpose: "2026-10-26" } });
+  const request = intent({ action: "read", attributes: { purpose: "2026-10-26Z" } });
   expect(await sparqPolicyEngine({ binary: "test", run }).evaluate(p, request)).toEqual({
     effect: "prohibited",
   });
@@ -1940,7 +1940,7 @@ it("types a definite prohibition independently of permissions in an unsupported 
   expect(
     doc.request.context.find((c: { leftOperand: string }) => c.leftOperand === `${ODRL}purpose`)
       .value,
-  ).toEqual({ type: "dateTime", value: "2026-10-26" });
+  ).toEqual({ type: "dateTime", value: "2026-10-26Z" });
   const store = await parseRdf(doc.policy.text, "text/turtle");
   expect(
     node(store, "urn:example:sparq-envelope")

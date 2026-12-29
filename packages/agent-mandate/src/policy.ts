@@ -12,6 +12,7 @@ import {
   type OdrlPolicy,
   type OdrlRule,
   OPERATORS,
+  policyInstantMilliseconds,
 } from "@jeswr/solid-odrl";
 import { validInstant } from "./instant.js";
 import {
@@ -103,13 +104,9 @@ function temporal(value: unknown, datatype: string): boolean {
   if (typeof value !== "string") return false;
   const pattern =
     datatype === `${XSD}date`
-      ? /^\d{4}-\d{2}-\d{2}$/
+      ? /^\d{4}-\d{2}-\d{2}(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/
       : /^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3}0*)?(?:Z|[+-](?:(?:0\d|1[0-3]):[0-5]\d|14:00))$/;
-  return (
-    pattern.test(value) &&
-    Number.isFinite(Date.parse(value)) &&
-    new Date(value.slice(0, 10)).toISOString().slice(0, 10) === value.slice(0, 10)
-  );
+  return pattern.test(value) && Number.isFinite(policyInstantMilliseconds(value));
 }
 
 /** Resolve scalar semantics once for validation and optional backend serialization. */

@@ -16,7 +16,7 @@ import { decodeAdapterJson } from "../wire/inspect.js";
  *   — a missing recipient stays missing context.
  * - Fail closed, no fallback: a missing binary, timeout, non-zero exit, oversized or
  *   unparsable output, or an unexpected protocol/evaluator identity is `indeterminate`.
- *   This engine never consults `@jeswr/solid-odrl`.
+ *   Both engines use the same policy time reader.
  * - Identity: every verdict carries the evaluator crate/version/function the binary reports.
  */
 
@@ -24,7 +24,12 @@ import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
 import { DataFactory, type Quad, type Term, Writer } from "n3";
 import { derivedUrn } from "../core/canonical.js";
 import { basename, spawnSync } from "../platform/index.js";
-import type { EngineRequest, EngineVerdict, PolicyEngine } from "./policy-engine.js";
+import {
+  type EngineRequest,
+  type EngineVerdict,
+  type PolicyEngine,
+  readablePolicy,
+} from "./policy-engine.js";
 
 const { namedNode, literal, quad, blankNode } = DataFactory;
 const ODRL = "http://www.w3.org/ns/odrl/2/";
@@ -223,6 +228,9 @@ export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number 
   return {
     id: `sparq-policy decide() via ${SPARQ_DECIDE_API} (${label})`,
     evaluate(policy, request) {
+      const readable = readablePolicy(policy, request);
+      if (!readable) return { effect: "indeterminate", reason: "unreadable policy time" };
+      policy = readable;
       let turtle: string;
       try {
         turtle = odrlPolicyToTurtle(policy, request.agent);

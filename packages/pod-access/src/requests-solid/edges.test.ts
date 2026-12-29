@@ -243,6 +243,10 @@ describe("protocol and RDF boundaries", () => {
     expect(project(ID, await graph(constraints), null).entry).toMatchObject({
       expiresAt: "2027-01-01T00:00:00Z",
     });
+    for (const value of ["2027-01-01", "2027-01-01T00:00:00"]) {
+      const local = constraints.replace("2027-01-01T00:00:00Z", value);
+      expect(project(ID, await graph(local), null).entry.status).toBe("unreadable");
+    }
   });
 
   it("cancels a member read without silently turning the abort into an unreadable entry", async () => {

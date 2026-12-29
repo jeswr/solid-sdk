@@ -7,6 +7,7 @@
  * kind of claim); item terms are ODRL policies in the pilot subset, decided by the same policy
  * engine as mandates.
  */
+import { policyInstantMilliseconds } from "@jeswr/solid-odrl";
 import { z } from "zod";
 import { instantBefore, instantClockTick } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
@@ -401,8 +402,8 @@ export function evaluateItemTerms(
   let keep = deletionDays(terms);
   let retentionDays = need.retentionDays;
   if (need.until !== undefined) {
-    const start = Date.parse(need.at);
-    const end = Date.parse(need.until);
+    const start = policyInstantMilliseconds(need.at);
+    const end = policyInstantMilliseconds(need.until);
     if (!(end > start))
       return { verdict: "fail", reason: "terms-not-acceptable", text: "Invalid release period." };
     retentionDays = Math.max(retentionDays ?? 0, (end - start) / DAY);

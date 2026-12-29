@@ -40,6 +40,38 @@ const HOLDS = {
 const held = (request: Asserted, boundary: Operand) =>
   SCALAR_OPERATORS.filter((operator) => satisfied(request, operator, boundary));
 
+it.each([
+  "2026-06-17",
+  "2026-06-17T09:00:00",
+])("denies an unreadable duty at %s even when duties are advisory", (rightOperand) => {
+  const permission = { type: "permission", action: "read", target: RES } as const;
+  const duty = {
+    action: "inform",
+    constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+  } as const;
+  const policy = {
+    id: "urn:policy",
+    type: "Set",
+    conflict: "perm",
+    permissions: [permission],
+  } as const;
+  const request = {
+    action: "read",
+    target: RES,
+    attributes: { "fulfilled:inform": true },
+  } as const;
+  for (const rules of [
+    { permissions: [permission, { ...permission, duties: [duty] }] },
+    { obligations: [duty] },
+  ]) {
+    expect(evaluate({ ...policy, ...rules }, request, { now: NOW }).decision).toBe("deny");
+  }
+  const unrelated = { ...permission, target: "urn:other", duties: [duty] };
+  expect(
+    evaluate({ ...policy, permissions: [permission, unrelated] }, request, { now: NOW }).decision,
+  ).toBe("permit");
+});
+
 describe("dateTime constraints compare exact instants", () => {
   it.each([
     // Boundaries that differ only below a millisecond.
@@ -61,8 +93,8 @@ describe("dateTime constraints compare exact instants", () => {
     [`2026-06-16T09:00:00.${"0".repeat(20)}1Z`, `2026-06-16T09:00:00.${"0".repeat(20)}2Z`],
     // Seconds are optional, and a date is its midnight in UTC.
     ["2026-06-16T08:59Z", "2026-06-16T09:00Z"],
-    ["2026-06-15T23:59:59.9999999Z", "2026-06-16"],
-    ["2026-06-16", "2026-06-16T00:00:00.0000001Z"],
+    ["2026-06-15T23:59:59.9999999Z", "2026-06-16Z"],
+    ["2026-06-16Z", "2026-06-16T00:00:00.0000001Z"],
     ["2026-12-31T23:59:59.9999Z", "2026-12-31T24:00:00Z"],
   ])("orders %s before %s", (earlier, later) => {
     expect(held(earlier, later)).toEqual(HOLDS.before);
@@ -82,9 +114,9 @@ describe("dateTime constraints compare exact instants", () => {
     ["2026-06-16T09:00:00.0000005Z", "2026-06-16T05:00:00.00000050-04:00"],
     ["2026-12-31T24:00:00Z", "2027-01-01T00:00:00Z"],
     ["2026-12-31T24:00:00.0000Z", "2026-12-31T23:00:00-01:00"],
-    ["2028-02-29T00:00:00Z", "2028-02-29"],
+    ["2028-02-29T00:00:00Z", "2028-02-29Z"],
     ["2026-06-16+01:00", "2026-06-15T23:00:00Z"],
-    ["2026-06-16Z", "2026-06-16"],
+    ["2026-06-16Z", "2026-06-16+00:00"],
   ])("treats %s and %s as one instant", (a, b) => {
     expect(held(a, b)).toEqual(HOLDS.same);
     expect(held(b, a)).toEqual(HOLDS.same);
@@ -119,16 +151,11 @@ describe("dateTime constraints compare exact instants", () => {
     const [a, b] = ["2026-06-16T09:00:00.0000001Z", "2026-06-16T09:00:00.0000002Z"];
     expect(at(a, b, `${XSD}dateTime`)).toBe(true);
     expect(at(b, a, `${XSD}dateTime`)).toBe(false);
-    expect(at("2026-06-15", "2026-06-16", `${XSD}date`)).toBe(true);
+    expect(at("2026-06-15Z", "2026-06-16Z", `${XSD}date`)).toBe(true);
+    expect(at("2026-06-15Z", "2026-06-16", `${XSD}date`)).toBe(false);
+    expect(at("2026-06-15", "2026-06-16Z", `${XSD}date`)).toBe(false);
     // Without a temporal datatype the operand is still compared as text.
     expect(at("a", "b", `${XSD}string`)).toBe(true);
-  });
-
-  it("reads a dateTime without a zone in the host's zone, to full precision", () => {
-    const local = "2026-06-16T09:00:00";
-    const utc = new Date(2026, 5, 16, 9).toISOString();
-    expect(held(local, utc)).toEqual(HOLDS.same);
-    expect(held(`${local}.0000001`, `${local}.0000002`)).toEqual(HOLDS.before);
   });
 
   it("hands over between two rules at a sub-millisecond boundary without a gap or an overlap", () => {
@@ -187,6 +214,8 @@ describe("a value that is not an instant satisfies nothing", () => {
     ["the empty string", ""],
     ["a day-first date", "31/12/2026"],
     ["a spelled-out date", "Dec 31 2026"],
+    ["a date without a zone", "2026-06-16"],
+    ["a dateTime without a zone", "2026-06-16T09:00:00.0000001"],
     ["a year", "2026"],
     ["a month", "2026-12"],
     ["a day that does not exist", "2026-02-30T00:00:00Z"],
@@ -232,9 +261,9 @@ describe("a value that is not an instant satisfies nothing", () => {
   it("decides a set by its readable members and leaves the rest undecided", () => {
     const now = "2026-06-16T09:00:00Z";
     expect(satisfied(now, "isAnyOf", ["nonsense", now])).toBe(true);
-    expect(satisfied(now, "isAnyOf", ["nonsense", "2026-06-17"])).toBe(false);
-    expect(satisfied(now, "isNoneOf", ["2026-06-17", "2026-06-18"])).toBe(true);
-    expect(satisfied(now, "isNoneOf", ["nonsense", "2026-06-17"])).toBe(false);
+    expect(satisfied(now, "isAnyOf", ["nonsense", "2026-06-17Z"])).toBe(false);
+    expect(satisfied(now, "isNoneOf", ["2026-06-17Z", "2026-06-18Z"])).toBe(true);
+    expect(satisfied(now, "isNoneOf", ["nonsense", "2026-06-17Z"])).toBe(false);
     expect(satisfied(now, "isAllOf", [now, "nonsense"])).toBe(false);
     expect(satisfied([now, "nonsense"], "isAllOf", [now])).toBe(true);
   });
@@ -263,6 +292,14 @@ describe("a value that is not an instant satisfies nothing", () => {
         ).decision,
     );
   };
+
+  it.each([
+    "2026-06-17",
+    "2026-06-17T09:00:00",
+  ])("leaves %s undecided even under odrl:perm", (boundary) => {
+    expect(decide("permission", boundary)).toEqual(["notApplicable", "notApplicable"]);
+    expect(decide("prohibition", boundary, undefined, "perm")).toEqual(["deny", "deny"]);
+  });
 
   it("never lets an unreadable deadline permit", () => {
     expect(decide("permission", "not a date")).toEqual(["notApplicable", "notApplicable"]);

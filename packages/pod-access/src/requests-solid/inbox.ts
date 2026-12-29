@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.3-Astra
 // AUTHORED-BY Codex GPT-6
-import { policyFromRdf } from "@jeswr/solid-odrl";
+import { policyFromRdf, policyInstantMilliseconds } from "@jeswr/solid-odrl";
 import { canonicalize } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { Container } from "@solid/object";
@@ -183,10 +183,15 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
         }
         if (
           constraint.leftOperand === "dateTime" &&
-          (constraint.operator === "lt" || constraint.operator === "lteq") &&
-          typeof constraint.rightOperand === "string"
-        )
+          (constraint.operator === "lt" || constraint.operator === "lteq")
+        ) {
+          if (
+            typeof constraint.rightOperand !== "string" ||
+            !Number.isFinite(policyInstantMilliseconds(constraint.rightOperand))
+          )
+            return unreadable;
           expiresAt = constraint.rightOperand;
+        }
       }
     }
     // One request, one recipient: rules naming different assignees cannot be merged into one grant.

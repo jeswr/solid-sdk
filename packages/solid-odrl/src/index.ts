@@ -69,7 +69,13 @@ export {
   delegationProvenance,
   evaluateDelegated,
 } from "./delegation.js";
-export { constraintSatisfied, evaluate, matchingPermissions } from "./evaluate.js";
+export {
+  constraintSatisfied,
+  evaluate,
+  matchingPermissions,
+  unreadablePolicyTime,
+} from "./evaluate.js";
+export { policyInstantMilliseconds } from "./instant.js";
 export {
   IRI_TO_ACTION,
   IRI_TO_LEFT_OPERAND,

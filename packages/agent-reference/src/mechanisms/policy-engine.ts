@@ -14,11 +14,15 @@
  * Engines are explicitly selected and never fall back to one another.
  */
 import {
+  constraintSatisfied,
   evaluate,
   matchingPermissions,
+  type OdrlDuty,
   type OdrlPolicy,
   type OdrlRule,
+  policyInstantMilliseconds,
   type RequestContext,
+  unreadablePolicyTime,
 } from "@jeswr/solid-odrl";
 import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS } from "./mandate.js";
@@ -38,15 +42,15 @@ export interface EngineRequest {
 
 /** A policy can change at a date comparison boundary or at the next millisecond. */
 export function policyInstants(policy: OdrlPolicy, at: string, until: string): string[] {
-  const start = Date.parse(at);
-  const end = Date.parse(until);
+  const start = policyInstantMilliseconds(at);
+  const end = policyInstantMilliseconds(until);
   if (!(end > start)) return [];
   const instants = new Set([start]);
   for (const rule of [...(policy.permissions ?? []), ...(policy.prohibitions ?? [])])
     for (const { leftOperand, rightOperand } of rule.constraints ?? []) {
       if (leftOperand !== "dateTime") continue;
       for (const value of Array.isArray(rightOperand) ? rightOperand : [rightOperand]) {
-        const bound = Date.parse(String(value));
+        const bound = policyInstantMilliseconds(value);
         for (const time of [bound, bound + 1]) if (time > start && time < end) instants.add(time);
       }
     }
@@ -129,7 +133,44 @@ function requestContext(r: EngineRequest) {
   const attributes: Record<string, string> = { dateTime: r.at };
   if (r.purpose) attributes.purpose = r.purpose;
   if (r.recipient) attributes.recipient = r.recipient;
-  return { agent: r.agent, action: r.action as OdrlRule["action"], target: r.target, attributes };
+  return {
+    agent: r.agent,
+    action: r.action as RequestContext["action"],
+    target: r.target,
+    attributes,
+  };
+}
+
+/** Keep unreadable boundaries out of both evaluators. A prohibition may still apply. */
+export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): OdrlPolicy | undefined {
+  if (!Number.isFinite(policyInstantMilliseconds(request.at))) return undefined;
+  const unreadable = (rule: OdrlRule | OdrlDuty) => rule.constraints?.some(unreadablePolicyTime);
+  const unreadableDuty = (rule: OdrlRule) => rule.duties?.some(unreadable);
+  const context = requestContext(request);
+  const now = new Date(request.at);
+  const couldApply = (rule: OdrlRule) => {
+    const assignee = rule.assignee ?? policy.assignee;
+    if (rule.target && rule.target !== request.target) return false;
+    if (assignee && assignee !== request.agent) return false;
+    if (rule.action !== request.action && rule.action !== "use") return false;
+    return !rule.constraints?.some(
+      (c) =>
+        c.leftOperand in context.attributes &&
+        !unreadablePolicyTime(c) &&
+        !constraintSatisfied(c, context, now),
+    );
+  };
+  // A duty follows its permission. Policy obligations apply across the policy.
+  if (
+    policy.obligations?.some(unreadable) ||
+    policy.permissions?.some((rule) => unreadableDuty(rule) && couldApply(rule)) ||
+    policy.prohibitions?.some((rule) => unreadable(rule) && couldApply(rule))
+  )
+    return undefined;
+  // SPARQ cannot serialize duties. Omit only rules that cannot grant this request.
+  const excluded = (rule: OdrlRule) => unreadable(rule) || unreadableDuty(rule);
+  if (!policy.permissions?.some(excluded)) return policy;
+  return { ...policy, permissions: policy.permissions.filter((rule) => !excluded(rule)) };
 }
 
 /** Operands constrained by rules that would otherwise apply, but absent from the request. */
@@ -191,6 +232,9 @@ export const solidOdrlEngine: PolicyEngine = {
         prohibitions: (policy.prohibitions ?? []).filter((r) => String(r.action) !== "pay"),
       };
     }
+    const readable = readablePolicy(policy, request);
+    if (!readable) return { effect: "indeterminate", reason: "unreadable policy time" };
+    policy = readable;
     const missing = missingContext(policy, request);
     if (missing.length > 0)
       return { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` };
@@ -202,7 +246,7 @@ export const solidOdrlEngine: PolicyEngine = {
     });
     const matchedRule = r.matchedPermissions[0]?.id;
     if (r.decision === "permit") {
-      const permission = matchingPermissions(policy, context as RequestContext, { now })[0];
+      const permission = matchingPermissions(policy, context, { now })[0];
       const matchedPermission =
         payment && permission ? { ...permission, action: "pay" as OdrlRule["action"] } : permission;
       return { effect: "permit", reason: r.reason, matchedRule, matchedPermission };
