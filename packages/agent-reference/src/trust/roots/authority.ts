@@ -66,7 +66,11 @@ export async function resolveAuthority(
     const route = await verifyRegisterChain(root, question, context, walk);
     if (route.found === "absent") continue;
     if (route.found === "refused") return route.answer;
-    if (undecided) continue;
+    if (undecided) {
+      // A later grant cannot fill the gap. A conflict still bars reuse during the outage.
+      if (route.answer.reason === "indeterminate-policy") undecided = route.answer;
+      continue;
+    }
     if (route.found === "accepted") return route.answer;
     // Only a route that could not be reached leaves room for a later one to refuse.
     if (route.answer.reason !== "lookup-failed") return route.answer;

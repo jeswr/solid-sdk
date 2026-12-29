@@ -4,7 +4,7 @@
  * Answers that may be used again (TA-6 to TA-8). It lives in memory only: no file can fill it. An
  * entry is found only by everything it was made under, and is judged again on every use.
  */
-import { type Digest, digestBytes, digestOf } from "../../core/canonical.js";
+import { type Digest, digestOf } from "../../core/canonical.js";
 import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import type { TrustPolicy } from "../material.js";
@@ -77,19 +77,13 @@ export interface Usable extends Pick<Entry, "found" | "verifiedAt" | "until"> {
   /** Whether it may be used without asking again. */
   readonly fresh: boolean;
 }
-/** A lookup under way. What is learned meanwhile can keep its answer out of the cache. */
-export interface Pending {
-  readonly names: EntryNames;
+/** What one lookup learned, including evidence outside its final path. */
+export interface Observations {
   readonly party: Iri;
-  stale: boolean;
-  readonly documents: Map<string, { document: FetchedDocument; digest: Digest; read: number }>;
-  readonly replies: Map<
-    Iri,
-    { read: number; messages: ReadonlySet<string>; served?: readonly Digest[] }
-  >;
+  readonly documents: Map<string, { document: FetchedDocument; digest: Digest } | null>;
+  readonly replies: Map<Iri, readonly Digest[]>;
   readonly routes: Observation[];
   readonly methods: Map<string, readonly DocumentKey[]>;
-  readonly observed: ((found: Found) => boolean)[];
 }
 
 const later = (at: string, seconds: number) =>
@@ -97,60 +91,17 @@ const later = (at: string, seconds: number) =>
 
 export class RootCache {
   readonly #entries = new Map<string, Entry>();
-  readonly #pending = new Set<Pending>();
-  #reads = 0;
   constructor(private readonly limit = 1024) {}
 
   /** A change of roots or policy ends the old entries even if the principal later changes back. */
   clear(): void {
     this.#entries.clear();
-    for (const pending of this.#pending) pending.stale = true;
-  }
-
-  documentRead(pending: Pending, address: string, document: FetchedDocument): void {
-    pending.documents.set(address, {
-      document,
-      digest: digestBytes(document.body),
-      read: ++this.#reads,
-    });
-  }
-
-  repliesRead(pending: Pending, issuer: Iri, messages: readonly string[]): void {
-    pending.replies.set(issuer, { read: ++this.#reads, messages: new Set(messages) });
-  }
-
-  /** Compare readings of the same resource, regardless of which lookup finishes first. */
-  #supersedes(newer: Pending, older: Pending): boolean {
-    for (const [address, next] of newer.documents) {
-      const previous = older.documents.get(address);
-      if (previous && previous.read < next.read && previous.digest !== next.digest) return true;
-    }
-    if (newer.party !== older.party) return false;
-    for (const [issuer, next] of newer.replies) {
-      const previous = older.replies.get(issuer);
-      if (
-        previous &&
-        previous.read < next.read &&
-        (previous.messages.size !== next.messages.size ||
-          [...previous.messages].some((message) => !next.messages.has(message)))
-      )
-        return true;
-    }
-    return false;
-  }
-
-  overtaken(pending: Pending, found: Found): boolean {
-    return (
-      pending.stale ||
-      pending.observed.some((changed) => changed(found)) ||
-      [...this.#pending].some((other) => !other.stale && this.#supersedes(other, pending))
-    );
   }
 
   /** A lookup may have read a different controller or relationship on the same document.
    * Reuse the fetched bytes to check the original binding, without another request. */
   async checkRetainedMethods(
-    pending: Pending,
+    pending: Observations,
     retained: Iterable<{ result: RootResolution }>,
     profile: RootProfile,
     at: string,
@@ -183,12 +134,8 @@ export class RootCache {
 
   /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
   observe(
-    pending: Pending,
-    refused: (
-      answer: RootResolution["authority"],
-      entry?: AcceptedRoot,
-      newerReply?: (issuer: Iri) => boolean,
-    ) => boolean,
+    pending: Observations,
+    displaced: (answer: RootResolution["authority"], entry?: AcceptedRoot) => boolean,
     invalidate?: (
       changed: (
         result: RootResolution,
@@ -196,7 +143,6 @@ export class RootCache {
       ) => "method-changed" | "route-changed" | undefined,
     ) => void,
   ): void {
-    if (pending.stale) return;
     const steps = (answer: RootResolution) =>
       [...answer.authority.path, ...(answer.identity?.path ?? [])].filter(
         ({ kind, says }) => kind === "document" && says !== "unreachable",
@@ -204,15 +150,11 @@ export class RootCache {
     const documents = pending.documents;
     // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
     const { replies, party } = pending;
-    const changed = (result: RootResolution, entry?: AcceptedRoot, other?: Pending) => {
+    const changed = (result: RootResolution, entry?: AcceptedRoot) => {
       const { path, question } = result.authority;
       const edited = steps(result).some(({ at, evidence }) => {
         const next = documents.get(documentAddress(at));
-        return (
-          next &&
-          next.digest !== evidence &&
-          (other?.documents.get(documentAddress(at))?.read ?? 0) < next.read
-        );
+        return next === null || (next && next.digest !== evidence);
       });
       if (edited) {
         const method = result.identity?.method;
@@ -228,29 +170,18 @@ export class RootCache {
           return "method-changed" as const;
         return "route-changed" as const;
       }
-      const newerReply = (issuer: Iri) =>
-        (other?.replies.get(issuer)?.read ?? 0) > (replies.get(issuer)?.read ?? 0);
       if (
-        refused(result.authority, entry, newerReply) ||
+        displaced(result.authority, entry) ||
         (question?.party === party &&
           path.some(
             ({ says, at, evidence }) =>
               (says === "authorized" || says === "delegates" || says === "contradictory") &&
               evidence &&
-              !newerReply(at) &&
-              replies.get(at)?.served?.includes(evidence) === false,
+              replies.get(at)?.includes(evidence) === false,
           ))
       )
         return "route-changed" as const;
     };
-    // Keep each observation only for lookups already in flight.
-    for (const other of this.#pending) {
-      if (other === pending || other.stale) continue;
-      other.observed.push(
-        ({ resolution, entry }) =>
-          this.#supersedes(pending, other) || !!changed(resolution, entry, other),
-      );
-    }
     for (const [name, entry] of this.#entries)
       if (changed(entry.found.resolution, entry.found.entry)) this.#entries.delete(name);
     invalidate?.(changed);
@@ -276,34 +207,15 @@ export class RootCache {
     return { found, verifiedAt, until, fresh: instantBefore(at, askAgainAt) };
   }
 
-  begin(names: EntryNames, party: Iri): Pending {
-    const pending: Pending = {
-      names,
-      party,
-      stale: false,
-      documents: new Map(),
-      replies: new Map(),
-      routes: [],
-      methods: new Map(),
-      observed: [],
-    };
-    this.#pending.add(pending);
-    return pending;
-  }
-  end(pending: Pending): void {
-    this.#pending.delete(pending);
-  }
-
   /** Keep what a lookup established. Nothing is kept that expires before it could be used. */
   put(
-    pending: Pending,
+    names: EntryNames,
     found: Found,
     at: string,
     { askAgainSeconds, reuseSeconds }: RootProfile,
   ): void {
     const { resolution } = found;
-    if (pending.stale || !resolution.expires || resolution.verdict === "ask-principal") return;
-    const { names } = pending;
+    if (!resolution.expires || resolution.verdict === "ask-principal") return;
     // TA-8: a conflict replaces every answer to this authority question and always asks again.
     const conflict = resolution.reason === "indeterminate-policy";
     if (conflict) this.forget("authority", names);

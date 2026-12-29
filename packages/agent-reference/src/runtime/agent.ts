@@ -2136,7 +2136,7 @@ export class AgentRuntime {
       snapshot.configurationEvictions = rt.state.configurationEvictions;
       if (rt.state.configurationEvictionTimes)
         snapshot.configurationEvictionTimes = rt.state.configurationEvictionTimes;
-      rt.store.save(snapshot);
+      rt.saveSnapshot(snapshot);
     }
     // Establish the recovery anchor before startup appends its first mandate records.
     if (rt.ledger.requiresTrustedCheckpoint && rt.ledgerAuditTrusted && !rt.state.ledgerAuditHead)
@@ -9140,7 +9140,7 @@ export class AgentRuntime {
       for (const [id, mandate] of Object.entries(mandates))
         if (!mandate.ended && mandatePaths(mandate).some((path) => roots.endReason(path, true)))
           mandates[id] = { ...mandate, ended: true };
-    this.store.save(saved);
+    this.saveSnapshot(saved);
     if (this.hasRecordMirror) this.savedState = saved;
     roots.savedEnds();
   }
@@ -18904,7 +18904,7 @@ export class AgentRuntime {
       ledgerAuditHead: head,
       domain: { ...saved.domain, [INTERRUPTED_KEY]: step },
     };
-    this.store.save(next);
+    this.saveSnapshot(next);
     this.savedState = next;
   }
 
@@ -19108,6 +19108,10 @@ export class AgentRuntime {
     return this.ledger.reloaded !== undefined ? this.ledger.head() : this.state.ledgerAuditHead;
   }
 
+  private saveSnapshot(state: RuntimeState): void {
+    if (!this.closed) this.store.save(state);
+  }
+
   /** Save the state, with `changes` that become visible in it only after the save. */
   private saveState(
     changes?: Partial<RuntimeState>,
@@ -19128,7 +19132,7 @@ export class AgentRuntime {
     if (head) state.ledgerAuditHead = head;
     if (this.inboundWindows) state.senderWindows = this.inboundWindows;
     const saved = copyData({ ...state, ...changes, ...paths });
-    this.store.save(saved);
+    this.saveSnapshot(saved);
     this.inbound.roots?.savedEnds();
     if (memory) this.gateMemory.commit(memory);
     if (this.hasRecordMirror) this.savedState = saved;

@@ -9,7 +9,7 @@ import { parseRdf, type Term } from "@jeswr/fetch-rdf";
 import { resolveWebIdKey } from "@jeswr/solid-vc";
 import { calculateJwkThumbprint, exportJWK } from "jose";
 import { Store } from "n3";
-import { type Digest, digestBytes } from "../../core/canonical.js";
+import { type Digest, digestOf } from "../../core/canonical.js";
 import type { Iri } from "../../core/types.js";
 import type { PublicKeyRecord } from "../../mechanisms/jws.js";
 import type { KeyRole } from "../../mechanisms/trust.js";
@@ -53,6 +53,9 @@ export interface WebIdKeys {
   /** Thumbprints of keys that the document gives this WebID for another use only. */
   readonly otherwise: readonly string[];
 }
+
+// The same bytes can mean different things under different media types.
+export const documentDigest = ({ body, mediaType }: FetchedDocument) => digestOf([mediaType, body]);
 
 export const documentAddress = (webId: Iri): string => {
   const url = new URL(webId);
@@ -115,7 +118,7 @@ export async function webIdKeys(
         .map(listed),
     );
     return {
-      digest: digestBytes(body),
+      digest: documentDigest({ body, mediaType }),
       keys,
       otherwise: others
         .flat()

@@ -40,6 +40,7 @@ import { LookupNotMade } from "../src/trust/roots/dereference.js";
 import { InboundRootResolver } from "../src/trust/roots/inbound.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { RecordedMessageRestore } from "../src/wire/recorded-message.js";
+import { deferred } from "./helpers/deferred.js";
 import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
 const delegated = { actor: WEB.bankAgent, onBehalfOf: WEB.bank };
@@ -288,6 +289,32 @@ describe("retained issuer answers", () => {
     });
     return { ...f, world, send, registration };
   }
+
+  it("does not save inbound cleanup after close during sender resolution", async () => {
+    const f = await setup();
+    const read = deferred();
+    const resume = deferred();
+    const begin = f.world.web.begin.bind(f.world.web);
+    vi.spyOn(f.world.web, "begin").mockImplementation((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async document(address) {
+          read.resolve();
+          await resume.promise;
+          return lookup.document(address);
+        },
+      };
+    });
+    const pending = f.send(1);
+    await read.promise;
+    f.runtime.close();
+    const revision = f.store.revision;
+    resume.resolve();
+    await expect(pending).rejects.toThrow("closed");
+    expect(f.store.revision).toBe(revision);
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
 
   it("refuses at admission when the required saved issuer loses authority", async () => {
     const f = await setup({ actionClaims });
@@ -713,8 +740,76 @@ describe("retained issuer answers", () => {
       expect(fresh.verdict).toBe(cached.verdict);
       expect(fresh.reason).toBe(cached.reason);
     };
-    return { world, ask, question, action, check, roots, saved };
+    return { world, ask, question, action, check, roots, saved, f, restarted };
   }
+
+  it.each([
+    "withdrawn",
+    "wrong media type",
+    "invalid",
+    "down",
+  ])("checks the saved and cached path after a %s root document", async (status) => {
+    const { world, ask, question, roots, saved, f, restarted } = await laterPath();
+    const { web } = world;
+    const address = WEB.root.split("#")[0]!;
+    const { body } = required(await web.begin(WEB.sam).document(address));
+    if (status === "withdrawn") web.withdrawDocument(WEB.root);
+    if (status === "wrong media type") web.serve(address, body, "text/plain");
+    if (status === "invalid") web.serve(address, "not a document");
+    if (status === "down") web.outage(WEB.root, "down");
+    const failed = await ask({ ...question, askAgain: true });
+    const down = status === "down";
+    expect(failed.reason).toBe(down ? "lookup-failed" : "evidence-invalid");
+    expect.soft(roots.current(saved).verdict === "pass").toBe(down);
+    expect.soft((await ask()).reused !== undefined).toBe(down);
+    web.outage(WEB.root, undefined);
+    web.serve(address, body);
+    await restarted.receive(await f.signed(f.message(2)));
+    const reopened = await f.make();
+    const fact = required(reopened["gateMemory"].facts.get("urn:claim:one"));
+    expect(!!fact.issuerPathEnded).toBe(!down);
+  });
+
+  it.each([
+    "withdrawal",
+    "conflict",
+  ])("ends the saved path on a later %s during its outage", async (kind) => {
+    const f = await setup();
+    const { world } = f;
+    world.accept(acceptedRoot({ actions: [operation.id] }), acceptedRoot({ root: WEB.body }));
+    expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
+    const roots = required(f.runtime["inbound"].roots);
+    const saved = required(
+      f.runtime["gateMemory"].facts.get("urn:claim:registration")?.issuerAnswer,
+    );
+    world.web.outage(WEB.root, "down");
+    if (kind === "withdrawal") await world.says("body", "bank", { status: "withdrawn" });
+    else
+      await world.web.reply(
+        WEB.bank,
+        world.reply("body", "bank"),
+        world.reply("body", "bank", { keys: [world.key("new")] }),
+      );
+    const { result } = await roots.issuer({ ...saved.question, askAgain: true }, WEB.bank);
+    expect
+      .soft(result.reason)
+      .toBe(kind === "withdrawal" ? "source-not-authoritative" : "indeterminate-policy");
+    expect(roots.current(saved).ended).toBe("route-changed");
+  });
+
+  it("ends a later saved path on an earlier conflict and keeps the conflict during outage", async () => {
+    const { world, ask, question, roots, saved } = await laterPath();
+    await world.web.reply(
+      WEB.bank,
+      world.reply("body", "bank"),
+      world.reply("body", "bank", { keys: [world.key("new")] }),
+    );
+    const conflict = { verdict: "indeterminate", reason: "indeterminate-policy" };
+    expect(await ask({ ...question, askAgain: true })).toMatchObject(conflict);
+    expect.soft(roots.current(saved).ended).toBe("route-changed");
+    world.web.outage(WEB.body, "down");
+    expect(await ask()).toMatchObject(conflict);
+  });
 
   it("ends a later balance path on the second of two simultaneous withdrawals", async () => {
     const { world, ask, action, check } = await laterPath("balance");
@@ -773,73 +868,6 @@ describe("retained issuer answers", () => {
     expect((await ask(action)).verdict).toBe(state === "accepted" ? "pass" : "indeterminate");
     expect(roots.current(saved).verdict).toBe("pass");
     expect((await ask(question)).reused).toBeDefined();
-  });
-
-  function pauseRegister(world: TrustWorld) {
-    const begin = world.web.begin.bind(world.web);
-    let ready!: () => void;
-    const waiting = new Promise<void>((resolve) => {
-      ready = resolve;
-    });
-    let release!: () => void;
-    const paused = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    world.web.begin = (sender) => {
-      const lookup = begin(sender);
-      return {
-        ...lookup,
-        async replies(issuer, party) {
-          if (issuer === WEB.root) {
-            ready();
-            await paused;
-          }
-          return lookup.replies(issuer, party);
-        },
-      };
-    };
-    return { waiting, release };
-  }
-
-  it("uses the shared document read after a pending register lookup", async () => {
-    const world = await TrustWorld.create();
-    const address = "https://agents.northbank.example/";
-    const other = `${address}#robin`;
-    world.accept(acceptedRoot(), robinRoot({ root: other }));
-    const { web } = world;
-    const agent = required(await web.begin(WEB.bank).document(address)).body;
-    await web.publish(other, [{ key: world.key("robin"), for: "assertionMethod" }]);
-    const robinOnly = required(await web.begin(other).document(address)).body;
-    web.serve(address, agent);
-    const resolver = world.resolver();
-    const ask = () => resolver.resolve(world.ask("bankAgent"));
-    const { waiting, release } = pauseRegister(world);
-    const pending = ask();
-    await waiting;
-    web.serve(address, robinOnly);
-    const lookup = world.ask("robin", { identifier: other, party: other });
-    expect((await resolver.resolve(lookup)).verdict).toBe("pass");
-    web.serve(address, agent);
-    release();
-    expect(await pending).toMatchObject({ verdict: "pass" });
-    const next = await ask();
-    expect(next.reused).toBeDefined();
-    expect(next.verdict).toBe("pass");
-  });
-
-  it("ends a saved path and rejects a lookup still waiting for the later register", async () => {
-    const { world, ask, action, roots, saved } = await laterPath(CLAIM, false);
-    const { waiting, release } = pauseRegister(world);
-    const pending = ask();
-    await waiting;
-    await world.says("body", "bank", { status: "withdrawn" });
-    expect((await ask(action)).reason).toBe("source-not-authoritative");
-    release();
-    expect.soft(roots.current(saved).verdict).not.toBe("pass");
-    expect.soft(await pending).toMatchObject({ verdict: "indeterminate", reason: "lookup-failed" });
-    const next = await ask();
-    expect(next.reused).toBeUndefined();
-    expect(next.reason).toBe("source-not-authoritative");
   });
 
   it("ends a saved path on a newer signed withdrawal learned for another question", async () => {

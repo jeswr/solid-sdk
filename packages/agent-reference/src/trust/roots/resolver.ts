@@ -11,7 +11,7 @@ import { assessSourceRules } from "../../mechanisms/trust.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
 import { type AnswerInUse, SignedAnswers } from "../signed-answers.js";
 import { routesFor } from "./authority.js";
-import { namesOf, RootCache, type Usable } from "./cache.js";
+import { namesOf, type Observations, RootCache, type Usable } from "./cache.js";
 import {
   type Continuity,
   type FoundKey,
@@ -25,6 +25,7 @@ import { type Found, judged, lookUp } from "./lookup.js";
 import type { AuthorityAnswer, RootQuestion, RootResolution } from "./question.js";
 import { decideRoute, type Observation } from "./register-chain.js";
 import { boundedProfile, type DomainRules, type RootProfile } from "./settings.js";
+import { documentDigest } from "./webid-document.js";
 
 /** What the principal and the domain profile say now. It is read on every use. */
 export interface RootSettings {
@@ -61,6 +62,7 @@ export class RootResolver {
   readonly #answers = new SignedAnswers();
   readonly #profile: RootProfile;
   #scope?: string;
+  #queue = Promise.resolve();
   readonly #unsavedEnds = new Map<Digest, PathEnd>();
   readonly #verifiedChanges = new WeakMap<RootResolution, ReadonlyMap<FoundKey, VerifiedChange>>();
   /** Only live facts can hold these references. A lookup can end an old path even after restart. */
@@ -93,8 +95,17 @@ export class RootResolver {
     return this.#resolve(question, true, question.identifier);
   }
 
-  async #resolve(question: RootQuestion, review: boolean, sender: Iri): Promise<RootResolution> {
-    question = structuredClone(question);
+  #resolve(question: RootQuestion, review: boolean, sender: Iri): Promise<RootResolution> {
+    const asked = structuredClone(question);
+    const next = this.#queue.then(() => this.#lookup(asked, review, sender));
+    this.#queue = next.then(
+      () => {},
+      () => {},
+    );
+    return next;
+  }
+
+  async #lookup(question: RootQuestion, review: boolean, sender: Iri): Promise<RootResolution> {
     const started = this.#current();
     const at = this.options.now();
     const names = this.#names(question, started, at);
@@ -108,73 +119,68 @@ export class RootResolver {
     const held = this.#cache.get(names, at, this.#answers);
     if (held?.fresh && !question.askAgain) return this.#again(held, question, at, review);
 
-    const pending = this.#cache.begin(names, question.party);
-    let found: Found;
-    try {
-      const lookup = this.options.dereferencer.begin(sender);
-      found = await lookUp(
-        question,
-        {
-          roots: started.store.roots,
-          policy: started.policy,
-          profile,
-          requiresRegister: started.domain?.requiresRegister === true,
-          dereference: {
-            document: async (address) => {
-              const document = await lookup.document(address);
-              if (document) this.#cache.documentRead(pending, address, document);
-              return document;
-            },
-            replies: async (issuer, party) => {
-              const replies = await lookup.replies(issuer, party);
-              this.#cache.repliesRead(pending, issuer, replies);
-              return replies;
-            },
+    const pending: Observations = {
+      party: question.party,
+      documents: new Map(),
+      replies: new Map(),
+      routes: [],
+      methods: new Map(),
+    };
+    const lookup = this.options.dereferencer.begin(sender);
+    const found = await lookUp(
+      question,
+      {
+        roots: started.store.roots,
+        policy: started.policy,
+        profile,
+        requiresRegister: started.domain?.requiresRegister === true,
+        dereference: {
+          document: async (address) => {
+            const document = await lookup.document(address);
+            pending.documents.set(
+              address,
+              document ? { document, digest: documentDigest(document) } : null,
+            );
+            return document;
           },
-          at,
-          answers: this.#answers,
-          served: (issuer, digests) => {
-            const reading = pending.replies.get(issuer);
-            if (reading) reading.served = digests;
-          },
-          routes: pending.routes,
-          methods: pending.methods,
+          replies: (issuer, party) => lookup.replies(issuer, party),
         },
-        review && started.domain?.principalDecides === true,
-      );
-      const retainedPaths = this.retained;
-      if (retainedPaths && pending.documents.size)
-        await this.#cache.checkRetainedMethods(pending, retainedPaths(), profile, at);
-      if (this.#cache.overtaken(pending, found)) return overtaken(found.resolution);
-      for (const answer of found.news) this.#answers.add(answer);
-      const { authority, identity } = found.resolution;
-      const { routes } = pending;
-      this.#cache.observe(
-        pending,
-        (previous, entry, newerReply) =>
-          this.#refusedEarlier(previous, entry, question, routes, started, at, newerReply),
-        retainedPaths &&
-          ((changed) => {
-            for (const { result, retained } of retainedPaths()) {
-              if (this.#ended.has(retained)) continue;
-              const ended =
-                changed(result, retained.root) ??
-                (this.#answers.left(retained.backing) !== retained.backing
-                  ? "route-changed"
-                  : undefined);
-              if (ended) {
-                this.#ended.set(retained, ended);
-                this.#unsavedEnds.set(digestOf([result, retained]), ended);
-              }
+        at,
+        answers: this.#answers,
+        served: (issuer, digests) => pending.replies.set(issuer, digests),
+        routes: pending.routes,
+        methods: pending.methods,
+      },
+      review && started.domain?.principalDecides === true,
+    );
+    const retainedPaths = this.retained;
+    if (retainedPaths && pending.documents.size)
+      await this.#cache.checkRetainedMethods(pending, retainedPaths(), profile, at);
+    for (const answer of found.news) this.#answers.add(answer);
+    const { authority, identity } = found.resolution;
+    const { routes } = pending;
+    this.#cache.observe(
+      pending,
+      (previous, entry) => this.#displaced(previous, entry, authority, routes, started, at),
+      retainedPaths &&
+        ((changed) => {
+          for (const { result, retained } of retainedPaths()) {
+            if (this.#ended.has(retained)) continue;
+            const ended =
+              changed(result, retained.root) ??
+              (this.#answers.left(retained.backing) !== retained.backing
+                ? "route-changed"
+                : undefined);
+            if (ended) {
+              this.#ended.set(retained, ended);
+              this.#unsavedEnds.set(digestOf([result, retained]), ended);
             }
-          }),
-      );
-      if (refuses(authority.reason)) this.#cache.forget("authority", names);
-      if (refuses(identity?.reason)) this.#cache.forget("identity", names);
-      this.#cache.put(pending, found, at, profile);
-    } finally {
-      this.#cache.end(pending);
-    }
+          }
+        }),
+    );
+    if (refuses(authority.reason)) this.#cache.forget("authority", names);
+    if (refuses(identity?.reason)) this.#cache.forget("identity", names);
+    this.#cache.put(names, found, at, profile);
 
     const settings = this.#current();
     const now = this.options.now();
@@ -197,11 +203,8 @@ export class RootResolver {
       // TA-8: an unresolved authority question still decides. Reusing a key needs permission
       // or a fetch limit (TA-19), and no other route may stand in for the one down.
       const root = kept.found.entry;
-      if (
-        !root ||
-        ((!found.downRoot || found.downRoot === digestOf(root)) &&
-          (limited || settings.domain?.reuseInOutage))
-      )
+      const reached = found.entry ? digestOf(found.entry) : found.downRoot;
+      if (!root || (reached === digestOf(root) && (limited || settings.domain?.reuseInOutage)))
         return this.#again(kept, question, now, review, found);
     }
     if (kept?.found === found) return this.#judge(kept, question, now, settings, review);
@@ -323,27 +326,31 @@ export class RootResolver {
     return this.#unsavedEnds.get(digestOf([result, path]));
   }
 
-  #refusedEarlier(
+  #displaced(
     { question }: AuthorityAnswer,
     entry: AcceptedRoot | undefined,
-    asked: RootQuestion,
+    { question: asked }: AuthorityAnswer,
     observed: readonly Observation[],
     settings: RootSettings,
     at: string,
-    newerReply?: (issuer: Iri) => boolean,
   ): boolean {
-    if (!entry || !question || question.party !== asked.party || question.purpose !== asked.purpose)
+    if (
+      !entry ||
+      !question ||
+      !asked ||
+      question.party !== asked.party ||
+      question.purpose !== asked.purpose
+    )
       return false;
     const routes = this.#routes(question, settings, at);
     const rank = routeIndex(routes, entry);
-    return observed.some((earlier) => {
-      const index = routeIndex(routes, earlier.root);
-      return (
-        index >= 0 &&
-        index < rank &&
-        !(newerReply && [...earlier.registers.keys()].some(newerReply)) &&
-        decideRoute(earlier, question).found === "refused"
-      );
+    return observed.some((route) => {
+      const index = routeIndex(routes, route.root);
+      if (index < 0 || rank < 0) return false;
+      // A later route counts only for the question that actually reached it during an outage.
+      if (index >= rank && digestOf(question) !== digestOf(asked)) return false;
+      const { found } = decideRoute(route, question);
+      return found === "refused" || found === "conflict";
     });
   }
 
