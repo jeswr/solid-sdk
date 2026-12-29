@@ -19885,8 +19885,8 @@
     }
    ],
    "trace": "mortgage-status-answer--baseline.json",
-   "sourceSha256": "2e451ebed10614f3e611b6b1a9c08e14dd9beaa794b1a0665a4f51bdb3171fac",
-   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+   "sourceSha256": "76aa190ec97b39f6e8af27a6cb3fd345758d915529d2c96cc7af8fd252bd30e7",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -19929,8 +19929,8 @@
     }
    ],
    "trace": "mortgage-status-answer--withdrawn-in-transit--baseline.json",
-   "sourceSha256": "b7243898f596a1ad3b7e33102f8be2731e23e8f329fbe3f111f8f2e525ed009d",
-   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+   "sourceSha256": "38216a806820e19f664c5c93601f4275cdd43cca3ed0fa315a15a4e2390c88cd",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -19962,8 +19962,8 @@
     }
    ],
    "trace": "mortgage-status-answer--withdrawn-while-held--baseline.json",
-   "sourceSha256": "d2f8f8c5c2aeddee67a854262dee9761954a7e8266cb941d0676000a5c09cf15",
-   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+   "sourceSha256": "16c95713f941105c4d832b675b9aa8fff3e0a4ccdef7aca3201d7aea56f474a0",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -20006,8 +20006,8 @@
     }
    ],
    "trace": "mortgage-status-answer--earlier-answer-repeated--baseline.json",
-   "sourceSha256": "fe2c14f2cd24590d4feb9033ef5df9cc202e6fa757a589327dfc6af34fc20dfa",
-   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+   "sourceSha256": "e3a41f5e5411087c8c25bd7ce64031cba2f2f4de2ee19b52d75dbbf17d26bd42",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -20050,8 +20050,8 @@
     }
    ],
    "trace": "mortgage-status-answer--status-unreachable--baseline.json",
-   "sourceSha256": "6d50f38f219d6bff27aa052aa148703c2fb3c36ae4766d7304fa77a80361ff79",
-   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+   "sourceSha256": "831b8c51df41b8152f1eafe0381eedac8230707fa4507a7d01552e3ce9737301",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -20083,8 +20083,8 @@
     }
    ],
    "trace": "mortgage-status-answer--no-status-place--baseline.json",
-   "sourceSha256": "429a62db2be1ea1018b06492f0dc0a34c043583485ee660a5e534901f1fb8b52",
-   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+   "sourceSha256": "bbd5caf06f89b175492c35801d8de2006b7170af7254e6f81c627574af3ae699",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
   },
   {
    "scenario": "mortgage-status-answer",
@@ -20127,8 +20127,8 @@
     }
    ],
    "trace": "mortgage-status-answer--principal-key-lost--baseline.json",
-   "sourceSha256": "93e590948496e2fd8ef1e53c5b9c06ae8a21b00f7c068afc2bfb38a80949757c",
-   "linkedSha256": "58a442ac3c9e333c64605b6094a8c321d9a4e3c587a06d390fa13680af22c5a6"
+   "sourceSha256": "07c059b45ae2b8f709de96e0a4b4786966b61e2c8e72206c697bd9a5cf8c19fd",
+   "linkedSha256": "358b554709a0aca0c6f52c7a371bd564c36b2bb902bc8631fdad2e65faee8c67"
   },
   {
    "scenario": "record-policy",
@@ -20188,8 +20188,8 @@
     }
    ],
    "trace": "record-policy--baseline.json",
-   "sourceSha256": "2447571bfc737e345bb4768e1db5b9b46b890d0b2d8e93fa75991153b43dddb4",
-   "linkedSha256": "778af3d388ba304f4470d78ad55d3333956a969f434806ec220ea890b80d7514"
+   "sourceSha256": "373a660b644fe77f18bd9556d8110dab8ace421af191eefd4bfa0141335f3878",
+   "linkedSha256": "2235d6058176a222696da160d0ab6c3a313428abcca9d0bce81f294183f3bded"
   }
  ]
 }
