@@ -1,7 +1,10 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
+import { digestBytes } from "@jeswr/agent-model";
 import { expect, it, vi } from "vitest";
 import { createMatrixCrypto } from "../src/matrix/crypto.js";
-import { event, roomId } from "./fixtures/matrix.js";
+import { cursor, direct, event, reader, required, roomId, sync } from "./fixtures/matrix.js";
+import { bridgedSync, bridgeState } from "./fixtures/matrix-bridges.js";
+import { account, limits } from "./fixtures/signed.js";
 
 vi.mock("@matrix-org/matrix-sdk-crypto-nodejs", () => {
   class Id {
@@ -18,6 +21,80 @@ vi.mock("@matrix-org/matrix-sdk-crypto-nodejs", () => {
   }
   return { UserId: Id, RoomId: Id, DeviceLists, EncryptionSettings };
 });
+
+it.each([
+  false,
+  true,
+])("drops deep to-device events before the machine (key retry: %s)", async (retry) => {
+  const normal = {
+    type: "m.room_key",
+    content: { synthetic: true, padding: "x".repeat(65537), wide: Array(513).fill(0) },
+  };
+  const machine = {
+    receiveSyncChanges: vi.fn(async (_events: string) => "[]"),
+    decryptRoomEvent: vi.fn(async () => ({ event: JSON.stringify(event("$cipher")) })),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  if (retry) machine.decryptRoomEvent.mockRejectedValueOnce(new Error("missing key"));
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const body = JSON.stringify(
+    sync([], { to_device: { events: [{ type: "m.dummy", content: "DEEP" }, normal] } }),
+  ).replace('"DEEP"', `${'{"a":'.repeat(20_000)}0${"}".repeat(20_000)}`);
+  const r = reader(retry ? [new Response(body)] : [{}, new Response(body)], { crypto });
+  const previous = retry
+    ? cursor({ pending: [{ ...event("$cipher"), type: "m.room.encrypted" }] })
+    : undefined;
+  const result = await r.binding.ingest.list(account, previous, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(retry ? ["$cipher"] : []);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledTimes(1);
+  expect(JSON.parse(required(machine.receiveSyncChanges.mock.calls[0])[0] as string)).toEqual([
+    normal,
+  ]);
+});
+
+it.each([
+  [false, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }],
+  [true, "deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }],
+  [false, "large", { padding: "x".repeat(65537) }],
+  [true, "large", { padding: "x".repeat(65537) }],
+])("key retry %s: refuses %s decrypted plaintext alone", async (retry, _name, content) => {
+  const cipher = { ...event("$bad"), type: "m.room.encrypted" };
+  const machine = {
+    receiveSyncChanges: vi.fn(async () => "[]"),
+    decryptRoomEvent: vi.fn(async () => ({ event: JSON.stringify(event("$bad", content)) })),
+    outgoingRequests: vi.fn(async () => []),
+  };
+  if (retry) machine.decryptRoomEvent.mockRejectedValueOnce(new Error("missing key"));
+  const crypto = await createMatrixCrypto(
+    machine as unknown as Parameters<typeof createMatrixCrypto>[0],
+  );
+  const r = reader(
+    [
+      direct,
+      bridgedSync([event("$before"), cipher, event("$after")], [bridgeState("signal")]),
+      ...(retry ? [sync([])] : []),
+    ],
+    { crypto },
+  );
+  const result = await r.binding.ingest.list(account, undefined, limits);
+  expect(result.items.map(({ id }) => id)).toEqual(["$before", "$after"]);
+  for (const item of result.items) {
+    expect(r.binding.ingest.parse(item)).toMatchObject({
+      channel: "signal",
+      textBody: "Hello fixture",
+    });
+  }
+  expect(result.refusals).toEqual([
+    { id: "$bad", digest: digestBytes(JSON.stringify(cipher)), reason: "bounds-exceeded" },
+  ]);
+  expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [], bridges: {} });
+  expect(machine.decryptRoomEvent).toHaveBeenCalledTimes(retry ? 2 : 1);
+  expect(machine.receiveSyncChanges).toHaveBeenCalledTimes(retry ? 2 : 1);
+  expect(r.requests).toHaveLength(retry ? 3 : 2);
+});
+
 it("feeds complete sync crypto metadata before decrypting through the native SDK interface", async () => {
   const machine = {
     receiveSyncChanges: vi.fn(async () => "[]"),

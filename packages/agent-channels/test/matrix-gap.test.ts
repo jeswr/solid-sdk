@@ -1,6 +1,9 @@
 // AUTHORED-BY Claude Opus 5.5
+// AUTHORED-BY Codex GPT-6.1-Sol
 // Limited timelines (sst-dpn gap 1): first-sync baseline, bounded /messages backfill,
 // explicit acceptGap, and never a silent skip.
+
+import { digestBytes, digestOf } from "@jeswr/agent-model";
 import { describe, expect, it } from "vitest";
 import { MatrixRoomError } from "../src/matrix.js";
 import {
@@ -35,6 +38,66 @@ const messages = (r: ReturnType<typeof reader>) =>
   r.requests.filter((request) => request.url.pathname.endsWith("/messages"));
 
 describe("Matrix limited timelines", () => {
+  it.each([
+    200, 20_000,
+  ])("refuses a %i-deep backfilled event and advances beyond the gap", async (depth) => {
+    const bad = event("$bad", { deep: "DEEP" });
+    const deep = `${'{"a":'.repeat(depth)}0${"}".repeat(depth)}`;
+    const raw = JSON.stringify(bad).replace('"DEEP"', deep);
+    const r = reader([
+      direct,
+      limited([event("$after")]),
+      new Response(JSON.stringify(page([bad, event("$before")], null)).replace('"DEEP"', deep)),
+      direct,
+      sync([], { next_batch: "s2" }),
+    ]);
+    const result = await r.binding.ingest.list(account, cursor(), limits);
+    expect(ids(result.items)).toEqual(["$before", "$after"]);
+    for (const item of result.items)
+      expect(r.binding.ingest.parse(item).textBody).toBe("Hello fixture");
+    expect(result.refusals).toEqual([
+      {
+        id: "$bad",
+        digest: depth === 200 ? digestBytes(raw) : digestOf([roomId, "$bad"]),
+        reason: "bounds-exceeded",
+      },
+    ]);
+    expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [] });
+    expect(result.next).not.toContain("deep");
+    const next = await r.binding.ingest.list(account, result.next, limits);
+    expect(next.items).toEqual([]);
+    expect(next.refusals ?? []).toEqual([]);
+    expect(JSON.parse(next.next).since).toBe("s2");
+    expect(messages(r)).toHaveLength(1);
+  });
+
+  it.each([
+    ["deep", { deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`) }],
+    ["wide", { wide: Array.from({ length: 100 }, () => Array(512).fill(0)) }],
+    ["oversized", { padding: "x".repeat(65537) }],
+  ])("refuses one %s backfilled event and advances beyond the gap", async (_name, content) => {
+    const bad = event("$bad", content);
+    const r = reader([
+      direct,
+      limited([event("$after")]),
+      page([bad, event("$before")], null),
+      direct,
+      sync([], { next_batch: "s2" }),
+    ]);
+    const result = await r.binding.ingest.list(account, cursor(), limits);
+    expect(ids(result.items)).toEqual(["$before", "$after"]);
+    expect(result.refusals).toEqual([
+      { id: "$bad", digest: digestBytes(JSON.stringify(bad)), reason: "bounds-exceeded" },
+    ]);
+    expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [] });
+    const next = await r.binding.ingest.list(account, result.next, limits);
+    expect(next.items).toEqual([]);
+    expect(next.refusals ?? []).toEqual([]);
+    expect(JSON.parse(next.next).since).toBe("s2");
+    expect(messages(r)).toHaveLength(1);
+    expect(required(r.requests[4]).url.searchParams.get("since")).toBe("s1");
+  });
+
   it("accepts a limited first sync as the baseline, delivering it without backfill", async () => {
     const r = reader([direct, limited([event(), event("$two")])]);
     const first = await r.binding.ingest.list(account, undefined, limits);
@@ -93,6 +156,24 @@ describe("Matrix limited timelines", () => {
     expect(r.binding.ingest.parse(required(result.items[0])).channel).toBe("matrix");
     expect(r.binding.ingest.parse(required(result.items[1])).channel).toBe("signal");
     expect(messages(r)).toHaveLength(1);
+  });
+
+  it("keeps unreadable backfilled bridge state unresolved for later events", async () => {
+    const bridge = {
+      type: "m.bridge",
+      state_key: "signal",
+      content: {
+        protocol: { id: "signal" },
+        deep: JSON.parse(`${'{"a":'.repeat(20)}0${"}".repeat(20)}`),
+      },
+    };
+    const r = reader([direct, limited([event("$after")]), page([bridge, event("$before")], null)]);
+    const result = await r.binding.ingest.list(account, cursor(), limits);
+    expect(ids(result.items)).toEqual(["$before", "$after"]);
+    expect(r.binding.ingest.parse(required(result.items[0])).channel).toBe("matrix");
+    expect(() => r.binding.ingest.parse(required(result.items[1]))).toThrow();
+    expect(result.refusals ?? []).toEqual([]);
+    expect(JSON.parse(result.next)).toMatchObject({ since: "s1", pending: [] });
   });
 
   it("recovers on retry when the server repeats the same limited answer", async () => {
