@@ -161,7 +161,7 @@ it("validates the learned anonymous evidence of a liveness read", () => {
     { refusal: "login-redirect", loginRoutes: [] },
     { refusal: "login-page" },
     { refusal: "login-page", loginRoutes: ["https://other.test/login"] },
-    { refusal: "login-page", loginRoutes: [`${origin}/login?next=1`] },
+    { refusal: "login-page", loginRoutes: [`${origin}/login?next=%2Fitems`] },
     { refusal: "login-page", loginRoutes: [`${origin}/login#top`] },
     { refusal: "login-page", loginRoutes: ["/login"] },
     { refusal: "login-page", loginRoutes: [1] },

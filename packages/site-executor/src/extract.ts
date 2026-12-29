@@ -105,6 +105,20 @@ function resolveIri(value: string, base: string): string | undefined {
     return undefined;
   }
 }
+/**
+ * Addresses leave the executor without their query: a signed-in response can carry an access
+ * key there that no session value matches. Later steps still bind the whole address.
+ */
+function publicIri(iri: string): string | undefined {
+  const url = new URL(iri);
+  if (url.search) return undefined;
+  if (url.hash.includes("=")) url.hash = "";
+  return url.href;
+}
+const withoutQueries = (text: string): string =>
+  /^\/[^\s?#]*[?#]\S*$/.test(text)
+    ? text.replace(/[?#].*$/, "")
+    : text.replace(/(\bhttps?:\/\/[^\s"'<>?#]+)(?:\?[^\s"'<>]*|#[^\s"'<>]*=[^\s"'<>]*)/gi, "$1");
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
   const wanted = expandIri(extraction.idField);
@@ -340,7 +354,7 @@ export async function extract(
   });
   const render = async (redactor: (text: string) => string): Promise<string> => {
     const redact = (value: string): string => {
-      const s = redactor(value);
+      const s = redactor(withoutQueries(value));
       if (s.length > maxLen) truncation.values = true;
       return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
     };
@@ -386,7 +400,8 @@ export async function extract(
     }
     retained.forEach((raw, index) => {
       const id = idRule ? raw.get(idRule)?.[0]?.lexical : undefined;
-      const iri = id === undefined ? undefined : resolveIri(id, options.baseUrl);
+      const full = id === undefined ? undefined : resolveIri(id, options.baseUrl);
+      const iri = full && redactor(full) === full ? publicIri(full) : undefined;
       const subject = iri && redactor(iri) === iri ? namedNode(iri) : blankNode(`item${index}`);
       addQuad(subject, namedNode(`${RDF}type`), namedNode(expandIri(extraction.itemType)));
       if (extraType)
@@ -396,7 +411,8 @@ export async function extract(
           let object: Quad_Object;
           if (rule.untrusted) object = literal(redact(v.lexical));
           else if (rule.datatype === "iri") {
-            const value = resolveIri(v.lexical, options.baseUrl);
+            const full = resolveIri(v.lexical, options.baseUrl);
+            const value = full && publicIri(full);
             if (!value) continue;
             object =
               redactor(value) === value && value.length <= maxLen
