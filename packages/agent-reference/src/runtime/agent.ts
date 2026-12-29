@@ -2889,7 +2889,7 @@ export class AgentRuntime {
     // An oversized proof cannot establish a sender. Charge the same shared bucket
     // as a failed proof, even when the size refusal takes priority over a full window.
     if (!this.chargeShared(bucket)) {
-      this.countRateRefusal(undefined, true);
+      this.countRateRefusal(frameDigest, true);
       return this.result("rejected", { reason: "bounds-exceeded", detail, outbound: [] });
     }
     const admission = gate.arrive(wire, binding, undefined, { frame: frameDigest });
@@ -2905,13 +2905,25 @@ export class AgentRuntime {
     wire: unknown,
     gate: InboundGate,
     binding: string | undefined,
-    options: { replay?: SeenEntry; digest?: string; held?: ConfigurationHold } = {},
+    options: {
+      replay?: SeenEntry;
+      digest?: string;
+      held?: ConfigurationHold;
+      frameDigest?: () => string | undefined;
+    } = {},
   ): Promise<StepResult | undefined> {
     const { replay, digest, held } = options;
     const bounds = gate.wireBounds(wire);
     if (bounds?.reason === "bounds-exceeded") {
       const bucket = gate.senderHint(wire).signed ? "unattributed" : "unsigned";
-      return this.refuseOversized(wire, gate, binding, bucket, bounds.detail);
+      return this.refuseOversized(
+        wire,
+        gate,
+        binding,
+        bucket,
+        bounds.detail,
+        options.frameDigest?.(),
+      );
     }
     const refuse = () => this.refuseSenderRate(digest ?? this.inbound.replayDigest(wire), held);
     if (replay) return this.chargeDuplicate(replay.senderKid) ? undefined : refuse();
@@ -9001,14 +9013,18 @@ export class AgentRuntime {
               "too-large",
               digest,
             ),
-          preflight: (recovered) => {
+          preflight: (recovered, frameDigest) => {
             const digest = this.seenByWireDigest.size
               ? this.inbound.replayDigest(recovered)
               : undefined;
             const id = digest ? this.seenByWireDigest.get(digest) : undefined;
             const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
             replayId = replay ? id : undefined;
-            return this.preflightSender(recovered, this.inbound, meta.binding, { replay, digest });
+            return this.preflightSender(recovered, this.inbound, meta.binding, {
+              replay,
+              digest,
+              frameDigest,
+            });
           },
           check,
           refuse: (recovered) => this.refuseSenderRate(this.inbound.replayDigest(recovered)),
@@ -19695,7 +19711,7 @@ export class AgentRuntime {
         type: "rejection",
         reason: "bounds-exceeded",
         count,
-        dropped: count - sizeCount - details.length,
+        dropped: count - details.length,
         firstAt,
         lastAt,
         sizeCount,

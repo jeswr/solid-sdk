@@ -240,7 +240,7 @@ awp:rejectionLastAt a rdf:Property;
 
 awp:rejectionSizeCount a rdf:Property;
     rdfs:label "Oversized message count";
-    rdfs:comment "The number of oversized messages counted separately from rate refusals.";
+    rdfs:comment "The number of messages in the counted run that exceeded a size limit.";
     rdfs:domain awp:RejectionRecord;
     rdfs:range xsd:integer.
 

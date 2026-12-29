@@ -244,7 +244,7 @@ it("round-trips a checkpointed flood as an ordered list with typed bounds", asyn
   expect(entry.record).toMatchObject({
     type: "rejection",
     count: 2,
-    dropped: 0,
+    dropped: 1,
     firstAt,
     lastAt,
     sizeCount: 1,

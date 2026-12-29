@@ -219,35 +219,108 @@ it.each(
   });
 });
 
-it.each([
-  "direct",
-  "email",
-  ...httpCarriages,
-] as const)("enforces envelope and attachment limits for a selected %s packet", async (carriage) => {
+const carriages = ["direct", "email", ...httpCarriages] as const;
+
+async function delivery(carriage: (typeof carriages)[number], message: ByteMessage) {
+  const input =
+    carriage === "direct"
+      ? message
+      : carriage === "email"
+        ? { carriage, frame: writeEmail(message, "readable") }
+        : await httpDelivery(carriage, message);
+  const outer = "frame" in input ? input.frame : input;
+  const digest = digestBytes("body" in outer ? outer.body : outer.bytes);
+  return { input, digest };
+}
+
+async function oversizedPacket(
+  carriage: (typeof carriages)[number],
+  copy: number,
+  byteLength: number,
+) {
+  const bytes = new Uint8Array(byteLength);
+  const attachments = Array.from({ length: ATTACHMENT_LIMITS.count + 1 }, (_, index) => {
+    bytes[0] = index + copy;
+    return {
+      bytes: Buffer.from(bytes).toString("base64"),
+      digest: digestBytes(bytes),
+      mediaType: "application/octet-stream",
+      byteLength,
+    };
+  });
+  const message = carriageBytes({ format: "awp-jsonld/0.1", jsonld: "{}", attachments });
+  return delivery(carriage, message);
+}
+
+it.each(
+  carriages,
+)("records the %s frame when decoded JWS exceeds the envelope limit", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessagesPerSenderWindow: 1, maxEnvelopeBytes: 1024 },
+  });
+  const digests = [];
+  for (const id of [1, 2]) {
+    const wire = await compact(f.peer.actorKey, {
+      ...f.message(id),
+      body: { label: "x".repeat(2000) },
+    });
+    const { input, digest } = await delivery(carriage, carriageBytes(wire));
+    digests.push(digest);
+    expect((await runtime.receive(input)).reason).toBe("bounds-exceeded");
+  }
+  await runtime.checkpoint();
+  const entries = f.ledger.entries();
+  expect(entries.map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({
+      type: "gate-decision",
+      digestBasis: "frame",
+      messageDigest: digests[0],
+    }),
+  );
+  expect(entries.at(-1)?.record).toMatchObject({
+    count: 1,
+    sizeCount: 1,
+    dropped: 0,
+    refusals: [{ wireDigest: digests[1] }],
+  });
+  const { findings } = verifyCoreRecord(entries, f.ledger.head());
+  expect(findings.filter(({ problem }) => problem === "subject-placeholder")).toEqual([]);
+});
+
+it.each(carriages)("keeps recent oversized %s frame digests in a full window", async (carriage) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessagesPerSenderWindow: 1 },
+  });
+  const refusals = [];
+  for (let copy = 0; copy < 66; copy++) {
+    const { input, digest } = await oversizedPacket(carriage, copy, 1);
+    expect((await runtime.receive(input, { binding: "urn:test:binding" })).reason).toBe(
+      "bounds-exceeded",
+    );
+    if (copy > 0) refusals.push({ wireDigest: digest, at: f.now().toISOString() });
+  }
+  await runtime.checkpoint();
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+    count: 65,
+    sizeCount: 65,
+    dropped: 1,
+    refusals: refusals.slice(-64),
+  });
+});
+
+it.each(
+  carriages,
+)("enforces envelope and attachment limits for a selected %s packet", async (carriage) => {
   const f = await controlsFixture();
   const runtime = await f.make({ recordPolicy: { period: "P30D" } });
   const digests: string[] = [];
   // Exercise copies on both sides of the ordinary HTTP envelope's string limit.
   for (const [copy, byteLength] of [1, 1, 384].entries()) {
-    const bytes = new Uint8Array(byteLength);
-    const attachments = Array.from({ length: ATTACHMENT_LIMITS.count + 1 }, (_, index) => {
-      bytes[0] = index + copy;
-      return {
-        bytes: Buffer.from(bytes).toString("base64"),
-        digest: digestBytes(bytes),
-        mediaType: "application/octet-stream",
-        byteLength,
-      };
-    });
-    const message = carriageBytes({ format: "awp-jsonld/0.1", jsonld: "{}", attachments });
-    const input =
-      carriage === "direct"
-        ? message
-        : carriage === "email"
-          ? { carriage, frame: writeEmail(message, "readable") }
-          : await httpDelivery(carriage, message);
-    const outer = "frame" in input ? input.frame : input;
-    const digest = digestBytes("body" in outer ? outer.body : outer.bytes);
+    const { input, digest } = await oversizedPacket(carriage, copy, byteLength);
     digests.push(digest);
     const start = f.ledger.entries().length;
     const result = await runtime.receive(input, { binding: "urn:test:binding" });
@@ -358,7 +431,7 @@ it.each([
     type: "rejection",
     count: 10,
     sizeCount: 10,
-    dropped: 0,
+    dropped: 10,
     refusals: [],
   });
 });
@@ -412,7 +485,7 @@ it("keeps rate digests and both endpoints through a flood of oversized emails", 
   expect(f.ledger.entries().at(-1)?.record).toMatchObject({
     type: "rejection",
     count: 65,
-    dropped: 0,
+    dropped: 64,
     firstAt,
     lastAt: f.now().toISOString(),
     sizeCount: 64,

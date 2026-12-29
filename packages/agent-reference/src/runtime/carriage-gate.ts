@@ -149,7 +149,10 @@ export async function receiveCarriage(
   accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
   rate: {
     oversized: (frame: ByteMessage | HttpExchange, digest: string | undefined) => StepResult;
-    preflight: (wire: unknown) => Promise<StepResult | undefined>;
+    preflight: (
+      wire: unknown,
+      frameDigest?: () => string | undefined,
+    ) => Promise<StepResult | undefined>;
     check: (wire: unknown) => Promise<IntegrityResult>;
     refuse: (wire: unknown) => StepResult;
     carriageRefused: () => void;
@@ -246,7 +249,7 @@ export async function receiveCarriage(
         return oversized();
       wire = carriageWire(frame, !isDelivery(input) && meta.directHttp !== undefined);
     }
-    const refused = await rate.preflight(wire);
+    const refused = await rate.preflight(wire, frameDigest);
     if (refused) return refused;
     if (readable !== undefined) {
       checked = await rate.check(wire);

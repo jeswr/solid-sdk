@@ -22,3 +22,6 @@ Lossless RDF transport of a signed document therefore uses TriG or N-Quads.
 records, pinned in `src/wire/store-contexts.ts`. store/v1 is frozen; store/v1.1 imports it and
 adds the gate attribution terms, one key per term; store/v1.2 imports store/v1.1 and adds the
 terms of a counted run of refusals. A view uses store/v1.2 only when it has one of those terms.
+
+In a counted run, `rejectionSizeCount` counts messages that also exceeded a size limit.
+`rejectionDropped` counts messages whose digests are absent from `rejectionRefusals`.
