@@ -7,6 +7,7 @@ import { DataFactory, type Store } from "n3";
 import type { Json } from "../../core/types.js";
 import type { AdmittedFact, ItemTerms } from "../../gates/common.js";
 import { AWP, ODRL, PROV } from "../../profile/vocabulary.js";
+import { validIssuerAnswer } from "../../trust/roots/inbound.js";
 import { makeNode } from "../core-node.js";
 import { evidenceItemSpec } from "../evidence-item.js";
 import { NamedValuesNode, SCHEMA, scopedId } from "../named-values.js";
@@ -45,6 +46,8 @@ const factFields = {
   provenanceVersion: field("integer", "provenanceVersion", true),
   digest: field("text", "digest", true),
   compactProofDigest: field("text", "compactProofDigest", true),
+  issuerAnswer: field("open", "issuerAnswer", true),
+  issuerPathEnded: field("boolean", "issuerPathEnded", true),
   subject: field("value", "subject", true),
   method: field("value", "method", true),
   asOf: instant("asOf", true),
@@ -241,10 +244,13 @@ export function readMemoryFact<T extends AdmittedFact>(
   node: StoreNode<T>,
   policy: PolicyReader,
 ): T {
+  const fact = node.read();
+  if (fact.issuerAnswer !== undefined && !validIssuerAnswer(fact.issuerAnswer))
+    throw new TypeError("Invalid saved issuer answer");
   const terms = ownedTermsId(node);
   const grant = named(node, grantLink);
   return {
-    ...node.read(),
+    ...fact,
     ...(terms && { terms: readTerms(terms, node.dataset, policy, new InheritedTermsBudget()) }),
     ...(grant && { dataUseGrant: policy(grant) }),
   } as T;

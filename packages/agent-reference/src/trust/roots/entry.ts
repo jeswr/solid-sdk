@@ -62,7 +62,7 @@ export function isRootIdentifier(value: string): boolean {
   return protocol === "https:" && (value === origin || value.startsWith(`${origin}/`));
 }
 
-const rootSchema = z
+export const rootSchema = z
   .strictObject({
     root: iri.refine(isRootIdentifier, "a trust root is an https address or a DID"),
     kind: z.enum(ROOT_KINDS),

@@ -395,8 +395,6 @@ export class InboundGate {
   private repeatedChecks?: (() => void)[];
   private readonly verifiedStatements = new WeakMap<Claim, VerifiedStatement>();
   private readonly credentialBytes = new Map<string, string>();
-  /** Verified issuer paths for this evaluation only. Saved facts never supply a cached verdict. */
-  private readonly rootFacts = new Map<string, { proof: string; answer: Answer }>();
   private readonly registrationRefused = new WeakSet<RepresentationAssessment>();
   /** Each open list takes every source question answered yes. See `withSourceQuestions`. */
   private readonly sourceQuestions = new Set<SourceQuery[]>();
@@ -448,50 +446,6 @@ export class InboundGate {
         this.credentialBytes.set(digest, value);
   }
 
-  /** Prepare synchronous reads of retained inputs with the same issuer lookup and proof check
-   * as carried evidence. Only the current task's accepted revisions can prompt a lookup. */
-  async refreshRootFacts(msg: AnyMessage, sender: RootQuestion): Promise<void> {
-    const { memory, gate, limits } = this.deps;
-    const task = gate.taskId ?? msg.conversation;
-    const pending = new Map<string, AdmittedFact>();
-    for (const item of memory.context(task)) {
-      const fact = memory.facts.get(item.id);
-      if (
-        item.accepted &&
-        fact?.compactProofDigest &&
-        item.digest === fact.digest &&
-        fact.admittedPurpose === sender.purpose &&
-        !this.rootFacts.has(item.digest)
-      )
-        pending.set(fact.compactProofDigest, fact);
-    }
-    let remaining = limits.maxEvidenceItems - (msg.evidence?.length ?? 0);
-    if (!pending.size || remaining <= 0) return;
-    for (const value of this.credentialBytes.values()) {
-      const fact = pending.get(digestOf(value));
-      if (!fact) continue;
-      const checked = await this.assessClaim(
-        { role: "credential", format: "jws-compact", value },
-        fact.subject,
-        undefined,
-        task,
-        sender.purpose,
-        sender.identifier,
-      );
-      if (checked.rootAnswer)
-        this.verdictEvent(
-          "source",
-          checked.verdict,
-          "Current authority for a retained statement.",
-          {
-            reason: checked.reason,
-            ...rootTrace(checked.rootAnswer.result),
-          },
-        );
-      if (--remaining === 0) break;
-    }
-  }
-
   /** A published mapping version cannot change within this agent's lifetime (SM-1). */
   private readonly mappingVersions = new Map<string, string>();
   /**
@@ -516,6 +470,12 @@ export class InboundGate {
         deps.now,
         deps.trust.data.owner,
         deps.pendingContinuity,
+        function* () {
+          for (const fact of deps.memory.facts.values())
+            if (fact.issuerAnswer && !fact.issuerPathEnded) yield fact.issuerAnswer;
+          for (const fact of Object.values(deps.memory.precedenceHolds))
+            if (fact.issuerAnswer && !fact.issuerPathEnded) yield fact.issuerAnswer;
+        },
       );
   }
 
@@ -687,7 +647,6 @@ export class InboundGate {
 
   /** The message that came in has been dealt with. What the gate does next is not about it. */
   leave(): void {
-    if (this.roots) this.rootFacts.clear();
     this.recordSubject = undefined;
     this.activePaymentDocument = undefined;
     this.repeatedChecks = undefined;
@@ -1694,6 +1653,26 @@ export class InboundGate {
     return last ?? done({ ...base, outcome: "not-accepted", reason: "representation-invalid" });
   }
 
+  /** A later observation may end a saved path, even on refusal. Stage that knowledge with
+   * the decision, so an old document returning after restart cannot revive the fact. */
+  checkpointIssuerChanges(staged?: GateMemory): GateMemory | undefined {
+    const roots = this.roots!;
+    const memory = staged ?? this.deps.memory;
+    const ended = (fact: AdmittedFact) =>
+      !fact.issuerPathEnded && fact.issuerAnswer && roots.ended(fact.issuerAnswer);
+    const facts = [...memory.facts.values()].filter(ended);
+    const holds = Object.values(memory.precedenceHolds).filter(ended);
+    if (!facts.length && !holds.length) return staged;
+    const next = staged ?? memory.copy();
+    for (const fact of facts) next.facts.set(fact.id, { ...fact, issuerPathEnded: true });
+    for (const fact of holds) next.precedenceHolds[fact.id] = { ...fact, issuerPathEnded: true };
+    for (const [task, items] of Object.entries(next.contexts))
+      next.contexts[task] = items.map((item) =>
+        ended(item) ? { ...item, issuerPathEnded: true } : item,
+      );
+    return next;
+  }
+
   /** Check usability independently of task coverage or precedence holds. */
   assessFactUse(fact: AdmittedFact, request: FactUseRequest, fresh = false): FactUse {
     const { gate, identity } = this.deps;
@@ -1719,16 +1698,17 @@ export class InboundGate {
 
     const authorities = factAuthorities(fact);
     if (this.roots) {
-      const path = fact.digest && this.rootFacts.get(fact.digest);
+      const answer = fact.issuerAnswer;
+      const allowed = gate.claimSources?.[fact.claimType];
       return {
         usable: !!(
           authorities &&
-          path &&
-          path.proof === fact.compactProofDigest &&
-          path.answer.question.party === fact.source &&
-          path.answer.question.claimTypes[0] === fact.claimType &&
-          path.answer.question.purpose === request.purpose &&
-          this.roots.current(path.answer).verdict === "pass"
+          !fact.issuerPathEnded &&
+          answer &&
+          (!allowed || allowed.includes(fact.source)) &&
+          answer.question.purpose === request.purpose &&
+          this.roots.matchesFact(answer, fact) &&
+          this.roots.current(answer).verdict === "pass"
         ),
       };
     }
@@ -2285,7 +2265,6 @@ export class InboundGate {
         question.purpose !== purpose
       )
         return { verdict: "fail", reason: "evidence-invalid", rootAnswer };
-      this.rootFacts.set(digestOf(s), { proof: digestOf(item.value), answer: rootAnswer });
       return { verdict: "pass", reason: "source-accepted", claim: s, rootAnswer };
     }
     const resolution = this.deps.gate.resolver?.resolveSource({ ...input, purpose });
@@ -3737,7 +3716,23 @@ export class InboundGate {
       });
       return false;
     }
+    const issuerAnswer =
+      r.rootAnswer && !mapped
+        ? this.roots?.retain(r.rootAnswer, digestOf(c), digestOf(item.value))
+        : undefined;
+    if (r.rootAnswer && !issuerAnswer) {
+      const reason = mapped ? "unsupported-configuration" : "evidence-invalid";
+      failed(receivedClaim, reason);
+      this.verdictEvent(
+        "fitness",
+        "fail",
+        "The verified issuer path could not be retained with this statement.",
+        { reason },
+      );
+      return false;
+    }
     const fact: AdmittedFact = {
+      ...(issuerAnswer && { issuerAnswer }),
       ...(original ? { original } : {}),
       ...(this.deps.memory.receivingReceipt && {
         admittingDelivery: {
@@ -3762,7 +3757,7 @@ export class InboundGate {
       id: c.id ?? digestOf(c),
       digest: digestOf(c),
       ...(item.format === "jws-compact" && !mapped
-        ? { compactProofDigest: digestOf(item.value) }
+        ? { compactProofDigest: issuerAnswer?.proof ?? digestOf(item.value) }
         : {}),
       label,
       claimType: c.claimType,
@@ -4400,6 +4395,7 @@ export class Admission {
   private readonly sources = new Map<string, Verdict>();
   private readonly claimCache: ClaimAssessments = new Map();
   private readonly paths: Answer[] = [];
+  private readonly reliedOn = new Set<Answer>();
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private admittedCredentials?: ReadonlySet<string>;
   issuerReview?: { answer: Answer; claim: Claim };
@@ -4617,8 +4613,11 @@ export class Admission {
       )
         continue;
       const use = this.gate.assessFactUse(fact, request);
-      if (use.usable) covered.add(fact.claimType);
-      else if (use.authorityRefusal) blocked.set(fact.claimType, use.authorityRefusal);
+      if (use.usable) {
+        if (fact.issuerAnswer && required.includes(fact.claimType) && !covered.has(fact.claimType))
+          this.reliedOn.add(fact.issuerAnswer);
+        covered.add(fact.claimType);
+      } else if (use.authorityRefusal) blocked.set(fact.claimType, use.authorityRefusal);
     }
     const missing = required.filter((kind) => !covered.has(kind));
     for (const kind of missing) {
@@ -4665,8 +4664,10 @@ export class Admission {
         fact.statement &&
         fact.digest === digestOf(fact.statement) &&
         (!this.gate.roots || this.gate.assessFactUse(fact, request).usable)
-      )
+      ) {
+        if (fact.issuerAnswer && !subjects.has(fact.subject)) this.reliedOn.add(fact.issuerAnswer);
         subjects.add(fact.subject);
+      }
     }
     if (subjects.size > 1) return undefined;
     return (
@@ -4785,7 +4786,6 @@ export class Admission {
         ...rootTrace(answer.result),
       });
     }
-    await this.gate.refreshRootFacts(msg, sender.question);
     return recheck();
   }
 
@@ -5804,7 +5804,7 @@ export class Admission {
             ),
         )
       : this.paths;
-    const admission = this.gate.roots!.admission(paths);
+    const admission = this.gate.roots!.admission(askMore ? paths : [...paths, ...this.reliedOn]);
     if ("failure" in admission) {
       const { result } = admission.failure;
       const reason = result.reason ?? "lookup-failed";

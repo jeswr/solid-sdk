@@ -271,6 +271,10 @@ export interface AdmittedFact {
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
   readonly compactProofDigest?: string;
+  /** The issuer question and path that verified this exact revision under trust roots. */
+  readonly issuerAnswer?: import("../trust/roots/inbound.js").IssuerAnswer;
+  /** Later evidence ended the path. Keep the original answer for inspection. */
+  readonly issuerPathEnded?: true;
   readonly subject?: string;
   readonly method?: string;
   readonly asOf?: string;

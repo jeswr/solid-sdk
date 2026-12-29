@@ -65,6 +65,7 @@ import {
   writeSync,
 } from "../platform/index.js";
 import type { TransmissionRecord } from "../runtime/transmission.js";
+import { validIssuerAnswer } from "../trust/roots/inbound.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
@@ -448,6 +449,15 @@ export function normaliseState(value: unknown): RuntimeState {
   const s = value as Partial<RuntimeState> & { version?: unknown };
   if (s.version !== 1) throw new Error(`unsupported state version ${String(s.version)}`);
   const state = { ...emptyState(), ...s } as RuntimeState;
+  if (state.rootEvidence) {
+    for (const fact of [
+      ...Object.values(state.contextItems).flat(),
+      ...Object.values(state.precedenceHolds),
+    ]) {
+      if (fact.issuerAnswer !== undefined && !validIssuerAnswer(fact.issuerAnswer))
+        throw new TypeError("Invalid saved issuer answer");
+    }
+  }
   if (state.strongestConfigurations) {
     state.strongestConfigurations = Object.fromEntries(
       Object.entries(state.strongestConfigurations).map(([party, entry]) => [

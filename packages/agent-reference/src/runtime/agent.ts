@@ -8959,6 +8959,7 @@ export class AgentRuntime {
     try {
       decide?.();
       this.recordRateRefusals();
+      memory = this.inbound.checkpointIssuerChanges(memory);
       this.saveState(
         memory && {
           contextItems: memory.contexts,

@@ -1,9 +1,16 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 /** A receive asks once per signer. Only the answer to that exact question can verify its proof. */
+import { z } from "zod";
 import { digestOf } from "../../core/canonical.js";
-import { BoundsError, type PilotLimits, parseBoundedJson } from "../../core/limits.js";
-import { validateMessage } from "../../core/schema.js";
+import {
+  BoundsError,
+  DEFAULT_LIMITS,
+  type PilotLimits,
+  parseBoundedJson,
+} from "../../core/limits.js";
+import { iso, validateMessage } from "../../core/schema.js";
 import type { AnyMessage, Iri, ReasonCode } from "../../core/types.js";
+import type { AdmittedFact } from "../../gates/common.js";
 import { peekHeader } from "../../mechanisms/jws.js";
 import { unverifiedEvidenceClaim } from "../../mechanisms/selective.js";
 import type { KeyRole, PinnedKey } from "../../mechanisms/trust.js";
@@ -17,9 +24,9 @@ import {
   nativeDocumentLimits,
 } from "../../wire/message-packet.js";
 import type { Continuity } from "./continuity.js";
-import { isRootIdentifier } from "./entry.js";
+import { isRootIdentifier, ROOT_KINDS, rootSchema } from "./entry.js";
 import type { RootQuestion, RootResolution } from "./question.js";
-import { RootResolver, type RootResolverOptions } from "./resolver.js";
+import { type RetainedPath, RootResolver, type RootResolverOptions } from "./resolver.js";
 
 export interface InboundRoots extends Omit<RootResolverOptions, "now"> {
   /** The host selects the wire configuration for this gate. */
@@ -31,6 +38,94 @@ export interface InboundRoots extends Omit<RootResolverOptions, "now"> {
 export interface Answer {
   readonly question: RootQuestion;
   readonly result: RootResolution;
+  readonly retained?: RetainedPath;
+}
+
+export interface IssuerAnswer extends Answer {
+  readonly retained: RetainedPath;
+  readonly proof: string;
+  readonly binding: string;
+}
+
+const digest = z.string().regex(/^sha-256:[a-f0-9]{64}$/);
+const id = z.string().min(1).max(512);
+const kid = z.string().regex(/^[\w-]{43}$/);
+const step = z.strictObject({
+  at: id,
+  kind: z.enum(["accepted-root", "document", "reply"]),
+  says: z.enum(["accepted", "outside-scope", "no-entry", "delegates", "authorized", "key"]),
+  about: id.optional(),
+  evidence: digest.optional(),
+  signedBy: kid.optional(),
+  issuedAt: iso.optional(),
+  verifiedAt: iso,
+  expiresAt: iso.optional(),
+});
+const authority = {
+  party: id,
+  purpose: id,
+  subject: id.optional(),
+  claimTypes: z.array(z.string().min(1).max(256)).length(1),
+  actions: z.array(z.never()).length(0),
+};
+const identity = { identifier: id, role: z.literal("issuer"), kid };
+const passed = {
+  verdict: z.literal("pass"),
+  path: z.array(step).min(1).max(DEFAULT_LIMITS.maxJsonNodes),
+};
+const saved = z.strictObject({
+  question: z.strictObject({ ...authority, ...identity }),
+  result: z.strictObject({
+    verdict: z.literal("pass"),
+    checkedAt: iso,
+    expires: iso,
+    reuseUntil: iso,
+    reused: z
+      .strictObject({ verifiedAt: iso, lookup: z.enum(["down", "limited"]).optional() })
+      .optional(),
+    authority: z.strictObject({
+      ...passed,
+      question: z.strictObject(authority),
+      root: z.strictObject({ id, kind: z.enum(ROOT_KINDS), key: kid.optional() }),
+    }),
+    identity: z.strictObject({
+      ...passed,
+      question: z.strictObject(identity),
+      method: z.strictObject({
+        ...identity,
+        alg: z.enum(["EdDSA", "ES256"]),
+        publicJwk: z.strictObject({ kty: id, crv: id, x: id, y: id.optional() }),
+        method: id.optional(),
+        validFrom: iso.optional(),
+        validUntil: iso.optional(),
+      }),
+    }),
+  }),
+  retained: z.strictObject({
+    root: rootSchema,
+    scope: digest,
+    verifiedAt: iso,
+    backing: z
+      .array(
+        z.strictObject({
+          name: digest,
+          claims: z.array(id).max(64),
+          issuedAt: iso,
+          key: id,
+        }),
+      )
+      .max(DEFAULT_LIMITS.maxJsonNodes),
+  }),
+  proof: digest,
+  binding: digest,
+});
+
+/** A malformed checkpoint cannot supply authority. Older facts have no answer. */
+export function validIssuerAnswer(value: unknown): boolean {
+  return (
+    saved.safeParse(value).success &&
+    Buffer.byteLength(JSON.stringify(value)) <= DEFAULT_LIMITS.maxEnvelopeBytes
+  );
 }
 
 export function methodFor({ question, result }: Answer, identifier: Iri, role: KeyRole) {
@@ -120,28 +215,32 @@ export class InboundRootResolver {
     now: () => string,
     owner: Iri,
     pending?: () => Continuity | undefined,
+    retained?: () => Iterable<IssuerAnswer>,
   ) {
     if (owner !== options.principal)
       throw new Error("These trust roots belong to another principal.");
-    this.resolver = new RootResolver({
-      ...options,
-      now,
-      settings: () => {
-        const settings = options.settings();
-        const update = pending?.();
-        if (!update) return settings;
-        const previous = settings.continuity.filter(
-          (key) =>
-            !update.some(
-              (next) =>
-                next.identifier === key.identifier &&
-                next.role === key.role &&
-                next.kid === key.kid,
-            ),
-        );
-        return { ...settings, continuity: [...previous, ...update] };
+    this.resolver = new RootResolver(
+      {
+        ...options,
+        now,
+        settings: () => {
+          const settings = options.settings();
+          const update = pending?.();
+          if (!update) return settings;
+          const previous = settings.continuity.filter(
+            (key) =>
+              !update.some(
+                (next) =>
+                  next.identifier === key.identifier &&
+                  next.role === key.role &&
+                  next.kid === key.kid,
+              ),
+          );
+          return { ...settings, continuity: [...previous, ...update] };
+        },
       },
-    });
+      retained,
+    );
   }
 
   private question(
@@ -250,8 +349,38 @@ export class InboundRootResolver {
     return { question, result: await this.resolver.resolve(question, sender) };
   }
 
-  current({ question, result }: Answer): RootResolution {
-    return this.resolver.current(question, result);
+  retain({ question, result }: Answer, statement: string, proof: string): IssuerAnswer | undefined {
+    const retained = this.resolver.retain(question, result);
+    if (!retained) return;
+    // Only the successful path is needed, even when the lookup tried a refresh first.
+    const { attempted: _attempted, ...path } = result;
+    const answer = { question, result: path, retained, proof };
+    const bound = { ...answer, binding: digestOf([this.options.configuration, statement, answer]) };
+    return validIssuerAnswer(bound) ? bound : undefined;
+  }
+
+  ended(answer: IssuerAnswer): boolean {
+    return this.resolver.ended(answer.retained);
+  }
+
+  matchesFact({ binding, ...answer }: IssuerAnswer, fact: AdmittedFact): boolean {
+    const { question, proof } = answer;
+    return (
+      question.party === fact.source &&
+      question.identifier === fact.source &&
+      question.claimTypes[0] === fact.claimType &&
+      fact.statement?.issuer === fact.source &&
+      fact.statement.claimType === fact.claimType &&
+      (fact.statement.subject ?? "unknown") === fact.subject &&
+      (fact.statement.subject === undefined || question.subject === fact.subject) &&
+      question.purpose === fact.admittedPurpose &&
+      proof === fact.compactProofDigest &&
+      binding === digestOf([this.options.configuration, fact.digest, answer])
+    );
+  }
+
+  current({ question, result, retained }: Answer): RootResolution {
+    return this.resolver.current(question, result, retained);
   }
 
   admission(answers: readonly Answer[]): { failure: Answer } | { continuity: Continuity } {

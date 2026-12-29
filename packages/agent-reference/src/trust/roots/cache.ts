@@ -11,7 +11,7 @@ import type { TrustPolicy } from "../material.js";
 import type { SignedAnswers } from "../signed-answers.js";
 import type { AcceptedRoot } from "./entry.js";
 import type { Found } from "./lookup.js";
-import type { RootQuestion } from "./question.js";
+import type { RootQuestion, RootResolution } from "./question.js";
 import type { DomainRules, RootProfile } from "./settings.js";
 import { documentAddress } from "./webid-document.js";
 
@@ -100,13 +100,17 @@ export class RootCache {
   }
 
   /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
-  observe(found: Found, pending: Pending): void {
+  observe(
+    found: Found,
+    pending: Pending,
+    invalidate?: (changed: (result: RootResolution) => boolean) => void,
+  ): void {
     if (pending.stale) return;
-    const steps = (answer: Found) =>
-      [...answer.resolution.authority.path, ...(answer.resolution.identity?.path ?? [])].filter(
+    const steps = (answer: RootResolution) =>
+      [...answer.authority.path, ...(answer.identity?.path ?? [])].filter(
         ({ kind, says }) => kind === "document" && says !== "unreachable",
       );
-    const documents = steps(found);
+    const documents = steps(found.resolution);
     // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
     const missing = (issuer: Iri, digest: Digest) =>
       pending.served.get(issuer)?.includes(digest) === false;
@@ -122,10 +126,10 @@ export class RootCache {
       )
         other.stale = true;
     }
-    for (const [name, entry] of this.#entries) {
-      const { path, question } = entry.found.resolution.authority;
-      if (
-        steps(entry.found).some((old) =>
+    const changed = (result: RootResolution) => {
+      const { path, question } = result.authority;
+      return (
+        steps(result).some((old) =>
           documents.some((next) => old.at === next.at && old.evidence !== next.evidence),
         ) ||
         (question?.party === pending.party &&
@@ -135,10 +139,11 @@ export class RootCache {
               evidence &&
               missing(at, evidence),
           ))
-      ) {
-        this.#entries.delete(name);
-      }
-    }
+      );
+    };
+    for (const [name, entry] of this.#entries)
+      if (changed(entry.found.resolution)) this.#entries.delete(name);
+    invalidate?.(changed);
   }
 
   get size(): number {

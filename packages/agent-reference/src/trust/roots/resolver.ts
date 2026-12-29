@@ -5,15 +5,16 @@
  * the limits. Each principal gets a resolver of its own, so nothing is shared between two (TA-1).
  */
 import { digestBytes, digestOf } from "../../core/canonical.js";
-import { instantBefore } from "../../core/schema.js";
+import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import { assessSourceRules } from "../../mechanisms/trust.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
-import { SignedAnswers } from "../signed-answers.js";
+import { type AnswerInUse, SignedAnswers } from "../signed-answers.js";
+import { routesFor } from "./authority.js";
 import { namesOf, RootCache, type Usable } from "./cache.js";
 import { type Continuity, withVerified } from "./continuity.js";
 import type { Dereferencer } from "./dereference.js";
-import type { RootStoreData } from "./entry.js";
+import type { AcceptedRoot, RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
 import type { RootQuestion, RootResolution } from "./question.js";
 import { boundedProfile, type DomainRules, type RootProfile } from "./settings.js";
@@ -33,12 +34,25 @@ export interface RootResolverOptions {
   readonly profile?: RootProfile;
 }
 
+/** Evidence attached to a fact, independent of the lifetime of the lookup cache. */
+export interface RetainedPath {
+  readonly root: AcceptedRoot;
+  readonly scope: string;
+  readonly backing: readonly AnswerInUse[];
+  readonly verifiedAt: string;
+}
+
 export class RootResolver {
   readonly #cache = new RootCache();
   readonly #answers = new SignedAnswers();
   readonly #profile: RootProfile;
   #scope?: string;
-  constructor(private readonly options: RootResolverOptions) {
+  /** Only live facts can hold these references. A lookup can end an old path even after restart. */
+  readonly #ended = new WeakSet<RetainedPath>();
+  constructor(
+    private readonly options: RootResolverOptions,
+    private readonly retained?: () => Iterable<{ result: RootResolution; retained: RetainedPath }>,
+  ) {
     this.#profile = boundedProfile(options.profile);
   }
 
@@ -106,8 +120,18 @@ export class RootResolver {
         review && started.domain?.principalDecides === true,
       );
       if (pending.stale) return overtaken(found.resolution);
-      this.#cache.observe(found, pending);
       for (const answer of found.news) this.#answers.add(answer);
+      const retainedPaths = this.retained;
+      this.#cache.observe(
+        found,
+        pending,
+        retainedPaths &&
+          ((changed) => {
+            for (const { result, retained } of retainedPaths())
+              if (changed(result) || this.#answers.left(retained.backing) !== retained.backing)
+                this.#ended.add(retained);
+          }),
+      );
       const { authority, identity } = found.resolution;
       if (refuses(authority.reason)) this.#cache.forget("authority", names);
       if (refuses(identity?.reason)) this.#cache.forget("identity", names);
@@ -215,9 +239,49 @@ export class RootResolver {
     );
   }
 
+  ended(path: RetainedPath): boolean {
+    return this.#ended.has(path);
+  }
+
+  /** Bind the selected route and any higher-priority routes, independently of policy.
+   * Current policy is applied to the original question on every use. */
+  #route(question: RootQuestion, settings: RootSettings, at: string, id: Iri) {
+    const routes = routesFor(question, {
+      roots: settings.store.roots,
+      requiresRegister: settings.domain?.requiresRegister === true,
+      at,
+    }).filter(({ inScope }) => inScope);
+    const index = routes.findIndex(({ root }) => root.root === id);
+    const selected = routes[index];
+    if (!selected) return undefined;
+    return {
+      root: selected.root,
+      scope: digestOf({
+        principal: this.options.principal,
+        profile: this.#profile,
+        routes: routes.slice(0, index + 1),
+      }),
+    };
+  }
+
+  retain(question: RootQuestion, result: RootResolution): RetainedPath | undefined {
+    const settings = this.#current();
+    const at = this.options.now();
+    if (this.#recheck(question, result, settings, at).verdict !== "pass") return;
+    const held = this.#cache.get(this.#names(question, settings, at), at, this.#answers);
+    const id = result.authority.root?.id;
+    const route = id && this.#route(question, settings, at, id);
+    if (held && route)
+      return structuredClone({
+        ...route,
+        backing: held.found.backing,
+        verifiedAt: held.verifiedAt,
+      });
+  }
+
   /** Recheck every path after the last issuer lookup, before admitting any of the message. */
-  current(question: RootQuestion, result: RootResolution): RootResolution {
-    return this.#recheck(question, result, this.#current(), this.options.now());
+  current(question: RootQuestion, result: RootResolution, retained?: RetainedPath): RootResolution {
+    return this.#recheck(question, result, this.#current(), this.options.now(), retained);
   }
 
   #recheck(
@@ -225,6 +289,7 @@ export class RootResolver {
     result: RootResolution,
     settings: RootSettings,
     now: string,
+    retained?: RetainedPath,
   ): RootResolution {
     if (result.verdict !== "pass" && result.verdict !== "ask-principal") return result;
     const veto = this.#vetoed(question, settings.policy, now);
@@ -240,6 +305,22 @@ export class RootResolver {
       return overtaken(result);
     if (result.verdict === "ask-principal" && !settings.domain?.principalDecides)
       return { ...result, verdict: "fail" };
+    if (retained) {
+      const route = this.#route(question, settings, now, retained.root.root);
+      if (
+        this.ended(retained) ||
+        route?.scope !== retained.scope ||
+        !instantAtOrBefore(retained.verifiedAt, result.checkedAt) ||
+        !instantAtOrBefore(result.checkedAt, now) ||
+        !result.reuseUntil ||
+        !instantBefore(now, result.reuseUntil) ||
+        !result.expires ||
+        !instantBefore(now, result.expires) ||
+        this.#answers.left(retained.backing) !== retained.backing
+      )
+        return overtaken(result);
+      return result;
+    }
     const names = this.#names(question, settings, now);
     if (names.scope !== this.#scope) return overtaken(result);
     // An independently established first-contact key has no accepted path to cache.
@@ -265,20 +346,22 @@ export class RootResolver {
   }
 
   /** Check and collect all the keys against the same settings and instant. */
-  admission(paths: readonly { question: RootQuestion; result: RootResolution }[]) {
+  admission(
+    paths: readonly { question: RootQuestion; result: RootResolution; retained?: RetainedPath }[],
+  ) {
     const settings = this.#current();
     const at = this.options.now();
     // A veto on any path takes precedence over an unrelated change of policy or store.
     let failure: { question: RootQuestion; result: RootResolution } | undefined;
-    for (const { question, result } of paths) {
-      const checked = this.#recheck(question, result, settings, at);
+    for (const { question, result, retained } of paths) {
+      const checked = this.#recheck(question, result, settings, at, retained);
       if (checked.verdict === "pass") continue;
       if (!failure || checked.reason === "prohibited") failure = { question, result: checked };
     }
     if (failure) return { failure };
     return {
       continuity: this.continuity(
-        paths.map((p) => p.question),
+        paths.filter((p) => !p.retained).map((p) => p.question),
         settings,
         at,
       ),
