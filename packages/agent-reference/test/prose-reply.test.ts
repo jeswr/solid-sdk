@@ -605,15 +605,19 @@ it("asks about a new document after expiry and refuses the first yes and an acti
 
 // H2-2 point 4: the shown rule and all current authority must still hold.
 it.each([
-  "before question",
-  "after yes",
-  "approval ends during status",
-  "before provider",
-  "in force",
-] as const)("checks mandate status for a combined reply (%s)", async (stage) => {
-  const f = await fixture({ mandateAsk: true, note: false });
+  ["before question", true],
+  ["after yes", true],
+  ["approval ends during status", true],
+  ["before provider", true],
+  ["in force", true],
+  ["in force", false],
+  ["after yes", false],
+  ["distribution ends during release", false],
+  ["distribution ends after record wait", false],
+] as const)("checks 0.2 reply status (%s; combined: %s)", async (stage, combined) => {
+  const f = await fixture({ mandateAsk: combined, note: !combined });
   const mandates = [
-    [f.receiver, await f.signedMandate(true), principal],
+    [f.receiver, await f.signedMandate(combined), principal],
     [f.peer, f.peer.mandateJws, sender],
   ] as const;
   const shown = await Promise.all(
@@ -643,6 +647,12 @@ it.each([
   const peer = required(shown[1]);
   let withdrawn = false;
   let endApproval = false;
+  let expiringDistribution = false;
+  let statusReads = 0;
+  let writing = true;
+  let recovered = false;
+  let expireOnFlush = false;
+  let expiredOnFlush = false;
   const reads: string[] = [];
   const runtime = await f.make({
     mandateJws: own.jws,
@@ -651,6 +661,23 @@ it.each([
     gates: {
       sink: f.trace.sink("receiver"),
       taskId: task,
+      recordMirror: {
+        flush: async () => {
+          if (!writing) return false;
+          if (expireOnFlush) {
+            f.advance(20);
+            expireOnFlush = false;
+            expiredOnFlush = true;
+          }
+          return true;
+        },
+        recover: async () => {
+          f.advance(1);
+          recovered = true;
+          writing = true;
+        },
+        maxWaitMs: 60_000,
+      },
       mandateStatusAnswers: {
         resolver: {
           resolve: async (place) => {
@@ -660,25 +687,26 @@ it.each([
               f.advance(100);
               endApproval = false;
             }
+            const short = expiringDistribution && subject === own && ++statusReads % 2 === 0;
+            if (short) expireOnFlush = stage === "distribution ends during release" || recovered;
             return signMandateStatus(subject.agent.ownerKey, {
               type: "MandateStatusAnswer",
               issuer: subject.identity.party,
               mandate: digestOf(subject.mandate),
               withdrawn: subject === own && withdrawn,
               madeAt: f.now().toISOString(),
-              validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+              validUntil: new Date(f.now().getTime() + (short ? 10 : 60_000)).toISOString(),
             });
           },
         },
       },
     },
   });
-  const incoming = await runtime.receive(
-    await craftSigned(f.peer, {
-      ...f.message(1, true, "represented"),
-      evidence: [{ role: "representation", format: "jws-compact", value: peer.representation }],
-    }),
-  );
+  const wire = await craftSigned(f.peer, {
+    ...f.message(1, true, "represented"),
+    evidence: [{ role: "representation", format: "jws-compact", value: peer.representation }],
+  });
+  const incoming = await runtime.receive(wire);
   expect(incoming).toMatchObject({ disposition: "accepted", admitted: true, outbound: [] });
   const beforeQuestion = reads.length;
   withdrawn = stage === "before question";
@@ -692,7 +720,12 @@ it.each([
   expect(held.disposition).toBe("pending-approval");
   expect(f.asks()).toHaveLength(1);
   expect(f.asks()[0]?.chat?.text).toContain(text);
-  expect(f.asks()[0]?.chat?.text).toMatch(/mandate.*approval/i);
+  if (combined) expect(f.asks()[0]?.chat?.text).toMatch(/mandate.*approval/i);
+  else {
+    expect(held.pendingApproval?.intent.action).toBe("distribute");
+    const pending = required(f.store.load().pending[required(held.pendingApproval).actionDigest]);
+    expect((pending.continuation as JsonObject).yesNeeded).toBeUndefined();
+  }
   const yes = await signApproval(f.receiver.ownerKey, {
     type: "OwnerApproval",
     id: "urn:approval:combined-status",
@@ -707,14 +740,35 @@ it.each([
   const beforeRelease = reads.length;
   withdrawn = stage === "after yes";
   endApproval = stage === "approval ends during status";
+  expiringDistribution = stage.startsWith("distribution ends");
+  writing = stage !== "distribution ends after record wait";
   const released = await runtime.submitApproval(yes);
   expect(reads.slice(beforeRelease)).toContain(own.mandate.statusPlace);
+  if (expiringDistribution) {
+    expect(released.reason).toBe("lookup-failed");
+    expect(released.disposition).toBe("rejected");
+    expect(released.outbound).toHaveLength(0);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+    expect(expiredOnFlush).toBe(true);
+    expect(recovered).toBe(stage === "distribution ends after record wait");
+    expect(statusReads).toBe(recovered ? 4 : 2);
+    expect(f.trace.events().findLast(({ rule }) => rule?.id === "AU-7a")).toMatchObject({
+      check: "evidence",
+      verdict: "indeterminate",
+      reason: "lookup-failed",
+      rule: { id: "AU-7a" },
+    });
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    return;
+  }
   if (withdrawn || stage === "approval ends during status") {
     refused(released, withdrawn ? "mandate-withdrawn" : "not-authorised");
     expect(released.outbound).toEqual([]);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
     expect(f.asks()).toHaveLength(1);
     return;
   }
+  expect(released).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
   const out = required(released.outbound[0]);
   expect(runtime.disclosureHold(out.id).holds).toBe(true);
   withdrawn = stage === "before provider";
@@ -751,6 +805,11 @@ it.each([
   expect(exchange).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
   expect(runtime.undeliveredOutbound()).toEqual([]);
   if (!withdrawn) expect(await runtime.checkedOutbound()).toEqual([out]);
+  if (stage === "in force")
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "duplicate",
+      outbound: [{ id: out.id }],
+    });
   expect(f.asks()).toHaveLength(1);
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
