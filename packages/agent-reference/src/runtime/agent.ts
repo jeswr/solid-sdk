@@ -10115,16 +10115,26 @@ export class AgentRuntime {
       this.requireOperation(conv.id, replyOperation);
     const intent = "intent" in reply ? reply.intent : undefined;
     if (intent) {
-      const decision = this.authorise(
-        intent,
-        false,
-        [
-          ...(reply.type === "deliver" ? [] : this.ownEvidence(conv.operation?.id)),
-          ...(("evidence" in reply && reply.evidence) || []),
-        ],
-        undefined,
-        conv.id,
-      );
+      const evaluate = () =>
+        this.authorise(
+          intent,
+          false,
+          [
+            ...(reply.type === "deliver" ? [] : this.ownEvidence(conv.operation?.id)),
+            ...(("evidence" in reply && reply.evidence) || []),
+          ],
+          undefined,
+          conv.id,
+        );
+      // The conversation as it stands now: `conv` can be older than the proposal it answers.
+      const held = this.mustConversation(conv.id);
+      const decision =
+        reply.type === "accept" && held.openProposal
+          ? this.outbound.accepting(
+              { operation: this.operationOf(held), termsDigest: held.openProposal.termsDigest },
+              evaluate,
+            )
+          : evaluate();
       this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         const pending = this.park(
@@ -13013,6 +13023,7 @@ export class AgentRuntime {
   private queuedReleaseRefusal(entry: OutboxEntry, message: AnyMessage) {
     const refusal =
       this.outbound.checkReleaseAuthorities(message, entry.authorities) ??
+      this.overTermRefusal(entry, message) ??
       // A named approval request finds its recipient's keys when it is sent.
       (entry.namedApproval
         ? undefined
@@ -13033,6 +13044,12 @@ export class AgentRuntime {
     );
     if (!failed) return undefined;
     return { detail: `A relayed part can no longer be shared: ${failed}.` };
+  }
+
+  /** The mandate may have been replaced since the gate released this `accept` (MG-8). */
+  private overTermRefusal({ conversation }: OutboxEntry, message: AnyMessage) {
+    const held = this.state.conversations[conversation];
+    return this.outbound.acceptedTermRefusal(message, held && this.operationOf(held));
   }
 
   /** Whether the one part of a reply is the text its own approved action describes. */
@@ -13859,11 +13876,17 @@ export class AgentRuntime {
   /**
    * Would the protected content of this outbox entry be disclosable NOW? (For local renderings
    * such as the operator's outbound list, which must not show a disclosure that no longer
-   * holds.) Messages without conditions are not protected by this mechanism. Not recorded (a
-   * rendering is not a transmission).
+   * holds.) Messages without conditions are not protected by this mechanism, except an `accept`
+   * of an offer that is now over a limit in the mandate. Not recorded (a rendering is not a
+   * transmission).
    */
   disclosureHold(messageId: Iri): { protected: boolean; holds: boolean; reason?: string } {
     const entry = this.state.outbox[messageId];
+    const over =
+      entry?.kind === "accept"
+        ? this.overTermRefusal(entry, this.outboundFromEntry(entry).message)
+        : undefined;
+    if (over) return { protected: true, holds: false, reason: over.detail };
     if (!entry?.conditions?.length) return { protected: false, holds: true };
     const failure = this.conditionFailure(entry, false);
     return failure

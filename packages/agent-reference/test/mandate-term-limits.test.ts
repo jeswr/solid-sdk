@@ -1,6 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Limits that a mandate sets on the terms of an offer (MG-7, MG-8), through two real runtimes. */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DirectBus } from "../src/bindings/direct.js";
 import { digestOf } from "../src/core/canonical.js";
@@ -19,6 +19,7 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PURPOSE } from "../src/profile/vocabulary.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
@@ -82,6 +83,10 @@ async function offer(
   options: {
     limits?: TermLimits | null;
     approval?: boolean;
+    /** A permission for the same offers that sets no limits and comes first. */
+    unlimitedFirst?: boolean;
+    /** An offer that Sam's agent admits and refuses before this one. */
+    before?: JsonObject;
     intent?: (intent: ActionIntent) => ActionIntent;
   } = {},
 ) {
@@ -93,9 +98,15 @@ async function offer(
     ...(limits ? { termLimits: limits } : {}),
   };
   const other = permit("use", "urn:test:op:other", [PURPOSE.mortgageApplication], undefined, "#o");
+  const { termLimits: _limits, ...unlimited } = { termLimits: undefined, ...accept };
+  const permissions = options.unlimitedFirst
+    ? [{ ...unlimited, id: "urn:test:permission:unlimited" as const }, accept]
+    : [accept];
   await cast.add(
     SAM,
-    options.approval ? mandateOf("m", [other], [accept]) : mandateOf("m", [accept, other]),
+    options.approval
+      ? mandateOf("m", [other], permissions)
+      : mandateOf("m", [...permissions, other]),
     [OFFER.id],
   );
   await cast.add(NORTH, mandateOf("n", [permit("use", OFFER.id, [PURPOSE.mortgageApplication])]), [
@@ -105,6 +116,8 @@ async function offer(
   const consumer: OperationHandler = {
     ...base,
     onProposal: (ctx, body) => {
+      if (options.before && body.termsDigest === digestOf(options.before))
+        return { type: "refuse", reason: "invalid-terms" };
       const honest = intent(ctx, body.termsDigest);
       return { type: "accept", intent: options.intent?.(honest) ?? honest };
     },
@@ -117,14 +130,19 @@ async function offer(
   const sam = await cast.runtime(SAM.name, [consumer], [], [CONFIG_ED25519], { store });
   const north = await cast.runtime(NORTH.name, [lender]);
   const bus = new DirectBus().register(sam.runtime, north.runtime);
-  const out = await north.runtime.startNegotiation({
-    peer: { actor: SAM.actor, party: SAM.party },
-    operation: OFFER,
-    terms,
-    models: [MODEL],
-  });
-  bus.send(north.runtime, out);
-  await bus.run();
+  const propose = async (offered: JsonObject) => {
+    const step = await north.runtime.startNegotiation({
+      peer: { actor: SAM.actor, party: SAM.party },
+      operation: OFFER,
+      terms: offered,
+      models: [MODEL],
+    });
+    bus.send(north.runtime, step);
+    await bus.run();
+    return step;
+  };
+  if (options.before) await propose(options.before);
+  const out = await propose(terms);
   const conversation = out.conversation as string;
   return {
     cast,
@@ -133,7 +151,7 @@ async function offer(
     bus,
     conversation,
     /** Sam's agent started again on its saved state and record. */
-    open: async () => {
+    open: async (extra: { trackHandOff?: boolean; mandateJws?: string } = {}) => {
       const agent = cast.get(SAM.name);
       const trust = await TrustStore.load(cast.trust.get(SAM.name));
       return AgentRuntime.create({
@@ -148,6 +166,24 @@ async function offer(
         ledger: sam.ledger,
         now,
         gates: { resolver: cast.ownListResolver(SAM.name, trust) },
+        ...extra,
+      });
+    },
+    /** The next version of Sam's mandate, which allows a rate of at most 4.5 percent. */
+    tighter: () => {
+      const agent = cast.get(SAM.name);
+      const current = decodeCompactPayload(agent.mandateJws) as unknown as OwnerMandate;
+      const lower = {
+        ...LIMITS,
+        terms: LIMITS.terms.map((t) => (t.term === "rate" ? { ...t, max: 4.5 } : t)),
+      };
+      return signMandate(agent.ownerKey, {
+        ...current,
+        version: 2,
+        withApproval: {
+          ...current.withApproval,
+          permissions: current.withApproval.permissions?.map((p) => ({ ...p, termLimits: lower })),
+        },
       });
     },
     accepted: () => north.runtime.agreements().length,
@@ -198,11 +234,79 @@ describe("a mandate's limits on the terms of an offer", () => {
 
   it.each([
     ["another target", (i: ActionIntent) => ({ ...i, target: "urn:test:op:other" })],
-    ["other terms", (i: ActionIntent) => ({ ...i, parameters: { termsDigest: digestOf(TERMS) } })],
-  ])("reads the limits against the accepted offer when the action names %s", async (_n, change) => {
+    [
+      "another offer",
+      (i: ActionIntent) => ({ ...i, parameters: { termsDigest: digestOf(TERMS) } }),
+    ],
+    ["no offer", (i: ActionIntent) => ({ ...i, parameters: {} })],
+  ])("reads the terms of the accepted offer when the action names %s", async (_n, change) => {
     const over = { ...TERMS, rate: { value: 6.1, unit: "percent" } };
-    const run = await offer(over, { intent: change });
+    // Sam's agent holds both offers, so either digest finds one.
+    const run = await offer(over, { intent: change, before: TERMS });
     expect(run.accepted()).toBe(0);
+    expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+    expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
+    const within = await offer({ ...TERMS, fees: { value: 1, unit: "USD" } }, { intent: change });
+    expect(within.accepted()).toBe(1);
+  });
+
+  it("applies the limits when a permission without any would have allowed the action", async () => {
+    const over = { ...TERMS, rate: { value: 6.1, unit: "percent" } };
+    for (const approval of [false, true]) {
+      const run = await offer(over, { approval, unlimitedFirst: true });
+      expect(run.accepted()).toBe(0);
+      expect(run.pending()).toEqual([]);
+      expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+    }
+  });
+
+  it("does not hold the agent's own proposal to the limits on what it accepts", async () => {
+    const run = await offer(TERMS);
+    const step = await run.sam.runtime.startNegotiation({
+      peer: { actor: NORTH.actor, party: NORTH.party },
+      operation: OFFER,
+      terms: TERMS,
+      models: [MODEL],
+    });
+    expect(step.disposition).not.toBe("rejected");
+    expect(step.outbound).not.toEqual([]);
+  });
+
+  it("keeps an approved acceptance that waits in the queue from leaving over a new limit", async () => {
+    const run = await offer(TERMS, { approval: true });
+    const digest = run.pending()[0]?.actionDigest as string;
+    run.sam.runtime.close();
+    const runtime = await run.open({ trackHandOff: true });
+    const { outbound } = await runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    const accept = outbound.find(({ kind }) => kind === "accept");
+    if (!accept) throw new Error("an acceptance expected");
+    const queued = (agent: AgentRuntime) =>
+      agent.undeliveredOutbound().filter(({ kind }) => kind === "accept");
+    expect(queued(runtime)).toHaveLength(1);
+    expect(runtime.disclosureHold(accept.id).holds).toBe(true);
+
+    const mandateJws = await run.tighter();
+    expect(await runtime.reloadMandate(mandateJws)).toMatchObject({ ok: true });
+    const request = {
+      messageId: accept.id,
+      binding: "test",
+      externalId: "send-1",
+      wireDigest: wireDigest(accept.wire),
+    };
+    const check = async (agent: AgentRuntime) => {
+      expect(queued(agent)).toEqual([]);
+      expect(agent.disclosureHold(accept.id)).toMatchObject({ protected: true, holds: false });
+      const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "test" }));
+      expect(await agent.transmit(request, { send })).toMatchObject({ status: "refused" });
+      expect(send).not.toHaveBeenCalled();
+      expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+      expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
+    };
+    await check(runtime);
+    runtime.close();
+    await check(await run.open({ trackHandOff: true, mandateJws }));
   });
 
   it("asks once an offer is within the limits, if the permission needs approval", async () => {
@@ -224,26 +328,12 @@ describe("a mandate's limits on the terms of an offer", () => {
     const run = await offer(TERMS, { approval: true });
     const digest = run.pending()[0]?.actionDigest as string;
     const approval = await run.cast.approval(SAM.name, digest, run.conversation);
-    const agent = run.cast.get(SAM.name);
-    const current = decodeCompactPayload(agent.mandateJws) as unknown as OwnerMandate;
-    const lower = {
-      ...LIMITS,
-      terms: LIMITS.terms.map((t) => (t.term === "rate" ? { ...t, max: 4.5 } : t)),
-    };
-    const next = await signMandate(agent.ownerKey, {
-      ...current,
-      version: 2,
-      withApproval: {
-        ...current.withApproval,
-        permissions: current.withApproval.permissions?.map((r) => ({ ...r, termLimits: lower })),
-      },
-    });
     let { runtime } = run.sam;
     if (restart) {
       runtime.close();
       runtime = await run.open();
     }
-    expect(await runtime.reloadMandate(next)).toMatchObject({ ok: true });
+    expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
     const released = await runtime.submitApproval(approval);
     expect(released.outbound.filter(({ kind }) => kind === "accept")).toEqual([]);
     expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });

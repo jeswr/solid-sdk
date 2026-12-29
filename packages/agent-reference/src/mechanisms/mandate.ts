@@ -44,7 +44,6 @@ import type {
   ActionIntent,
   AuthorisationDecision,
   Iri,
-  JsonObject,
   VerificationResult,
 } from "../core/types.js";
 import { type ApprovalsRule, approvalsRuleSchema } from "../gates/approvals.js";
@@ -482,7 +481,7 @@ export interface TermLimitFailure {
  */
 export function termLimitFailure(
   limits: TermLimits,
-  terms: JsonObject | undefined,
+  terms: Readonly<Record<string, unknown>> | undefined,
 ): TermLimitFailure | undefined {
   for (const { id, term, label, max, unit } of limits.terms) {
     const rule = { id, text: `The ${label} is at most ${max} ${unit}.` };

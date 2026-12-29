@@ -612,22 +612,26 @@ export class OutboundGate {
       recipient?: boolean;
       /** The check that says no, when it is not the recipient or the evidence. */
       check?: "mandate" | "limits-approval";
+      /** The mandate's limit on an offer's terms that this `accept` no longer meets. */
+      term?: TermLimitFailure;
     },
   ): void {
     const gate = this.deps.gate;
-    const reason = refusal.reason ?? "not-authorised";
+    const { term } = refusal;
+    const reason = term?.reason ?? refusal.reason ?? "not-authorised";
     const check = refusal.check ?? (refusal.recipient ? "recipient" : "evidence");
     this.bindMessage(message);
     gate.sink?.emit({
       part: "outbound-gate",
       kind: "check",
       check,
-      verdict: "fail",
+      verdict: reason === "indeterminate-policy" ? "indeterminate" : "fail",
       messageId: message.id,
       recordSubject: this.recordSubject,
       caption: refusal.detail,
-      ...checkRefs(gate, check),
+      ...checkRefs(gate, check, term?.rule.id),
       reason,
+      ...(term ? { rule: term.rule } : {}),
       ...(refusal.block ? resolutionTrace(refusal.block, gate) : {}),
     });
     gate.sink?.emit({
@@ -1344,8 +1348,8 @@ export class OutboundGate {
 
   /**
    * The mandate's limits on the terms this message would accept. The terms are those of the
-   * offer that was admitted, found by the digest in the `accept` itself, whatever the action
-   * that led to the message says.
+   * offer that was admitted, found by the digest in the `accept` itself. Every permission's limits
+   * count, whichever permission allowed the action.
    */
   private acceptedTermFailure(operation: Iri | undefined, termsDigest: unknown) {
     const mandate = this.deps.mandate();
@@ -1358,6 +1362,25 @@ export class OutboundGate {
         );
         if (failure) return failure;
       }
+  }
+
+  /** The offer that the action now under evaluation would accept, as the engine holds it. */
+  private accepted?: { readonly operation?: Iri; readonly termsDigest: string };
+  /** Evaluate the action of an `accept`. What the action says about the offer decides nothing. */
+  accepting<T>(offer: { readonly operation?: Iri; readonly termsDigest: string }, work: () => T) {
+    this.accepted = offer;
+    try {
+      return work();
+    } finally {
+      this.accepted = undefined;
+    }
+  }
+
+  /** Why an `accept` that was released before may not leave under the mandate's limits now. */
+  acceptedTermRefusal(message: AnyMessage, operation: Iri | undefined) {
+    if (message.kind !== "accept") return undefined;
+    const term = this.acceptedTermFailure(operation, message.body.termsDigest);
+    return term && { detail: term.detail, check: "mandate" as const, term };
   }
 
   /** Over a limit on an offer's terms: the mandate lets nobody approve it (MG-8). */
@@ -1904,6 +1927,7 @@ export class OutboundGate {
     const ends = new Set<string>();
     check.ends = ends;
     check.emailContext = this.emailContext;
+    check.accepted = this.accepted;
     check.emailContextVerdicts = this.emailContextVerdicts;
     const previousAccess = this.checkedAccess.get(subject);
     if (previousAccess) check.checkedAccess.set(subject, previousAccess);
@@ -2385,12 +2409,8 @@ export class OutboundGate {
       this.decide("stop", "The action is stopped; nothing leaves.", reason);
       return { outcome: "stop", verdicts, decision };
     }
-    const overTerm = matched?.rule.termLimits
-      ? termLimitFailure(
-          matched.rule.termLimits,
-          this.deps.offerTerms(String(intent.parameters.termsDigest ?? "")),
-        )
-      : undefined;
+    const overTerm =
+      this.accepted && this.acceptedTermFailure(this.accepted.operation, this.accepted.termsDigest);
     if (overTerm) {
       this.stopOverTerm(verdicts, subject, overTerm);
       return {
