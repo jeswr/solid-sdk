@@ -508,7 +508,10 @@ check that gives several verdicts in one evaluation has several entries.
   MUST identify, by code or digest, what was asked, answered, done or observed. A request also
   states who was asked, the rule that requires the approval and the reason code of the hold. A
   reply also states who gave it, and an observed result its reason code where it has one.
-  When an agent refuses a request because it stopped an action of its own, the entry for the
+  The
+  entry for a message that the agent sends to carry out an action MUST also name that action,
+  by the identifier and digest that the entries about the action use. When an agent refuses a
+  request because it stopped an action of its own, the entry for the
   refusal MUST also name that action, by identifier and digest. A reader can then test the
   reason that was given (CORE-E-9). The refusal itself does not name the action, so the other
   party learns nothing more from it (CORE-X-1).
@@ -904,5 +907,6 @@ The draft number stays at 0.7 until the configurations that name this document
   for one entry each, which gives a flood a way to fill the record.
 - CORE-M-12 says that an agent can decline to describe itself, and what follows.
 - CORE-R-2 makes the entry for a refusal name the stopped action that it explains.
+- CORE-R-2 makes the entry for a message name the action that the message carries out.
 - CORE-E-14 closes a waiting question when the principal stops the agent, and when the offer it
   is about is withdrawn.
