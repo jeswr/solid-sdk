@@ -824,7 +824,8 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
 - **Outcome.** A write without a witnessed effect or landing page completes only on a final 2xx
   answer that reports no failure. No write completes on an answer that reports a failure, says the
   session ended or leads to a known sign-in address, whatever a later read shows; a plain `expired`
-  counts only beside an address or a message to sign in. An update needs a value that moved: numbers
+  counts only beside an address or a message to sign in, and a notice in words only beside such an
+  address (`reportsSessionEnd`). An update needs a value that moved: numbers
   compare by value and learned format, and text as text. A creation needs a
   submitted value other than the item's identity (`provesCreation`). Otherwise it is Uncertain.
 - **What a page shows.** Markup in templates, scripts and `noscript` is ignored wherever a page is

@@ -16,7 +16,12 @@ import {
   refusalEvidence,
   refusalTarget,
 } from "../src/liveness.js";
-import { notFoundSignature } from "../src/response-evidence.js";
+import {
+  jsonFailure,
+  notFoundSignature,
+  reportsSessionEnd,
+  responsePageError,
+} from "../src/response-evidence.js";
 import { secretRedactor } from "../src/secrets.js";
 import { assertSelectionFilters } from "../src/selection.js";
 import { validateWriteResponsePolicy, type WriteResponsePolicy } from "../src/write-response.js";
@@ -1530,6 +1535,24 @@ it("does not take another spelling of a constant for a change", () => {
   expect(changed("10.0", "10")).toBe(false);
   expect(changed("9", "10")).toBe(true);
   expect(changed("draft", "published", "published")).toBe(true);
+});
+
+it.each<[string, object, boolean]>([
+  ["beside its words", { notice: { message: "Your session has ended", loginUrl: "/login" } }, true],
+  [
+    "beside the notice",
+    { notice: { message: "Your session has ended" }, loginUrl: "/login" },
+    true,
+  ],
+  ["at the root", { message: "Your session has expired", sign_in_url: "sign-in.php" }, true],
+  ["nowhere", { message: "Your session has expired" }, false],
+  ["nowhere, but a user name", { message: "Your session has expired", login: "example" }, false],
+  ["empty", { message: "Your session has expired", loginUrl: "" }, false],
+])("takes a notice for an ended session by its address to sign in: %s", (_name, answer, ended) => {
+  const body = JSON.stringify(answer);
+  expect(reportsSessionEnd({ body, contentType: "application/json" })).toBe(ended);
+  expect(responsePageError(body, "application/json", false)).toBe(ended);
+  expect(jsonFailure(answer)).toBe(false);
 });
 
 it("takes no evidence from markup that a page never shows", () => {

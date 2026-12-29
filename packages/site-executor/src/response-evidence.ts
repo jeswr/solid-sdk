@@ -90,7 +90,7 @@ export function jsonFailure(value: unknown): boolean {
           JSON.stringify(member) !== "[]") ||
         (/^(?:message|detail|reason)$/i.test(key) &&
           typeof member === "string" &&
-          /\b(?:unauthenticated|unauthorized|please (?:(?:sign|log)[ -]?in|authenticate)|(?:authentication|authorization|sign[ -]?in|log[ -]?in) (?:required|failed)|session (?:has )?expired)\b/i.test(
+          /\b(?:unauthenticated|unauthorized|please (?:(?:sign|log)[ -]?in|authenticate)|(?:authentication|authorization|sign[ -]?in|log[ -]?in) (?:required|failed))\b/i.test(
             member,
           )) ||
         (/^(?:success|ok|authenticated|authorized|loggedIn)$/i.test(key) && member === false) ||
@@ -127,6 +127,18 @@ const truthy = (v: unknown) =>
 const falsy = (v: unknown) =>
   v === false || v === 0 || (typeof v === "string" && /^(?:0|false|no)$/i.test(v.trim()));
 
+/** Whether an object names an address to sign in at, by its key or in a redirect. */
+const offersSignIn = (value: object): boolean =>
+  Object.entries(value).some(([name, address]) => {
+    const key = keyName(name);
+    if (typeof address !== "string" || !/^\S+$/.test(address)) return false;
+    return (
+      /(?:login|signin)(?:url|uri|href|link|page|path|route|redirect)$/.test(key) ||
+      (/^(?:login|signin)$/.test(key) && /^(?:\/|https?:)/i.test(address)) ||
+      (/redirect|location/.test(key) && /\b(?:log|sign)[-_]?in\b/i.test(address))
+    );
+  });
+
 interface JsonAnswer {
   contentType?: string;
   body: string;
@@ -144,16 +156,11 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
   const entries = Object.entries(doc).map(([key, value]) => [keyName(key), value] as const);
   // Plain `expired` can describe the item; it counts beside an address or a message to sign in.
-  const signIn = entries.some(
-    ([key, value]) =>
-      (/^(?:login|signin)(?:url|uri|href|link|page|path|route|redirect)?$/.test(key) &&
-        typeof value === "string" &&
-        /^(?:\/|https?:)/i.test(value)) ||
-      (/redirect|location/.test(key) &&
-        typeof value === "string" &&
-        /\b(?:log|sign)[-_]?in\b/i.test(value)) ||
-      (isMessageKey(key) && typeof value === "string" && authenticationText(value)),
-  );
+  const signIn =
+    offersSignIn(doc) ||
+    entries.some(
+      ([key, value]) => isMessageKey(key) && typeof value === "string" && authenticationText(value),
+    );
   const flagged = entries.some(
     ([key, value]) =>
       (FLAG_TRUE.test(key) && truthy(value)) ||
@@ -163,9 +170,58 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
   return flagged ? entries : undefined;
 }
 
-/** True when a JSON answer says itself that the session ended or is not signed in. */
+/**
+ * A notice that starts by saying that this session ended. A question, or a word about another
+ * device, is help or history.
+ */
+const SESSION_END_NOTICE =
+  /^(?:(?:sorry|oops|error|warning|notice)\W+)?(?:(?:(?:your|this|the)\s+)?(?:(?:login|user|browser|web)\s+)?session\s+(?:(?:has|is)\s+)?(?:now\s+)?(?:expired|ended|timed[\s-]*out|been\s+closed|no\s+longer\s+(?:valid|active))\b|you(?:['’]ve|\s+have|\s+were|\s+are)?\s+(?:now\s+)?(?:been\s+)?(?:(?:automatically|now)\s+)?(?:logged|signed)[\s-]*out\b)(?!\s*\?|\s+(?:on|from|in)\s+(?:another|other|a\s+different|all)\b)/i;
+const NOTICE_KEY =
+  /^(?:message|msg|notice|detail|details|reason|error|errormessage|errordescription)$/;
+const SIGN_IN_TEXT = /^(?:please\s+)?(?:sign|log)[\s-]*(?:back\s+)?(?:in|on)\b/i;
+const SIGN_OUT_TEXT = /^(?:sign|log)[\s-]*(?:out|off)\b/i;
+
+/**
+ * True when an answer says itself that the session ended or is not signed in. An explicit JSON
+ * flag is enough. A notice in words counts only beside a way to sign in: in JSON an address
+ * to sign in at, on a page a password field or a sign-in link without a sign-out link.
+ */
 export function reportsSessionEnd(answer: JsonAnswer): boolean {
-  return flaggedEnvelope(answer) !== undefined;
+  if (flaggedEnvelope(answer) !== undefined) return true;
+  const says = (text: unknown) =>
+    typeof text === "string" && SESSION_END_NOTICE.test(text.replace(/\s+/g, " ").trim());
+  if (/json/i.test(answer.contentType ?? "") || /^\s*[[{]/.test(answer.body)) {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(answer.body);
+    } catch {
+      return false;
+    }
+    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return false;
+    // The address may stand beside the notice's words or beside the notice itself.
+    const notices = (value: object, offered: boolean, depth = 0): boolean => {
+      const offers = offered || offersSignIn(value);
+      return Object.entries(value).some(
+        ([key, member]) =>
+          NOTICE_KEY.test(keyName(key)) &&
+          ((offers && says(member)) ||
+            (depth < 1 && !!member && typeof member === "object" && notices(member, offers, 1))),
+      );
+    };
+    return notices(doc, false);
+  }
+  if (!/html/i.test(answer.contentType ?? "") && !/^\s*</.test(answer.body)) return false;
+  const page = parseHtml(answer.body);
+  const heads = 'title, h1, h2, h3, h4, h5, h6, [role=heading], [role~="alert"]';
+  if (!renderedElements(heads, page).some((el) => says(renderedText(el)))) return false;
+  if (passwordControls(page).length) return true;
+  const actions = renderedElements("a, button, [role=button]", page).map((el) =>
+    renderedText(el).replace(/\s+/g, " ").trim(),
+  );
+  return (
+    actions.some((text) => SIGN_IN_TEXT.test(text)) &&
+    !actions.some((text) => SIGN_OUT_TEXT.test(text))
+  );
 }
 
 const FLASH_SELECTOR =
