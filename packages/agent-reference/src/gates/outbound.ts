@@ -6487,6 +6487,7 @@ export class OutboundGate {
         return verdicts;
       }
       const repeats = repeatsValue(item, texts, 1);
+      let recipientBlock: Resolution | undefined;
       const terms = evaluateItemTerms(
         item.terms,
         {
@@ -6496,7 +6497,11 @@ export class OutboundGate {
           knownParty: this.knownParty,
           target: item.id,
           name: this.deps.gate.name,
-          recipientAllowed: (role) => this.recipientAllows(scope.recipient, role),
+          recipientAllowed: (role) => {
+            const resolution = this.recipientRole(scope.recipient, role);
+            if (resolution?.outcome === "blocked") recipientBlock = resolution;
+            return resolution?.outcome === "accepted";
+          },
         },
         undefined,
         configuration,
@@ -6511,6 +6516,7 @@ export class OutboundGate {
       ) {
         this.verdict(verdicts, subject, "data-terms", terms.verdict, terms.text, {
           reason: terms.reason,
+          ...(recipientBlock ? resolutionTrace(recipientBlock, this.deps.gate) : {}),
         });
         if (!repeatedStop || termsVerdictPriority(terms) > termsVerdictPriority(repeatedStop))
           repeatedStop = terms;

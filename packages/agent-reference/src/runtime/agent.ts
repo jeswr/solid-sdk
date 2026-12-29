@@ -907,6 +907,13 @@ function withdrawnOffer(kind: MessageKind, body: unknown): Iri | undefined {
   return kind === "refuse" && termsDigest !== undefined ? String(ref) : undefined;
 }
 
+function messageDeadline(message: AnyMessage): string {
+  return message.kind === "challenge" &&
+    instantBefore(message.body.needs.expiresAt, message.expiresAt)
+    ? message.body.needs.expiresAt
+    : message.expiresAt;
+}
+
 /** Whether a message may start a conversation the receiver does not have yet. */
 function opensConversation(msg: AnyMessage): boolean {
   return (
@@ -16134,6 +16141,8 @@ export class AgentRuntime {
   ) {
     this.selectConversation(entry.conversation);
     if (
+      check !== "list" &&
+      entry.approval &&
       message.kind === "accept" &&
       this.commitmentsVersion02(message.configuration) &&
       !this.acceptanceTerms(message.body, message.id)
@@ -16572,6 +16581,8 @@ export class AgentRuntime {
       attempts: prior?.attempts ?? 0,
       createdAt: prior?.createdAt ?? at,
       ...(prior?.providerRef ? { providerRef: prior.providerRef } : {}),
+      ...(prior?.conversation ? { conversation: prior.conversation } : {}),
+      ...(prior?.expiresAt ? { expiresAt: prior.expiresAt } : {}),
       ...extra,
       status,
       updatedAt: at,
@@ -16839,9 +16850,11 @@ export class AgentRuntime {
     const rule = intent && this.outbound.actionApprovalRule(intent, matched, at, req.messageId);
     const approvalCurrent = intent && rule ? this.approvalCurrent(intent, rule) : undefined;
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
+    const message = checked && this.outboundFromEntry(checked).message;
     // Write-ahead: the attempt is durable before the provider sees anything.
     this.noteTransmission(req, "attempting", {
       attempts: attempts + 1,
+      ...(message && { conversation: message.conversation, expiresAt: message.expiresAt }),
       ...(resend
         ? { detail: "identical resend after an unresolved attempt (receiver deduplicates)" }
         : {}),
@@ -16880,8 +16893,8 @@ export class AgentRuntime {
     } finally {
       // A timed-out send still owns its answer until its promise settles.
       if (!sending.pending) {
-        if (this.state.transmissions[req.messageId]?.attempts === attempt)
-          this.inFlight.delete(req.messageId);
+        const current = this.state.transmissions[req.messageId];
+        if (!current || current.attempts === attempt) this.inFlight.delete(req.messageId);
         status?.close();
       }
     }
@@ -16907,6 +16920,7 @@ export class AgentRuntime {
           )
         : undefined;
     // The initial provider check and the dispatch fence make exactly the same decision.
+    const deadline = message && messageDeadline(message);
     const check = () => {
       const at = this.now();
       const namedPending =
@@ -16942,10 +16956,12 @@ export class AgentRuntime {
         sendRefusal = ["stopped-by-principal", "The principal stopped the agent."];
       else if (this.closed)
         sendRefusal = ["unknown-message", "The runtime closed before dispatch."];
+      else if (provisional && !this.state.transmissions[req.messageId])
+        sendRefusal = ["unknown-message", "The provisional transmission is no longer available."];
       else if (!entry || (!provisional && this.state.outbox[req.messageId] !== entry) || !message)
         sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
-      else if (!instantBefore(at, message.expiresAt) && !this.repeatedCommitment(message))
-        sendRefusal = ["expired", `message expired at ${message.expiresAt}`];
+      else if (!instantBefore(at, deadline) && !this.repeatedCommitment(message))
+        sendRefusal = ["expired", `message expired at ${deadline}`];
       const { unshown, agreement, refusal } = sendRefusal
         ? { unshown: undefined, agreement: undefined, refusal: undefined }
         : status
@@ -17076,7 +17092,8 @@ export class AgentRuntime {
         this.noteTransmission(req, "uncertain", { detail });
         result = { status: "uncertain", detail };
       } else if (sent.outcome === "accepted") {
-        this.noteTransmission(req, "sent", { providerRef: sent.providerRef });
+        if (rec) this.noteTransmission(req, "sent", { providerRef: sent.providerRef });
+        else this.noteSupersededResponse(req, attempt, sent);
         result = { status: "sent", providerRef: sent.providerRef, reconciled: false };
       } else if (resend) {
         // This attempt was refused, but an EARLIER request may have been delivered.
@@ -22076,9 +22093,7 @@ export class AgentRuntime {
           continue;
         }
         const at = this.now();
-        const expired =
-          !instantBefore(at, message.expiresAt) ||
-          (message.kind === "challenge" && !instantBefore(at, message.body.needs.expiresAt));
+        const expired = !instantBefore(at, messageDeadline(message));
         const refusal = expired
           ? { reason: "expired", detail: "The waiting step expired before settlement." }
           : this.messageAgreementRefusal(message);

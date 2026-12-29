@@ -3080,7 +3080,15 @@ it.each([
   expect(store.load().domain[offerKey]).toBeUndefined();
   const formed = required(f.b["state"].agreements[agreement]);
   expect(formed.terms).toEqual(quote);
-  if (terms === "missing") f.b["state"].agreements[agreement] = { ...formed, terms: {} };
+  if (terms === "missing") {
+    f.b["state"].agreements[agreement] = { ...formed, terms: {} };
+    const entry = required(f.b["state"].outbox[accept.id]);
+    expect(
+      f.b["queuedReleaseRefusal"]({ ...entry, approval: undefined }, accept.message),
+    ).toBeUndefined();
+  }
+
+  expect(f.b.undeliveredOutbound().map((out) => out.id)).toContain(accept.id);
 
   const result = await f.b.receive(f.offer.wire);
   if (terms === "retained") {
@@ -4125,13 +4133,20 @@ it.each([
   "indeterminate",
   "restart",
   "stop",
+  "expired challenge",
+  "compact while open",
+  "compact after close",
+  "compact before send settles",
 ] as const)("fences a provisional acceptance reply in Direct HTTP (%s)", async (mode) => {
-  const f = await fixture(quote, undefined, false, true);
+  const f = await fixture(quote, undefined, false, true, true, {
+    trackHandOff: mode !== "compact after close" && mode !== "compact before send settles",
+  });
   const accept = await f.approveAccept();
   const before = required(f.stores.get(offeror.name)).store.load().outbox;
   let runtime = f.a;
   let provisional: OutboundMessage | undefined;
   let reachedSend = false;
+  let transmitted: ReturnType<AgentRuntime["transmit"]> | undefined;
   if (mode === "indeterminate") {
     vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValueOnce({
       type: "representation-assessment",
@@ -4160,8 +4175,8 @@ it.each([
     },
     mayRepeatReply: (id) => runtime.mayRepeatReply(id),
     endpointsFor: () => [],
-    transmit: (request, io) =>
-      runtime.transmit(request, {
+    transmit: (request, io) => {
+      transmitted = runtime.transmit(request, {
         ...io,
         send: async (out, lastCheck) => {
           reachedSend = true;
@@ -4178,24 +4193,64 @@ it.each([
               }),
             );
           }
-          return io.send(out, lastCheck);
+          if (mode === "expired challenge") {
+            expect(out.message.kind).toBe("challenge");
+            if (out.message.kind === "challenge")
+              f.advance(Date.parse(out.message.body.needs.expiresAt) - f.now().getTime());
+            expect(Date.parse(out.message.expiresAt)).toBeGreaterThan(f.now().getTime());
+          }
+          const result = await io.send(out, lastCheck);
+          if (mode === "compact before send settles") {
+            await runtime.closeConversation(f.conversation, "finished");
+            expect((await runtime.compact()).removedConversations).toBe(1);
+          }
+          return result;
         },
-      }),
+      });
+      return transmitted;
+    },
   });
   try {
     const response = await binding.handle(directHttpRequest(carriageBytes(accept.wire)));
+    await required(transmitted);
     const reply = required(provisional);
     expect(reply.message).toMatchObject({
       kind: mode === "indeterminate" ? "indeterminate" : "challenge",
       inReplyTo: accept.id,
     });
-    expect(response.status).toBe(mode === "stop" ? 202 : 200);
+    const refused = mode === "stop" || mode === "expired challenge";
+    expect(response.status).toBe(refused ? 202 : 200);
     expect(reachedSend).toBe(true);
-    expect(response.body).toEqual(
-      mode === "stop" ? new Uint8Array() : carriageBytes(reply.wire).bytes,
-    );
-    expect(required(f.stores.get(offeror.name)).store.load().outbox).toEqual(before);
+    expect(response.body).toEqual(refused ? new Uint8Array() : carriageBytes(reply.wire).bytes);
+    const outbox = required(f.stores.get(offeror.name)).store.load().outbox;
+    expect(outbox[reply.id]).toBeUndefined();
+    if (mode !== "compact before send settles") expect(outbox).toEqual(before);
     expect(runtime.mayRepeatReply(reply.id)).toBe(false);
+    if (mode === "compact before send settles") {
+      expect(runtime.conversation(f.conversation)).toBeUndefined();
+      expect(runtime.transmissions()).toEqual([]);
+    }
+    if (mode === "expired challenge") {
+      expect(runtime.transmissions()).toContainEqual(
+        expect.objectContaining({ messageId: reply.id, status: "not-sent" }),
+      );
+    }
+    if (mode === "compact while open" || mode === "compact after close") {
+      const transmission = expect.objectContaining({ messageId: reply.id, status: "sent" });
+      expect(runtime.transmissions()).toContainEqual(transmission);
+      if (mode === "compact after close") {
+        await runtime.closeConversation(f.conversation, "finished");
+        expect((await runtime.compact()).removedConversations).toBe(1);
+        expect(f.now().getTime()).toBeLessThan(Date.parse(reply.message.expiresAt));
+      } else {
+        f.advance(Date.parse(reply.message.expiresAt) - f.now().getTime() + 1);
+        await runtime.compact();
+        expect(runtime.transmissions()).toContainEqual(transmission);
+        f.advance(31 * 86_400_000);
+        expect((await runtime.compact()).removedConversations).toBe(0);
+      }
+      expect(runtime.transmissions()).not.toContainEqual(transmission);
+    }
   } finally {
     runtime.close();
     f.b.close();

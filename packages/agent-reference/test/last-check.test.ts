@@ -118,7 +118,7 @@ it("keeps an accepted outcome even if the only last check refused", async () => 
 
 it("a resend refused at the fence leaves the earlier attempt unresolved", async () => {
   const f = await controlsFixture();
-  const rt = await f.make();
+  const rt = await f.make({ retention: { closedRetentionMs: 0 } });
   try {
     const out = required((await f.start(rt)).outbound[0]);
     const req = {
@@ -146,6 +146,8 @@ it("a resend refused at the fence leaves the earlier attempt unresolved", async 
         },
       }),
     ).toMatchObject({ status: "refused", reason: "expired" });
+    f.advance(1);
+    await rt.compact();
     expect(rt.transmissions()).toMatchObject([{ status: "uncertain", attempts: 2 }]);
   } finally {
     rt.close();

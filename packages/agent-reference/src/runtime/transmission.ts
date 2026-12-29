@@ -56,6 +56,9 @@ export type TransmissionStatus = "attempting" | "sent" | "not-sent" | "uncertain
 
 export interface TransmissionRecord {
   readonly messageId: Iri;
+  /** Retention metadata for attempts whose message has no outbox entry. */
+  readonly conversation?: Iri;
+  readonly expiresAt?: string;
   readonly binding: string;
   /** Stable provider-visible identifier (the RFC 5322 Message-ID). */
   readonly externalId: string;
