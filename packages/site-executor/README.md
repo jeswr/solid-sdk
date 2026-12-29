@@ -791,20 +791,31 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
 - **Session.** An approved write runs in the session it was approved for. When fetching a request
   token replaces the session credentials, nothing is sent: the step asks again for the new session
   and keeps the token it has, so the second approval needs no further fetch. Cookies that only carry
-  a request token may rotate. Sign-in operations and visitors without credentials are exempt.
+  a request token may rotate. Every other cookie the session had must be unchanged, whatever its
+  name, and no new cookie may be named like a session. Sign-in operations are exempt, and so are
+  visitors without credentials, unless the operation needs a sign-in. A saved token goes out only
+  with the same method, address, headers and body (`requestKey`).
 - **Approval ids.** An id is reserved while a run holds it and is spent once a write was allowed
-  under it. A gate that issues it again gets a `gate` error.
+  under it. It belongs to the first digest it was issued for. A gate that issues it again, for
+  another request or after it was spent, gets a `gate` error.
 - **Planner limits.** `moneyFields` reads decimal, integer and double lexicals exactly (`1.0E1` is
-  `10`). An amount or currency that cannot be read stops the action.
+  `10`). An amount or currency that cannot be read stops the action, and so does a structured
+  amount without a value. A structured amount may be a blank node or have an IRI.
 - **Price evidence.** Every read of a paying flow bypasses caches, and a cached answer is refused
-  as evidence. Rule W compares JSON members by value and JSON type.
+  as evidence, also when it holds no record. The amount counts only in the session it was read in:
+  when payment preparation changes that session, the payment is refused. Rule W compares JSON
+  members by value and JSON type, and the kind of the whole body.
 - **Login routes.** A route is origin, path and the sorted query that selects the page
   (`loginRoute`). Only the way back is left out: an address in a usual return parameter, or the
-  address of the requested page. A stored route in any other form is rejected.
+  whole address of the requested page. A stored route in any other form is rejected, and its
+  evidence follows the same rule (`VerifiedLoginRoute.requested`).
 - **Session check.** The signed read may not report that the session ended, and the control repeats
   the cookies it was sent with, minus the credentials.
 - **Outcome.** A write without a witnessed effect or landing page completes only on a final 2xx
-  answer that reports no failure. An update needs a value that moved, and a creation needs a
+  answer that reports no failure or ended session. An update needs a value that moved, not one
+  that is only written differently, and a creation needs a
   submitted value other than the item's identity (`provesCreation`). Otherwise it is Uncertain.
-- **Observations.** Addresses are published without their query. An item whose address has one
+- **What a page shows.** Markup in templates, scripts and `noscript` is ignored wherever a page is
+  read for sign-in forms or failures (`src/rendered.ts`).
+- **Observations.** Addresses, also relative ones inside text, are published without their query. An item whose address has one
   becomes a blank node. Later steps still bind the whole address.

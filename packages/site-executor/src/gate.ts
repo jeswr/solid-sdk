@@ -60,6 +60,7 @@ const MONEY_AMOUNT_PATHS: readonly (readonly string[])[] = [
   ["priceSpecification", "maxPrice"],
   ["amount", "value"],
   ["amount"],
+  ["totalPaymentDue"],
   ["totalPaymentDue", "value"],
   ["totalPaymentDue", "price"],
 ];
@@ -108,13 +109,48 @@ function plainDecimal(lexical: string): string | undefined {
   return canonicalDecimal(sign === "-" ? `-${plain}` : plain);
 }
 
-/** Values at a path, without the nodes that only lead to a nested amount. */
-function claimed(request: ActionRequest, path: readonly string[]): string[] {
+interface Claim {
+  value: string;
+  literal: boolean;
+}
+
+function claimsAt(request: ActionRequest, path: readonly string[]): Claim[] {
   const iris = path.map((p) => SCHEMA + p);
   const terms = actionRequestTerms(request, iris);
   return terms
-    ? terms.filter((term) => term.termType !== "BlankNode").map((term) => term.value)
-    : request.values(iris).filter((value) => !value.startsWith("_:"));
+    ? terms.map((term) => ({ value: term.value, literal: term.termType === "Literal" }))
+    : // Without terms, a node shows only by its IRI or blank node label.
+      request.values(iris).map((value) => ({ value, literal: !value.includes(":") }));
+}
+
+/** Properties whose node structures an amount, with the values one of which it must state. */
+const STRUCTURED: Readonly<Record<string, readonly string[]>> = {
+  amount: ["value"],
+  totalPaymentDue: ["value", "price"],
+  priceSpecification: ["price", "maxPrice", "priceCurrency"],
+};
+
+/** Every structured amount states a value, so that no limit is lost with a malformed node. */
+function checkStructuredClaims(request: ActionRequest): void {
+  for (const [property, members] of Object.entries(STRUCTURED)) {
+    const claims = claimsAt(request, [property]);
+    const nodes = new Set(claims.filter((claim) => !claim.literal).map((claim) => claim.value));
+    const stated = members.some((member) => claimsAt(request, [property, member]).length > 0);
+    const several = property !== "priceSpecification" && nodes.size > 1;
+    const misplaced = property === "priceSpecification" && claims.some((claim) => claim.literal);
+    if ((nodes.size && !stated) || several || misplaced)
+      throw new BindingError("planner monetary amount cannot be interpreted");
+  }
+}
+
+/** The literals at a monetary path; a node counts only where it can structure an amount. */
+function claimed(request: ActionRequest, path: readonly string[], problem: string): string[] {
+  const structured = path.length === 1 && Object.hasOwn(STRUCTURED, path[0] ?? "");
+  return claimsAt(request, path).flatMap((claim) => {
+    if (claim.literal) return [claim.value];
+    if (structured) return [];
+    throw new BindingError(problem);
+  });
 }
 
 /**
@@ -122,12 +158,14 @@ function claimed(request: ActionRequest, path: readonly string[]): string[] {
  * A claim is a limit, so one that cannot be interpreted stops the action and is never dropped.
  */
 export function moneyFields(request: ActionRequest): { amount?: string; currency?: string } {
+  checkStructuredClaims(request);
+  const badAmount = "planner monetary amount cannot be interpreted";
+  const badCurrency = "planner currency cannot be interpreted";
   let amount: string | undefined;
   for (const path of MONEY_AMOUNT_PATHS) {
-    for (const v of claimed(request, path)) {
+    for (const v of claimed(request, path, badAmount)) {
       const next = plainDecimal(v);
-      if (next === undefined)
-        throw new BindingError("planner monetary amount cannot be interpreted");
+      if (next === undefined) throw new BindingError(badAmount);
       if (amount !== undefined && canonicalDecimal(amount) !== canonicalDecimal(next))
         throw new BindingError("conflicting planner monetary amounts");
       amount = next;
@@ -135,10 +173,9 @@ export function moneyFields(request: ActionRequest): { amount?: string; currency
   }
   let currency: string | undefined;
   for (const path of MONEY_CURRENCY_PATHS) {
-    for (const v of claimed(request, path)) {
+    for (const v of claimed(request, path, badCurrency)) {
       const next = v.trim().toUpperCase();
-      if (!/^[A-Z]{3}$/.test(next))
-        throw new BindingError("planner currency cannot be interpreted");
+      if (!/^[A-Z]{3}$/.test(next)) throw new BindingError(badCurrency);
       if (currency !== undefined && currency !== next)
         throw new BindingError("conflicting planner currencies");
       currency = next;

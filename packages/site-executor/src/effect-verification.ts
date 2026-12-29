@@ -119,11 +119,19 @@ export function effectChangesMatch(
 ): boolean {
   return (
     // A value that was already in place shows nothing about this write: something must move.
-    [...declaration.changes, ...(declaration.constantChanges ?? [])].some(
-      ({ property }) =>
-        JSON.stringify(baseline.values.get(property)) !==
-        JSON.stringify(after.values.get(property)),
-    ) &&
+    [
+      ...declaration.changes.map((c) => ({ property: c.property, range: range(c.input) })),
+      ...(declaration.constantChanges ?? []).map((c) => ({
+        property: c.property,
+        range: undefined,
+      })),
+    ].some(({ property, range }) => {
+      const [before, now] = [baseline.values.get(property), after.values.get(property)];
+      return (
+        before?.length !== now?.length ||
+        !!before?.some((value, i) => !sameObservedValue(value, now?.[i] ?? "", range))
+      );
+    }) &&
     declaration.changes.every((change) => {
       const sent = submitted(change.input);
       const values = after.values.get(change.property);
@@ -138,6 +146,29 @@ export function effectChangesMatch(
       );
     })
   );
+}
+
+/** The parts of a displayed number: its unit before and after, and its exact value. */
+function displayedNumber(value: string): string | undefined {
+  const plain = value.trim().replace(/(\d),(?=\d{3}(?!\d))/g, "$1");
+  const [, prefix = "", sign = "", whole = "", fraction = "", suffix = ""] =
+    /^([^\d+.-]{0,32})([+-]?)(\d+)(?:\.(\d*))?([^\d]{0,32})$/.exec(plain) ?? [];
+  if (!whole) return;
+  const digits = [whole.replace(/^0+(?=\d)/, ""), fraction.replace(/0+$/, "")];
+  const zero = digits.join("") === "0";
+  return JSON.stringify([
+    prefix.trim(),
+    sign === "-" && !zero ? "-" : "",
+    ...digits,
+    suffix.trim(),
+  ]);
+}
+
+/** Two readings of one field that differ at most in how the same value is written. */
+function sameObservedValue(a: string, b: string, range: string | undefined): boolean {
+  if (a === b || effectValueEquals(a, b, range)) return true;
+  const number = displayedNumber(a);
+  return number !== undefined && number === displayedNumber(b);
 }
 
 /** Private submitted-value equality, using the input's datatype without relabelling the read. */

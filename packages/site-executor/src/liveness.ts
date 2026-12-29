@@ -5,7 +5,14 @@ import type { Extraction } from "@jeswr/site-model";
 import type { AnyNode, Element } from "domhandler";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
 import { isHtmlInputType } from "./html-controls.js";
-import { isMessageKey, jsonEnvelope, responsePageError } from "./response-evidence.js";
+import { ancestry, passwordControls, renderedElements } from "./rendered.js";
+import {
+  flaggedEnvelope,
+  isMessageKey,
+  jsonEnvelope,
+  keyName,
+  responsePageError,
+} from "./response-evidence.js";
 
 /** Status, media type and opaque structure of a learned read's success response. */
 export interface LivenessSignature {
@@ -112,7 +119,10 @@ export function loginRoute(url: URL, requested?: string): string {
     try {
       const from = new URL(requested);
       const to = new URL(value, from);
-      return to.origin === from.origin && to.pathname === from.pathname;
+      // Its query too: a site may serve the sign-in page and the list from one path.
+      return (
+        to.origin === from.origin && to.pathname === from.pathname && to.search === from.search
+      );
     } catch {
       return false;
     }
@@ -125,17 +135,9 @@ export function loginRoute(url: URL, requested?: string): string {
   return `${url.origin}${url.pathname}${search ? `?${search}` : ""}`;
 }
 
-/** True when `url` is an address of `route`, with at most addresses to return to besides. */
-export function addressesLoginRoute(route: string, url: URL): boolean {
-  const learned = new URL(route);
-  if (learned.origin !== url.origin || learned.pathname !== url.pathname) return false;
-  const rest = [...url.searchParams];
-  for (const [name, value] of learned.searchParams) {
-    const at = rest.findIndex(([n, v]) => n === name && v === value);
-    if (at < 0) return false;
-    rest.splice(at, 1);
-  }
-  return rest.every(([, value]) => isAddress(value));
+/** True when `url`, reached from the page that was `requested`, names exactly `route`. */
+export function addressesLoginRoute(route: string, url: URL, requested?: string): boolean {
+  return loginRoute(url, requested) === route;
 }
 
 /** The learned login route a same-origin URL leads to, if any. */
@@ -164,22 +166,12 @@ const isJson = (contentType: string | undefined, body: string) =>
 const CHROME_TAGS = new Set(["header", "nav", "footer", "aside", "menu"]);
 const CHROME_ROLES =
   /(?:^|\s)(?:banner|navigation|contentinfo|complementary|menu|menubar|toolbar)(?:\s|$)/i;
-const NON_RENDERED = new Set(["head", "script", "style", "template", "noscript"]);
-const isElement = (node: AnyNode | null): node is Element =>
-  !!node && "name" in node && "attribs" in node;
-function ancestry(node: AnyNode, test: (el: Element) => boolean): boolean {
-  for (let at: AnyNode | null = node; at; at = at.parent)
-    if (isElement(at) && test(at)) return true;
-  return false;
-}
 const inChrome = (node: AnyNode) =>
   ancestry(
     node,
     (el) =>
       CHROME_TAGS.has(el.name.toLowerCase()) || CHROME_ROLES.test(attribute(el, "role") ?? ""),
   );
-const nonRendered = (node: AnyNode) =>
-  ancestry(node, (el) => NON_RENDERED.has(el.name.toLowerCase()));
 const within = (outer: AnyNode, node: AnyNode) => ancestry(node, (el) => el === outer);
 
 /**
@@ -192,23 +184,18 @@ function loginRegions(
   loginRoutes: readonly string[],
   origin: string,
 ): Element[] {
-  const forms = selectElements("form", doc).filter(
+  const forms = renderedElements("form", doc).filter(
     (form) =>
-      !nonRendered(form) &&
-      (selectElements("input", form).some(
-        (el) => isHtmlInputType(el, "password") && !nonRendered(el),
-      ) ||
-        (() => {
-          const action = attribute(form, "action");
-          return (
-            !!action?.trim() && matchedLoginRoute(action, url, loginRoutes, origin) !== undefined
-          );
-        })()),
+      passwordControls(form).length > 0 ||
+      (() => {
+        const action = attribute(form, "action");
+        return (
+          !!action?.trim() && matchedLoginRoute(action, url, loginRoutes, origin) !== undefined
+        );
+      })(),
   );
-  const loose = selectElements("input", doc).filter(
+  const loose = passwordControls(doc).filter(
     (el) =>
-      isHtmlInputType(el, "password") &&
-      !nonRendered(el) &&
       !forms.some((form) => within(form, el)) &&
       !ancestry(el, (a) => a.name.toLowerCase() === "form"),
   );
@@ -237,14 +224,11 @@ export function isLoginDocument(
   const regions = loginRegions(doc, url, loginRoutes, origin);
   const primary = regions.filter((region) => !inChrome(region));
   if (!primary.length) return false;
-  const mains = selectElements("main, [role=main]", doc).filter((el) => !nonRendered(el));
+  const mains = renderedElements("main, [role=main]", doc);
   if (mains.length && !primary.some((region) => mains.some((main) => within(main, region))))
     return false;
-  const rows = selectElements(ROW_SELECTOR, doc).filter(
-    (el) =>
-      !nonRendered(el) &&
-      !inChrome(el) &&
-      !regions.some((region) => within(region, el) || within(el, region)),
+  const rows = renderedElements(ROW_SELECTOR, doc).filter(
+    (el) => !inChrome(el) && !regions.some((region) => within(region, el) || within(el, region)),
   );
   const item = (el: Element) => {
     const name = el.name.toLowerCase();
@@ -307,60 +291,25 @@ function refusalText(
   }
   if (!isHtml(contentType, body)) return false;
   const doc = parseHtml(body);
-  const title = selectElements("title", doc).some((el) => refusalWords(elementText(el)));
-  const headings = selectElements("h1, h2, h3, h4, h5, h6, [role=heading]", doc).some(
-    (el) => !nonRendered(el) && !inChrome(el) && refusalWords(elementText(el)),
+  const title = renderedElements("title", doc).some((el) => refusalWords(elementText(el)));
+  const headings = renderedElements("h1, h2, h3, h4, h5, h6, [role=heading]", doc).some(
+    (el) => !inChrome(el) && refusalWords(elementText(el)),
   );
   const form = loginRegions(doc, answer.url, loginRoutes, origin)
     .filter((region) => region.name.toLowerCase() === "form" && !inChrome(region))
     .some((region) =>
-      selectElements("label, legend, button, input", region).some(
-        (el) =>
-          !nonRendered(el) &&
-          (el.name.toLowerCase() === "input"
-            ? (isHtmlInputType(el, "submit") || isHtmlInputType(el, "button")) &&
-              refusalWords(attribute(el, "value") ?? "")
-            : refusalWords(elementText(el))),
+      renderedElements("label, legend, button, input", region).some((el) =>
+        el.name.toLowerCase() === "input"
+          ? (isHtmlInputType(el, "submit") || isHtmlInputType(el, "button")) &&
+            refusalWords(attribute(el, "value") ?? "")
+          : refusalWords(elementText(el)),
       ),
     );
   return title || headings || form;
 }
 
-const FLAG_TRUE =
-  /^(?:ajaxexpired|expired|sessionexpired|sessiontimeout|sessiontimedout|authrequired|authenticationrequired|loginrequired|requireslogin|requiresauthentication|needslogin|unauthenticated|notauthenticated|reauthenticate|relogin)$/;
-const FLAG_FALSE = /^(?:authenticated|isauthenticated|loggedin|isloggedin|signedin|issignedin)$/;
 const REDIRECT_KEY =
   /^(?:ajaxredirect|redirect|redirecturl|redirecturi|redirectto|loginurl|loginuri|loginredirect|location)$/;
-const keyName = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
-const truthy = (v: unknown) =>
-  v === true || v === 1 || (typeof v === "string" && /^(?:1|true|yes)$/i.test(v.trim()));
-const falsy = (v: unknown) =>
-  v === false || v === 0 || (typeof v === "string" && /^(?:0|false|no)$/i.test(v.trim()));
-
-/** The members of a JSON envelope carrying an explicit expiry/authentication flag. */
-function flaggedEnvelope(
-  answer: Pick<AnonymousAnswer, "contentType" | "body">,
-): (readonly [string, unknown])[] | undefined {
-  if (!isJson(answer.contentType, answer.body)) return;
-  let doc: unknown;
-  try {
-    doc = JSON.parse(answer.body);
-  } catch {
-    return;
-  }
-  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
-  const entries = Object.entries(doc).map(([key, value]) => [keyName(key), value] as const);
-  const flagged = entries.some(
-    ([key, value]) =>
-      (FLAG_TRUE.test(key) && truthy(value)) || (FLAG_FALSE.test(key) && falsy(value)),
-  );
-  return flagged ? entries : undefined;
-}
-
-/** True when a JSON answer says itself that the session ended or is not signed in. */
-export function reportsSessionEnd(answer: Pick<AnonymousAnswer, "contentType" | "body">): boolean {
-  return flaggedEnvelope(answer) !== undefined;
-}
 
 /** The redirect values of a flagged JSON envelope. */
 function envelopeRedirects(answer: AnonymousAnswer): string[] | undefined {
@@ -431,6 +380,8 @@ export function refusalTarget(answer: AnonymousAnswer, origin: string): string |
 export interface VerifiedLoginRoute {
   route: string;
   url: string;
+  /** The read that was refused: an address of it in `url` is only the way back. */
+  requested?: string;
   via?: string;
 }
 
