@@ -218,11 +218,13 @@ treats them.
   request MUST belong to the same conversation as the delivery. An answered request can receive
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
   challenge. Binding structured deliveries is tracked in sst-ans.119.
-- **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message
-  the recipient sent in the same conversation. An offeror's signed `refuse` carrying the
-  matching terms digest may instead name its own offer as permitted by CM-7. If the
-  reference fails this check, the recipient MUST reject the notice as `protocol-violation`
-  and leave the conversation unchanged.
+- **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the
+  recipient sent in the same conversation. That message can be the recipient's own `describe`:
+  a `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
+  it, and it closes the conversation. An offeror's signed `refuse` carrying the matching terms
+  digest may instead name its own offer as permitted by CM-7. If the reference fails this
+  check, the recipient MUST reject the notice as `protocol-violation` and leave the
+  conversation unchanged.
 - **CORE-M-13. A public request.** A configuration MAY name kinds of request that may be
   sent without a proof. A message of such a kind, sent without a proof under such a
   configuration, is a **public request**. It MUST carry the header fields of CORE-M-2 and
@@ -339,14 +341,17 @@ tool, changing who can read something, making a payment, accepting an offer.
   the agent, except to end access as CORE-E-11 allows. The decision to take an action MUST be
   written to the record before the action is taken, and the result after. If the record cannot
   be written, the action MUST NOT be taken.
-- **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind
-  of action, its object, its counterparty, its amount and the data it carries. Whatever a
-  grant leaves unnamed is not granted by it. A permission for a general action grants the
-  more specific actions it includes only where they have no effect outside the agent. An
-  action that discloses data to another party, moves or pays money, accepts or makes an
-  offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a
-  general action still prohibits every action it includes. The same reading applies to the
-  terms attached to data: terms that permit use do not permit passing the data on.
+- **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind of
+  action, its object, its counterparty, its amount and the data it carries. Whatever a grant
+  leaves unnamed is not granted by it. The data is the one exception. A grant of one exact
+  action that does not name its data still permits that action, but it is no authority for any
+  item of data: CORE-E-4 still limits what is disclosed, and the terms on every item still
+  apply. A permission for a general action grants the more specific actions it includes only
+  where they have no effect outside the agent. An action that discloses data to another party,
+  moves or pays money, accepts or makes an offer, deletes, or passes authority on MUST be
+  permitted by name. A prohibition on a general action still prohibits every action it
+  includes. The same reading applies to the terms attached to data: terms that permit use do
+  not permit passing the data on.
 - **CORE-E-11.** An agent MUST enforce limits on spend, on the rate of actions and on the
   number of steps in one task. Loops of asking for more MUST be bounded. The principal MUST
   be able to stop the agent. A stopped agent takes no action, and says so in its record.
@@ -383,16 +388,24 @@ tool, changing who can read something, making a payment, accepting an offer.
   presented as a first-hand statement from an authority. The message carries what its
   receiver needs to check it.
 - **CORE-E-7.** An approval counts for CORE-E-4 only when it comes from the approver the
-  mandate authorizes for that action, is bound to the exact action by digest, has not
-  expired and has not been used before. The approver can be the principal, a person the
-  mandate names, or the holder of a role it names. For a role, the agent MUST verify who
-  holds it at approval time through the trust framework, using the organization's records.
-  Every approval MUST expire and MUST be usable once. The request the approver sees MUST
-  describe the action itself and the rule that requires approval. It MUST NOT be text
-  supplied by whatever proposed the action. If the mandate allows a task-budget exception
-  for a payment, the signed approval MUST cover the task and the current step limit, action
-  limit and action-window duration, and the request MUST state that the exception covers
-  this exact payment once in any action window until the approval expires.
+  mandate authorizes for that action, is bound to the exact action by digest, has not expired
+  and has not been used before. The approver can be the principal, a person the mandate names,
+  or the holder of a role it names. For a role, the agent MUST verify who holds it at approval
+  time through the trust framework, using the organization's records. Every approval MUST
+  expire and MUST be usable once. Accepting an offer and delivering what the offer needs are
+  two actions. One approval covers both only when the request showed both, with the terms that
+  would be accepted and what would be delivered to whom, and the approval is bound to each by
+  digest. It is then usable once for each. The part for the delivery may be used only after the
+  acceptance was sent. It need not wait for the receipt, unless the terms or the commitments
+  profile say so. It lapses when the offer is validly withdrawn, the acceptance is refused, the
+  agreement ends or the principal stops the agent. If the request showed only one of the two,
+  the approval covers only that one. A mandate or a domain profile MAY require a separate
+  approval for each. The request the approver sees MUST describe the action itself and the rule
+  that requires approval. It MUST NOT be text supplied by whatever proposed the action. If the
+  mandate allows a task-budget exception for a payment, the signed approval MUST cover the task
+  and the current step limit, action limit and action-window duration, and the request MUST
+  state that the exception covers this exact payment once in any action window until the
+  approval expires.
 
 ### 5.3 A question that is not decided
 
@@ -440,11 +453,13 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
   everything CORE-E-1 or CORE-E-4 requires is established again before the message is
   admitted or the action is taken. That includes the time window of a held message, judged when the
   answer arrives. After a no, or when no answer arrives in the time
-  allowed, the message is refused or the action is stopped. So the outcomes recorded for
-  a held action are step-up authorization and then go or stop, in that order, and the
-  outcome recorded for a held message is the one its evaluation ends in after the answer. An action that is not taken
-  because another party could supply what it lacks is stopped. The agent MAY then ask that
-  party, and the request is a new action.
+  allowed, the message is refused or the action is stopped. The same follows at once, with no
+  answer, when the principal stops the agent, or when the offer the question is about is
+  validly withdrawn. The record MUST then show that the question is closed, and why. So the
+  outcomes recorded for a held action are step-up authorization and then go or stop, in that
+  order, and the outcome recorded for a held message is the one its evaluation ends in after
+  the answer. An action that is not taken because another party could supply what it lacks is
+  stopped. The agent MAY then ask that party, and the request is a new action.
 
 ### 5.4 Status and freshness
 
@@ -491,13 +506,31 @@ like any other. An agent that runs the checks of Answerable Decision
 Semantics writes one entry for each verdict a check gives, and that meets CORE-R-1. A
 check that gives several verdicts in one evaluation has several entries.
 
-- **CORE-R-1.** The agent MUST write one entry for every question it takes up about a
-  message or an action (section 5), whether the result is established, not established or
-  not decided, and one for every outcome, every request to its principal and the reply,
-  every action taken and every result observed.
-- **CORE-R-2.** Each entry MUST state the time, the message or action it concerns by
-  identifier and digest, the question, its result, the reason code, the rule
-  applied, and the configuration in force.
+- **CORE-R-1.** Except as CORE-R-2 allows under a flood, the agent MUST write one entry for
+  every question it takes up about a message or an action (section 5), whether the result is
+  established, not established or not decided, and one for every outcome, every request to its
+  principal and the reply, every action taken and every result observed. These
+  entries form one record for each principal. The decisions on spending limits and on approvals
+  are in it with the rest, so that a reader can follow one action from start to end.
+- **CORE-R-2.** Each entry MUST state what kind of entry it is, the time, the message or action
+  it concerns by identifier and digest, and the configuration in force. An entry for a question
+  MUST also state the question, its result, the reason code and the rule applied. An entry for
+  an outcome MUST also state the outcome, the reason code and the rule applied. The other
+  entries of CORE-R-1 record something that happened, not something the agent decided: a
+  request to the principal and the reply, an action taken, or a result observed. Each of them
+  MUST identify, by code or digest, what was asked, answered, done or observed. A request also
+  states who was asked, the rule that requires the approval and the reason code of the hold. A
+  reply also states who gave it, and an observed result its reason code where it has one.
+  The entry for an action taken by sending a message MUST name both the action and the message,
+  each by identifier and digest. When that message refuses a request because the agent stopped an
+  action of its own, the entry MUST also name the stopped action in the same way. A reader can
+  then test the reason that was given (CORE-E-9). The message itself does not name the action,
+  so the other party learns nothing more from it (CORE-X-1). Messages refused for the rate
+  limit alone (CORE-E-12) are the one exception to an entry of their own. The agent MAY record
+  a run of them in one entry, which MUST state how many there were, the times of the first and
+  the last, the reason, and the digests of at least the most recent, up to a bound the agent
+  sets, which is at least one. The entry says how many digests were left out, if any were. No
+  message that passed the rate limit may be recorded this way.
 - **CORE-R-3.** The record MUST be append-only and MUST make later alteration detectable, for
   example by chaining each entry to the one before it.
 - **CORE-R-4.** The integrity of a record shows that its entries were not changed. It does
@@ -718,6 +751,18 @@ renamed. A code listed in two groups is one concept with two broader groups.
 | Pass | `intact`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
 | Not applicable | `no-action`, `no-claims`, `no-principal`, `no-data`, `no-personal-data` |
 
+A check that fails because something it depends on was refused, or could not be established,
+reports the reason of that earlier failure. A mandate check that needs a registered role gives
+`source-unknown` when no accepted source establishes the role. An action that needs a refused
+statement stops with the reason for which the statement was refused. This changes neither the
+reason that a reply gives when a needed kind of claim is not covered (CORE-E-10) nor what may
+be sent (CORE-X-1).
+
+Two checks can give `assurance-insufficient`: the inbound mandate, when an approval is weaker
+than the receiver needs, and reliance, when a derived statement is assured in a weaker way than
+the receiver accepts (DER-13a). The code's published definition covers both. The next version
+of the registry lists it under Reliance as well.
+
 One code is defined by this revision and is not yet in the table or in the published
 registry: `unsigned-public-request`, in the Pass group, with the IRI
 `https://answerableagents.org/ns/reason-codes/unsigned-public-request` (MW-1a). It means that a message with
@@ -737,8 +782,8 @@ CORE-E-1a is not met (CF-10). The rest of CORE-E-1a applies under every version.
 code's IRI sits beside the IRIs of the group concepts, such as
 `https://answerableagents.org/ns/reason-codes/pass`; a code is never given a group's name.
 
-A question that is established carries a code from the Pass group, so that every entry in
-the record has a reason code (CORE-R-2). The codes in the last group are the only ones a
+A question that is established carries a code from the Pass group, so that every entry for a
+question has a reason code (CORE-R-2). The codes in the last group are the only ones a
 question that does not arise can carry (CORE-E-8): the message proposes no action; it
 carries no claim to rely on; it is made on no one's behalf; it carries no data that needs
 terms; it carries no personal data. A question never fails to arise because of the
@@ -863,5 +908,30 @@ The draft number stays at 0.7 until the configurations that name this document
 
 ## Revisions of 28 December 2026
 
+These changes bind a configuration published after them (CORE-L-15). On 29 December 2026 the
+reference engine is known not to meet CORE-M-12 as revised here.
+
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.
+- Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
+  which fails because of an earlier failure reports the earlier reason.
+- CORE-R-2 says which facts each kind of entry states. It asked for a question, a result, a
+  reason and a rule on every entry, and an entry for a reply or an observed result has none.
+- CORE-R-2 lets messages refused under a flood share one entry in the record. CORE-R-1 asked
+  for one entry each, which gives a flood a way to fill the record.
+- CORE-M-12 says that an agent can decline to describe itself, and what follows.
+
+## Revisions of 29 December 2026
+
+These changes bind a configuration published after them (CORE-L-15). On this date the reference
+engine does not yet meet CORE-E-7, CORE-E-13, CORE-E-14, CORE-R-1 and CORE-R-2 as revised here,
+and the published traces do not show them.
+
+- CORE-E-13 says that a grant of one exact action leaves the checks on its data in place.
+- CORE-R-1 says that decisions on limits and approvals are in the same record as everything
+  else.
+- CORE-R-2 makes the entry for a refusal name the stopped action that it explains.
+- CORE-R-2 makes the entry for a message name the action that the message carries out.
+- CORE-E-7 says when one approval covers both accepting an offer and delivering what it needs.
+- CORE-E-14 closes a waiting question when the principal stops the agent, and when the offer it
+  is about is withdrawn.

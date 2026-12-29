@@ -14,7 +14,8 @@ its registry entry pins, and it stays selectable as published (CORE-L-15).
 
 Revised 28 December 2026: TF-5 requires a status in every answer. For `register-chain` that is
 part of version 0.2. For the other profiles it holds from their next version. No published
-version changes.
+version changes. `register-chain` 0.2 also says that a key in an answer may verify the party's
+own statements, and within which limits.
 
 The [trust roots draft](21-trust-roots.md) proposes a revision to the trust anchor store and lookup rules.
 
@@ -112,6 +113,15 @@ A lookup runs in this order and stops at the first source that answers.
 Version 0.2 also requires a status in every answer (TF-5). It is `authorized`, `suspended` or
 `withdrawn`, and only `authorized` means accepted. An answer with `suspended` or `withdrawn`
 gives `fail` with `source-not-authoritative`.
+
+Version 0.2 also says what a key in an answer may verify. It verifies the party's messages. It
+also verifies a statement that the party itself issued, under two limits. The answer names the
+purpose and the kind of claim as ones the party is accepted for, and the statement arrives in a
+message from that same party. The gate still decides whether the source is accepted for the
+claim (CORE-IN-4). These limits apply only to a statement that arrives in its issuer's own
+message. A statement that another party carries is verified as before: the agent looks its
+issuer up, takes the key from the principal's own list or from the answer about that issuer,
+and decides whether the issuer is accepted for the kind of claim and the purpose (CORE-IN-4).
 
 Each reply passes the inbound checks. The integrity check verifies it with the sending party's
 key, and the trust framework check evaluates it against the delegation above it. The agent

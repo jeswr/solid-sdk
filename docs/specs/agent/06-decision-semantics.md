@@ -191,13 +191,14 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-1c. The ordering assertion.** A **gate run** is the verdicts that one gate of
   one agent gives in one evaluation, ended by the outcome or the hold of that evaluation
   (CORE-C-7). Every `check` and `decision` event of a gate run carries the same `gateRun`
-  identifier (CORE-C-1d). Each verdict belongs to one phase in the table below. Within a gate run the
-  phase number MUST NOT decrease from one verdict to the next. A run MAY end at any phase,
-  once a verdict has decided the outcome. An evaluation of the same subject that starts
-  again, after an approval, a hold or an answer to a challenge, is a new gate run and
-  starts at phase 1. A check that a profile adds under its own check id (the settlement
-  checks `P1` to `P8` and `receipt` are the cases today) has no phase here. The profile
-  says where it runs, and it is left out before the assertion is applied.
+  identifier (CORE-C-1d). Each verdict, except those of the inbound check `conversation`,
+  belongs to one phase in the table below. Within a gate run the phase number MUST NOT decrease
+  from one verdict to the next. A run MAY end at any phase, once a verdict has decided the
+  outcome. An evaluation of the same subject that starts again, after an approval, a hold or an
+  answer to a challenge, is a new gate run and starts at phase 1. A check that a profile adds
+  under its own check id (the settlement checks `P1` to `P8` and `receipt` are the cases today)
+  has no phase here. The profile says where it runs, and it is left out before the assertion is
+  applied. The inbound check `conversation` (section 5.2) comes between phases 1 and 2.
 
   | Phase | Inbound check ids | Outbound check ids |
   |---|---|---|
@@ -211,7 +212,7 @@ because the gate records no `decision` and no verdict for it.
   An outbound `disclosure` or `data-terms` verdict is in phase 3 when no `limits-approval`
   verdict precedes it in the run, and in phase 5 otherwise. A conformance test asserts,
   for every gate run of every required trace, that the sequence of check ids matches
-  `integrity* source* authority* terms* fitness*` inbound, and
+  `integrity* conversation* source* authority* terms* fitness*` inbound, and
   `(mandate|fitness)* recipient* (disclosure|data-terms)* limits-approval* (disclosure|data-terms)* evidence*`
   outbound. The assertion is about order. Which checks must give a verdict is CORE-C-4.
 - **CORE-C-1d. The gate run identifier.** A gate gives each gate run an identifier that is
@@ -261,22 +262,29 @@ because the gate records no `decision` and no verdict for it.
 - **CORE-C-7. Holds.** A gate MUST hold only in the cases the outcome table names. While a
   message is held, none of it reaches the core or memory, and it has no effect (CORE-E-2).
   While an action is held, it is not taken. The gate builds the question it puts to the
-  principal or approver from the subject and the rule that requires the decision. The
-  question MUST NOT be text written by the core, and MUST NOT present words taken from a
-  held message as anything but what the sender says. The record MUST show the hold, its
-  reason code, the question, who was asked and the answer. After a yes the subject is
-  evaluated again from the start, in a new gate run, and that run decides the outcome.
-  Everything is judged as it stands when that run starts, the time window of a held
-  message included: a held message whose window has closed by then is refused with
-  `expired`, and an approval or mandate that has lapsed no longer passes (CORE-S-2).
-  After a no the gate records a `decision` with the outcome refuse for a message and stop
-  for an action, with `approval-denied`, in a new gate run that holds that one decision.
-  A hold MUST end:
-  when no answer arrives in the time the rule or the mandate allows, the outcome is the
-  same as after a no. So a held action has two decisions over its life: the step-up
-  authorization, then go or stop. A held message has the hold, then admit, ask for more
-  or refuse. (CORE-C-6 is a recommendation in the reference architecture. The
-  number is not reused.)
+  principal or approver from the subject and the rule that requires the decision. The question
+  MUST NOT be text written by the core, and MUST NOT present words taken from a held message as
+  anything but what the sender says. The record MUST show the hold, its reason code, the
+  question, who was asked and the answer. After a yes the subject is evaluated again from the
+  start, in a new gate run, and that run decides the outcome. Everything is judged as it stands
+  when that run starts, the time window of a held message included: a held message whose window
+  has closed by then is refused with `expired`, and an approval or mandate that has lapsed no
+  longer passes (CORE-S-2). After a no the gate records a `decision` with the outcome refuse
+  for a message and stop for an action, with `approval-denied`, in a new gate run that holds
+  that one decision. A hold MUST end: when no answer arrives in the time the rule or the
+  mandate allows, the outcome is the same as after a no. Two other things end a hold before an
+  answer. When the principal stops the agent, every hold that is waiting ends, with
+  `stopped-by-principal`. When the other party validly withdraws the offer that the question is
+  about, the hold ends with `status-withdrawn`. In both cases the gate records the same single
+  `decision`, refuse for a message or stop for an action, in a new gate run, and the entry
+  names the question it closes. A withdrawal that the gate has not admitted closes nothing.
+  After a stop, no reply to the held message is sent (CORE-E-11). An answer that arrives later
+  is not an approval and MUST NOT be used as one, even after the principal starts the agent
+  again. If the same subject is evaluated again, that is a new evaluation, and it needs a new
+  approval where one is required. So a held action has two decisions over its life: the step-up
+  authorization, then go or stop. A held message has the hold, then admit, ask for more or
+  refuse. (CORE-C-6 is a recommendation in the reference architecture. The number is not
+  reused.)
 - **CORE-C-5.** Every verdict MUST carry a reason code from the registry in section 9 of
   Answerable Core and MUST identify the rule that decided it, when a rule did. A code that
   a profile adds is carried as CORE-X-2a says: the verdict carries the code the message
@@ -295,6 +303,35 @@ because the gate records no `decision` and no verdict for it.
 In the words of the W3C Verifiable Credentials Data Model, integrity is *verification*: is
 this authentic and current. The other four are *validation*: does it meet this receiver's
 rules. Deciding to accept an issuer is validation, not verification.
+
+**Conversation.** One more named check runs after integrity and before the trust framework
+check. It asks: *does this message fit the conversation?* It looks at the exchange and not at
+the content, so it stands beside the five questions of the table and is recorded under the
+check id `conversation`.
+
+- *Pass.* The message opens a conversation, or it belongs to one that its sender is a party to
+  and that is still open. It is of a kind that can come next, and the message it refers to
+  exists. The operation it names is one the receiver offers, and a digest of terms it gives is
+  the digest of those terms. A public request opens a conversation.
+- *Fail.* Anything else gives `fail`, and the outcome is refuse. The code is the first of these
+  that applies: `protocol-violation` when the sender is not a party to the conversation or it
+  does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the
+  receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of
+  the terms, and `protocol-violation` for any other misfit. The commitments profile in force
+  can name another code for a case of its own, such as `expired` for an acceptance that comes
+  after the offer's time, and it says when a withdrawal still fits. A stranger gets the
+  same code for a conversation of others as for one that does not exist. Only a message that
+  opens a conversation under an identifier already in use shows that it is in use, so an
+  identifier should be one that nobody can guess.
+- *Not part of it.* A kind or a configuration that the receiver does not support, a step down
+  (BL-9) and the limit on rounds keep the codes and the checks they had.
+- *Replies.* They do not change. The check gives the refusal a finding to rest on (CORE-E-9):
+  before, the record gave one of these reasons and no named check supported it.
+- *From when.* The next version of the list of checks (`https://answerableagents.org/ns/checks`)
+  adds `conversation`, and the next version of the reason codes adds its pass code,
+  `fits-conversation`. Under a configuration that fixes the versions published before them, a
+  gate run has no verdict of this check, and that is not a skipped check (CORE-C-4). Until then
+  these documents count ten checks.
 
 **Integrity.**
 
@@ -475,30 +512,32 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   failure that does not hold the message up, under these rules, does not stop the outcome
   from being admit. The failed item is still not admitted.
 - **Replaceable failures.** Here a failure is any verdict on an item that failed or was not
-  decided. It is a **candidate** for replacement when the reason
-  it failed for is one of `source-unknown`, `source-not-authoritative`,
-  `method-not-accepted`, `stale-data`, `confidence-too-low`,
-  `completeness-not-established`, `superseded-by-better-source`,
-  `representation-out-of-scope` and `missing-context`. A candidate is **replaceable** only when
-  the gate also establishes, from the rules in force for this kind of claim, subject and
-  purpose, that some statement the sender could supply would pass: the rules accept at least
-  one source for the kind, at least one method, and an age, a confidence and a completeness
-  that a statement could have. The gate decides this from its rules and not from the reason
-  code. Where no statement could pass, as when the list of accepted sources for a needed kind
-  is empty, the failure is not replaceable. The outcome for the message is then refuse, with
-  the reason the statement failed for (CORE-E-9), and this takes precedence over the configured
-  cases and over the coverage rule below. Replaceable failures are the cases CORE-IN-20
-  describes: another statement, from an accepted source, made by an accepted method, fresher,
-  or complete, could cure them. The last one, `missing-context`, is a candidate only where the
-  reliance check gives it, for a statement without a qualifier that its kind needs, such as the
-  period an income covers. The reply to that message asks for a complete statement and says
-  which qualifier is missing. The conditions of use check gives the same code for terms it
-  cannot evaluate, and that is not a candidate. A replaceable failure of a kind the operation
-  needs holds the operation up under CORE-IN-20, and its reason decides the reply, even when
-  another statement of that kind passed or is already held. Conflicting evidence is never
-  resolved silently. The outcome is ask for more. The passing statement stays admitted.
-  Answerable Core allows an agent to go ahead on the passing statement instead (CORE-E-10).
-  This document does not: it takes the stricter of the two courses.
+  decided. It is a **candidate** for replacement when the reason it failed for is one of
+  `source-unknown`, `source-not-authoritative`, `method-not-accepted`, `stale-data`,
+  `confidence-too-low`, `completeness-not-established`, `superseded-by-better-source`,
+  `representation-out-of-scope`, `assurance-insufficient` and `missing-context`. A candidate is
+  **replaceable** only when the gate also establishes, from the rules in force for this kind of
+  claim, subject and purpose, that some statement the sender could supply would pass: the rules
+  accept at least one source for the kind, at least one method, and an age, a confidence and a
+  completeness that a statement could have. The gate decides this from its rules and not from
+  the reason code. Where no statement could pass, as when the list of accepted sources for a
+  needed kind is empty, the failure is not replaceable. The outcome for the message is then
+  refuse, with the reason the statement failed for (CORE-E-9), and this takes precedence over
+  the configured cases and over the coverage rule below. A list that names a source which no
+  one the agent trusts has registered yet is not empty: the failure, with `source-unknown`, is
+  replaceable, because the other side may be able to get that source registered. Replaceable
+  failures are the cases CORE-IN-20 describes: another statement, from an accepted source, made
+  by an accepted method, fresher, or complete, could cure them. The last one,
+  `missing-context`, is a candidate only where the reliance check gives it, for a statement
+  without a qualifier that its kind needs, such as the period an income covers. The reply to
+  that message asks for a complete statement and says which qualifier is missing. The
+  conditions of use check gives the same code for terms it cannot evaluate, and that is not a
+  candidate. A replaceable failure of a kind the operation needs holds the operation up under
+  CORE-IN-20, and its reason decides the reply, even when another statement of that kind passed
+  or is already held. Conflicting evidence is never resolved silently. The outcome is ask for
+  more. The passing statement stays admitted. Answerable Core allows an agent to go ahead on
+  the passing statement instead (CORE-E-10). This document does not: it takes the stricter of
+  the two courses.
 - **Configured cases.** A gate's configuration can name cases that hold a message up
   before the rule above is applied, and whatever kinds of claim the operation declares.
   The reference engine has three. A statement whose stated confidence is below the floor,
@@ -601,14 +640,24 @@ CORE-OUT-7. A prohibition still stops the action.
   allows a task-budget exception for a payment, the signed approval MUST cover the task and
   the current step limit, action limit and action-window duration.
 - **CORE-OUT-7.** Step-up authorization is approval, by the principal or by a designated
-  approver, of an action that the mandate does not permit outright. The approval MUST come
-  from the approver the mandate authorizes for that action. This can be the principal, a
-  person the mandate names, or the holder of a role it names. For a role, the gate MUST
-  verify who holds it at approval time through the trust framework, using the organization's
-  records. The checking code MUST build the request shown to the approver from the action and
-  the rule that requires approval. It MUST NOT be text written by the core. The approval MUST
-  be bound to the exact action by digest, MUST expire, and MUST be usable once. A payment
-  approval request that includes a task-budget exception MUST state that the exception
+  approver, of an action that the mandate does not permit outright. The approval MUST come from
+  the approver the mandate authorizes for that action. This can be the principal, a person the
+  mandate names, or the holder of a role it names. For a role, the gate MUST verify who holds
+  it at approval time through the trust framework, using the organization's records. The
+  checking code MUST build the request shown to the approver from the action and the rule that
+  requires approval. It MUST NOT be text written by the core. The approver MUST NOT be asked to
+  approve an action that the action stage already stops (CORE-C-1a), or one that rests on a
+  statement the agent's own record does not support. Whether other parts of the accountability
+  check also run before the question is left open, because that would change the order of
+  CORE-C-1c. The approval MUST be bound to the exact action by digest, MUST expire, and MUST be
+  usable once. One approval covers both accepting an offer and delivering what it needs only
+  where the request showed both (CORE-E-7). An offer that leaves the other party a choice from
+  a closed list, such as several times for a meeting, is one action. Approving it approves any
+  one of the listed choices, taken once, unless the offer says that more than one may be taken
+  and the request shows that. The request MUST show every choice, and the record of the release
+  MUST keep the approved list. The gate MUST check the choice that comes back against that
+  list, and a choice that is not on it is a new action that this approval does not cover. A
+  payment approval request that includes a task-budget exception MUST state that the exception
   covers this exact payment once in any action window until the approval expires.
 - **CORE-OUT-8.** A receiver of an action MAY ask for a stronger form of approval than the one
   presented. The agent then asks the approver the mandate authorizes for the action to
@@ -666,7 +715,9 @@ CORE-OUT-7. A prohibition still stops the action.
   kind of action, its object, its counterparty, its amount and the data it carries. Whatever
   a grant leaves unnamed is not granted by it. "May delete files" does not follow from "may
   delete this file", and "may write to this person" does not cover everything that could be
-  written.
+  written. The data is the one exception: a grant of one exact action that does not name its
+  data still permits that action, but it is no authority for any item of data, and the
+  disclosure and conditions of use checks MUST run as for any other action (CORE-E-13).
 
 - **CORE-OUT-15. Support, and asking for it.** The mandate check has a support part. It
   asks whether every claim the action depends on is admitted, or is covered for this action
@@ -816,12 +867,36 @@ The draft number stays at 0.1, for the reason given under 14 December.
 
 ## Revisions of 28 December 2026
 
-The draft number stays at 0.1, for the reason given under 14 December.
+The draft number stays at 0.1, for the reason given under 14 December. These changes bind a
+configuration published after them (CORE-L-15).
 
 - CORE-C-3a puts the hold of a message before an ask for more. The text of 24 December had
   them the other way round. The clause now also says which reason holds when several verdicts
   give the outcome, that section 5.2 combines the verdicts on items first, and that a hold ends
   the run.
 - CORE-OUT-10 lets a stopped agent end access that it gave itself (CORE-E-11).
+- CORE-OUT-7 says what an approval of an offer with several choices covers, and that nobody is
+  asked to approve an action that the action stage already stops, or that the agent's own
+  record does not support.
+- In section 5.2, a derived statement assured in a weaker way than the receiver accepts is a
+  replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
+
+## Revisions of 29 December 2026
+
+The draft number stays at 0.1, for the reason given under 14 December. These changes bind a
+configuration published after them (CORE-L-15). On this date the reference engine does not yet
+meet CORE-C-7, CORE-OUT-7, CORE-OUT-14 and the last rule on section 5.2 as revised here, and it
+does not have the check `conversation`, and the published traces do not show them.
+
+- CORE-OUT-14 says that a grant of one exact action does not switch off the checks on its data.
+- CORE-OUT-7 points to CORE-E-7 for an approval that covers accepting an offer and delivering
+  what it needs.
+- CORE-C-7 ends a hold when the principal stops the agent, and when the offer it is about is
+  withdrawn. The question stayed open in the record before.
+- Section 5.2 adds the named check `conversation`, which asks whether a message fits its
+  conversation. It takes effect with the next version of the list of checks. CORE-C-1c gives
+  its place in the order.
+- Section 5.2 says that a needed kind whose only accepted source is not registered yet can
+  still be cured, so the gate asks for more.
