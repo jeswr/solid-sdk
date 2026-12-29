@@ -385,6 +385,54 @@ it.each([
   runtime.close();
 });
 
+it("keeps an active conversation open past its original idle deadline", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    gates: { conversationCheck: true },
+    limits: { conversationTtlMs: 100 },
+  });
+  try {
+    const started = await runtime.startNegotiation({
+      peer: sender,
+      operation,
+      terms: {},
+      models: [],
+      discover: true,
+      configuration: CONFIG_ED25519,
+    });
+    const describe = required(started.outbound[0]);
+    f.advance(80);
+    // Change the conversation while discovery remains open, then cross its original deadline.
+    const active = required(runtime.conversation(describe.conversation));
+    const saved = f.store.load();
+    saved.conversations[active.id] = { ...active, updatedAt: f.now().toISOString() };
+    runtime.close();
+    f.store.save(saved);
+    f.advance(80);
+    const reopened = await f.make({
+      gates: { conversationCheck: true },
+      limits: { conversationTtlMs: 100 },
+    });
+    try {
+      const refusal: Message<"refuse"> = {
+        ...f.message(1),
+        kind: "refuse",
+        conversation: active.id,
+        inReplyTo: describe.id,
+        body: { ref: describe.id, reason: "not-authorised" },
+      };
+      expect(await reopened.receive(await craftSigned(f.peer, refusal))).toMatchObject({
+        admitted: true,
+        phase: "refused",
+      });
+    } finally {
+      reopened.close();
+    }
+  } finally {
+    runtime.close();
+  }
+});
+
 it("refuses an unknown operation at conversation, before source, with the usual reply", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({

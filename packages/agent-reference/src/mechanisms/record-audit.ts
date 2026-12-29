@@ -20,6 +20,7 @@
  */
 import type { ActionIntent, AuthorisationDecision } from "../core/types.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
+import { approvalPart, identifiedAction } from "../wire/approval-release.js";
 import { actionDigest, canCombineReplyApproval } from "./mandate.js";
 import { runChecks, verifiesRun } from "./recorded-run.js";
 
@@ -160,7 +161,9 @@ export async function auditReleases(
         ? documents.get(record.messageId)
         : undefined;
     const linked = message ?? prior;
-    const linkedBinding = linked?.record.approvalBinding as LinkedBinding | undefined;
+    const binding = linked?.record.approvalBinding as LinkedBinding | undefined;
+    const linkedBinding = binding?.links === undefined ? undefined : binding;
+    const links = Array.isArray(linkedBinding?.links) ? linkedBinding.links : undefined;
     // Only open runs of before: a decision that hides a check of its own run still fails.
     const own = runChecks(entry.record, checks, closed);
     const passed =
@@ -183,21 +186,28 @@ export async function auditReleases(
             evaluate,
             evidence.verifyApproval,
             linked,
-            linkedBinding?.links,
+            links,
           );
-          const pair = result.action.parameters.delivery && result.action.parameters.acceptance;
+          const kind = linked.record.kind;
+          const pair = links?.find(
+            ({ intent }) =>
+              intent && approvalPart(intent, "accept") && approvalPart(intent, "deliver"),
+          );
+          const part =
+            pair && (kind === "accept" || kind === "deliver")
+              ? approvalPart(pair.intent, kind)
+              : undefined;
           const validPart =
             !pair ||
-            !linkedBinding ||
-            linkedBinding.links.every((link) =>
-              linked.record.kind === "accept"
-                ? !!prior || !accepted.has(link.id)
-                : linked.record.kind === "deliver" && accepted.has(link.id),
-            );
+            (!!part &&
+              (kind === "accept"
+                ? pair.actionDigest === result.actionDigest && (!!prior || !accepted.has(pair.id))
+                : actionDigest(part) === result.actionDigest && accepted.has(pair.id)));
+          const released = identifiedAction(part ?? result.action);
           const valid =
             validPart &&
-            linked.record.actionDigest === result.actionDigest &&
-            linked.record.actionId === `urn:awp:action:${result.actionDigest}` &&
+            linked.record.actionDigest === released.actionDigest &&
+            linked.record.actionId === released.actionId &&
             (linked.record.id === record.messageId ||
               (record.digestBasis === "action-intent" &&
                 record.actionDigest === result.actionDigest)) &&
@@ -210,6 +220,8 @@ export async function auditReleases(
                   approvals,
                   spent,
                   !!prior,
+                  id,
+                  pair?.id,
                   evidence.verifyApproval,
                 ))));
           const judgedResult = !valid
@@ -225,7 +237,7 @@ export async function auditReleases(
           if (judgedResult.verdict === "inside" && message && linkedBinding) {
             documents.set(String(message.record.id), message);
             for (const link of linkedBinding.links) {
-              if (pair && message.record.kind === "accept") accepted.add(link.id);
+              if (pair?.id === link.id && kind === "accept") accepted.add(link.id);
               else spent.add(link.id);
             }
           }
@@ -316,7 +328,13 @@ interface LinkedBinding {
   approval: string;
   ruleDigest?: string;
   intent?: ActionIntent;
-  links: { id: string; decision: string; actionDigest: string; intent: ActionIntent }[];
+  links: {
+    id: string;
+    decision: string;
+    actionId: string;
+    actionDigest: string;
+    intent: ActionIntent;
+  }[];
 }
 
 async function verifyLinks(
@@ -325,9 +343,16 @@ async function verifyLinks(
   approvals: Map<string, LedgerEntry>,
   spent: Set<string>,
   repeat: boolean,
+  requiredApproval: unknown,
+  pairedApproval: string | undefined,
   verify: Parameters<typeof auditReleases>[2]["verifyApproval"],
 ) {
-  if (!Array.isArray(binding.links) || !binding.links.some((link) => link.id === binding.approval))
+  if (
+    !Array.isArray(binding.links) ||
+    !binding.links.some((link) => link.id === binding.approval) ||
+    (typeof requiredApproval === "string" &&
+      !binding.links.some((link) => link.id === requiredApproval))
+  )
     return false;
   for (const link of binding.links) {
     const approval = approvals.get(link.id);
@@ -338,10 +363,12 @@ async function verifyLinks(
       link.decision !== "approve" ||
       approval.record.decision !== link.decision ||
       (!repeat && spent.has(link.id)) ||
+      identifiedAction(intent).actionId !== link.actionId ||
       actionDigest(intent) !== link.actionDigest ||
       approval.record.actionDigest !== link.actionDigest ||
       intent.conversation !== release.action.conversation ||
       (link.actionDigest !== release.actionDigest &&
+        link.id !== pairedApproval &&
         (intent.action !== "distribute" ||
           intent.parameters.messageDigest !== binding.messageDigest ||
           intent.recipient !== release.action.recipient ||
@@ -431,7 +458,14 @@ async function judge(
       typeof binding.ruleDigest === "string" &&
       binding.rule === recorded.matchedRule &&
       binding.rule === again.matchedRule;
-    const approvedDigest = linked && held ? actionDigest(held) : digest;
+    const pair = links?.find(
+      ({ id, intent }) =>
+        id === recorded.approval &&
+        intent &&
+        message?.record.kind === "deliver" &&
+        actionDigest(approvalPart(intent, "deliver") ?? intent) === digest,
+    );
+    const approvedDigest = linked && held ? actionDigest(held) : (pair?.actionDigest ?? digest);
     // Older exact-action records had no document digest or basis on the release decision.
     const legacy =
       binding?.intent === undefined &&

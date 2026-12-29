@@ -446,14 +446,18 @@ describe("record audit", () => {
 });
 
 it.each([
-  false,
-  true,
-])("checks both linked approvals on a repeat, including a changed document approval (%s)", async (changed) => {
+  "valid",
+  "changed document",
+  "missing action approval",
+  "wrong action identifier",
+  "unlinked",
+])("checks linked approvals on release and repeat (%s)", async (mode) => {
   const action = intent("pay");
   const document = { ...intent("distribute"), parameters: { messageDigest: "sha-256:document" } };
   const links = [action, document].map((intent, index) => ({
     id: `urn:test:approval:${index}`,
     decision: "approve",
+    actionId: `urn:awp:action:${actionDigest(intent)}`,
     actionDigest: actionDigest(intent),
     intent,
   }));
@@ -480,18 +484,30 @@ it.each([
       actionDigest: actionDigest(action),
       releaseDecision: 3,
       approvalBinding: {
-        approval: links[0]!.id,
+        approval: mode === "unlinked" ? links[0]?.id : links[1]?.id,
         intentDigest: actionDigest(action),
         message: message.id,
         messageDigest: release.messageDigest,
-        links,
+        links:
+          mode === "unlinked"
+            ? undefined
+            : mode === "missing action approval"
+              ? links.slice(1)
+              : links.map((link, index) =>
+                  mode === "wrong action identifier" && index === 1
+                    ? { ...link, actionId: links[0]?.actionId }
+                    : link,
+                ),
       },
     },
     release,
     ...links.map(({ id }) => ({ type: "approval-consumed", id })),
     auth,
     check,
-    { ...release, messageDigest: changed ? "sha-256:other" : release.messageDigest },
+    {
+      ...release,
+      messageDigest: mode === "changed document" ? "sha-256:other" : release.messageDigest,
+    },
   );
   const verified: string[] = [];
   const result = await auditReleases(entries, evaluate, {
@@ -501,6 +517,16 @@ it.each([
       return release.digest === entry.record.actionDigest;
     },
   });
-  expect(result.judged.map((r) => r.verdict)).toEqual(["inside", changed ? "outside" : "inside"]);
-  expect(verified).toContain(links[1]!.id);
+  if (mode === "unlinked") {
+    expect(result.judged[0]?.verdict).toBe("inside");
+    expect(verified).toContain(links[0]?.id);
+  } else if (mode === "valid" || mode === "changed document") {
+    expect(result.judged.map((r) => r.verdict)).toEqual([
+      "inside",
+      mode === "valid" ? "inside" : "outside",
+    ]);
+    expect(verified).toEqual(expect.arrayContaining(links.map(({ id }) => id)));
+  } else {
+    expect(result.judged[0]?.verdict).toBe("outside");
+  }
 });

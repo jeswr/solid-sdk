@@ -71,13 +71,24 @@ describe("CF-7 gate runs", () => {
       ),
     ).toContain("run-reused");
     const refused = { ...decision("fail"), reason: "approval-denied", gateRun: 3 };
-    expect(checkOutline([refused], model)).toEqual([]);
+    expect(checkOutline([refused], model).map((v) => v.kind)).toContain("no-checks");
     const hold = [inbound[0], check("source", "ask-principal", "source-unknown")];
     expect(checkOutline([...hold, decision("ask-principal")], model)).toEqual([]);
-    for (const reason of ["stopped-by-principal", "status-withdrawn"]) {
+    for (const reason of ["approval-denied", "stopped-by-principal", "status-withdrawn"]) {
       const close = { ...refused, reason };
       expect(checkOutline([...hold, decision("ask-principal"), close], model)).toEqual([]);
       expect(checkOutline([close], model).map((v) => v.kind)).toContain("no-checks");
+      const question = [...hold, decision("ask-principal")];
+      const unrelated = [...inbound, decision("pass")];
+      for (const order of [
+        [...question, ...unrelated],
+        [...unrelated, ...question],
+      ]) {
+        expect(checkOutline([...order, close], model)).toEqual([]);
+        expect(
+          checkOutline([...order, close, { ...close, gateRun: 4 }], model).map((v) => v.kind),
+        ).toContain("no-checks");
+      }
     }
     expect(
       checkOutline([...hold, inbound[2], decision("ask-principal")], model).map((v) => v.kind),

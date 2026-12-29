@@ -11,12 +11,13 @@
  * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
 import { expect, it, vi } from "vitest";
-import { digestContent } from "../src/core/canonical.js";
+import { digestContent, digestOf } from "../src/core/canonical.js";
 import { type ConversationState, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { ActionIntent, JsonObject, Message } from "../src/core/types.js";
 import type { GateContext } from "../src/gates/common.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
+import { actionDigest } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
@@ -47,13 +48,24 @@ async function fixture(
   recordMirror?: GateContext["recordMirror"],
   relay = false,
   keepRecord = false,
-  delivery?: "both" | "separate" | "changed" | "single" | "deferred",
+  delivery?:
+    | "both"
+    | "separate"
+    | "changed"
+    | "single"
+    | "deferred"
+    | "incomplete"
+    | "missing-items"
+    | "missing-output"
+    | "autonomous",
 ) {
   let time = Date.parse("2026-11-13T09:00:00.000Z");
   const now = () => new Date(time);
-  const ids = (scope: string) => {
-    let n = 0;
-    return () => `urn:test:${scope}:${++n}`;
+  const counters = new Map<string, number>();
+  const ids = (scope: string) => () => {
+    const next = (counters.get(scope) ?? 0) + 1;
+    counters.set(scope, next);
+    return `urn:test:${scope}:${next}`;
   };
   const cast = new Cast(now, { ids });
   const permission = {
@@ -62,9 +74,22 @@ async function fixture(
     action: "use" as const,
     target: operation.id,
   };
+  const distribution = {
+    ...permission,
+    id: "urn:rule:quote-delivery",
+    action: "distribute" as const,
+  };
   // The offeror offers on its own; the offeree's principal approves any acceptance.
   await cast.add(offeror, mandateOf("offeror", [permission]), [operation.id]);
-  await cast.add(offeree, mandateOf("offeree", [], [permission]), [operation.id]);
+  await cast.add(
+    offeree,
+    mandateOf(
+      "offeree",
+      delivery === "autonomous" ? [distribution] : [],
+      delivery === "autonomous" ? [permission] : [permission, distribution],
+    ),
+    [operation.id],
+  );
   cast.introduce(offeror.name, offeree.name);
   if (relay) {
     cast.pinIssuer(offeror.name, offeree.party, cast.get(offeree.name).ownerKey);
@@ -76,13 +101,25 @@ async function fixture(
       subjects: "any",
     });
   }
-  const intent = (ctx: HandlerContext): ActionIntent => ({
+  const intent = (
+    ctx: Pick<HandlerContext, "peer"> & { conversation: { id: string } },
+  ): ActionIntent => ({
     action: "use",
     operation: operation.id,
     target: operation.id,
     recipient: ctx.peer.party,
     conversation: ctx.conversation.id,
     parameters: {},
+  });
+  const deliveryIntent = (ctx: Parameters<typeof intent>[0]): ActionIntent => ({
+    ...intent(ctx),
+    action: "distribute",
+    purpose: "urn:purpose:research",
+    parameters: {
+      ...(delivery !== "incomplete" && delivery !== "missing-items" && { evidence: [] }),
+      ...(delivery !== "incomplete" &&
+        delivery !== "missing-output" && { output: { answer: "known" } }),
+    },
   });
   const handler: OperationHandler = {
     description: {
@@ -137,6 +174,7 @@ async function fixture(
         "terms.compensation.amount": { type: "term", values: ["5"] },
         "terms.compensation.currency": { type: "code", values: ["GBP"] },
         "terms.compensation.payee": { type: "identifier" },
+        "output.answer": { type: "code", values: ["known", "changed"] },
         "selection.option": { type: "code", values: ["standard"] },
       },
     },
@@ -146,7 +184,7 @@ async function fixture(
       type: "accept",
       intent: intent(ctx),
       ...(terms.purpose === "urn:purpose:research" && { selection: { option: "standard" } }),
-      ...(delivery && delivery !== "single" && { delivery: intent(ctx) }),
+      ...(delivery && delivery !== "single" && { delivery: deliveryIntent(ctx) }),
     }),
     ...(delivery &&
       delivery !== "deferred" && {
@@ -162,12 +200,11 @@ async function fixture(
                 ref: agreement.id,
                 basis: { kind: "agreement", agreement: agreement.id },
                 operation,
-                output: {},
+                output: {
+                  answer: delivery === "changed" || delivery === "autonomous" ? "changed" : "known",
+                },
               },
-              intent: {
-                ...intent(ctx),
-                ...(delivery === "changed" && { parameters: { changed: true } }),
-              },
+              intent: deliveryIntent(ctx),
             },
           ],
         }),
@@ -263,6 +300,7 @@ async function fixture(
       time += ms;
     },
     now,
+    deliveryIntent: deliveryIntent({ peer: offeror, conversation: { id: conversation } }),
     instruction: (action: "stop" | "resume", sequence: number) =>
       signPrincipalInstruction(cast.get(offeree.name).ownerKey, {
         type: "PrincipalInstruction",
@@ -1164,6 +1202,10 @@ it.each([
   "separate",
   "changed",
   "single",
+  "incomplete",
+  "missing-items",
+  "missing-output",
+  "autonomous",
 ] as const)("binds acceptance and delivery only when shown together (%s)", async (mode) => {
   const f = await fixture(undefined, undefined, false, false, mode);
   const pending = required(f.b.pendingApprovals()[0]);
@@ -1176,7 +1218,17 @@ it.each([
   expect(question).toContain("accept");
   expect(question).toContain("450");
   expect(question).toContain("GBP");
-  if (mode === "both") expect(question).toContain("deliver");
+  if (mode === "both" || mode === "changed" || mode === "autonomous") {
+    expect(question).toContain("deliver");
+    expect(question).toContain("known");
+    expect(pending.intent.parameters.delivery).toMatchObject({
+      actionId: `urn:awp:action:${actionDigest(f.deliveryIntent)}`,
+      actionDigest: actionDigest(f.deliveryIntent),
+      intent: f.deliveryIntent,
+    });
+  } else {
+    expect(question).not.toContain("deliver");
+  }
   const approval = await f.cast.approval(offeree.name, pending.actionDigest, f.conversation);
   f.b.close();
   const reopened = await f.open(offeree);
@@ -1185,24 +1237,141 @@ it.each([
     mode === "both" ? ["accept", "deliver"] : ["accept"],
   );
   expect(reopened.pendingApprovals()).toHaveLength(mode === "both" ? 0 : 1);
+  if (mode === "changed" || mode === "autonomous") {
+    const next = required(reopened.pendingApprovals()[0]);
+    expect(reopened.approvalPrompt(next.actionDigest)).toContain("changed");
+    const answer = await f.cast.approval(offeree.name, next.actionDigest, f.conversation);
+    expect((await reopened.submitApproval(answer)).outbound.map(({ kind }) => kind)).toEqual([
+      "deliver",
+    ]);
+  }
   if (mode === "both") {
     const ledger = required(f.stores.get(offeree.name)).ledger;
     const sent = records(ledger, "activity").filter(
       ({ record }) => record.activityType === "message-release",
     );
     expect(sent).toHaveLength(2);
-    for (const { record } of sent)
+    const acceptance = pending.intent.parameters.acceptance as JsonObject;
+    const expected = actionDigest({
+      ...pending.intent,
+      parameters: {
+        acceptance: { offer: f.offer.id, termsDigest: f.offerDigest, selection: null },
+      },
+    });
+    expect(acceptance).toMatchObject({
+      actionId: `urn:awp:action:${expected}`,
+      actionDigest: expected,
+    });
+    const digests = [acceptance.actionDigest, actionDigest(f.deliveryIntent)];
+    expect(digests[0]).not.toBe(pending.actionDigest);
+    for (const [index, { record }] of sent.entries())
       expect(record).toMatchObject({
-        actionId: `urn:awp:action:${pending.actionDigest}`,
-        actionDigest: pending.actionDigest,
+        actionId: `urn:awp:action:${digests[index]}`,
+        actionDigest: digests[index],
         messageId: record.id,
         messageDigest: expect.stringMatching(/^sha-256:/),
+      });
+    for (const { record } of records(ledger, "message-out"))
+      expect(record.approvalBinding).toMatchObject({
+        links: [
+          {
+            actionId: `urn:awp:action:${pending.actionDigest}`,
+            actionDigest: pending.actionDigest,
+          },
+        ],
       });
     expect(await reopened.auditRecord()).toMatchObject({ outside: [] });
   }
   expect((await reopened.submitApproval(approval)).outbound).toEqual([]);
   reopened.close();
   f.a.close();
+});
+
+it("keeps the planned delivery of a replacement until its receipt arrives after restart", async () => {
+  const f = await fixture(
+    { price: 450, replaces: "urn:agreement:prior" },
+    undefined,
+    false,
+    true,
+    "both",
+  );
+  const approval = await f.cast.approval(
+    offeree.name,
+    required(f.b.pendingApprovals()[0]).actionDigest,
+    f.conversation,
+  );
+  const result = await f.b.submitApproval(approval);
+  expect(result.outbound.map(({ kind }) => kind)).toEqual(["accept"]);
+  const accepted = required(result.outbound[0]);
+  f.b.close();
+  const reopened = await f.open(offeree);
+  try {
+    const receipt: Message<"receipt"> = {
+      ...f.offer.message,
+      id: "urn:test:replacement-receipt",
+      kind: "receipt",
+      body: {
+        ref: digestOf(accepted.message),
+        activity: "urn:test:acceptance",
+        outcome: "completed",
+      },
+    };
+    const wire = await craftSigned(f.cast.get(offeror.name), receipt);
+    expect((await reopened.receive(wire)).outbound.map(({ kind }) => kind)).toEqual(["deliver"]);
+    expect(reopened.pendingApprovals()).toEqual([]);
+  } finally {
+    reopened.close();
+    f.a.close();
+  }
+});
+
+it("checks the agreement again when answering a separate delivery question", async () => {
+  const f = await fixture(undefined, undefined, false, true, "separate");
+  try {
+    await f.approveAccept();
+    const pending = required(f.b.pendingApprovals()[0]);
+    expect(f.b.approvalPrompt(pending.actionDigest)).toContain("known");
+    await f.b.recordAgreementEnded(required(f.b.conversation(f.conversation)?.agreement), "Ended");
+    const result = await f.b.submitApproval(
+      await f.cast.approval(offeree.name, pending.actionDigest, f.conversation),
+    );
+    expect(result.outbound).toEqual([]);
+    expect(result.reason).toBe("no-agreement");
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("releases both parts once for an offer with compensation", async () => {
+  const f = await fixture(
+    {
+      service: "Translation",
+      price: 450,
+      validFrom: "2026-11-13T09:00:00Z",
+      validUntil: "2026-11-14T09:00:00Z",
+      compensation: { payee: "urn:payee:alice", amount: "5", currency: "GBP" },
+    },
+    undefined,
+    false,
+    false,
+    "both",
+  );
+  try {
+    const approval = await f.cast.approval(
+      offeree.name,
+      required(f.b.pendingApprovals()[0]).actionDigest,
+      f.conversation,
+    );
+    const result = await f.b.submitApproval(approval);
+    expect(result.outbound.map(({ kind }) => kind)).toEqual(["accept", "deliver"]);
+    for (const out of result.outbound)
+      expect(await f.a.receive(out.wire)).toMatchObject({ disposition: "accepted" });
+    expect(f.b.pendingApprovals()).toEqual([]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
 });
 
 it("records the stopped acceptance locally when the principal declines", async () => {
@@ -1239,7 +1408,6 @@ it.each([
     true,
     "deferred",
   );
-  const pending = required(f.b.pendingApprovals()[0]);
   const accept = await f.approveAccept();
   if (accept.message.kind !== "accept") throw new Error("Expected acceptance");
   const agreement = accept.message.body.agreement;
@@ -1271,22 +1439,51 @@ it.each([
   const reopened = await f.open(offeree);
   const plan = {
     kind: "deliver" as const,
-    body: { ref: agreement, basis: { kind: "agreement", agreement }, operation, output: {} },
-    intent: pending.intent.parameters.delivery as unknown as ActionIntent,
+    body: {
+      ref: agreement,
+      basis: { kind: "agreement", agreement },
+      operation,
+      output: { answer: "known" },
+    },
+    intent: f.deliveryIntent,
   };
   const result = await reopened.sendMessage(f.conversation, plan);
   expect(result.outbound.map((out) => out.kind)).toEqual(mode === "live" ? ["deliver"] : []);
+  if (mode === "ended" || mode === "replacement") {
+    expect(reopened.pendingApprovals()).toEqual([]);
+    expect(
+      (
+        await reopened.sendMessage(f.conversation, {
+          ...plan,
+          intent: { ...f.deliveryIntent, parameters: {} },
+        })
+      ).outbound,
+    ).toEqual([]);
+    expect(reopened.pendingApprovals()).toEqual([]);
+  }
   if (mode === "replacement") {
     const receipt: Message<"receipt"> = {
       ...f.offer.message,
       id: "urn:test:acceptance-receipt",
       inReplyTo: accept.id,
       kind: "receipt",
-      body: { ref: accept.id, activity: "urn:test:acceptance", outcome: "completed" },
+      body: { ref: "urn:test:unrelated", activity: "urn:test:acceptance", outcome: "completed" },
     };
     expect(
       await reopened.receive(await craftSigned(f.cast.get(offeror.name), receipt)),
     ).toMatchObject({ disposition: "accepted" });
+    expect((await reopened.sendMessage(f.conversation, plan)).outbound).toEqual([]);
+    expect(reopened.pendingApprovals()).toEqual([]);
+    const verified = {
+      ...receipt,
+      id: "urn:test:verified-acceptance-receipt",
+      body: { ...receipt.body, ref: digestOf(accept.message) },
+    };
+    expect(
+      await reopened.receive(await craftSigned(f.cast.get(offeror.name), verified)),
+    ).toMatchObject({
+      disposition: "accepted",
+    });
     expect(
       (await reopened.sendMessage(f.conversation, plan)).outbound.map((out) => out.kind),
     ).toEqual(["deliver"]);
@@ -1322,7 +1519,7 @@ it.each<{ terms: JsonObject; summary: string; choice?: string }>([
       compensation: { payee: "urn:payee:alice", amount: "5", currency: "GBP" },
     },
     summary:
-      "service Translation, price 450, valid from 2026-11-13T09:00:00Z, valid until 2026-11-14T09:00:00Z and compensation (payee urn:payee:alice, amount 5 and currency GBP)",
+      "service Translation, price 450, valid from 2026-11-13T09:00:00Z, valid until 2026-11-14T09:00:00Z and compensation (amount 5 GBP and payee urn:payee:alice)",
   },
 ])("shows each term once before delivery ($summary)", async ({ terms, summary, choice = "" }) => {
   const f = await fixture(terms, undefined, false, false, "both");
@@ -1331,7 +1528,7 @@ it.each<{ terms: JsonObject; summary: string; choice?: string }>([
   f.b.close();
 
   expect(question).toBe(
-    `May I accept the offer from ${offeror.party}? Terms are ${summary}.${choice} I would then deliver ${operation.id} to ${offeror.party} for the agreed purpose. ${offeree.party}'s mandate lets the agent use ${operation.id}, after ${offeree.party} approves.`,
+    `May I accept the offer from ${offeror.party}? Terms are ${summary}.${choice} I would then deliver ${operation.id} to ${offeror.party} for urn:purpose:research. Structured values are {"answer":"known"}. ${offeree.party}'s mandate lets the agent use ${operation.id}, after ${offeree.party} approves.`,
   );
 });
 

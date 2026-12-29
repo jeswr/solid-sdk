@@ -236,8 +236,7 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
     // CORE-C-7: a hold ends in a decision of its own when denied or closed.
     if (
       !run.checks.length &&
-      reason !== "approval-denied" &&
-      !closesWaitingQuestion(entries.slice(0, index), { ...event, outcome })
+      !closesWaitingQuestion(entries.slice(0, index), { ...event, outcome }, true)
     )
       report("no-checks", "decision without checks");
     if (!outcome) {

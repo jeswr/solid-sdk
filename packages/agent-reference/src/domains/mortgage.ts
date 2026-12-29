@@ -321,6 +321,7 @@ export class ConsumerMortgageHandler implements OperationHandler {
         termsDigest,
         ...(access.length ? { access } : {}),
         evidence: matching.map((w) => w.statement.id).sort(),
+        output: { evidenceCount: matching.length, provenance: "relayed-source-statements" },
         onward: t.onward.map((o) => o.recipient).sort(),
         retentionDays: t.retentionDays,
       },
@@ -389,6 +390,7 @@ export class ConsumerMortgageHandler implements OperationHandler {
   onAgreement(ctx: HandlerContext, agreement: Agreement): AgreementPlan {
     const t = evidenceRequestTerms.parse(agreement.terms);
     const items = this.matching(t, ctx);
+    const intent = this.disclosureIntent(ctx, t, agreement.termsDigest);
     return {
       requiredOutcomes: ["peer"],
       messages: [
@@ -398,12 +400,9 @@ export class ConsumerMortgageHandler implements OperationHandler {
             ref: agreement.id,
             basis: { kind: "agreement", agreement: agreement.id },
             operation: PREQUAL_OP,
-            output: {
-              evidenceCount: items.length,
-              provenance: "relayed-source-statements",
-            },
+            output: intent.parameters.output!,
           },
-          intent: this.disclosureIntent(ctx, t, agreement.termsDigest),
+          intent,
           evidence: items.map(
             (w): EvidenceItem => ({
               role: "credential",

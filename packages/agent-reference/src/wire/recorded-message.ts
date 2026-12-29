@@ -93,6 +93,7 @@ async function verifyDecodedProof(
   });
   if (checked.outcome !== "valid") return undefined;
   const parsed = validateMessage(checked.payload);
+  // CORE-L-17 fixes the profile version for each published configuration ID used by the store.
   return parsed.ok && messageJwsVersion(parsed.message.configuration, local) === "0.1"
     ? { node: MessageNode.toNode(parsed.message), pinned: checked.pinned, packet: undefined }
     : undefined;

@@ -322,20 +322,47 @@ describe("the rules for a gate run", () => {
   it.each([
     "stopped-by-principal",
     "status-withdrawn",
+    "approval-denied",
   ])("requires an open hold for %s", (reason) => {
     const subject = { actionDigest: "sha-256:x" };
     const held = [out("limits-approval", "ask-principal"), decide("ask-principal", subject)];
-    const close = decide("stop", { ...subject, reason, gateRun: 2 });
-    expect(gateRunProblems([...held, close])).toEqual([]);
+    const request = event({ ...subject, kind: "ask-principal", part: "principal" });
+    const close = decide("stop", { ...subject, reason, gateRun: 3 });
+    const go = [out("mandate", "pass", 2), decide("go", { actionDigest: "sha-256:y", gateRun: 2 })];
+    expect(gateRunProblems([...held, close])).not.toEqual([]);
+    expect(gateRunProblems([...held, request, ...go, close])).toEqual([]);
+    expect(
+      gateRunProblems([...go, ...held, request, { ...close, actionDigest: "sha-256:y" }]),
+    ).not.toEqual([]);
     expect(gateRunProblems([close])).not.toEqual([]);
     expect(gateRunProblems([...held, { ...close, actionDigest: "sha-256:y" }])).not.toEqual([]);
-    expect(gateRunProblems([...held, close, { ...close, gateRun: 3 }])).not.toEqual([]);
+    expect(gateRunProblems([...held, request, close, { ...close, gateRun: 4 }])).not.toEqual([]);
+  });
+  it("requires the inbound request for this exact message", () => {
+    const subject = { messageId: "urn:test:request", messageDigest: "sha-256:x" };
+    const held = [
+      into("source", "ask-principal"),
+      decide("ask-principal", { part: "inbound-gate", ...subject }),
+    ];
+    const request = event({ ...subject, kind: "ask-principal", part: "principal" });
+    const close = decide("refuse", {
+      ...subject,
+      part: "inbound-gate",
+      gateRun: 2,
+      reason: "approval-denied",
+    });
+    expect(gateRunProblems([...held, request, close])).toEqual([]);
+    expect(
+      gateRunProblems([...held, { ...request, messageDigest: "sha-256:y" }, close]),
+    ).not.toEqual([]);
+    expect(
+      gateRunProblems([...held, request, { ...close, messageId: "urn:test:other" }]),
+    ).not.toEqual([]);
   });
   it("allows a decision without a verdict only where nothing goes ahead", () => {
     const alone = (outcome: string, reason: string) =>
       gateRunProblems([decide(outcome, { reason } as Partial<TraceEvent>)]);
-    expect(alone("stop", "approval-denied")).toEqual([]);
-    expect(alone("refuse", "approval-denied")).toEqual([]);
+    expect(alone("stop", "approval-denied")).toHaveLength(1);
     // DA-13: a holder's refusal of a query does not show which check gave it.
     expect(alone("refuse", "rule-not-accepted")).toEqual([]);
     expect(alone("stop", "not-authorised")).toHaveLength(1);

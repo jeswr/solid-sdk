@@ -63,7 +63,7 @@ export type HandlerReply =
   | {
       readonly type: "accept";
       readonly selection?: JsonObject;
-      /** The exact delivery proposed alongside acceptance, if any. */
+      /** To ask for both parts, name the recipient, purpose, parameters.evidence and parameters.output. */
       readonly delivery?: ActionIntent;
       readonly intent: ActionIntent;
       readonly evidence?: readonly EvidenceItem[];

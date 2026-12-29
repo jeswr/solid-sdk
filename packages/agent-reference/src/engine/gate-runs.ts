@@ -52,15 +52,8 @@ const OUTBOUND: Readonly<Record<string, number>> = {
   evidence: 6,
 };
 
-/**
- * A denial (CORE-C-7) or masked query refusal (DA-13) can stand alone in an older trace.
- * A stop or withdrawal closes a particular waiting question.
- */
-const DECIDES_ALONE: ReadonlySet<string> = new Set([
-  "refuse approval-denied",
-  "stop approval-denied",
-  "refuse rule-not-accepted",
-]);
+/** DA-13 masks the check that refused a query. */
+const DECIDES_ALONE = "refuse rule-not-accepted";
 
 interface Run {
   readonly name: string;
@@ -111,11 +104,8 @@ export function gateRunProblems(events: readonly GateEvent[]): string[] {
       if (problem) problems.push(`${at}: ${name} ${problem}`);
       if (
         run.verdicts.length === 0 &&
-        !DECIDES_ALONE.has(`${event.outcome} ${event.reason}`) &&
-        !(
-          (part === "inbound-gate" ? event.messageId : event.actionDigest) &&
-          closesWaitingQuestion(events.slice(0, index), event)
-        )
+        `${event.outcome} ${event.reason}` !== DECIDES_ALONE &&
+        !closesWaitingQuestion(events.slice(0, index), event)
       )
         problems.push(`${at}: ${name} decides without a verdict`);
       return;

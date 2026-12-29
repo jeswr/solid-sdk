@@ -2,13 +2,14 @@
 // AUTHORED-BY Codex GPT-6
 /** Pre-action approval binds the intent and terms; release binds the eventual whole message. */
 import { digestOf } from "../core/canonical.js";
+import type { ActionIntent } from "../core/types.js";
 import { actionDigest } from "../mechanisms/mandate.js";
 import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import type { ActionIntentNode, MessageNode } from "../model/message-nodes.js";
 import type { PaymentTaskBudget } from "../settlement/types.js";
 import { messageSubject } from "../trace/gate-subject.js";
 import type { TraceSink } from "../trace/recorder.js";
-import { intentEvidenceMatches } from "../wire/approval-release.js";
+import { approvalPart, intentEvidenceMatches } from "../wire/approval-release.js";
 
 export interface ApprovalReleaseBinding {
   intentDigest: string;
@@ -18,6 +19,26 @@ export interface ApprovalReleaseBinding {
   carriedIntent?: boolean;
   paymentBudget?: PaymentTaskBudget;
 }
+export function deliveryValuesMatch(
+  intent: ActionIntent,
+  output: unknown,
+  evidence: NonNullable<MessageNode["live"]["evidence"]>,
+): boolean {
+  const items = intent.parameters.evidence;
+  return (
+    Array.isArray(items) &&
+    intent.parameters.output != null &&
+    digestOf(output ?? null) === digestOf(intent.parameters.output) &&
+    digestOf([...items].sort()) ===
+      digestOf(
+        evidence
+          .filter(isClaimEvidence)
+          .map((item) => unverifiedEvidenceClaim(item).id)
+          .sort(),
+      )
+  );
+}
+
 export function checkApprovalRelease(input: {
   message: Pick<MessageNode, "live">;
   intent: ActionIntentNode;
@@ -34,14 +55,7 @@ export function checkApprovalRelease(input: {
   const m = input.message.live;
   const carried = (m.evidence ?? []).filter((e) => e.format === "awp-action-intent/0.1");
   const followingAcceptance = input.binding.kind === "accept" && m.kind === "deliver";
-  const delivery = input.intent.live.parameters.delivery as unknown as
-    | import("../core/types.js").ActionIntent
-    | undefined;
-  const approvedEvidence = delivery?.parameters.evidence;
-  const deliveredEvidence = (m.evidence ?? [])
-    .filter(isClaimEvidence)
-    .map((e) => unverifiedEvidenceClaim(e).id)
-    .sort();
+  const delivery = approvalPart(input.intent.live, "deliver");
   const sameDisclosure =
     followingAcceptance &&
     !!delivery &&
@@ -49,7 +63,6 @@ export function checkApprovalRelease(input: {
     input.acceptanceRelease === input.agreement.acceptance &&
     input.agreement.conversation === m.conversation &&
     delivery.conversation === m.conversation &&
-    delivery.purpose === input.intent.live.purpose &&
     (delivery.parameters.termsDigest === undefined ||
       delivery.parameters.termsDigest === input.agreement.termsDigest) &&
     (input.agreement.terms.purpose === undefined ||
@@ -58,11 +71,14 @@ export function checkApprovalRelease(input: {
     m.body.basis.agreement === input.agreement.id &&
     input.agreement.offer === input.binding.fields?.proposal &&
     input.agreement.termsDigest === input.binding.fields?.termsDigest &&
+    digestOf(input.agreement.terms) === input.agreement.termsDigest &&
+    (!("purpose" in m.body) || m.body.purpose === delivery.purpose) &&
     digestOf(input.agreement.selection ?? null) ===
       digestOf(input.binding.fields?.selection ?? null) &&
-    digestOf(Array.isArray(approvedEvidence) ? [...approvedEvidence].sort() : []) ===
-      digestOf(deliveredEvidence) &&
+    deliveryValuesMatch(delivery, m.body.output, m.evidence ?? []) &&
+    !m.content?.length &&
     m.body.operation.id === delivery.operation &&
+    digestOf(m.body.operation) === digestOf(input.agreement.operation) &&
     (m.to?.party ?? m.to?.actor) === delivery.recipient;
   // A stored binding without its fields shows nothing about what was approved.
   const { fields } = input.binding as { fields: unknown };
@@ -78,8 +94,13 @@ export function checkApprovalRelease(input: {
         ([field, value]) =>
           digestOf((m.body as Record<string, unknown>)[field] ?? null) === digestOf(value ?? null),
       )) &&
-    (!input.binding.carriedIntent || carried.length === 1) &&
-    carried.every((e) => intentEvidenceMatches(e.value, input.binding.intentDigest)) &&
+    (sameDisclosure || !input.binding.carriedIntent || carried.length === 1) &&
+    carried.every((e) =>
+      intentEvidenceMatches(
+        e.value,
+        sameDisclosure ? actionDigest(delivery) : input.binding.intentDigest,
+      ),
+    ) &&
     input.paymentMatches !== false;
   if (!valid) {
     const recordSubject = {

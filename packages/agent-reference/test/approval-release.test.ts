@@ -14,7 +14,7 @@ import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
-import { snapshotApprovalRelease } from "../src/wire/approval-release.js";
+import { identifiedAction, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
 
@@ -463,11 +463,14 @@ it("requires a released acceptance, even if the agreement is already present", (
   const accepted = acceptance();
   if (accepted.kind !== "accept") throw new Error("Expected acceptance");
   const { proposal, termsDigest, agreement } = accepted.body;
+  const acceptanceScope = { offer: proposal, termsDigest, selection: null };
+  const acceptanceIntent = { ...intent, parameters: { acceptance: acceptanceScope } };
+  const deliveryIntent = { ...intent, parameters: { evidence: [], output: {} } };
   const pair = {
     ...intent,
     parameters: {
-      acceptance: { offer: proposal, termsDigest, selection: null },
-      delivery: { ...intent },
+      acceptance: { ...acceptanceScope, ...identifiedAction(acceptanceIntent) },
+      delivery: { ...identifiedAction(deliveryIntent), intent: deliveryIntent },
     },
   };
   const delivery: AnyMessage = {
@@ -505,5 +508,24 @@ it("requires a released acceptance, even if the agreement is already present", (
     },
   };
   expect(checkApprovalRelease(input)).toBe(false);
-  expect(checkApprovalRelease({ ...input, acceptanceRelease: accepted.id })).toBe(true);
+  const released = { ...input, acceptanceRelease: accepted.id };
+  expect(checkApprovalRelease(released)).toBe(true);
+  for (const changed of [
+    { ...delivery, body: { ...delivery.body, output: { answer: 1 } } },
+    { ...delivery, to: { ...delivery.to, party: "urn:test:another-party" } },
+    { ...delivery, body: { ...delivery.body, purpose: "urn:test:different-purpose" } },
+  ]) {
+    expect(
+      checkApprovalRelease({
+        ...released,
+        message: { live: changed } as Pick<MessageNode, "live">,
+      }),
+    ).toBe(false);
+  }
+  expect(
+    checkApprovalRelease({
+      ...released,
+      agreement: { ...released.agreement, terms: { amount: 495 } },
+    }),
+  ).toBe(false);
 });

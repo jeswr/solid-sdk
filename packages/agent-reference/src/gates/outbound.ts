@@ -70,6 +70,7 @@ import {
   subjectIs,
 } from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
+import { approvalPart } from "../wire/approval-release.js";
 import { inspectEvidenceEnvelope, inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
@@ -1516,7 +1517,7 @@ export class OutboundGate {
     if (p.acceptance) {
       const acceptance = p.acceptance as JsonObject;
       const terms = this.deps.offerTerms(String(acceptance.termsDigest));
-      const delivery = p.delivery as unknown as ActionIntent | undefined;
+      const delivery = approvalPart(intent, "deliver");
       const rule = this.deps
         .mandate()
         ?.withApproval.permissions?.find(
@@ -1534,7 +1535,11 @@ export class OutboundGate {
             Object.entries(value).map(([key, item]) => {
               const label = key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
               if (key === "retentionDays") return `kept at most ${words(item)} days`;
-              if (key === "compensation") return `compensation (${words(item)})`;
+              if (key === "compensation" && item && typeof item === "object") {
+                const { amount, currency, ...rest } = item as JsonObject;
+                if (amount !== undefined && currency !== undefined)
+                  return `compensation (${words({ amount: `${amount} ${currency}`, ...rest })})`;
+              }
               if (key === "onward") return `passed on only to ${words(item)}`;
               if (key === "prohibitedPurposes") return `never for ${words(item)}`;
               return `${label} ${words(item)}`;
@@ -1556,9 +1561,9 @@ export class OutboundGate {
           ? ` Your payment limit is ${limit.perAction} ${limit.currency}.`
           : "";
       const choice = acceptance.selection === null ? "" : ` Choice ${words(acceptance.selection)}.`;
-      const items = delivery ? this.disclosureLabels(delivery, evidence) : [];
+      const items = delivery ? this.disclosureLabels(delivery, []) : [];
       const send = delivery
-        ? ` I would then deliver ${items.length ? listWords(items) : idWords(delivery.target, this.name)} to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}.${this.referenceApproval(delivery)}`
+        ? ` I would then deliver ${items.length ? listWords(items) : idWords(delivery.target, this.name)} to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}. Structured values are ${JSON.stringify(delivery.parameters.output)}.${this.referenceApproval(delivery)}`
         : "";
       return `${offer}${choice}${send}${paymentLimit} ${reason}`;
     }
@@ -1573,11 +1578,11 @@ export class OutboundGate {
       ].filter(Boolean);
       return `${who} asks for ${labels.length === 1 ? "one" : labels.length === 2 ? "two" : labels.length} of your statements: ${listWords(labels)}. They would ${listWords(uses)}.${
         limitText ? ` ${limitText}` : ""
-      }${this.referenceApproval(intent)} May I share them?`;
+      }${p.output === undefined ? "" : ` Structured values are ${JSON.stringify(p.output)}.`}${this.referenceApproval(intent)} May I share them?`;
     }
     return `${who} asks me to ${this.describeAction(intent)}${
       scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
-    }.${limitText ? ` ${limitText}` : ""} May I go ahead?`;
+    }.${p.output === undefined ? "" : ` Structured values are ${JSON.stringify(p.output)}.`}${limitText ? ` ${limitText}` : ""} May I go ahead?`;
   }
 
   /**
@@ -6206,6 +6211,7 @@ export class OutboundGate {
     wire: WireMessage,
     opts: {
       intent?: ActionIntent;
+      approvalIntent?: ActionIntent;
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
@@ -6269,7 +6275,8 @@ export class OutboundGate {
           { messageId: envelope.id, messageDigest: digestOf(message) },
           opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
         );
-        if (opts.intent) this.deps.consumeApproval?.(opts.intent, false, message.kind);
+        const approved = opts.approvalIntent ?? opts.intent;
+        if (approved) this.deps.consumeApproval?.(approved, !!opts.approvalIntent, message.kind);
         if (opts.held) this.deps.consumeApproval?.(opts.held, true);
         commit?.();
       });

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it } from "vitest";
 import { TrustStore } from "../src/mechanisms/trust.js";
-import { CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
+import { CONFIG_ED25519, CONFIG_PUBLIC, CONFIGURATIONS } from "../src/profile/configurations.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import { craftSigned } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
@@ -16,14 +16,28 @@ import {
   sender,
 } from "./helpers/runtime-controls.js";
 
-const configuration = { ...BASELINE, versions: { authenticity: "0.2" } };
+const wireId = "urn:test:configuration:signed-jws-0.2";
+const configuration = {
+  ...BASELINE,
+  id: "test-jws/0.2",
+  pilotConfiguration: wireId,
+  versions: { authenticity: "0.2" },
+};
+beforeAll(() => {
+  Object.defineProperty(CONFIGURATIONS, wireId, {
+    configurable: true,
+    enumerable: true,
+    value: { ...CONFIGURATIONS[CONFIG_ED25519], id: wireId },
+  });
+});
+afterAll(() => {
+  Reflect.deleteProperty(CONFIGURATIONS, wireId);
+});
 const gates = { configuration };
 
 it("selects only implemented jws versions", () => {
   const registry = baselineRegistry();
-  expect(registry.configure({ ...configuration, id: "test-jws/0.2" }).versions).toEqual(
-    configuration.versions,
-  );
+  expect(registry.configure(configuration).versions).toEqual(configuration.versions);
   expect(registry.check({ ...configuration, versions: { authenticity: "0.3" } })).toMatchObject([
     { layer: "authenticity", problem: "constraint" },
   ]);
@@ -33,7 +47,11 @@ it("sends a request that only fits short, restores it, and treats the other form
   const f = await controlsFixture();
   const maxEnvelopeBytes = 20_000;
   const receive = () =>
-    f.make({ gates, limits: { maxEnvelopeBytes, maxMessagesPerSenderWindow: 2 } });
+    f.make({
+      gates,
+      accepted: [wireId],
+      limits: { maxEnvelopeBytes, maxMessagesPerSenderWindow: 2 },
+    });
   const trust = await TrustStore.load(f.cast.trust.get(sender.name));
   const makeSender = (omitJwsPayload?: boolean) =>
     AgentRuntime.create({
@@ -41,7 +59,7 @@ it("sends a request that only fits short, restores it, and treats the other form
       actorKeys: [f.peer.actorKey],
       mandateJws: f.peer.mandateJws,
       representationJws: f.peer.representationJws,
-      accepted: [CONFIG_ED25519],
+      accepted: [wireId],
       trust,
       limits: { maxEnvelopeBytes },
       now: f.now,
@@ -59,7 +77,7 @@ it("sends a request that only fits short, restores it, and treats the other form
       input,
       basis: { kind: "public" },
       models: [],
-      configuration: CONFIG_ED25519,
+      configuration: wireId,
       discover: false,
     });
   const sent = await send({ label: "x".repeat(5000) });
@@ -122,12 +140,15 @@ it("sends a request that only fits short, restores it, and treats the other form
 it("uses the receiver's version for the declared wire ID, including on legacy carriage", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({
+    accepted: [wireId, CONFIG_PUBLIC],
     gates: {
       configuration: { ...BASELINE, pilotConfiguration: CONFIG_PUBLIC },
-      configurations: { [CONFIG_ED25519]: configuration },
+      configurations: { [wireId]: configuration },
     },
   });
-  expect(await runtime.receive(await craftSigned(f.peer, f.message(1)))).toMatchObject({
+  expect(
+    await runtime.receive(await craftSigned(f.peer, { ...f.message(1), configuration: wireId })),
+  ).toMatchObject({
     disposition: "rejected",
     reason: "configuration-mismatch",
   });

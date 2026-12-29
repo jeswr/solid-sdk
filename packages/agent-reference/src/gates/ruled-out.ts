@@ -151,7 +151,6 @@ export function closesHold(reason: string | undefined): boolean {
   return HOLD_CLOSURES.some((code) => code === reason);
 }
 
-/** An outline has only agent and gate. A full trace can distinguish the subjects too. */
 type HoldEvent = {
   agent: string;
   part: string;
@@ -165,35 +164,55 @@ type HoldEvent = {
   messageDigest?: string;
 };
 
-export function closesWaitingQuestion(events: readonly HoldEvent[], decision: HoldEvent): boolean {
-  const inbound = decision.part === "inbound-gate";
-  if (
-    !closesHold(decision.reason) ||
-    (decision.outcome ??
-      (decision.verdict === "fail" ? (inbound ? "refuse" : "stop") : undefined)) !==
+function closingDecision(event: HoldEvent): boolean {
+  const inbound = event.part === "inbound-gate";
+  return (
+    (event.reason === "approval-denied" || closesHold(event.reason)) &&
+    (event.outcome ?? (event.verdict === "fail" ? (inbound ? "refuse" : "stop") : undefined)) ===
       (inbound ? "refuse" : "stop")
-  )
-    return false;
+  );
+}
+
+export function closesWaitingQuestion(
+  events: readonly HoldEvent[],
+  decision: HoldEvent,
+  outline = false,
+): boolean {
+  if (!closingDecision(decision)) return false;
+  if (outline) {
+    // An outline has no subject digests, so it can only count questions asked and closed at each gate.
+    let waiting = 0;
+    for (const event of events) {
+      if (
+        event.agent !== decision.agent ||
+        event.part !== decision.part ||
+        event.kind !== "decision"
+      )
+        continue;
+      if ((event.outcome ?? event.verdict) === "ask-principal") waiting++;
+      else if (closingDecision(event) && waiting) waiting--;
+    }
+    return waiting > 0;
+  }
+  const inbound = decision.part === "inbound-gate";
+  const same = (event: HoldEvent) =>
+    inbound
+      ? !!decision.messageDigest &&
+        event.messageDigest === decision.messageDigest &&
+        event.messageId === decision.messageId
+      : !!decision.actionDigest && event.actionDigest === decision.actionDigest;
+  let requested = false;
   for (const event of events.slice().reverse()) {
-    if (event.agent !== decision.agent) continue;
+    if (event.agent !== decision.agent || !same(event)) continue;
     if (
       event.kind === "principal-reply" &&
       event.approvalDecision &&
-      decision.actionDigest &&
-      event.actionDigest === decision.actionDigest
+      !(decision.reason === "approval-denied" && event.approvalDecision === "deny")
     )
       return false;
-    if (event.kind !== "decision" || event.part !== decision.part) continue;
-    if (
-      inbound
-        ? event.messageId !== decision.messageId ||
-          (!!event.messageDigest &&
-            !!decision.messageDigest &&
-            event.messageDigest !== decision.messageDigest)
-        : event.actionDigest !== decision.actionDigest
-    )
-      continue;
-    return (event.outcome ?? event.verdict) === "ask-principal";
+    if (event.kind === "ask-principal" && event.part === "principal") requested = true;
+    if (event.kind === "decision" && event.part === decision.part)
+      return requested && (event.outcome ?? event.verdict) === "ask-principal";
   }
   return false;
 }

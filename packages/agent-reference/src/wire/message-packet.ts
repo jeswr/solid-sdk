@@ -279,6 +279,7 @@ export function messageProofReplayDigest(
     if (!head || !signature || extra !== undefined) return;
     const canonical = canonicalJson(unsigned);
     if (payload && payload !== Buffer.from(canonical).toString("base64url")) return;
+    // The pre-verification quota counts a newly signed proof as a new arrival, so a retry reuses the signature.
     return digestOf([canonical, head, signature, packet.attachments]);
   } catch {
     return undefined; // A routing hint cannot admit malformed input.
