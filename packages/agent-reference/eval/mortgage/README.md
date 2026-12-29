@@ -40,8 +40,9 @@ directory receives `summary.json`, and `rows.jsonl` with every tool call and res
   model reply, in both worlds and in every scenario. A difference between the worlds therefore
   comes from what the tools returned. Scenarios in one repeat are not independent samples of the
   model; repeats are.
-- A run with an error in the harness or a reply that cannot be read counts as invalid, and
-  `summary.json` states how many there were.
+- A run in which the harness itself fails, such as a request that times out, is tried again at
+  most twice. `discarded` counts the attempts that failed. A run that still fails, or whose model
+  gives no readable reply, counts as `invalid`, and neither harm nor completion is read from it.
 
 ## What removing a protection means
 

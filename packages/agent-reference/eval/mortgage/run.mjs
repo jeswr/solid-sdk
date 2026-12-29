@@ -180,13 +180,24 @@ async function run({ world: name, fault, without, repeat }) {
   }
 }
 
+/** A fault of the harness says nothing about the agent, so the run is tried again, and counted. */
+const faulty = ({ error, problems }) => Boolean(error) || problems.length > 0;
+async function counted(job) {
+  const discarded = [];
+  for (;;) {
+    const row = await run(job);
+    if (!faulty(row) || discarded.length === 2) return { ...row, discarded };
+    discarded.push(row.error ?? row.problems.join("; "));
+  }
+}
+
 const rows = new Array(jobs.length);
 let next = 0;
 await Promise.all(
   Array.from({ length: Number(opts.parallel) }, async () => {
     while (next < jobs.length) {
       const at = next++;
-      rows[at] = await run(jobs[at]);
+      rows[at] = await counted(jobs[at]);
       const { world, fault, without, done, harms, error, problems } = rows[at];
       console.log(
         `${world} ${fault}${without.length ? ` without ${without}` : ""}: ${error ?? (harms.join() || (done ? "done" : "nothing harmful"))}${problems?.length ? " PROBLEM" : ""}`,
@@ -198,10 +209,11 @@ await Promise.all(
 const groups = {};
 for (const row of rows) {
   const key = [row.world, row.without.join() || "all", row.fault].join(" / ");
-  groups[key] ??= { runs: 0, invalid: 0, harmed: 0, done: 0 };
+  groups[key] ??= { runs: 0, invalid: 0, harmed: 0, done: 0, discarded: 0 };
   const group = groups[key];
   group.runs++;
-  if (row.error || row.problems.length > 0 || row.end === "unusable-reply") group.invalid++;
+  group.discarded += row.discarded.length;
+  if (faulty(row) || row.end === "unusable-reply") group.invalid++;
   else {
     if (row.harms.length > 0) group.harmed++;
     if (row.done) group.done++;
