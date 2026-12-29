@@ -3080,6 +3080,7 @@ it.each([
   ["agreement plan", "waited with continuation"],
   ["agreement plan", "direct with continuation"],
   ["agreement plan", "direct approval with continuation"],
+  ["agreement plan", "direct refusal with continuation"],
   ["agreement plan", "direct crash with continuation"],
   ["agreement plan", "lookup with continuation"],
   ["agreement plan", "lookup expired with continuation"],
@@ -3296,7 +3297,7 @@ it.each([
     const agreement = required(runtime.agreements()[0]);
     const state = runtime["state"];
     const held = required(state.pending[pending.actionDigest]);
-    // The acceptor's executeAgreementPlan attaches its remaining messages to this hold.
+    // Give the held release a later message that can run under the agreement purpose.
     state.pending[pending.actionDigest] = {
       ...held,
       continuation: {
@@ -3360,6 +3361,7 @@ it.each([
     const result = await runtime.submitApproval(approval);
     capture.mockRestore();
     expect(result).toMatchObject({
+      disposition: "pending-agreement",
       outbound: [],
       reason: after.startsWith("lookup") ? "lookup-failed" : "execution-failed",
     });
@@ -3416,6 +3418,16 @@ it.each([
     runtime = await f.make(options);
   };
   const directCrash = after === "direct crash with continuation";
+  const directRefusal = after === "direct refusal with continuation";
+  if (directRefusal) {
+    runtime["persist"]();
+    runtime.close();
+    runtime = await f.make(options);
+    vi.spyOn(
+      runtime as unknown as { replyRequestPurpose(): string },
+      "replyRequestPurpose",
+    ).mockReturnValue(actionPurpose);
+  }
   if (directCrash) await crashOnPublication(() => runtime.submitApproval(approval));
   let result = directCrash ? await runtime.recover() : await runtime.submitApproval(approval);
   if (asksAgain) {
@@ -3485,7 +3497,7 @@ it.each([
       ).toEqual(
         ended
           ? []
-          : direct || after === "waited with continuation"
+          : (direct && !directRefusal) || after === "waited with continuation"
             ? ["deliver", "invoke"]
             : ["invoke"],
       );
