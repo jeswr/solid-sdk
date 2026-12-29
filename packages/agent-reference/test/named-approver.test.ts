@@ -104,6 +104,7 @@ async function fixture({
   recordMirror,
   recordPolicy,
   uncertain = false,
+  reconcileUncertain = false,
   support,
   adapterInput,
   webId = false,
@@ -130,6 +131,7 @@ async function fixture({
   recordMirror?: GateContext["recordMirror"];
   recordPolicy?: { period: string };
   uncertain?: boolean;
+  reconcileUncertain?: boolean;
   support?: readonly string[];
   adapterInput?: JsonObject;
   webId?: boolean;
@@ -310,7 +312,9 @@ async function fixture({
           : { conclusion: "completed", observed: {} };
       },
       async reconcile() {
-        return { conclusion: "not-executed", reason: "nothing submitted" };
+        return reconcileUncertain
+          ? { conclusion: "uncertain", reason: "still unknown" }
+          : { conclusion: "not-executed", reason: "nothing submitted" };
       },
     },
   ];
@@ -1392,6 +1396,154 @@ it("does not execute or consume an approval that expires during the final record
   expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
   );
+});
+
+it.each([
+  "owner",
+  "named",
+  "WebID",
+  "organisation",
+] as const)("concludes the saved attempt when a %s approval ends in the save", async (approver) => {
+  const f = await fixture({
+    ...(approver === "owner" ? { rules: [permission] } : {}),
+    webId: approver === "WebID",
+    organization: approver === "organisation",
+  });
+  const approve = async () =>
+    approver === "owner" ? f.runtime.submitApproval(await f.ownerApproval()) : f.submit();
+  const runtime = f.runtime;
+  const before = f.store.load();
+  const key = `${conversation}:effect`;
+  const previous = required(before.effects[key]);
+  const save = f.store.save.bind(f.store);
+  let crossed = false;
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (!crossed && state.effects[key]?.attempts === previous.attempts + 1) {
+      crossed = true;
+      f.advance(end);
+    }
+  });
+  try {
+    await approve();
+    expect(crossed).toBe(true);
+    expect(f.released()).toBe(0);
+    const after = f.store.load();
+    expect(after.effects[key]).toMatchObject({
+      status: "concluded",
+      conclusion: "not-executed",
+      attempts: previous.attempts + 1,
+    });
+    expect(after.taskBudgets?.["task:" + conversation]?.actions).toHaveLength(1);
+    expect(Object.values(after.usedApprovals)).toEqual([true]);
+    const rows = f.ledger.entries().map(({ record }) => record);
+    const go = rows.findLastIndex((r) => r.type === "gate-decision" && r.effectRelease);
+    expect(rows.slice(go + 1)).toContainEqual(
+      expect.objectContaining({
+        type: "outcome",
+        actionDigest: previous.intentDigest,
+        activity: previous.activity,
+        conclusion: "not-executed",
+        reason: "approval-denied",
+      }),
+    );
+    saving.mockRestore();
+    runtime.close();
+    const restored = await f.open();
+    await restored.recover();
+    expect(f.released()).toBe(0);
+    expect(f.store.load().effects[key]).toEqual(after.effects[key]);
+    expect(f.store.load().usedApprovals).toEqual(after.usedApprovals);
+    restored.close();
+  } finally {
+    saving.mockRestore();
+    runtime.close();
+  }
+});
+
+it.each([
+  "owner",
+  "named",
+  "none",
+] as const)("executes once after the attempting save with %s approval", async (approver) => {
+  const f = await fixture({
+    ...(approver === "owner" ? { rules: [permission] } : {}),
+    ...(approver === "none" ? { autonomousRules: [permission], rules: [] } : {}),
+  });
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.effects[`${conversation}:effect`]?.status === "attempting")
+      f.advance("2026-11-13T09:00:00.999Z");
+  });
+  try {
+    if (approver === "owner") await f.runtime.submitApproval(await f.ownerApproval());
+    else if (approver === "named") await f.submit();
+    await f.runtime.recover();
+    expect(f.released()).toBe(1);
+    expect(f.runtime.effectStates()).toMatchObject([{ conclusion: "completed", attempts: 1 }]);
+  } finally {
+    saving.mockRestore();
+    f.runtime.close();
+  }
+});
+
+it("keeps an uncertain effect uncertain after its approval ends", async () => {
+  const f = await fixture({ uncertain: true, reconcileUncertain: true });
+  await f.submit();
+  f.advance(end);
+  await f.runtime.recover();
+  expect(f.released()).toBe(1);
+  expect(f.runtime.effectStates()).toMatchObject([
+    { status: "attempting", conclusion: "uncertain", attempts: 1 },
+  ]);
+  expect(f.ledger.entries().map(({ record }) => record)).not.toContainEqual(
+    expect.objectContaining({ type: "outcome", conclusion: "not-executed" }),
+  );
+  f.runtime.close();
+});
+
+it.each([
+  false,
+  true,
+])("obeys a verified principal stop arriving in the attempting save (retry: %s)", async (retry) => {
+  const f = await fixture({
+    uncertain: retry,
+    ...(retry ? { autonomousRules: [permission], rules: [] } : {}),
+  });
+  const runtime = f.runtime;
+  const before = f.store.load();
+  const key = `${conversation}:effect`;
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.effects[key]?.attempts === required(before.effects[key]).attempts + 1) {
+      const stopped = runtime as unknown as { state: typeof state };
+      stopped.state.principalControl = { sequence: 1, stopped: true, stoppedAt: at };
+    }
+  });
+  try {
+    if (retry) await runtime.recover();
+    else await f.submit();
+    expect(f.released()).toBe(retry ? 1 : 0);
+    expect(f.store.load().taskBudgets?.["task:" + conversation]?.actions).toHaveLength(
+      retry ? 2 : 1,
+    );
+    expect(Object.values(f.store.load().usedApprovals)).toEqual(retry ? [] : [true]);
+    expect(runtime.effectStates()).toMatchObject([
+      { conclusion: "not-executed", attempts: retry ? 2 : 1 },
+    ]);
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "outcome",
+        conclusion: "not-executed",
+        reason: "stopped-by-principal",
+      }),
+    );
+  } finally {
+    saving.mockRestore();
+    runtime.close();
+  }
 });
 
 it("honors nanosecond issuance and expiry boundaries for role validity", async () => {

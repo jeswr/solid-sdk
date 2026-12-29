@@ -89,6 +89,8 @@ async function fixture(
     configurationApproval?: boolean;
     trackHandOff?: boolean;
     onAgreement?: OperationHandler["onAgreement"];
+    agreementDelivery?: OperationHandler["agreementDelivery"];
+    reconcile?: import("../src/runtime/operations.js").EffectAdapter["reconcile"];
     coreVersion?: string;
     fileLedger?: (name: string) => FileLedger;
   } = {},
@@ -256,7 +258,7 @@ async function fixture(
       : {}),
     renderTerms: options.renderTerms,
     onAgreement: options.onAgreement,
-    agreementDelivery: "acceptor",
+    agreementDelivery: options.agreementDelivery ?? "acceptor",
     intentForProposal: intent,
     ...(changes
       ? { intentForInvoke: (ctx: HandlerContext) => ({ ...intent(ctx), target: "urn:step:quote" }) }
@@ -267,7 +269,12 @@ async function fixture(
       onInvoke: options.onInvoke ?? (() => ({ type: "none" as const })),
     }),
   };
-  const execute = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
+  const execute = vi.fn(
+    async (): Promise<import("../src/runtime/operations.js").EffectResult> => ({
+      conclusion: "completed",
+      observed: {},
+    }),
+  );
   const stores = new Map<string, { store: MemoryStateStore; ledger: MemoryLedger | FileLedger }>();
   const offerorList: OwnListEntry[] = [{ party: offeree.party, tasks: [operation.id] }];
   if (options.mixed) offerorList.push({ party: other.party, tasks: [operation.id] });
@@ -295,7 +302,11 @@ async function fixture(
       accepted: options.mixed ? [CONFIG_ED25519, CONFIG_QUERY] : [CONFIG_ED25519],
       trust,
       handlers: [handler],
-      ...(changes ? { effects: [{ id: "urn:test:adapter", execute, reconcile: execute }] } : {}),
+      ...(changes
+        ? {
+            effects: [{ id: "urn:test:adapter", execute, reconcile: options.reconcile ?? execute }],
+          }
+        : {}),
       core: { id: "urn:test:withdrawal", version: options.coreVersion ?? "1", kind: "scripted" },
       store: saved.store,
       ledger: saved.ledger,
@@ -3986,6 +3997,7 @@ it.each([
   ["indeterminate", "missing-context", "repeat"],
   ["indeterminate", "indeterminate-policy", "restart"],
   ["indeterminate", "unsupported-term: action invalid", "final"],
+  ["indeterminate", "structured-form-required", "final"],
   ["indeterminate", "unsupported-configuration", "final"],
   ["indeterminate", "invalid-terms", "final"],
   ["deny", "lookup-failed", "recover"],
@@ -4052,5 +4064,143 @@ it.each([
   }
   await f.a.recover();
   expect(invokes()).toBe(retry === "final" ? 1 : 2);
+  expect(f.execute).toHaveBeenCalledOnce();
+});
+
+it.each([
+  false,
+  true,
+])("checks agreement expiry after saving the attempt (retry: %s)", async (retry) => {
+  const f = await fixture({ ...quote, end: "2026-11-13T09:00:20Z" }, undefined, false, true, true, {
+    onAgreement: (ctx, agreement, side) => ({
+      ...planWithApproval()(ctx, agreement, side),
+      messages: [],
+    }),
+    reconcile: async () => ({ conclusion: "not-executed", reason: "absent" }),
+  });
+  if (retry) {
+    f.execute.mockResolvedValueOnce({ conclusion: "uncertain", reason: "lost reply" });
+  }
+  const store = required(f.stores.get(offeror.name)).store;
+  const save = store.save.bind(store);
+  const attempt = retry ? 2 : 1;
+  vi.spyOn(store, "save").mockImplementation((state) => {
+    save(state);
+    const effect = state.effects["urn:test:effect"];
+    if (
+      effect?.status === "attempting" &&
+      effect.attempts === attempt &&
+      f.now().toISOString() < "2026-11-13T09:00:20Z"
+    )
+      f.advance(20000);
+  });
+  await f.a.receive((await f.approveAccept()).wire);
+  if (retry) await f.a.recover();
+  expect(f.execute).toHaveBeenCalledTimes(retry ? 1 : 0);
+  expect(f.a.effectStates()).toMatchObject([{ attempts: attempt, conclusion: "not-executed" }]);
+  expect(
+    required(f.stores.get(offeror.name))
+      .ledger.entries()
+      .map((e) => e.record),
+  ).toContainEqual(expect.objectContaining({ type: "outcome", reason: "expired" }));
+});
+
+it("hands one plan invocation to the pending change across recovery and restart", async () => {
+  const plan = planWithApproval("urn:step:quote");
+  const f = await fixture(quote, undefined, false, true, true, {
+    onAgreement: async (ctx, agreement, side) => {
+      const result = await plan(ctx, agreement, side);
+      return { ...result, messages: result.messages?.slice(0, 1) };
+    },
+  });
+  const accept = await f.approveAccept();
+  const runtime = f.a as unknown as { authorise(intent: ActionIntent): AuthorisationDecision };
+  const real = runtime.authorise.bind(runtime);
+  const blocked = vi.spyOn(runtime, "authorise").mockImplementation((intent, ...args) => {
+    const decision = real(intent, ...args);
+    return intent.target === "urn:step:quote"
+      ? { ...decision, outcome: "indeterminate", reason: "lookup-failed" }
+      : decision;
+  });
+  const receipt = required((await f.a.receive(accept.wire)).outbound[0]);
+  await f.b.receive(receipt.wire);
+  blocked.mockRestore();
+  const started = await f.b.startNegotiation({
+    peer: offeror,
+    operation,
+    terms: { ...quote, replaces: [f.offerDigest] },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const offer =
+    started.outbound[0] ??
+    required((await f.b.submitApproval(await f.approval(started.conversation))).outbound[0]);
+  const change = required(
+    (await f.a.receive(offer.wire)).outbound.find((o) => o.kind === "accept"),
+  );
+  const store = required(f.stores.get(offeror.name)).store;
+  const waits = () =>
+    Object.keys(store.load().domain).filter((k) => k.startsWith("_agreementWait:"));
+  await f.a.recover();
+  expect(waits()).toHaveLength(1);
+  f.a.close();
+  f.a = await f.open(offeror);
+  await f.a.recover();
+  expect(waits()).toHaveLength(1);
+  const refusal = await craftSigned(f.cast.get(offeree.name), {
+    ...change.message,
+    id: "urn:test:refuse:1",
+    kind: "refuse",
+    from: { actor: offeree.actor, onBehalfOf: offeree.party },
+    to: { actor: offeror.actor, party: offeror.party },
+    inReplyTo: change.id,
+    body: { ref: change.id, reason: "approval-denied" },
+    evidence: [],
+  });
+  await f.a.receive(refusal);
+  await f.a.recover();
+  await f.a.recover();
+  expect(waits()).toEqual([]);
+  expect(Object.values(store.load().outbox).filter((o) => o.kind === "invoke")).toHaveLength(1);
+  expect(f.execute).toHaveBeenCalledOnce();
+});
+
+it("finishes a structured-only reply step and continues with the invocation and effect", async () => {
+  const plan = planWithApproval("urn:step:quote");
+  const f = await fixture(quote, undefined, false, true, true, {
+    agreementDelivery: "offeror",
+    onAgreement: async (ctx, agreement, side) => {
+      const result = await plan(ctx, agreement, side);
+      if (side !== "offeror") return result;
+      const message = required(ctx.message);
+      const next = required(result.messages?.[0]);
+      return {
+        ...result,
+        messages: [
+          {
+            kind: "reply",
+            text: "Thank you",
+            inReplyTo: message.id,
+            digest: digestOf(message),
+            intent: required(next.intent),
+          },
+          next,
+        ],
+      };
+    },
+  });
+  vi.spyOn(f.a as unknown as { replyRequest(): unknown }, "replyRequest").mockReturnValue({
+    conv: required(f.a.conversation(f.conversation)),
+    ref: f.offer.id,
+    request: { operation, by: "peer", basis: { kind: "public" } },
+  });
+  const result = await f.a.receive((await f.approveAccept()).wire);
+  expect(result.outbound.map((o) => o.kind)).toEqual(["receipt", "invoke"]);
+  await f.a.recover();
+  const ledger = required(f.stores.get(offeror.name)).ledger;
+  expect(
+    ledger.entries().filter((e) => e.record.reason === "structured-form-required"),
+  ).toHaveLength(1);
   expect(f.execute).toHaveBeenCalledOnce();
 });

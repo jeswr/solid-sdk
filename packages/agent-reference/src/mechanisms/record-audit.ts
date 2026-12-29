@@ -187,6 +187,7 @@ export async function auditReleases(
           evaluate,
           evidence,
           agreements,
+          !!chain.prunedThroughSeq,
           message ?? (repeated ? saved?.message : undefined),
         );
         judged.push(
@@ -207,7 +208,10 @@ export async function auditReleases(
           | undefined;
         if (
           passed &&
-          result.verdict === "inside" &&
+          (result.verdict === "inside" ||
+            (chain.prunedThroughSeq &&
+              result.verdict === "indeterminate" &&
+              releasedBinding?.intent)) &&
           releasedBinding &&
           releasedBinding.approval === id &&
           (releasedBinding.intent ||
@@ -250,6 +254,7 @@ async function judge(
   evaluate: ReleaseEvaluator,
   evidence: Parameters<typeof auditReleases>[2],
   agreements: RecordedAgreements,
+  pruned: boolean,
   message?: LedgerEntry,
 ): Promise<AuditedRelease> {
   const recorded = decisionEntry.record as unknown as AuthorisationDecision;
@@ -291,13 +296,10 @@ async function judge(
       | undefined;
     const held = binding?.intent;
     const context = binding?.replyContext;
-    const purpose = context
-      ? (context.requestPurpose ??
-        agreements.purposeInEffect(action.conversation, releaseEntry.at) ??
-        action.purpose)
-      : action.purpose;
+    const agreement = context && agreements.inEffect(action.conversation, releaseEntry.at);
+    const purpose = context?.requestPurpose ?? agreement?.purpose ?? action.purpose;
     // A yes for a document also covers only the action and rule shown in that question.
-    const linked =
+    const bound =
       !!held &&
       canCombineReplyApproval(action) &&
       message?.record.kind === "deliver" &&
@@ -308,7 +310,6 @@ async function judge(
       held.conversation === action.conversation &&
       held.recipient === action.recipient &&
       (!context || context.request === action.parameters.inReplyTo) &&
-      held.purpose === purpose &&
       held.parameters?.actionDigest === digest &&
       typeof held.parameters.messageDigest === "string" &&
       held.parameters.messageDigest === binding.messageDigest &&
@@ -317,6 +318,15 @@ async function judge(
       typeof binding.ruleDigest === "string" &&
       binding.rule === recorded.matchedRule &&
       binding.rule === again.matchedRule;
+    // A pruned formation may have supplied the purpose that differs from the action's.
+    const missingPurpose =
+      bound &&
+      held.purpose !== purpose &&
+      pruned &&
+      context &&
+      !context.requestPurpose &&
+      !agreement;
+    const linked = bound && (held.purpose === purpose || missingPurpose);
     const approvedDigest = linked && held ? actionDigest(held) : digest;
     // Older exact-action records had no document digest or basis on the release decision.
     const legacy =
@@ -337,7 +347,7 @@ async function judge(
           ? { heldRelease: { intent: held, ruleDigest: binding.ruleDigest } }
           : {}),
       }));
-    if (verified === undefined) return indeterminate;
+    if (verified === undefined || (verified && missingPurpose)) return indeterminate;
     approved = verified;
   }
   const inside = again.outcome === "permit" || approved;

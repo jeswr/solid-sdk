@@ -116,6 +116,152 @@ it("releases the payment reservation if a block lands during the final effect fl
 });
 
 it.each([
+  "none",
+  "attempt",
+  "result",
+] as const)("keeps the moved payment reservation when approval ends at the save (crash: %s)", async (crash) => {
+  let move = () => {};
+  const f = await paymentFixture("pay", true, {
+    recordMirror: {
+      async flush() {
+        move();
+        return true;
+      },
+    },
+  });
+  const original = decodeMandate(f.payer.mandateJws);
+  const base = required(original.autonomous.permissions?.find((rule) => rule.target === op));
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const validUntil = "2026-11-13T09:00:00.100Z";
+  const mandate = await signMandate(f.payer.ownerKey, {
+    ...original,
+    version: original.version + 1,
+    autonomous: {
+      ...original.autonomous,
+      permissions: [
+        ...required(original.autonomous.permissions).filter((rule) => rule.target !== op),
+        ...(["early", "current"] as const).map((name) => ({
+          ...base,
+          id: `urn:rule:${name}`,
+          limit: {
+            perAction: 25,
+            perPeriod: 200,
+            period: "calendar-month" as const,
+            currency: "GBP",
+          },
+          constraints: [
+            {
+              leftOperand: "dateTime" as const,
+              operator: name === "early" ? ("lt" as const) : ("gteq" as const),
+              rightOperand: changeAt,
+            },
+          ],
+        })),
+      ],
+    },
+  });
+  expect(await f.rt.reloadMandate(mandate)).toMatchObject({ ok: true });
+  const held = await f.pay(f.rt, "approval-save", 50);
+  const pending = required(f.rt.pendingApprovals()[0]);
+  expect(held.pendingApproval).toBe(pending.actionDigest);
+  const key = "urn:effect:approval-save";
+  const beforeActions = f.store.load().taskBudgets?.[`configured:${task}`]?.actions.length ?? 0;
+  const approval = await signApproval(f.payer.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:save",
+    issuer: f.payer.identity.party,
+    actor: f.payer.identity.actor,
+    actionDigest: pending.actionDigest,
+    conversation: pending.conversation,
+    decision: "approve",
+    issuedAt: "2026-11-13T09:00:00.000Z",
+    validUntil,
+    payment: required(f.rt.paymentApprovalBinding(pending.actionDigest)),
+  });
+  let moved = false;
+  move = () => {
+    if (!moved && f.ledger.entries().some(({ record }) => record.type === "payment-reserved")) {
+      moved = true;
+      f.advance(changeAt);
+    }
+  };
+  const save = f.store.save.bind(f.store);
+  let crossed = false;
+  let crashed = false;
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    if (crashed) throw new Error("simulated crash");
+    save(state);
+    const effect = state.effects[key];
+    if (!crossed && effect?.status === "attempting") {
+      crossed = true;
+      f.advance(validUntil);
+      if (crash === "attempt") crashed = true;
+    }
+    if (crash === "result" && effect?.unrecorded) crashed = true;
+    if (crashed) throw new Error("simulated crash");
+  });
+  try {
+    const result = f.rt.submitApproval(approval);
+    if (crash === "none") await result;
+    else await expect(result).rejects.toThrow("simulated crash");
+    expect(crossed).toBe(true);
+    expect(moved).toBe(true);
+    expect(f.effects()).toBe(0);
+    expect(f.store.load()).toMatchObject({
+      paymentTotals: { "urn:rule:current|GBP|2026-11": 5000 },
+      paymentReservations: { [key]: { period: "urn:rule:current|GBP|2026-11", amountMinor: 5000 } },
+      paymentReleases: { [key]: true },
+      usedApprovals: { "urn:approval:save": true },
+      effects: { [key]: { attempts: 1 } },
+    });
+    expect(f.store.load().taskBudgets?.["configured:" + task]?.actions).toHaveLength(
+      beforeActions + 1,
+    );
+    if (crash === "result")
+      expect(f.store.load().effects[key]?.unrecorded).toMatchObject({
+        result: { conclusion: "not-executed", reason: "approval-denied" },
+      });
+    saving.mockRestore();
+    f.rt.close();
+    const restored = await f.make({ mandateJws: mandate });
+    await restored.recover();
+    const after = f.store.load();
+    expect(f.effects()).toBe(0);
+    expect(after.effects[key]).toMatchObject({
+      status: "concluded",
+      conclusion: "not-executed",
+      attempts: 1,
+    });
+    expect(after.paymentTotals).toEqual({ "urn:rule:current|GBP|2026-11": 5000 });
+    expect(after.paymentReservations[key]).toMatchObject({
+      period: "urn:rule:current|GBP|2026-11",
+      amountMinor: 5000,
+    });
+    expect(after.usedApprovals["urn:approval:save"]).toBe(true);
+    expect(after.taskBudgets?.["configured:" + task]?.actions).toHaveLength(beforeActions + 1);
+    const rows = f.ledger.entries().map(({ record }) => record);
+    const go = rows.findLastIndex((r) => r.type === "gate-decision" && r.effectRelease);
+    expect(rows.slice(go + 1)).toContainEqual(
+      expect.objectContaining({
+        type: "outcome",
+        activity: after.effects[key]?.activity,
+        actionDigest: pending.actionDigest,
+        conclusion: "not-executed",
+      }),
+    );
+    expect(rows).not.toContainEqual(
+      expect.objectContaining({ type: "payment-reservation-released", reason: "approval-denied" }),
+    );
+    expect(Object.keys(after.paymentOrders)).toHaveLength(1);
+    expect(Object.keys(after.paymentOrderKeys)).toHaveLength(1);
+    restored.close();
+  } finally {
+    saving.mockRestore();
+    f.rt.close();
+  }
+});
+
+it.each([
   { signature: "none", namedException: false, completes: false },
   { signature: "owner", namedException: false, completes: true },
   { signature: "owner", namedException: true, completes: false },

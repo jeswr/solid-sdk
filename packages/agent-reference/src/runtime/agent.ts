@@ -3165,7 +3165,6 @@ export class AgentRuntime {
       reason === "record-unavailable" ||
       reason === "lookup-failed" ||
       reason === "missing-context" ||
-      reason === "structured-form-required" ||
       reason === "indeterminate-policy"
     );
   }
@@ -3232,12 +3231,7 @@ export class AgentRuntime {
           // Only passing failures leave it available for another attempt.
           if (!(error instanceof MessageReleaseError || error instanceof RejectError)) throw error;
           const reason = error instanceof MessageReleaseError ? error.result.reason : error.reason;
-          if (
-            (error instanceof MessageReleaseError &&
-              error.result.disposition === "pending-agreement") ||
-            this.passingPlanFailure(reason)
-          )
-            throw error;
+          if (this.publishingPlan && this.passingPlanFailure(reason)) throw error;
           this.advancePublishedPlan(conv.id);
         } finally {
           this.publishingPlan = undefined;
@@ -12836,6 +12830,7 @@ export class AgentRuntime {
               "invalid-terms",
               "terms-not-acceptable",
               "terms-digest-mismatch",
+              "structured-form-required",
               "protocol-violation",
               "mandate-invalid",
               "not-authorised",
@@ -14574,12 +14569,12 @@ export class AgentRuntime {
     return true;
   }
 
-  private finalEffectRefusal(
+  private finalEffectCheck(
     plan: EffectPlan,
     saved: EffectState,
     withdrawal: { grant: PodGrant; reason: "principal" | "expiry" } | undefined,
     recordContent?: ReadonlyMap<string, ContextItem>,
-  ): string | undefined {
+  ): string | { approvalCurrent: () => boolean } {
     if (this.effectBindingRefusal(plan, saved)) return "approval-mismatch";
 
     const { intent } = plan;
@@ -14648,7 +14643,37 @@ export class AgentRuntime {
       return reject("approval-mismatch");
 
     if (release.paymentRule) this.movePaymentReservation(plan, release.paymentRule, at);
-    return this.effectAgreementRefusal(saved)?.reason;
+    const blocked = this.effectAgreementRefusal(saved);
+    if (blocked) return blocked.reason;
+    return {
+      approvalCurrent: this.approvalCurrent(
+        intent,
+        release.designatedApprovalRequired
+          ? this.outbound.actionApprovalRule(intent, matched, at, plan.key)
+          : undefined,
+        release.ownerApprovalRequired,
+      ),
+    };
+  }
+
+  /** The write-ahead save can cross a deadline or observe a principal stop. */
+  private effectRunRefusal(effect: EffectState, approvalCurrent: () => boolean) {
+    if (this.stopped) return "stopped-by-principal";
+    const agreement = this.effectAgreementRefusal(effect);
+    if (agreement) return agreement.reason;
+    if (!approvalCurrent()) return "approval-denied";
+  }
+
+  /** Recheck this release's approvals with the keys already resolved by this step. */
+  private approvalCurrent(intent: ActionIntent, rule?: ApprovalsRule, owner = false) {
+    const actors = this.currentApprovalActors;
+    const approval = owner ? this.usableOwnerApproval(intent, this.now(), true) : undefined;
+    return () =>
+      (!owner ||
+        (!!approval && this.usableOwnerApproval(intent, this.now(), true)?.id === approval.id)) &&
+      (!rule ||
+        this.designatedApprovals(intent, rule, this.now(), { allowUsed: true, actors }).state ===
+          "pass");
   }
 
   /** Charge the payment to the rule and calendar month that actually authorised execution. */
@@ -14969,16 +14994,16 @@ export class AgentRuntime {
       payment?.release("source-not-authoritative");
       return refused(authorityRefusal ?? "source-not-authoritative");
     }
-    let approvalRefusal: string | undefined;
+    let checked: ReturnType<AgentRuntime["finalEffectCheck"]>;
     try {
-      approvalRefusal = this.finalEffectRefusal(plan, planned, authorization, recordContent);
+      checked = this.finalEffectCheck(plan, planned, authorization, recordContent);
     } catch (error) {
       payment?.release(this.failureReason(error));
       throw error;
     }
-    if (approvalRefusal) {
-      payment?.release(approvalRefusal);
-      return refused(approvalRefusal);
+    if (typeof checked === "string") {
+      payment?.release(checked);
+      return refused(checked);
     }
     announce(() => this.recordStart(planned));
     const attempting: EffectState = {
@@ -14993,6 +15018,14 @@ export class AgentRuntime {
     this.state.effects[plan.key] = attempting;
     this.countAction(ownerId);
     this.persist(); // WRITE-AHEAD: the attempt (and everything before it) is durable first
+    const refusal = this.effectRunRefusal(attempting, checked.approvalCurrent);
+    if (refusal) {
+      return this.conclude(
+        attempting,
+        { conclusion: "not-executed", reason: refusal },
+        "direct-response",
+      );
+    }
     const result = await this.callAdapter(
       plan.key,
       () => adapter.execute(plan.key, effectAdapterParameters(plan)),
@@ -15406,11 +15439,11 @@ export class AgentRuntime {
             { conclusion: "not-executed", reason: authorityRefusal },
             "reconciliation",
           );
-        const approvalRefusal = this.finalEffectRefusal(plan, effect, authorization, recordContent);
-        if (approvalRefusal)
+        const checked = this.finalEffectCheck(plan, effect, authorization, recordContent);
+        if (typeof checked === "string")
           return this.conclude(
             effect,
-            { conclusion: "not-executed", reason: approvalRefusal },
+            { conclusion: "not-executed", reason: checked },
             "reconciliation",
           );
         // A payment keeps the reservation of its first attempt.
@@ -15438,6 +15471,14 @@ export class AgentRuntime {
         const retrying: EffectState = { ...effect, authorities, attempts: effect.attempts + 1 };
         this.state.effects[effect.key] = retrying;
         this.persist();
+        const refusal = this.effectRunRefusal(retrying, checked.approvalCurrent);
+        if (refusal) {
+          return this.conclude(
+            retrying,
+            { conclusion: "not-executed", reason: refusal },
+            "reconciliation",
+          );
+        }
         const retry = await this.callAdapter(
           plan.key,
           () => adapter.execute(plan.key, effectAdapterParameters(plan)),
@@ -16256,14 +16297,7 @@ export class AgentRuntime {
     const at = this.now();
     const matched = intent && this.actionDecision(intent, at, undefined, true, true).matched;
     const rule = intent && this.outbound.actionApprovalRule(intent, matched, at, req.messageId);
-    const actors = this.currentApprovalActors;
-    // Keep this step's resolved keys; quorum and local evidence are checked again at I/O.
-    const approvalCurrent =
-      intent && rule
-        ? () =>
-            this.designatedApprovals(intent, rule, this.now(), { allowUsed: true, actors })
-              .state === "pass"
-        : undefined;
+    const approvalCurrent = intent && rule ? this.approvalCurrent(intent, rule) : undefined;
     const checked = this.state.outbox[req.messageId];
     if (checked) this.statusAnswers?.beginSending(checked);
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
@@ -18141,12 +18175,15 @@ export class AgentRuntime {
         const intent = cont.intent ?? pending.intent;
         if (this.statusAnswers) {
           await this.statusAnswers.readAction(intent, conv.id);
+          if (cont.intent) await this.statusAnswers.readAction(pending.intent, conv.id);
           if (this.stopped) {
             this.outbound.bindMessage(message);
             this.outbound.stopForPrincipal(message.id, conv.id);
             return { reason: "stopped-by-principal" };
           }
-          const unshown = this.statusAnswers.refusal(actionDigest(intent));
+          const unshown =
+            this.statusAnswers.refusal(actionDigest(intent)) ??
+            this.statusAnswers.refusal(actionDigest(pending.intent));
           if (unshown) {
             const failed = this.outbound.statusRefusal(unshown);
             this.outbound.refuseQueuedRelease(message, failed);
@@ -18890,7 +18927,7 @@ export class AgentRuntime {
     const blocked = this.messageAgreementRefusal(message);
     if (blocked && !this.stopped) {
       if (blocked.reason === "pending-agreement") {
-        if (!opts.again)
+        if (!opts.again) {
           this.setDomain(
             `_agreementWait:${message.id}`,
             copyData({
@@ -18903,6 +18940,8 @@ export class AgentRuntime {
             }) as unknown as Json,
             conv.id,
           );
+          this.advancePublishedPlan(conv.id);
+        }
         throw new MessageReleaseError(
           this.result("pending-agreement", { conversation: conv.id, outbound: [] }),
         );
@@ -19590,13 +19629,29 @@ export class AgentRuntime {
           },
       },
       {
-        ends: opts.held ? [this.state.approvals[actionDigest(opts.held.intent)]?.validUntil] : [],
-        lapse: () =>
-          opts.held &&
-          this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.decision !== "approve" && {
-            reason: "not-authorised",
-            detail: "The approval of this message ended before it could be released.",
-          },
+        ends: opts.held
+          ? [
+              this.state.approvals[actionDigest(opts.held.intent)]?.validUntil,
+              !opts.again
+                ? this.statusAnswers?.validUntil(actionDigest(opts.held.intent))
+                : undefined,
+            ]
+          : [],
+        lapse: () => {
+          if (!opts.held) return undefined;
+          const unshown =
+            !opts.again && this.statusAnswers?.refusal(actionDigest(opts.held.intent));
+          if (unshown) {
+            const { reason, detail, statusRule } = this.outbound.statusRefusal(unshown);
+            return { reason, detail, statusRule };
+          }
+          return (
+            this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.decision !== "approve" && {
+              reason: "not-authorised",
+              detail: "The approval of this message ended before it could be released.",
+            }
+          );
+        },
       },
       {
         ends: opts.intent ? this.actionEnds(opts.intent, heldAction) : [],

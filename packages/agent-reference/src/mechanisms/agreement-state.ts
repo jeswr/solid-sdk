@@ -68,10 +68,10 @@ export class RecordedAgreements {
     this.extend([entry], entry.at);
   }
 
-  purposeInEffect(conversation: string, at: string): string | undefined {
+  inEffect(conversation: string, at: string): { purpose?: string } | undefined {
     return this.#conversations
       .get(conversation)
-      ?.findLast((agreement) => this.#state(agreement, at).status === "in-effect")?.purpose;
+      ?.findLast((agreement) => this.#state(agreement, at).status === "in-effect");
   }
 
   /** Only the fold is reused. Expiry is evaluated at the time of each step. */
