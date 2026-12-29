@@ -8,7 +8,7 @@ import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import { InboundGate } from "../src/gates/inbound.js";
+import { Admission, InboundGate } from "../src/gates/inbound.js";
 import { peekHeader, signCompact } from "../src/mechanisms/jws.js";
 import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -29,16 +29,90 @@ it("distinguishes a rate refusal from a permanent size limit", async () => {
     body: { label: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
   });
   const result = await runtime.receive(oversized);
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
   expect(result.reason).toBe("bounds-exceeded");
   expect(result).not.toHaveProperty("rateRefused");
   expect(result).not.toHaveProperty("retryAfter");
   const accepted = await runtime.receive(await f.signed(2));
   expect(accepted.admitted).toBe(true);
   expect(accepted).not.toHaveProperty("rateRefused");
+  const proof = vi.spyOn(InboundGate.prototype, "provesSender");
+  const integrity = vi.spyOn(InboundGate.prototype, "verifyIntegrity");
+  try {
+    const blocked = await runtime.receive(oversized);
+    expect(blocked.reason).toBe("bounds-exceeded");
+    expect(blocked).not.toHaveProperty("rateRefused");
+    expect(blocked).not.toHaveProperty("retryAfter");
+    expect(proof).not.toHaveBeenCalled();
+    expect(integrity).not.toHaveBeenCalled();
+  } finally {
+    proof.mockRestore();
+    integrity.mockRestore();
+  }
   expect(await runtime.receive(await f.signed(3))).toMatchObject({
     reason: "bounds-exceeded",
     rateRefused: true,
   });
+});
+
+it("charges oversized unsigned mail even when the size refusal takes priority", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const mail = { from: "fictional@example.invalid", purpose: "urn:purpose:test" };
+  for (const text of ["é".repeat(16_385), "x".repeat(32_769)]) {
+    const result = await runtime.receiveEmail({ ...mail, text });
+    expect(result.reason).toBe("bounds-exceeded");
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+  }
+  expect(await runtime.receiveEmail({ ...mail, text: "Hello" })).toMatchObject({
+    rateRefused: true,
+  });
+});
+
+it("uses the byte limit before the full unsigned window for JSON and RDF", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const payload = "é".repeat(DEFAULT_LIMITS.maxEnvelopeBytes / 2 + 1);
+  const unsigned = { ...f.unsigned(1), payload };
+  const packet = { format: "awp-jsonld/0.1", jsonld: payload, attachments: [] };
+  for (const wire of [unsigned, unsigned, packet, packet]) {
+    const result = await runtime.receive(wire);
+    expect(result.reason).toBe("bounds-exceeded");
+    expect(result).not.toHaveProperty("rateRefused");
+    expect(result).not.toHaveProperty("retryAfter");
+  }
+  expect(await runtime.receive(f.unsigned(2))).toMatchObject({ rateRefused: true });
+  expect(f.store.load().senderWindows?.unattributed).toHaveLength(1);
+});
+
+it("refuses an oversized settlement receipt at the integrity gate even with a full sender window", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  expect((await runtime.receive(await f.signed(1))).admitted).toBe(true);
+  const receipt = await compact(f.peer.actorKey, {
+    ...f.message(2),
+    kind: "receipt",
+    body: {
+      ref: "urn:test:payment",
+      activity: "urn:test:payment",
+      outcome: "completed",
+      final: true,
+      observed: { note: "x".repeat(DEFAULT_LIMITS.maxEnvelopeBytes) },
+    },
+  });
+  const failed = vi.spyOn(Admission.prototype, "failIntegrity");
+  const integrity = vi.spyOn(InboundGate.prototype, "verifyIntegrity");
+  try {
+    await expect(runtime.admitSettlementMessage(receipt)).rejects.toMatchObject({
+      reason: "bounds-exceeded",
+    });
+    expect(failed).toHaveBeenCalledWith("bounds-exceeded", "JWS too large");
+    expect(integrity).not.toHaveBeenCalled();
+  } finally {
+    failed.mockRestore();
+    integrity.mockRestore();
+  }
 });
 
 it("counts by verified key across carriage hints, short-circuits and slides the window across restart", async () => {
@@ -613,7 +687,10 @@ function compactDirectory(
 }
 
 async function compact(key: Awaited<ReturnType<typeof testKey>>, message: object) {
-  return { format: "awp-jws-compact/0.1", jws: await signCompact(key, TYP.message, message) };
+  return {
+    format: "awp-jws-compact/0.1" as const,
+    jws: await signCompact(key, TYP.message, message),
+  };
 }
 
 it("shares a thumbprint window between compact JWS and RDF Data Integrity", async () => {

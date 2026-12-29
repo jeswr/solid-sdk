@@ -683,17 +683,19 @@ export class InboundGate {
     return { signed: false };
   }
 
-  /** Digest bounded wire bytes for exact redelivery budgeting and refusal audits. */
-  replayDigest(wire: unknown): string | undefined {
+  /** Check the envelope before rate or proof work, including the tighter native document cap. */
+  wireBounds(wire: unknown): { reason: string; detail: string } | undefined {
     const limits = this.deps.limits;
     if (isMessagePacket(wire)) {
-      if (wire.jsonld.length > nativeDocumentLimits(limits).maxEnvelopeBytes) return undefined;
+      const max = nativeDocumentLimits(limits).maxEnvelopeBytes;
+      if (wire.jsonld.length > max || Buffer.byteLength(wire.jsonld) > max)
+        return { reason: "bounds-exceeded", detail: "too-large" };
       try {
         checkCarriageSize(wire.jsonld, wire.attachments);
-        return digestOf([wire.jsonld, wire.attachments]);
-      } catch {
-        return undefined;
+      } catch (error) {
+        return refusal(error);
       }
+      return undefined;
     }
     if (!wire || typeof wire !== "object") return undefined;
     const { format, jws, payload } = wire as Record<string, unknown>;
@@ -704,12 +706,29 @@ export class InboundGate {
           ? payload
           : undefined;
     if (
-      typeof bytes !== "string" ||
-      bytes.length > limits.maxEnvelopeBytes ||
-      Buffer.byteLength(bytes) > limits.maxEnvelopeBytes
+      typeof bytes === "string" &&
+      (bytes.length > limits.maxEnvelopeBytes || Buffer.byteLength(bytes) > limits.maxEnvelopeBytes)
     )
-      return undefined;
-    return digestBytes(bytes);
+      return {
+        reason: "bounds-exceeded",
+        detail: format === "awp-jws-compact/0.1" ? "JWS too large" : "unsigned payload rejected",
+      };
+    return undefined;
+  }
+
+  /** Digest bounded wire bytes for exact redelivery budgeting and refusal audits. */
+  replayDigest(wire: unknown): string | undefined {
+    if (this.wireBounds(wire)) return undefined;
+    if (isMessagePacket(wire)) return digestOf([wire.jsonld, wire.attachments]);
+    if (!wire || typeof wire !== "object") return undefined;
+    const { format, jws, payload } = wire as Record<string, unknown>;
+    const bytes =
+      format === "awp-jws-compact/0.1"
+        ? jws
+        : format === "awp-unsigned-json/0.1"
+          ? payload
+          : undefined;
+    return typeof bytes === "string" ? digestBytes(bytes) : undefined;
   }
 
   /** When discovery is throttled, only an exact proof under a known key gets to continue. */

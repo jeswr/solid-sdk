@@ -58,8 +58,28 @@ it("closes both sides when the responder refuses to describe itself (CORE-M-12)"
       ),
     ).toMatchObject({ ok: true, state: { phase: "refused" } });
 
-    const before = structuredClone(asker.conversation(conversation));
-    expect(before?.phase).toBe("discovering");
+    const discovering = required(asker.conversation(conversation));
+    const before = structuredClone(discovering);
+    expect(before.phase).toBe("discovering");
+    for (const kind of ["refuse", "unsupported", "indeterminate"] as const) {
+      for (const ref of [request.id, "urn:msg:unknown"]) {
+        const notice: Message<typeof kind> = {
+          ...request,
+          id: "urn:msg:outbound-notice",
+          kind,
+          inReplyTo: ref,
+          body: { ref, reason: "not-authorised" },
+        };
+        expect(
+          transition(
+            discovering,
+            { type: "message", direction: "out", message: notice, at },
+            DEFAULT_LIMITS,
+          ),
+        ).toMatchObject({ ok: false, reason: "protocol-violation" });
+        expect(discovering).toEqual(before);
+      }
+    }
     const unknown = await craftSigned(f.peer, {
       ...refusal,
       id: "urn:msg:unknown-refusal",

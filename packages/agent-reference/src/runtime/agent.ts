@@ -656,7 +656,8 @@ export interface StepResult {
   /** Present only when a sender or peer rate limit prevented evaluation. Retry the same
    * message later instead of keeping this refusal as its verdict. */
   readonly rateRefused?: true;
-  /** Earliest time to retry a rate-refused message. */
+  /** Time by which the messages now counted will have left the window.
+   * The message can be judged from then on, and perhaps sooner. */
   readonly retryAfter?: string;
   readonly pendingApproval?: { readonly actionDigest: string; readonly intent: ActionIntent };
   readonly decisions: readonly AuthorisationDecision[];
@@ -2670,9 +2671,25 @@ export class AgentRuntime {
 
   private async preflightSender(
     wire: unknown,
+    gate: InboundGate,
+    binding: string | undefined,
     replay?: SeenEntry,
     digest?: string,
   ): Promise<StepResult | undefined> {
+    const bounds = gate.wireBounds(wire);
+    if (bounds?.reason === "bounds-exceeded") {
+      const { detail } = bounds;
+      // An oversized proof cannot establish a sender. Charge the same shared bucket
+      // as a failed proof, even when the size refusal takes priority over a full window.
+      this.chargeShared(gate.senderHint(wire).signed ? "unattributed" : "unsigned");
+      const admission = gate.arrive(wire, binding, undefined);
+      admission.failIntegrity("bounds-exceeded", detail);
+      admission.refuse("bounds-exceeded", detail);
+      gate.leave();
+      this.record({ type: "rejection", reason: "bounds-exceeded", detail, at: this.now() });
+      this.persist();
+      return this.result("rejected", { reason: "bounds-exceeded", detail, outbound: [] });
+    }
     const refuse = () => this.refuseSenderRate(digest ?? this.inbound.replayDigest(wire));
     if (replay) return this.chargeDuplicate(replay.senderKid) ? undefined : refuse();
     const { signed, kid } = this.inbound.senderHint(wire);
@@ -3179,7 +3196,8 @@ export class AgentRuntime {
     const result = await this.queueSettlementMessage(wire);
     if ("disposition" in result) {
       if (result.disposition === "duplicate") return result;
-      if (result.rateRefused) throw new RejectError("bounds-exceeded", "bounds-exceeded");
+      if (result.reason === "bounds-exceeded")
+        throw new RejectError("bounds-exceeded", "bounds-exceeded");
       const reason =
         result.disposition === "pending-approval"
           ? "approval-required"
@@ -3230,7 +3248,7 @@ export class AgentRuntime {
       agreementTerms: () => ({ purpose: "urn:purpose:valuation" }),
       configurationFloor: (msg) => this.configurationFloor(msg),
     });
-    const refused = await this.preflightSender(wire);
+    const refused = await this.preflightSender(wire, gate, "direct-local/0.1");
     if (refused) return refused;
     const checked = await this.checkInboundIntegrity(
       gate,
@@ -4094,25 +4112,17 @@ export class AgentRuntime {
   /** Address-only prose never enters facts or instruction channels, whatever it says. */
   receiveEmail(input: { from: string; text: string; purpose: Iri; challenge?: string }) {
     return this.exclusive(async () => {
-      if (!this.chargeShared("unsigned")) {
-        const text = input.text;
-        const digest =
-          typeof text === "string" &&
-          text.length <= MAX_PROSE_EMAIL_BYTES &&
-          Buffer.byteLength(text) <= MAX_PROSE_EMAIL_BYTES
-            ? digestContent(text)
-            : undefined;
+      const text = input.text;
+      const oversized =
+        typeof text === "string" &&
+        (text.length > MAX_PROSE_EMAIL_BYTES || Buffer.byteLength(text) > MAX_PROSE_EMAIL_BYTES);
+      const charged = this.chargeShared("unsigned");
+      const digest = typeof text === "string" && !oversized ? digestContent(text) : undefined;
+      if (!oversized && !charged) {
         this.refuseSenderRate(digest);
         return { ok: false as const, reason: "bounds-exceeded", rateRefused: true as const };
       }
       const sink = this.options.gates?.sink;
-      const text = input.text;
-      const digest =
-        typeof text === "string" &&
-        text.length <= MAX_PROSE_EMAIL_BYTES &&
-        Buffer.byteLength(text) <= MAX_PROSE_EMAIL_BYTES
-          ? digestContent(text)
-          : undefined;
       let subject: GateSubject = digest
         ? messageSubject(digest, "wire-bytes")
         : messageSubject(digestOf({ carriage: "email", input: typeof text }), "observation");
@@ -4136,6 +4146,7 @@ export class AgentRuntime {
         });
         return { ok: false as const, reason };
       };
+      if (oversized) return fail("bounds-exceeded");
       if (!this.options.gates?.email || !(await this.checkEmailPin(input.from, input.purpose)))
         return fail("source-unknown");
       if (!text || !digest) return fail("bounds-exceeded");
@@ -7932,7 +7943,7 @@ export class AgentRuntime {
             const id = digest ? this.seenByWireDigest.get(digest) : undefined;
             const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
             replayId = replay ? id : undefined;
-            return this.preflightSender(recovered, replay, digest);
+            return this.preflightSender(recovered, this.inbound, meta.binding, replay, digest);
           },
           check,
           refuse: (recovered) => this.refuseSenderRate(this.inbound.replayDigest(recovered)),

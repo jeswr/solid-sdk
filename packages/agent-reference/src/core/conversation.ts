@@ -409,15 +409,17 @@ export function transition(
         };
         break;
       }
-      // CORE-M-12 binds a received closing notice to an outbound message in this conversation;
-      // a withdrawal (above) may instead name the sender's own open offer.
+      // CORE-M-12 requires a message sent by the recipient, except for the withdrawal above.
       if (
-        direction === "in" &&
-        !state.history.some(({ id, direction }) => id === message.body.ref && direction === "out")
+        !state.history.some(
+          (entry) => entry.id === message.body.ref && entry.direction !== direction,
+        )
       ) {
         return fail(
           "protocol-violation",
-          "closing notice must refer to a message we sent in this conversation",
+          direction === "in"
+            ? "closing notice must refer to a message we sent in this conversation"
+            : "closing notice must refer to a message the peer sent in this conversation",
         );
       }
       next = {
