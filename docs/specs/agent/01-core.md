@@ -258,10 +258,14 @@ on.
   an authority for that kind of claim, about that subject, for the current purpose.
   *Representation and authority:* where the sender acts for a principal, its authority
   traces back to that principal, covers the requested action, purpose and recipient, and has
-  not expired or been withdrawn. *Terms:* the agent can keep every prohibition and every
-  duty in the terms attached to the content, and those terms allow the use it intends.
-  *Fitness:* each item is good enough for the task, which means fresh enough, produced in an
-  acceptable way, sure enough and complete enough.
+  not expired or been withdrawn. One kind of message needs no authority: a notice that only
+  ends the exchange, which is a `refuse`, `unsupported` or `indeterminate` that carries no
+  claim and no data and withdraws no offer. It ends the conversation it belongs to and has no
+  other effect. A mandate that comes with it gives no authority, and the agent MUST NOT keep it
+  as one. *Terms:* the agent can keep every prohibition and every duty in the terms attached to
+  the content, and those terms allow the use it intends. *Fitness:* each item is good enough
+  for the task, which means fresh enough, produced in an acceptable way, sure enough and
+  complete enough.
 - **CORE-E-1a. Public requests.** A public request (CORE-M-13) is the one case in which an
   agent admits content from a message that has no proof. Before it does, it MUST establish
   that the configuration the header names allows a request of this kind without a proof,
@@ -935,3 +939,5 @@ and the published traces do not show them.
 - CORE-E-7 says when one approval covers both accepting an offer and delivering what it needs.
 - CORE-E-14 closes a waiting question when the principal stops the agent, and when the offer it
   is about is withdrawn.
+- CORE-E-1 says that a notice which only ends the exchange needs no authority. The text asked
+  for a valid mandate even on a refusal.
