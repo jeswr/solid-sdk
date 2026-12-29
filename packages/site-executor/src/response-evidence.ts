@@ -7,7 +7,7 @@ import type { Extraction, Operation } from "@jeswr/site-model";
 import { endpointItemType, SCHEMA } from "@jeswr/site-model";
 import { compileOperation } from "./compile.js";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
-import { passwordControls, renderedElements } from "./rendered.js";
+import { passwordControls, renderedElements, renderedText } from "./rendered.js";
 import { effectiveWireFields } from "./wire.js";
 
 /** Include compound keys such as http_status, errorCode, failureReason, err and errMsg. */
@@ -119,7 +119,7 @@ export function jsonEnvelope(doc: unknown, pointer = ""): { failed: boolean; key
 }
 
 const FLAG_TRUE =
-  /^(?:ajaxexpired|expired|sessionexpired|sessiontimeout|sessiontimedout|authrequired|authenticationrequired|loginrequired|requireslogin|requiresauthentication|needslogin|unauthenticated|notauthenticated|reauthenticate|relogin)$/;
+  /^(?:ajaxexpired|sessionexpired|sessiontimeout|sessiontimedout|authrequired|authenticationrequired|loginrequired|requireslogin|requiresauthentication|needslogin|unauthenticated|notauthenticated|reauthenticate|relogin)$/;
 const FLAG_FALSE = /^(?:authenticated|isauthenticated|loggedin|isloggedin|signedin|issignedin)$/;
 export const keyName = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
 const truthy = (v: unknown) =>
@@ -143,9 +143,17 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
   }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
   const entries = Object.entries(doc).map(([key, value]) => [keyName(key), value] as const);
+  // Plain `expired` can describe the item; it counts beside a member about signing in.
+  const signIn = entries.some(
+    ([key, value]) =>
+      /login|signin|auth|session|redirect/.test(key) ||
+      (isMessageKey(key) && typeof value === "string" && authenticationText(value)),
+  );
   const flagged = entries.some(
     ([key, value]) =>
-      (FLAG_TRUE.test(key) && truthy(value)) || (FLAG_FALSE.test(key) && falsy(value)),
+      (FLAG_TRUE.test(key) && truthy(value)) ||
+      (key === "expired" && signIn && truthy(value)) ||
+      (FLAG_FALSE.test(key) && falsy(value)),
   );
   return flagged ? entries : undefined;
 }
@@ -202,7 +210,7 @@ export function responseFlash(body: string, contentType: string | undefined): st
             attribute(el, "role") ?? "",
             attribute(el, "aria-live") ?? "",
             (attribute(el, "class") ?? "").split(/\s+/).filter(Boolean).sort(),
-            elementText(el).replace(/\s+/g, " ").trim(),
+            renderedText(el).replace(/\s+/g, " ").trim(),
           ]),
         )
         .digest("hex"),
@@ -237,13 +245,13 @@ export function responsePageError(
   // phrases in the main text (outside nav, header and footer) reject too. Neither verifies.
   if (allowNotFound) {
     if (!elementChildren(doc)) {
-      const text = elementText(doc);
+      const text = renderedText(doc);
       if (authenticationDiscriminator(text) || authenticationText(text)) return true;
     } else if (AUTHENTICATION_WORDS.test(mainDocumentText(doc))) return true;
   }
   if (
     renderedElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).some((el) =>
-      authenticationMarker(elementText(el)),
+      authenticationMarker(renderedText(el)),
     ) ||
     passwordControls(doc).length > 0 ||
     renderedElements("form", doc).some((el) =>
@@ -253,7 +261,7 @@ export function responsePageError(
     ) ||
     renderedElements("title, h1, h2, form, [role=heading], button", doc).some((el) =>
       /\b(?:log[ -]?in|sign[ -]?in|single[ -]?sign[ -]?on|sso|authentication required|session expired)\b/i.test(
-        el.name === "form" ? (attribute(el, "action") ?? "") : elementText(el),
+        el.name === "form" ? (attribute(el, "action") ?? "") : renderedText(el),
       ),
     ) ||
     renderedElements(FAILURE_SELECTOR, doc).length ||
@@ -265,11 +273,11 @@ export function responsePageError(
     return true;
   return renderedElements("title, h1", doc).some(
     (el) =>
-      /\b(error|invalid|validation|forbidden|not found|access denied)\b/i.test(elementText(el)) &&
+      /\b(error|invalid|validation|forbidden|not found|access denied)\b/i.test(renderedText(el)) &&
       !(
         allowNotFound &&
         /^(?:\d{3}\s*[-:]?\s*)?(?:page |resource |item )?(?:not found|gone)[.!]?$/i.test(
-          elementText(el).trim(),
+          renderedText(el).trim(),
         )
       ),
   );
@@ -435,7 +443,7 @@ export function notFoundSignature(
       structure = [
         shape(doc.children),
         selectElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).map((el) =>
-          elementText(el),
+          renderedText(el),
         ),
         // Text beside the top-level elements keeps its exact normalised value.
         doc.children.flatMap((node) =>
@@ -448,7 +456,7 @@ export function notFoundSignature(
       // A non-JSON, non-HTML body, or an HTML document without elements (empty, bare text,
       // doctype plus text), is one scalar text document: its exact normalised text is the
       // structure and the same token/status rules apply.
-      const text = /html/i.test(detected) ? elementText(parseHtml(body)) : body.trim();
+      const text = /html/i.test(detected) ? renderedText(parseHtml(body)) : body.trim();
       let scalar: unknown = text;
       try {
         scalar = JSON.parse(text);

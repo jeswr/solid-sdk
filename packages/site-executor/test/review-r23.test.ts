@@ -17,6 +17,7 @@ import {
   refusalTarget,
 } from "../src/liveness.js";
 import { notFoundSignature } from "../src/response-evidence.js";
+import { secretRedactor } from "../src/secrets.js";
 import { assertSelectionFilters } from "../src/selection.js";
 import { validateWriteResponsePolicy, type WriteResponsePolicy } from "../src/write-response.js";
 
@@ -121,7 +122,7 @@ describe("the approved session", () => {
       async (_url, init) =>
         init?.method === "POST"
           ? new Response(null, { status: 204 })
-          : tokenPage(`session=fixture-secret-new-${++page}; Path=/; Secure`),
+          : tokenPage(++page === 1 ? "session=fixture-secret-new; Path=/; Secure" : undefined),
       cookies,
       gate,
     );
@@ -133,14 +134,81 @@ describe("the approved session", () => {
     expect(f.writes()).toHaveLength(0);
     expect(must(second.approval).id).not.toBe(must(first.approval).id);
     expect(must(second.approval).digest).not.toBe(must(first.approval).digest);
-    // The prepared token belongs to the newly approved session, so nothing is fetched again.
+    // A token is never kept: it is fetched again for the newly approved session.
     gate.approve(must(second.approval).id);
     const third = await f.executor.execute(create, { approvalId: must(second.approval).id });
     expect(third.status, third.error).toBe("done");
-    expect(page).toBe(1);
+    expect(page).toBe(2);
     expect(f.writes()).toHaveLength(1);
     const headers = new Headers(f.writes()[0]?.[1]?.headers);
-    expect(headers.get("cookie")).toBe("session=fixture-secret-new-1");
+    expect(headers.get("cookie")).toBe("session=fixture-secret-new");
+  });
+
+  it("gives up when every preparation changes the session", async () => {
+    const gate = createApprovalGate();
+    let page = 0;
+    const f = writer(
+      { ...post, csrf: [tokenRule()] },
+      async () => tokenPage(`session=fixture-secret-new-${++page}; Path=/; Secure`),
+      cookies,
+      gate,
+    );
+    let result = await f.executor.execute(create);
+    for (let i = 0; i < 2; i++) {
+      gate.approve(must(result.approval).id);
+      result = await f.executor.execute(create, { approvalId: must(result.approval).id });
+    }
+    expect(result.status).toBe("error");
+    expect(result.error).toContain("session keeps changing");
+    expect(f.writes()).toHaveLength(0);
+  });
+
+  it("does not send an approved write after the session expired", async () => {
+    let time = Date.parse("2026-12-29T12:00:00Z");
+    const sessions = new InMemorySessions();
+    sessions.set(O, undefined, {
+      cookies: [cookie("session", "fixture-secret-one", { expires: time / 1000 + 60 })],
+    });
+    const gate = createApprovalGate();
+    const transport = vi.fn<Fetch>(async () => new Response(null, { status: 204 }));
+    const executor = createExecutor({
+      model: model([{ ...post, session: "signed-in" }]),
+      sessions,
+      gate,
+      fetch: transport,
+      now: () => new Date(time),
+    });
+    const { id } = must((await executor.execute(create)).approval);
+    gate.approve(id);
+    time += 120_000;
+    expect((await executor.execute(create, { approvalId: id })).errorKind).toBe("no-session");
+    expect(transport).not.toHaveBeenCalled();
+  });
+
+  it("does not send a signed-in write to an address that gets no credentials", async () => {
+    const f = writer(
+      { ...post, session: "signed-in" },
+      async () => new Response(null, { status: 204 }),
+      [cookie("session", "fixture-secret-one", { path: "/admin" })],
+      { authorize: async () => ({ kind: "allow" }) },
+    );
+    expect((await f.executor.execute(create)).errorKind).toBe("no-session");
+    expect(f.writes()).toHaveLength(0);
+  });
+
+  it("takes a new preference for no session, also when it is HttpOnly", async () => {
+    const f = writer(
+      { ...post, csrf: [tokenRule()] },
+      async (_url, init) =>
+        init?.method === "POST"
+          ? new Response(null, { status: 204 })
+          : tokenPage("theme=dark; Path=/; Secure; HttpOnly"),
+      cookies,
+      { authorize: async () => ({ kind: "allow" }) },
+    );
+    const result = await f.executor.execute(create);
+    expect(result.status, result.error).toBe("done");
+    expect(f.transport).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -567,6 +635,73 @@ describe("the session check after a deletion", () => {
   });
 });
 
+describe("an update with a separate check", () => {
+  const read: Operation = {
+    ...item,
+    extraction: {
+      format: "json",
+      itemType: `${S}Product`,
+      idField: `${S}url`,
+      fields: [
+        { property: `${S}identifier`, path: "/id" },
+        { property: `${S}url`, path: "/url", datatype: "iri" },
+        { property: `${S}name`, path: "/name" },
+      ],
+    },
+  };
+  const update: Operation = {
+    ...post,
+    id: "urn:update",
+    actionType: `${S}UpdateAction`,
+    label: "Rename product",
+    inputs: [
+      param("id", ["object", "identifier"], { default: "73" }),
+      param("name", ["object", "name"], { default: "New lamp" }),
+    ],
+    request: { method: "POST", urlTemplate: `${O}/products/update`, contentType: FORM },
+  };
+  const run = async (answer: () => Response) => {
+    let saved = false;
+    const executor = createExecutor({
+      model: model([update, read]),
+      sessions: new InMemorySessions(),
+      gate: { authorize: async () => ({ kind: "allow" }) },
+      writeResponses: {
+        [update.id]: {
+          createdLocationPattern: "/",
+          completionOnly: true,
+          verification: {
+            operation: read.id,
+            bind: { id: { input: "id" } },
+            identityInput: "id",
+            identityPattern: `${O}/products/{id}`,
+            changes: [{ input: "name", property: `${S}name` }],
+          },
+        },
+      },
+      fetch: async (_url, init) => {
+        if (init?.method === "POST") {
+          saved = true;
+          return answer();
+        }
+        const name = saved ? "New lamp" : "Old lamp";
+        return Response.json({ id: "73", url: `${O}/products/73`, name });
+      },
+    });
+    return executor.execute(
+      parseActionRequest(`@prefix schema: <${S}>. [] a schema:UpdateAction.`),
+    );
+  };
+  it("completes when the check shows the new value", async () => {
+    const result = await run(() => Response.json({ success: true }));
+    expect(result.outcome?.status, result.error).toBe("completed");
+  });
+  it("stays uncertain when the write's answer says the session ended", async () => {
+    const result = await run(() => Response.json({ sessionExpired: true }));
+    expect(result.outcome?.status).toBe("uncertain");
+  });
+});
+
 describe("login routes", () => {
   it("keeps the parameters that name the page and drops the way back", () => {
     const route = (href: string, requested?: string) => loginRoute(new URL(href, O), requested);
@@ -633,10 +768,33 @@ describe("login routes", () => {
     expect(() => check([route], [{ route, url: `${route}&step=2` }])).toThrow();
     // An address in another parameter counts as the way back only for the read that led here.
     const unnamed = `${route}&p=%2Fitems`;
+    // A policy from before `requested` was stored takes it from the liveness read.
+    const older = (p: string) => () =>
+      createExecutor({
+        model: model([remove, item, list]),
+        sessions: new InMemorySessions(),
+        writeResponses: { [remove.id]: policy([route], [{ route, url: `${route}&p=${p}` }]) },
+      });
+    expect(older("%2Flisting")).not.toThrow();
+    expect(older("%2Fother")).toThrow("invalid liveness read");
     expect(() => check([route], [{ route, url: unnamed }])).toThrow();
     expect(() => check([route], [{ route, url: unnamed, requested: `${O}/items` }])).not.toThrow();
     expect(() => check([route], [{ route, url: unnamed, requested: `${O}/other` }])).toThrow();
   });
+});
+
+it("ignores a table cell that the page does not show", () => {
+  const page = (cell: string) =>
+    `<main><form action="/go"><input type="password" name="pw"></form><table><tr>${cell}</tr></table></main>`;
+  expect(isLoginDocument(page("<td>Lamp</td>"), `${O}/items`, [], O)).toBe(false);
+  expect(
+    isLoginDocument(
+      page("<th><template><table><tr><td>Lamp</td></tr></table></template></th>"),
+      `${O}/items`,
+      [],
+      O,
+    ),
+  ).toBe(true);
 });
 
 it("does not take a password field in a template for a login form", () => {
@@ -692,6 +850,7 @@ describe("planner money", () => {
     "schema:priceSpecification [ schema:maxPrice <https://shop.test/price> ]",
     "schema:priceSpecification []",
     "schema:priceSpecification 20",
+    "schema:priceSpecification [ schema:maxPrice 20 ], []",
     "schema:price [ schema:value 5 ]",
     "schema:amount []",
     "schema:amount <https://shop.test/amount>",
@@ -725,7 +884,12 @@ describe("planner money", () => {
 const order = { url: `${O}/order/104`, orderNumber: "104", price: "20", currency: "GBP" };
 /** Prepare a basket, read its total, pay. */
 function checkout(
-  options: { second?: boolean; cookies?: Cookie[]; tokenPage?: () => Response } = {},
+  options: {
+    second?: boolean;
+    cookies?: Cookie[];
+    tokenPage?: () => Response;
+    answer?: (path: string) => Response | undefined;
+  } = {},
 ) {
   const read: Operation = {
     id: "urn:quote",
@@ -790,7 +954,10 @@ function checkout(
       "/form": options.tokenPage,
     };
     const transport = vi.fn<Fetch>(
-      async (url) => answers[new URL(String(url)).pathname]?.() ?? Response.json({}),
+      async (url) =>
+        options.answer?.(new URL(String(url)).pathname) ??
+        answers[new URL(String(url)).pathname]?.() ??
+        Response.json({}),
     );
     const sessions = new InMemorySessions();
     if (options.cookies) sessions.set(O, undefined, { cookies: options.cookies });
@@ -803,7 +970,7 @@ function checkout(
     const first = must((await executor.execute(request)).approval);
     gate.approve(first.id);
     const total = await executor.execute(request, { approvalId: first.id });
-    return { executor, transport, total };
+    return { executor, transport, total, sessions };
   };
   return { read, pay, gate, request, run };
 }
@@ -848,6 +1015,106 @@ describe("payment evidence", () => {
       const total = await pay(`${harmless}; Path=/; Secure`, account);
       expect(total.status, total.error).toBe("needs-approval");
     }
+  });
+
+  it.each<[string, Cookie[], string]>([
+    [
+      "another account cookie",
+      [cookie("sid", "a", { path: "/quote" }), cookie("sid", "b", { path: "/pay" })],
+      "refused",
+    ],
+    [
+      "another cookie of any name",
+      [cookie("acct", "a", { path: "/quote" }), cookie("acct", "b", { path: "/pay" })],
+      "refused",
+    ],
+    [
+      "a session cookie that the total was read without",
+      [cookie("sid", "a", { path: "/pay" })],
+      "refused",
+    ],
+    [
+      "one session and a preference for one page",
+      [cookie("sid", "a"), cookie("seen", "104", { path: "/quote" })],
+      "needs-approval",
+    ],
+  ])("compares the cookies that are sent: %s", async (_name, cookies, status) => {
+    const { total } = await checkout({ cookies }).run(() => Response.json({ items: [order] }));
+    expect(total.status, total.error).toBe(status);
+  });
+
+  it("takes the total's session from the request that was answered with it", async () => {
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      answer: (path) =>
+        path === "/quote"
+          ? new Response(null, {
+              status: 302,
+              headers: { location: "/quote-b", "set-cookie": "acct=second; Path=/quote-b; Secure" },
+            })
+          : path === "/quote-b"
+            ? Response.json({ items: [order] })
+            : undefined,
+    });
+    const { total } = await f.run(() => Response.json({}));
+    expect(total.status).toBe("refused");
+    expect(total.error).toContain("session");
+  });
+
+  it("refuses to pay in another session than the approved total's", async () => {
+    const f = checkout({ cookies: [cookie("acct", "first")] });
+    const run = await f.run(() => Response.json({ items: [order] }));
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    run.sessions.set(O, undefined, { cookies: [cookie("acct", "second")] });
+    const calls = run.transport.mock.calls.length;
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status).toBe("refused");
+    expect(paid.error).toContain("session");
+    expect(run.transport.mock.calls).toHaveLength(calls);
+  });
+
+  it("pays when the reads on retry only set a preference", async () => {
+    let set = "";
+    const f = checkout({ cookies: [cookie("acct", "first")] });
+    const run = await f.run(() =>
+      Response.json({ items: [order] }, { headers: set ? { "set-cookie": set } : {} }),
+    );
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    set = "theme=dark; Path=/; Secure";
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status, paid.error).toBe("done");
+  });
+
+  it("reads an empty source again before paying", async () => {
+    const f = checkout({ second: true });
+    let age = "0";
+    const run = await f.run(
+      () => Response.json({ items: [order] }),
+      () => Response.json({ items: [] }, { headers: { age } }),
+    );
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    age = "30";
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status).toBe("refused");
+    expect(paid.error).toContain("cached");
+  });
+
+  it.each([
+    ["[]", "refused"],
+    ["[[]]", "refused"],
+    ["{}", "needs-approval"],
+  ])("tells whether the total covers the payment body %s", async (body, status) => {
+    const f = checkout();
+    f.pay.request = {
+      ...f.pay.request,
+      contentType: "application/json",
+      bodyTemplate: body,
+    };
+    const { total } = await f.run(() => Response.json({ items: [order] }));
+    expect(total.status, total.error).toBe(status);
   });
 
   it("compares the kinds of the two JSON bodies", async () => {
@@ -949,6 +1216,23 @@ describe("a write without extraction", () => {
     const view = parseActionRequest(`@prefix schema: <${S}>. [] a schema:ViewAction.`);
     expect((await f.executor.execute(view)).errorKind).toBe("no-session");
   });
+  it.each([
+    "<main><h1>Saved <template>Permission denied</template></h1></main>",
+    "<main><h1>Saved</h1><button>More<noscript>Sign in</noscript></button></main>",
+  ])("ignores text that the page does not show (%s)", async (body) => {
+    const gate: Gate = { authorize: async () => ({ kind: "allow" }) };
+    const f = writer(post, async () => html(body), [], gate);
+    expect((await f.executor.execute(create)).status).toBe("done");
+  });
+  it("tells an expired item from an expired session", async () => {
+    const gate: Gate = { authorize: async () => ({ kind: "allow" }) };
+    const run = async (body: object) =>
+      (await writer(post, async () => Response.json(body), [], gate).executor.execute(create))
+        .status;
+    expect(await run({ success: true, expired: true })).toBe("done");
+    expect(await run({ expired: true, loginUrl: "/login" })).toBe("error");
+    expect(await run({ expired: true, message: "Please log in" })).toBe("error");
+  });
   it("completes after a plain success", async () => {
     const gate = createApprovalGate();
     const f = writer(post, async () => Response.json({ success: true, errors: [] }), [], gate);
@@ -1028,7 +1312,11 @@ it("needs a value that moved to confirm an update", () => {
       () => range,
     );
   expect(typed("10.0", "10", `${X}decimal`)).toBe(false);
-  expect(typed("10.0", "10")).toBe(false);
+  expect(
+    typed("USD. 10.0", "USD. 10.00", `${X}decimal`, { prefix: "USD. ", suffix: "", scale: 2 }),
+  ).toBe(false);
+  // Text is compared as text: a code may change its zeros.
+  expect(typed("010", "10", `${X}string`)).toBe(true);
   expect(typed("£10.0", "£10.00", `${X}decimal`, { prefix: "£", suffix: "", scale: 2 })).toBe(
     false,
   );
@@ -1063,7 +1351,8 @@ it("leaves the query of a site's addresses out of the observation", async () => 
     { baseUrl: `${O}/items`, redact: (value) => value },
   );
   expect(out.turtle).not.toContain("fixture-key");
-  expect(out.turtle).toContain("Really? Yes.");
+  // Text around the address goes with it: cutting could leave a part behind.
+  expect(out.turtle).not.toContain("Really? Yes.");
   expect(out.turtle).toContain("https://shop.test/p/2");
   expect(out.turtle).toContain("https://shop.test/i.png");
   // A later step still binds the whole address.
@@ -1079,6 +1368,9 @@ it.each([
   "Open (files/1?a=1&key=fixture-key) now",
   "[file](../1#key=fixture-key)",
   "//cdn.shop.test/1?key=fixture-key",
+  "download?fixture-key",
+  "Get download?fixture1key now",
+  "sess1on https://shop.test/file?key=prefix%20fixture-key",
 ])("leaves the query of the link in %j out of the observation", async (text) => {
   const out = await extract(
     {
@@ -1090,9 +1382,9 @@ it.each([
       ],
     },
     JSON.stringify({ text }),
-    { baseUrl: `${O}/items`, redact: (value) => value },
+    { baseUrl: `${O}/items`, redact: secretRedactor(new Set(["sess1on"])) },
   );
-  expect(out.turtle).not.toContain("fixture-key");
+  expect(out.turtle).not.toMatch(/fixture-?1?key/);
 });
 
 it("keeps question marks and hashes in prose", async () => {

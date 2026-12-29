@@ -26,3 +26,13 @@ export function renderedElements(selector: string, scope: AnyNode): Element[] {
 /** The password controls that a page, or a part of it, shows. */
 export const passwordControls = (scope: AnyNode): Element[] =>
   renderedElements("input", scope).filter((el) => isHtmlInputType(el, "password"));
+
+/** The whitespace-collapsed text that a page shows in an element, without inert markup in it. */
+export function renderedText(node: AnyNode): string {
+  const text = (at: AnyNode): string => {
+    if (isElement(at) && NON_RENDERED.has(at.name.toLowerCase())) return "";
+    if ("children" in at) return at.children.map(text).join("");
+    return at.type === "text" ? at.data : "";
+  };
+  return text(node).replace(/\s+/g, " ").trim();
+}

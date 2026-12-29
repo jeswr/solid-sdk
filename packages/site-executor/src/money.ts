@@ -275,6 +275,7 @@ export function factsMoney(
   const refusal = totalRequired
     ? "needs one fresh basket total"
     : "needs one unambiguous product price";
+  const sources: number[] = [];
   for (const read of window) {
     const ex = read.operation.extraction;
     const couldSupplyMoneyOrIdentity =
@@ -295,6 +296,7 @@ export function factsMoney(
         ));
     if (couldSupplyMoneyOrIdentity && (read.truncation?.items || read.truncation?.values))
       throw new MoneyRefusal(`${refusal}: incomplete extracted money or identity evidence`);
+    if (couldSupplyMoneyOrIdentity) sources.push(read.step);
     // Also when it holds no record: a fresh answer could disagree with the others.
     if (couldSupplyMoneyOrIdentity && read.stale)
       throw new MoneyRefusal(`${refusal}: the site's price evidence is cached`);
@@ -455,7 +457,8 @@ export function factsMoney(
   return {
     amount: [...allAmounts][0] as string,
     currency: [...allCurrencies][0] as string,
-    revalidate: [...new Set(records.map((r) => r.step))],
+    // Also the sources without a record: a later answer could disagree.
+    revalidate: [...new Set([...records.map((r) => r.step), ...sources])].sort((a, b) => a - b),
     binding: { quantity, records },
   };
 }

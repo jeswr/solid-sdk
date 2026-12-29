@@ -10,6 +10,7 @@ import { DataFactory, type Quad_Object, Writer } from "n3";
 import { displayDateTime, displayDecimal } from "./display-values.js";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
 import { jsonEnvelope } from "./response-evidence.js";
+import { normaliseSecretText } from "./secrets.js";
 import { expandIri, RDF, XSD } from "./values.js";
 
 const { namedNode, literal, blankNode } = DataFactory;
@@ -116,16 +117,18 @@ function publicIri(iri: string): string | undefined {
   return url.href;
 }
 /**
- * Text without the queries of the links in it, absolute or relative. A question mark in prose
- * stays: a link has a path or file name before it, a named value or a long key after it.
+ * Whether a text holds a link with a query, absolute or relative. A question mark in prose is
+ * none: a link has a path or file name before it, or a named value or a key after it.
  */
-const withoutQueries = (text: string): string =>
-  text.replace(/([^\s"'<>?#]*)([?#][^\s"'<>]+)/g, (link, address: string, rest: string) =>
-    /[/.]/.test(address) || /^[?#][^=]+=|^\?[\w%~+-]{8,}/.test(rest)
-      ? rest.startsWith("?") || rest.includes("=") || rest.includes("?")
-        ? address
-        : link
-      : link,
+const holdsQuery = (text: string): boolean =>
+  [text, normaliseSecretText(text)].some(
+    (form) =>
+      /^\s*[^\s?]+\?[^\s?]+\s*$/.test(form) ||
+      [...form.matchAll(/([^\s"'<>?#]*)([?#][^\s"'<>]+)/g)].some(([, address = "", rest = ""]) =>
+        /[/.]/.test(address)
+          ? rest.startsWith("?") || /[=?]/.test(rest)
+          : /^[?#][^=]+=|^\?[\w%~+-]{8,}|^\?(?=[a-z_%~+-]*\d)[\w%~+-]{4,}/i.test(rest),
+      ),
   );
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
@@ -362,8 +365,7 @@ export async function extract(
   });
   const render = async (redactor: (text: string) => string): Promise<string> => {
     const redact = (value: string): string => {
-      // Redact first: a removed query may hold the end of a value the redactor knows.
-      const s = redactor(withoutQueries(redactor(value)));
+      const s = redactor(value);
       if (s.length > maxLen) truncation.values = true;
       return s.length > maxLen ? `${s.slice(0, maxLen)}…` : s;
     };
@@ -418,6 +420,8 @@ export async function extract(
       for (const [rule, values] of raw) {
         for (const v of values) {
           let object: Quad_Object;
+          // Cutting the link out could leave a part of it, so the whole value stays out.
+          if (rule.datatype !== "iri" && holdsQuery(v.lexical)) continue;
           if (rule.untrusted) object = literal(redact(v.lexical));
           else if (rule.datatype === "iri") {
             const full = resolveIri(v.lexical, options.baseUrl);
