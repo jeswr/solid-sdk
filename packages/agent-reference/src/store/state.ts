@@ -359,6 +359,8 @@ export interface RuntimeState {
       purpose: string;
       expiresAt: string;
       verifiedKey?: PinnedKey;
+      question?: string;
+      resolution?: import("../trace/types.js").TraceEventInput["resolution"];
     }
   >;
   trustRefusals: Record<string, true>;

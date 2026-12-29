@@ -1965,6 +1965,7 @@ export class InboundGate {
     taskId = this.deps.gate.taskId,
     /** The purpose the caller would rely on the claim for. */
     purpose?: Iri,
+    sender?: Iri,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -1985,7 +1986,13 @@ export class InboundGate {
     let rootAnswer: Answer | undefined;
     let resolve: ReturnType<typeof methodFor>;
     if (this.roots) {
-      if (!purpose || requiredRole || item.role !== "credential" || item.format !== "jws-compact")
+      if (
+        !sender ||
+        !purpose ||
+        requiredRole ||
+        item.role !== "credential" ||
+        item.format !== "jws-compact"
+      )
         return { verdict: "fail", reason: "unsupported-configuration" };
       let hint: Claim | undefined;
       try {
@@ -2009,21 +2016,25 @@ export class InboundGate {
       )
         return { verdict: "fail", reason: "unsupported-configuration" };
       const about = hint.subject ?? (subjectOf ? subjectOf(hint) : subject);
-      rootAnswer = await this.roots.issuer({
-        identifier: issuer,
-        party: issuer,
-        role: "issuer",
-        kid,
-        purpose,
-        claimTypes: [claimType],
-        actions: [],
-        ...(about && { subject: about }),
-      });
+      rootAnswer = await this.roots.issuer(
+        {
+          identifier: issuer,
+          party: issuer,
+          role: "issuer",
+          kid,
+          purpose,
+          claimTypes: [claimType],
+          actions: [],
+          ...(about && { subject: about }),
+        },
+        sender,
+      );
       resolve = methodFor(rootAnswer, issuer, "issuer");
       const { verdict, reason } = rootAnswer.result;
       if (!resolve || verdict !== "pass")
         return {
-          verdict: verdict === "indeterminate" ? verdict : "fail",
+          verdict: verdict === "pass" ? "fail" : verdict,
+          ...(verdict === "ask-principal" && { claim: hint }),
           reason: reason ?? "unknown-key",
           rootAnswer,
         };
@@ -4294,6 +4305,8 @@ export class Admission {
   private readonly claimCache: ClaimAssessments = new Map();
   private readonly paths: Answer[] = [];
   private sourceFailure?: { reason: ReasonCode; detail: string };
+  publishCredentials?: () => void;
+  issuerReview?: { answer: Answer; claim: Claim };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
   /**
@@ -4319,8 +4332,8 @@ export class Admission {
   refusal: { reason: ReasonCode; detail: string; askMore?: boolean } | undefined;
 
   constructor(
-    private readonly gate: InboundGate,
-    private readonly deps: InboundDeps,
+    private gate: InboundGate,
+    private deps: InboundDeps,
     private about: GateSubject & { readonly messageId: string },
     private readonly authorityByConversation: Map<string, { id: string; party: string }>,
   ) {}
@@ -4627,10 +4640,21 @@ export class Admission {
         undefined,
         msg.conversation,
         purpose,
+        sender.question.identifier,
       );
       const changed = recheck();
       if (changed) return changed;
       const answer = assessed.rootAnswer;
+      if (answer && assessed.verdict === "ask-principal" && assessed.claim) {
+        const result = roots.current(answer);
+        if (result.verdict !== "ask-principal")
+          return fail(result.reason ?? "lookup-failed", "The issuer path changed.", {
+            ...answer,
+            result,
+          });
+        this.issuerReview = { answer, claim: assessed.claim };
+        return;
+      }
       if (!answer || assessed.verdict !== "pass")
         return fail(
           (assessed.reason ?? "evidence-invalid") as ReasonCode,
@@ -4688,10 +4712,6 @@ export class Admission {
         ? "The verified path covers this claim."
         : "No current issuer path covers this claim.",
     };
-  }
-
-  commitRoots(): void {
-    if (this.admitted && this.claimsAdmitted) this.gate.roots?.commit(this.paths);
   }
 
   /** Source: one event per relayed claim. */
@@ -5143,9 +5163,27 @@ export class Admission {
    * Run the remaining checks before the core sees the message, then decide. Returns a
    * refusal when a check fails (the runtime answers it the way the pilot does).
    */
-  async complete(
+  async complete(conv: ConversationState, msg: AnyMessage) {
+    if (!this.gate.roots || this.decided) return this.evaluate(conv, msg);
+    const { gate, deps } = this;
+    this.deps = { ...deps, memory: deps.memory.copy() };
+    this.gate = Object.create(gate, { deps: { value: this.deps } });
+    this.deps.memory.rememberIdentifiers(msg.conversation, msg);
+    try {
+      return await this.evaluate(conv, msg, () => {
+        deps.memory.commit(this.deps.memory);
+        this.publishCredentials?.();
+      });
+    } finally {
+      this.gate = gate;
+      this.deps = deps;
+    }
+  }
+
+  private async evaluate(
     conv: ConversationState,
     msg: AnyMessage,
+    publish?: () => void,
   ): Promise<
     | { ok: true }
     | {
@@ -5492,7 +5530,7 @@ export class Admission {
       );
       if (missing.length) {
         this.outcome = "ask-more";
-        for (const c of this.admittedClaims) this.gate.storeEvent(c);
+        if (!publish) for (const c of this.admittedClaims) this.gate.storeEvent(c);
         this.gate.decisionEvent("ask-more", detail, reason);
         return { ok: false, reason, detail, askMore: true };
       }
@@ -5597,6 +5635,27 @@ export class Admission {
         };
       }
       if (receipt) this.deps.recordReceipt?.(receipt, claim.payment);
+    }
+    if (publish) {
+      const failure = this.gate.roots?.commit(this.paths);
+      if (failure) {
+        const { result } = failure;
+        const reason = result.reason ?? "lookup-failed";
+        const detail = "The trust path changed before admission.";
+        this.gate.verdictEvent(
+          "source",
+          result.verdict === "indeterminate" ? "indeterminate" : "fail",
+          detail,
+          {
+            reason,
+            decidesMessage: true,
+            ...rootTrace(result),
+          },
+        );
+        this.refuse(reason, detail);
+        return { ok: false, reason, detail };
+      }
+      publish();
     }
     if (noAuthorityCheck && (!msg.from.onBehalfOf || msg.from.onBehalfOf === this.signedBy?.party))
       this.rememberConfiguration(msg);

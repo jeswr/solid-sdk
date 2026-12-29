@@ -161,6 +161,8 @@ storeModel("TrustHold", {
   purpose: iri("admittedPurpose"),
   expiresAt: instant("effectiveUntil"),
   verifiedKey: trustActorKey,
+  question: text("trustQuestion", true),
+  resolution: field("open", "trustResolution", true),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
 storeModel("RememberedConfiguration", {

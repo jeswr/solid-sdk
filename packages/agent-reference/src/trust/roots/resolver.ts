@@ -5,6 +5,7 @@
  * the limits. Each principal gets a resolver of its own, so nothing is shared between two (TA-1).
  */
 import { digestBytes, digestOf } from "../../core/canonical.js";
+import { instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import { assessSourceRules } from "../../mechanisms/trust.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
@@ -53,16 +54,16 @@ export class RootResolver {
     return settings;
   }
 
-  resolve(question: RootQuestion): Promise<RootResolution> {
-    return this.#resolve(question, false);
+  resolve(question: RootQuestion, sender = question.identifier): Promise<RootResolution> {
+    return this.#resolve(question, false, sender);
   }
 
   /** Only the signature check may use the independently found method of a sender under review. */
   resolveForIntegrity(question: RootQuestion): Promise<RootResolution> {
-    return this.#resolve(question, true);
+    return this.#resolve(question, true, question.identifier);
   }
 
-  async #resolve(question: RootQuestion, review: boolean): Promise<RootResolution> {
+  async #resolve(question: RootQuestion, review: boolean, sender: Iri): Promise<RootResolution> {
     question = structuredClone(question);
     const started = this.#current();
     const at = this.options.now();
@@ -80,7 +81,7 @@ export class RootResolver {
     const pending = this.#cache.begin(names, question.party);
     let found: Found;
     try {
-      const lookup = this.options.dereferencer.begin(question.identifier);
+      const lookup = this.options.dereferencer.begin(sender);
       found = await lookUp(
         question,
         {
@@ -216,28 +217,80 @@ export class RootResolver {
 
   /** Recheck every path after the last issuer lookup, before admitting any of the message. */
   current(question: RootQuestion, result: RootResolution): RootResolution {
-    const settings = this.#current();
-    const now = this.options.now();
+    return this.#recheck(question, result, this.#current(), this.options.now());
+  }
+
+  #recheck(
+    question: RootQuestion,
+    result: RootResolution,
+    settings: RootSettings,
+    now: string,
+  ): RootResolution {
+    if (result.verdict !== "pass" && result.verdict !== "ask-principal") return result;
     const veto = this.#vetoed(question, settings.policy, now);
     if (veto) return { ...veto, attempted: result };
+    // The register and every signer on the accepted route can be blocked independently.
+    const blocked = result.authority.path.some(
+      ({ at, says, about, signedBy }) =>
+        (says === "accepted" || says === "delegates" || says === "authorized") &&
+        vetoOf(settings.policy, { parties: about ? [at, about] : [at], kid: signedBy }, now),
+    );
+    if (blocked) return { ...result, verdict: "fail", reason: "prohibited" };
+    if (result.reused?.lookup === "down" && !settings.domain?.reuseInOutage)
+      return overtaken(result);
     if (result.verdict === "ask-principal" && !settings.domain?.principalDecides)
       return { ...result, verdict: "fail" };
+    const names = this.#names(question, settings, now);
+    if (names.scope !== this.#scope) return overtaken(result);
     // An independently established first-contact key has no accepted path to cache.
-    if (result.verdict === "ask-principal" && !result.change) return result;
-    const held = this.#cache.get(this.#names(question, settings, now), now, this.#answers);
+    if (result.verdict === "ask-principal" && !result.change) {
+      if (result.expires && !instantBefore(now, result.expires))
+        return { ...result, verdict: "fail", reason: "unknown-key" };
+      return result;
+    }
+    const held = this.#cache.get(names, now, this.#answers);
+    let identity = held?.found.resolution.identity;
+    // A changed issuer's key is withheld from the caller of resolve(), even for review.
+    if (result.change && !result.identity?.method && identity) {
+      const { method: _method, ...path } = identity;
+      identity = path;
+    }
     if (
       !held ||
       digestOf(held.found.resolution.authority) !== digestOf(result.authority) ||
-      digestOf(held.found.resolution.identity ?? null) !== digestOf(result.identity ?? null)
+      digestOf(identity ?? null) !== digestOf(result.identity ?? null)
     )
       return overtaken(result);
     return result;
   }
 
-  /** The caller commits only the paths of an admitted evaluation. */
-  continuity(questions: readonly RootQuestion[]): Continuity {
+  /** Check and collect all the keys against the same settings and instant. */
+  admission(paths: readonly { question: RootQuestion; result: RootResolution }[]) {
     const settings = this.#current();
     const at = this.options.now();
+    // A veto on any path takes precedence over an unrelated change of policy or store.
+    let failure: { question: RootQuestion; result: RootResolution } | undefined;
+    for (const { question, result } of paths) {
+      const checked = this.#recheck(question, result, settings, at);
+      if (checked.verdict === "pass") continue;
+      if (!failure || checked.reason === "prohibited") failure = { question, result: checked };
+    }
+    if (failure) return { failure };
+    return {
+      continuity: this.continuity(
+        paths.map((p) => p.question),
+        settings,
+        at,
+      ),
+    };
+  }
+
+  /** The caller commits only the paths of an admitted evaluation. */
+  continuity(
+    questions: readonly RootQuestion[],
+    settings = this.#current(),
+    at = this.options.now(),
+  ): Continuity {
     const keys = questions.flatMap(
       (question) =>
         this.#cache

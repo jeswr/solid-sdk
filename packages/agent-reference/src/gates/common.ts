@@ -408,6 +408,24 @@ export class GateMemory {
     copied.admissionOrder = this.admissionOrder;
     return copied;
   }
+  /** Publish a successful evaluation into the maps shared with the runtime snapshot. */
+  commit(staged: GateMemory): void {
+    for (const key of [
+      "contexts",
+      "identifiers",
+      "refusals",
+      "relianceHolds",
+      "relianceBindings",
+      "precedenceHolds",
+    ] as const) {
+      const target = this[key];
+      for (const id of Object.keys(target)) if (!Object.hasOwn(staged[key], id)) delete target[id];
+      Object.assign(target, staged[key]);
+    }
+    this.facts.clear();
+    for (const [id, fact] of staged.facts) this.facts.set(id, fact);
+    this.admissionOrder = staged.admissionOrder;
+  }
   restoreFacts(): void {
     const revisions = new Map<string, ContextItem>();
     for (const item of Object.values(this.contexts).flat()) {

@@ -58,6 +58,7 @@ export async function lookUp(
           reason: identity.reason ?? reason,
           authority: authorityAnswer(authority, question),
           identity: identityAnswer(identity, question),
+          ...(identity.expires && { expires: identity.expires }),
           checkedAt: at,
         },
       };

@@ -1059,14 +1059,14 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
-    convertSavedPaymentTotals(this.state);
+    if (!options.gates?.trustRoots) convertSavedPaymentTotals(this.state);
     this.checkSavedPrincipal();
     const { ledgerAuditHead, ...snapshot } = this.state;
     this.loadedFresh =
       this.getDomain(PRINCIPAL_KEY) === undefined &&
       (ledgerAuditHead?.seq ?? 0) === 0 &&
       canonicalJson(snapshot) === canonicalJson(emptyState());
-    this.captureSavedApprovals();
+    if (!options.gates?.trustRoots) this.captureSavedApprovals();
     const head = this.ledger.head();
     const savedHead = this.state.ledgerAuditHead;
     // File ledgers can have a crash tail and recover only against the verified prefix.
@@ -1087,8 +1087,10 @@ export class AgentRuntime {
       throw new Error("Cannot reload runtime: state snapshot does not match the saved ledger head");
     for (const [id, seen] of Object.entries(this.state.seen))
       if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
-    this.state.auditApprovalProofs ??= {};
-    this.state.emailChallenges ??= {};
+    if (!options.gates?.trustRoots) {
+      this.state.auditApprovalProofs ??= {};
+      this.state.emailChallenges ??= {};
+    }
     const checkpoint = savedHead ?? LEDGER_GENESIS;
     this.ledgerAuditTrusted =
       !!head &&
@@ -1098,8 +1100,10 @@ export class AgentRuntime {
           !this.ledger.hasIncompleteTail &&
           verifyLedgerAtHead(this.ledger.entries(), checkpoint).ok));
     // The gates share these in-memory maps with the runtime, including on a fresh start.
-    this.state.domain.derivedRequests ??= {};
-    this.state.domain.fixedJointSessions ??= {};
+    if (!options.gates?.trustRoots) {
+      this.state.domain.derivedRequests ??= {};
+      this.state.domain.fixedJointSessions ??= {};
+    }
     const originalSink = options.gates?.sink;
     this.presentationSink = originalSink;
     const recordChecks: Record<
@@ -1318,6 +1322,8 @@ export class AgentRuntime {
               type: "gate-check",
               ...record,
               ...(statementDigest ? { statementDigest } : {}),
+              ...(options.gates?.trustRoots &&
+                event.resolution && { resolution: event.resolution }),
               check: event.check,
               verdict: event.verdict,
             };
@@ -1435,14 +1441,12 @@ export class AgentRuntime {
       },
       ...(options.gates ?? {}),
       ...mirrorGate,
-      derivedRequests: this.state.domain.derivedRequests as unknown as Record<
-        string,
-        StoredDerivedRequest
-      >,
-      fixedJointSessions: this.state.domain.fixedJointSessions as unknown as Record<
-        string,
-        FixedJointSession
-      >,
+      derivedRequests: (options.gates?.trustRoots
+        ? {}
+        : this.state.domain.derivedRequests) as unknown as Record<string, StoredDerivedRequest>,
+      fixedJointSessions: (options.gates?.trustRoots
+        ? {}
+        : this.state.domain.fixedJointSessions) as unknown as Record<string, FixedJointSession>,
       saveDerivationState: () => this.persist(),
       carriage: () => this.carriage,
       sink: auditSink,
@@ -1461,16 +1465,18 @@ export class AgentRuntime {
     const descriptionAddresses = new Set(priorAddresses);
     if (this.identity.descriptionUrl !== undefined)
       descriptionAddresses.add(this.identity.descriptionUrl);
-    this.state.descriptionAddresses = [...descriptionAddresses];
-    for (const [scope, identifiers] of Object.entries(this.state.knownIdentifiers)) {
-      // Older snapshots have no provenance for the global HTTPS entries. Rebuild those
-      // from the configured anchors and retained context below.
-      const legacyGlobal = priorAddresses === undefined && scope === "*";
-      const retained = identifiers.filter(
-        (id) => !descriptionAddresses.has(id) && !(legacyGlobal && isAgentDescriptionAddress(id)),
-      );
-      if (retained.length === identifiers.length) continue;
-      this.state.knownIdentifiers[scope] = retained;
+    if (!gate.trustRoots) {
+      this.state.descriptionAddresses = [...descriptionAddresses];
+      for (const [scope, identifiers] of Object.entries(this.state.knownIdentifiers)) {
+        // Older snapshots have no provenance for the global HTTPS entries. Rebuild those
+        // from the configured anchors and retained context below.
+        const legacyGlobal = priorAddresses === undefined && scope === "*";
+        const retained = identifiers.filter(
+          (id) => !descriptionAddresses.has(id) && !(legacyGlobal && isAgentDescriptionAddress(id)),
+        );
+        if (retained.length === identifiers.length) continue;
+        this.state.knownIdentifiers[scope] = retained;
+      }
     }
     const memory = new GateMemory(
       this.state.contextItems,
@@ -1482,35 +1488,37 @@ export class AgentRuntime {
       descriptionAddresses,
     );
     this.gateMemory = memory;
-    memory.rememberIdentifiers("*", {
-      identity: {
-        actor: this.identity.actor,
-        party: this.identity.party,
-        operator: this.identity.operator,
-      },
-      trust: this.trust.data,
-      descriptions: options.handlers.map((h) => h.description),
-      core: options.core,
-      accepted: options.accepted,
-    });
-    // Snapshots predating this registry still retain verified message IDs and outgoing bytes.
-    for (const [id, seen] of Object.entries(this.state.seen))
-      if (seen.conversation && isIri(id))
-        memory.rememberIdentifiers(seen.conversation, [id, seen.conversation]);
-    for (const conv of Object.values(this.state.conversations))
-      if (conv.history.length > 0)
-        memory.rememberIdentifiers(conv.id, {
-          id: conv.id,
-          peer: conv.peer,
-          history: conv.history,
-          challenge: conv.challenge,
-          agreement: conv.agreement ? this.state.agreements[conv.agreement] : undefined,
-        });
-    for (const entry of Object.values(this.state.outbox)) {
-      const message = peekWire(entry.wire);
-      if (message) memory.rememberIdentifiers(entry.conversation, message);
+    if (!gate.trustRoots) {
+      memory.rememberIdentifiers("*", {
+        identity: {
+          actor: this.identity.actor,
+          party: this.identity.party,
+          operator: this.identity.operator,
+        },
+        trust: this.trust.data,
+        descriptions: options.handlers.map((h) => h.description),
+        core: options.core,
+        accepted: options.accepted,
+      });
+      // Snapshots predating this registry still retain verified message IDs and outgoing bytes.
+      for (const [id, seen] of Object.entries(this.state.seen))
+        if (seen.conversation && isIri(id))
+          memory.rememberIdentifiers(seen.conversation, [id, seen.conversation]);
+      for (const conv of Object.values(this.state.conversations))
+        if (conv.history.length > 0)
+          memory.rememberIdentifiers(conv.id, {
+            id: conv.id,
+            peer: conv.peer,
+            history: conv.history,
+            challenge: conv.challenge,
+            agreement: conv.agreement ? this.state.agreements[conv.agreement] : undefined,
+          });
+      for (const entry of Object.values(this.state.outbox)) {
+        const message = peekWire(entry.wire);
+        if (message) memory.rememberIdentifiers(entry.conversation, message);
+      }
+      memory.restoreFacts();
     }
-    memory.restoreFacts();
     // Brief 31 §2.2: a register this agent reads from signed answers sees only the entries
     // of answers its own inbound gate admitted (never a local table).
     gate.resolver?.bindAnswers(() =>
@@ -2012,15 +2020,15 @@ export class AgentRuntime {
     await rt.claimPrincipal();
     // Use first load as the last-seen time for undated legacy entries.
     const configurationMemory = rt.state.strongestConfigurations;
-    if (configurationMemory) {
+    if (!roots && configurationMemory) {
       const lastSeenAt = rt.now();
       for (const [party, entry] of Object.entries(configurationMemory)) {
         if (entry.lastSeenAt) continue;
         configurationMemory[party] = { ...entry, lastSeenAt };
       }
     }
-    const needsEvictionSeed = rt.state.configurationEvictions === undefined;
-    const seedWarning = rt.restoreConfigurationEvictions();
+    const needsEvictionSeed = !roots && rt.state.configurationEvictions === undefined;
+    const seedWarning = roots ? undefined : rt.restoreConfigurationEvictions();
     rt.#implementationKey =
       options.gateKey ??
       rt.keysByAlg.get("EdDSA") ??
@@ -2033,8 +2041,9 @@ export class AgentRuntime {
     rt.#implementationPending = true;
     const deferRecords = !rt.ledgerAuditTrusted && !!rt.ledger.recoverUncommittedSuffix;
     // The record says these approvals were used. Keep them used, whatever became of the action.
-    for (const { record } of rt.interruptedEntries())
-      if (record.type === "approval-consumed") rt.state.usedApprovals[String(record.id)] = true;
+    if (!roots)
+      for (const { record } of rt.interruptedEntries())
+        if (record.type === "approval-consumed") rt.state.usedApprovals[String(record.id)] = true;
     if (seedWarning) rt.warnConfigurationEvictionSeed(seedWarning);
     if (needsEvictionSeed && rt.ledger.requiresTrustedCheckpoint && !rt.ledgerAuditTrusted) {
       // Persist only the migration without changing the ledger's recovery anchor.
@@ -2061,6 +2070,11 @@ export class AgentRuntime {
       rt.ensureRecordWritable();
     }
     await rt.loadInitialMandate(deferRecords);
+    if (roots) {
+      if (!deferRecords && (!rt.ledger.requiresTrustedCheckpoint || rt.ledgerAuditTrusted))
+        rt.persist();
+      return rt.inboundOnly();
+    }
     for (const entry of Object.values(rt.state.outbox))
       if (isMessagePacket(entry.wire)) {
         const record = rt.state.recordMessages[entry.id];
@@ -3028,21 +3042,22 @@ export class AgentRuntime {
       verifyLedgerAtHead(prefix, ledgerAuditHead).ok;
     if ((!this.loadedFresh || entries.length > 0) && !paired) {
       let proven = false;
-      for (const entry of Object.values(this.state.outbox)) {
-        const proof = isMessagePacket(entry.wire)
-          ? encodeMessageProof(entry.wire)
-          : entry.wire.format === "awp-jws-compact/0.1"
-            ? entry.wire.jws
-            : undefined;
-        if (!proof) continue;
-        const read = await verifyRecordedMessage(proof, this.trust, entry.createdAt);
-        if (!read || !localKeys.some(({ kid }) => kid === read.pinned.kid)) continue;
-        if (!this.principalMatches(read.message.from.actor, read.message.from.onBehalfOf))
-          throw new Error(
-            `Cannot open the runtime for ${actor}: the saved state belongs to another principal`,
-          );
-        proven = true;
-      }
+      if (!this.options.gates?.trustRoots)
+        for (const entry of Object.values(this.state.outbox)) {
+          const proof = isMessagePacket(entry.wire)
+            ? encodeMessageProof(entry.wire)
+            : entry.wire.format === "awp-jws-compact/0.1"
+              ? entry.wire.jws
+              : undefined;
+          if (!proof) continue;
+          const read = await verifyRecordedMessage(proof, this.trust, entry.createdAt);
+          if (!read || !localKeys.some(({ kid }) => kid === read.pinned.kid)) continue;
+          if (!this.principalMatches(read.message.from.actor, read.message.from.onBehalfOf))
+            throw new Error(
+              `Cannot open the runtime for ${actor}: the saved state belongs to another principal`,
+            );
+          proven = true;
+        }
       if (!proven && ledgerOmitsParty)
         throw new Error(
           `Cannot open the runtime for ${actor}: the saved ledger belongs to another principal`,
@@ -7559,6 +7574,67 @@ export class AgentRuntime {
     });
   }
 
+  /** Only calls made through the public runtime go through this boundary. Internal calls
+   * run on the original instance, including those made by the inbound gate. */
+  private inboundOnly(): AgentRuntime {
+    const moved = new Set<PropertyKey>([
+      "receive",
+      "pendingTrustRequests",
+      "principalControl",
+      "mandateStatus",
+      "activeMandateDigest",
+      "recordHead",
+      "publicKeys",
+    ] satisfies (keyof AgentRuntime)[]);
+    // These entry points already report refusals as step results.
+    const steps = new Set<PropertyKey>([
+      "stop",
+      "resume",
+      "admitSettlementMessage",
+      "sendEmail",
+      "readByReference",
+      "submitTrustDecision",
+      "startNegotiation",
+      "startInvocation",
+      "sendReceipt",
+      "retryChallenge",
+      "invokeUnderAgreement",
+      "sendMessage",
+      "withdrawOffer",
+      "dischargeDuties",
+      "dischargeNotifications",
+      "reconcile",
+      "recover",
+      "submitOrganisationApproval",
+      "refuseApproval",
+      "submitApproval",
+    ] satisfies (keyof AgentRuntime)[]);
+    const refuse = () => {
+      throw new RejectError(
+        "unsupported-configuration",
+        "This operation is unavailable under inbound trust roots.",
+      );
+    };
+    return new Proxy(this, {
+      get: (target, name) => {
+        if (name === "implementationStatementDigest" || name === "hasRecordMirror") return refuse();
+        const value = Reflect.get(target, name);
+        if (typeof value !== "function" || name === "constructor") return value;
+        if (moved.has(name)) return value.bind(target);
+        if (steps.has(name)) return async () => target.unsupportedRoots();
+        if (name === "receiveEmail")
+          return async () => ({ ok: false, reason: "unsupported-configuration" });
+        if (name === "admitStatements")
+          return async (items: readonly unknown[]) => ({
+            admitted: 0,
+            refused: items?.length ?? 0,
+            reason: "unsupported-configuration",
+          });
+        return refuse;
+      },
+    });
+  }
+
   private unsupportedRoots(): StepResult {
     return this.result("rejected", {
       reason: "unsupported-configuration",
@@ -8230,7 +8306,10 @@ export class AgentRuntime {
           : {}),
       });
     }
-    if (Object.keys(this.state.seen).length >= this.limits.maxSeenMessages) {
+    const replayCount = checked.roots
+      ? Object.keys(this.state.seen).filter((id) => this.liveReplay(id, now)).length
+      : Object.keys(this.state.seen).length;
+    if (replayCount >= this.limits.maxSeenMessages) {
       admission.failIntegrity("capacity", "replay set is full; refusing new input");
       this.reject("capacity", "replay set is full; refusing new input");
     }
@@ -8286,8 +8365,16 @@ export class AgentRuntime {
         return failure;
       }
       if (checked.roots.result.verdict === "ask-principal")
-        return this.holdRootSender(checked.roots, msg, wire as WireMessage, meta);
+        return this.holdRootReview(checked.roots, msg, wire as WireMessage, meta);
       await admission.source(msg);
+      if (admission.issuerReview)
+        return this.holdRootReview(
+          admission.issuerReview.answer,
+          msg,
+          wire as WireMessage,
+          meta,
+          admission.issuerReview.claim,
+        );
       if (admission.refusal) return this.result("rejected", { ...admission.refusal, outbound: [] });
       this.pruneSeen(now);
     }
@@ -8452,7 +8539,8 @@ export class AgentRuntime {
       return blocked;
     }
     this.inbound.checkAgain();
-    this.gateMemory.rememberIdentifiers(msg.conversation, peerConfigurationNotice(msg) ?? msg);
+    if (!checked.roots)
+      this.gateMemory.rememberIdentifiers(msg.conversation, peerConfigurationNotice(msg) ?? msg);
     const rememberCredentials = isMessagePacket(wire)
       ? this.inbound.stageCredentials(msg)
       : undefined;
@@ -8490,7 +8578,15 @@ export class AgentRuntime {
           ? digestBytes(wire.jsonld)
           : digestBytes((wire as { jws: string }).jws),
       };
-    this.retainedMessageViews.set(msg.id, msg);
+    if (checked.roots) {
+      admission.publishCredentials = () => {
+        rememberCredentials?.();
+        const record = this.state.recordMessages[msg.id];
+        if (record && rememberCredentials)
+          this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
+        this.retainedMessageViews.set(msg.id, msg);
+      };
+    } else this.retainedMessageViews.set(msg.id, msg);
     let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
     try {
       outbound = await this.dispatch(msg, checked.signedBy);
@@ -8518,14 +8614,15 @@ export class AgentRuntime {
     const record = this.state.recordMessages[msg.id];
     const admitted =
       admission.admitted &&
-      outbound.disposition === "accepted" &&
-      (outbound.reason === undefined ||
-        outbound.reason === "stopped-by-principal" ||
-        outbound.reason === "budget-exceeded");
-    if (admitted) this.recordPeerContent(admission.peerContent);
+      (checked.roots ||
+        (outbound.disposition === "accepted" &&
+          (outbound.reason === undefined ||
+            outbound.reason === "stopped-by-principal" ||
+            outbound.reason === "budget-exceeded")));
+    if (admitted && !checked.roots) this.recordPeerContent(admission.peerContent);
     else if (outbound.pending && admission.admitted)
       this.holdPeerContent(admission.peerContent, outbound.pending.actionDigest);
-    if (admitted && rememberCredentials && record)
+    if (!checked.roots && admitted && rememberCredentials && record)
       this.state.recordMessages[msg.id] = { ...record, credentialsAdmitted: true };
     const conv = this.state.conversations[msg.conversation];
     if (admitted && conv && ["invoke", "accept", "challenge"].includes(msg.kind)) {
@@ -8547,10 +8644,7 @@ export class AgentRuntime {
     if (admission.admitted && (admitted || outbound.disposition === "pending-approval"))
       this.commitTrustRetry(at);
     this.persist();
-    if (admitted) {
-      rememberCredentials?.();
-      if (checked.roots) admission.commitRoots();
-    }
+    if (admitted && !checked.roots) rememberCredentials?.();
     return this.result(outbound.disposition, {
       messageId: msg.id,
       kind: msg.kind,
@@ -8564,11 +8658,12 @@ export class AgentRuntime {
     });
   }
 
-  private holdRootSender(
+  private holdRootReview(
     { question, result }: Answer,
     msg: AnyMessage,
     wire: WireMessage,
     meta: ReceiveMetadata,
+    claim?: { id?: string; claimType: string; subject?: Iri },
   ) {
     const { party, kid, purpose, identifier, actions, claimTypes } = question;
     const { change } = result;
@@ -8582,8 +8677,19 @@ export class AgentRuntime {
       if (!instantBefore(this.now(), hold.expiresAt)) delete holds[id];
     if (!holds[requestId] && Object.keys(holds).length >= this.limits.maxOpenConversations)
       this.reject("bounds-exceeded", "too many pending trust decisions");
+    const text = change
+      ? `The key of known party ${change.identifier} changed. Nothing signed explains it. Previously verified: ${change.known.map((k) => `${k.kid} at ${k.lastVerified}`).join(", ")}. New fingerprint: ${change.found}.`
+      : claim
+        ? `No accepted route covers issuer ${identifier}.`
+        : `No accepted route covers this sender. Verified fingerprint: ${kid}.`;
+    const prompt = claim
+      ? `${text} The sender names ${identifier} as issuer of claim ${claim.id ?? digestOf(claim)} (${claim.claimType})${claim.subject ? ` about ${claim.subject}` : ""} for ${purpose}. May this statement be relied on for this action only?`
+      : `${text} The sender says it acts for ${party} for ${purpose}, actions ${actions.join(", ")}, claims ${claimTypes.join(", ") || "none"}. A yes accepts whoever controls ${identifier} for this scope until ${expiresAt}. An unexplained key change will be asked about again.`;
+    const trace = rootTrace(result);
     holds[requestId] = {
       digest: digestOf({ requestId, principal: this.trust.data.owner, question, expiresAt }),
+      question: prompt,
+      resolution: trace.resolution,
       message: copyData(msg),
       wire: copyData(wire),
       binding: meta.binding ?? "unknown",
@@ -8592,13 +8698,9 @@ export class AgentRuntime {
       purpose,
       expiresAt,
     };
-    const text = change
-      ? `The key of known party ${change.identifier} changed. Nothing signed explains it. Previously verified: ${change.known.map((k) => `${k.kid} at ${k.lastVerified}`).join(", ")}. New fingerprint: ${change.found}.`
-      : `No accepted route covers this sender. Verified fingerprint: ${kid}.`;
-    const prompt = `${text} The sender says it acts for ${party} for ${purpose}, actions ${actions.join(", ")}, claims ${claimTypes.join(", ") || "none"}. A yes accepts whoever controls ${identifier} for this scope until ${expiresAt}. An unexplained key change will be asked about again.`;
     this.inbound.verdictEvent("source", "ask-principal", text, {
       reason: "source-unknown",
-      ...rootTrace(result),
+      ...trace,
     });
     this.inbound.decisionEvent(
       "ask-principal",
@@ -10113,6 +10215,7 @@ export class AgentRuntime {
       return this.replyClose(conv, msg, "refuse", r.reason, r.detail);
     }
     if (!entersCore) return undefined;
+    if (this.inbound.roots && this.admission) this.recordPeerContent(this.admission.peerContent);
     for (const pointer of this.admission?.admittedPointers ?? []) {
       this.setDomain(
         `_reference:${pointer.item.id}`,
@@ -10212,6 +10315,7 @@ export class AgentRuntime {
       source: msg.from.actor ?? "anonymous",
       claimType: `message:${msg.kind}`,
     });
+    if (this.inbound.roots) this.persist();
     return undefined;
   }
 
@@ -17928,7 +18032,7 @@ export class AgentRuntime {
     const saved = copyData({ ...this.state, ...changes });
     this.store.save(saved);
     if (this.hasRecordMirror) this.savedState = saved;
-    this.captureSavedApprovals();
+    if (!this.inbound.roots) this.captureSavedApprovals();
     this.inboundCheckpointPending = false;
   }
 

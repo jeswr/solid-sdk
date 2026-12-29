@@ -185,7 +185,7 @@ export class RootCache {
     { askAgainSeconds, reuseSeconds }: RootProfile,
   ): void {
     const { resolution } = found;
-    if (pending.stale || !resolution.expires) return;
+    if (pending.stale || !resolution.expires || resolution.verdict === "ask-principal") return;
     const { names } = pending;
     // TA-8: a conflict replaces every answer to this authority question and always asks again.
     const conflict = resolution.reason === "indeterminate-policy";

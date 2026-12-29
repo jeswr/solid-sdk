@@ -137,7 +137,9 @@ export class InboundRootResolver {
         "The gate requires its configured trust roots profile.",
       );
     const { actor, onBehalfOf } = message.from;
-    const party = onBehalfOf ?? actor;
+    if (onBehalfOf !== undefined && onBehalfOf !== actor)
+      return refuse("unsupported-configuration", "Trust roots do not yet support representation.");
+    const party = actor;
     if (
       !actor ||
       !party ||
@@ -221,21 +223,21 @@ export class InboundRootResolver {
         "Invalid envelope or statement hint.",
       );
     }
-    return {
-      ok: true,
-      answer: { question, result: await this.resolver.resolveForIntegrity(question) },
-    };
+    const result = await this.resolver.resolveForIntegrity(question);
+    return { ok: true, answer: { question, result: this.resolver.current(question, result) } };
   }
 
-  async issuer(question: RootQuestion): Promise<Answer> {
-    return { question, result: await this.resolver.resolve(question) };
+  async issuer(question: RootQuestion, sender: Iri): Promise<Answer> {
+    return { question, result: await this.resolver.resolve(question, sender) };
   }
 
   current({ question, result }: Answer): RootResolution {
     return this.resolver.current(question, result);
   }
 
-  commit(answers: readonly Answer[]): void {
-    this.options.saveContinuity(this.resolver.continuity(answers.map((a) => a.question)));
+  commit(answers: readonly Answer[]): Answer | undefined {
+    const { failure, continuity } = this.resolver.admission(answers);
+    if (failure) return failure;
+    this.options.saveContinuity(continuity);
   }
 }

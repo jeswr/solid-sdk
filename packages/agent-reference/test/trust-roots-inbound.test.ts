@@ -1,5 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import ts from "typescript";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import type { AnyMessage, EvidenceItem } from "../src/core/types.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
@@ -7,7 +9,8 @@ import { TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
-import type { HandlerContext } from "../src/runtime/operations.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
+import type { HandlerContext, HandlerReply } from "../src/runtime/operations.js";
 import { mandateOf } from "../src/scenarios/common.js";
 import {
   acceptedRoot,
@@ -18,16 +21,35 @@ import {
   TrustWorld,
   WEB,
 } from "../src/standins/trust-roots-world.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { MemoryStateStore } from "../src/store/state.js";
+import { TraceRecorder } from "../src/trace/recorder.js";
 import { outlineOf } from "../src/trace/types.js";
 import type { Continuity } from "../src/trust/roots/continuity.js";
+import { LookupNotMade } from "../src/trust/roots/dereference.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
+import { RecordedMessageRestore } from "../src/wire/recorded-message.js";
 import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
-const from = { actor: WEB.bankAgent, onBehalfOf: WEB.bank };
-const robin = { actor: WEB.robinAgent, onBehalfOf: WEB.robin };
+const delegated = { actor: WEB.bankAgent, onBehalfOf: WEB.bank };
+const from = { actor: WEB.bank, onBehalfOf: WEB.bank };
+const robin = { actor: WEB.robin, onBehalfOf: WEB.robin };
 const direct = robinRoot({ actions: [operation.id] });
 
-async function fixture(world: TrustWorld, legacy = false, identity = principal, web = world.web) {
+async function fixture(
+  world: TrustWorld,
+  legacy = false,
+  identity = principal,
+  web = world.web,
+  maxSeenMessages?: number,
+) {
+  if (!legacy) {
+    for (const name of ["bank", "robin"] as const)
+      await world.web.publish(WEB[name], [
+        { key: world.key(name), for: "assertionMethod" },
+        { key: world.key(name === "bank" ? "bankAgent" : "robinAgent"), for: "authentication" },
+      ]);
+  }
   const f = await controlsFixture();
   const receiver =
     identity === principal
@@ -39,48 +61,65 @@ async function fixture(world: TrustWorld, legacy = false, identity = principal, 
     ...local.data,
     keys: [
       ...local.data.keys,
-      { kid, publicJwk, alg, subject: WEB.bankAgent, party: WEB.bank, role: "actor" },
+      {
+        kid,
+        publicJwk,
+        alg,
+        subject: legacy ? WEB.bankAgent : WEB.bank,
+        party: WEB.bank,
+        role: "actor",
+      },
     ],
   });
-  const onInvoke = vi.fn(async (_ctx: HandlerContext) => ({ type: "none" as const }));
-  const runtime = await f.make({
-    trust,
-    identity,
-    actorKeys: [receiver.actorKey],
-    mandateJws: receiver.mandateJws,
-    representationJws: receiver.representationJws,
-    now: () => new Date(world.at),
-    handlers: [{ ...f.handler, onInvoke }],
-    gates: {
-      sink: f.trace.sink("receiver"),
-      purposes: { [PURPOSE]: [CLAIM] },
-      reliance: {
-        id: "urn:reliance:bank",
-        rules: [
-          {
-            id: "urn:rule:bank",
-            claimType: CLAIM,
-            methods: ["observed"],
-            maxAgeDays: 1,
-            text: "A current registration.",
-          },
-        ],
-      },
-      ...(!legacy && {
-        trustRoots: {
-          principal: identity.party,
-          configuration: CONFIG_ED25519,
-          settings: () => ({
-            ...world.settings,
-            store: { ...world.settings.store, principal: identity.party },
-          }),
-          dereferencer: web,
-          saveContinuity: (continuity: Continuity) => world.set({ continuity }),
+  const onInvoke = vi.fn(
+    async (_ctx: HandlerContext): Promise<HandlerReply> => ({ type: "none" as const }),
+  );
+  const sink = f.trace.sink("receiver");
+  const make = () =>
+    f.make({
+      ...(maxSeenMessages && { limits: { maxSeenMessages } }),
+      trust,
+      identity,
+      actorKeys: [receiver.actorKey],
+      mandateJws: receiver.mandateJws,
+      representationJws: receiver.representationJws,
+      now: () => new Date(world.at),
+      handlers: [{ ...f.handler, onInvoke }],
+      gates: {
+        sink,
+        purposes: { [PURPOSE]: [CLAIM] },
+        reliance: {
+          id: "urn:reliance:bank",
+          rules: [
+            {
+              id: "urn:rule:bank",
+              claimType: CLAIM,
+              methods: ["observed"],
+              maxAgeDays: 1,
+              text: "A current registration.",
+            },
+          ],
         },
-      }),
-    },
-  });
-  const message = (id = 1, sender: AnyMessage["from"] = from, evidence: EvidenceItem[] = []) => {
+        ...(!legacy && {
+          trustRoots: {
+            principal: identity.party,
+            configuration: CONFIG_ED25519,
+            settings: () => ({
+              ...world.settings,
+              store: { ...world.settings.store, principal: identity.party },
+            }),
+            dereferencer: web,
+            saveContinuity: (continuity: Continuity) => world.set({ continuity }),
+          },
+        }),
+      },
+    });
+  const runtime = await make();
+  const message = (
+    id = 1,
+    sender: AnyMessage["from"] = legacy ? delegated : from,
+    evidence: EvidenceItem[] = [],
+  ) => {
     const base = f.message(id);
     return {
       ...base,
@@ -134,10 +173,35 @@ async function fixture(world: TrustWorld, legacy = false, identity = principal, 
     expect(world.settings.continuity).toEqual(before);
     expect(runtime["state"].trustPins).toEqual([]);
   };
-  return { runtime, message, signed, claim, events, refused, onInvoke };
+  return {
+    runtime,
+    message,
+    signed,
+    claim,
+    events,
+    refused,
+    onInvoke,
+    make,
+    sink,
+    store: f.store,
+    ledger: f.ledger,
+  };
 }
 
 describe("inbound trust roots", () => {
+  it("refuses a signed claim to speak for a bank before lookup", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world);
+    expect(await f.runtime.receive(await f.signed(f.message(1, delegated)))).toMatchObject({
+      reason: "unsupported-configuration",
+      disposition: "rejected",
+      outbound: [],
+    });
+    expect(world.web.requests).toEqual([]);
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
   it.each([
     "compact",
     "document",
@@ -168,7 +232,7 @@ describe("inbound trust roots", () => {
         verdict: "pass",
         resolution: expect.objectContaining({
           identity: expect.objectContaining({
-            question: { identifier: WEB.bankAgent, role: "actor", kid: key.kid },
+            question: { identifier: WEB.bank, role: "actor", kid: key.kid },
             method: expect.objectContaining({ kid: key.kid, alg: "EdDSA" }),
           }),
           authority: expect.objectContaining({
@@ -198,7 +262,7 @@ describe("inbound trust roots", () => {
     expect(world.settings.continuity.map((k) => k.role)).toEqual(
       expect.arrayContaining(["actor", "issuer"]),
     );
-    expect(world.web.requests.some((r) => r.at === "https://northbank.example/")).toBe(false);
+    expect(world.web.requests.filter((r) => r.at === "https://northbank.example/")).toHaveLength(1);
   });
 
   it.each([
@@ -215,11 +279,10 @@ describe("inbound trust roots", () => {
     world.accept(acceptedRoot({ actions: [operation.id] }));
     const f = await fixture(world);
     if (failure === "no route") world.accept();
-    if (failure === "missing key") world.web.withdrawDocument(WEB.bankAgent);
+    if (failure === "missing key")
+      await world.web.publish(WEB.bank, [{ key: world.key("bank"), for: "assertionMethod" }]);
     if (failure === "wrong relationship")
-      await world.web.publish(WEB.bankAgent, [
-        { key: world.key("bankAgent"), for: "assertionMethod" },
-      ]);
+      await world.web.publish(WEB.bank, [{ key: world.key("bankAgent"), for: "assertionMethod" }]);
     if (failure === "bad delegation") world.web.present(WEB.root, WEB.bank, ["bad"]);
     if (failure === "suspended") await world.says("register", "bank", { status: "suspended" });
     if (failure === "withdrawn") await world.says("root", "register", { status: "withdrawn" });
@@ -244,9 +307,9 @@ describe("inbound trust roots", () => {
     world.accept(direct);
     const f = await fixture(world);
     const wire = await f.signed(f.message(1, robin), world.key("robinAgent"));
-    world.web.outage(WEB.robinAgent, "down");
+    world.web.outage(WEB.robin, "down");
     await f.refused(wire, "lookup-failed", "indeterminate");
-    world.web.outage(WEB.robinAgent, undefined);
+    world.web.outage(WEB.robin, undefined);
     expect(await f.runtime.receive(wire)).toMatchObject({
       disposition: "accepted",
       admitted: true,
@@ -269,7 +332,10 @@ describe("inbound trust roots", () => {
     });
     const record = world.settings.continuity;
     world.pass(1);
-    await world.web.publish(WEB.robinAgent, [{ key: next, for: "authentication" }]);
+    await world.web.publish(WEB.robin, [
+      { key: world.key("robin"), for: "assertionMethod" },
+      { key: next, for: "authentication" },
+    ]);
     const wire = await f.signed(f.message(2, robin), next);
     if (!principalDecides) await f.refused(wire, "source-unknown");
     else {
@@ -292,7 +358,7 @@ describe("inbound trust roots", () => {
     const world = await TrustWorld.create();
     world.accept(acceptedRoot({ actions: [operation.id] }));
     const f = await fixture(world);
-    await f.refused(await f.signed(f.message(), world.key("bank")), "unknown-key");
+    await f.refused(await f.signed(f.message(), world.key("bank")), "sender-key-mismatch");
     await f.refused(
       await f.signed(f.message(2, from, [await f.claim(world.key("bankAgent"))])),
       "unknown-key",
@@ -341,7 +407,7 @@ describe("inbound trust roots", () => {
     );
     expect(world.web.requests.map((r) => r.at)).toEqual([
       "https://robin.example/",
-      "https://robin.example/agent",
+      "https://robin.example/",
     ]);
     world.web.requests.length = 0;
     expect(
@@ -394,7 +460,7 @@ describe("inbound trust roots", () => {
     const f = await fixture(world);
     const begin = world.web.begin.bind(world.web);
     vi.spyOn(world.web, "begin").mockImplementation((sender) => {
-      if (sender === WEB.bank)
+      if (world.web.requests.length > 0)
         world.set({
           policy: {
             ...world.settings.policy,
@@ -495,12 +561,476 @@ describe("inbound trust roots", () => {
     );
   });
 
+  it("commits continuity and facts before dispatch even when the reply is refused", async () => {
+    const world = await TrustWorld.create();
+    world.accept(direct, acceptedRoot({ actions: [operation.id] }));
+    world.set({ domain: { principalDecides: true } });
+    const f = await fixture(world);
+    const old = world.key("robinAgent");
+    f.onInvoke.mockImplementationOnce(async () => {
+      expect(world.settings.continuity).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ role: "actor", kid: old.kid }),
+          expect.objectContaining({ role: "issuer", kid: world.key("bank").kid }),
+        ]),
+      );
+      expect(f.runtime["gateMemory"].facts.size).toBe(1);
+      expect(Object.values(f.store.load().contextItems).flat()).toContainEqual(
+        expect.objectContaining({ kind: "statement", id: "urn:claim:registration" }),
+      );
+      return { type: "deliver", output: {} };
+    });
+    const wire = await f.signed(f.message(1, robin, [await f.claim()]), old);
+    expect(await f.runtime.receive(wire)).toMatchObject({
+      admitted: true,
+      reason: "unsupported-configuration",
+    });
+    const next = world.key("new");
+    await world.web.publish(WEB.robin, [
+      { key: world.key("robin"), for: "assertionMethod" },
+      { key: next, for: "authentication" },
+    ]);
+    expect(await f.runtime.receive(await f.signed(f.message(2, robin), next))).toMatchObject({
+      disposition: "pending-approval",
+      reason: "source-unknown",
+    });
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    "sender",
+    "issuer",
+    "register",
+    "root",
+    "expiry",
+    "store",
+    "policy",
+  ])("discards staged facts on a late %s change", async (change) => {
+    const world = await TrustWorld.create();
+    world.accept(direct, acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world);
+    const emit = f.sink.emit.bind(f.sink);
+    vi.spyOn(f.sink, "emit").mockImplementation((event, observation) => {
+      emit(event, observation);
+      if (event.check !== "authority") return;
+      if (change === "expiry") world.pass(86400);
+      else if (change === "store") world.accept();
+      else if (change === "register")
+        world.set({
+          policy: {
+            ...world.settings.policy,
+            ownList: [{ party: WEB.register, tasks: [], block: true }],
+          },
+        });
+      else if (change === "policy")
+        world.set({
+          policy: { ...world.settings.policy, ownList: [{ party: WEB.bank, tasks: [] }] },
+        });
+      else
+        world.set({
+          policy: {
+            ...world.settings.policy,
+            blockedKeys: [
+              {
+                kid: world.key(
+                  change === "sender" ? "robinAgent" : change === "root" ? "root" : "bank",
+                ).kid,
+                from: START,
+              },
+            ],
+          },
+        });
+    });
+    const wire = await f.signed(f.message(1, robin, [await f.claim()]), world.key("robinAgent"));
+    const blocked = ["issuer", "sender", "root", "register"].includes(change);
+    expect(await f.runtime.receive(wire)).toMatchObject({
+      disposition: "rejected",
+      reason: blocked ? "prohibited" : "lookup-failed",
+      outbound: [],
+    });
+    expect(f.events().some((e) => e.outcome === "admit" || e.kind === "store")).toBe(false);
+    expect(f.runtime["gateMemory"].facts.size).toBe(0);
+    expect(f.runtime["gateMemory"].contexts).toEqual({});
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    expect(world.settings.continuity).toEqual([]);
+  });
+
+  it("classifies every public runtime method and refuses unsupported calls before any work", async () => {
+    const { runtime } = await fixture(await TrustWorld.create());
+    type Method = {
+      [K in keyof AgentRuntime]: AgentRuntime[K] extends (...args: never[]) => unknown ? K : never;
+    }[keyof AgentRuntime];
+    const moved = [
+      "receive",
+      "pendingTrustRequests",
+      "principalControl",
+      "mandateStatus",
+      "activeMandateDigest",
+      "recordHead",
+      "publicKeys",
+    ] as const;
+    const unsupported = [
+      "reloadMandate",
+      "stop",
+      "resume",
+      "revokeMandate",
+      "description",
+      "installHandler",
+      "emailDescriptionAddress",
+      "policyModule",
+      "conversation",
+      "conversations",
+      "reportPrice",
+      "paymentApprovalBinding",
+      "heldPaymentAgreement",
+      "admitSettlementMessage",
+      "receivedPaymentOrder",
+      "agreements",
+      "effectStates",
+      "pendingApprovals",
+      "pendingIncomingNamedApprovals",
+      "approveNamedApproval",
+      "pendingNamedApprovalRequests",
+      "approvalPrompt",
+      "domainState",
+      "readProtectedTerm",
+      "recordObservation",
+      "recordBindingEvent",
+      "commitBindingEvent",
+      "selfCheck",
+      "outboundVerifier",
+      "checkTransmission",
+      "outboxMessages",
+      "endpointsFor",
+      "isPinnedActor",
+      "showMandate",
+      "instruct",
+      "sendEmail",
+      "receiveEmail",
+      "admitStatements",
+      "storeInEvidencePod",
+      "readByReference",
+      "withdrawAccess",
+      "submitTrustDecision",
+      "issueDerivationRequest",
+      "protocolStatement",
+      "acceptedJointPolicy",
+      "jointMethodOrder",
+      "jointInputFailure",
+      "jointCompleteness",
+      "signJointInputAttestation",
+      "verifyInputAttestations",
+      "queueInputAttestations",
+      "newJointSession",
+      "acceptJointSession",
+      "fixJointSession",
+      "jointResult",
+      "derivationStopped",
+      "derivationRelease",
+      "proveDerived",
+      "derive",
+      "assess",
+      "readReference",
+      "structuredRequest",
+      "readContent",
+      "recordReading",
+      "admittedStatements",
+      "admittedFacts",
+      "agreementProof",
+      "recordStatementAt",
+      "legacyApprovalsForRecord",
+      "witnessRecordHead",
+      "exportRecord",
+      "recordReleaseProofs",
+      "auditRecord",
+      "checkRecord",
+      "close",
+      "startNegotiation",
+      "startInvocation",
+      "sendReceipt",
+      "retryChallenge",
+      "invokeUnderAgreement",
+      "sendMessage",
+      "withdrawOffer",
+      "triggerDuties",
+      "auditDuties",
+      "dischargeDuties",
+      "notificationDuties",
+      "dischargeNotifications",
+      "reconcile",
+      "recover",
+      "undeliveredOutbound",
+      "markHandedOff",
+      "transmissions",
+      "transmit",
+      "disclosureHold",
+      "checkpoint",
+      "compact",
+      "tasks",
+      "runTask",
+      "submitOrganisationApproval",
+      "preflightApproval",
+      "refuseApproval",
+      "submitApproval",
+      "mintIdentifier",
+      "recoverRecord",
+    ] as const;
+    expect(() => runtime.implementationStatementDigest).toThrow("unsupported-configuration");
+    expect(() => runtime.hasRecordMirror).toThrow("unsupported-configuration");
+    const methods = [...moved, ...unsupported] satisfies Method[];
+    expectTypeOf<Method>().toEqualTypeOf<(typeof methods)[number]>();
+    expect(new Set(methods).size).toBe(methods.length);
+    const file = new URL("../src/runtime/agent.ts", import.meta.url);
+    const source = ts.createSourceFile(
+      file.pathname,
+      readFileSync(file, "utf8"),
+      ts.ScriptTarget.Latest,
+    );
+    const agent = required(
+      source.statements.filter(ts.isClassDeclaration).find((c) => c.name?.text === "AgentRuntime"),
+    );
+    const publicMethods = agent.members
+      .filter(ts.isMethodDeclaration)
+      .filter(
+        (method) =>
+          !method.modifiers?.some(
+            (m) =>
+              m.kind === ts.SyntaxKind.PrivateKeyword || m.kind === ts.SyntaxKind.StaticKeyword,
+          ) && !ts.isPrivateIdentifier(method.name),
+      );
+    expect(publicMethods.map((m) => m.name.getText(source)).sort()).toEqual([...methods].sort());
+    for (const name of methods) expect(typeof AgentRuntime.prototype[name]).toBe("function");
+    for (const name of unsupported) {
+      const call = async () => {
+        try {
+          return await Reflect.apply(runtime[name], runtime, []);
+        } catch (error) {
+          return error;
+        }
+      };
+      expect(await call(), name).toMatchObject({ reason: "unsupported-configuration" });
+    }
+  });
+
+  it("refuses direct ingress, agreement invocation and saved outbound access", async () => {
+    const world = await TrustWorld.create();
+    const f = await fixture(world);
+    const refused = { reason: "unsupported-configuration" };
+    await expect(
+      f.runtime.receiveEmail({ from: "a@example.org", text: "hello", purpose: PURPOSE }),
+    ).resolves.toMatchObject({ ok: false, ...refused });
+    await expect(
+      f.runtime.admitStatements([{ jws: (await f.claim()).value }], {
+        task: "urn:task:one",
+        purpose: PURPOSE,
+      }),
+    ).resolves.toMatchObject({ admitted: 0, refused: 1, ...refused });
+    expect(
+      await f.runtime.invokeUnderAgreement({ conversation: "urn:conv:one", operation, input: {} }),
+    ).toMatchObject(refused);
+    expect(() => f.runtime.outboxMessages("urn:conv:one")).toThrow("unsupported-configuration");
+    expect(world.web.requests).toEqual([]);
+  });
+
+  it("leaves saved outbound material alone on restart", async () => {
+    const world = await TrustWorld.create();
+    const f = await fixture(world);
+    const saved = f.store.load();
+    saved.knownIdentifiers["urn:old"] = ["urn:old"];
+    const wire = await f.signed();
+    saved.recordMessages["urn:old"] = {
+      direction: "out",
+      conversation: "urn:old",
+      digest: "old",
+      jws: wire.jws,
+      recordedAt: START,
+    };
+    saved.outbox["urn:old"] = {
+      id: "urn:old",
+      conversation: "urn:old",
+      wire,
+    } as (typeof saved.outbox)[string];
+    f.store.save(saved);
+    const restore = new RecordedMessageRestore();
+    const read = vi.spyOn(restore, "read");
+    const inspect = vi.spyOn(restore, "inspectOutgoing");
+    const runtime = await AgentRuntime.create(f.runtime["options"], restore);
+    expect(read).not.toHaveBeenCalled();
+    expect(inspect).not.toHaveBeenCalled();
+    expect(runtime["retainedMessageViews"].size).toBe(0);
+    expect(f.store.load().knownIdentifiers).toEqual(saved.knownIdentifiers);
+    expect(f.store.load().outbox).toEqual(saved.outbox);
+    expect(f.store.load().recordMessages).toEqual(saved.recordMessages);
+    expect(() => runtime.outboxMessages("urn:old")).toThrow("unsupported-configuration");
+  });
+
+  it("charges distinct issuer lookups to the envelope sender", async () => {
+    const world = await TrustWorld.create();
+    world.accept(direct, acceptedRoot({ actions: [operation.id] }), robinRoot({ root: WEB.body }));
+    const f = await fixture(world);
+    const begin = world.web.begin.bind(world.web);
+    vi.spyOn(world.web, "begin").mockImplementation((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async document(address) {
+          if (world.web.requests.filter((r) => r.sender === sender).length >= 6)
+            throw new LookupNotMade("limited");
+          return lookup.document(address);
+        },
+      };
+    });
+    const items = [await f.claim(), await f.claim(world.key("body"), WEB.body)];
+    await f.refused(
+      await f.signed(f.message(1, robin, items), world.key("robinAgent")),
+      "lookup-failed",
+      "indeterminate",
+    );
+    expect(new Set(world.web.requests.map((r) => r.sender))).toEqual(new Set([WEB.robin]));
+    expect(world.web.requests.some((r) => r.about === WEB.bank)).toBe(true);
+  });
+
+  it.each(["unknown", "changed"])("holds a separate question about a %s issuer", async (kind) => {
+    const world = await TrustWorld.create();
+    world.accept(direct, ...(kind === "changed" ? [robinRoot({ root: WEB.body })] : []));
+    world.set({ domain: { principalDecides: true } });
+    const f = await fixture(world);
+    const old = world.key("body");
+    const next = world.key("new");
+    const send = async (id: number, key: SigningKey) =>
+      f.runtime.receive(
+        await f.signed(
+          f.message(id, robin, [await f.claim(key, WEB.body)]),
+          world.key("robinAgent"),
+        ),
+      );
+    if (kind === "changed") {
+      expect(await send(1, old)).toMatchObject({ admitted: true });
+      await world.web.publish(WEB.body, [{ key: next, for: "assertionMethod" }]);
+    }
+    const before = world.settings.continuity;
+    expect(await send(2, next)).toMatchObject({
+      disposition: "pending-approval",
+      reason: "source-unknown",
+      outbound: [],
+    });
+    const prompt = f.events().find((e) => e.kind === "ask-principal")?.chat?.text;
+    expect(prompt).toContain(WEB.body);
+    expect(prompt).toContain("urn:claim:registration");
+    expect(prompt).toContain(CLAIM);
+    if (kind === "changed") {
+      expect(prompt).toContain(old.kid);
+      expect(prompt).toContain(next.kid);
+      expect(prompt).toContain(START);
+    }
+    const [id] = Object.keys(f.runtime.pendingTrustRequests());
+    expect(await f.runtime.submitTrustDecision(required(id), "unverified")).toMatchObject({
+      reason: "unsupported-configuration",
+    });
+    expect(world.settings.continuity).toEqual(before);
+    expect(f.onInvoke).toHaveBeenCalledTimes(kind === "changed" ? 1 : 0);
+    const hold = required(f.runtime.pendingTrustRequests()[required(id)]);
+    expect(hold.question).toBe(prompt);
+    expect(hold.resolution).toMatchObject({ verdict: "ask-principal", reason: "source-unknown" });
+    expect(JSON.stringify(hold.resolution)).not.toContain("publicJwk");
+    expect((await f.make()).pendingTrustRequests()[required(id)]).toEqual(hold);
+  });
+
+  it("rejects a first-contact method expiring during lookup before proof verification", async () => {
+    const world = await TrustWorld.create();
+    world.accept();
+    world.set({ domain: { principalDecides: true } });
+    const f = await fixture(world);
+    await world.web.publish(WEB.bank, [
+      { key: world.key("bankAgent"), for: "authentication", expiresAt: "2026-12-28T09:00:01.000Z" },
+    ]);
+    const begin = world.web.begin.bind(world.web);
+    vi.spyOn(world.web, "begin").mockImplementation((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async document(address) {
+          const doc = await lookup.document(address);
+          world.pass(1);
+          return doc;
+        },
+      };
+    });
+    await f.refused(await f.signed(), "unknown-key");
+    expect(f.events().some((e) => e.check === "integrity" && e.verdict === "pass")).toBe(false);
+    expect(f.runtime.pendingTrustRequests()).toEqual({});
+  });
+
+  it("counts only live entries in a full replay table", async () => {
+    const world = await TrustWorld.create();
+    world.accept(direct);
+    const f = await fixture(world, false, principal, world.web, 1);
+    const send = async (id: number) =>
+      f.runtime.receive(
+        await f.signed(
+          {
+            ...f.message(id, robin),
+            createdAt: world.at,
+            expiresAt: new Date(Date.parse(world.at) + 3600000).toISOString(),
+          },
+          world.key("robinAgent"),
+        ),
+      );
+    expect(await send(1)).toMatchObject({ admitted: true });
+    expect(await send(2)).toMatchObject({ reason: "capacity" });
+    world.pass(7200);
+    expect(await send(3)).toMatchObject({ admitted: true });
+    expect(Object.keys(f.store.load().seen)).toEqual([f.message(3).id]);
+  });
+
+  it("retains the redacted resolution and exact prompt across restart", async () => {
+    const world = await TrustWorld.create();
+    world.accept();
+    world.set({ domain: { principalDecides: true } });
+    const f = await fixture(world);
+    await f.runtime.receive(await f.signed());
+    const resolution = f
+      .events()
+      .find((e) => e.check === "source" && e.verdict === "ask-principal")?.resolution;
+    const question = f.events().find((e) => e.kind === "ask-principal")?.chat?.text;
+    expect(resolution).toBeDefined();
+    expect(question).toBeDefined();
+    expect(JSON.stringify(resolution)).not.toContain("publicJwk");
+    expect(f.ledger.entries().map((e) => e.record)).toContainEqual(
+      expect.objectContaining({ type: "gate-check", verdict: "ask-principal", resolution }),
+    );
+    const restarted = await f.make();
+    expect(Object.values(restarted.pendingTrustRequests())).toEqual([
+      expect.objectContaining({ resolution, question }),
+    ]);
+    expect(restarted.pendingTrustRequests()).toEqual(f.runtime.pendingTrustRequests());
+  });
+
   it("keeps the legacy outline when a roots gate runs in the same process", async () => {
     const world = await TrustWorld.create();
+    const fixtureLegacy = await fixture(world, true);
+    const options = fixtureLegacy.runtime["options"];
+    const wire = await fixtureLegacy.signed();
     const legacy = async () => {
-      const f = await fixture(world, true);
-      expect(await f.runtime.receive(await f.signed())).toMatchObject({ admitted: true });
-      return JSON.stringify(outlineOf({ events: f.events() }));
+      const trace = new TraceRecorder();
+      const store = new MemoryStateStore();
+      const ledger = new MemoryLedger();
+      const runtime = await AgentRuntime.create({
+        ...options,
+        store,
+        ledger,
+        gates: { ...options.gates, sink: trace.sink("receiver") },
+      });
+      expect(await runtime.receive(wire)).toMatchObject({ admitted: true });
+      const events = trace.events();
+      const checks = ledger.entries().filter((e) => e.record.type === "gate-check");
+      expect(checks.every((e) => !("resolution" in e.record))).toBe(true);
+      return JSON.stringify({
+        outline: outlineOf({ events }),
+        resolutions: events.map((e) => e.resolution),
+        checks,
+        state: store.snapshot(),
+      });
     };
     const before = await legacy();
     expect(world.web.requests).toEqual([]);

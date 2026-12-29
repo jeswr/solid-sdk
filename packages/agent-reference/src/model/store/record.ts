@@ -331,6 +331,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ...gateAttribution,
       // The one statement of the message that the check is about.
       statementDigest: text("recordStatementDigest", true),
+      resolution: field("open", "trustResolution", true),
       check,
       verdict,
       reason,
