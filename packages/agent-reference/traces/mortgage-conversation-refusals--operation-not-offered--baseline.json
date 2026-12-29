@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "statement": "sha-256:81e34bf97fb85af4cd583e9d4d3f228aa38ee55e09e68795940244a1c2336919"
   },
@@ -2641,11 +2641,11 @@
       "seq": 44,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2674,11 +2674,11 @@
       "seq": 45,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2699,39 +2699,19 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is Sam, the fictional applicant a party I can send the unlabelled resource to?",
-        "path": [
-          {
-            "at": "The fictional lender's own list",
-            "kind": "own-list",
-            "says": "No entry for Sam, the fictional applicant."
-          },
-          {
-            "at": "National trust root",
-            "kind": "root",
-            "says": "No register it delegates to lists Sam, the fictional applicant."
-          }
-        ],
-        "answer": "No register answers for this party."
-      },
-      "rule": {
-        "id": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
-        "text": "Replies go to the verified sender of the request."
-      },
       "reason": "recipient-established",
-      "caption": "A reply to Sam, the fictional applicant's verified agent, which opened this conversation; no register lists private persons.",
+      "caption": "Sam, the fictional applicant's agent is reached through the key pinned when the two were introduced.",
       "gateRun": 2
     },
     {
       "seq": 46,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2755,11 +2735,11 @@
       "seq": 47,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2783,11 +2763,11 @@
       "seq": 48,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2811,11 +2791,11 @@
       "seq": 49,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2848,11 +2828,11 @@
       "seq": 50,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []
@@ -2866,18 +2846,18 @@
       "caption": "The unsupported message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c38904dca50b3b6781974d06a97eb715340fceed39b457387132fb878bb9fa67"
+        "sha-256:43cfde394b2e1562e61285942ac6c77bfc9fad1f42df98bc7376c327855ff228"
       ]
     },
     {
       "seq": 51,
       "step": 5,
       "agent": "lender",
-      "actionDigest": "sha-256:6aa9145c148ffd19ba655f1d52e6ce16eab2f234655ed94b2b256e6f2e387ffe",
+      "actionDigest": "sha-256:6eacc19057e476d021daf59552489b41961ee517ee2c02038abb8d981c796639",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:fictional-mortgage-renewal",
-        "operation": "urn:op:fictional-mortgage-renewal",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-mortgage-conversation-refusals-operation-not-offered:sam-agent:0001",
         "recipient": "https://sam.example/#me",
         "evidence": []

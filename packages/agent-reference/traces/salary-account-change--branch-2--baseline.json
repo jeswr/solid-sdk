@@ -77,7 +77,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "statement": "sha-256:a3ecb6aaf5be79394bdae66b49bc1bf8a129ae0e7a2131f77a35dffce56ae47d"
   },
@@ -1800,14 +1800,13 @@
       "seq": 42,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1834,14 +1833,13 @@
       "seq": 43,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1860,36 +1858,21 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is The employee a party I can send A request to change where salary is paid to?",
-        "path": [
-          {
-            "at": "The employer's own list",
-            "kind": "own-list",
-            "says": "The employee is accepted for A request to change where salary is paid."
-          }
-        ],
-        "answer": "Accepted, for A request to change where salary is paid only."
-      },
       "reason": "recipient-established",
-      "caption": "The employee: Accepted, for A request to change where salary is paid only.",
-      "gateRun": 2,
-      "linked": [
-        "sha-256:840a20d4c2c1b6b058a21f12a597673d8c4203309087e37e0c8b38decc8397a9"
-      ]
+      "caption": "The employee's agent is reached through the key pinned when the two were introduced.",
+      "gateRun": 2
     },
     {
       "seq": 44,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1911,14 +1894,13 @@
       "seq": 45,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1940,14 +1922,13 @@
       "seq": 46,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1969,14 +1950,13 @@
       "seq": 47,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -2007,14 +1987,13 @@
       "seq": 48,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -2033,14 +2012,13 @@
       "seq": 49,
       "step": 5,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:c3a37fccca27e6aed435e280c88737d7a122d67d3ac4fc00a4c52b99fdd76ac7",
+      "actionDigest": "sha-256:7e10f656b52f5e7268c84ad7e6a2a376162d722850036aba7a71d57a81346f1f",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:salary-account-change",
-        "operation": "urn:op:salary-account-change",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-salary-account-change-branch-2:owner-agent:0001",
         "recipient": "urn:fictional:salary-account-change:owner",
-        "purpose": "urn:purpose:salary-account-change",
         "evidence": []
       },
       "part": "transport",
