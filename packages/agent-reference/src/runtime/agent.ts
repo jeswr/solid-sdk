@@ -1364,6 +1364,8 @@ export class AgentRuntime {
               // With no check of its own, as after a no (CORE-C-7), it states the question itself.
               ...(own.length || !question?.check ? {} : { check: question.check }),
               outcome: event.outcome,
+              ...(options.gates?.trustRoots &&
+                event.resolution && { resolution: event.resolution }),
               ...(event.question && { question: event.question, principal: this.trust.data.owner }),
               checks: checks.map((check) => check.digest),
             };
@@ -1524,8 +1526,8 @@ export class AgentRuntime {
         const message = peekWire(entry.wire);
         if (message) memory.rememberIdentifiers(entry.conversation, message);
       }
-      memory.restoreFacts();
     }
+    memory.restoreFacts();
     // Brief 31 §2.2: a register this agent reads from signed answers sees only the entries
     // of answers its own inbound gate admitted (never a local table).
     gate.resolver?.bindAnswers(() =>
@@ -8963,6 +8965,9 @@ export class AgentRuntime {
         state,
       );
     } catch (error) {
+      // Admission cleared the staged windows before dispatch. Handler writes are already
+      // live, so their records must stay with them for the next checkpoint.
+      if (!this.inboundWindows) throw error;
       const head = this.state.ledgerAuditHead;
       if (this.ledger.recoverUncommittedSuffix) this.ledgerAuditTrusted = false;
       else if (head) this.ledger.takeBack(head);

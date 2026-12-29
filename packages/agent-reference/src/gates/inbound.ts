@@ -579,11 +579,10 @@ export class InboundGate {
   }
 
   /** This copy is evaluated like any message, from the checks already made. */
-  checkAgain(newRun = false): void {
+  checkAgain(): void {
     const made = this.repeatedChecks ?? [];
     this.repeatedChecks = undefined;
     for (const send of made) send();
-    if (newRun) this.deps.gate.sink?.beginRun?.("inbound-gate");
   }
 
   /** Integrity verified the message under this accepted configuration: records cite it. */
@@ -2357,12 +2356,14 @@ export class InboundGate {
     messageDigest?: string,
     observation?: Exclude<TraceObservation, { kind: "payload" }>,
     question?: string,
+    resolution?: TraceEventInput["resolution"],
   ): void {
     this.emit(
       {
         part: "inbound-gate",
         kind: "decision",
         ...(question && { question }),
+        ...(resolution && { resolution }),
         verdict: OUTCOME_VERDICT[outcome],
         outcome,
         ...(messageId ? { messageId } : {}),
@@ -4338,7 +4339,6 @@ export class Admission {
   private readonly claimCache: ClaimAssessments = new Map();
   private readonly paths: Answer[] = [];
   private sourceFailure?: { reason: ReasonCode; detail: string };
-  private integrity?: Extract<IntegrityResult, { ok: true }>;
   private admittedCredentials?: ReadonlySet<string>;
   issuerReview?: { answer: Answer; claim: Claim };
   private claimsAdmitted = true;
@@ -4430,10 +4430,7 @@ export class Admission {
   passIntegrity(result: Extract<IntegrityResult, { ok: true }>): void {
     this.done.add("integrity");
     this.signedBy = result.signedBy;
-    if (result.roots && !this.integrity) {
-      this.integrity = result;
-      this.paths.push(result.roots);
-    }
+    if (result.roots) this.paths.push(result.roots);
     const m = result.message;
     this.about = { ...this.about, configuration: m.configuration };
     this.gate.bindVerifiedConfiguration(m.configuration);
@@ -5740,19 +5737,11 @@ export class Admission {
       : this.paths;
     const admission = this.gate.roots!.admission(paths);
     if ("failure" in admission) {
-      const failure = admission.failure;
-      this.gate.checkAgain(true);
-      this.passIntegrity(this.integrity!);
-      const { result } = failure;
+      const { result } = admission.failure;
       const reason = result.reason ?? "lookup-failed";
       const detail = "The trust path changed before admission.";
-      this.gate.verdictEvent(
-        "source",
-        result.verdict === "indeterminate" ? "indeterminate" : "fail",
-        detail,
-        { reason, decidesMessage: true, ...rootTrace(result) },
-      );
-      this.refuse(reason, detail);
+      // The final veto closes this run. A source check here would go back past fitness.
+      this.refuse(reason, detail, rootTrace(result).resolution);
       return { ok: false as const, reason, detail };
     }
     commit(decide, admission.continuity);
@@ -5868,7 +5857,7 @@ export class Admission {
   }
 
   /** Refuse (if not yet decided), with the pilot's reason code. */
-  refuse(reason: string, detail?: string): void {
+  refuse(reason: string, detail?: string, resolution?: TraceEventInput["resolution"]): void {
     if (this.decided) return;
     this.outcome = "refuse";
     this.gate.releaseProofRequests(this.claimCache);
@@ -5878,6 +5867,10 @@ export class Admission {
       `The message is refused (${reason}${detail ? `: ${detail}` : ""}); the core never sees it.`,
       reason,
       this.subject,
+      undefined,
+      undefined,
+      undefined,
+      resolution,
     );
   }
 }

@@ -14,7 +14,7 @@ export type { Authority, LookupContext } from "./register-chain.js";
 export { earliest } from "./register-chain.js";
 
 /** Whether the principal accepted this root for all of what is asked, now. */
-export function rootCovers(root: AcceptedRoot, question: RootQuestion, at: string): boolean {
+function rootCovers(root: AcceptedRoot, question: RootQuestion, at: string): boolean {
   return (
     question.claimTypes.length + question.actions.length > 0 &&
     instantAtOrBefore(root.addedAt, at) &&
@@ -24,16 +24,11 @@ export function rootCovers(root: AcceptedRoot, question: RootQuestion, at: strin
   );
 }
 
-/**
- * Ask the routes in their order: the party itself where the principal accepted it, then the other
- * roots as they stand in the store. The first that answers decides. After a route that could not be
- * followed, a later one can only refuse (TA-10).
- */
-export async function resolveAuthority(
+/** Direct first, then the other roots in store order. Keep out-of-scope routes for the trace. */
+export function routesFor(
   question: RootQuestion,
-  context: LookupContext,
-): Promise<Authority> {
-  const walk: Walk = { path: [], news: [] };
+  context: Pick<LookupContext, "roots" | "requiresRegister" | "at">,
+) {
   const direct = context.requiresRegister
     ? []
     : context.roots.filter(({ kind, root }) => kind === "direct-party" && root === question.party);
@@ -41,9 +36,22 @@ export async function resolveAuthority(
   const others = context.roots.filter(
     ({ kind, root }) => kind !== "direct-party" && root !== question.party,
   );
+  return [...direct, ...others].map((root) => ({
+    root,
+    inScope: rootCovers(root, question, context.at),
+  }));
+}
+
+/** The first route that answers decides. After one that could not be followed, a later one
+ * can only refuse (TA-10). */
+export async function resolveAuthority(
+  question: RootQuestion,
+  context: LookupContext,
+): Promise<Authority> {
+  const walk: Walk = { path: [], news: [] };
   let undecided: Authority | undefined;
-  for (const root of [...direct, ...others]) {
-    if (!rootCovers(root, question, context.at)) {
+  for (const { root, inScope } of routesFor(question, context)) {
+    if (!inScope) {
       walk.path.push({
         at: root.root,
         kind: "accepted-root",

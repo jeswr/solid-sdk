@@ -6,6 +6,7 @@ import ts from "typescript";
 import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import { digestBytes, digestContent } from "../src/core/canonical.js";
 import type { AnyMessage, EvidenceItem } from "../src/core/types.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import type { GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { type SigningKey, signCompact } from "../src/mechanisms/jws.js";
@@ -691,13 +692,15 @@ describe("inbound trust roots", () => {
     expect(f.onInvoke).toHaveBeenCalledOnce();
   });
 
-  it("starts a new run after flushing the checks of a held delivery", async () => {
+  it("closes the held delivery retry in its own run on a late veto", async () => {
     const world = await TrustWorld.create();
     world.accept();
     world.set({ domain: { principalDecides: true } });
     const f = await fixture(world);
     const wire = await f.signed();
     expect(await f.runtime.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+    const start = f.events().length;
+    const head = f.ledger.entries().length;
     world.accept(acceptedRoot({ actions: [operation.id] }));
     const roots = required(f.runtime["inbound"].roots);
     const admission = roots.admission.bind(roots);
@@ -711,14 +714,25 @@ describe("inbound trust roots", () => {
       return admission(paths);
     });
     expect(await f.runtime.receive(wire)).toMatchObject({ reason: "prohibited" });
-    for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
+    expect(gateRunProblems(f.events())).toEqual([]);
+    for (const events of [
+      f.events().slice(start),
+      f.ledger
+        .entries()
+        .slice(head)
+        .map((e) => e.record),
+    ]) {
       const checks = events.filter((e) => e.check);
-      expect(checks.slice(-2)).toMatchObject([
-        { check: "integrity", verdict: "pass" },
-        { check: "source", verdict: "fail", reason: "prohibited" },
+      expect(checks.at(-1)?.check).toBe("fitness");
+      expect(events.filter((e) => e.gateRun !== undefined && e.outcome)).toMatchObject([
+        {
+          gateRun: checks[0]?.gateRun,
+          outcome: "refuse",
+          reason: "prohibited",
+          resolution: expect.objectContaining({ answer: "prohibited" }),
+        },
       ]);
-      expect(checks.at(-3)?.gateRun).not.toBe(checks.at(-2)?.gateRun);
-      expect(checks.at(-2)?.gateRun).toBe(checks.at(-1)?.gateRun);
+      expect(checks.every((e) => e.gateRun === checks[0]?.gateRun)).toBe(true);
     }
   });
 
@@ -808,19 +822,16 @@ describe("inbound trust roots", () => {
     expect(f.ledger.entries().some((e) => e.record.type === "message-in")).toBe(false);
     for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
       const checks = events.filter((e) => e.check);
-      const last = checks.slice(-2);
-      expect(last).toMatchObject([
-        { check: "integrity", verdict: "pass" },
+      expect(checks.filter((e) => e.check === "integrity")).toHaveLength(1);
+      expect(events.filter((e) => e.gateRun !== undefined && e.outcome)).toMatchObject([
         {
-          check: "source",
-          verdict: blocked ? "fail" : "indeterminate",
+          gateRun: checks[0]?.gateRun,
+          outcome: "refuse",
           reason: blocked ? "prohibited" : "lookup-failed",
           resolution: expect.anything(),
         },
       ]);
-      expect(last[0]?.gateRun).toBe(last[1]?.gateRun);
-      expect(last[0]?.gateRun).not.toBe(checks.at(-3)?.gateRun);
-      expect(events.findLast((e) => e.outcome === "refuse")?.gateRun).toBe(last[0]?.gateRun);
+      expect(checks.every((e) => e.gateRun === checks[0]?.gateRun)).toBe(true);
     }
     if (change === "sender") {
       expect(await f.runtime.receive(await f.signed())).toMatchObject({ admitted: true });
@@ -979,6 +990,62 @@ describe("inbound trust roots", () => {
     expect(f.events().some((e) => e.kind === "store" || e.outcome === outcome)).toBe(false);
   });
 
+  it.each([
+    "memory",
+    "file",
+  ])("keeps handler work and its record after a failed %s save", async (kind) => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world);
+    const dir = mkdtempSync(join(tmpdir(), "roots-dispatch-"));
+    const open = () => ({
+      store: new FileStateStore(join(dir, "state")),
+      ledger: new FileLedger(join(dir, "ledger")),
+    });
+    const files = kind === "file" ? open() : { store: f.store, ledger: f.ledger };
+    const runtime = await f.make(files);
+    const key = `${operation.id}@${operation.version}:done`;
+    const notes = (ledger: MemoryLedger | FileLedger) =>
+      ledger.entries().filter((e) => e.record.type === "handler-note");
+    try {
+      f.onInvoke.mockImplementationOnce(async (ctx) => {
+        expect(files.store.load().seen[f.message().id]?.disposition).toBe("processing");
+        ctx.setState("done", true);
+        ctx.record({ type: "handler-note" });
+        vi.spyOn(files.store, "save").mockImplementationOnce(() => {
+          throw new Error("lost dispatch checkpoint");
+        });
+        return { type: "none" };
+      });
+      await expect(runtime.receive(await f.signed())).rejects.toThrow("lost dispatch checkpoint");
+      expect(runtime["state"].domain[key]).toMatchObject({ value: true });
+      expect(files.store.load().domain[key]).toBeUndefined();
+      expect(notes(files.ledger)).toHaveLength(1);
+      expect(await runtime.receive({ bytes: "bad", mediaType: "text/plain" })).toMatchObject({
+        reason: "malformed",
+      });
+      expect(files.store.load().domain[key]).toMatchObject({ value: true });
+      expect(files.store.load().ledgerAuditHead).toEqual(files.ledger.head());
+      expect(notes(files.ledger)).toHaveLength(1);
+      if (kind === "file") {
+        runtime.close();
+        const reopened = open();
+        const restarted = await f.make(reopened);
+        try {
+          restarted.recoverRecord();
+          expect(restarted["state"].domain[key]).toMatchObject({ value: true });
+          expect(notes(reopened.ledger)).toHaveLength(1);
+          expect(reopened.store.load().ledgerAuditHead).toEqual(reopened.ledger.head());
+        } finally {
+          restarted.close();
+        }
+      }
+    } finally {
+      runtime.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("recovers a decision without a checkpoint and releases the file lock on close", async () => {
     const dir = mkdtempSync(join(tmpdir(), "roots-recovery-"));
     const world = await TrustWorld.create();
@@ -1047,6 +1114,7 @@ describe("inbound trust roots", () => {
     const world = await TrustWorld.create();
     world.accept(acceptedRoot({ actions: [operation.id] }));
     const f = await fixture(world, false, principal, world.web, undefined, {
+      taskId: "urn:task:registration",
       actionClaims: [{ action: operation.id, claims: [CLAIM] }],
     });
     const fit = await f.claim();
@@ -1083,7 +1151,11 @@ describe("inbound trust roots", () => {
     expect(f.onInvoke).not.toHaveBeenCalled();
     expect(state.rootEvidence?.credentials).toEqual({ [digestBytes(fit.value)]: fit.value });
     expect(state.rootEvidence?.pendingContinuity).toEqual(world.settings.continuity);
+    const admitted = f.runtime.admittedStatements();
+    expect(admitted).toMatchObject([{ id: "urn:claim:registration", issuer: WEB.bank }]);
     const restarted = await f.make();
+    expect(restarted.admittedStatements()).toEqual(admitted);
+    expect(restarted.admittedFacts()).toEqual(f.runtime.admittedFacts());
     expect([...restarted["inbound"]["credentialBytes"].keys()]).toEqual([digestBytes(fit.value)]);
     expect(f.store.load().rootEvidence?.pendingContinuity).toBeUndefined();
     expect(world.settings.continuity).toEqual(
@@ -1092,6 +1164,87 @@ describe("inbound trust roots", () => {
         expect.objectContaining({ role: "issuer", kid: world.key("bank").kid }),
       ]),
     );
+  });
+
+  it("closes an ask-more evaluation on a late veto without keeping the fit claim", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      taskId: "urn:task:registration",
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const fit = await f.claim();
+    const stale = await f.claim(
+      world.key("bank"),
+      WEB.bank,
+      "2026-12-01T09:00:00.000Z",
+      "urn:claim:stale",
+    );
+    const roots = required(f.runtime["inbound"].roots);
+    const admission = roots.admission.bind(roots);
+    vi.spyOn(roots, "admission").mockImplementationOnce((paths) => {
+      world.set({
+        policy: {
+          ...world.settings.policy,
+          blockedKeys: [{ kid: world.key("bankAgent").kid, from: START }],
+        },
+      });
+      return admission(paths);
+    });
+    expect(
+      await f.runtime.receive(await f.document(f.message(1, from, [fit, stale]))),
+    ).toMatchObject({
+      disposition: "rejected",
+      reason: "prohibited",
+    });
+    expect(gateRunProblems(f.events())).toEqual([]);
+    for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
+      const checks = events.filter((e) => e.check);
+      expect(checks.at(-1)).toMatchObject({ check: "fitness", reason: "stale-data" });
+      expect(events.filter((e) => e.gateRun !== undefined && e.outcome)).toMatchObject([
+        {
+          gateRun: checks[0]?.gateRun,
+          outcome: "refuse",
+          reason: "prohibited",
+          resolution: expect.objectContaining({ answer: "prohibited" }),
+        },
+      ]);
+      expect(checks.every((e) => e.gateRun === checks[0]?.gateRun)).toBe(true);
+    }
+    expect(f.runtime.admittedStatements()).toEqual([]);
+    expect(f.store.load().rootEvidence).toBeUndefined();
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it("refuses to rely on a restored fact without a current issuer path", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      taskId: "urn:task:registration",
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const item = await f.claim();
+    expect(await f.runtime.receive(await f.signed(f.message(1, from, [item])))).toMatchObject({
+      admitted: true,
+    });
+    const restarted = await f.make();
+    expect(restarted.admittedStatements()).toMatchObject([{ id: "urn:claim:registration" }]);
+    world.set({
+      policy: {
+        ...world.settings.policy,
+        blockedKeys: [{ kid: world.key("bank").kid, from: START }],
+      },
+    });
+    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({
+      disposition: "rejected",
+      reason: "evidence-missing",
+    });
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+    expect(await restarted.receive(await f.signed(f.message(3, from, [item])))).toMatchObject({
+      disposition: "rejected",
+      reason: "prohibited",
+    });
+    expect(f.onInvoke).toHaveBeenCalledOnce();
   });
 
   it("publishes only the admitted credential in a mixed document", async () => {
@@ -1235,6 +1388,31 @@ describe("inbound trust roots", () => {
       rule === "open" || rule === "named" ? "ask-more" : "fail",
     );
     expect(f.store.load().conversations).toEqual({});
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "another party",
+    "a register requirement",
+  ])("refuses an impossible replacement under %s", async (rule) => {
+    const world = await TrustWorld.create();
+    const requiresRegister = rule === "a register requirement";
+    world.set({ domain: { requiresRegister } });
+    world.accept(
+      acceptedRoot({ actions: [operation.id], claimTypes: [] }),
+      requiresRegister ? robinRoot({ root: WEB.bank, actions: [operation.id] }) : direct,
+    );
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    expect(await f.runtime.receive(await f.signed())).toMatchObject({
+      reason: "evidence-missing",
+    });
+    expect(f.events().findLast((e) => e.check === "fitness")).toMatchObject({
+      verdict: "fail",
+      reason: "evidence-missing",
+    });
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("refuse");
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 
