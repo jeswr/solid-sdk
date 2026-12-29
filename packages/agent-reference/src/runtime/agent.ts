@@ -8225,6 +8225,9 @@ export class AgentRuntime {
     } finally {
       this.gateMemory.receivingReceipt = undefined;
       this.admission = undefined;
+          } catch (error) {
+            undo();
+            throw error;
       this.inbound.leave();
     }
   }

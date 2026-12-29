@@ -2121,7 +2121,7 @@ describe("inbound trust roots", () => {
     expect(await f.runtime.receive(wire)).toMatchObject({ admitted: true });
   });
 
-  it("refuses an outbound request under the inbound-only configuration", async () => {
+  it("refuses an outbound request without a purpose", async () => {
     const world = await TrustWorld.create();
     const f = await fixture(world);
     expect(
@@ -2275,13 +2275,15 @@ describe("inbound trust roots", () => {
       expect(Object.values(f.store.load().contextItems).flat()).toContainEqual(
         expect.objectContaining({ kind: "statement", id: "urn:claim:registration" }),
       );
+      world.accept(acceptedRoot({ actions: [operation.id] }));
       return { type: "deliver", output: {} };
     });
     const wire = await f.signed(f.message(1, robin, [await f.claim()]), old);
     expect(await f.runtime.receive(wire)).toMatchObject({
       admitted: true,
-      reason: "unsupported-configuration",
+      reason: "source-unknown",
     });
+    world.accept(direct, acceptedRoot({ actions: [operation.id] }));
     const next = world.key("new");
     await world.web.publish(WEB.robin, [
       { key: world.key("robin"), for: "assertionMethod" },
@@ -2666,13 +2668,19 @@ describe("inbound trust roots", () => {
     expect(await runtime.receive(await f.signed())).toMatchObject({ admitted: true });
     const before = f.events().length;
     const wire = await f.signed(f.message(2));
-    vi.spyOn(f.store, "save").mockImplementationOnce(() => {
-      throw new Error("lost checkpoint");
-    });
-    await expect(runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+    const run = required(f.events().findLast((e) => e.kind === "decision")?.gateRun);
+    const head = f.ledger.head();
+    const save = vi.spyOn(f.store, "save");
+    for (let attempt = run; attempt <= head.seq; attempt++) {
+      save.mockImplementationOnce(() => {
+        throw new Error("lost checkpoint");
+      });
+      await expect(runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+      expect(f.ledger.head()).toEqual(head);
+    }
     expect.soft(f.events().slice(before)).toEqual([]);
-    const restarted = await f.make({ limits });
-    expect(await restarted.receive(wire)).toMatchObject({ reason: "bounds-exceeded" });
+    expect(await runtime.receive(wire)).toMatchObject({ reason: "bounds-exceeded" });
+    expect.soft(f.events().at(-1)?.gateRun).toBe(run + 1);
     const reopened = await f.make({ limits });
     expect(await reopened.receive(wire)).toMatchObject({ reason: "bounds-exceeded" });
     expect(gateRunProblems(f.events())).toEqual([]);
@@ -3230,6 +3238,16 @@ describe("inbound trust roots", () => {
     }[keyof AgentRuntime];
     const moved = [
       "receive",
+      "runTask",
+      "transmit",
+      "transmissions",
+      "checkTransmission",
+      "markHandedOff",
+      "recover",
+      "sendMessage",
+      "sendReceipt",
+      "startNegotiation",
+      "startInvocation",
       "pendingTrustRequests",
       "principalControl",
       "mandateStatus",
@@ -3279,7 +3297,6 @@ describe("inbound trust roots", () => {
       "commitBindingEvent",
       "selfCheck",
       "outboundVerifier",
-      "checkTransmission",
       "outboxMessages",
       "endpointsFor",
       "isPinnedActor",
@@ -3316,12 +3333,8 @@ describe("inbound trust roots", () => {
       "recordReleaseProofs",
       "auditRecord",
       "checkRecord",
-      "startNegotiation",
-      "startInvocation",
-      "sendReceipt",
       "retryChallenge",
       "invokeUnderAgreement",
-      "sendMessage",
       "withdrawOffer",
       "triggerDuties",
       "auditDuties",
@@ -3329,14 +3342,9 @@ describe("inbound trust roots", () => {
       "notificationDuties",
       "dischargeNotifications",
       "reconcile",
-      "recover",
       "undeliveredOutbound",
-      "markHandedOff",
-      "transmissions",
-      "transmit",
       "disclosureHold",
       "compact",
-      "runTask",
       "submitOrganisationApproval",
       "preflightApproval",
       "refuseApproval",
