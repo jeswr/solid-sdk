@@ -205,6 +205,11 @@ An item that needs terms and has none, or whose terms say only `use`, is not pas
 UC-10). A holder may tighten the terms and never loosen them (CORE-E-6). A purpose that a peer
 states in its message gives no permission to pass anything on.
 
+The receiver of an item that was passed on sees the terms that the last sender attached. It does
+not see the issuer's own terms, so it cannot check that nobody loosened them. A later version
+of the message format carries the issuer's signed terms with the item. Until then the receiver
+has the word of the sender, whose own message is signed and in the record.
+
 ## Profiles
 
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |

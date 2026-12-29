@@ -475,6 +475,9 @@ of a proposal.
   about meaning. This draft does not allow it.
 - **Full ODRL context.** The reader pins the ODRL terms the design uses, not the whole
   published context. A statement that uses other ODRL terms is refused under MW-11.
+- **The issuer's terms on an item that is passed on.** A later version of the message format
+  carries them, signed by the issuer, beside the terms the sender attaches. How they are laid
+  out is not written yet ([usage control](17-usage-control.md)).
 - **Limits for a joint computation.** The reference implementation lets these messages grow
   with the roster. The numbers belong in `aggregate-mpc` and are not written there yet.
 - **The rules behind two forms on the wire.** The rule that builds the readable node of a
