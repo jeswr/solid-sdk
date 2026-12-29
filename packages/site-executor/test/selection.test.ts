@@ -213,6 +213,48 @@ describe("filter selection approvals", () => {
     } else expect(result.error).toContain("completeness unknown");
   });
   it.each([
+    ["one session and address", "", "/products-b", "needs-approval"],
+    ["another cookie", "sid=other; Path=/products-c", "/products-c", "refused"],
+    ["another address", "", "/products-c", "refused"],
+  ])("compares the answers of both pages: %s", async (_name, set, nextAddress, status) => {
+    const source = model();
+    const read = required(source.operations[0]);
+    delete read.extraction?.totalPath;
+    for (const name of ["page", "limit"])
+      read.inputs.push({
+        name,
+        ...(name === "page" ? { description: selectionPaginationDescription("page", 1) } : {}),
+        path: [`${sab}${name}`],
+        location: "query",
+        range: "http://www.w3.org/2001/XMLSchema#integer",
+        required: false,
+        default: "1",
+      });
+    const sessions = new InMemorySessions();
+    sessions.set("https://shop.test", undefined, {
+      cookies: [
+        { name: "acct", value: "first", domain: "shop.test", path: "/" },
+        ...(set ? [{ name: "sid", value: "other", domain: "shop.test", path: "/products-c" }] : []),
+      ],
+    });
+    const result = await createExecutor({
+      model: source,
+      gate: createApprovalGate(),
+      sessions,
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        const next = url.searchParams.get("page") === "2";
+        if (url.pathname === "/products")
+          return new Response(null, {
+            status: 302,
+            headers: { location: `${next ? nextAddress : "/products-b"}${url.search}` },
+          });
+        return Response.json({ items: next ? [] : [row("42")] });
+      },
+    }).execute(request());
+    expect(result.status, result.error).toBe(status);
+  });
+  it.each([
     "status",
     "read-only sort",
     "case",

@@ -327,6 +327,7 @@ describe("execution outcomes", () => {
     operation.session = "signed-in";
     const sessions = new InMemorySessions();
     sessions.set(origin, undefined, {
+      credentialCookies: ["sid"],
       cookies: [
         {
           name: "sid",

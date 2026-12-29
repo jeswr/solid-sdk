@@ -16,11 +16,13 @@ export function ancestry(node: AnyNode, test: (el: Element) => boolean): boolean
   return false;
 }
 
+/** Markup that a page never shows, such as a template. */
+export const isInert = (node: AnyNode): boolean =>
+  isElement(node) && NON_RENDERED.has(node.name.toLowerCase());
+
 /** Selected elements outside templates, scripts and other markup that a page doesn't show. */
 export function renderedElements(selector: string, scope: AnyNode): Element[] {
-  return selectElements(selector, scope).filter(
-    (el) => !ancestry(el, (at) => NON_RENDERED.has(at.name.toLowerCase())),
-  );
+  return selectElements(selector, scope).filter((el) => !ancestry(el, isInert));
 }
 
 /** The password controls that a page, or a part of it, shows. */
@@ -30,7 +32,7 @@ export const passwordControls = (scope: AnyNode): Element[] =>
 /** The whitespace-collapsed text that a page shows in an element, without inert markup in it. */
 export function renderedText(node: AnyNode): string {
   const text = (at: AnyNode): string => {
-    if (isElement(at) && NON_RENDERED.has(at.name.toLowerCase())) return "";
+    if (isInert(at)) return "";
     if ("children" in at) return at.children.map(text).join("");
     return at.type === "text" ? at.data : "";
   };

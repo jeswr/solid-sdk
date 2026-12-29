@@ -426,7 +426,7 @@ export async function extract(
         for (const v of values) {
           let object: Quad_Object;
           // Cutting the link out could leave a part of it, so the whole value stays out.
-          if (rule.datatype !== "iri" && holdsQuery(v.lexical)) continue;
+          if ((rule.untrusted || rule.datatype !== "iri") && holdsQuery(v.lexical)) continue;
           if (rule.untrusted) object = literal(redact(v.lexical));
           else if (rule.datatype === "iri") {
             const full = resolveIri(v.lexical, options.baseUrl);

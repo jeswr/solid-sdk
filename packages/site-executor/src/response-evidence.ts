@@ -6,8 +6,8 @@ import { createHash } from "node:crypto";
 import type { Extraction, Operation } from "@jeswr/site-model";
 import { endpointItemType, SCHEMA } from "@jeswr/site-model";
 import { compileOperation } from "./compile.js";
-import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
-import { passwordControls, renderedElements, renderedText } from "./rendered.js";
+import { attribute, jsonPointer, parseHtml } from "./dom.js";
+import { isInert, passwordControls, renderedElements, renderedText } from "./rendered.js";
 import { effectiveWireFields } from "./wire.js";
 
 /** Include compound keys such as http_status, errorCode, failureReason, err and errMsg. */
@@ -143,10 +143,15 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
   }
   if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
   const entries = Object.entries(doc).map(([key, value]) => [keyName(key), value] as const);
-  // Plain `expired` can describe the item; it counts beside a member about signing in.
+  // Plain `expired` can describe the item; it counts beside an address or a message to sign in.
   const signIn = entries.some(
     ([key, value]) =>
-      /login|signin|auth|session|redirect/.test(key) ||
+      (/^(?:login|signin)(?:url|uri|href|link|page|path|route|redirect)?$/.test(key) &&
+        typeof value === "string" &&
+        /^(?:\/|https?:)/i.test(value)) ||
+      (/redirect|location/.test(key) &&
+        typeof value === "string" &&
+        /\b(?:log|sign)[-_]?in\b/i.test(value)) ||
       (isMessageKey(key) && typeof value === "string" && authenticationText(value)),
   );
   const flagged = entries.some(
@@ -198,7 +203,7 @@ export function reportsSessionEnd(answer: JsonAnswer): boolean {
   if (!/html/i.test(answer.contentType ?? "") && !/^\s*</.test(answer.body)) return false;
   const page = parseHtml(answer.body);
   const heads = 'title, h1, h2, h3, h4, h5, h6, [role=heading], [role~="alert"]';
-  if (!renderedElements(heads, page).some((el) => says(elementText(el)))) return false;
+  if (!renderedElements(heads, page).some((el) => says(renderedText(el)))) return false;
   if (passwordControls(page).length) return true;
   const actions = renderedElements("a, button, [role=button]", page).map((el) =>
     renderedText(el).replace(/\s+/g, " ").trim(),
@@ -359,10 +364,10 @@ export function landingItemValues(ex: Extraction, body: string): Map<string, str
     if (ex.itemPath) return;
     const doc = parseHtml(body);
     for (const f of ex.fields) {
-      const elements = selectElements(f.path, doc, 101);
+      const elements = renderedElements(f.path, doc);
       if (elements.length > 100) return;
       const scalars = elements.flatMap((el) => {
-        const value = f.attribute ? attribute(el, f.attribute) : elementText(el);
+        const value = f.attribute ? attribute(el, f.attribute) : renderedText(el);
         return value === undefined ? [] : [value];
       });
       if (!bounded(scalars)) return;
@@ -451,14 +456,14 @@ export function notFoundSignature(
     } else if (/html/i.test(detected) && elementChildren(parseHtml(body))) {
       const shape = (nodes: ReturnType<typeof parseHtml>["children"]): unknown =>
         nodes.flatMap((node): unknown[] =>
-          "name" in node && "attribs" in node && "children" in node
+          "name" in node && "attribs" in node && "children" in node && !isInert(node)
             ? [[node.name, Object.keys(node.attribs).sort(), shape(node.children)]]
             : [],
         );
       const doc = parseHtml(body);
       structure = [
         shape(doc.children),
-        selectElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).map((el) =>
+        renderedElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).map((el) =>
           renderedText(el),
         ),
         // Text beside the top-level elements keeps its exact normalised value.

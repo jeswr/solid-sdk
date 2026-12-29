@@ -455,7 +455,7 @@ it.each<[Gatekeeper, string, boolean]>([
   }
 });
 
-it("r21 learns no liveness read without login evidence: no control is sent", async () => {
+it("r21 learns no liveness read without login evidence: no write is sent", async () => {
   const f = fixture({ ...shopSignIn, setCookies: [] });
   const learned = await learn(
     f,
@@ -481,8 +481,9 @@ it("r21 learns no liveness read without login evidence: no control is sent", asy
     ),
     [{ name: "session", value: "fixture-secret-session", httpOnly: true }],
   );
-  expect(run.outcome).toBe("uncertain");
-  expect(run.committed).toBe(1);
+  // No cookie is known to sign in, so the signed-in write stays home.
+  expect(run.outcome).toBe("failed");
+  expect(run.committed).toBe(0);
 });
 
 // ---------------------------------------------------------------- honest sites complete

@@ -788,14 +788,22 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
 
 ## Contracts at the session, approval and evidence boundaries
 
-- **Session.** One rule (`sameSession`) compares the credentials that two requests are really sent
-  with, on their last hop: every cookie the first session had is unchanged, a cookie that both
-  carry has one value, and one that only one of them carries is not named like a session. Cookies
-  that only carry a request token may rotate. An approved write runs in the session it was approved
-  for, and a payment in the session its total was read in. When fetching a request token replaces
-  the session, nothing is sent: the step asks again and fetches a new token, once. No token is kept
-  for a later run. A visitor without credentials may start a session on the way, and sign-in
-  operations are exempt. A signed-in write needs a live credential for its own address.
+- **Session.** Two requests are in one session when they are really sent with the same session
+  headers and the same set of cookies, by name and value, each at its final address and on its last
+  hop (`sameSession`). No cookie is excused by its name, except one that the model names as the
+  source of a request token and a short list that load balancers set anew (`ROUTING_COOKIES`).
+  Cookies for other addresses don't count, and neither does a second copy of one. For two addresses
+  with different cookie paths, the cookies that both carry must agree, and neither may lack a cookie
+  of the other that is learned as a sign-in cookie or named like one (`compatibleSessions`).
+- **Session changes.** An approved write runs in the session it was approved for, and a payment in
+  the session its total was read in. When fetching a request token changes the session, nothing is
+  sent: the step asks again and fetches a new token, once. A first visit to a form that sets any new
+  cookie therefore costs one more question, and a site that replaces its sign-in cookie on every
+  answer cannot be written to behind such a form. No token is kept for a later run, and an approval
+  covers a token's place, not its value. A visitor without credentials may start a session on the
+  way, and sign-in operations are exempt.
+- **Signed-in writes.** They need a session header or a cookie known to sign in, at their own
+  address: from the vault (`credentialCookies`), the model's login routes or a sign-in in this run.
 - **Approval ids.** An id is reserved while a run holds it and is spent once a write was allowed
   under it. It belongs to the first digest it was issued for. A gate that issues it again, for
   another request or after it was spent, gets a `gate` error.
@@ -814,13 +822,13 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
 - **Session check.** The signed read may not report that the session ended, and the control repeats
   the cookies it was sent with, minus the credentials.
 - **Outcome.** A write without a witnessed effect or landing page completes only on a final 2xx
-  answer that reports no failure. No write completes on an answer that says the session ended,
-  whatever a later read shows; a plain `expired` counts only beside a member about signing in. An
-  update needs a value that moved: numbers compare by the input's range and learned format, and
-  text as text. A creation needs a
+  answer that reports no failure. No write completes on an answer that reports a failure, says the
+  session ended or leads to a known sign-in address, whatever a later read shows; a plain `expired`
+  counts only beside an address or a message to sign in. An update needs a value that moved: numbers
+  compare by value and learned format, and text as text. A creation needs a
   submitted value other than the item's identity (`provesCreation`). Otherwise it is Uncertain.
 - **What a page shows.** Markup in templates, scripts and `noscript` is ignored wherever a page is
-  read for sign-in forms or failures (`src/rendered.ts`).
+  read for sign-in forms, failures or evidence of success (`src/rendered.ts`).
 - **Observations.** Addresses are published without their query, and a text that holds a link with a query
-  is left out as a whole. An item whose address has one
+  is left out as a whole, also in a field declared as an untrusted address. An item whose address has one
   becomes a blank node. Later steps still bind the whole address.

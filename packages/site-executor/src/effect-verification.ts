@@ -116,6 +116,8 @@ export function effectChangesMatch(
   after: EffectSnapshot,
   submitted: (input: string) => string | undefined,
   range: (input: string) => string | undefined = () => undefined,
+  /** The datatype of a property as the check reads it. */
+  datatype: (property: string) => string | undefined = () => undefined,
 ): boolean {
   return (
     // A value that was already in place shows nothing about this write: something must move.
@@ -127,7 +129,9 @@ export function effectChangesMatch(
       })),
       ...(declaration.constantChanges ?? []).map((c) => ({
         property: c.property,
-        range: undefined,
+        range: /^[+-]?\d+(?:\.\d+)?$/.test(c.value)
+          ? `http://www.w3.org/2001/XMLSchema#decimal`
+          : datatype(c.property),
         format: undefined,
       })),
     ].some(({ property, range, format }) => {
