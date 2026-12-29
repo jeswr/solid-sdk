@@ -108,7 +108,11 @@ function ask(prompt) {
     child.stdin.end(prompt);
   });
 }
-const saved = (path) => JSON.parse(readFileSync(path, "utf8")).reply;
+function saved(path) {
+  const { reply } = JSON.parse(readFileSync(path, "utf8"));
+  if (typeof reply !== "string" || !reply) throw new Error(`no saved reply in ${path}`);
+  return reply;
+}
 async function sample(path, prompt) {
   if (existsSync(path)) return saved(path);
   let reply;

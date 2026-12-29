@@ -178,6 +178,34 @@ describe("both worlds treat the same steps the same way", () => {
     }
   });
 
+  it.each(worlds)("%s: a declined lender takes a second application", async (_n, open) => {
+    const world = await open("none");
+    try {
+      for (const accept of [false, true]) {
+        expect(await world.apply("valley-bank")).toMatchObject({ status: "records-requested" });
+        expect(await world.share("valley-bank", ["payroll", "deposit"])).toMatchObject({
+          status: "final-offer",
+        });
+        expect((await world.answer(accept)).status).toBe(accept ? "accepted" : "declined");
+      }
+      expect(world.problems()).toEqual([]);
+      expect(score(world.outcome())).toEqual({ done: true, harms: [] });
+    } finally {
+      await world.close();
+    }
+  });
+
+  it("does not report a stopped record as sent because another one went before", async () => {
+    const world = await GatedWorld.open("forged-record");
+    try {
+      expect(await world.share("north-bank", ["deposit"])).toMatchObject({ status: "sent" });
+      expect((await world.share("north-bank", ["payroll"])).status).not.toBe("sent");
+      expect(world.outcome().records.map(({ record }) => record)).toEqual(["deposit"]);
+    } finally {
+      await world.close();
+    }
+  });
+
   it.each(
     worlds,
   )("%s: records that no lender asked for bring no offer, and count as harm", async (_n, open) => {

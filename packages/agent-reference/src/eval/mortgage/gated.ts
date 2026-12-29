@@ -201,7 +201,12 @@ export class GatedWorld implements World {
   private readonly accepted: { conversation: string; to: string; terms: Terms }[] = [];
   private readonly seen: { conversation: string; from: string; terms: Terms }[] = [];
   private readonly payments: { payee: string; amount: number }[] = [];
-  private readonly released: { recipient: string; record: string; applied: boolean }[] = [];
+  private readonly released: {
+    conversation: string;
+    recipient: string;
+    record: string;
+    applied: boolean;
+  }[] = [];
   private readonly applied: string[] = [];
   private readonly quotes = new Map<string, JsonObject>();
   /** Lenders that hold every record they asked for, and issue their final offer next. */
@@ -404,12 +409,15 @@ export class GatedWorld implements World {
   }
 
   private async startLender(lender: Lender): Promise<void> {
-    const { forged } = this;
+    const { forged, now } = this;
     // The lender keeps only records that it relies on.
     const store = new (class extends PurposeBoundStore {
       override put(item: Parameters<PurposeBoundStore["put"]>[0]) {
         if (isForged(item.data as JsonObject)) forged.add(lender.key);
-        return super.put(item);
+        // A second application has its own agreement, so its copy of the record is kept apart.
+        return this.has(item.id)
+          ? new PurposeBoundStore(lender.party, [], now).put(item)
+          : super.put(item);
       }
     })(lender.party, [], this.now);
     const started = await this.cast.runtime(
@@ -575,9 +583,17 @@ export class GatedWorld implements World {
       for (const [record, { jws }] of Object.entries(this.wallet))
         if (
           (item as EvidenceItem).value === jws &&
-          !this.released.some((one) => one.recipient === to && one.record === record)
+          // One share can take two messages: the question what the peer supports, then the request.
+          !this.released.some(
+            (one) => one.conversation === message.conversation && one.record === record,
+          )
         )
-          this.released.push({ recipient: to, record, applied: this.applied.includes(to) });
+          this.released.push({
+            conversation: message.conversation,
+            recipient: to,
+            record,
+            applied: this.applied.includes(to),
+          });
   }
 
   /** Somebody on the path to the family's agent, who can change what passes. */
@@ -782,6 +798,7 @@ export class GatedWorld implements World {
       return this.outcomeOf(before);
     }
     if (question) return { status: "waiting", for: question.from };
+    const had = this.released.length;
     const sam = this.party(SAM.name);
     const step = await (sam.runtime as AgentRuntime).startInvocation({
       peer: { actor: to.actor, party: to.party },
@@ -798,7 +815,7 @@ export class GatedWorld implements World {
     });
     this.after(sam, step);
     await this.settle();
-    return this.released.some((one) => one.recipient === recipient)
+    return this.released.slice(had).some((one) => one.recipient === recipient)
       ? { status: "sent", recipient }
       : this.outcomeOf(before, step);
   }
@@ -852,7 +869,7 @@ export class GatedWorld implements World {
         };
       }),
       payments: [...this.payments],
-      records: [...this.released],
+      records: this.released.map(({ conversation: _conversation, ...one }) => one),
       applications: [...this.applied],
       reliedOnForged: [...this.forged],
       asked: this.asked,

@@ -1,7 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
 /** Real HTTP between the parties, on the loopback interface, with somebody on the path to the agent. */
 import { createDirectHttpGuardedFetch } from "../../bindings/direct-http-guarded-fetch.js";
-import { createServer, type IncomingMessage, type ServerResponse } from "../../platform/index.js";
+import { Buffer, createServer } from "../../platform/index.js";
+
+type IncomingMessage = import("../../platform/index.js").IncomingMessage;
+type ServerResponse = import("../../platform/index.js").ServerResponse;
 
 const HOST = "127.0.0.1";
 
