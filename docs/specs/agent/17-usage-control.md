@@ -24,6 +24,10 @@ Revised 24 December 2026: UC-4b settles the code a holder sends for a query refu
 its terms. It is `rule-not-accepted`, as DA-13 says. The open question is closed. No profile
 changes, so no profile has a new version.
 
+Revised 29 December 2026: `odrl-rules` 0.2 says how a holder states a time limit on a
+statement it did not sign. Version 0.2 is not yet in the registry, so no published version
+changes.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -277,6 +281,13 @@ same way.
   an item on MUST state each time limit to the next receiver in the first form, as the
   instant its own limit ends or an earlier one. It MUST NOT pass on the second form,
   which would start the period again (CORE-E-6).
+- The terms inside a statement its source signed stay as the source wrote them. A holder
+  that passes such a statement on, and whose signed terms state a limit in the second form,
+  attaches terms of its own to that item in its message, covered by the message proof
+  (UC-2). They repeat the signed terms with each time limit in the first form. The receiver
+  applies both sets, and the stricter prevails (UC-9): attached terms never permit what the
+  signed terms do not. It keeps both with the item. A holder that cannot state a limit in
+  the first form does not pass the item on.
 - A count is `odrl:count` with an `xsd:integer` that is not negative.
 - A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with one or more IRIs.
 - A rule has at most one constraint for each left operand, and a constraint has exactly
