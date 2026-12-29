@@ -5068,6 +5068,52 @@ it("keeps a plan's approval when a second request has the same digest", async ()
   f.b.close();
 });
 
+it("expires a plan's approval before asking again for the same digest", async () => {
+  const f = await fixture(quote, undefined, false, true, false, {
+    askStep: true,
+    onAgreement: planWithApproval(),
+  });
+  const a = f.a;
+  const received = await a.receive((await f.approveAccept()).wire);
+  const ask = required(received.pendingApproval);
+  const original = required(a["state"].pending[ask.actionDigest]);
+  const { plan } = original.continuation as unknown as {
+    plan: Parameters<AgentRuntime["sendMessage"]>[1];
+  };
+  const end = required(a["questionEnd"](original).end);
+  f.advance(Date.parse(end) - f.now().getTime());
+
+  expect(await a.sendMessage(f.conversation, plan)).toMatchObject({
+    disposition: "pending-approval",
+    pendingApproval: ask,
+    outbound: [],
+  });
+  const fresh = required(a["state"].pending[ask.actionDigest]);
+  expect(fresh.createdAt).toBe(end);
+  expect(fresh.continuation).not.toHaveProperty("after");
+  const answer = await a.submitApproval(
+    await f.cast.approval(offeror.name, ask.actionDigest, f.conversation),
+  );
+  expect(answer.outbound.map((o) => o.kind)).toEqual(["invoke"]);
+  expect((await a.recover()).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
+  expect(f.execute).not.toHaveBeenCalled();
+  const lifecycle = required(f.stores.get(offeror.name))
+    .ledger.entries()
+    .map(({ record }) => record)
+    .filter(
+      (record) =>
+        record.actionDigest === ask.actionDigest &&
+        (record.type === "question-dropped" || record.type === "approval-requested"),
+    );
+  expect(lifecycle).toMatchObject([
+    { type: "approval-requested" },
+    { type: "question-dropped", reason: "expired" },
+    { type: "approval-requested" },
+  ]);
+  a.close();
+  f.b.close();
+});
+
 it("finishes a plan that closes its exchange across every saved prefix", async () => {
   let ran = false;
   const f = await fixture(quote, undefined, false, true, true, {

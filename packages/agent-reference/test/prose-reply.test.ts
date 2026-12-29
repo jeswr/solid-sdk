@@ -3082,6 +3082,7 @@ it.each([
   ["agreement plan", "direct approval with continuation"],
   ["agreement plan", "direct refusal with continuation"],
   ["agreement plan", "direct crash with continuation"],
+  ["agreement plan", "direct first save fails with continuation"],
   ["agreement plan", "lookup with continuation"],
   ["agreement plan", "lookup expired with continuation"],
   ["agreement plan", "sealing with continuation"],
@@ -3418,6 +3419,7 @@ it.each([
     runtime = await f.make(options);
   };
   const directCrash = after === "direct crash with continuation";
+  const firstSaveFails = after === "direct first save fails with continuation";
   const directRefusal = after === "direct refusal with continuation";
   if (directRefusal) {
     runtime["persist"]();
@@ -3429,7 +3431,29 @@ it.each([
     ).mockReturnValue(actionPurpose);
   }
   if (directCrash) await crashOnPublication(() => runtime.submitApproval(approval));
-  let result = directCrash ? await runtime.recover() : await runtime.submitApproval(approval);
+  if (firstSaveFails) {
+    const failure = new Error("state store unavailable");
+    const saving = vi.spyOn(f.store, "save").mockImplementationOnce((state) => {
+      expect(
+        Object.keys(state.domain).filter((key) => key.startsWith("_agreementWait:")),
+      ).toHaveLength(1);
+      throw failure;
+    });
+    await expect(runtime.submitApproval(approval)).rejects.toBe(failure);
+    saving.mockRestore();
+    const keys = Object.keys(runtime["state"].domain);
+    expect(keys.filter((key) => key.startsWith("_agreementWait:"))).toHaveLength(1);
+    expect(keys.filter((key) => key.startsWith("_agreementAfter:"))).toEqual([]);
+    expect(
+      runtime
+        .outboxMessages(conversation)
+        .filter((o) => o.kind === "invoke" || o.kind === "deliver"),
+    ).toEqual([]);
+  }
+  let result =
+    directCrash || firstSaveFails
+      ? await runtime.recover()
+      : await runtime.submitApproval(approval);
   if (asksAgain) {
     expect(result.outbound.map((o) => o.kind)).toEqual(["deliver"]);
     const second = required(result.pendingApproval);
@@ -3471,7 +3495,11 @@ it.each([
     if (continuation) {
       const ended = after === "ended with continuation";
       expect(result.outbound.filter((o) => o.kind !== "receipt").map((o) => o.kind)).toEqual(
-        ended ? [] : after === "direct with continuation" ? ["deliver", "invoke"] : ["invoke"],
+        ended
+          ? []
+          : after === "direct with continuation" || firstSaveFails
+            ? ["deliver", "invoke"]
+            : ["invoke"],
       );
       if (ended)
         expect(f.ledger.entries().map((e) => e.record)).toContainEqual(

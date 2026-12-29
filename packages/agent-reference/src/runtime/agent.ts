@@ -17275,14 +17275,19 @@ export class AgentRuntime {
     paymentBudget?: PaymentTaskBudget,
   ) {
     const digest = actionDigest(intent);
-    const previous = this.state.pending[digest];
-    if (previous && this.savedPlanQuestion(previous)) {
-      this.approvalQuestions.delete(digest);
-      this.takeNamedApprovalQuestion(digest);
-      const pending = { actionDigest: digest, intent: previous.intent };
-      if (this.publishingStep?.run) this.publishingStep.run.pending ??= pending;
-      return pending;
+    const existing = this.state.pending[digest];
+    if (existing && this.savedPlanQuestion(existing)) {
+      const { end } = this.questionEnd(existing);
+      if (!end || instantBefore(this.now(), end)) {
+        this.approvalQuestions.delete(digest);
+        this.takeNamedApprovalQuestion(digest);
+        const pending = { actionDigest: digest, intent: existing.intent };
+        if (this.publishingStep?.run) this.publishingStep.run.pending ??= pending;
+        return pending;
+      }
+      this.dropQuestions("expired", existing.conversation, true, digest);
     }
+    const previous = this.state.pending[digest];
     const releaseBinding = snapshotApprovalRelease(
       intent,
       continuation,
@@ -18642,7 +18647,7 @@ export class AgentRuntime {
         };
         if (durable) {
           this.waitForAgreement(message, opts);
-          this.persist();
+          this.writing(() => this.persist());
           this.publishingStep = step;
           staged = true;
         }
