@@ -53,7 +53,7 @@ const pins = new Map<string, readonly [read: () => ReturnType<typeof packageFile
 export class DocumentError extends Error {
   constructor(
     readonly detail: string,
-    readonly reason: "malformed" | "bounds-exceeded" = "malformed",
+    readonly reason: "malformed" | "bounds-exceeded" | "evidence-invalid" = "malformed",
   ) {
     super(detail);
   }

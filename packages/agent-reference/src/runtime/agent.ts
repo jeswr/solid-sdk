@@ -433,11 +433,14 @@ import {
   inspectMessagePacket,
   isMessagePacket,
   type MessagePacket,
+  messageJwsVersion,
+  messageProofOptions,
   nativeDocumentLimits,
   packetDocumentDigest,
   readHeldMessagePacket,
   rememberMessagePacket,
   verifyMessagePacket,
+  writeMessagePacket,
 } from "../wire/message-packet.js";
 import {
   liftPaymentObjects,
@@ -537,6 +540,8 @@ export interface AgentRuntimeOptions {
   readonly emailChallengeNonce?: () => string;
   readonly limits?: Partial<PilotLimits>;
   readonly messageLifetimeMs?: number;
+  /** Prefer a payload-free message proof when the selected profile is jws 0.2. */
+  readonly omitJwsPayload?: boolean;
   readonly bindings?: readonly { id: string; endpoint?: string }[];
   readonly conformance?: readonly DescriptionClaim[];
   /** Host-provided claims from a description. Runtime capabilities are derived locally. */
@@ -2250,6 +2255,7 @@ export class AgentRuntime {
               record?.direction === "out" ? record.jws : undefined,
               rt.trust,
               rt.now(),
+              options.gates,
             )
           : inspectMessagePacket(entry.wire));
         if (message) rt.inbound.stageCredentials(message)();
@@ -2265,8 +2271,8 @@ export class AgentRuntime {
     let legacyDecisions: ReturnType<AgentRuntime["legacyCredentialDecisions"]> | undefined;
     for (const [id, record] of Object.entries(rt.state.recordMessages)) {
       const read = await (recordedMessages
-        ? recordedMessages.read(record.jws, rt.trust, rt.now())
-        : verifyRecordedMessage(record.jws, rt.trust, rt.now()));
+        ? recordedMessages.read(record.jws, rt.trust, rt.now(), options.gates)
+        : rt.verifyRecordedProof(record.jws));
       if (!read) continue;
       rt.retainedMessageViews.set(id, read.message);
       const remember = rt.inbound.stageCredentials(read.message);
@@ -3354,7 +3360,7 @@ export class AgentRuntime {
             ? entry.wire.jws
             : undefined;
         if (!proof) continue;
-        const read = await verifyRecordedMessage(proof, this.trust, entry.createdAt);
+        const read = await this.verifyRecordedProof(proof, entry.createdAt);
         if (!read || !localKeys.some(({ kid }) => kid === read.pinned.kid)) continue;
         if (!this.principalMatches(read.message.from.actor, read.message.from.onBehalfOf))
           throw new Error(
@@ -3786,7 +3792,7 @@ export class AgentRuntime {
     const retained = this.state.recordMessages[id];
     if (!retained || retained.direction !== "in" || this.state.seen[id]?.disposition !== "accepted")
       throw new TypeError("No admitted provider order");
-    const message = (await verifyRecordedMessage(retained.jws, this.trust, this.now()))?.message;
+    const message = (await this.verifyRecordedProof(retained.jws))?.message;
     if (
       message?.kind !== "invoke" ||
       message.body.operation.id !== "urn:op:payment" ||
@@ -3809,6 +3815,7 @@ export class AgentRuntime {
         this.options.gates?.agreementCredential,
         message.configuration === alternativeWireId("commitments-agreement-credential"),
         this.statusAnswers ? statusMandateSchema : undefined,
+        this.options.gates,
       ))
     )
       throw new TypeError("Payment agreement proofs or acceptance authority do not verify");
@@ -4040,8 +4047,21 @@ export class AgentRuntime {
       if (checked.outcome !== "go") return refuse(checked.reason);
       const unknown = await this.outbound.webIdRecipient(to.actor, configuration, id);
       if (unknown) return refuse(unknown);
-      const jws = await signCompact(key, TYP.message, message);
-      if (Buffer.byteLength(jws) > this.limits.maxEnvelopeBytes) return refuse("bounds-exceeded");
+      const jwsVersion = messageJwsVersion(configuration, this.options.gates);
+      const wire: WireMessage =
+        jwsVersion === "0.1"
+          ? { format: "awp-jws-compact/0.1", jws: await signCompact(key, TYP.message, message) }
+          : await writeMessagePacket(MessageNode.toNode(message), {
+              suite: "jws",
+              jwsVersion,
+              key,
+              created: at,
+              verificationMethod: `urn:awp:key:${key.kid}`,
+              limits: nativeDocumentLimits(this.limits),
+              omitJwsPayload: this.options.omitJwsPayload,
+            });
+      if (!isMessagePacket(wire) && Buffer.byteLength(wire.jws) > this.limits.maxEnvelopeBytes)
+        return refuse("bounds-exceeded");
       const entry: OutboxEntry = {
         id,
         conversation: message.conversation,
@@ -4049,7 +4069,7 @@ export class AgentRuntime {
         toActor: to.actor,
         createdAt: at,
         message,
-        wire: { format: "awp-jws-compact/0.1", jws },
+        wire,
         authorities: "authorities" in checked ? checked.authorities : [],
         namedApproval: {
           actionDigest: pending.actionDigest,
@@ -4227,14 +4247,9 @@ export class AgentRuntime {
   /** Verify one of this agent's own outbound envelopes (pre-send self-check). */
   async selfCheck(wire: WireMessage): Promise<{ ok: boolean; detail: string }> {
     if (isMessagePacket(wire)) {
-      const declared = documentConfiguration(wire);
-      const cfg = configurationById(declared.configuration);
-      const suite =
-        cfg?.integrity.status === "selected" && cfg.integrity.mechanism === "data-integrity"
-          ? "data-integrity"
-          : "jws";
+      const declared = documentConfiguration(wire, this.options.gates);
       const checked = await verifyMessagePacket(wire, {
-        suite,
+        ...messageProofOptions(declared.configuration, this.options.gates),
         unsigned: !declared.signed,
         resolve: (id) =>
           this.ownVerificationKey(id.replace(/^urn:awp:key:/, ""), digestBytes(wire.jsonld)),
@@ -4251,6 +4266,14 @@ export class AgentRuntime {
       allowedAlgs: ["EdDSA", "ES256"],
       limits: this.limits,
     });
+    if (v.outcome === "valid") {
+      const configuration = (v.payload as { configuration?: unknown } | null)?.configuration;
+      if (
+        typeof configuration === "string" &&
+        messageJwsVersion(configuration, this.options.gates) !== "0.1"
+      )
+        return { ok: false, detail: "configuration requires a signed JSON-LD document" };
+    }
     return v.outcome === "valid"
       ? { ok: true, detail: `signed by own key ${v.kid}` }
       : { ok: false, detail: v.detail };
@@ -4275,13 +4298,9 @@ export class AgentRuntime {
     return {
       verifyOwnEnvelope: async (jws) => {
         if (isMessagePacket(jws)) {
-          const cfg = configurationById(documentConfiguration(jws).configuration);
-          const suite =
-            cfg?.integrity.status === "selected" && cfg.integrity.mechanism === "data-integrity"
-              ? "data-integrity"
-              : "jws";
+          const { configuration } = documentConfiguration(jws, this.options.gates);
           const checked = await verifyMessagePacket(jws, {
-            suite,
+            ...messageProofOptions(configuration, this.options.gates),
             resolve: (id) =>
               this.ownVerificationKey(id.replace(/^urn:awp:key:/, ""), digestBytes(jws.jsonld)),
           });
@@ -4307,6 +4326,8 @@ export class AgentRuntime {
           return { ok: false, detail: `not signed by this agent: ${v.detail}` };
         const checked = validateMessage(v.payload);
         if (!checked.ok) return { ok: false, detail: "payload is not a valid message" };
+        if (messageJwsVersion(checked.message.configuration, this.options.gates) !== "0.1")
+          return { ok: false, detail: "configuration requires a signed JSON-LD document" };
         const audience = checked.message.to?.actor;
         return audience
           ? {
@@ -4817,11 +4838,7 @@ export class AgentRuntime {
             pointer,
             conversation,
             state: conv,
-            delivery: await verifyRecordedMessage(
-              this.state.recordMessages[delivery]!.jws,
-              this.trust,
-              this.now(),
-            ),
+            delivery: await this.verifyRecordedProof(this.state.recordMessages[delivery]!.jws),
             expired,
             status: response?.status ?? 0,
             receiptValid: response?.receiptValid ?? false,
@@ -7631,6 +7648,7 @@ export class AgentRuntime {
       if (
         proofDigest !== digest &&
         retained.envelopeDigest !== digest &&
+        this.state.seen[id]?.wireDigest !== digest &&
         !(isMessagePacket(wire) && digestBytes(wire.jsonld) === digest) &&
         !(
           (retained.direction === "out" || retained.credentialsAdmitted) &&
@@ -7651,20 +7669,29 @@ export class AgentRuntime {
     return at;
   }
 
+  private verifyRecordedProof(
+    proof: string,
+    at = this.now(),
+    ownKey?: (kid: string) => PinnedKey | undefined,
+  ) {
+    return verifyRecordedMessage(proof, this.trust, at, ownKey, this.options.gates);
+  }
+
   private readRecordMessage(jws: string) {
-    return verifyRecordedMessage(jws, this.trust, this.now(), (kid) => {
+    const ownKey = (kid: string) => {
       const key = [...this.keysByAlg.values()].find((value) => value.kid === kid);
       return key && this.identity.party
         ? {
             kid,
             alg: key.alg,
             publicJwk: key.publicJwk,
-            role: "actor",
+            role: "actor" as const,
             subject: this.identity.actor,
             party: this.identity.party,
           }
         : undefined;
-    });
+    };
+    return this.verifyRecordedProof(jws, this.now(), ownKey);
   }
 
   private async rangeCredential(jws: string, feeOnly = true): Promise<string | undefined> {
@@ -9135,7 +9162,7 @@ export class AgentRuntime {
     const at = this.now();
     try {
       this.carriage = isMessagePacket(wire)
-        ? documentConfiguration(wire).configuration
+        ? documentConfiguration(wire, this.options.gates).configuration
         : peekWire(wire)?.configuration;
     } catch {
       this.carriage = undefined;
@@ -18790,6 +18817,7 @@ export class AgentRuntime {
     const waitFailure = recheckBindings(message);
     if (waitFailure) refuseBinding(waitFailure);
     const signing = cfg.integrity;
+    const jwsVersion = messageJwsVersion(configuration, this.options.gates);
     if (opts.compactJws && (anonymousRequester || suite !== "jws"))
       throw new MessageReleaseError(
         this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
@@ -19039,7 +19067,7 @@ export class AgentRuntime {
       finish: (entry: OutboxEntry, release: PreparedPublication) => T,
       pointers?: ReadonlyMap<string, EvidenceItem>,
     ): Promise<T> => {
-      if (opts.compactJws && pointers)
+      if (opts.compactJws && jwsVersion === "0.1" && pointers)
         throw new MessageReleaseError(
           this.result("rejected", { reason: "unsupported-configuration", outbound: [] }),
         );
@@ -19070,7 +19098,7 @@ export class AgentRuntime {
       }
       const replyState = checkReplyTransition();
       let compact: WireMessage | undefined;
-      if (opts.compactJws) {
+      if (opts.compactJws && jwsVersion === "0.1") {
         const key = this.keysByAlg.get(signing.alg);
         if (!key) throw new Error(`no actor key for ${signing.alg}`);
         const jws = await signCompact(key, TYP.message, message);
@@ -19122,6 +19150,8 @@ export class AgentRuntime {
         if (!key) throw new Error(`no actor key for ${signing.alg}`);
         const signed = await signDocument(prepared.document, {
           suite,
+          jwsVersion,
+          omitJwsPayload: this.options.omitJwsPayload,
           key,
           verificationMethod: "urn:awp:key:" + key.kid,
           created: message.createdAt,

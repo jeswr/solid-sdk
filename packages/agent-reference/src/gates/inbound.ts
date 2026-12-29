@@ -89,7 +89,11 @@ import {
   declaredSender,
   documentConfiguration,
   isMessagePacket,
+  messageJwsVersion,
+  messageProofOptions,
+  messageProofReplayDigest,
   nativeDocumentLimits,
+  packetDocumentDigest,
   verifyMessagePacket,
 } from "../wire/message-packet.js";
 import {
@@ -749,7 +753,11 @@ export class InboundGate {
   /** Digest bounded wire bytes for exact redelivery budgeting and refusal audits. */
   replayDigest(wire: unknown): string | undefined {
     if (this.wireBounds(wire)) return undefined;
-    if (isMessagePacket(wire)) return digestOf([wire.jsonld, wire.attachments]);
+    if (isMessagePacket(wire))
+      return (
+        messageProofReplayDigest(wire, nativeDocumentLimits(this.deps.limits), this.deps.gate) ??
+        digestOf([wire.jsonld, wire.attachments])
+      );
     if (!wire || typeof wire !== "object") return undefined;
     const { format, jws, payload } = wire as Record<string, unknown>;
     const bytes =
@@ -769,18 +777,13 @@ export class InboundGate {
     if (isMessagePacket(wire)) {
       let configuration: string;
       try {
-        configuration = documentConfiguration(wire).configuration;
+        configuration = documentConfiguration(wire, this.deps.gate).configuration;
       } catch {
         return false;
       }
-      const config = configurationById(configuration);
-      const suite =
-        config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
-          ? "data-integrity"
-          : "jws";
       return (
         await verifyMessagePacket(wire, {
-          suite,
+          ...messageProofOptions(configuration, this.deps.gate),
           resolve,
           limits: nativeDocumentLimits(limits),
         })
@@ -871,21 +874,18 @@ export class InboundGate {
     if (isMessagePacket(wire)) {
       let declared: ReturnType<typeof documentConfiguration>;
       try {
-        declared = documentConfiguration(wire);
+        declared = documentConfiguration(wire, this.deps.gate);
       } catch (error) {
         const refused = refusal(error);
         return refused.reason === "bounds-exceeded"
           ? refused
           : { ok: false, reason: "malformed", detail: "invalid-rdf-document" };
       }
-      const config = configurationById(declared.configuration);
-      const suite =
-        config?.integrity.status === "selected" && config.integrity.mechanism === "data-integrity"
-          ? "data-integrity"
-          : "jws";
+      const profile = messageProofOptions(declared.configuration, this.deps.gate);
+      const { suite, jwsVersion } = profile;
       const verify = (resolve: (id: string) => PinnedKey | undefined) =>
         verifyMessagePacket(wire, {
-          suite,
+          ...profile,
           resolve,
           unsigned: !declared.signed,
           limits: nativeDocumentLimits(limits),
@@ -917,7 +917,16 @@ export class InboundGate {
         fetched = webId?.key;
         // A new item is judged now, after the lookup; one received before, at its receipt (ID-5).
         if (fetched) checkedAt = this.deps.now();
-        const keyAt = this.deps.trust.receiptTime(digestBytes(wire.jsonld), checkedAt, fetched);
+        const receipt = messageProofReplayDigest(
+          wire,
+          nativeDocumentLimits(limits),
+          this.deps.gate,
+        );
+        const keyAt = this.deps.trust.receiptTime(
+          receipt ?? digestBytes(wire.jsonld),
+          checkedAt,
+          fetched,
+        );
         const actorKey = this.deps.trust.actorResolver(keyAt, () => fetched);
         resolve = (id) => {
           const kid = id.replace(/^urn:awp:key:/, "");
@@ -962,7 +971,10 @@ export class InboundGate {
       }
       verification = {
         type: "verification",
-        protectedObject: digestBytes(wire.jsonld),
+        protectedObject:
+          pinned && suite === "jws" && jwsVersion === "0.2"
+            ? await packetDocumentDigest(wire, suite)
+            : digestBytes(wire.jsonld),
         property: pinned ? "integrity-and-key-attribution" : "none-unsigned",
         mechanism: pinned
           ? `${suite}${fetched ? " with resolved identity document discovery" : ""}`
@@ -1106,6 +1118,8 @@ export class InboundGate {
     if (unsupported && (!signedBy || sender.actor !== signedBy.subject))
       return fail("unsupported-configuration", unsupported);
     if (signedBy) {
+      if (!graphMessage && messageJwsVersion(msg.configuration, this.deps.gate) !== "0.1")
+        return fail("configuration-mismatch", "configuration requires a signed JSON-LD document");
       if (sender.actor !== signedBy.subject) {
         return fail(
           "sender-key-mismatch",
