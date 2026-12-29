@@ -799,7 +799,13 @@ describe("what a lookup remembers", () => {
     const conflict = "indeterminate indeterminate-policy";
     expect(brief(await resolver.resolve({ ...mortgage, askAgain: true }))).toBe(conflict);
     world.web.outage(WEB.root, "down");
-    expect(brief(await resolver.resolve(mortgage))).toBe(conflict);
+    const result = await resolver.resolve({ ...mortgage, askAgain: true });
+    expect(brief(result)).toBe(conflict);
+    expect(result.attempted?.authority.path.at(-1)).toMatchObject({
+      at: WEB.root,
+      says: "unreachable",
+    });
+    expect(result.reused).toEqual({ verifiedAt: START, lookup: "down" });
   });
 
   it("keeps the wider answer when the overlapping reply was signed earlier", async () => {
@@ -849,20 +855,31 @@ describe("what a lookup remembers", () => {
     }
   });
 
-  it("ends the newer independent answer when only the older one is still served", async () => {
+  it("accepts a served-again answer until a signed refusal ends it", async () => {
     const world = await TrustWorld.create();
     const purposes = [PURPOSE, savings];
     world.accept(acceptedRoot({ purposes }));
     await world.says("root", "register", { purposes });
     const other = world.reply("register", "bank", { purposes: [savings] });
     world.pass(1);
-    await world.web.reply(WEB.bank, other, world.reply("register", "bank"));
+    const original = world.reply("register", "bank");
+    await world.web.reply(WEB.bank, other, original);
     const resolver = world.resolver();
     const mortgage = world.ask("bank");
     expect(brief(await resolver.resolve(mortgage))).toBe("pass");
     await world.web.reply(WEB.bank, other);
     expect(brief(await resolver.resolve(world.ask("bank", { purpose: savings })))).toBe("pass");
     world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(mortgage))).toBe("indeterminate lookup-failed");
+    world.web.outage(WEB.root, undefined);
+    await world.web.reply(WEB.bank, other, original);
+    expect(brief(await resolver.resolve(mortgage))).toBe("pass");
+    world.pass(1);
+    await world.says("register", "bank", { status: "withdrawn" });
+    expect(brief(await resolver.resolve({ ...mortgage, askAgain: true }))).toBe(
+      "fail source-not-authoritative",
+    );
+    await world.web.reply(WEB.bank, other, original);
     expect(brief(await resolver.resolve(mortgage))).toBe("indeterminate lookup-failed");
   });
 
@@ -887,6 +904,28 @@ describe("what a lookup remembers", () => {
     expect(brief(replay)).toBe("indeterminate lookup-failed");
     world.web.outage(WEB.root, "down");
     expect(brief(await resolver.resolve(dropped))).toBe("indeterminate lookup-failed");
+  });
+
+  it("prefers a direct answer only where it bears on the question", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ purposes: [PURPOSE, savings] }));
+    const direct = world.reply("root", "bank", { purposes: [savings] });
+    world.pass(1);
+    await world.web.reply(WEB.bank, direct, world.reply("root", "register"));
+    const resolver = world.resolver();
+    const mortgage = await resolver.resolve(world.ask("bank"));
+    expect(brief(mortgage)).toBe("pass");
+    expect(mortgage.authority.path.at(-1)?.at).toBe(WEB.register);
+    const saving = await resolver.resolve(world.ask("bank", { purpose: savings }));
+    expect(brief(saving)).toBe("pass");
+    expect(saving.authority.path.at(-1)?.at).toBe(WEB.root);
+    await world.web.reply(
+      WEB.bank,
+      direct,
+      world.reply("root", "register", { purposes: [savings], signedAt: later(START, -1) }),
+    );
+    const both = await resolver.resolve(world.ask("bank", { purpose: savings, askAgain: true }));
+    expect(both.authority.path.at(-1)).toMatchObject({ at: WEB.root, says: "authorized" });
   });
 
   it("keeps independent delegations when a second register starts answering", async () => {
@@ -938,6 +977,28 @@ describe("what a lookup remembers", () => {
     expect(brief(await resolver.resolve(world.ask("robin")))).toBe("pass");
     world.web.outage(WEB.root, "down");
     expect(brief(await resolver.resolve(bank))).toBe("indeterminate lookup-failed");
+  });
+
+  it("ends the register's own key when Robin's delegation replaces it", async () => {
+    const world = await TrustWorld.create();
+    world.set({ domain: { reuseInOutage: true } });
+    const resolver = world.resolver();
+    const register = world.ask("bank", {
+      party: WEB.register,
+      identifier: WEB.register,
+      kid: world.key("register").kid,
+    });
+    await world.web.reply(WEB.register, world.reply("root", "register"));
+    expect(brief(await resolver.resolve(register))).toBe("pass");
+    world.pass(1);
+    const replacement = world.key("new");
+    await world.web.reply(WEB.robin, world.reply("root", "register", { keys: [replacement] }));
+    await world.web.reply(WEB.robin, world.reply("register", "robin", { by: replacement }));
+    expect(brief(await resolver.resolve(world.ask("robin")))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(register))).toBe("indeterminate lookup-failed");
+    world.web.outage(WEB.root, undefined);
+    expect(brief(await resolver.resolve(register))).toBe("indeterminate lookup-failed");
   });
 
   it("reuses the bank's answer when the root signs the same delegation afresh for Robin", async () => {
@@ -1187,7 +1248,7 @@ describe("what a lookup remembers", () => {
     );
   });
 
-  it("does not reuse a route after a conflicting answer was seen during refresh", async () => {
+  it("remembers two newer conflicting replies for the authority question", async () => {
     const world = await TrustWorld.create();
     const resolver = world.resolver();
     const question = world.ask("bank");
@@ -1196,13 +1257,43 @@ describe("what a lookup remembers", () => {
     await world.web.reply(
       WEB.bank,
       world.reply("register", "bank"),
-      world.reply("register", "bank", { keys: [world.key("new")] }),
+      world.reply("register", "bank", { keys: [world.key("new")], expiresAt: later(START, 30) }),
     );
     expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
       "indeterminate indeterminate-policy",
     );
     world.web.outage(WEB.root, "down");
+    // TA-8: the unresolved conflict takes precedence over the earlier pass.
+    const conflict = await resolver.resolve(question);
+    expect(brief(conflict)).toBe("indeterminate indeterminate-policy");
+    expect(conflict.reuseUntil).toBe(later(START, 30));
+    expect(brief(await resolver.resolve(world.ask("bankAgent")))).toBe(brief(conflict));
+    world.pass(29);
     expect(brief(await resolver.resolve(question))).toBe("indeterminate lookup-failed");
+  });
+
+  it("asks again after a first conflict and replaces it with a successful lookup", async () => {
+    const world = await TrustWorld.create();
+    const resolver = world.resolver(tightened({ reuseSeconds: 10 }));
+    const question = world.ask("bank");
+    await world.web.reply(
+      WEB.bank,
+      world.reply("register", "bank"),
+      world.reply("register", "bank", { keys: [world.key("new")] }),
+    );
+    expect(brief(await resolver.resolve(question))).toBe("indeterminate indeterminate-policy");
+    world.web.outage(WEB.root, "down");
+    const held = await resolver.resolve(question);
+    expect(brief(held)).toBe("indeterminate indeterminate-policy");
+    expect(held.reuseUntil).toBe(later(START, 10));
+    world.web.outage(WEB.root, undefined);
+    world.pass(1);
+    await world.says("register", "bank");
+    expect(brief(await resolver.resolve(question))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(world.ask("bankAgent")))).toBe(
+      "indeterminate lookup-failed",
+    );
   });
 
   it("does not revive a warm entry after its route is blocked and unblocked", async () => {

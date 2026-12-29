@@ -115,20 +115,18 @@ export class RootResolver {
     if (found.resolution.verdict === "pass" && kept?.found !== found)
       return overtaken(found.resolution);
     if (kept && found.notMade) {
-      if (kept.found.resolution.reason === "indeterminate-policy")
-        return this.#again(kept, question, now);
       const limited = found.notMade === "limited";
-      // TA-19: a limit never stops the use of a key that is already held. TA-8: an outage does,
-      // unless the domain profile says otherwise. No other route may stand in for the one down.
+      // TA-8: an unresolved authority question still decides. Reusing a key needs permission
+      // or a fetch limit (TA-19), and no other route may stand in for the one down.
       const root = kept.found.resolution.authority.root?.id;
       if (
-        (!found.downRoot || found.downRoot === root) &&
-        (limited || settings.domain?.reuseInOutage)
+        !root ||
+        ((!found.downRoot || found.downRoot === root) &&
+          (limited || settings.domain?.reuseInOutage))
       )
         return this.#again(kept, question, now, found);
     }
-    if (kept && found.resolution.verdict === "pass")
-      return this.#judge(kept, question, now, settings);
+    if (kept?.found === found) return this.#judge(kept, question, now, settings);
     return structuredClone(await this.#decide(found, question, now, settings));
   }
 
@@ -141,8 +139,6 @@ export class RootResolver {
     const settings = this.#current();
     const { verifiedAt, until } = held;
     const judgement = await this.#judge(held, question, at, settings);
-    if (judgement.reason === "indeterminate-policy")
-      return structuredClone({ ...judgement, checkedAt: at });
     if (judgement.reason === "lookup-failed" || judgement.reason === "prohibited") return judgement;
     const lookup = attempted?.notMade;
     const refresh = attempted?.resolution;

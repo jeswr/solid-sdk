@@ -42,6 +42,10 @@ export async function lookUp(question: RootQuestion, context: LookupContext): Pr
   const found = { news, ...(downRoot && { downRoot }) };
   if (authority.verdict !== "pass") {
     const { verdict, reason, notMade } = authority;
+    const expires =
+      reason === "indeterminate-policy"
+        ? earliest(...authority.path.map(({ expiresAt }) => expiresAt))
+        : undefined;
     return {
       ...found,
       backing,
@@ -52,6 +56,7 @@ export async function lookUp(question: RootQuestion, context: LookupContext): Pr
         ...(reason && { reason }),
         authority: authorityAnswer(authority, question),
         checkedAt: at,
+        ...(expires && { expires }),
       },
     };
   }

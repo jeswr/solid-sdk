@@ -342,11 +342,13 @@ export async function verifyRegisterChain(
       news.push(...words);
 
       // The issuer's word about the party itself goes before its word about who else to ask.
-      const direct = replies.filter(({ about }) => about === question.party);
-      const bearing = (direct.length ? direct : replies).filter((reply) => bears(reply, question));
+      const relevant = replies.filter((reply) => bears(reply, question));
+      const direct = relevant.filter(({ about }) => about === question.party);
+      const bearing = direct.length ? direct : relevant;
       if (!bearing.length) {
-        if (direct.length) {
-          for (const reply of direct) step(asked, "reply", "outside-scope", evidenceOf(reply));
+        const outside = replies.filter(({ about }) => about === question.party);
+        if (outside.length) {
+          for (const reply of outside) step(asked, "reply", "outside-scope", evidenceOf(reply));
           return end("refused", "fail", "source-not-authoritative");
         }
         // One that is not current may be all that the issuer had to say about this.
@@ -402,6 +404,9 @@ export async function verifyRegisterChain(
         key: STANDING,
       };
       backing.push(delegation);
+      const listed = currentKeys(reply, at).filter(({ kid }) => !vetoed(about, kid));
+      if (answer && question.role !== "actor" && listed.some(({ kid }) => kid === question.kid))
+        backing.push({ ...delegation, key: question.kid });
       // Losing even one claim of one purpose ends the entire reply, including on first sight.
       if (
         stillBacked(backing, words) !== backing ||
@@ -412,7 +417,6 @@ export async function verifyRegisterChain(
       }
       step(asked, "reply", answer ? "authorized" : "delegates", facts);
       rootKey ??= usable.find(({ kid }) => kid === reply.signedBy);
-      const listed = currentKeys(reply, at).filter(({ kid }) => !vetoed(about, kid));
       expires = earliest(expires, reply.expiresAt, rootKey?.validUntil);
       if (answer)
         return {

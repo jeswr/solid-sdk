@@ -107,9 +107,7 @@ export class RootCache {
         ({ kind, says }) => kind === "document" && says !== "unreachable",
       );
     const documents = steps(found);
-    const conflicts = found.resolution.authority.path.filter(
-      ({ says }) => says === "contradictory",
-    );
+    // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
     const missing = (issuer: Iri, digest: Digest) =>
       pending.served.get(issuer)?.includes(digest) === false;
     for (const other of this.#pending) {
@@ -139,17 +137,6 @@ export class RootCache {
           ))
       ) {
         this.#entries.delete(name);
-      } else if (
-        entry.names.authority === pending.names.authority &&
-        conflicts.some(({ evidence }) => path.some((old) => old.evidence === evidence))
-      ) {
-        // A refresh found the held reply in conflict. Keep the verdict for this question
-        // only while both replies and the path to them are current.
-        let until = entry.until;
-        for (const { expiresAt } of found.resolution.authority.path) {
-          if (expiresAt && instantBefore(expiresAt, until)) until = expiresAt;
-        }
-        this.#entries.set(name, { ...entry, found, until });
       }
     }
   }
@@ -158,7 +145,8 @@ export class RootCache {
     return this.#entries.size;
   }
 
-  get({ entry: name }: EntryNames, at: string, answers: SignedAnswers): Usable | undefined {
+  get(names: EntryNames, at: string, answers: SignedAnswers): Usable | undefined {
+    const name = this.#entries.has(names.authority) ? names.authority : names.entry;
     const entry = this.#entries.get(name);
     if (!entry) return undefined;
     // An entry covers all of its claims or none, so losing one ends it.
@@ -197,16 +185,21 @@ export class RootCache {
     { askAgainSeconds, reuseSeconds }: RootProfile,
   ): void {
     const { resolution } = found;
-    if (pending.stale || resolution.verdict !== "pass" || !resolution.expires) return;
+    if (pending.stale || !resolution.expires) return;
+    const { names } = pending;
+    // TA-8: a conflict replaces every answer to this authority question and always asks again.
+    const conflict = resolution.reason === "indeterminate-policy";
+    if (conflict) this.forget("authority", names, pending);
+    else this.#entries.delete(names.authority);
     const limit = later(at, reuseSeconds);
     const until = instantBefore(resolution.expires, limit) ? resolution.expires : limit;
-    const { names } = pending;
-    this.#entries.delete(names.entry);
-    this.#entries.set(names.entry, {
+    const name = conflict ? names.authority : names.entry;
+    this.#entries.delete(name);
+    this.#entries.set(name, {
       names,
       found,
       verifiedAt: at,
-      askAgainAt: later(at, askAgainSeconds),
+      askAgainAt: conflict ? at : later(at, askAgainSeconds),
       until,
     });
     // The oldest goes first. Losing an entry costs a lookup and never an answer.
@@ -216,10 +209,11 @@ export class RootCache {
     }
   }
 
-  /** An authenticated refusal ends every entry that rests on what it refused (TA-7). */
-  forget(part: "authority" | "identity", refused: EntryNames): void {
+  /** A refusal or conflict ends every entry that rests on the affected question (TA-7, TA-8). */
+  forget(part: "authority" | "identity", refused: EntryNames, except?: Pending): void {
     const same = ({ names }: { readonly names: EntryNames }) => names[part] === refused[part];
     for (const [name, entry] of this.#entries) if (same(entry)) this.#entries.delete(name);
-    for (const pending of this.#pending) if (same(pending)) pending.stale = true;
+    for (const pending of this.#pending)
+      if (pending !== except && same(pending)) pending.stale = true;
   }
 }
