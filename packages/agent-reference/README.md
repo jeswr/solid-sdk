@@ -276,7 +276,16 @@ offer that the agent accepts. This is an opt-in extension of this engine, not pa
 mandate profile, and an engine without it refuses such a mandate. The terms are read from the
 admitted offer that the `accept` names, never from the action's parameters. An offer over a limit
 is refused with `limit-exceeded` and nobody is asked; a term that is missing or in another unit
-never passes. The limits are checked again when a waiting or queued `accept` is released.
+never passes. The limits are checked again when a waiting or queued `accept` is released. A queued
+`accept` over a new limit stays in `undeliveredOutbound()`: the binding that sends it gets the
+refusal, and the record holds the stop. If a later mandate allows the terms and the offer is still
+valid, the `accept` can leave.
+
+The peer is told only `not-authorised`. `StepResult.peerReason` carries that code beside the owner's
+own `reason`, and a host must give a peer no other. There is one exception: under commitments 0.2,
+or for an offer that can be compensated, a successful `accept` carries the signed mandate as evidence
+of authority, so that peer can read the limits in it. Don't set a limit there that the peer may not
+learn.
 
 The payment, corroboration and pinned-list cases use distinct, signed local configuration
 identifiers. Their filename suffix `--baseline.json` is retained for artifact compatibility;

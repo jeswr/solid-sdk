@@ -108,7 +108,6 @@ export function protectedConversations(
     for (const o of Object.values(state.outbox))
       if (
         !o.handedOff &&
-        !o.ended &&
         !o.namedApproval &&
         !answeredOffers.has(o.id) &&
         !opts.acceptedExchanges?.has(o.id)

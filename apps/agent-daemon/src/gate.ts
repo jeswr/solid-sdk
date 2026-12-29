@@ -458,10 +458,12 @@ function savedRefusal(previous: StoredVerdict | undefined) {
 // Only the daemon's named own-list refusals carry detail into the content-free verdict.
 type GateStep = StepResult & { readonly ownListBlocked?: true };
 
-function inboundDecision(step: GateStep): Decision {
+export function inboundDecision(step: GateStep): Decision {
+  // The verdict goes back to the peer in a carriage receipt. The owner's reason is in the record.
+  const reason = step.peerReason ?? step.reason;
   switch (step.disposition) {
     case "accepted":
-      if (step.reason) return refused(reasonCode.safeParse(step.reason).data ?? "indeterminate");
+      if (reason) return refused(reasonCode.safeParse(reason).data ?? "indeterminate");
       if (step.admitted === true && step.messageId && step.conversation)
         return {
           outcome: "admitted",
@@ -475,7 +477,7 @@ function inboundDecision(step: GateStep): Decision {
     case "rejected":
       return {
         ...refused(
-          reasonCode.safeParse(step.reason).data ?? "indeterminate",
+          reasonCode.safeParse(reason).data ?? "indeterminate",
           step.ownListBlocked ? step.detail : undefined,
         ),
         ...(step.retryAfter !== undefined && { retryAfter: step.retryAfter }),

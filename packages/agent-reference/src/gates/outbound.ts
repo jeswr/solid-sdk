@@ -1487,6 +1487,19 @@ export class OutboundGate {
     }
   }
 
+  /** For the record: the offer whose terms met the mandate's limits, if any limits apply. */
+  private termsRead(subject: string): Partial<TraceEventInput> {
+    const mandate = this.accepted && this.deps.mandate();
+    const limited = [mandate?.autonomous, mandate?.withApproval].some((policy) =>
+      policy?.permissions?.some(
+        ({ termLimits }) => termLimits?.operation === this.accepted?.operation,
+      ),
+    );
+    if (!this.accepted || !mandate || !limited) return {};
+    this.recordSubject ??= attemptSubject("evaluate-release", subject);
+    return { recordSubject: { ...this.recordSubject, termsDigest: this.accepted.termsDigest } };
+  }
+
   /** Why an `accept` that was released before may not leave under the mandate's limits now. */
   acceptedTermRefusal(message: AnyMessage, operation: Iri | undefined) {
     if (message.kind !== "accept") return undefined;
@@ -2611,7 +2624,7 @@ export class OutboundGate {
               ? " A fresh signed answer says it is still in force."
               : ""
           }`,
-      ruleRef,
+      { ...ruleRef, ...this.termsRead(subject) },
     );
     // Each statement that goes with the action is put to the mandate too, by its own identifier.
     const passesOn = scope.action === "distribute";
