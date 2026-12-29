@@ -239,6 +239,7 @@ export interface InboundDeps {
   readonly record: (record: { readonly type: string }) => void;
   readonly gate: GateContext;
   readonly pendingContinuity?: () => import("../trust/roots/continuity.js").Continuity | undefined;
+  readonly checkRootLookup?: () => void;
   readonly rootQuestion?: RootQuestion;
   readonly mandates?: () => Record<Iri, SavedMandate> | undefined;
   /** Labels of admitted facts, shared with this agent's outbound gate. */
@@ -496,6 +497,7 @@ export class InboundGate {
             yield* fact.issuerAnswer.support ?? [];
           }
         },
+        deps.checkRootLookup,
       );
   }
 

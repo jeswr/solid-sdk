@@ -635,6 +635,8 @@ sender whose key changed can be held for the principal. The runtime saves the qu
 but the principal cannot answer a held sender yet (sst-ans.405).
 Ordinary approvals bind the recipient and key in the signed intent's `recipientKey`
 field, outside the application's parameters. Dispatch checks that binding again.
+`close()` ends the runtime like stopping the process, so a step still waiting for a trust-root
+lookup releases and commits nothing, and the next lookup after reopening reads the evidence again.
 
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the

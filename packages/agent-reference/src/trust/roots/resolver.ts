@@ -4,7 +4,7 @@
  * The trust roots of one principal at work (document 21): look up, remember, and use again within
  * the limits. Each principal gets a resolver of its own, so nothing is shared between two (TA-1).
  */
-import { digestBytes, digestOf } from "../../core/canonical.js";
+import { type Digest, digestOf } from "../../core/canonical.js";
 import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import { assessSourceRules } from "../../mechanisms/trust.js";
@@ -12,7 +12,13 @@ import { type TrustPolicy, vetoOf } from "../material.js";
 import { type AnswerInUse, SignedAnswers } from "../signed-answers.js";
 import { routesFor } from "./authority.js";
 import { namesOf, RootCache, type Usable } from "./cache.js";
-import { type Continuity, withVerified } from "./continuity.js";
+import {
+  type Continuity,
+  type FoundKey,
+  needsExplanation,
+  type VerifiedChange,
+  withVerified,
+} from "./continuity.js";
 import type { Dereferencer } from "./dereference.js";
 import type { AcceptedRoot, RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
@@ -43,6 +49,8 @@ export interface RetainedPath {
   readonly verifiedAt: string;
 }
 
+type PathEnd = "method-changed" | "route-changed";
+
 function routeIndex(routes: ReturnType<typeof routesFor>, entry: AcceptedRoot) {
   const acceptance = digestOf(entry);
   return routes.findIndex(({ root }) => digestOf(root) === acceptance);
@@ -53,9 +61,10 @@ export class RootResolver {
   readonly #answers = new SignedAnswers();
   readonly #profile: RootProfile;
   #scope?: string;
-  #unsavedEnds = false;
+  readonly #unsavedEnds = new Map<Digest, PathEnd>();
+  readonly #verifiedChanges = new WeakMap<RootResolution, ReadonlyMap<FoundKey, VerifiedChange>>();
   /** Only live facts can hold these references. A lookup can end an old path even after restart. */
-  readonly #ended = new WeakMap<RetainedPath, "method-changed" | "route-changed">();
+  readonly #ended = new WeakMap<RetainedPath, PathEnd>();
   constructor(
     private readonly options: RootResolverOptions,
     private readonly retained?: () => Iterable<{ result: RootResolution; retained: RetainedPath }>,
@@ -112,20 +121,22 @@ export class RootResolver {
           requiresRegister: started.domain?.requiresRegister === true,
           dereference: {
             document: async (address) => {
-              pending.documents.set(address, undefined);
               const document = await lookup.document(address);
-              pending.documents.set(
-                address,
-                document && { document, digest: digestBytes(document.body) },
-              );
+              if (document) this.#cache.documentRead(pending, address, document);
               return document;
             },
-            replies: (issuer, party) => lookup.replies(issuer, party),
+            replies: async (issuer, party) => {
+              const replies = await lookup.replies(issuer, party);
+              this.#cache.repliesRead(pending, issuer, replies);
+              return replies;
+            },
           },
           at,
           answers: this.#answers,
-          served: pending.served,
-          using: pending.using,
+          served: (issuer, digests) => {
+            const reading = pending.replies.get(issuer);
+            if (reading) reading.served = digests;
+          },
           routes: pending.routes,
           methods: pending.methods,
         },
@@ -134,15 +145,14 @@ export class RootResolver {
       const retainedPaths = this.retained;
       if (retainedPaths && pending.documents.size)
         await this.#cache.checkRetainedMethods(pending, retainedPaths(), profile, at);
-      if (pending.stale || pending.observed.some((changed) => changed(found)))
-        return overtaken(found.resolution);
+      if (this.#cache.overtaken(pending, found)) return overtaken(found.resolution);
       for (const answer of found.news) this.#answers.add(answer);
       const { authority, identity } = found.resolution;
       const { routes } = pending;
       this.#cache.observe(
-        found,
         pending,
-        (previous, entry) => this.#refusedEarlier(previous, entry, question, routes, started, at),
+        (previous, entry, newerReply) =>
+          this.#refusedEarlier(previous, entry, question, routes, started, at, newerReply),
         retainedPaths &&
           ((changed) => {
             for (const { result, retained } of retainedPaths()) {
@@ -154,7 +164,7 @@ export class RootResolver {
                   : undefined);
               if (ended) {
                 this.#ended.set(retained, ended);
-                this.#unsavedEnds = true;
+                this.#unsavedEnds.set(digestOf([result, retained]), ended);
               }
             }
           }),
@@ -186,10 +196,10 @@ export class RootResolver {
       const limited = found.notMade === "limited";
       // TA-8: an unresolved authority question still decides. Reusing a key needs permission
       // or a fetch limit (TA-19), and no other route may stand in for the one down.
-      const root = kept.found.resolution.authority.root?.id;
+      const root = kept.found.entry;
       if (
         !root ||
-        ((!found.downRoot || found.downRoot === root) &&
+        ((!found.downRoot || found.downRoot === digestOf(root)) &&
           (limited || settings.domain?.reuseInOutage))
       )
         return this.#again(kept, question, now, review, found);
@@ -211,7 +221,7 @@ export class RootResolver {
     if (judgement.reason === "lookup-failed" || judgement.reason === "prohibited") return judgement;
     const lookup = attempted?.notMade;
     const refresh = attempted?.resolution;
-    return structuredClone({
+    const result = structuredClone({
       ...judgement,
       reuseUntil: until,
       ...(refresh && {
@@ -224,6 +234,9 @@ export class RootResolver {
       expires: until,
       reused: { verifiedAt, ...(lookup && { lookup }) },
     });
+    const changes = this.#verifiedChanges.get(judgement);
+    if (changes) this.#verifiedChanges.set(result, changes);
+    return result;
   }
 
   async #judge(
@@ -235,7 +248,8 @@ export class RootResolver {
   ) {
     const { found, until } = held;
     const names = this.#names(question, settings, at);
-    const result = await this.#decide(found, question, at, settings, review);
+    const changes = new Map<FoundKey, VerifiedChange>();
+    const result = await this.#decide(found, question, at, settings, review, changes);
     const now = this.options.now();
     const current = this.#current();
     const veto = this.#vetoed(
@@ -249,7 +263,25 @@ export class RootResolver {
       this.#cache.get(names, now, this.#answers)?.found !== found
     )
       return overtaken(found.resolution);
-    return structuredClone({ ...result, reuseUntil: until });
+    const checked = structuredClone({ ...result, reuseUntil: until });
+    if (checked.verdict === "pass") {
+      if (this.#needsExplanation(found, current, now, changes)) return overtaken(result);
+      if (changes.size) this.#verifiedChanges.set(checked, changes);
+    }
+    return checked;
+  }
+
+  #needsExplanation(
+    found: Found,
+    { continuity, policy }: RootSettings,
+    at: string,
+    changes?: ReadonlyMap<FoundKey, VerifiedChange>,
+  ) {
+    const context = { policy, profile: this.#profile, at };
+    return found.keys.some(
+      ({ key, explained }) =>
+        !explained && needsExplanation(continuity, key, context, changes?.get(key)),
+    );
   }
 
   #decide(
@@ -258,6 +290,7 @@ export class RootResolver {
     at: string,
     settings: RootSettings,
     review: boolean,
+    changes?: Map<FoundKey, VerifiedChange>,
   ) {
     return judged(
       found,
@@ -270,19 +303,24 @@ export class RootResolver {
         at,
       },
       review,
+      changes,
     );
   }
 
   get hasUnsavedEnds() {
-    return this.#unsavedEnds;
+    return this.#unsavedEnds.size > 0;
   }
 
   savedEnds() {
-    this.#unsavedEnds = false;
+    this.#unsavedEnds.clear();
   }
 
   endReason(path: RetainedPath) {
     return this.#ended.get(path);
+  }
+
+  unsavedEnd(result: RootResolution, path: RetainedPath) {
+    return this.#unsavedEnds.get(digestOf([result, path]));
   }
 
   #refusedEarlier(
@@ -292,6 +330,7 @@ export class RootResolver {
     observed: readonly Observation[],
     settings: RootSettings,
     at: string,
+    newerReply?: (issuer: Iri) => boolean,
   ): boolean {
     if (!entry || !question || question.party !== asked.party || question.purpose !== asked.purpose)
       return false;
@@ -299,7 +338,12 @@ export class RootResolver {
     const rank = routeIndex(routes, entry);
     return observed.some((earlier) => {
       const index = routeIndex(routes, earlier.root);
-      return index >= 0 && index < rank && decideRoute(earlier, question).found === "refused";
+      return (
+        index >= 0 &&
+        index < rank &&
+        !(newerReply && [...earlier.registers.keys()].some(newerReply)) &&
+        decideRoute(earlier, question).found === "refused"
+      );
     });
   }
 
@@ -422,6 +466,11 @@ export class RootResolver {
       !held ||
       digestOf(held.found.resolution.authority) !== digestOf(result.authority) ||
       digestOf(identity ?? null) !== digestOf(result.identity ?? null)
+    )
+      return overtaken(result);
+    if (
+      result.verdict === "pass" &&
+      this.#needsExplanation(held.found, settings, now, this.#verifiedChanges.get(result))
     )
       return overtaken(result);
     return result;

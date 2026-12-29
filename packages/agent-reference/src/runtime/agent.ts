@@ -1603,6 +1603,9 @@ export class AgentRuntime {
       ...(gate.trustRoots && {
         pendingContinuity: () => this.state.rootEvidence?.pendingContinuity,
         mandates: () => this.state.rootEvidence?.mandates,
+        checkRootLookup: () => {
+          if (this.closed) throw new Error("runtime is closed");
+        },
       }),
       conversationScope: (id) => {
         const conv = this.state.conversations[id];
@@ -2304,7 +2307,7 @@ export class AgentRuntime {
           })
           .finally(() => {
             // Even a rejected or thrown step can have observed the end of a saved path.
-            if (this.inbound.roots?.hasUnsavedEnds) this.saveState();
+            if (!this.closed && this.inbound.roots?.hasUnsavedEnds) this.saveRootPathEnds();
           });
       });
     const result = this.queue.then(run, run);
@@ -8456,7 +8459,7 @@ export class AgentRuntime {
       for (const entry of entries) {
         if (this.outbound.stopBoundary(entry.id, entry.conversation)) continue;
         try {
-          responses.push(await this.sendAgain(entry, checked.roots));
+          responses.push(await this.sendAgain(entry));
         } catch (error) {
           if (!(error instanceof MessageReleaseError)) throw error;
           const { reason, detail } = error.result;
@@ -8863,8 +8866,6 @@ export class AgentRuntime {
       meta,
       replay,
     });
-    if (this.state.trustRefusals[replay.digest])
-      this.reject("approval-denied", "The principal declined this sender.");
     if (sender.result.verdict === "ask-principal")
       return this.holdRootReview(sender, msg, wire, meta);
     const trustHolds = { ...this.state.trustHolds };
@@ -9121,7 +9122,30 @@ export class AgentRuntime {
       delete this.state.rootEvidence;
   }
 
-  /** Save the ends of both kinds of path, including observations made on refusal. */
+  /** An unfinished step can amend only the paths in the last committed snapshot. */
+  private saveRootPathEnds(): void {
+    const roots = this.inbound.roots!;
+    const saved = copyData(this.store.load());
+    const mark = <T extends AdmittedFact>(fact: T): T => {
+      const end =
+        !fact.issuerPathEnded && fact.issuerAnswer && roots.endReason(fact.issuerAnswer, true);
+      return end ? { ...fact, issuerPathEnded: true, issuerPathEnd: end } : fact;
+    };
+    for (const [id, items] of Object.entries(saved.contextItems))
+      saved.contextItems[id] = items.map(mark);
+    for (const [id, fact] of Object.entries(saved.precedenceHolds))
+      saved.precedenceHolds[id] = mark(fact);
+    const mandates = saved.rootEvidence?.mandates;
+    if (mandates)
+      for (const [id, mandate] of Object.entries(mandates))
+        if (!mandate.ended && mandatePaths(mandate).some((path) => roots.endReason(path, true)))
+          mandates[id] = { ...mandate, ended: true };
+    this.store.save(saved);
+    if (this.hasRecordMirror) this.savedState = saved;
+    roots.savedEnds();
+  }
+
+  /** Include path ends in the step's own checkpoint. */
   private checkpointRootPaths(state: RuntimeState, staged?: GateMemory) {
     const memory = this.inbound.checkpointIssuerChanges(staged);
     const mandates = state.rootEvidence?.mandates;
@@ -14137,7 +14161,7 @@ export class AgentRuntime {
    * Give a saved reply again, unchanged. It passes the outbound gate like any message that leaves
    * (CORE-IN-2a, CORE-OUT-12), and nothing it stands for is done a second time.
    */
-  private async sendAgain(entry: OutboxEntry, sender?: Answer): Promise<OutboundMessage> {
+  private async sendAgain(entry: OutboxEntry): Promise<OutboundMessage> {
     if (this.outboundRoots && !entry.message)
       throw new MessageReleaseError(this.unsupportedRoots());
     const { message } = this.outboundFromEntry(entry);
@@ -14145,23 +14169,6 @@ export class AgentRuntime {
       const conv = this.state.conversations[entry.conversation];
       if (!conv || (entry.intent && !entry.intent.recipientKey))
         throw new MessageReleaseError(this.unsupportedRoots());
-      // A duplicate has already proved its signature. Only the saved release needs a current route.
-      if (
-        sender &&
-        (sender.result.verdict !== "pass" || !this.state.rootEvidence?.senders?.[conv.id])
-      ) {
-        const reason = "source-unknown";
-        const detail = "The saved reply needs a current route to the verified sender.";
-        this.outbound.refuseQueuedRelease(message, {
-          reason,
-          detail,
-          recipient: true,
-          ...(sender.result.verdict !== "pass" && {
-            path: { ...sender.result, verdict: "fail" as const },
-          }),
-        });
-        throw new MessageReleaseError(this.result("rejected", { reason, detail, outbound: [] }));
-      }
       await this.prepareRecipient(conv, entry.intent, message.evidence, message, message.to);
     }
     const refused = this.repeatRefusal(entry, message);

@@ -16,7 +16,10 @@ import {
 import { signKeyChange, withVerified } from "../src/trust/roots/continuity.js";
 import { loadRoots } from "../src/trust/roots/entry.js";
 import type { RootQuestion, RootResolution } from "../src/trust/roots/question.js";
+import { type RetainedPath, RootResolver } from "../src/trust/roots/resolver.js";
 import { ROOT_PROFILE, tightened } from "../src/trust/roots/settings.js";
+import * as federation from "../src/wire/federation.js";
+import { deferred } from "./helpers/deferred.js";
 
 const brief = ({ verdict, reason }: RootResolution) => (reason ? `${verdict} ${reason}` : verdict);
 const says = ({ authority }: RootResolution) => authority.path.map((step) => step.says);
@@ -24,6 +27,27 @@ const once = (world: TrustWorld, question: RootQuestion = world.ask("bank")) =>
   world.resolver().resolve(question);
 
 describe("a lookup from an accepted root", () => {
+  it.each([
+    false,
+    true,
+  ])("reuses only the acceptance that is down (two acceptances: %s)", async (two) => {
+    const world = await TrustWorld.create();
+    const selected = acceptedRoot({ root: WEB.register, kind: "register" });
+    world.accept(...(two ? [{ ...selected, approval: "urn:approval:first" }] : []), selected);
+    world.set({ domain: { reuseInOutage: true } });
+    const lookup = world.web.begin(WEB.sam);
+    const replies = vi.fn(lookup.replies);
+    if (two) replies.mockResolvedValueOnce([]);
+    vi.spyOn(world.web, "begin").mockReturnValue({ ...lookup, replies });
+    const resolver = world.resolver();
+    const question = world.ask("bank");
+    expect((await resolver.resolve(question)).verdict).toBe("pass");
+    world.web.outage(WEB.register, "down");
+    const again = await resolver.resolve({ ...question, askAgain: true });
+    if (two) expect(brief(again)).toBe("indeterminate lookup-failed");
+    else expect(again).toMatchObject({ verdict: "pass", reused: { lookup: "down" } });
+  });
+
   it("retains the acceptance that supplied the answer after an absent route", async () => {
     const world = await TrustWorld.create();
     const first = acceptedRoot({ approval: "urn:approval:first" });
@@ -1481,7 +1505,7 @@ describe("the question at the time of use", () => {
     expect(brief(await resolver.resolve(question))).toBe("indeterminate lookup-failed");
   });
 
-  it("does not let an in-flight lookup restore a key that another lookup replaced", async () => {
+  it("checks the latest document when a lookup reads the address again", async () => {
     const world = await TrustWorld.create();
     world.accept(robinRoot());
     const old = world.ask("robin");
@@ -1517,9 +1541,116 @@ describe("the question at the time of use", () => {
       "pass",
     );
     release();
-    expect(brief(await pending)).toBe("indeterminate lookup-failed");
+    expect(brief(await pending)).toBe("fail unknown-key");
     world.web.outage(WEB.robin, "down");
     expect(brief(await resolver.resolve(old))).toBe("indeterminate lookup-failed");
+  });
+
+  it.each([
+    false,
+    true,
+  ])("keeps the newer document in either lookup completion order (new first: %s)", async (newFirst) => {
+    const world = await TrustWorld.create();
+    const retainedPaths: { result: RootResolution; retained: RetainedPath }[] = [];
+    const resolver = new RootResolver(
+      {
+        principal: WEB.sam,
+        settings: () => world.settings,
+        dereferencer: world.web,
+        now: () => world.at,
+      },
+      () => retainedPaths,
+    );
+    const question = world.ask("bank", { askAgain: true });
+    const result = await resolver.resolve(question);
+    const retained = resolver.retain(question, result);
+    if (!retained) throw new Error("The initial issuer path was not retained");
+    retainedPaths.push({ result, retained });
+
+    const begin = world.web.begin.bind(world.web);
+    const oldRead = deferred();
+    const newRead = deferred();
+    const oldFinish = deferred();
+    const newFinish = deferred();
+    vi.spyOn(world.web, "begin").mockImplementation((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async replies(issuer, party) {
+          const replies = await lookup.replies(issuer, party);
+          if (issuer === WEB.root) {
+            const old = sender === WEB.bank;
+            (old ? oldRead : newRead).resolve();
+            await (old ? oldFinish : newFinish).promise;
+          }
+          return replies;
+        },
+      };
+    });
+    const older = resolver.resolve(question, WEB.bank);
+    await oldRead.promise;
+    await world.web.publish(WEB.root, [{ key: world.key("new"), for: "assertionMethod" }]);
+    world.pass(1);
+    await world.says("root", "register", { by: world.key("new") });
+    const newer = resolver.resolve(question, WEB.robin);
+    await newRead.promise;
+
+    if (newFirst) {
+      newFinish.resolve();
+      expect(brief(await newer)).toBe("pass");
+      oldFinish.resolve();
+    } else {
+      oldFinish.resolve();
+      expect.soft(brief(await older)).toBe("indeterminate lookup-failed");
+      newFinish.resolve();
+    }
+    expect(brief(await newer)).toBe("pass");
+    expect(brief(await older)).toBe("indeterminate lookup-failed");
+    expect(resolver.current(question, result, retained).ended).toBe("method-changed");
+  });
+
+  it.each([
+    false,
+    true,
+  ])("keeps the newer reply in either lookup completion order (new first: %s)", async (newFirst) => {
+    const world = await TrustWorld.create();
+    const resolver = world.resolver();
+    const question = world.ask("bankAgent", { askAgain: true });
+    const oldRead = deferred();
+    const newRead = deferred();
+    const oldFinish = deferred();
+    const newFinish = deferred();
+    const admit = federation.admitRegisterReply;
+    let reads = 0;
+    const verify = vi
+      .spyOn(federation, "admitRegisterReply")
+      .mockImplementation(async (...args) => {
+        if (args[1].some(({ kid }) => kid === world.key("register").kid)) {
+          const old = reads++ === 0;
+          (old ? oldRead : newRead).resolve();
+          await (old ? oldFinish : newFinish).promise;
+        }
+        return admit(...args);
+      });
+    const older = resolver.resolve(question, WEB.bank);
+    await oldRead.promise;
+    world.pass(1);
+    await world.says("register", "bank");
+    const newer = resolver.resolve(question, WEB.robin);
+    await newRead.promise;
+
+    if (newFirst) {
+      newFinish.resolve();
+      expect(brief(await newer)).toBe("pass");
+      oldFinish.resolve();
+    } else {
+      oldFinish.resolve();
+      expect.soft(brief(await older)).toBe("indeterminate lookup-failed");
+      newFinish.resolve();
+    }
+    expect(brief(await newer)).toBe("pass");
+    expect(brief(await older)).toBe("indeterminate lookup-failed");
+    verify.mockRestore();
   });
 
   it("ends a lookup in flight when the register stops serving its reply", async () => {

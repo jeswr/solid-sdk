@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /** register-chain 0.2. Verify each reply before using its keys or asking the next issuer. */
-import { type Digest, digestBytes } from "../../core/canonical.js";
+import { type Digest, digestBytes, digestOf } from "../../core/canonical.js";
 import { instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import type { PublicKeyRecord } from "../../mechanisms/jws.js";
@@ -45,9 +45,8 @@ export interface LookupContext {
   readonly at: string;
   /** The replies already known. Read only: a lookup reports its own as news. */
   readonly answers: Pick<SignedAnswers, "ends">;
-  /** Successful steps and the replies this lookup is relying on, by issuer for this party. */
-  readonly served: Map<Iri, readonly Digest[]>;
-  readonly using: Map<Iri, Digest>;
+  /** Replies served by the issuer for this party, after verification. */
+  readonly served: (issuer: Iri, digests: readonly Digest[]) => void;
   readonly routes: Observation[];
   /** Methods observed for each identifier and relationship in a fetched document. */
   readonly methods: Map<string, readonly DocumentKey[]>;
@@ -66,7 +65,7 @@ export interface Authority extends AuthorityAnswer {
   readonly backing: readonly AnswerInUse[];
   readonly news: readonly SignedAnswer[];
   readonly notMade?: NotMade;
-  readonly downRoot?: Iri;
+  readonly downRoot?: Digest;
 }
 
 type Route =
@@ -309,7 +308,7 @@ function subjectAnswers(reply: Reply, received: ReplyScope, at: string): SignedA
 export async function verifyRegisterChain(
   root: AcceptedRoot,
   question: RootQuestion,
-  { policy, profile, dereference, at, answers, served, using, routes, methods }: LookupContext,
+  { policy, profile, dereference, at, answers, served, routes, methods }: LookupContext,
   { path, news }: Walk,
 ): Promise<Route> {
   const backing: AnswerInUse[] = [];
@@ -330,7 +329,7 @@ export async function verifyRegisterChain(
   const invalid = () => end("undecided", "fail", "evidence-invalid");
   const failed = (notMade?: NotMade) =>
     end("undecided", "indeterminate", "lookup-failed", {
-      downRoot: root.root,
+      downRoot: digestOf(root),
       ...(notMade && { notMade }),
     });
   const blocked = (issuer: Iri) => {
@@ -412,7 +411,7 @@ export async function verifyRegisterChain(
         return invalid();
       }
       const replies = read.filter((reply): reply is Reply => typeof reply !== "string");
-      served.set(
+      served(
         asked,
         signed.map(({ evidence }) => evidence),
       );
@@ -453,7 +452,6 @@ export async function verifyRegisterChain(
       const facts = evidenceOf(reply);
       if (vetoed(reply.about)) return blocked(reply.about);
       const { about, evidence } = reply;
-      using.set(asked, evidence);
       for (const { name, claims, issuedAt, keys } of exact) {
         if (keys?.[0] !== evidence) continue;
         for (const claim of claims)

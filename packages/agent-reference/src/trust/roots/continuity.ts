@@ -51,24 +51,62 @@ const remembered = (record: Continuity, profile: RootProfile, at: string) =>
     ({ lastVerified }) => Date.parse(at) < Date.parse(lastVerified) + profile.continuityDays * DAY,
   );
 
+type KeyIdentity = Pick<FoundKey, "identifier" | "role" | "kid">;
+type CheckContext = { policy: TrustPolicy; profile: RootProfile; at: string };
+export type VerifiedChange = { kid: string; signedAt: string };
+
+const forRole = (
+  record: Continuity,
+  { identifier, role }: KeyIdentity,
+  profile: RootProfile,
+  at: string,
+) =>
+  remembered(record, profile, at).filter(
+    (key) => key.identifier === identifier && key.role === role,
+  );
+
+const canExplain = (
+  { identifier, kid, validFrom, validUntil }: KnownKey,
+  policy: TrustPolicy,
+  at: string,
+) =>
+  !vetoOf(policy, { parties: [identifier], kid }, at) &&
+  (validFrom === undefined || instantAtOrBefore(validFrom, at)) &&
+  (validUntil === undefined || instantBefore(at, validUntil));
+
+/** Whether the current record still calls for an explanation of the verified key. */
+export function needsExplanation(
+  record: Continuity,
+  found: KeyIdentity,
+  { policy, profile, at }: CheckContext,
+  change?: VerifiedChange,
+): boolean {
+  const known = forRole(record, found, profile, at);
+  return (
+    known.length > 0 &&
+    !known.some(
+      (key) =>
+        key.kid === found.kid ||
+        (key.kid === change?.kid &&
+          canExplain(key, policy, at) &&
+          instantAtOrBefore(change.signedAt, at) &&
+          (!key.validFrom || instantAtOrBefore(key.validFrom, change.signedAt))),
+    )
+  );
+}
+
 /** What the principal must be told, or undefined when the key is not a surprise. */
 export async function unexplainedChange(
   record: Continuity,
-  found: Pick<FoundKey, "identifier" | "role" | "kid">,
+  found: KeyIdentity,
   changes: readonly string[],
-  { policy, profile, at }: { policy: TrustPolicy; profile: RootProfile; at: string },
+  { policy, profile, at }: CheckContext,
+  verifiedChange?: (change: VerifiedChange) => void,
 ): Promise<UnexplainedChange | undefined> {
   const { identifier, role, kid } = found;
-  const known = remembered(record, profile, at).filter(
-    (key) => key.identifier === identifier && key.role === role,
-  );
+  const known = forRole(record, found, profile, at);
   if (!known.length || known.some((key) => key.kid === kid)) return undefined;
-  const current = known.filter(
-    (key) =>
-      !vetoOf(policy, { parties: [identifier], kid: key.kid }, at) &&
-      (key.validFrom === undefined || instantAtOrBefore(key.validFrom, at)) &&
-      (key.validUntil === undefined || instantBefore(at, key.validUntil)),
-  );
+  const current = known.filter((key) => canExplain(key, policy, at));
   for (const statement of changes.slice(0, MAX_CHANGES)) {
     const verified = await verifyCompact(statement, {
       typ: KEY_CHANGE,
@@ -84,8 +122,10 @@ export async function unexplainedChange(
       change.to === kid &&
       instantAtOrBefore(change.signedAt, at) &&
       (!verified.pinned.validFrom || instantAtOrBefore(verified.pinned.validFrom, change.signedAt))
-    )
+    ) {
+      verifiedChange?.({ kid: verified.pinned.kid, signedAt: change.signedAt });
       return undefined;
+    }
   }
   return {
     identifier,

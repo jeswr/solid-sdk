@@ -148,8 +148,8 @@ export interface Looked {
   readonly resolution: RootResolution;
   /** Why a fetch that the answer needed was not made. */
   readonly notMade?: NotMade;
-  /** The root whose route could not be followed. No other root's entry may stand in (TA-10). */
-  readonly downRoot?: Iri;
+  /** The digest of the acceptance whose route could not be followed (TA-10). */
+  readonly downRoot?: Digest;
   /** Every verified reply, for TA-7: a later one ends what rests on an earlier one. */
   readonly news: readonly SignedAnswer[];
   readonly backing: readonly AnswerInUse[];

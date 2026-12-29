@@ -1,4 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
@@ -20,7 +23,9 @@ import {
   TrustWorld,
   WEB,
 } from "../src/standins/trust-roots-world.js";
-import { normaliseState } from "../src/store/state.js";
+import { MemoryLedger } from "../src/store/ledger.js";
+import { FileStateStore, normaliseState } from "../src/store/state.js";
+import { deferred } from "./helpers/deferred.js";
 import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
 const root = acceptedRoot({ actions: [operation.id] });
@@ -127,8 +132,16 @@ async function fixture(
       evidence,
     }),
   });
-  const approve = async (agent = runtime, decision: "approve" | "deny" = "approve") => {
-    const pending = required(agent.pendingApprovals()[0]);
+  const approve = async (
+    agent = runtime,
+    decision: "approve" | "deny" = "approve",
+    conversation?: string,
+  ) => {
+    const pending = required(
+      agent
+        .pendingApprovals()
+        .find((approval) => !conversation || approval.conversation === conversation),
+    );
     return agent.submitApproval(
       await signApproval(f.receiver.ownerKey, {
         type: "OwnerApproval",
@@ -480,6 +493,165 @@ describe("outbound trust roots", () => {
         },
       },
     }),
+  });
+
+  it("redelivers a saved reply under its narrower recipient scope", async () => {
+    const f = await fixture();
+    const narrow = { ...direct, claimTypes: ["lender.balance"] };
+    f.world.accept(root, direct, narrow);
+    f.world.set({ domain: { principalDecides: true } });
+    const wire = await f.wire([await statement(f.world)]);
+    const first = await f.runtime.receive(wire);
+    expect(first).toMatchObject({ admitted: true });
+    expect(first.outbound).toHaveLength(1);
+
+    f.world.accept(root, narrow);
+    const before = f.trace.events().length;
+    expect((await f.runtime.receive(wire)).outbound).toEqual(first.outbound);
+    expect(f.trace.events().slice(before)).toContainEqual(
+      expect.objectContaining({ part: "outbound-gate", check: "recipient", verdict: "pass" }),
+    );
+
+    f.world.accept(root);
+    const stopped = f.trace.events().length;
+    expect(await f.runtime.receive(wire)).toMatchObject({ reason: "source-unknown", outbound: [] });
+    expect(f.trace.events().slice(stopped)).toContainEqual(
+      expect.objectContaining({ part: "outbound-gate", outcome: "stop", reason: "source-unknown" }),
+    );
+    expect(f.onInvoke).toHaveBeenCalledOnce();
+  });
+
+  it("ends a saved issuer path when the register publishes only a blocked key", async () => {
+    const f = await fixture();
+    const w = f.world;
+    w.accept({ ...root, root: WEB.register, kind: "register" }, direct);
+    w.set({
+      policy: { ...w.settings.policy, blockedKeys: [{ kid: w.key("new").kid, from: START }] },
+    });
+    expect((await f.runtime.receive(await f.wire([await statement(w)]))).admitted).toBe(true);
+    const fact = required([...f.runtime["gateMemory"].facts.values()][0]);
+    const roots = required(f.runtime["inbound"].roots);
+    expect(roots.current(required(fact.issuerAnswer)).verdict).toBe("pass");
+    await w.web.publish(WEB.register, [{ key: w.key("new"), for: "assertionMethod" }]);
+    expect(await f.start()).toMatchObject({ reason: "prohibited", outbound: [] });
+    expect(roots.current(required(fact.issuerAnswer)).ended).toBe("method-changed");
+    await w.web.publish(WEB.register, [{ key: w.key("register"), for: "assertionMethod" }]);
+    const reopened = await f.make();
+    const saved = required(reopened["gateMemory"].facts.get(fact.id));
+    expect(required(reopened["outboundRoots"]).factRefusal(saved, PURPOSE)).toMatchObject({
+      reason: "lookup-failed",
+      path: { ended: "method-changed" },
+    });
+  });
+
+  it("saves a path end without saving an opening whose ledger append failed", async () => {
+    const f = await fixture();
+    const w = f.world;
+    w.accept({ ...direct, root: WEB.bank }, direct);
+    expect((await f.runtime.receive(await f.wire([await statement(w)]))).admitted).toBe(true);
+    const input = {
+      conversation: "urn:conversation:retry-start",
+      peer: bank,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      purpose: PURPOSE,
+      models: [],
+      configuration: CONFIG_ED25519,
+      discover: true,
+    };
+    await w.web.publish(WEB.bank, [{ key: w.key("new"), for: "assertionMethod" }]);
+    const append = f.ledger.append.bind(f.ledger);
+    const failed = vi.spyOn(f.ledger, "append").mockImplementation((record, at, seal) => {
+      if (record.type === "message-out") throw new Error("ledger append failed");
+      return append(record, at, seal);
+    });
+    await expect(f.runtime.startInvocation(input)).rejects.toThrow("ledger append failed");
+    failed.mockRestore();
+    expect(f.runtime["state"].conversations[input.conversation]).toBeDefined();
+    expect(f.store.load().conversations[input.conversation]).toBeUndefined();
+    const reopened = await f.make();
+    expect([...reopened["gateMemory"].facts.values()][0]?.issuerPathEnd).toBe("method-changed");
+    expect((await reopened.startInvocation(input)).outbound).toHaveLength(1);
+  });
+
+  it("drops an approval still looking up its recipient when the runtime closes", async () => {
+    const f = await fixture(true);
+    const w = f.world;
+    w.accept({ ...direct, root: WEB.bank }, direct);
+    const dir = mkdtempSync(join(tmpdir(), "roots-close-"));
+    const path = join(dir, "state");
+    try {
+      const store = new FileStateStore(path);
+      const ledger = new MemoryLedger();
+      const runtime = await f.make({ store, ledger });
+      expect((await runtime.receive(await f.wire([await statement(w)]))).admitted).toBe(true);
+      const input = {
+        peer: bank,
+        operation,
+        input: {},
+        basis: { kind: "public" },
+        purpose: PURPOSE,
+        models: [],
+        configuration: CONFIG_ED25519,
+        discover: false,
+      };
+      const opened = await runtime.startInvocation(input);
+      expect(opened.pendingApproval).toBeDefined();
+      const conversation = required(opened.conversation);
+      const saved = store.load();
+      const head = ledger.head();
+      const before = f.trace.events().length;
+      const continuity = w.settings.continuity;
+      await w.web.publish(WEB.bank, [{ key: w.key("new"), for: "assertionMethod" }]);
+      const lookup = w.web.begin(WEB.bank);
+      const read = deferred();
+      const resume = deferred();
+      vi.spyOn(w.web, "begin").mockReturnValueOnce({
+        ...lookup,
+        async document(address) {
+          const result = await lookup.document(address);
+          if (address === "https://northbank.example/") {
+            read.resolve();
+            await resume.promise;
+          }
+          return result;
+        },
+      });
+      const pending = f.approve(runtime, "approve", conversation);
+      await read.promise;
+      const requests = w.web.requests.length;
+      runtime.close();
+      resume.resolve();
+      await expect(pending).rejects.toThrow("closed");
+      expect(w.web.requests).toHaveLength(requests);
+      expect(
+        f.trace
+          .events()
+          .slice(before)
+          .some(({ kind }) => kind === "message-out"),
+      ).toBe(false);
+      expect(w.settings.continuity).toEqual(continuity);
+      expect(ledger.head()).toEqual(head);
+      const reopenedStore = new FileStateStore(path);
+      try {
+        expect(reopenedStore.load()).toEqual(saved);
+        const reopened = await f.make({ store: reopenedStore, ledger });
+        const fact = required(reopened["gateMemory"].facts.get("urn:claim:registration"));
+        const answer = required(fact.issuerAnswer);
+        expect(fact.issuerPathEnd).toBeUndefined();
+        expect((await f.approve(reopened, "approve", conversation)).outbound).toHaveLength(1);
+        expect(required(reopened["inbound"].roots).current(answer).ended).toBe("method-changed");
+        expect(Object.values(reopenedStore.load().contextItems).flat()).toContainEqual(
+          expect.objectContaining({ id: fact.id, issuerPathEnd: "method-changed" }),
+        );
+        reopened.close();
+      } finally {
+        reopenedStore.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it.each([

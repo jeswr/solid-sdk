@@ -4,7 +4,7 @@
  * Answers that may be used again (TA-6 to TA-8). It lives in memory only: no file can fill it. An
  * entry is found only by everything it was made under, and is judged again on every use.
  */
-import { type Digest, digestOf } from "../../core/canonical.js";
+import { type Digest, digestBytes, digestOf } from "../../core/canonical.js";
 import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import type { TrustPolicy } from "../material.js";
@@ -82,9 +82,11 @@ export interface Pending {
   readonly names: EntryNames;
   readonly party: Iri;
   stale: boolean;
-  readonly documents: Map<string, { document: FetchedDocument; digest: Digest } | undefined>;
-  readonly served: Map<Iri, readonly Digest[]>;
-  readonly using: Map<Iri, Digest>;
+  readonly documents: Map<string, { document: FetchedDocument; digest: Digest; read: number }>;
+  readonly replies: Map<
+    Iri,
+    { read: number; messages: ReadonlySet<string>; served?: readonly Digest[] }
+  >;
   readonly routes: Observation[];
   readonly methods: Map<string, readonly DocumentKey[]>;
   readonly observed: ((found: Found) => boolean)[];
@@ -96,12 +98,53 @@ const later = (at: string, seconds: number) =>
 export class RootCache {
   readonly #entries = new Map<string, Entry>();
   readonly #pending = new Set<Pending>();
+  #reads = 0;
   constructor(private readonly limit = 1024) {}
 
   /** A change of roots or policy ends the old entries even if the principal later changes back. */
   clear(): void {
     this.#entries.clear();
     for (const pending of this.#pending) pending.stale = true;
+  }
+
+  documentRead(pending: Pending, address: string, document: FetchedDocument): void {
+    pending.documents.set(address, {
+      document,
+      digest: digestBytes(document.body),
+      read: ++this.#reads,
+    });
+  }
+
+  repliesRead(pending: Pending, issuer: Iri, messages: readonly string[]): void {
+    pending.replies.set(issuer, { read: ++this.#reads, messages: new Set(messages) });
+  }
+
+  /** Compare readings of the same resource, regardless of which lookup finishes first. */
+  #supersedes(newer: Pending, older: Pending): boolean {
+    for (const [address, next] of newer.documents) {
+      const previous = older.documents.get(address);
+      if (previous && previous.read < next.read && previous.digest !== next.digest) return true;
+    }
+    if (newer.party !== older.party) return false;
+    for (const [issuer, next] of newer.replies) {
+      const previous = older.replies.get(issuer);
+      if (
+        previous &&
+        previous.read < next.read &&
+        (previous.messages.size !== next.messages.size ||
+          [...previous.messages].some((message) => !next.messages.has(message)))
+      )
+        return true;
+    }
+    return false;
+  }
+
+  overtaken(pending: Pending, found: Found): boolean {
+    return (
+      pending.stale ||
+      pending.observed.some((changed) => changed(found)) ||
+      [...this.#pending].some((other) => !other.stale && this.#supersedes(other, pending))
+    );
   }
 
   /** A lookup may have read a different controller or relationship on the same document.
@@ -140,9 +183,12 @@ export class RootCache {
 
   /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
   observe(
-    found: Found,
     pending: Pending,
-    refused: (answer: RootResolution["authority"], entry?: AcceptedRoot) => boolean,
+    refused: (
+      answer: RootResolution["authority"],
+      entry?: AcceptedRoot,
+      newerReply?: (issuer: Iri) => boolean,
+    ) => boolean,
     invalidate?: (
       changed: (
         result: RootResolution,
@@ -155,18 +201,19 @@ export class RootCache {
       [...answer.authority.path, ...(answer.identity?.path ?? [])].filter(
         ({ kind, says }) => kind === "document" && says !== "unreachable",
       );
-    const documents = steps(found.resolution);
+    const documents = pending.documents;
     // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
-    const { served, party } = pending;
-    const missing = (issuer: Iri, digest: Digest) => served.get(issuer)?.includes(digest) === false;
-    const changed = (result: RootResolution, entry?: AcceptedRoot) => {
+    const { replies, party } = pending;
+    const changed = (result: RootResolution, entry?: AcceptedRoot, other?: Pending) => {
       const { path, question } = result.authority;
-      const edited = steps(result).some((old) =>
-        documents.some(
-          (next) =>
-            documentAddress(old.at) === documentAddress(next.at) && old.evidence !== next.evidence,
-        ),
-      );
+      const edited = steps(result).some(({ at, evidence }) => {
+        const next = documents.get(documentAddress(at));
+        return (
+          next &&
+          next.digest !== evidence &&
+          (other?.documents.get(documentAddress(at))?.read ?? 0) < next.read
+        );
+      });
       if (edited) {
         const method = result.identity?.method;
         const root = result.authority.root;
@@ -181,14 +228,17 @@ export class RootCache {
           return "method-changed" as const;
         return "route-changed" as const;
       }
+      const newerReply = (issuer: Iri) =>
+        (other?.replies.get(issuer)?.read ?? 0) > (replies.get(issuer)?.read ?? 0);
       if (
-        refused(result.authority, entry) ||
+        refused(result.authority, entry, newerReply) ||
         (question?.party === party &&
           path.some(
             ({ says, at, evidence }) =>
               (says === "authorized" || says === "delegates" || says === "contradictory") &&
               evidence &&
-              missing(at, evidence),
+              !newerReply(at) &&
+              replies.get(at)?.served?.includes(evidence) === false,
           ))
       )
         return "route-changed" as const;
@@ -196,16 +246,10 @@ export class RootCache {
     // Keep each observation only for lookups already in flight.
     for (const other of this.#pending) {
       if (other === pending || other.stale) continue;
-      if (
-        documents.some(({ at, evidence }) => {
-          const address = documentAddress(at);
-          return other.documents.has(address) && other.documents.get(address)?.digest !== evidence;
-        }) ||
-        (other.party === party &&
-          [...other.using].some(([issuer, digest]) => missing(issuer, digest)))
-      )
-        other.stale = true;
-      else other.observed.push(({ resolution, entry }) => !!changed(resolution, entry));
+      other.observed.push(
+        ({ resolution, entry }) =>
+          this.#supersedes(pending, other) || !!changed(resolution, entry, other),
+      );
     }
     for (const [name, entry] of this.#entries)
       if (changed(entry.found.resolution, entry.found.entry)) this.#entries.delete(name);
@@ -238,8 +282,7 @@ export class RootCache {
       party,
       stale: false,
       documents: new Map(),
-      served: new Map(),
-      using: new Map(),
+      replies: new Map(),
       routes: [],
       methods: new Map(),
       observed: [],
@@ -263,7 +306,7 @@ export class RootCache {
     const { names } = pending;
     // TA-8: a conflict replaces every answer to this authority question and always asks again.
     const conflict = resolution.reason === "indeterminate-policy";
-    if (conflict) this.forget("authority", names, pending);
+    if (conflict) this.forget("authority", names);
     else this.#entries.delete(names.authority);
     const limit = later(at, reuseSeconds);
     const until = instantBefore(resolution.expires, limit) ? resolution.expires : limit;
@@ -284,10 +327,8 @@ export class RootCache {
   }
 
   /** A refusal or conflict ends every entry that rests on the affected question (TA-7, TA-8). */
-  forget(part: "authority" | "identity", refused: EntryNames, except?: Pending): void {
+  forget(part: "authority" | "identity", refused: EntryNames): void {
     const same = ({ names }: { readonly names: EntryNames }) => names[part] === refused[part];
     for (const [name, entry] of this.#entries) if (same(entry)) this.#entries.delete(name);
-    for (const pending of this.#pending)
-      if (pending !== except && same(pending)) pending.stale = true;
   }
 }

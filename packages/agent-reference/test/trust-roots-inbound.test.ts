@@ -801,7 +801,7 @@ describe("retained issuer answers", () => {
     return { waiting, release };
   }
 
-  it("sees a shared document change before the pending actor lookup reaches it", async () => {
+  it("uses the shared document read after a pending register lookup", async () => {
     const world = await TrustWorld.create();
     const address = "https://agents.northbank.example/";
     const other = `${address}#robin`;
@@ -821,9 +821,9 @@ describe("retained issuer answers", () => {
     expect((await resolver.resolve(lookup)).verdict).toBe("pass");
     web.serve(address, agent);
     release();
-    expect.soft(await pending).toMatchObject({ verdict: "indeterminate", reason: "lookup-failed" });
+    expect(await pending).toMatchObject({ verdict: "pass" });
     const next = await ask();
-    expect(next.reused).toBeUndefined();
+    expect(next.reused).toBeDefined();
     expect(next.verdict).toBe("pass");
   });
 
@@ -1948,6 +1948,56 @@ describe("inbound trust roots", () => {
       admitted: true,
     });
     expect(f.onInvoke).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    WEB.robin,
+    WEB.sam,
+  ])("checks a continuity update for %s before admission", async (identifier) => {
+    const world = await TrustWorld.create();
+    world.accept(direct, acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world);
+    const received = await f.signed(
+      f.message(1, robin, [await f.claim()]),
+      world.key("robinAgent"),
+    );
+    const record = [
+      { ...world.key("new"), identifier, role: "actor" as const, lastVerified: START },
+    ];
+    const begin = world.web.begin.bind(world.web);
+    vi.spyOn(world.web, "begin").mockImplementation((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async replies(issuer, party) {
+          if (party === WEB.bank) world.set({ continuity: record });
+          return lookup.replies(issuer, party);
+        },
+      };
+    });
+    if (identifier === WEB.robin) {
+      expect(await f.runtime.receive(received)).toMatchObject({
+        disposition: "rejected",
+        reason: "lookup-failed",
+        outbound: [],
+      });
+      expect(f.events()).toContainEqual(
+        expect.objectContaining({ verdict: "indeterminate", reason: "lookup-failed" }),
+      );
+      expect(f.runtime.admittedFacts()).toEqual([]);
+      expect(f.store.load().rootEvidence?.pendingContinuity).toBeUndefined();
+      expect(world.settings.continuity).toEqual(record);
+      expect(f.onInvoke).not.toHaveBeenCalled();
+    } else {
+      expect(await f.runtime.receive(received)).toMatchObject({ admitted: true });
+      expect(f.onInvoke).toHaveBeenCalledOnce();
+      expect(world.settings.continuity).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ identifier, kid: record[0]?.kid }),
+          expect.objectContaining({ identifier: WEB.robin, kid: world.key("robinAgent").kid }),
+        ]),
+      );
+    }
   });
 
   it.each([

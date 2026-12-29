@@ -260,12 +260,24 @@ export class InboundRootResolver {
     owner: Iri,
     pending?: () => Continuity | undefined,
     retained?: () => Iterable<IssuerAnswer>,
+    private readonly checkLookup?: () => void,
   ) {
     if (owner !== options.principal)
       throw new Error("These trust roots belong to another principal.");
     this.resolver = new RootResolver(
       {
         ...options,
+        ...(checkLookup && {
+          dereferencer: {
+            begin: (sender) => {
+              const lookup = options.dereferencer.begin(sender);
+              return {
+                document: (address) => this.lookup(() => lookup.document(address)),
+                replies: (issuer, party) => this.lookup(() => lookup.replies(issuer, party)),
+              };
+            },
+          },
+        }),
         now,
         settings: () => {
           const settings = options.settings();
@@ -408,19 +420,26 @@ export class InboundRootResolver {
         "Invalid envelope or statement hint.",
       );
     }
-    const result = await this.resolver.resolveForIntegrity(question);
+    const result = await this.lookup(() => this.resolver.resolveForIntegrity(question));
     return { ok: true, answer: { question, result: this.resolver.current(question, result) } };
   }
 
   async issuer(question: RootQuestion, sender: Iri): Promise<Answer> {
-    return { question, result: await this.resolver.resolve(question, sender) };
+    return { question, result: await this.lookup(() => this.resolver.resolve(question, sender)) };
   }
 
   /** A release selects its method inside the path, never from a peer-supplied key hint. */
   async recipient(question: Omit<RootQuestion, "kid">): Promise<Answer> {
     const asked = { ...question, kid: "", discover: true as const, askAgain: true };
-    const result = await this.resolver.resolve(asked);
+    const result = await this.lookup(() => this.resolver.resolve(asked));
     return { question: asked, result: this.resolver.current(asked, result) };
+  }
+
+  private async lookup<T>(resolve: () => Promise<T>) {
+    this.checkLookup?.();
+    const result = await resolve();
+    this.checkLookup?.();
+    return result;
   }
 
   /** The local owner never goes through a peer lookup. */
@@ -479,9 +498,11 @@ export class InboundRootResolver {
     return !!this.endReason(answer);
   }
 
-  endReason(answer: IssuerAnswer) {
+  endReason(answer: IssuerAnswer, unsaved = false) {
     for (const path of [answer, ...(answer.support ?? [])]) {
-      const ended = this.resolver.endReason(path.retained);
+      const ended = unsaved
+        ? this.resolver.unsavedEnd(path.result, path.retained)
+        : this.resolver.endReason(path.retained);
       if (ended) return ended;
     }
   }

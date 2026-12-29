@@ -2,7 +2,12 @@
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /** One lookup from the accepted roots, without memory: the same inputs give the same answer. */
 import { type Authority, earliest, type LookupContext, resolveAuthority } from "./authority.js";
-import { type Continuity, type FoundKey, unexplainedChange } from "./continuity.js";
+import {
+  type Continuity,
+  type FoundKey,
+  unexplainedChange,
+  type VerifiedChange,
+} from "./continuity.js";
 import type { AcceptedRoot } from "./entry.js";
 import { type Identity, resolveIdentity } from "./identity.js";
 import type {
@@ -124,6 +129,7 @@ export async function judged(
   { principalDecides }: DomainRules,
   context: Pick<LookupContext, "policy" | "profile" | "at">,
   forIntegrity = false,
+  verifiedChanges?: Map<FoundKey, VerifiedChange>,
 ): Promise<RootResolution> {
   const undecided = principalDecides ? ("ask-principal" as const) : ("fail" as const);
   if (resolution.verdict !== "pass")
@@ -132,7 +138,10 @@ export async function judged(
       : resolution;
   for (const { key, explained } of keys) {
     const change =
-      !explained && (await unexplainedChange(record, key, question.changes ?? [], context));
+      !explained &&
+      (await unexplainedChange(record, key, question.changes ?? [], context, (change) =>
+        verifiedChanges?.set(key, change),
+      ));
     if (change) {
       if (question.discover)
         return { ...resolution, verdict: "fail", reason: "source-unknown", change };
