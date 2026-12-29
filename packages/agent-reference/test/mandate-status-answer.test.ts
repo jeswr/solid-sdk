@@ -1,5 +1,6 @@
 // AUTHORED-BY Claude Opus 5.6
-import { beforeEach, describe, expect, it } from "vitest";
+// AUTHORED-BY Codex GPT-6.2 Sol
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { SigningKey } from "../src/mechanisms/jws.js";
@@ -49,9 +50,10 @@ const answerOf = (
 const publish = (over: Partial<MandateStatusAnswer> = {}, by = key) => {
   published = async () => signMandateStatus(by, answerOf(over));
 };
-const checker = (maxWaitPerPrincipalMs?: number) =>
+const checker = (maxWaitPerPrincipalMs?: number, timeoutMs?: number) =>
   new MandateStatusAnswers({
     maxWaitPerPrincipalMs,
+    timeoutMs,
     resolver: {
       resolve: (id) => {
         asked.push(id);
@@ -273,6 +275,28 @@ describe("a status answer of mandate-signed 0.2", () => {
       await checker().check({ mandate: undefined, party: sam, actor: agent, kids: [] }, iso(clock)),
     ).toMatchObject({ reason: "representation-invalid" });
     expect(asked).toEqual([]);
+  });
+
+  it("charges the full timeout when timers fire a fraction of a millisecond early", async () => {
+    const answers = checker(300, 100);
+    const jws = await signMandate(key, mandate);
+    const shown = { mandate: jws, party: sam, actor: agent, kids: ["agent-key-thumbprint"] };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    published = async () => {
+      // Let the abort listener attach before firing the timer.
+      await Promise.resolve();
+      now.mockReturnValue(asked.length === 1 ? 99.25 : 147.5);
+      vi.advanceTimersToNextTimer();
+      return undefined;
+    };
+    try {
+      for (let i = 0; i < 3; i++) await answers.check(shown, iso(clock));
+      expect(asked).toEqual([place, place]);
+    } finally {
+      now.mockRestore();
+      vi.useRealTimers();
+    }
   });
 
   it("does not hold it against a place that the agent's own principal ended the wait", async () => {
