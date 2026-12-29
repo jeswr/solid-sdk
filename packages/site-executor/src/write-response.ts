@@ -5,7 +5,7 @@
 
 import type { Operation } from "@jeswr/site-model";
 import { type Extraction, responseIdentity, SCHEMA } from "@jeswr/site-model";
-import { attribute, elementText, jsonPointer, parseHtml, selectElement } from "./dom.js";
+import { attribute, jsonPointer, parseHtml } from "./dom.js";
 import { extract } from "./extract.js";
 import {
   AUTHENTICATION_REFUSALS,
@@ -15,6 +15,7 @@ import {
   ROUTED_REFUSALS,
 } from "./liveness.js";
 import { guardUrl } from "./origin.js";
+import { renderedElements, renderedText } from "./rendered.js";
 import {
   createdObjectType,
   landingItemValues,
@@ -346,9 +347,9 @@ export async function verifiedCreatedLocation(
       return undefined;
     }
   } else if (success?.format === "html") {
-    const el = selectElement(success.selector, parseHtml(body));
+    const [el] = renderedElements(success.selector, parseHtml(body));
     if (!el) return undefined;
-    const value = success.attribute ? attribute(el, success.attribute) : elementText(el);
+    const value = success.attribute ? attribute(el, success.attribute) : renderedText(el);
     if (success.value !== undefined && value !== success.value) return undefined;
   }
   const ex = policy.extraction;

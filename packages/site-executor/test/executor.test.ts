@@ -359,7 +359,9 @@ describe("CSRF sources", () => {
     );
     expect(r.status).toBe("done");
     expect(shop.requests[0]?.url).toBe("/product/8");
-    expect(shop.requests[1]?.url).toBe(`/api/reviews?_csrf=${CSRF}`);
+    // That page set a new cookie, so it is read once more before the write.
+    expect(shop.requests[1]?.url).toBe("/product/8");
+    expect(shop.requests[2]?.url).toBe(`/api/reviews?_csrf=${CSRF}`);
     expect(shop.state.reviews).toEqual([{ id: "8", body: "Fits well & looks good" }]);
     noSecrets(r);
   });

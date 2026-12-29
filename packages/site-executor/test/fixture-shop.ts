@@ -210,6 +210,7 @@ export function shopModel(origin: string): SiteModel {
     site: origin,
     version: "1.0.0",
     generatedAt: "2026-11-13T00:00:00Z",
+    login: [{ method: "password", sessionCookies: ["sid"] }],
     operations: [
       op({
         id: "urn:op:search",
