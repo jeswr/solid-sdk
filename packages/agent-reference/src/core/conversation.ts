@@ -192,6 +192,8 @@ export type ConversationEvent =
       readonly agreementDelivery?: "offeror" | "acceptor";
       /** An outbound challenge can answer a request that has yet to be admitted. */
       readonly challengedRequest?: ChallengedRequest;
+      /** An outbound notice may cite the current refused input, which never entered history. */
+      readonly refusedMessage?: Iri;
     }
   | { readonly type: "approval-pending"; readonly at: string }
   | { readonly type: "approval-resolved"; readonly at: string }
@@ -237,6 +239,8 @@ export function openConversation(input: {
 function fail(reason: ReasonCode, detail: string): TransitionResult {
   return { ok: false, reason, detail };
 }
+
+export const CONVERSATION_MESSAGE_LIMIT = "message limit for conversation reached";
 
 /** Apply one event. Pure and deterministic. */
 export function transition(
@@ -310,7 +314,7 @@ export function transition(
     return fail("conversation-closed", `conversation is ${state.phase}`);
   }
   if (!crossing && state.messageCount + 1 > limits.maxMessagesPerConversation) {
-    return fail("protocol-violation", "message limit for conversation reached");
+    return fail("protocol-violation", CONVERSATION_MESSAGE_LIMIT);
   }
   // A peer that does not accept our configuration can only say so under one of its own;
   // that notice may only close the conversation, so it is exempt from the equality rule.
@@ -502,6 +506,7 @@ export function transition(
       }
       // CORE-M-12 requires a message sent by the recipient, except for the withdrawal above.
       if (
+        !(direction === "out" && event.refusedMessage === message.body.ref) &&
         !state.history.some(
           (entry) => entry.id === message.body.ref && entry.direction !== direction,
         )

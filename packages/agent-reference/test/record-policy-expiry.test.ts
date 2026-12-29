@@ -72,7 +72,7 @@ it.each([
     ledger.entries().find(({ record }) => record.type === "message-release-intended"),
   );
   const aborted = ledger.entries().find(({ record }) => record.type === "message-release-aborted");
-  expect(!!aborted).toBe(wait);
+  expect(aborted?.record).toMatchObject({ id: intended.record.id });
   expect(aborted?.record.conversation).toBeUndefined();
   f.advance(1000);
   const runtime = await f.make({ ledger, recordPolicy, earlierClaims: [] });

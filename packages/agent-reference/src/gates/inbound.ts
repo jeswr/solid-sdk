@@ -1559,8 +1559,13 @@ export class InboundGate {
     handler: OperationHandler,
     kid: string | undefined,
     accepted?: (index: number, shown?: ShownMandate) => void,
+    signer: Pick<VerifiedSender, "party" | "subject"> | undefined = kid
+      ? this.deps.trust.actorResolver(this.deps.now())(kid)
+      : undefined,
   ): Promise<RepresentationAssessment | undefined> {
-    if (!handler.requiresRepresentation) return undefined;
+    const party = msg.from.onBehalfOf;
+    if (!handler.requiresRepresentation && (!party || (signer?.party ?? signer?.subject) === party))
+      return undefined;
     return this.evaluateRepresentation(
       conv,
       msg,
@@ -1571,7 +1576,7 @@ export class InboundGate {
     );
   }
 
-  private async evaluateRepresentation(
+  async evaluateRepresentation(
     conv: ConversationState,
     msg: AnyMessage,
     operation: Iri,
@@ -4573,6 +4578,15 @@ export class Admission {
     this.gate.verdictEvent("authority", "fail", detail, { reason: "capacity" });
   }
 
+  failConversationLimit(reason: ReasonCode, detail: string): void {
+    if (this.decided) return;
+    this.gate.verdictEvent("conversation", "fail", detail, {
+      reason,
+      clause: "CORE-IN-18",
+      decidesMessage: true,
+    });
+  }
+
   failIntegrity(reason: string, detail: string): void {
     this.done.add("integrity");
     // TF-7: a lookup that could not be completed leaves the check undecided. It still refuses.
@@ -5023,13 +5037,19 @@ export class Admission {
     kid: string | undefined,
   ): Promise<RepresentationAssessment | undefined> {
     await this.source(msg);
-    const rep = await this.gate.checkRepresentation(conv, msg, handler, kid, (index, shown) => {
-      this.representationIndex = index;
-      this.shownMandate = shown;
-    });
-    // `mandate-signed` 0.2: the operation asks for no representation, but someone's mandate is
-    // relied on, so complete() settles authority with its status.
-    if (!rep && this.actsUnderMandate(conv, msg)) return undefined;
+    const rep = await this.gate.checkRepresentation(
+      conv,
+      msg,
+      handler,
+      kid,
+      (index, shown) => {
+        this.representationIndex = index;
+        this.shownMandate = shown;
+      },
+      this.signedBy,
+    );
+    // The general authority check in complete() also covers operations open to anyone.
+    if (!rep && msg.from.onBehalfOf) return undefined;
     this.done.add("authority");
     if (!rep) {
       this.gate.verdictEvent(
@@ -5385,28 +5405,55 @@ export class Admission {
           ...(reason === "lookup-failed" && { undecided: true }),
         };
       }
-      const earlier =
-        !shown &&
+      const party = msg.from.onBehalfOf;
+      const direct = party && party === (this.signedBy?.party ?? this.signedBy?.subject);
+      const first =
+        standaloneReply || ((msg.kind === "invoke" || msg.kind === "propose") && !conv.agreement);
+      const required =
         operation &&
+        (this.deps.requiresRepresentation?.(operation) !== false ||
+          (conv.operation && this.deps.requiresRepresentation?.(conv.operation)));
+      const needsAuthority =
+        !noAction &&
+        !shown &&
         (lasting ||
-          (msg.from.onBehalfOf &&
-            !standaloneReply &&
-            msg.kind !== "describe" &&
-            msg.kind !== "description" &&
-            !(msg.kind === "invoke" && msg.body.basis.kind === "public") &&
-            (this.deps.requiresRepresentation?.(operation) !== false ||
-              (conv.operation && this.deps.requiresRepresentation?.(conv.operation)))))
-          ? await this.gate.recheckRepresentation(
-              conv,
-              msg,
-              { operation, purpose },
-              this.signedBy?.kid,
-              (shown) => {
-                this.shownMandate = shown;
-              },
-            )
+          (party &&
+            (!direct ||
+              (first
+                ? msg.evidence?.some((e) => e.role === "representation")
+                : msg.kind !== "describe" && msg.kind !== "description" && required))));
+      const earlier =
+        needsAuthority && operation
+          ? first
+            ? await this.gate.evaluateRepresentation(
+                conv,
+                msg,
+                operation.id,
+                this.signedBy?.kid,
+                msg.evidence ?? [],
+                (index) => {
+                  this.representationIndex = index;
+                },
+                false,
+                purpose,
+              )
+            : await this.gate.recheckRepresentation(
+                conv,
+                msg,
+                { operation, purpose },
+                this.signedBy?.kid,
+                (shown) => {
+                  this.shownMandate = shown;
+                },
+              )
           : undefined;
-      if (earlier && earlier.outcome !== "accepted" && !noAction) {
+      if (needsAuthority && !operation) {
+        const detail = "The sender has not shown authority for this message.";
+        this.gate.verdictEvent("authority", "fail", detail, { reason: "representation-missing" });
+        this.refuse("representation-missing", detail);
+        return { ok: false, reason: "representation-missing", detail };
+      }
+      if (earlier && earlier.outcome !== "accepted") {
         const hold = this.askDecider(earlier, msg);
         if (hold) return { ok: false, ...hold, askPrincipal: true };
         this.authorityEvent(earlier);
@@ -5429,6 +5476,9 @@ export class Admission {
           `A fresh signed answer says the mandate ${this.name(accepted.party)} gave, shown ${shown ? "with this message" : "earlier"}, is still in force.`,
           { rule: MANDATE_STATUS_RULE },
         );
+      } else if (earlier && first) {
+        this.representedParty = earlier.party;
+        this.authorityEvent(earlier);
       } else if (earlier?.outcome === "accepted") {
         this.representedParty = earlier.party;
         this.gate.verdictEvent(
@@ -5443,6 +5493,14 @@ export class Admission {
             },
           },
         );
+      } else if (!noAction && direct) {
+        this.representedParty = party;
+        this.gate.verdictEvent(
+          "authority",
+          "pass",
+          "The signing key is trusted for the named party.",
+          { clause: "CORE-IN-7" },
+        );
       } else if (!msg.from.actor) {
         // CORE-IN-9: a public read is made on no one's behalf.
         this.gate.verdictEvent(
@@ -5456,7 +5514,15 @@ export class Admission {
           "authority",
           "not-applicable",
           "This message asks for nothing, so there is no authority to check.",
-          { reason: NOT_APPLICABLE.noAction },
+          {
+            reason: NOT_APPLICABLE.noAction,
+            ...(noAction && {
+              rule: {
+                id: "CORE-IN-9",
+                text: "A notice that only ends an exchange needs no authority.",
+              },
+            }),
+          },
         );
       }
     }

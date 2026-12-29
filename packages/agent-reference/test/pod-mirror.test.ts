@@ -15,6 +15,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { verifyCompact } from "../src/mechanisms/jws.js";
+import { copyData } from "../src/model/copy.js";
 import { testKey } from "../src/reference/keys.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
@@ -128,6 +129,50 @@ it("serializes simultaneous flushes so each ledger entry advances the cursor exa
   });
   expect(checked.outcome).toBe("valid");
   if (checked.outcome === "valid") expect(checked.payload).toEqual(ledger.entries()[2]);
+});
+
+it("rolls back the staged message before a retry and restart", async () => {
+  const f = await controlsFixture();
+  let fail = true;
+  const gates = {
+    recordMirror: {
+      flush: async () => {
+        if (
+          fail &&
+          f.ledger.entries().some(({ record }) => record.type === "message-release-intended")
+        ) {
+          fail = false;
+          return false;
+        }
+        return true;
+      },
+    },
+  };
+  const options = {
+    gates,
+    handlers: [{ ...f.handler, onInvoke: () => ({ type: "none" as const }) }],
+  };
+  const runtime = await f.make(options);
+  const { id: ref, conversation } = f.message(1);
+  expect(await runtime.receive(await f.signed(1))).toMatchObject({ admitted: true });
+  const before = required(f.store.load().conversations[conversation]);
+  const send = () =>
+    runtime.sendMessage(conversation, {
+      kind: "deliver",
+      body: { ref, operation, output: {}, basis: { kind: "invocation", invocation: ref } },
+    });
+  expect(await send()).toMatchObject({ reason: "record-unavailable", outbound: [] });
+  expect(copyData(runtime.conversation(conversation))).toEqual(before);
+  expect(f.store.load().conversations[conversation]).toEqual(before);
+  expect(f.store.load().outbox).toEqual({});
+  const sent = required((await send()).outbound[0]);
+  const live = copyData(runtime.conversation(sent.conversation));
+  expect(live?.requests?.[ref]?.delivered).toBe(true);
+  runtime.close();
+  const reopened = await f.make(options);
+  expect(reopened.conversation(sent.conversation)).toEqual(live);
+  expect(Object.keys(f.store.load().outbox)).toEqual([sent.id]);
+  reopened.close();
 });
 
 it.each([

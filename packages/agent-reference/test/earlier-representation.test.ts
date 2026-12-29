@@ -478,7 +478,7 @@ it.each([
   }
 });
 
-it("keeps the earlier authority verdict for a plain notice while the proof is current", async () => {
+it("needs no authority for a plain notice while the proof is current", async () => {
   const { f, runtime, offer, accept } = await offered();
   try {
     const notice: Message<"refuse"> = {
@@ -492,12 +492,75 @@ it("keeps the earlier authority verdict for a plain notice while the proof is cu
       admitted: true,
     });
     expect(f.trace.events().findLast((e) => e.check === "authority")).toMatchObject({
-      verdict: "pass",
-      reason: "established-earlier",
+      verdict: "not-applicable",
+      reason: "no-action",
     });
   } finally {
     runtime.close();
   }
+});
+
+it.each([
+  "invoke",
+  "deliver",
+  "challenge",
+] as const)("checks the named principal on a first %s", async (kind) => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const envelope = {
+    ...f.message(1, true, "represented"),
+    from: { actor: sender.actor, onBehalfOf: "urn:party:unrepresented" },
+  };
+  let message: AnyMessage = {
+    ...envelope,
+    kind: "invoke",
+    body: { ...envelope.body, basis: { kind: "represented" } },
+  };
+  if (kind !== "invoke") {
+    const { conversation, id: ref } = required((await f.start(runtime)).outbound[0]);
+    const reply = { ...envelope, conversation, inReplyTo: ref };
+    message =
+      kind === "deliver"
+        ? {
+            ...reply,
+            kind,
+            body: { ref, operation, basis: { kind: "invocation", invocation: ref }, output: {} },
+            evidence: [
+              {
+                role: "credential",
+                format: "jws-compact",
+                value: await signClaim(f.peer.ownerKey, {
+                  id: "urn:claim:one",
+                  issuer: sender.party,
+                  subject: principal.party,
+                  claimType: "inspection",
+                  method: "recorded-by-authority",
+                  asOf: f.now().toISOString(),
+                }),
+              },
+            ],
+          }
+        : {
+            ...reply,
+            kind,
+            body: {
+              ref,
+              reason: "structured-form-required",
+              needs: {
+                id: "urn:challenge:one",
+                nonce: "urn:nonce:one",
+                expiresAt: reply.expiresAt,
+                claim: "inspection",
+              },
+            },
+          };
+  }
+  await runtime.receive(await craftSigned(f.peer, message));
+  expect(f.trace.events().findLast((e) => e.check === "authority")).toMatchObject({
+    verdict: "fail",
+    reason: kind === "invoke" ? "representation-missing" : "representation-invalid",
+  });
+  runtime.close();
 });
 
 it.each([

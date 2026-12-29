@@ -257,6 +257,11 @@ const formerlyUntypedPayloads = {
       conversation: iri("conversation"),
       actionDigest: gateAttribution.actionDigest,
       messageDigest: gateAttribution.messageDigest,
+      actionId: gateAttribution.actionId,
+      messageId: gateAttribution.messageId,
+      digestBasis: gateAttribution.digestBasis,
+      rule: gateAttribution.rule,
+      configuration: gateAttribution.configuration,
       // The operator may give a free-text reason when closing a conversation.
       reason: text("questionDropReason"),
       at,
@@ -332,8 +337,18 @@ const formerlyUntypedPayloads = {
   "approval-refused": {
     className: "ApprovalRefusedRecord",
     fields: {
+      actionId: gateAttribution.actionId,
+      digestBasis: gateAttribution.digestBasis,
+      messageId: gateAttribution.messageId,
+      messageDigest: gateAttribution.messageDigest,
+      check: { ...check, optional: true },
+      rule: gateAttribution.rule,
+      appliedRule: gateAttribution.appliedRule,
+      appliedRuleId: gateAttribution.appliedRuleId,
+      configuration: gateAttribution.configuration,
       // A challenge can expire without an answer.
       id: iri("recordIdentifier", true),
+      issuer: iri(VC + "issuer", true),
       // Older rows do not name the action.
       actionDigest: text("actionDigest", true),
       reason: { ...reason, optional: false },
@@ -511,6 +526,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: subjectQueryFields,
   },
   "approval-requested": approval,
+  "approval-consumed": approval,
   "approval-handoff-held": approval,
   approval,
   ...formerlyUntypedPayloads,

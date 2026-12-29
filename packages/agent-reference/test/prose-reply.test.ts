@@ -588,6 +588,22 @@ it("asks about a new document after expiry and refuses the first yes and an acti
   const second = await runtime.sendMessage(required(incoming.conversation), reply);
   expect(second.disposition).toBe("pending-approval");
   expect(second.pendingApproval?.actionDigest).not.toBe(held.pendingApproval?.actionDigest);
+  const expired = f.ledger
+    .entries()
+    .filter(
+      ({ record }) =>
+        record.type === "question-dropped" &&
+        record.actionDigest === held.pendingApproval?.actionDigest,
+    );
+  expect(expired).toEqual([
+    expect.objectContaining({
+      record: expect.objectContaining({
+        reason: "expired",
+        actionId: expect.any(String),
+        configuration: expect.any(String),
+      }),
+    }),
+  ]);
   refused(await runtime.submitApproval(firstYes), "approval-denied");
   refused(
     await runtime.submitApproval(
@@ -2228,6 +2244,14 @@ it("refuses a state transition over the conversation message limit before holdin
       await runtime.sendMessage(required(incoming.conversation), plan(incoming)),
       "protocol-violation",
     );
+    const refusals = f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter((row) => row.gate === "outbound-gate" && row.reason === "protocol-violation");
+    expect(refusals).toEqual([
+      expect.objectContaining({ type: "gate-check", check: "limits-approval", verdict: "fail" }),
+      expect.objectContaining({ type: "gate-decision", outcome: "stop" }),
+    ]);
     expect(signing).not.toHaveBeenCalled();
     expect(runtime.pendingApprovals()).toEqual([]);
     expect(runtime.undeliveredOutbound()).toEqual([]);
