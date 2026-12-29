@@ -833,7 +833,7 @@ export class InboundGate {
         readonly answers?: readonly SignedAnswer[];
         readonly forgotten?: Cutoff;
       }) => void;
-      charge: (message: AnyMessage, kid?: string) => boolean;
+      charge: (message: AnyMessage | undefined, kid?: string) => boolean;
     },
     approvedKey?: PinnedKey,
   ): Promise<IntegrityResult> {
@@ -1073,7 +1073,7 @@ export class InboundGate {
     const checked = graphMessage
       ? { ok: true as const, message: graphMessage }
       : validateMessage(payload);
-    if (checked.ok && rate && !rate.charge(checked.message, signedBy?.kid))
+    if (rate && !rate.charge(checked.ok ? checked.message : undefined, signedBy?.kid))
       return INBOUND_RATE_REFUSAL;
     this.deps.record(verification);
     if (!checked.ok) return { ok: false, reason: checked.reason, detail: checked.detail };

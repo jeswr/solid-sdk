@@ -27,6 +27,8 @@ it.each([
   "configuration floor",
   "rate-limited approval",
   "recorded rate-limited approval",
+  "recorded rate-limited denial",
+  "recorded held retry",
   "lookup-failed",
   "capacity",
   "blocked sender",
@@ -66,7 +68,7 @@ it.each([
       throw new Error("No unchecked lift");
     },
   };
-  const rateLimited = mode === "rate-limited approval" || mode === "recorded rate-limited approval";
+  const rateLimited = mode.includes("rate-limited");
   const refusal = mode === "lookup-failed" || mode === "capacity";
   const { runtime, ledger } = await cast.runtime(
     "b",
@@ -74,9 +76,7 @@ it.each([
     [],
     [CONFIG_ED25519, CONFIG_ENTRY_EMAIL],
     {
-      ...(refusal || mode === "recorded rate-limited approval"
-        ? { recordPolicy: { period: "P30D" } }
-        : {}),
+      ...(refusal || mode.startsWith("recorded") ? { recordPolicy: { period: "P30D" } } : {}),
       ...(rateLimited && { limits: { maxMessagesPerSenderWindow: 3 } }),
       settlement: suite,
       gates: {
@@ -206,7 +206,7 @@ it.each([
       { outcome: "refuse", reason: "replay-conflict" },
     ]);
   };
-  if (mode === "configuration floor" || refusal || rateLimited) {
+  if (mode === "configuration floor" || refusal || rateLimited || mode === "recorded held retry") {
     const opening = {
       ...message,
       id: "urn:test:opening",
@@ -238,7 +238,59 @@ it.each([
     expect(runtime.conversation(weaker.conversation)).toBeUndefined();
     const [held] = runtime.pendingApprovals();
     expect(held).toMatchObject({ conversation: weaker.conversation });
-    const answer = await cast.approval("b", required(held).actionDigest, weaker.conversation);
+    const answer = await cast.approval(
+      "b",
+      required(held).actionDigest,
+      weaker.conversation,
+      mode === "recorded rate-limited denial" ? "deny" : "approve",
+    );
+    const traceStart = recorder.events().length;
+    const checkRecord = async (reason?: string) => {
+      const outcomes = recorder
+        .events()
+        .slice(traceStart)
+        .filter((e) => e.kind === "decision");
+      expect(outcomes).toHaveLength(1);
+      expect(outcomes[0]).toMatchObject({
+        outcome: reason ? "refuse" : "admit",
+        ...(reason && { reason }),
+      });
+      await runtime.checkpoint();
+      const decisions = ledger
+        .entries()
+        .map(({ record }) => record)
+        .filter((r) => r.type === "gate-decision" && r.messageId === weaker.id);
+      expect(decisions).toHaveLength(2);
+      expect(decisions[1]).toMatchObject({
+        outcome: reason ? "refuse" : "admit",
+        messageDigest: decisions[0]?.messageDigest,
+        ...(reason && { reason }),
+      });
+      expect(
+        verifyCoreRecord(ledger.entries(), ledger.head()).findings.filter(
+          (f) => f.clause === "CORE-R-1",
+        ),
+      ).toEqual([]);
+    };
+    if (mode === "recorded held retry") {
+      await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
+        reason: "approval-required",
+      });
+      expect(runtime.pendingApprovals()).toEqual([held]);
+      expect(await runtime.submitApproval(answer)).toMatchObject({ admitted: true });
+      await checkRecord();
+      return;
+    }
+    if (mode === "recorded rate-limited denial") {
+      const denied = await runtime.submitApproval(answer);
+      expect(denied).toMatchObject({ disposition: "rejected", reason: "approval-denied" });
+      expect(denied).not.toHaveProperty("rateRefused");
+      expect(denied).not.toHaveProperty("retryAfter");
+      expect(runtime.pendingApprovals()).toEqual([]);
+      expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
+      await checkRecord("approval-denied");
+      return;
+    }
     if (refusal) {
       const limits = runtime.limits;
       const verify = vi.spyOn(
@@ -292,14 +344,17 @@ it.each([
         reason: "bounds-exceeded",
         rateRefused: true,
       });
-      await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
-        reason: "bounds-exceeded",
-      });
       if (mode === "recorded rate-limited approval") {
+        await checkRecord("bounds-exceeded");
         expect(runtime.pendingApprovals()).toEqual([]);
         expect((await runtime.submitApproval(answer)).reason).toBe("approval-denied");
         return;
       }
+      await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+        reason: "bounds-exceeded",
+        rateRefused: true,
+        retryAfter: approved.retryAfter,
+      });
       expect(runtime.pendingApprovals()).toContainEqual(held);
       now = new Date(required(approved.retryAfter));
       expect(await runtime.submitApproval(answer)).toMatchObject({ admitted: true });

@@ -101,6 +101,54 @@ it("charges oversized unsigned mail even when the size refusal takes priority", 
   expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "rejection", count: 3 });
 });
 
+it("keeps rate digests and both endpoints through a flood of oversized emails", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const mail = { from: "fictional@example.invalid", purpose: "urn:purpose:test", text: "Hello" };
+  await runtime.receiveEmail(mail);
+  f.advance(1);
+  const firstAt = f.now().toISOString();
+  expect(await runtime.receiveEmail(mail)).toMatchObject({ rateRefused: true });
+  for (let i = 0; i < 64; i++) {
+    f.advance(1);
+    await runtime.receiveEmail({ ...mail, text: "x".repeat(32_769) });
+  }
+  await runtime.checkpoint();
+  expect(f.ledger.entries().at(-1)?.record).toMatchObject({
+    type: "rejection",
+    count: 65,
+    dropped: 0,
+    refusals: {
+      firstAt,
+      lastAt: f.now().toISOString(),
+      sizeCount: 64,
+      details: [{ wireDigest: digestBytes(mail.text), at: firstAt }],
+    },
+  });
+});
+
+it("moves a re-encoded unsigned retry to the duplicate window", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 2 } });
+  const wire = f.unsigned(1);
+  expect((await runtime.receive(wire)).admitted).toBe(true);
+  expect((await runtime.receive({ ...wire, payload: wire.payload + " " })).disposition).toBe(
+    "duplicate",
+  );
+  expect((await runtime.receive(f.unsigned(2))).admitted).toBe(true);
+  expect(f.store.load().senderWindows?.unsigned).toHaveLength(2);
+  expect(f.store.load().senderWindows?.duplicate).toHaveLength(1);
+});
+
+it("charges a verified key once even when its payload fails schema validation", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const malformed = await compact(f.peer.actorKey, { ...f.message(1), id: undefined });
+  expect((await runtime.receive(malformed)).reason).toBe("malformed");
+  expect(f.store.load().senderWindows?.["key:" + f.peer.actorKey.kid]).toHaveLength(1);
+  expect(await runtime.receive(await f.signed(2))).toMatchObject({ rateRefused: true });
+});
+
 it("uses the byte limit before the full unsigned window for JSON and RDF", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
@@ -645,7 +693,12 @@ it("does no writes on rate refusal and flushes unsaved counters on normal close"
       reason: "bounds-exceeded",
       count: 70,
       dropped: 6,
-      refusals: refusals.slice(-64),
+      refusals: {
+        firstAt: refusals[0]?.at,
+        lastAt: refusals.at(-1)?.at,
+        sizeCount: 0,
+        details: refusals.slice(-64),
+      },
     });
     runtime = await f.make(options());
     expect((await runtime.receiveEmail(mail)).reason).toBe("bounds-exceeded");
