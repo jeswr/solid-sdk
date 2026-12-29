@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-25b)
 import { expect, it, vi } from "vitest";
+import { openConversation, transition } from "../src/core/conversation.js";
+import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
@@ -13,6 +15,92 @@ import {
   required,
   sender,
 } from "./helpers/runtime-controls.js";
+
+it("closes both sides when the responder refuses to describe itself (CORE-M-12)", async () => {
+  const f = await controlsFixture();
+  const asker = await f.make();
+  try {
+    const started = await asker.startNegotiation({
+      peer: sender,
+      operation,
+      terms: {},
+      models: [],
+      discover: true,
+      configuration: CONFIG_ED25519,
+    });
+    const { message: request, conversation } = required(started.outbound[0]);
+    expect(request.kind).toBe("describe");
+    const at = f.now().toISOString();
+    const responder = openConversation({
+      id: conversation,
+      role: "responder",
+      peer: principal,
+      at,
+    });
+    const received = transition(
+      responder,
+      { type: "message", direction: "in", message: request, at },
+      DEFAULT_LIMITS,
+    );
+    if (!received.ok) throw new Error(received.detail);
+    const refusal: Message<"refuse"> = {
+      ...f.message(1),
+      conversation,
+      kind: "refuse",
+      inReplyTo: request.id,
+      body: { ref: request.id, reason: "not-authorised" },
+    };
+    expect(
+      transition(
+        received.state,
+        { type: "message", direction: "out", message: refusal, at },
+        DEFAULT_LIMITS,
+      ),
+    ).toMatchObject({ ok: true, state: { phase: "refused" } });
+
+    const discovering = required(asker.conversation(conversation));
+    const before = structuredClone(discovering);
+    expect(before.phase).toBe("discovering");
+    for (const kind of ["refuse", "unsupported", "indeterminate"] as const) {
+      for (const ref of [request.id, "urn:msg:unknown"]) {
+        const notice: Message<typeof kind> = {
+          ...request,
+          id: "urn:msg:outbound-notice",
+          kind,
+          inReplyTo: ref,
+          body: { ref, reason: "not-authorised" },
+        };
+        expect(
+          transition(
+            discovering,
+            { type: "message", direction: "out", message: notice, at },
+            DEFAULT_LIMITS,
+          ),
+        ).toMatchObject({ ok: false, reason: "protocol-violation" });
+        expect(discovering).toEqual(before);
+      }
+    }
+    const unknown = await craftSigned(f.peer, {
+      ...refusal,
+      id: "urn:msg:unknown-refusal",
+      inReplyTo: "urn:msg:unknown",
+      body: { ...refusal.body, ref: "urn:msg:unknown" },
+    });
+    expect(await asker.receive(unknown)).toMatchObject({
+      disposition: "rejected",
+      reason: "protocol-violation",
+    });
+    expect(asker.conversation(conversation)).toEqual(before);
+    expect(await asker.receive(await craftSigned(f.peer, refusal))).toMatchObject({
+      disposition: "accepted",
+      admitted: true,
+      phase: "refused",
+    });
+    expect(asker.conversation(conversation)?.phase).toBe("refused");
+  } finally {
+    asker.close();
+  }
+});
 
 it.each([
   { cite: "unknown", kind: "refuse" },

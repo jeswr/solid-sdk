@@ -626,7 +626,11 @@ awp:ConfigurationHoldShape a sh:NodeShape;
     sh:property awp:ConfigurationHoldIntentShape, awp:ConfigurationHoldWireShape,
         awp:ConfigurationHoldBindingShape, awp:ConfigurationHoldReceiptShape,
         awp:ConfigurationHoldMessageShape, awp:ConfigurationDecisionExpiryShape,
-        awp:ConfigurationHoldSettlementShape .
+        awp:ConfigurationHoldSettlementShape, awp:ConfigurationHoldReplayShape .
+
+awp:ConfigurationHoldReplayShape a sh:PropertyShape;
+    sh:path awp:configurationHoldReplay; sh:name "settlementReplay"; sh:maxCount 1;
+    sh:node awp:StoreNamedValuesShape .
 
 awp:ConfigurationHoldSettlementShape a sh:PropertyShape;
     sh:path awp:configurationHoldSettlement; sh:name "settlement"; sh:maxCount 1; sh:datatype xsd:boolean .
@@ -704,6 +708,9 @@ awp:RejectionRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:rejectionCount; sh:maxCount 1; sh:datatype xsd:integer ];
     sh:property [ sh:path awp:rejectionDropped; sh:maxCount 1; sh:datatype xsd:integer ];
+    sh:property [ sh:path awp:rejectionFirstAt; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:rejectionLastAt; sh:maxCount 1; sh:datatype xsd:dateTime ];
+    sh:property [ sh:path awp:rejectionSizeCount; sh:maxCount 1; sh:datatype xsd:integer ];
     sh:property [ sh:path awp:rejectionRefusals; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ];
     sh:property [ sh:path awp:at; sh:minCount 1; sh:maxCount 1; sh:datatype xsd:dateTime ];
     sh:property [ sh:path awp:recordFieldOrder; sh:maxCount 1; sh:node awp:StoreOrderedValuesShape ].
