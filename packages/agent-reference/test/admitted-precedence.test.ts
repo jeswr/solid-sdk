@@ -138,6 +138,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
           ...f.handler,
           description: { ...f.handler.description, pattern: "negotiate" },
           describeFor,
+          agreementDelivery: "offeror",
           intentForProposal: (ctx) => required(f.handler.intentForInvoke?.(ctx, {})),
           onProposal: (ctx) => ({
             type: "accept",
@@ -189,7 +190,7 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
   let { runtime, ledger } = await open();
   let sequence = 0;
   const admittedReceipts = new Set<string>();
-  const credentials = (claims: JsonObject[]) =>
+  const credentials = (claims: readonly JsonObject[]) =>
     Promise.all(
       claims.map(async (statement) => ({
         role: "credential",
@@ -198,27 +199,80 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
       })),
     );
 
+  const openAgreement = async () => {
+    const opening = f.message(++sequence);
+    const terms = { purpose };
+    const offer = await runtime.receive(
+      await craftSigned(f.peer, {
+        ...opening,
+        from: { actor: sender.actor },
+        kind: "propose",
+        body: { operation, terms, termsDigest: digestOf(terms), round: 1 },
+      }),
+    );
+    const ref = required(offer.outbound[0]).id;
+    const before = required(runtime.conversation(opening.conversation));
+    expect(before.phase).toBe("agreed");
+    const agreement = required(before.agreement);
+    return { conversation: opening.conversation, ref, agreement, before };
+  };
+  const sendDelivery = async (
+    conversation: string,
+    ref: string,
+    claims: readonly JsonObject[],
+    agreed = true,
+  ) =>
+    runtime.receive(
+      await craftSigned(f.peer, {
+        ...f.message(++sequence),
+        conversation,
+        from: { actor: sender.actor },
+        kind: "deliver",
+        body: {
+          ref,
+          operation,
+          output: {},
+          basis: agreed
+            ? { kind: "agreement", agreement: ref }
+            : { kind: "invocation", invocation: ref },
+        },
+        evidence: await credentials(claims),
+      }),
+    );
+  const decision = () =>
+    f.trace.events().findLast((e) => e.part === "inbound-gate" && e.kind === "decision");
   return {
-    async notice(kind: "receipt" | "refuse", claims: JsonObject[]) {
-      const opening = f.message(++sequence);
-      const terms = { purpose };
-      const offer = await runtime.receive(
+    openAgreement,
+    sendDelivery,
+    decision,
+    async invoke(conversation: string, challenge?: { id: string; nonce: string }) {
+      const message = f.message(++sequence);
+      return runtime.receive(
         await craftSigned(f.peer, {
-          ...opening,
+          ...message,
+          conversation,
           from: { actor: sender.actor },
-          kind: "propose",
-          body: { operation, terms, termsDigest: digestOf(terms), round: 1 },
+          body: {
+            ...message.body,
+            purpose,
+            input: { refuse: false },
+            ...(challenge && { challenge }),
+          },
         }),
       );
-      const ref = required(offer.outbound[0]).id;
-      const before = required(runtime.conversation(opening.conversation));
-      expect(before.phase).toBe("agreed");
-      const agreement = required(before.agreement);
+    },
+    async standaloneDelivery(claims: readonly JsonObject[]) {
+      const start = await f.start(runtime);
+      const invoke = required(start.outbound[0]);
+      return sendDelivery(invoke.conversation, invoke.id, claims, false);
+    },
+    async notice(kind: "receipt" | "refuse", claims: JsonObject[]) {
+      const { conversation, ref, agreement, before } = await openAgreement();
       const result = await runtime.receive(
         await craftSigned(f.peer, {
           ...f.message(++sequence),
           from: { actor: sender.actor },
-          conversation: opening.conversation,
+          conversation,
           inReplyTo: ref,
           kind,
           body:
@@ -233,7 +287,11 @@ async function fixture(describeFor?: OperationHandler["describeFor"], reviewChal
         reason: "completeness-not-established",
         outbound: [],
       });
-      expect(runtime.conversation(opening.conversation)).toEqual(before);
+      expect(runtime.conversation(conversation)).toEqual(before);
+      expect(decision()).toMatchObject({
+        outcome: "refuse",
+        reason: "completeness-not-established",
+      });
       expect(runtime.pendingApprovals()).toEqual([]);
     },
     async deliver(
@@ -582,6 +640,93 @@ it.each([
   await f.notice(kind, [statement(weaker, 11, "first"), statement(stronger, 11, "second")]);
 });
 
+const conflicts = [statement(weaker, 11, "first"), statement(stronger, 11, "second")] as const;
+
+it("refuses a delivery without a replacement path", async () => {
+  const f = await fixture(undefined, true);
+  const result = await f.standaloneDelivery(conflicts);
+  expect(f.decision()).toMatchObject({ outcome: "refuse", reason: "completeness-not-established" });
+  expect(result.outbound.map((m) => m.kind)).toEqual(["refuse"]);
+});
+
+it("refuses a held challenge after a newer invocation is admitted", async () => {
+  const f = await fixture(undefined, true);
+  await f.deliver(conflicts[0]);
+  const { message, approval } = required(await f.deliver(conflicts[1], { refusal: "tie" }));
+  const { conversation } = message;
+  expect(await f.invoke(conversation)).toMatchObject({ admitted: true });
+  const before = structuredClone(f.conversation(conversation));
+  await f.restart();
+  expect(await f.approve(approval.actionDigest, conversation)).toMatchObject({
+    disposition: "rejected",
+    reason: "protocol-violation",
+    outbound: [],
+  });
+  expect(f.conversation(conversation)).toEqual(before);
+});
+
+it("refuses a held challenge once the agreement delivery has arrived", async () => {
+  const f = await fixture(undefined, true);
+  const { conversation, agreement } = await f.openAgreement();
+  const held = await f.sendDelivery(conversation, agreement, conflicts);
+  const approval = required(held.pendingApproval);
+  expect(
+    await f.sendDelivery(conversation, agreement, [statement(stronger, 12, "updated")]),
+  ).toMatchObject({ admitted: true });
+  const before = structuredClone(f.conversation(conversation));
+  expect(await f.approve(approval.actionDigest, conversation)).toMatchObject({
+    disposition: "rejected",
+    reason: "protocol-violation",
+    outbound: [],
+  });
+  expect(f.conversation(conversation)).toEqual(before);
+});
+
+it.each([
+  "live",
+  "restarted",
+])("opens a replacement window for a held agreement delivery (%s)", async (mode) => {
+  const f = await fixture(undefined, true);
+  const { conversation, agreement, before } = await f.openAgreement();
+  const held = await f.sendDelivery(conversation, agreement, conflicts);
+  const delivery = "urn:msg:catalogue:2";
+  const approval = required(held.pendingApproval);
+  expect(f.conversation(conversation)).toEqual(before);
+  if (mode === "restarted")
+    await f.restart((state) => {
+      const restored = stateFromRdf(stateDataset(state));
+      expect(restored.pending[approval.actionDigest]?.continuation).toMatchObject({
+        challengedRequest: {
+          kind: "deliver",
+          agreement,
+          ref: delivery,
+          operation,
+          purpose,
+          expected: { phase: "agreed", agreement },
+        },
+      });
+    });
+  const result = await f.approve(approval.actionDigest, conversation);
+  const challenge = required(result.outbound[0]).message;
+  if (challenge.kind !== "challenge") throw new Error("Expected challenge");
+  expect(challenge.body.ref).toBe(delivery);
+  const after = required(f.conversation(conversation));
+  expect(after.history).toEqual([
+    ...before.history,
+    { direction: "out", kind: "challenge", id: challenge.id, phaseAfter: "agreed" },
+  ]);
+  expect(after.requests?.[agreement]).toMatchObject({
+    replacementUntil: challenge.body.needs.expiresAt,
+    replacementChallenge: challenge.id,
+  });
+  expect(after.requests?.[agreement]?.delivery).toBeUndefined();
+  if (mode === "restarted") await f.restart();
+  expect(
+    await f.sendDelivery(conversation, agreement, [statement(stronger, 12, "updated")]),
+  ).toMatchObject({ admitted: true });
+  expect(f.conversation(conversation)?.requests?.[agreement]?.delivered).toBe(true);
+});
+
 it.each([
   "live",
   "restarted",
@@ -599,7 +744,14 @@ it.each([
     await f.restart((state) => {
       const restored = stateFromRdf(stateDataset(state));
       expect(restored.pending[approval.actionDigest]?.continuation).toMatchObject({
-        challengedRequest: { ref: message.id, requestDigest, purpose, operation },
+        challengedRequest: {
+          kind: "invoke",
+          ref: message.id,
+          requestDigest,
+          purpose,
+          operation,
+          expected: { phase: "open" },
+        },
       });
     });
   }
@@ -611,10 +763,17 @@ it.each([
   });
   expect(f.conversation(conversation)).toMatchObject({
     phase: "challenged",
-    challenge: { requestDigest },
+    challenge: { ref: message.id, requestDigest, purpose },
+    operation,
     history: [{ direction: "out", kind: "challenge", id: result.outbound[0]?.id }],
     messageCount: 1,
   });
+  const after = required(f.conversation(conversation));
+  expect(after.invocation).toBeUndefined();
+  expect(after.requests?.[message.id]).toBeUndefined();
+  if (mode === "restarted") await f.restart();
+  const { id, nonce } = required(after.challenge);
+  expect(await f.invoke(conversation, { id, nonce })).toMatchObject({ admitted: true });
 });
 
 it("recalls an earlier confirmed statement after a refused tie live and after restart", async () => {

@@ -28,6 +28,7 @@ import type {
   AnyMessage,
   Basis,
   Iri,
+  Message,
   MessageKind,
   OperationRef,
   OutcomeConclusion,
@@ -82,6 +83,8 @@ export interface ConversationState {
     readonly expiresAt: string;
     readonly by: Side;
     readonly requestDigest: string;
+    readonly ref?: Iri;
+    readonly purpose?: Iri;
   };
   /** Recorded requests, including operations invoked under a different negotiated operation. */
   readonly requests?: Readonly<
@@ -94,6 +97,7 @@ export interface ConversationState {
         readonly delivered?: boolean;
         readonly delivery?: Iri;
         readonly replacementUntil?: string;
+        readonly replacementChallenge?: Iri;
         readonly digest?: string;
       }
     >
@@ -111,6 +115,69 @@ export interface ConversationState {
   }>;
 }
 
+/** The part of the saved conversation that determines whether a challenge still applies. */
+export function challengeState(state: ConversationState) {
+  const request = state.agreement && state.requests?.[state.agreement];
+  return {
+    phase: state.phase,
+    ...(state.invocation && { invocation: state.invocation }),
+    ...(state.challenge && { challenge: state.challenge.id }),
+    ...(state.agreement && { agreement: state.agreement }),
+    ...(request && { agreementRequest: request }),
+  };
+}
+
+type ChallengeTarget = {
+  readonly ref: Iri;
+  readonly requestDigest: string;
+  readonly operation: OperationRef;
+} & ({ readonly kind: "invoke" } | { readonly kind: "deliver"; readonly agreement: Iri });
+
+export type ChallengedRequest = ChallengeTarget & {
+  readonly purpose?: Iri;
+  readonly expected: ReturnType<typeof challengeState>;
+};
+
+/** Only an invocation or a negotiated delivery can be replaced. The gate sees the candidate. */
+export function challengeTarget(
+  candidate: ConversationState,
+  msg: AnyMessage,
+): ChallengeTarget | undefined {
+  if (msg.kind === "invoke")
+    return {
+      kind: "invoke",
+      ref: msg.id,
+      requestDigest: invocationDigest(msg),
+      operation: msg.body.operation,
+    };
+  if (msg.kind !== "deliver" || candidate.phase !== "agreed" || msg.body.basis.kind !== "agreement")
+    return;
+  const agreement = msg.body.ref;
+  const request = candidate.requests?.[agreement];
+  if (
+    agreement !== candidate.agreement ||
+    agreement !== msg.body.basis.agreement ||
+    request?.basis.kind !== "agreement" ||
+    request.basis.agreement !== agreement ||
+    request.by !== "self" ||
+    request.delivery !== msg.id ||
+    !request.delivered
+  )
+    return;
+  return {
+    kind: "deliver",
+    ref: msg.id,
+    requestDigest: digestOf(msg),
+    operation: request.operation,
+    agreement,
+  };
+}
+
+function invocationDigest(message: Message<"invoke">) {
+  const { operation, input, basis, purpose } = message.body;
+  return digestOf({ operation, input, basis, purpose: purpose ?? null });
+}
+
 export type ConversationEvent =
   | {
       readonly type: "message";
@@ -122,7 +189,7 @@ export type ConversationEvent =
       /** Local operation obligation, never taken from the peer's message. */
       readonly agreementDelivery?: "offeror" | "acceptor";
       /** An outbound challenge can answer a request that has yet to be admitted. */
-      readonly challengedRequest?: { readonly ref: Iri; readonly requestDigest: string };
+      readonly challengedRequest?: ChallengedRequest;
     }
   | { readonly type: "approval-pending"; readonly at: string }
   | { readonly type: "approval-resolved"; readonly at: string }
@@ -226,6 +293,17 @@ export function transition(
         "a withdrawal must name the sender's own open offer and its terms digest",
       );
   }
+  const binding =
+    direction === "out" && message.kind === "challenge" ? event.challengedRequest : undefined;
+  if (
+    binding &&
+    (!binding.expected ||
+      digestOf(binding.expected) !== digestOf(challengeState(state)) ||
+      message.kind !== "challenge" ||
+      message.body.ref !== binding.ref ||
+      message.inReplyTo !== binding.ref)
+  )
+    return fail("protocol-violation", "the conversation has moved on from the challenged request");
   if (isTerminal(state.phase) && !crossing) {
     return fail("conversation-closed", `conversation is ${state.phase}`);
   }
@@ -346,13 +424,14 @@ export function transition(
       if (phase === "agreed" && state.agreement && "claim" in message.body.needs) {
         const id = state.agreement;
         const request = state.requests?.[id];
-        // Only the requester can reopen the negotiated evidence delivery, and the
-        // signed challenge must answer the particular delivery it wants replaced.
+        // A peer challenges an admitted delivery. Our own challenge answers a candidate
+        // that never fulfilled the request, so only its replacement window is opened.
         if (
-          request?.delivered &&
-          request.delivery === message.body.ref &&
-          request.by === by &&
-          message.inReplyTo === message.body.ref
+          request?.by === by &&
+          message.inReplyTo === message.body.ref &&
+          (binding?.kind === "deliver"
+            ? binding.agreement === id && request.basis.kind === "agreement" && !request.delivered
+            : !binding && request.delivered && request.delivery === message.body.ref)
         ) {
           if (!instantBefore(event.at, message.body.needs.expiresAt))
             return fail("expired", "challenge expired");
@@ -364,13 +443,15 @@ export function transition(
                 ...request,
                 delivered: false,
                 replacementUntil: message.body.needs.expiresAt,
+                ...(binding && { replacementChallenge: message.id }),
               },
             },
           };
           break;
         }
       }
-      const binding = direction === "out" ? event.challengedRequest : undefined;
+      if (binding?.kind === "deliver")
+        return fail("protocol-violation", "the agreement delivery is no longer outstanding");
       if (message.body.ref !== (binding?.ref ?? state.invocation))
         return fail("protocol-violation", "challenge must refer to the current invocation");
       if (!instantBefore(event.at, message.body.needs.expiresAt))
@@ -378,7 +459,12 @@ export function transition(
       next = {
         ...base,
         phase: "challenged",
+        ...(binding && { operation: binding.operation }),
         challenge: {
+          ...(binding && {
+            ref: binding.ref,
+            ...(binding.purpose && { purpose: binding.purpose }),
+          }),
           id: message.body.needs.id,
           nonce: message.body.needs.nonce,
           expiresAt: message.body.needs.expiresAt,
@@ -443,15 +529,7 @@ export function transition(
             "protocol-violation",
             "retry does not cite this conversation's challenge and nonce",
           );
-        if (
-          challenge.requestDigest !==
-          digestOf({
-            operation: message.body.operation,
-            input: message.body.input,
-            basis: message.body.basis,
-            purpose: message.body.purpose ?? null,
-          })
-        )
+        if (challenge.requestDigest !== invocationDigest(message))
           return fail("protocol-violation", "retry changed the challenged request");
         if (!instantBefore(event.at, challenge.expiresAt))
           return fail("expired", "challenge expired");
@@ -485,12 +563,7 @@ export function transition(
             operation: message.body.operation,
             basis,
             by,
-            digest: digestOf({
-              operation: message.body.operation,
-              input: message.body.input,
-              basis,
-              purpose: message.body.purpose ?? null,
-            }),
+            digest: invocationDigest(message),
           },
         },
       };
@@ -528,7 +601,11 @@ export function transition(
       } else {
         return fail("protocol-violation", `cannot deliver in ${phase}`);
       }
-      const { replacementUntil: _replacementUntil, ...fulfilled } = request;
+      const {
+        replacementUntil: _replacementUntil,
+        replacementChallenge: _replacementChallenge,
+        ...fulfilled
+      } = request;
       next = {
         ...next,
         requests: {

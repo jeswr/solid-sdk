@@ -350,8 +350,15 @@ it("checks evidence-bearing deliveries and leaves discovery, negotiation and clo
     };
     const result = await f.inbound.arrive({}, undefined, message).complete(conv, message);
     expect(result, kind).toMatchObject(
-      kind === "deliver" ? { ok: false, reason: "evidence-missing", askMore: true } : { ok: true },
+      kind === "deliver" ? { ok: false, reason: "evidence-missing" } : { ok: true },
     );
+    if (kind === "deliver") {
+      expect(result).not.toHaveProperty("askMore");
+      expect(f.recorder.events().at(-1)).toMatchObject({
+        outcome: "refuse",
+        reason: "evidence-missing",
+      });
+    }
     expect(
       f.recorder.events().some((e) => e.rule?.id === "CORE-IN-21"),
       kind,
@@ -748,6 +755,15 @@ it.each([
     operation,
     agreement,
     phase: "agreed" as const,
+    requests: {
+      [agreement]: {
+        operation,
+        by: "self" as const,
+        basis: { kind: "agreement" as const, agreement },
+        delivered: true,
+        delivery: message.id,
+      },
+    },
   };
   const result = await f.inbound.arrive({}, undefined, message).complete(conversation, message);
   expect(f.recorder.events().at(-1)).toMatchObject({

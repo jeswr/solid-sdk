@@ -55,13 +55,6 @@ function decodeRecordedProof(
   }
 }
 
-/** Recover the exact wire for a fresh integrity check after a held message is approved. */
-export function recordedWire(proof: string) {
-  const decoded = decodeRecordedProof(proof);
-  if (!decoded) return;
-  return decoded.packet ?? { format: "awp-jws-compact/0.1" as const, jws: proof };
-}
-
 async function verifyDecodedProof(
   proof: string,
   packet: MessagePacket | undefined,

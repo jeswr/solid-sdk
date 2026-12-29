@@ -113,7 +113,6 @@ export class AuthorityChainChecks {
       operation: string;
       subject: string;
       purpose: string;
-      decidingRole?: string;
     },
   ): Promise<Result> {
     if (!encoded) return { ok: false, reason: "representation-missing" };
@@ -257,10 +256,7 @@ export class AuthorityChainChecks {
     }
     if (this.options.policy.holders === "all" && !requiredHolders?.every((h) => holders.has(h)))
       return { ok: false, reason: "representation-missing" };
-    if (
-      objection &&
-      (!expected.decidingRole || expected.decidingRole !== this.options.policy.objectionRole)
-    )
+    if (objection)
       return {
         ok: false,
         reason: "approval-required",

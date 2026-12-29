@@ -115,6 +115,10 @@ async function challenged(
     await bus.run();
     expect(bus.trace.map(({ kind }) => kind)).toEqual(["invoke", "challenge"]);
   }
+  const received = required(bank.conversation(conversation));
+  expect(received.history.map((row) => row.kind)).toEqual(["challenge"]);
+  expect(received.invocation).toBeUndefined();
+  expect(received.requests).toBeUndefined();
   const pending = required((await runtime.retryChallenge(conversation)).pendingApproval);
   const challenge = required(runtime.conversation(conversation)?.challenge);
   const expiresAt = challenge.expiresAt;

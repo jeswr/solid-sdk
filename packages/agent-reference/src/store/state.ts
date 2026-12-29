@@ -78,14 +78,6 @@ export interface SeenEntry {
   readonly expiresAt: string;
   /** `processing` while (or if interrupted while) dispatching; then the final disposition. */
   readonly disposition: string;
-  /** A named role held this message before admission. Redelivery is still a duplicate. */
-  readonly authorityHold?: true;
-  readonly authorityQuestion?: {
-    readonly role: string;
-    readonly binding?: string;
-    readonly admissionReceipt?: string;
-    readonly directHttp?: { readonly replyTo?: Iri };
-  };
   /** Outbound message ids produced for this inbound message (recorded as they are made). */
   readonly responses: readonly Iri[];
   readonly conversation?: Iri;

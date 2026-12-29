@@ -113,7 +113,7 @@ import { checkReceipt } from "./payment.js";
 import { decodeJwt } from "jose";
 import { z } from "zod";
 import { digestBytes, digestContent, digestOf, isIri } from "../core/canonical.js";
-import type { ConversationState } from "../core/conversation.js";
+import { type ConversationState, challengeTarget } from "../core/conversation.js";
 import {
   BoundsError,
   JOINT_ATTESTATION_MAX_BYTES,
@@ -1526,7 +1526,6 @@ export class InboundGate {
     handler: OperationHandler,
     kid: string | undefined,
     accepted?: (index: number, shown?: ShownMandate) => void,
-    decidingRole?: string,
   ): Promise<RepresentationAssessment | undefined> {
     if (!handler.requiresRepresentation) return undefined;
     return this.evaluateRepresentation(
@@ -1536,9 +1535,6 @@ export class InboundGate {
       kid,
       msg.evidence ?? [],
       accepted,
-      false,
-      undefined,
-      decidingRole,
     );
   }
 
@@ -1551,7 +1547,6 @@ export class InboundGate {
     accepted?: (index: number, shown?: ShownMandate) => void,
     recheck = false,
     purpose?: Iri,
-    decidingRole?: string,
   ): Promise<RepresentationAssessment> {
     // The current authority verdict records the recheck. Do not repeat the original
     // presentation's verification and assessment rows in the evidence ledger.
@@ -1591,7 +1586,6 @@ export class InboundGate {
         record,
       });
       const result = await chain.check(credential?.value, {
-        decidingRole,
         actor: msg.from.actor,
         kid: kid ?? "",
         entity: msg.from.onBehalfOf,
@@ -1744,7 +1738,6 @@ export class InboundGate {
     scope: { operation: OperationRef; purpose: Iri | undefined },
     kid: string | undefined,
     accepted?: (shown: ShownMandate) => void,
-    decidingRole?: string,
   ): Promise<RepresentationAssessment> {
     const earlier = this.deps.earlierRepresentation?.(conv, msg.id);
     return this.evaluateRepresentation(
@@ -1758,7 +1751,6 @@ export class InboundGate {
       },
       true,
       scope.purpose,
-      decidingRole,
     );
   }
 
@@ -4452,7 +4444,6 @@ class TrialGate extends InboundGate implements Trial {
 
 /** What the authority check asks, and of whom: the receiver's own person or the sender. */
 interface AskedFor {
-  readonly deciderRole?: string;
   readonly outcome: "ask-principal" | "ask-more";
   readonly reason: ReasonCode;
   readonly detail: string;
@@ -4462,8 +4453,6 @@ interface AskedFor {
 
 /** One message's passage through the inbound gate. */
 export class Admission {
-  /** Set only on the fresh run of the exact message answered by this role. */
-  decidingRole?: string;
   /** The principal approved this message against the verified party's unknown floor. */
   approvedUnknownConfigurationFloor = false;
   private outcome: InboundOutcome | undefined;
@@ -5001,17 +4990,10 @@ export class Admission {
     kid: string | undefined,
   ): Promise<RepresentationAssessment | undefined> {
     await this.source(msg);
-    const rep = await this.gate.checkRepresentation(
-      conv,
-      msg,
-      handler,
-      kid,
-      (index, shown) => {
-        this.representationIndex = index;
-        this.shownMandate = shown;
-      },
-      this.decidingRole,
-    );
+    const rep = await this.gate.checkRepresentation(conv, msg, handler, kid, (index, shown) => {
+      this.representationIndex = index;
+      this.shownMandate = shown;
+    });
     // `mandate-signed` 0.2: the operation asks for no representation, but someone's mandate is
     // relied on, so complete() settles authority with its status.
     if (!rep && this.actsUnderMandate(conv, msg)) return undefined;
@@ -5030,7 +5012,8 @@ export class Admission {
     if (this.sourceFailure && (!ok || handler.requiredApproval))
       return this.refuseAuthority(rep, this.sourceFailure.reason, this.sourceFailure.detail);
     const operation = handler.description.id;
-    if (!ok && rep.reason && msg.kind === "invoke" && this.gate.mandateCouldWiden(rep)) {
+    const canAskForAuthority = challengeTarget(conv, msg)?.kind === "invoke";
+    if (!ok && rep.reason && canAskForAuthority && this.gate.mandateCouldWiden(rep)) {
       // The verdict marks a message that can be challenged, so no guard has to infer it.
       this.gate.verdictEvent(
         "authority",
@@ -5087,7 +5070,7 @@ export class Admission {
         text: `${this.name(this.deps.identity.party ?? this.deps.identity.actor)} gives ${this.deps.gate.taskLabel?.(handler.description.id) ?? "this"} only on ${need.label}, attested by an accepted identity provider.`,
       };
       // Only an invocation can be challenged and sent again (CORE-M-8).
-      if (!shown && msg.kind !== "invoke") {
+      if (!shown && !canAskForAuthority) {
         const detail = `This needs ${need.label}, which the message does not show.`;
         this.gate.verdictEvent("authority", "fail", detail, {
           reason: "assurance-insufficient",
@@ -5136,12 +5119,7 @@ export class Admission {
         clause: "CORE-IN-22",
       });
       // The hold ends the run: the checks after it wait for the answer (CORE-C-3a).
-      this.endAsking({
-        outcome: "ask-principal",
-        reason: rep.reason,
-        detail,
-        deciderRole: rep.deciderRole,
-      });
+      this.endAsking({ outcome: "ask-principal", reason: rep.reason, detail });
       return { reason: rep.reason, detail };
     }
     return undefined;
@@ -5282,6 +5260,23 @@ export class Admission {
     this.gate.decisionEvent(asked.outcome, asked.detail, asked.reason);
   }
 
+  /** A request for more is a final decision only when the sender can answer it. */
+  private requestMore(
+    conv: ConversationState,
+    msg: AnyMessage,
+    reason: ReasonCode,
+    detail: string,
+    extra?: { claim: string; incomplete?: string },
+  ) {
+    if (!challengeTarget(conv, msg)) {
+      this.refuse(reason, detail);
+      return { ok: false as const, reason, detail };
+    }
+    this.outcome = "ask-more";
+    this.gate.decisionEvent("ask-more", detail, reason);
+    return { ok: false as const, reason, detail, askMore: true, ...extra };
+  }
+
   /**
    * Run the remaining checks before the core sees the message, then decide. Returns a
    * refusal when a check fails (the runtime answers it the way the pilot does).
@@ -5376,7 +5371,6 @@ export class Admission {
               (shown) => {
                 this.shownMandate = shown;
               },
-              this.decidingRole,
             )
           : undefined;
       if (earlier && earlier.outcome !== "accepted" && !noAction) {
@@ -5655,24 +5649,20 @@ export class Admission {
             },
           });
         }
-        this.outcome = "ask-more";
-        this.gate.decisionEvent("ask-more", detail, reason);
-        return {
-          ok: false,
-          reason: reason as ReasonCode,
+        return this.requestMore(
+          conv,
+          msg,
+          reason as ReasonCode,
           detail,
-          askMore: true,
-          ...(agreed && other.length === 0
+          agreed && other.length === 0
             ? { claim: claimType, incomplete: this.gate.missingQualifier(r.claim, reason ?? "") }
-            : {}),
-        };
+            : undefined,
+        );
       }
     }
     const conflict = this.gate.resolvePrecedence(need.purpose, task, fresh, at, need.retentionDays);
     if (conflict && !unreadable.size) {
-      this.outcome = "ask-more";
-      this.gate.decisionEvent("ask-more", conflict, "completeness-not-established");
-      return { ok: false, reason: "completeness-not-established", detail: conflict, askMore: true };
+      return this.requestMore(conv, msg, "completeness-not-established", conflict);
     }
     this.restrictCarriedClaims(msg, need, freshClaims);
     if (required.length > 0) {
@@ -5718,10 +5708,8 @@ export class Admission {
         },
       );
       if (missing.length) {
-        this.outcome = "ask-more";
         for (const c of this.admittedClaims) this.gate.storeEvent(c);
-        this.gate.decisionEvent("ask-more", detail, reason);
-        return { ok: false, reason, detail, askMore: true };
+        return this.requestMore(conv, msg, reason, detail);
       }
     }
     for (const item of this.claims(msg)) {
