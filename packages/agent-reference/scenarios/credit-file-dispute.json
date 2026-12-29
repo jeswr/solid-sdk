@@ -611,7 +611,7 @@
           "part": "inbound-gate",
           "kind": "check",
           "check": "fitness",
-          "verdict": "pass",
+          "verdict": "fail",
           "reason": "superseded-by-better-source"
         },
         {
@@ -870,7 +870,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "fitness",
-      "verdict": "pass",
+      "verdict": "fail",
       "reason": "superseded-by-better-source"
     },
     {

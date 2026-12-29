@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:4a45f407a6976e9d47ba56665fb3bfd64e9d2447b671de595abc0547f389620d"
   },
@@ -247,7 +247,7 @@
       "caption": "The publisher's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:503953e8d6f30e9dc11a75caa4975695bf7390b0d7ead42c81acbdf66854fd00"
+        "sha-256:4cd596701e951767c494294c3d55cda82a2a212717586e761ee5bbefc43abcc5"
       ]
     },
     {
@@ -543,7 +543,7 @@
       "caption": "The invoke message goes to The publisher’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ced122237cffebeb0fac08827a4a598d39ad47cc82a130e642a612b1d0301d6f"
+        "sha-256:0796696d14b1f540c384ef2cc5b1debea08c3453b5fec7c38d631c04cd5aae9b"
       ]
     },
     {
@@ -961,7 +961,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8ebffd959b03f899494c78167f0f575d3b0d49edc37a5e1ea47cd4295db847ac"
+        "sha-256:0033efdea3360198d3f7a50c5927b212afc34d0adf25cda5da00246358b1eb1e"
       ]
     },
     {
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e69d1e68ff78f2d77e13a3fbc2e725679e08e31251f2917eeca9a28208aa1e4a"
+        "sha-256:69c98e2b5ac0e235b1d86f6c086edf4dc9ed88f01a4fbe611b4507a84e52a762"
       ]
     },
     {
@@ -1402,7 +1402,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:d0a0908c308d0bddbf935814411491e112d88f00f49d29c4c2cae912c4a98bcc",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The model developer for No training terms?\nThis is a fictional article offered for reading. Its publisher does not grant permission to train models on this copy."
@@ -1941,7 +1946,7 @@
       "caption": "The invoke message goes to The model developer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b5517fd0db1645ad4c67c5468abdbe89836e58012d0d54a30d76d0888c62d98b"
+        "sha-256:91509e3196bf9858dfd195ba1c5059389c5d8fc78a908d596484c0da46b4ce39"
       ]
     },
     {
@@ -2572,7 +2577,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0baf7ac8436a6d6b36949391c27ead4c8b272fae92c9d16d6fd812fd8fe09ccc"
+        "sha-256:5d7da9a29298d9331e3344dabf15c19a38d25c70633abfb4f03e26a1fb2291e5"
       ]
     },
     {
@@ -2867,7 +2872,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The model developer.",
       "gateRun": 2,
       "linked": [
-        "sha-256:7950f68e8b2334c01bf7a91474083ae3435e216f92595d03557503e306a90e36"
+        "sha-256:e91cfdd8a9fb0a98aeaa4fd21fa027a8c6bc7b5957803af76c73d17873c00453"
       ]
     }
   ],

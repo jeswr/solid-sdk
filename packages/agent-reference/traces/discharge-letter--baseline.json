@@ -84,7 +84,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:9c2f6504b64bc0d012d3a2fcd851842e2baf2afd4eea3f5bc032bcbc2392aa2b"
   },
@@ -260,7 +260,7 @@
       "caption": "The hospital's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:421fc0b27830eaaef542f07b05e1b6c4b551d8149ebb3ad3978e9788aa6162b6"
+        "sha-256:47c47329acc476180f34104741801520c925a6a8e73fceb2a745d93da2460b3f"
       ]
     },
     {
@@ -450,7 +450,7 @@
       "caption": "The hospital's clinical diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9f9749deb2e10dfcdb5a300a3694172dc2bf60581ed41f809a295f302a41cc50"
+        "sha-256:41350f0050c3295ca169e1690a7c8e35c20f9cab447290f76dc9a1186165dda2"
       ]
     },
     {
@@ -879,7 +879,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cd5eb5a7975fe3198f0672851f74975d57a200b62ef764a5b1de5c0ab537b00d"
+        "sha-256:eeb07423daff1f45ecf11b2e8f48fdab805778a73d0dc12fec3846504bc36eb5"
       ]
     },
     {
@@ -1447,7 +1447,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1f8b4a55935cc0e94071821cff544727e41c56fd15ec58db5f3bb7b83f2e9a07"
+        "sha-256:44ff80a54bdcd632231d22f459f0a907f63e9ba62c2c8f0b961ce6cb5f24d9e5"
       ]
     },
     {
@@ -1610,7 +1610,7 @@
         }
       ],
       "linked": [
-        "sha-256:fe9a6607e900ba6aa1d14e7f6dd7c695a917cddefc4e79156f1d5632b7baae46"
+        "sha-256:b3bd750734f83203f3f2d9eea779831b2116ca54447a5ced22fa62112a10c8b3"
       ]
     },
     {
@@ -1848,7 +1848,7 @@
       "caption": "The describe message goes to The hospital’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f094f99eb6ea6286ab74e2ba6a730419435ec34fdd082afdb7310373e03fd69c"
+        "sha-256:d7d783f0dc38628955468a514e536573621226bd260e3e8d37435b3016f0c9b5"
       ]
     },
     {
@@ -2172,7 +2172,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:df8c504efa97833d569d44fda74471447156a25b73f6a2018c1f803be7da7953"
+        "sha-256:51a3ba18fbd88a85398ec082198cf1bc19a911b2bce7476af1817651560e8361"
       ]
     },
     {
@@ -2384,7 +2384,7 @@
       "caption": "The description message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:80a4c476be238d7f1780175a4a95b26c22b3fe3f77e77a7ee8b245015b3a4051"
+        "sha-256:4f6028975535a6a9c1d6af7e1d2d9aca114f3656e77dd4a26f722475e9c95933"
       ]
     },
     {
@@ -3437,7 +3437,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:c2247273c0b88d728b9b76b1e1e3ff7aa703fcc9778ceccafd26a63879dbc62a"
+        "sha-256:a2e2146e2da5a494efbe72f3323c0194bec78ffc693255e56572b56ed55b80fd"
       ]
     },
     {
@@ -3675,7 +3675,7 @@
       "caption": "The unsupported message goes to The hospital’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:7fa8d8962178c5fdddfe898cf86f9c01bbc9dcc368ebe180f1b816dbaf7b9797"
+        "sha-256:eaed7685f472ada293ede211020fd7b048dc12861415f97c538da76755507883"
       ]
     },
     {
@@ -3890,7 +3890,7 @@
         }
       ],
       "linked": [
-        "sha-256:bd54dfec8863e344db5868731eb8cc9354c08ac29c9950744e209994e8b39802"
+        "sha-256:6762c9861b8fbba950c3566fcc346b4c016d6a4a758ba4b1ab569d33595c2ae7"
       ]
     },
     {
@@ -3899,9 +3899,9 @@
       "agent": "practice-agent",
       "part": "record",
       "kind": "record",
-      "caption": "50 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "54 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:1cec24e5be8f103d1287b6a2e864b19a5cb36aaa2faa5469ae248abeac089558"
+        "sha-256:c2bac9d7f915099154c7641d35ce0e604ab31f8cd7a8f2b6ce59d40f0af6c172"
       ]
     }
   ],

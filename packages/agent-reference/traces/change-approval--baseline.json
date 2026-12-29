@@ -47,7 +47,7 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:56fe0145361d10c9008c9993d5bbec673c3f0854f574140f32c54c96fee09356"
   },
@@ -275,11 +275,16 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:46744c4483fb767db63c8094085179dbacb20d503c9f4ce9948e290e64da3fef",
       "chat": {
         "who": "agent",
         "text": "The operations team asks me to take the next step in A person decides on the original content with The operations team for Production change. May I go ahead? Parameters: {\"tool\":\"restart-worker\"}"
       },
-      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The operations team is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:rule:approved-change",
+        "text": "The operations team's mandate lets the agent use A person decides on the original content, after The operations team approves."
+      }
     },
     {
       "seq": 9,
@@ -535,7 +540,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8b73cc84c18175b81181ece5a796d8551153b04080293c716714ced5e21fec1f"
+        "sha-256:cfee2d63483dab3adf552893c9cd58bbc2af4fa2ff80288617625981dff92e82"
       ]
     }
   ],

@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { digestOf } from "../../src/core/canonical.js";
 import type { AnyMessage } from "../../src/core/types.js";
 import { TrustStore } from "../../src/mechanisms/trust.js";
@@ -166,6 +166,28 @@ it.each([
       created: at,
     });
   const wire = await sign(message);
+  const retries = async (evaluated: AnyMessage, sent: typeof wire) => {
+    const verdicts = () =>
+      recorder.events().filter(({ kind }) => kind === "check" || kind === "decision");
+    const before = verdicts().length;
+    // A decision of another step says nothing about this message.
+    runtime["decisions"].push({ outcome: "permit" } as (typeof runtime)["decisions"][number]);
+    expect(await runtime.admitSettlementMessage(sent)).toMatchObject({
+      disposition: "duplicate",
+      messageId: evaluated.id,
+      outbound: [],
+      decisions: [],
+    });
+    expect(verdicts()).toHaveLength(before);
+    const changed = await sign({ ...evaluated, expiresAt: "2026-11-13T09:04:00.000Z" });
+    await expect(runtime.admitSettlementMessage(changed)).rejects.toMatchObject({
+      reason: "replay-conflict",
+    });
+    expect(verdicts().slice(before)).toMatchObject([
+      { check: "integrity", verdict: "fail", reason: "replay-conflict" },
+      { outcome: "refuse", reason: "replay-conflict" },
+    ]);
+  };
   if (mode === "configuration floor") {
     const opening = {
       ...message,
@@ -203,18 +225,50 @@ it.each([
         await cast.approval("b", required(held).actionDigest, weaker.conversation),
       ),
     ).toMatchObject({ admitted: true });
-    await expect(runtime.admitSettlementMessage(weakerWire)).rejects.toMatchObject({
-      reason: "replay-conflict",
+    // An identical retry gets no verdict. A changed one conflicts (CORE-IN-2a).
+    await retries(weaker, weakerWire);
+    const denied = { ...weaker, id: "urn:test:denied", conversation: "urn:test:denied-run" };
+    const deniedWire = await sign(denied);
+    await expect(runtime.admitSettlementMessage(deniedWire)).rejects.toMatchObject({
+      reason: "approval-required",
     });
+    const [asked] = runtime.pendingApprovals();
+    expect(
+      await runtime.submitApproval(
+        await cast.approval("b", required(asked).actionDigest, denied.conversation, "deny"),
+      ),
+    ).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
+    await retries(denied, deniedWire);
   } else if (mode === "accepted") {
+    // A lookup without an answer refuses this delivery, and the same one can come again (TA-20).
+    const verify = vi
+      .spyOn(
+        runtime as unknown as { checkInboundIntegrity: () => Promise<unknown> },
+        "checkInboundIntegrity",
+      )
+      .mockResolvedValueOnce({ ok: false, reason: "lookup-failed", detail: "no answer" });
+    const from = recorder.events().length;
+    await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+      reason: "lookup-failed",
+    });
+    verify.mockRestore();
+    expect(
+      recorder
+        .events()
+        .slice(from)
+        .filter(({ kind }) => kind === "check" || kind === "decision"),
+    ).toMatchObject([
+      { check: "integrity", verdict: "indeterminate", reason: "lookup-failed" },
+      { outcome: "refuse", reason: "lookup-failed" },
+    ]);
     const results = await Promise.allSettled([
       runtime.admitSettlementMessage(wire),
       runtime.admitSettlementMessage(wire),
     ]);
-    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-    expect(results.filter((r) => r.status === "rejected")[0]).toMatchObject({
-      reason: { reason: "replay-conflict" },
-    });
+    expect(results).toMatchObject([
+      { status: "fulfilled", value: { id: message.id } },
+      { status: "fulfilled", value: { disposition: "duplicate", messageId: message.id } },
+    ]);
     expect(
       new Set(
         recorder
@@ -242,6 +296,7 @@ it.each([
       expect.objectContaining({ check: "source", verdict: "fail", reason: "not-authorised" }),
     );
     expect(recorder.events().at(-1)).toMatchObject({ outcome: "refuse", reason: "not-authorised" });
+    await retries(message, wire);
   } else {
     await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
       reason: "source-not-authoritative",
@@ -250,5 +305,6 @@ it.each([
       outcome: "refuse",
       reason: "source-not-authoritative",
     });
+    await retries(message, wire);
   }
 });

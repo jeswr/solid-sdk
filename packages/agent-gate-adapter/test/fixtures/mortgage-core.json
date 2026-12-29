@@ -1750,6 +1750,10 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "rule": {
+        "id": "urn:awp:rule:d84e791cef99858c0d7cdec9fca64719:disclose-with-approval",
+        "text": "Sam's mandate lets the agent distribute https://w3id.org/jeswr/awp#op/evidence-disclosure for Credit Assessment with North Bank or https://valleybank.example/#org, after Sam approves."
+      },
       "actionDigest": "sha-256:e182203afc78f76224e58d57cd238c3b75f6991046197a2f06e990a268140793",
       "chat": {
         "who": "agent",
@@ -1876,7 +1880,7 @@
       "verdict": "pass",
       "reason": "approval-given",
       "rule": {
-        "id": "urn:awp:gate-answer:eaaac646d14f5c5e641127fe8627bde48a45432192fd4923c043678ace85a553:00000000-0000-4000-8000-000000000051",
+        "id": "urn:awp:gate-answer:6d323454e6447a23a801cdf6300fb8fa210e99549d3dfd34c6e90e0ae8311e88:00000000-0000-4000-8000-000000000051",
         "text": "Sam's signed approval, bound to digest sha-256:e182203a…."
       },
       "caption": "Sam approved this exact action.",
@@ -2171,7 +2175,7 @@
       "verdict": "pass",
       "reason": "approval-given",
       "rule": {
-        "id": "urn:awp:gate-answer:eaaac646d14f5c5e641127fe8627bde48a45432192fd4923c043678ace85a553:00000000-0000-4000-8000-000000000051",
+        "id": "urn:awp:gate-answer:6d323454e6447a23a801cdf6300fb8fa210e99549d3dfd34c6e90e0ae8311e88:00000000-0000-4000-8000-000000000051",
         "text": "Sam's signed approval, bound to digest sha-256:e182203a…."
       },
       "caption": "Sam approved this exact action.",

@@ -554,7 +554,7 @@ it("refuses a delayed withdrawal of a legacy agreement whose discovery-verified 
 it("publishes a withdrawal only after its staged record is mirrored", async () => {
   const flush = vi.fn(async () => true);
   const recover = vi.fn(async () => {});
-  const f = await fixture(undefined, { flush, recover });
+  const f = await fixture(undefined, { flush, recover, maxWaitMs: 60_000 });
   const { store, ledger } = required(f.stores.get(offeror.name));
   const append = ledger.append.bind(ledger);
   const outboxAtAppend: string[] = [];
@@ -583,7 +583,8 @@ it("publishes a withdrawal only after its staged record is mirrored", async () =
     expect(outboxAtAppend).toEqual([]);
 
     const beforeRetry = ledger.entries().length;
-    flush.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+    // The second write fails and is tried again after the wait. Then the withdrawal starts again.
+    for (const written of [true, false, true, true]) flush.mockResolvedValueOnce(written);
     let staged: unknown;
     flush.mockImplementationOnce(async () => {
       staged = records(ledger, "offer-withdrawn").at(-1)?.record.withdrawal;
@@ -598,7 +599,9 @@ it("publishes a withdrawal only after its staged record is mirrored", async () =
     });
     const withdrawal = required(released.outbound[0]);
     expect(staged).toBe(withdrawal.id);
-    expect(outboxAtAppend).toEqual([f.offer.id, withdrawal.id]);
+    // Nothing can send the withdrawal before its go and delivery are recorded.
+    expect(outboxAtAppend).toEqual([f.offer.id]);
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id, withdrawal.id]);
     const retryDecisions = ledger
       .entries()
       .slice(beforeRetry)
@@ -701,7 +704,8 @@ it("mirrors a relayed withdrawal before publication and compensates an aborted a
     expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
 
     expect((await emit(retried)).id).toBe(retried);
-    expect(published).toEqual([{ outbox: [f.offer.id, retried], withdrawals: [aborted, retried] }]);
+    expect(published).toEqual([{ outbox: [f.offer.id], withdrawals: [aborted, retried] }]);
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id, retried]);
     expect(f.a.conversation(f.conversation)?.phase).toBe("refused");
   } finally {
     f.a.close();
@@ -715,7 +719,9 @@ it.each([
 ] as const)("cleans up a staged withdrawal when mirror %s rejects and allows a retry", async (failure) => {
   const flush = vi.fn(async () => true);
   const recover = vi.fn(async () => {});
-  const f = await fixture(undefined, { flush, recover });
+  // Without a bound there is no wait (CORE-OUT-9a).
+  const bound = failure === "recovery" ? { maxWaitMs: 60_000 } : {};
+  const f = await fixture(undefined, { flush, recover, ...bound });
   const { ledger, store } = required(f.stores.get(offeror.name));
   try {
     const error = new Error(`mirror ${failure} failed`);
@@ -725,7 +731,12 @@ it.each([
       flush.mockResolvedValueOnce(false);
       recover.mockRejectedValueOnce(error);
     }
-    await expect(f.a.withdrawOffer(f.conversation)).rejects.toBe(error);
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "rejected",
+      reason: "record-unavailable",
+      outbound: [],
+    });
+    expect(recover).toHaveBeenCalledTimes(failure === "recovery" ? 1 : 0);
     const aborted = required(records(ledger, "offer-withdrawn")[0]).record.withdrawal;
     expect(records(ledger, "message-release-aborted").map(({ record }) => record)).toEqual([
       { type: "message-release-aborted", id: aborted, reason: "record-unavailable" },
@@ -740,6 +751,108 @@ it.each([
     const withdrawal = required(released.outbound[0]);
     expect(withdrawal.id).not.toBe(aborted);
     expect(Object.keys(store.load().recordMessages)).toEqual([f.offer.id, withdrawal.id]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it.each([
+  ["ends while the record recovers", "protocol-violation", 1],
+  ["ends before the record is back", "record-unavailable", 0],
+])(
+  "withdraws nothing when the offer %s (CORE-OUT-9a)",
+  async (_, reason, waits) => {
+    let available = true;
+    let recover = () => new Promise<void>(() => {});
+    const f = await fixture(
+      {
+        price: 450,
+        currency: "GBP",
+        validUntil: new Date(Date.parse("2026-11-13T09:00:00.000Z") + 30).toISOString(),
+      },
+      { flush: async () => available, recover: () => recover(), maxWaitMs: 60_000 },
+    );
+    if (waits)
+      recover = async () => {
+        f.advance(30);
+        available = true;
+      };
+    const { ledger } = required(f.stores.get(offeror.name));
+    try {
+      available = false;
+      const from = ledger.entries().length;
+      expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+        disposition: "rejected",
+        reason,
+        outbound: [],
+      });
+      const rows = ledger
+        .entries()
+        .slice(from)
+        .map(({ record }) => record);
+      expect(rows.filter(({ type }) => type === "record-wait")).toHaveLength(waits);
+      expect(
+        rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
+      ).toMatchObject([{ outcome: "stop", reason }]);
+      expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+      expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+    } finally {
+      f.a.close();
+      f.b.close();
+    }
+  },
+  10_000,
+);
+
+it("gives back the action slot of a withdrawal that the mirror refused", async () => {
+  const flush = vi.fn(async () => true);
+  const f = await fixture(undefined, { flush });
+  try {
+    const budget = f.a["taskBudget"](f.conversation);
+    const before = [...budget.actions];
+    flush.mockResolvedValueOnce(true).mockResolvedValue(false);
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "rejected",
+      reason: "record-unavailable",
+    });
+    expect(f.a["taskBudget"](f.conversation).actions).toEqual(before);
+    // One action is left in the window, so the retry needs the slot that never left.
+    flush.mockResolvedValue(true);
+    const limits = f.a["limits"];
+    Object.defineProperty(f.a, "limits", {
+      value: { ...limits, maxActionsPerTaskWindow: before.length + 1 },
+    });
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "local",
+      phase: "refused",
+    });
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("reports the mirror failure when the ledger also refuses the abort row", async () => {
+  const flush = vi.fn(async () => true);
+  const f = await fixture(undefined, { flush });
+  const { ledger } = required(f.stores.get(offeror.name));
+  try {
+    const error = new Error("mirror flush failed");
+    flush.mockResolvedValueOnce(true).mockRejectedValueOnce(error);
+    const append = ledger.append.bind(ledger);
+    const fault = vi.spyOn(ledger, "append").mockImplementation((record, ...args) => {
+      if (record.type === "message-release-aborted") throw new Error("abort row refused");
+      return append(record, ...args);
+    });
+    expect(await f.a.withdrawOffer(f.conversation)).toMatchObject({
+      disposition: "rejected",
+      reason: "record-unavailable",
+    });
+    fault.mockRestore();
+    expect(f.a.undeliveredOutbound().map(({ id }) => id)).toEqual([f.offer.id]);
+    expect(f.a.conversation(f.conversation)?.openProposal?.id).toBe(f.offer.id);
+    expect(Object.keys(f.a["state"].recordMessages)).toEqual([f.offer.id]);
   } finally {
     f.a.close();
     f.b.close();

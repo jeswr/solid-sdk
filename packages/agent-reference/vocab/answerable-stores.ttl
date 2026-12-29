@@ -1067,6 +1067,10 @@ awp:accepted a rdf:Property; rdfs:label "accepted";
     rdfs:comment "Records the accepted in a durable store projection.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
 
+awp:answerableTo a rdf:Property; rdfs:label "answerable to";
+    rdfs:comment "The party a message's proof established as its sender, kept only when the message carried no terms of its own.";
+    rdfs:domain awp:MemoryItem; rdfs:range rdfs:Resource .
+
 awp:exposedToCore a rdf:Property; rdfs:label "exposed to core";
     rdfs:comment "Records that a describe hook saw a held revision and its terms apply to outbound context.";
     rdfs:domain awp:MemoryItem; rdfs:range xsd:boolean .
@@ -1353,3 +1357,9 @@ awp:recordGateRun a rdf:Property;
     rdfs:comment "A positive identifier for one evaluation by one agent and gate, shared by the checks and their decision.";
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.
+
+awp:recordStatementDigest a rdf:Property;
+    rdfs:label "Recorded statement digest";
+    rdfs:comment "The digest of the bytes of the one statement a gate check is about. A check that finds a held statement superseded gives the digest of its content, as the entry that says what replaced it does. Absent when the check is about the whole message or action.";
+    rdfs:domain awp:GateCheckRecord;
+    rdfs:range xsd:string.

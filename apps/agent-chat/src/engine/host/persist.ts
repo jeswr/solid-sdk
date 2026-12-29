@@ -1043,6 +1043,7 @@ export class RuntimeCursor {
       reloaded: ledger.reloaded,
       head: () => ledger.head(),
       entries: () => ledger.entries(),
+      takeBack: (head) => ledger.takeBack(head),
       enableRangeCommitments: () => ledger.enableRangeCommitments(),
       append: (record, at, statement) => {
         const prior =

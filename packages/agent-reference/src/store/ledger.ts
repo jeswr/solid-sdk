@@ -99,13 +99,15 @@ export const LEDGER_GENESIS: LedgerHead = Object.freeze({ seq: 0, hash: GENESIS 
 
 export interface EvidenceLedger {
   /** The writer's head, maintained independently of entries supplied to a reader. */
-  head?(): LedgerHead;
+  head(): LedgerHead;
   enableRangeCommitments?(): void;
   deferPruning?(): void;
   /** The active segment contains an incomplete final append beyond its readable head. */
   readonly hasIncompleteTail?: boolean;
   /** Resume writes at a verified state-store head, excluding any uncommitted tail. */
   recoverUncommittedSuffix?(head: LedgerHead): void;
+  /** Take back the rows after a head of this writer. Their writer must not have relied on them. */
+  takeBack(head: LedgerHead): void;
   /** Write retention checkpoints and return the deletion to perform after saving the head. */
   preparePruning?(at: string, statement?: string): (() => void) | undefined;
   readonly requiresTrustedCheckpoint?: boolean;
@@ -254,6 +256,11 @@ export class MemoryLedger implements EvidenceLedger {
     this.list.push(entry);
     this.tip = { seq: entry.seq, hash: entry.hash };
     return entry;
+  }
+
+  takeBack(head: LedgerHead): void {
+    this.list.length -= this.entriesSince(head).length;
+    this.tip = { ...head };
   }
 
   entries(): readonly LedgerEntry[] {
@@ -538,6 +545,8 @@ export class FileLedger implements EvidenceLedger {
   private readonly allowIncompleteTail: boolean;
   private currentFormat?: SegmentFormat;
   private incompleteTail: boolean;
+  /** An append failed, so its row may be in the file although the head does not include it. */
+  private unsettled = false;
 
   constructor(
     private readonly path: string,
@@ -576,7 +585,8 @@ export class FileLedger implements EvidenceLedger {
   recoverUncommittedSuffix(head: LedgerHead): void {
     const paths = [...this.segments(), this.path];
     const segments = paths.map((path) => {
-      const segment = readSegment(path, this.allowIncompleteTail && path === this.path);
+      const cut = this.allowIncompleteTail || this.unsettled;
+      const segment = readSegment(path, cut && path === this.path);
       const kept = segment.rows.filter(({ entry }) => entry.seq <= head.seq);
       return { path, ...segment, kept };
     });
@@ -629,6 +639,7 @@ export class FileLedger implements EvidenceLedger {
     const tail = prefix.at(-1);
     this.last = tail && { seq: tail.seq, hash: tail.hash };
     this.incompleteTail = false;
+    this.unsettled = false;
     this.committed ||= tail?.recordDigest !== undefined;
     this.statement = tail?.statement;
   }
@@ -644,7 +655,24 @@ export class FileLedger implements EvidenceLedger {
       .map((f) => join(dir, f));
   }
 
+  /**
+   * Take back what a failed append left in the file, so that the next row follows the head. The
+   * caller was told that the row was not written. A repeated sync proves nothing, because the
+   * system can drop unwritten pages when the first one fails.
+   */
+  private settle(): void {
+    if (this.unsettled) this.recoverUncommittedSuffix(this.head());
+  }
+
+  takeBack(head: LedgerHead): void {
+    // If the file cannot be changed now, the next append settles it first.
+    this.last = { ...head };
+    this.unsettled = true;
+    this.settle();
+  }
+
   private writeLine(entry: LedgerEntry): void {
+    this.unsettled = true;
     const existed = existsSync(this.path);
     const format = this.currentFormat ?? this.segmentFormat;
     if (format === "jsonl") writeLegacyLine(this.path, entry);
@@ -660,6 +688,7 @@ export class FileLedger implements EvidenceLedger {
     this.statement = entry.statement;
     this.currentFormat = format;
     this.currentCount++;
+    this.unsettled = false;
   }
 
   private sealNext(record: LedgerEntry["record"], at: string, statement?: string): LedgerEntry {
@@ -676,6 +705,7 @@ export class FileLedger implements EvidenceLedger {
   append<T extends LedgerRecord>(record: T, at: string, statement = this.statement): LedgerEntry {
     if (this.incompleteTail) throw new Error("Cannot append to an incomplete ledger segment");
     const snapshot = snapshotRecord(record);
+    this.settle();
     if (this.currentCount >= this.bounds.segmentMaxEntries) this.rotate(at);
     const entry = this.sealNext(snapshot, at, statement);
     this.writeLine(entry);
@@ -689,13 +719,15 @@ export class FileLedger implements EvidenceLedger {
         : Number.parseInt((this.segments().at(-1) ?? "").split(".seg-")[1] ?? "0", 10) + 1;
     renameSync(this.path, `${this.path}.seg-${String(next).padStart(6, "0")}`);
     forgetDecodedSegment(this.path);
-    fsyncDir(dirname(this.path));
+    // The segment has moved, also when the sync fails.
     this.currentCount = 0;
     this.currentFormat = undefined;
+    fsyncDir(dirname(this.path));
     if (!this.pruningDeferred) this.preparePruning(at)?.();
   }
 
   preparePruning(at: string, statement = this.statement): (() => void) | undefined {
+    this.settle();
     const archived = this.segments();
     const excess = archived.length - this.bounds.maxSegments;
     if (excess <= 0) return undefined;
@@ -929,16 +961,22 @@ export function verifyLedgerRange(
     if (!e) return fail(e, "invalid ledger entry");
     if (e.seq !== anchor.seq + 1 + i) return fail(e, "sequence gap");
     if (e.prev !== prev) return fail(e, i === 0 ? "anchor link" : "broken link");
-    if (
-      !validSeal(e, i) &&
-      !(
-        e.record === null &&
-        validSealHeader(e) &&
-        e.recordDigest === undefined &&
-        witnessedApprovals?.has(ledgerDigest(e, i))
+    try {
+      if (
+        !validSeal(e, i) &&
+        !(
+          e.record === null &&
+          validSealHeader(e) &&
+          e.recordDigest === undefined &&
+          witnessedApprovals?.has(ledgerDigest(e, i))
+        )
       )
-    )
-      return fail(e, "hash mismatch");
+        return fail(e, "hash mismatch");
+    } catch (error) {
+      // A range comes from another party, so a value no seal can cover is a finding.
+      if (error instanceof LedgerRowError) return fail(e, error.rule);
+      throw error;
+    }
     const problem = implementationContinuityProblem(e, statement);
     if (problem) return fail(e, problem);
     statement = e.statement;

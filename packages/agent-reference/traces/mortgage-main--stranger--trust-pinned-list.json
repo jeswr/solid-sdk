@@ -187,9 +187,64 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
-    "statement": "sha-256:bd22bf09fa8db5d76631f795d6d83a0e9a7f4189ff958ad4dd40c41751f64fc8"
+    "profile": {
+      "id": "mortgage-payment",
+      "changes": [
+        {
+          "claims": [
+            {
+              "kind": "income.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 92
+            },
+            {
+              "kind": "deposit.*",
+              "sources": [],
+              "methods": [
+                "recorded-by-authority"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "mortgage.decision-in-principle",
+              "sources": [
+                "https://northbank.example/#org"
+              ],
+              "methods": [
+                "decided-by-authority"
+              ],
+              "maxAgeDays": 30
+            },
+            {
+              "kind": "mortgage.product",
+              "sources": [
+                "https://northbank.example/#org",
+                "https://harbourbank.example/#org",
+                "https://willow-lending.example/#org"
+              ],
+              "methods": [
+                "published-by-lender"
+              ],
+              "maxAgeDays": 31
+            },
+            {
+              "kind": "identity.*",
+              "sources": [],
+              "methods": [
+                "certified-face-check"
+              ],
+              "maxAgeDays": 1
+            }
+          ]
+        }
+      ]
+    },
+    "statement": "sha-256:059c5d75fef96835fac5f86e4a19f3cb1663da3a53bd62eb09dd69bbace36e8a"
   },
   "standIns": [
     {
@@ -228,7 +283,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:2fce63a18db433ba42cdeebf8a7b613149d6c03cf8aa8ac5e1c5fe1a2fb97a63"
+        "sha-256:4ab0e20183931e3ea9ae12553d820aa27b052577fdec63d84f2078de466e80a5"
       ]
     },
     {
@@ -414,7 +469,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3c8fc15a9eff66a5d77662315d48206a8624d80a5f68e824ef72660480af9592"
+        "sha-256:56ac4175d67a7fc8cab2e7ccb7ffc971ac5de18947258d28a3a58d354efd3fa2"
       ]
     },
     {
@@ -620,7 +675,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:efc9c9ec4de032d85537b59360ed90ac77ebe1a3d9cadaf9edfffb18855ab339"
+        "sha-256:5724ad16da65005956d5ec363c4d95fde24bfa7e49ba3fc83ce8c15426beadda"
       ]
     },
     {
@@ -826,7 +881,7 @@
       "caption": "Willow Lending, a fictional unlisted lender's signed product terms is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:09d4bd36acccc484336d62e1d1cd87f0411d2ae5ac229abdb08e59de87be0206"
+        "sha-256:8f19d0846939ad103beb975b996c1a78317cac3a6fe813648fbb36e61ab4ad37"
       ]
     },
     {
@@ -1128,7 +1183,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f3eb5750b3a1187b51d538a879c1de91ceb48399570aab362aecb36ba0ba2f4e"
+        "sha-256:ed3457adfd89705c02017059da9e035edff53189d535e5a4200b99647f92d163"
       ]
     },
     {
@@ -1480,7 +1535,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:05d1ea16ed0aa5fde0fbf4f8fd1d40c58e7e4967d7c101c50a70839cd4c26071"
+        "sha-256:9844db618333bf6e6f4c5a971e3a5761c7a21705fbf32e0c4065ecfc63529a0f"
       ]
     },
     {
@@ -1958,7 +2013,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9085b47e93617ddbe0807da98c6839ce00a4cc5be5d38a3c5635fe8f05d3ff6d"
+        "sha-256:bfe3068f08643176cdc00a9a3ae6c02ffacc13e6ef784d354ca2e160aec734b1"
       ]
     },
     {
@@ -2818,6 +2873,12 @@
       "part": "principal",
       "kind": "ask-principal",
       "reason": "source-unknown",
+      "messageId": "urn:fictional:willow-product",
+      "messageDigest": "sha-256:deef52458f24b3862d713d3fbbb6a84fce21f83de83eaf0f3b5e2a6822f6c1d2",
+      "rule": {
+        "id": "urn:awp:rule:source-trust",
+        "text": "Only the principal adds a source to their own list."
+      },
       "caption": "The source is outside the principal’s own list; its statement is withheld.",
       "chat": {
         "who": "agent",
@@ -2994,7 +3055,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:69702157a3d00199fb8ef5ab6d253e342926d1c0fa374e7298f660cae9fdf04c"
+        "sha-256:8dc764b7deb9f2c06799400a2e65716b9f1193a6723e6c68259144f20049ab80"
       ]
     },
     {

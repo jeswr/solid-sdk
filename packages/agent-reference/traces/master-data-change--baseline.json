@@ -95,7 +95,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:e80db75817257a233638a3a8fb8dd9e6632a73da5073324948bdb55f26f258ae"
   },
@@ -275,7 +275,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:aeb62af3e40c1d9a9218ad2b043d3cf1c3f8158dba47beadd7701720259abce4"
+        "sha-256:03cf3e57994fb37dcd9224d0f6e6c3d6faea7b30a86b4b30bf0c3e2be9de7851"
       ]
     },
     {
@@ -462,7 +462,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:59a849507212fdd70d7672742ba68a8fce2f05a97d2f0f23d900d49e60dae8af"
+        "sha-256:eafebb39f5928a04cfda3d6364813abae1751007b98f9e4c52ed1064401c6ec4"
       ]
     },
     {
@@ -645,7 +645,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4679bf09a6eae0964ee0af7b6b3fd002b27cea0b987ac0404ad6629a2a93dcb2"
+        "sha-256:ea649f509c92eb30f445714a766b04565dc54f053e77f5d6ed0b50d160879d8d"
       ]
     },
     {
@@ -828,7 +828,7 @@
       "caption": "The staff directory's organization role statement is admitted.",
       "gateRun": 4,
       "linked": [
-        "sha-256:2a626ad79c8c0fd3ab4b581e7f55676bd21faa1127fa0417ecadf7090dca2014"
+        "sha-256:b2c68aa6367754953c5a81f2f84fa8a55b7158bffa828f641d06e80ed5d381b2"
       ]
     },
     {
@@ -1066,7 +1066,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5c53f4d76bd63a1a904bea665f34e1d2a78ff984617e26b42adb5db4eb2faf98"
+        "sha-256:357a582316beae257497fdf8605963cae2b100553b883c84671a1f17bea5d52d"
       ]
     },
     {
@@ -1075,12 +1075,17 @@
       "agent": "finance-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "To finance-controller: The business’s account system asks me to take the next step in master-data-change with The business’s account system for Master data change. May I go ahead? Action digest: sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764. Parameters: {\"account\":\"urn:account:confirmed\",\"support\":[\"urn:scenario:master-data-change:account\"]}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "urn:rule:authorised",
+        "text": "Requires 2 approval(s) from finance-controller."
+      }
     },
     {
       "seq": 37,
@@ -1295,7 +1300,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6ede8b0883e9acd00c41a467d3519b9f418f878776961d5ba4478040c3970c2c"
+        "sha-256:db59e188850ba4a84d89e00239aa716033de1d77b85fcb7e7ce16b7bd4da644f"
       ]
     },
     {
@@ -1304,12 +1309,17 @@
       "agent": "finance-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "To finance-controller: The business’s account system asks me to take the next step in master-data-change with The business’s account system for Master data change. May I go ahead? Action digest: sha-256:a9f43754d35c4b3e80c70db4970832412e159051d569e34e7fdbdcc57d725764. Parameters: {\"account\":\"urn:account:confirmed\",\"support\":[\"urn:scenario:master-data-change:account\"]}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "urn:rule:authorised",
+        "text": "Requires 2 approval(s) from finance-controller."
+      }
     },
     {
       "seq": 45,
@@ -1614,7 +1624,7 @@
       "caption": "The invoke message goes to The account system’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:fcd2ba818842b144f71b7c803d4d865ab8ea7a699ed34f76f1a2cce465d2e0f1"
+        "sha-256:92a0a35c0a321601383e5f18bae2734412f2aa40a6cb9755c0a8fcf5f8af010b"
       ]
     },
     {
@@ -1915,7 +1925,7 @@
       "caption": "The supplier’s bank's bank account owner statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:39656d1b27534abbde4a78194ec1e3c7d316113fd14f84a833cd516feae8ebc5"
+        "sha-256:bf57ca0cfe1b5a34f3ae79fd8e4d2b2d05bfd7ea270a15a3560ee2de977f4eaf"
       ]
     },
     {
@@ -2220,7 +2230,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e5369e209510afeb2f9339d129daaaf3a60340ad927ee5482474068a65bdd9a7"
+        "sha-256:6ee5664d066906194696e5afdc4f7b442551c209a9ddbcb96a95961ecc1df846"
       ]
     },
     {
@@ -2467,7 +2477,7 @@
       "caption": "The action goes: take the next step in master-data-change with The business.",
       "gateRun": 1,
       "linked": [
-        "sha-256:694b312dad732cfbafff8b29d7cf20a2b81d669af6acfe1346ea60d7ed51c4f1"
+        "sha-256:4909012712f6f66ba976b8c48c334d59c10eabcb643f1433d6593e93f7a76bd1"
       ]
     },
     {
@@ -2729,7 +2739,7 @@
       "caption": "The deliver message goes to The business’s finance agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:32eb7896fd75d5da803ee7e7c5fb2c2bf1256539d2ad21055d71475e2861ded0"
+        "sha-256:d8a95405470e859a65d29a2f549b0fd6defbb66cf38be7b5d8c81f7b765e15a2"
       ]
     },
     {
@@ -3109,7 +3119,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:50f98baaf54ce6ffdd836470b7041f8a71fd3b838ec33c3b5bc7bc4e3602935e"
+        "sha-256:26ab151b783c22f97159e5f9c4d9358fb5e198f89c4a1b777ca55b0a6637d67b"
       ]
     },
     {
@@ -3118,9 +3128,9 @@
       "agent": "finance-agent",
       "part": "record",
       "kind": "record",
-      "caption": "73 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "76 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:50f98baaf54ce6ffdd836470b7041f8a71fd3b838ec33c3b5bc7bc4e3602935e"
+        "sha-256:26ab151b783c22f97159e5f9c4d9358fb5e198f89c4a1b777ca55b0a6637d67b"
       ]
     },
     {
@@ -3129,9 +3139,9 @@
       "agent": "erp-agent",
       "part": "record",
       "kind": "record",
-      "caption": "39 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "42 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:32eb7896fd75d5da803ee7e7c5fb2c2bf1256539d2ad21055d71475e2861ded0"
+        "sha-256:1cb92c36298143acb883aab89d2518161b98527ae262cb982a83c7beb21330e1"
       ]
     }
   ],

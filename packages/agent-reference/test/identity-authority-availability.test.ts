@@ -1,6 +1,8 @@
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
+import type { AnyMessage } from "../src/core/types.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -10,6 +12,7 @@ import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf } from "../src/scenarios/common.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
+import { controlsFixture, required } from "./helpers/runtime-controls.js";
 
 const configurations = [
   "authority-mandate-credential",
@@ -128,4 +131,45 @@ it.each(configurations)("stops local effects under uninstalled %s", async (id) =
     outcome: "deny",
     reason: "unsupported-configuration",
   });
+});
+
+it("answers a retry of a refused configuration from the record (CORE-IN-2a)", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const message: AnyMessage = {
+    ...f.message(1),
+    kind: "describe",
+    body: {},
+    configuration: alternativeWireId("identity-did"),
+  };
+  const send = async (value: AnyMessage) =>
+    runtime.receive(
+      await writeMessagePacket(MessageNode.toNode(value), {
+        suite: "jws",
+        key: f.peer.actorKey,
+        verificationMethod: `urn:awp:key:${f.peer.actorKey.kid}`,
+        created: value.createdAt,
+      }),
+    );
+  const first = await send(message);
+  expect(first).toMatchObject({
+    disposition: "rejected",
+    reason: "unsupported-configuration",
+    outbound: [{ kind: "unsupported" }],
+  });
+  const judged = () => f.trace.events().filter(({ part }) => part === "inbound-gate").length;
+  const before = judged();
+  expect(before).toBeGreaterThan(0);
+  expect(await send(message)).toMatchObject({
+    disposition: "duplicate",
+    outbound: [{ id: required(first.outbound[0]).id }],
+  });
+  expect(judged()).toBe(before);
+  const expiresAt = new Date(f.now().getTime() + 60_000).toISOString();
+  expect(await send({ ...message, expiresAt })).toMatchObject({
+    disposition: "rejected",
+    reason: "replay-conflict",
+    outbound: [],
+  });
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
 });

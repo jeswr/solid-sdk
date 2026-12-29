@@ -119,8 +119,9 @@ jobs:
       # adapters (scripts/install-sparq.mjs needs tarballs that are not in the repository), so
       # paths that need sparq-zk-result or sparq-zk-query come out blocked. Without this opt-in
       # scripts/run-scenarios.mjs fails on a blocked path whose outline is committed; with it,
-      # it lists every such path, which is then not compared, in the job log.
-      AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS: "1"
+      # it lists every such path, which is then not compared, in the job log. Only
+      # agent-reference's rows have a `shard`; anywhere else a blocked path still fails.
+      AGENT_REFERENCE_ALLOW_BLOCKED_ADAPTERS: ${{ matrix.shard && '1' || '' }}
       # The Suite's tests run as three shards; see apps/suite/package.json and the
       # suite-coverage job below.
       SUITE_TEST_SHARD: ${{ matrix.suiteShard }}

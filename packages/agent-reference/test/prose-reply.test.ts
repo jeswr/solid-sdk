@@ -3,8 +3,9 @@
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
+import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
-import { actionDigest, signMandate } from "../src/mechanisms/mandate.js";
+import { actionDigest, signApproval, signMandate } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -29,131 +30,18 @@ import {
   packetDocumentDigest,
 } from "../src/wire/message-packet.js";
 import {
-  controlsFixture,
-  operation,
-  principal,
-  required,
-  sender,
-} from "./helpers/runtime-controls.js";
-
-const purpose = "urn:purpose:catalogue";
-const task = "urn:task:catalogue";
-const text = "An inspection is booked for Tuesday.";
-const noReply = () => ({ type: "none" as const });
-const intentForPeer = (ctx: HandlerContext): ActionIntent => ({
-  action: "use",
-  operation: operation.id,
-  target: operation.id,
-  recipient: ctx.peer.party,
-  conversation: ctx.conversation.id,
+  fixture,
+  intentForPeer,
+  noReply,
+  permitContext,
+  plan,
   purpose,
-  parameters: {},
-});
-
-function plan(step: StepResult, prose = text): ReplyPlan {
-  const conversation = required(step.conversation);
-  const inReplyTo = required(step.messageId);
-  return {
-    kind: "reply",
-    inReplyTo,
-    digest: required(step.messageDigest),
-    text: prose,
-    intent: {
-      action: "use",
-      operation: operation.id,
-      recipient: sender.party,
-      target: operation.id,
-      conversation,
-      purpose,
-      parameters: { inReplyTo, contentDigest: digestContent(prose) },
-    },
-  };
-}
-
-async function fixture({
-  allowContext = true,
-  mandateAsk = false,
-  maxBytes = 1024,
-  prose = true,
-}: {
-  allowContext?: boolean;
-  mandateAsk?: boolean;
-  maxBytes?: number;
-  prose?: boolean;
-} = {}) {
-  const f = await controlsFixture();
-  const use = permit("use", operation.id, [purpose], [sender.party]);
-  const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
-  const signedMandate = (ask: boolean, version = 1) =>
-    signMandate(f.receiver.ownerKey, {
-      ...mandateOf("replies", ask ? [] : [use], [
-        ...(ask ? [use] : []),
-        ...(allowContext ? [distribute] : []),
-      ])({
-        owner: principal.party,
-        actor: principal.actor,
-        validFrom: f.now().toISOString(),
-        validUntil: "2026-12-01T00:00:00Z",
-      }),
-      version,
-    });
-  const mandateJws = await signedMandate(mandateAsk);
-  const handler = {
-    ...f.handler,
-    intentForInvoke: intentForPeer,
-    onInvoke: noReply,
-    contentProfile: {
-      vocabulary: { "terms.purpose": { type: "identifier" as const } },
-      identifiers: [purpose],
-      purposes: { [purpose]: ["message:invoke", "message:accept", "message:propose"] },
-      ...(prose ? { proseReply: { maxBytes } } : {}),
-    },
-  };
-  const make = (extra: Partial<AgentRuntimeOptions> = {}) =>
-    f.make({
-      mandateJws,
-      handlers: [handler],
-      gates: { sink: f.trace.sink("receiver"), taskId: task },
-      ...extra,
-    });
-  const runtime = await make();
-  const receive = async (id = 1) => {
-    const result = await runtime.receive(await f.signed(id));
-    expect(result).toMatchObject({ disposition: "accepted", admitted: true, outbound: [] });
-    return result;
-  };
-  const approve = (held: StepResult) =>
-    f.cast.approval(
-      principal.name,
-      required(held.pendingApproval).actionDigest,
-      required(held.conversation),
-    );
-  const asks = () => f.trace.events().filter((event) => event.kind === "ask-principal");
-  return { ...f, handler, make, runtime, receive, approve, asks, signedMandate };
-}
-
-type ReplyFixture = Awaited<ReturnType<typeof fixture>>;
-
-function permitContext(f: ReplyFixture) {
-  const state = f.store.load();
-  const items = required(state.contextItems[task]);
-  expect(items.length).toBeGreaterThan(0);
-  state.contextItems[task] = items.map((item) => ({
-    ...item,
-    terms: {
-      policy: {
-        id: "urn:policy:public-catalogue",
-        permissions: [permit("distribute", item.id, [purpose], [sender.party])],
-      },
-    },
-  }));
-  f.runtime.close();
-  f.store.save(state);
-}
-
-function refused(result: StepResult, reason: string) {
-  expect(result).toMatchObject({ disposition: "rejected", reason, outbound: [] });
-}
+  type ReplyFixture,
+  refused,
+  task,
+  text,
+} from "./helpers/prose-reply.js";
+import { operation, principal, required, sender } from "./helpers/runtime-controls.js";
 
 function heldPacket(f: ReplyFixture, result: StepResult): MessagePacket {
   const pending = f.store.load().pending[required(result.pendingApproval).actionDigest];
@@ -256,6 +144,152 @@ it("shows exact prose and releases the same document once after a restart", asyn
   );
   refused(await resumed.submitApproval(approved), "approval-denied");
   expect(resumed.undeliveredOutbound()).toHaveLength(1);
+});
+
+it.each([
+  ["releases", "is still valid", "2026-11-13T09:00:30.000Z"],
+  ["does not release", "has ended", "2026-11-13T09:01:00.000Z"],
+])("%s approved prose when its approval %s once the record is back (CORE-OUT-9a)", async (outcome, _, back) => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  let writing = true;
+  const advance = f.advance;
+  f.runtime.close();
+  const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      taskId: task,
+      recordMirror: {
+        flush: async () => writing,
+        recover: async () => {
+          advance(Date.parse(back) - f.now().getTime());
+          writing = true;
+        },
+        maxWaitMs: 60_000,
+      },
+    },
+  });
+  const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  const { actionDigest } = required(held.pendingApproval);
+  const issuedAt = f.now().toISOString();
+  const approval = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:prose",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: required(held.conversation),
+    actionDigest,
+    decision: "approve",
+    issuedAt,
+    validUntil: "2026-11-13T09:01:00.000Z",
+  });
+  writing = false;
+  const before = f.trace.events().length;
+  const result = await runtime.submitApproval(approval);
+  const decisions = f.trace
+    .events()
+    .slice(before)
+    .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision");
+  if (outcome === "releases") {
+    expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+    expect(decisions.map((event) => event.outcome)).toEqual(["go"]);
+  } else {
+    refused(result, "not-authorised");
+    expect(decisions.map((event) => event.outcome)).toEqual(["stop"]);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+  }
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
+it.each([
+  ["while the record takes the last write", "not-authorised"],
+  ["before the record is back", "record-unavailable"],
+])(
+  "does not give saved prose again when its approval ends %s (CORE-IN-2a)",
+  async (_, reason) => {
+    const f = await fixture();
+    let armed = false;
+    let writes = 0;
+    f.runtime.close();
+    const runtime = await f.make({
+      gates: {
+        sink: f.trace.sink("receiver"),
+        taskId: task,
+        recordMirror: {
+          flush: async () => {
+            if (!armed) return true;
+            if (reason === "record-unavailable") return false;
+            // The reply has its checks before the last write.
+            if (++writes === 2) f.advance(30);
+            return true;
+          },
+          recover: () => new Promise<void>(() => {}),
+          maxWaitMs: 60_000,
+        },
+      },
+    });
+    const wire = await f.signed(1);
+    const incoming = await runtime.receive(wire);
+    const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
+    const issuedAt = f.now();
+    const approval = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:prose",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: required(held.conversation),
+      actionDigest: required(held.pendingApproval).actionDigest,
+      decision: "approve",
+      issuedAt: issuedAt.toISOString(),
+      validUntil: new Date(issuedAt.getTime() + 30).toISOString(),
+    });
+    expect((await runtime.submitApproval(approval)).outbound).toHaveLength(1);
+    armed = true;
+    const before = f.trace.events().length;
+    refused(await runtime.receive(wire), reason);
+    if (reason === "not-authorised") expect(writes).toBe(2);
+    expect(
+      f.trace
+        .events()
+        .slice(before)
+        .filter(({ part, kind }) => part === "outbound-gate" && kind === "decision"),
+    ).toMatchObject([{ outcome: "stop", reason }]);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+  },
+  10_000,
+);
+
+it("records an ended approval that the host refuses (CORE-R-1, CORE-R-2)", async () => {
+  const f = await fixture();
+  const incoming = await f.receive();
+  const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
+  const { actionDigest } = required(held.pendingApproval);
+  const issuedAt = f.now();
+  const approval = await signApproval(f.receiver.ownerKey, {
+    type: "OwnerApproval",
+    id: "urn:approval:prose",
+    issuer: principal.party,
+    actor: principal.actor,
+    conversation: required(held.conversation),
+    actionDigest,
+    decision: "approve",
+    issuedAt: issuedAt.toISOString(),
+    validUntil: new Date(issuedAt.getTime() + 1_000).toISOString(),
+  });
+  f.advance(1_000);
+  refused(await f.runtime.refuseApproval(approval), "approval-denied");
+  expect(
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-refused"),
+  ).toEqual([
+    expect.objectContaining({
+      id: "urn:approval:prose",
+      actionDigest,
+      reason: "approval-denied",
+    }),
+  ]);
 });
 
 it("records an approval the host refuses without applying it to the action it names", async () => {
@@ -371,9 +405,8 @@ async function controllersFixture() {
   const until = "2026-11-14T00:00:00Z";
   const runtime = await f.make({
     trust: await TrustStore.load(f.cast.trust.get(principal.name)),
-    mandateJws: await signMandate(
-      f.receiver.ownerKey,
-      mandateOf(
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf(
         "two-controllers",
         [permit("use", operation.id, [purpose], [sender.party])],
         [
@@ -389,7 +422,8 @@ async function controllersFixture() {
         validFrom: f.now().toISOString(),
         validUntil: until,
       }),
-    ),
+      version: 2,
+    }),
     gates: {
       sink: f.trace.sink("receiver"),
       taskId: task,
@@ -902,15 +936,15 @@ it("refuses invocation content whose attached statement is not the admitted bind
   });
   const distribute = permit("distribute", operation.id, [purpose], [sender.party]);
   const runtime = await f.make({
-    mandateJws: await signMandate(
-      f.receiver.ownerKey,
-      mandateOf("publish-content", [distribute])({
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf("publish-content", [distribute])({
         owner: principal.party,
         actor: principal.actor,
         validFrom: f.now().toISOString(),
         validUntil: "2026-12-01T00:00:00Z",
       }),
-    ),
+      version: 2,
+    }),
     handlers: [
       {
         ...f.handler,

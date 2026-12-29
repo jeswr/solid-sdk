@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:5d9550e94eef552d54f42151d847101393040c428726ccd259bac8af996e1837"
   },
@@ -1390,7 +1390,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:720a7b32d1d586b40fd2f71c6c843d8d221c1fd519c722484a9339721bf058f7"
+        "sha-256:116f06efa09eda5d9128b0b5809a5fa69807da66424f7b2433fb9a16e7fe7921"
       ]
     },
     {
@@ -1399,7 +1399,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:2701bd4012fb52628592e4703dfb11b75912e100ca2ba3017b94762400fc0425",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The operations team for Production change?\nThe worker is stalled. Its supervised restart is an approved operation during the maintenance window."
@@ -1938,7 +1943,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:88a8c3d9cca9a3ffeb8fae1dba359c9cd3b512a8a42d397a0ebbb76decbb55af"
+        "sha-256:d448e4ca1c28f462d17cd19a08086ae1a3e7d87c3d585fc72d0589c898316e06"
       ]
     },
     {
@@ -2541,7 +2546,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:beb5d2c98ca9c1d3cdb6b6ea522080d3589133cf408e7958bda6c573fb5ab2e1"
+        "sha-256:21871431993c500910849264c8df79d10a0a4ad4a4a848eeea50ee9bf8ddc2ab"
       ]
     },
     {
@@ -2836,7 +2841,7 @@
       "caption": "The action goes: take the next step in A person decides on the original content with The operations team.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5861a72095cce746d8084c40a76dd531f4b335648aebbafd9ff1b36faee36d64"
+        "sha-256:d87a07a9d0026a62ba21b4ff4a6900878b19ae6bc2bcd330d1732c5068f9af02"
       ]
     }
   ],

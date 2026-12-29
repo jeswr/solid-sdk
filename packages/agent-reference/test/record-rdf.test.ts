@@ -466,7 +466,13 @@ it.each([
   ],
   [
     "ApprovalRefusedRecord",
-    { type: "approval-refused", reason: "stopped-by-principal", id: "urn:approval", at },
+    {
+      type: "approval-refused",
+      reason: "stopped-by-principal",
+      id: "urn:approval",
+      actionDigest: digest,
+      at,
+    },
   ],
   [
     "MandateRevokedRecord",
@@ -780,6 +786,27 @@ it("writes an applied rule as an IRI when it is one and as an identifier otherwi
   expect(
     (await validator.validate(storeProjection(recordEntryDataset(bad), graph) as never)).conforms,
   ).toBe(false);
+});
+
+it("writes the one statement that a check is about, and only a digest", async () => {
+  const validator = await shapes();
+  for (const [statementDigest, conforms] of [
+    [digest, true],
+    ["the income statement", false],
+  ] as const) {
+    const entry = new MemoryLedger().append(
+      { ...gateCheck, digestBasis: "message-object", statementDigest },
+      at,
+    );
+    const graph = recordGraphIri(entry.hash);
+    const dataset = recordEntryDataset(entry);
+    const [payload] = dataset.getObjects(graph, awp + "record", graph);
+    expect(dataset.getObjects(payload!, `${awp}recordStatementDigest`, graph)).toHaveLength(1);
+    expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+    expect((await validator.validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+      conforms,
+    );
+  }
 });
 
 // PR 885 review M3: a stop helper attributes its record to the subject it was given.

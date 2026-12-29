@@ -277,6 +277,11 @@ export class TrustStore {
     return (windowed ? this.receivedAt?.(digest) : undefined) ?? now;
   }
 
+  /**
+   * Whether the store has nothing against this key at this time: not blocked, and inside its
+   * window when it is pinned here. True for a key the store does not hold, so it never shows
+   * that a key is genuine; each caller proves that separately.
+   */
   allowsKeyAt(kid: string, at: string): boolean {
     return !this.keyBlocked(kid) && (!this.byKid.has(kid) || this.keyValidAt(kid, at));
   }
@@ -360,6 +365,16 @@ export class TrustStore {
 
   actorEndpoints(actor: Iri, at = new Date().toISOString()): readonly string[] {
     return this.keysFor(actor, "actor", at).flatMap((k) => k.endpoints ?? []);
+  }
+
+  /** Every source that a rule of this store names for a kind of claim. */
+  sourcesNamedFor(claimType: string): Iri[] {
+    const named = this.data.sourceAuthority.filter(({ claimTypes }) =>
+      claimTypes.some((t) =>
+        t.endsWith(".*") ? claimType.startsWith(t.slice(0, -1)) : t === claimType,
+      ),
+    );
+    return [...new Set(named.map(({ source }) => source))];
   }
 
   /** Assess whether `source` is accepted for `claimType` about `subject` at `at` (A7). */

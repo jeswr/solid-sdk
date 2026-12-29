@@ -135,6 +135,7 @@ export async function readCaseGraph(path: string) {
     document["@type"] = profile ? "DomainProfile" : "Scenario";
     checkDocumentTerms(document, { allowJson: true, resolveContext: scenarioContext });
     if (profile) {
+      domainProfileSchema.shape.sources.parse(document.sources);
       linkActionClaimReferences(document);
       linkRuleInputs(document.rules);
     } else {

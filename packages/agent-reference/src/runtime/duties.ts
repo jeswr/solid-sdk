@@ -67,8 +67,9 @@ export class DutyExecutor {
   transfer(transfer: Transfer, incoming = false) {
     const list = incoming ? this.state.incoming : this.state.transfers;
     if (list.some((t) => t.message === transfer.message && t.item === transfer.item)) return;
-    list.push(structuredClone(transfer));
+    // Recorded first: a transfer whose row fails is not in the state either.
     this.record({ type: incoming ? "item-received" : "item-released", ...transfer });
+    list.push(structuredClone(transfer));
   }
   add(work: Omit<DutyWork, "id" | "status">) {
     const id = digestOf(work);

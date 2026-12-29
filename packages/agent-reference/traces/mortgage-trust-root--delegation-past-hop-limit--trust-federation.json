@@ -98,8 +98,20 @@
     }
   ],
   "generated": {
-    "commit": "aaa56ee825dcb74c7541c6cb476344b846049cdc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
+    "profile": {
+      "id": "mortgage",
+      "changes": [
+        {
+          "labels": {
+            "https://w3id.org/jeswr/awp#op/accept-trust-root": "Accept this federation as a trust root",
+            "https://w3id.org/jeswr/awp#op/mortgage-product-search": "Search for mortgage products",
+            "https://w3id.org/jeswr/awp#op/mortgage-prequalification": "Ask for a mortgage in principle"
+          }
+        }
+      ]
+    },
     "statement": "sha-256:1bd3dd8b2a932b9bb2caaaa7accf75f801dc51bfd5634033e0a928dc21db5142"
   },
   "standIns": [
@@ -347,11 +359,16 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:a1319ffd2f50bd40304eaed0c18bbc442b9e2fd764a85671851f5a7be1b5a8a6",
       "chat": {
         "who": "agent",
         "text": "Sam, the fictional applicant asks me to take the next step in Accept this federation as a trust root with Sam, the fictional applicant for Mortgage Application. May I go ahead? Parameters: {\"root\":\"https://fictional-federation.example/authority\",\"thumbprint\":\"UO2OKn3o31pd1l19tL2CyoYKmhMzYWAjsBnRumUFQQM\"}"
       },
       "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:awp:rule:trust-root-with-approval",
+        "text": "Sam, the fictional applicant's mandate lets the agent use Accept this federation as a trust root, after Sam, the fictional applicant approves."
+      },
       "addedBy": "trust-federation"
     },
     {
@@ -617,7 +634,7 @@
       "addedBy": "trust-federation",
       "segmentEnd": "added",
       "linked": [
-        "sha-256:3fbdcaff6877fd56c58a9cac090f2e5cd0cf054ef32951a9b67968548ef224d8"
+        "sha-256:11a1ea674e14b3fd3a3809ebe0263d29503080116fb85a1b109cbba0091f929b"
       ]
     },
     {
@@ -1312,7 +1329,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:0a309c695b479780b316dd4f5a93f73e5540f7902654086f27c35e153f848769"
+        "sha-256:d89c5d164080164b73872bf7cdc793fad9bd0b4cac11ceda25da45a95625d766"
       ]
     },
     {
@@ -2862,7 +2879,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0a09b5d21d67ad77600c44eeb0f8f973da0e80346d24d178cf9dc6b6d81c8bff"
+        "sha-256:dacecc466e520296a4e116ad46063317268fc47d21e64e963e1bdd8988bd49b1"
       ]
     },
     {

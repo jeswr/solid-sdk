@@ -321,6 +321,21 @@ test("rejects duplicate schema, record and reference members in both local entry
   assert.equal(digest.mock.callCount(), 0);
 });
 
+test("refuses a trace nested past the depth limit before parsing it", async (t) => {
+  const setup = await browser();
+  const nested = (levels) =>
+    errand.replace("{", `{"extra":${"[".repeat(levels - 1)}0${"]".repeat(levels - 1)},`);
+  const parse = t.mock.method(JSON, "parse");
+  for (const levels of [101, 12_000]) {
+    await openText(setup, nested(levels));
+    assert.match(setup.node("#trace-status").textContent, /too many nested JSON levels/);
+    assert.equal(setup.AX.explore.state.trace, null);
+  }
+  assert.equal(parse.mock.callCount(), 0);
+  await openText(setup, nested(100));
+  assert.doesNotMatch(setup.node("#trace-status").textContent, /nested JSON levels/);
+});
+
 test("shows a depth message for JSON-LD inside a verified packet document record", async () => {
   const trace = JSON.parse(errand);
   trace.schema = "agent-trace/0.2";
