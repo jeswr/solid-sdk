@@ -637,10 +637,17 @@ export interface OutboundMessage {
   readonly message: AnyMessage;
 }
 
+type ProvisionalReply = { entry: OutboxEntry; controlSequence: number };
+
+// The HTTP request keeps this capability across a runtime restart until its one response send.
+const provisionalReplies = new WeakMap<object, ProvisionalReply>();
+
 interface ReceiveMetadata {
   readonly binding?: string;
   /** Local HTTP correlation context. A reply body must answer the request sent on that exchange. */
   readonly directHttp?: { readonly replyTo?: Iri };
+  /** The immediate HTTP response this receive may provisionally answer. */
+  readonly directHttpResponse?: object;
   /** Locally assigned receipt for correlation with the host's durable final verdict. */
   readonly admissionReceipt?: string;
   /** Trusted email adapter hook, run only after integrity succeeds and before dispatch. */
@@ -10107,7 +10114,11 @@ export class AgentRuntime {
       admission.failIntegrity("unsupported-profile", detail);
       this.reject("unsupported-profile", detail);
     }
-    this.current = { id: msg.id, ...(signedBy ? { kid: signedBy.kid } : {}) };
+    this.current = {
+      id: msg.id,
+      ...(signedBy ? { kid: signedBy.kid } : {}),
+      ...(meta.directHttpResponse ? { directHttpResponse: meta.directHttpResponse } : {}),
+    };
     this.pruneSeen(now);
     // CORE-K-3: the principal's block of the verified sender prevails over every pin, retained
     // registration, register answer and unknown-sender prompt, in every configuration, and is
@@ -11371,7 +11382,8 @@ export class AgentRuntime {
     const agreement = conv.agreement ? this.state.agreements[conv.agreement] : undefined;
     const answer = this.finalAnswer(msg);
     if (answer && msg.kind === "receipt") return this.onReceipt(conv, msg);
-    if (answer && msg.kind === "refuse") return this.onClosed(conv, msg, answer);
+    if (answer && msg.kind === "refuse")
+      return this.onClosed(conv, msg, answer, conv.history.length);
     if (
       this.commitments02(conv.id) &&
       agreement &&
@@ -12041,18 +12053,28 @@ export class AgentRuntime {
     conv: ConversationState,
     msg: Extract<AnyMessage, { kind: "refuse" | "challenge" | "unsupported" | "indeterminate" }>,
     crossing?: Agreement,
+    historyEnd?: number,
   ) {
     const notice = peerConfigurationNotice(msg);
-    const refused = await this.admitToCore(conv, msg, false);
+    const refused = await this.admitToCore(conv, msg, false, {
+      historyEnd,
+      finalState: () => {
+        if (crossing) {
+          this.voidAgreement(crossing, msg.id);
+          if (msg.kind === "refuse" && msg.body.ref === crossing.acceptance) {
+            this.rememberAnswer(msg.id);
+            conv = {
+              ...conv,
+              phase: "refused",
+              closedReason: msg.body.reason,
+              updatedAt: this.now(),
+            };
+          }
+        }
+        return conv;
+      },
+    });
     if (refused) return refused;
-    if (crossing) {
-      this.voidAgreement(crossing, msg.id);
-      if (msg.kind === "refuse" && msg.body.ref === crossing.acceptance) {
-        this.rememberAnswer(msg.id);
-        conv = { ...conv, phase: "refused", closedReason: msg.body.reason, updatedAt: this.now() };
-      }
-    }
-    this.saveConversation(conv);
     if (msg.kind === "challenge") {
       this.setDomain(`_challenge:${conv.id}`, msg.body.needs as unknown as Json, conv.id);
       this.record({
@@ -12354,8 +12376,13 @@ export class AgentRuntime {
   }
 
   /** The inbound gate's remaining checks and decision, right before the core sees `msg`. */
-  private async admitToCore(conv: ConversationState, msg: AnyMessage, entersCore = true) {
-    const r = await this.admission?.complete(conv, msg);
+  private async admitToCore(
+    conv: ConversationState,
+    msg: AnyMessage,
+    entersCore = true,
+    closing?: { historyEnd?: number; finalState: () => ConversationState },
+  ) {
+    const r = await this.admission?.complete(conv, msg, closing?.historyEnd);
     if (r && !r.ok) {
       if (r.askPrincipal) return this.heldForPrincipal(conv, r.detail);
       if (r.askMore) return this.replyChallenge(conv, msg, r);
@@ -12383,7 +12410,7 @@ export class AgentRuntime {
       this.dropQuestions(r.reason, conv.id);
       return reply;
     }
-    this.saveConversation(conv);
+    conv = this.saveConversation(closing?.finalState() ?? conv);
     const declaredPurpose =
       msg.kind === "invoke"
         ? msg.body.purpose
@@ -16107,6 +16134,16 @@ export class AgentRuntime {
   ) {
     this.selectConversation(entry.conversation);
     if (
+      message.kind === "accept" &&
+      this.commitmentsVersion02(message.configuration) &&
+      !this.acceptanceTerms(message.body, message.id)
+    )
+      return {
+        reason: "no-agreement",
+        check: "limits-approval",
+        detail: "The offer can no longer be accepted.",
+      } as const;
+    if (
       check !== "list" &&
       entry.approval &&
       this.ownerAnswer(entry.approval, this.now(), true)?.decision !== "approve"
@@ -16339,9 +16376,7 @@ export class AgentRuntime {
     const reason =
       refusal.reason === "condition-failed"
         ? "not-authorised"
-        : refusal.reason === "no-agreement" &&
-            message.kind === "accept" &&
-            !this.acceptanceTerms(message.body, message.id)
+        : refusal.reason === "no-agreement" && refusal.check === "limits-approval"
           ? "approval-mismatch"
           : refusal.reason;
     if (!decided && reason !== "pending-agreement")
@@ -16477,8 +16512,22 @@ export class AgentRuntime {
    * binding to call after preparation, immediately before dispatch, with no intervening await.
    */
   async transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> {
+    const response = req.directHttpResponse;
+    const staged =
+      response &&
+      req.binding === "direct-http/0.1" &&
+      req.externalId === `direct-http:${req.messageId}`
+        ? provisionalReplies.get(response)
+        : undefined;
+    const provisional =
+      staged?.entry.id === req.messageId &&
+      staged.entry.message?.from.actor === this.identity.actor &&
+      staged.entry.message.from.onBehalfOf === this.identity.party
+        ? staged
+        : undefined;
+    if (provisional && response) provisionalReplies.delete(response);
     let step = await this.exclusive(async () => {
-      const s = await this.transmitStart(req, io);
+      const s = await this.transmitStart(req, io, provisional);
       this.persist();
       return s;
     });
@@ -16494,7 +16543,15 @@ export class AgentRuntime {
     }
     if ("result" in step) return step.result;
     if ("lookup" in step) throw new Error("transmission: lookup requested twice");
-    return this.sendOutside(req, io, step.send, step.resend, step.approvalCurrent, step.status);
+    return this.sendOutside(
+      req,
+      io,
+      step.send,
+      step.resend,
+      step.approvalCurrent,
+      step.status,
+      provisional,
+    );
   }
 
   /** Update (or create) the durable record for `req` and log it. */
@@ -16629,9 +16686,21 @@ export class AgentRuntime {
   }
 
   /** Phase 1 (serial): what to do with this request now. */
-  private async transmitStart(req: TransmitRequest, io: TransmissionIo): Promise<TransmitStep> {
+  private async transmitStart(
+    req: TransmitRequest,
+    io: TransmissionIo,
+    provisional?: ProvisionalReply,
+  ): Promise<TransmitStep> {
     const stopped = this.stoppedTransmission(req);
     if (stopped) return { result: this.refuseTransmission(req, ...stopped) };
+    if (provisional && provisional.controlSequence !== this.principalControl().sequence)
+      return {
+        result: this.refuseTransmission(
+          req,
+          "stopped-by-principal",
+          "The principal stopped the agent.",
+        ),
+      };
     const rec = this.state.transmissions[req.messageId];
     if (rec && this.transmissionPayloadDiffers(rec, req)) {
       return {
@@ -16678,7 +16747,7 @@ export class AgentRuntime {
       }
       return { lookup: rec.attempts };
     }
-    return this.transmitAttempt(req, io, false);
+    return this.transmitAttempt(req, io, false, provisional?.entry);
   }
 
   /** Lookup of an earlier request (no runtime lock held); malformed/failed → unknown. */
@@ -16757,17 +16826,18 @@ export class AgentRuntime {
     req: TransmitRequest,
     io: TransmissionIo,
     resend: boolean,
+    provisional?: OutboxEntry,
   ): Promise<TransmitStep> {
     if (io.sendRefusal !== undefined)
       return { result: this.refuseTransmission(req, "wire-mismatch", io.sendRefusal) };
-    const refusal = await this.transmissionRefusal(req, io.maxAttempts);
+    const refusal = await this.transmissionRefusal(req, io.maxAttempts, provisional);
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
-    const intent = this.state.outbox[req.messageId]?.intent;
+    const checked = provisional ?? this.state.outbox[req.messageId];
+    const intent = checked?.intent;
     const at = this.now();
     const matched = intent && this.actionDecision(intent, at, undefined, true, true).matched;
     const rule = intent && this.outbound.actionApprovalRule(intent, matched, at, req.messageId);
     const approvalCurrent = intent && rule ? this.approvalCurrent(intent, rule) : undefined;
-    const checked = this.state.outbox[req.messageId];
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
     // Write-ahead: the attempt is durable before the provider sees anything.
     this.noteTransmission(req, "attempting", {
@@ -16793,10 +16863,20 @@ export class AgentRuntime {
     resend: boolean,
     approvalCurrent?: () => boolean,
     status?: ReturnType<MandateStatusGate["beginSending"]>,
+    provisional?: ProvisionalReply,
   ): Promise<TransmitResult> {
     const sending = { pending: false };
     try {
-      return await this.sendWithChecks(req, io, attempt, resend, sending, approvalCurrent, status);
+      return await this.sendWithChecks(
+        req,
+        io,
+        attempt,
+        resend,
+        sending,
+        approvalCurrent,
+        status,
+        provisional,
+      );
     } finally {
       // A timed-out send still owns its answer until its promise settles.
       if (!sending.pending) {
@@ -16815,8 +16895,9 @@ export class AgentRuntime {
     sending: { pending: boolean },
     approvalCurrent?: () => boolean,
     status?: ReturnType<MandateStatusGate["beginSending"]>,
+    provisional?: ProvisionalReply,
   ): Promise<TransmitResult> {
-    const entry = this.state.outbox[req.messageId];
+    const entry = provisional?.entry ?? this.state.outbox[req.messageId];
     const message = entry && this.outboundFromEntry(entry).message;
     const namedRequest = entry?.namedApproval;
     const named =
@@ -16854,10 +16935,14 @@ export class AgentRuntime {
       };
       let sendRefusal: [TransmissionRefusal, string] | undefined;
       // Stop/close and identity checks precede release checks, which can write gate notes.
-      if (this.stopped) sendRefusal = ["stopped-by-principal", "The principal stopped the agent."];
+      if (
+        this.stopped ||
+        (provisional && provisional.controlSequence !== this.principalControl().sequence)
+      )
+        sendRefusal = ["stopped-by-principal", "The principal stopped the agent."];
       else if (this.closed)
         sendRefusal = ["unknown-message", "The runtime closed before dispatch."];
-      else if (!entry || this.state.outbox[req.messageId] !== entry || !message)
+      else if (!entry || (!provisional && this.state.outbox[req.messageId] !== entry) || !message)
         sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
       else if (!instantBefore(at, message.expiresAt) && !this.repeatedCommitment(message))
         sendRefusal = ["expired", `message expired at ${message.expiresAt}`];
@@ -17139,10 +17224,11 @@ export class AgentRuntime {
   private async transmissionRefusal(
     req: TransmitRequest,
     maxAttempts = MAX_TRANSMISSION_ATTEMPTS,
+    provisional?: OutboxEntry,
   ): Promise<[TransmissionRefusal, string] | undefined> {
     const stopped = this.stoppedTransmission(req);
     if (stopped) return stopped;
-    const entry = this.state.outbox[req.messageId];
+    const entry = provisional ?? this.state.outbox[req.messageId];
     if (!entry) return ["unknown-message", "not a message in this agent's outbox"];
     if (wireDigest(entry.wire) !== req.wireDigest)
       return ["wire-mismatch", "payload differs from the outbox entry"];
@@ -19167,11 +19253,15 @@ export class AgentRuntime {
   /** The record holds the original signed message, including its native credential projection.
    * Only look backwards from the use, so a later presentation cannot authorize an older delivery.
    */
-  private earlierRepresentation(conv: ConversationState, before: Iri): EvidenceItem | undefined {
+  private earlierRepresentation(
+    conv: ConversationState,
+    before: Iri | number,
+  ): EvidenceItem | undefined {
     const { id: conversation, history } = conv;
-    const position = history.findLastIndex(
-      (entry) => entry.direction === "in" && entry.id === before,
-    );
+    const position =
+      typeof before === "number"
+        ? before
+        : history.findLastIndex((entry) => entry.direction === "in" && entry.id === before);
     for (let i = position - 1; i >= 0; i--) {
       const entry = history[i]!;
       if (entry.direction !== "in" || !LASTING_KINDS.has(entry.kind)) continue;
@@ -19240,7 +19330,7 @@ export class AgentRuntime {
     return this.current?.id === msg.id ? this.current.kid : undefined;
   }
 
-  private current: { id: Iri; kid?: string } | undefined;
+  private current: { id: Iri; kid?: string; directHttpResponse?: object } | undefined;
 
   // ---------------------------------------------------------------- emit
 
@@ -20906,6 +20996,13 @@ export class AgentRuntime {
         }
       }
       for (const present of publication.trace) present();
+      const response = this.current?.directHttpResponse;
+      if (opts.provisional && response && message.inReplyTo === this.current?.id) {
+        provisionalReplies.set(response, {
+          entry: copyData(entry),
+          controlSequence: this.principalControl().sequence,
+        });
+      }
       return out;
     };
 
@@ -21879,8 +21976,6 @@ export class AgentRuntime {
       if (reason) return { reason, detail: "The proposed change can no longer be made." };
     }
     if (message.kind === "accept") {
-      const terms = this.acceptanceTerms(message.body, message.id);
-      if (!terms) return { reason: "no-agreement", detail: "The offer can no longer be accepted." };
       if (this.state.outbox[message.id]) {
         if (this.repeatedCommitment(message)) return;
         return this.agreementRefusal(
@@ -21889,6 +21984,8 @@ export class AgentRuntime {
           message.configuration,
         );
       }
+      const terms = this.acceptanceTerms(message.body, message.id);
+      if (!terms) return { reason: "no-agreement", detail: "The offer can no longer be accepted." };
       const reason = this.acceptanceRefusal(
         message.conversation,
         message.body.proposal,
@@ -21978,7 +22075,11 @@ export class AgentRuntime {
           this.persist();
           continue;
         }
-        const refusal = !instantBefore(this.now(), message.expiresAt)
+        const at = this.now();
+        const expired =
+          !instantBefore(at, message.expiresAt) ||
+          (message.kind === "challenge" && !instantBefore(at, message.body.needs.expiresAt));
+        const refusal = expired
           ? { reason: "expired", detail: "The waiting step expired before settlement." }
           : this.messageAgreementRefusal(message);
         if (refusal?.reason === "pending-agreement") continue;

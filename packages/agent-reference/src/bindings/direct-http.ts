@@ -228,9 +228,10 @@ export class DirectHttpBinding {
       if (bytes.byteLength > this.maxEnvelopeBytes) return empty(413);
       if (bytes.byteLength !== frame.length) return empty(400);
       // Once dispatched, the runtime may act on the message. Return its completed result.
+      const directHttpResponse = this.options.deferReplies ? undefined : {};
       const result = await this.runtime.receive(
         { bytes, mediaType: frame.mediaType } satisfies ByteMessage,
-        { binding: DIRECT_HTTP_BINDING, directHttp: {} },
+        { binding: DIRECT_HTTP_BINDING, directHttp: {}, directHttpResponse },
       );
       this.options.onReceive?.(result);
       if (result.malformedCarriage) return empty(400);
@@ -257,6 +258,7 @@ export class DirectHttpBinding {
                 binding: DIRECT_HTTP_BINDING,
                 externalId: `direct-http:${reply.id}`,
                 wireDigest: wireDigest(reply.wire),
+                directHttpResponse,
               },
               reply: responseFor(reply),
               providerRef: "direct-http:200",

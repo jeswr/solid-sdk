@@ -477,25 +477,29 @@ function repeatedProhibition(
   engine: PolicyEngine,
   configuration: ReturnType<typeof activeConfiguration>,
 ) {
+  const current = profileVersion(configuration, "usage-control") === "0.2";
   let result:
     | { item: ContextItem; reason: NonNullable<ReturnType<typeof textProhibition>> }
     | undefined;
   for (const item of context) {
-    if (!repeatsValue(item, texts, 4)) continue;
+    const longRepetition = repeatsValue(item, texts, 4);
+    if (!longRepetition && !(current && repeatsValue(item, texts, 1))) continue;
     const reason = textProhibition(
       item.terms,
       { ...request, target: item.id, admittedAt: item.admittedAt },
       engine,
       configuration,
     );
-    if (reason && termsPriority(reason) > termsPriority(result?.reason)) result = { item, reason };
+    if (
+      reason === "prohibited" ||
+      (reason && longRepetition && termsPriority(reason) > termsPriority(result?.reason))
+    )
+      result = { item, reason };
     if (reason === "prohibited") break;
   }
   if (!result) return;
   const verdictReason =
-    result.reason === "prohibited" && profileVersion(configuration, "usage-control") === "0.2"
-      ? "terms-not-acceptable"
-      : result.reason;
+    result.reason === "prohibited" && current ? "terms-not-acceptable" : result.reason;
   return { ...result, verdictReason };
 }
 
@@ -4444,6 +4448,7 @@ export class OutboundGate {
     release?: {
       readonly approved: boolean;
       asked?: boolean;
+      prohibited?: boolean;
       carried?: ReadonlySet<string>;
       fact?: AdmittedFact;
     },
@@ -4659,8 +4664,10 @@ export class OutboundGate {
           release.asked = false;
         }
         const failure = reason ?? "indeterminate-policy";
-        if (rules.prohibited || !blocked || termsPriority(failure) > termsPriority(blocked))
+        if (rules.prohibited || !blocked || termsPriority(failure) > termsPriority(blocked)) {
           blocked = failure;
+          if (release) release.prohibited = rules.prohibited || failure === "prohibited";
+        }
       }
       const { resolution, linkedInputs: trustInputs } = recipientBlock
         ? resolutionTrace(recipientBlock, this.deps.gate)
@@ -5045,6 +5052,26 @@ export class OutboundGate {
       this.decide("stop", detail, reason);
       return finish("stop", reason);
     };
+    const stopCarried = (item: CarriedStatement) => {
+      const reason = this.conveyanceVerdict(verdicts, digest, item);
+      this.decide("stop", "The message carries a statement that may not go.", reason);
+      return finish("stop", reason);
+    };
+    // Whatever its kind, a message carries no statement that the mandate keeps back (CORE-E-5,
+    // CORE-OUT-2). A `describe` waits for nobody, so it carries only what a rule allows outright.
+    let kept: CarriedStatement | undefined;
+    for (const item of conveyed) {
+      const { answer } = item;
+      if (
+        answer === "allows" ||
+        (envelope.messageKind !== "describe" && (answer === "none" || answer === "approval"))
+      )
+        continue;
+      if (!kept || termsPriority(conveyanceReason(item)) > termsPriority(conveyanceReason(kept)))
+        kept = item;
+      if (answer === "prohibited") break;
+    }
+    if (opts.yesNeeded && kept?.answer === "prohibited") return stopCarried(kept);
     let releaseRule: MandateRule | undefined;
     const releaseAllowed =
       !opts.yesNeeded ||
@@ -5502,25 +5529,9 @@ export class OutboundGate {
       this.decide("stop", "No action authority was supplied; nothing leaves.", "not-authorised");
       return finish("stop", "not-authorised");
     }
-    // Whatever its kind, a message carries no statement that the mandate keeps back (CORE-E-5,
-    // CORE-OUT-2). A `describe` waits for nobody, so it carries only what a rule allows outright.
-    let kept: CarriedStatement | undefined;
-    for (const item of conveyed) {
-      const { answer } = item;
-      if (
-        answer === "allows" ||
-        (envelope.messageKind !== "describe" && (answer === "none" || answer === "approval"))
-      )
-        continue;
-      if (!kept || termsPriority(conveyanceReason(item)) > termsPriority(conveyanceReason(kept)))
-        kept = item;
-      if (answer === "prohibited") break;
-    }
     if (kept) {
       if (kept.answer === "undecided" && confirmed) return stopRepeated(confirmed);
-      const reason = this.conveyanceVerdict(verdicts, digest, kept);
-      this.decide("stop", "The message carries a statement that may not go.", reason);
-      return finish("stop", reason);
+      return stopCarried(kept);
     }
     if (!opts.intent) {
       if (opts.approver) {
@@ -5596,10 +5607,20 @@ export class OutboundGate {
             { reason: "approval-given", ...this.statementRule(rule, false) },
           );
     }
-    let evidenceStop: { reason: string; report: () => void } | undefined;
-    const stopForEvidence = (reason: string, report: () => void) => {
-      if (!evidenceStop || termsPriority(reason) > termsPriority(evidenceStop.reason))
-        evidenceStop = { reason, report };
+    type ItemStop = { reason?: string; report: () => void; priority: number };
+    let itemStop: ItemStop | undefined;
+    const prohibitionPriority = termsPriority("prohibited");
+    const holdItem = (
+      reason: string | undefined,
+      report: () => void,
+      priority = termsPriority(reason),
+    ) => {
+      if (!itemStop || priority > itemStop.priority) itemStop = { reason, report, priority };
+    };
+    const stopForItem = ({ reason, report, priority }: ItemStop) => {
+      if (confirmed && priority < prohibitionPriority) return stopRepeated(confirmed);
+      report();
+      return finish("stop", reason);
     };
     for (const evidence of message.evidence ?? []) {
       if (evidence.terms && !isClaimEvidence(evidence)) {
@@ -5619,6 +5640,22 @@ export class OutboundGate {
           profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
         const own = current && this.isIssuer(claim);
         const fact = this.deps.memory.facts.get(String(claim.id ?? digestOf(claim)));
+        if (fact?.digest && fact.digest !== digestOf(claim)) {
+          this.verdict(
+            verdicts,
+            digest,
+            "evidence",
+            "fail",
+            "The outgoing statement differs from the one admitted under this identifier.",
+            { reason: "evidence-invalid" },
+          );
+          this.decide(
+            "stop",
+            "A fact's identifier cannot substitute for its admitted bytes.",
+            "evidence-invalid",
+          );
+          return finish("stop", "evidence-invalid");
+        }
         if (!current && this.hasAttachedTerms(fact)) {
           const text = "The message cannot carry the holder's terms.";
           this.verdict(verdicts, digest, "data-terms", "fail", text, {
@@ -5647,7 +5684,7 @@ export class OutboundGate {
               },
             },
           );
-          stopForEvidence("excessive-scope", () =>
+          holdItem("excessive-scope", () =>
             this.decide(
               "stop",
               "The private input is held for the less revealing answer.",
@@ -5719,7 +5756,7 @@ export class OutboundGate {
             this.verdict(verdicts, digest, "data-terms", checked.verdict, checked.text, {
               reason,
             });
-            stopForEvidence(reason, () =>
+            holdItem(reason, () =>
               this.decide(
                 "stop",
                 "An unknown attached term cannot be passed as permission.",
@@ -5739,55 +5776,34 @@ export class OutboundGate {
             (claim.claimType === "unstructured-content" || reading)
               ? "structured-form-required"
               : "evidence-invalid";
-          stopForEvidence(reason, () => this.stopEvidence(digest, reason));
+          holdItem(reason, () => this.stopEvidence(digest, reason));
           continue;
         }
         // Brief 32: a record-backed claim leaves only with the record's support and only to
         // the gate operator the admitted component statement names; this only tightens.
         if (this.missingRecordSupport(claim, intent.recipient)) {
-          stopForEvidence("evidence-invalid", () => this.stopEvidence(digest));
+          holdItem("evidence-invalid", () => this.stopEvidence(digest));
           continue;
         }
-        // The 0.2 gate binds the signed bytes before using the fact. In 0.1 the
-        // ordinary disclosure and item checks precede the fallback for relayed terms.
-        const checkAdmittedBytes = () => {
-          if (fact?.digest && fact.digest !== digestOf(claim)) {
-            this.verdict(
-              verdicts,
-              digest,
-              "evidence",
-              "fail",
-              "The outgoing statement differs from the one admitted under this identifier.",
-              { reason: "evidence-invalid" },
-            );
-            stopForEvidence("evidence-invalid", () =>
-              this.decide(
-                "stop",
-                "A fact's identifier cannot substitute for its admitted bytes.",
-                "evidence-invalid",
-              ),
-            );
-            return true;
-          }
+        const stopForAttachedProhibition = () => {
           if (!attachedProhibition || (!fact && !current)) return false;
           const reason = attachedProhibition.reason ?? "prohibited";
           this.verdict(verdicts, digest, "data-terms", "fail", attachedProhibition.text, {
             reason,
           });
-          const report = () => this.decide("stop", "The attached terms prohibit release.", reason);
-          if (current) {
-            evidenceStop = { reason, report };
-          } else {
-            stopForEvidence(reason, report);
-          }
+          holdItem(
+            reason,
+            () => this.decide("stop", "The attached terms prohibit release.", reason),
+            prohibitionPriority,
+          );
           return true;
         };
-        if (current && checkAdmittedBytes()) break;
+        if (current && stopForAttachedProhibition()) break;
         if (fact || own) {
           const block =
             fact && this.relyOnRetainedAuthorities(factAuthorities(fact), this.deps.now());
           if (block) {
-            stopForEvidence("source-not-authoritative", () =>
+            holdItem("source-not-authoritative", () =>
               this.refuseRetainedSource(verdicts, digest, block),
             );
             continue;
@@ -5807,7 +5823,7 @@ export class OutboundGate {
             { reason },
           );
           if (reason) {
-            stopForEvidence(reason, () =>
+            holdItem(reason, () =>
               this.decide("stop", "The credential is not necessary for this purpose.", reason),
             );
             continue;
@@ -5822,6 +5838,7 @@ export class OutboundGate {
           const release: {
             approved: boolean;
             asked?: boolean;
+            prohibited?: boolean;
             carried: ReadonlySet<string>;
             fact: AdmittedFact;
           } = {
@@ -5855,13 +5872,15 @@ export class OutboundGate {
             undecided.set(carried.id, carried.label);
             askReason ??= "approval-required";
           } else if (blocked) {
-            stopForEvidence(blocked, () =>
-              this.decide("stop", "The actual credential's terms prohibit release.", blocked),
+            holdItem(
+              blocked,
+              () => this.decide("stop", "The actual credential's terms prohibit release.", blocked),
+              release.prohibited ? prohibitionPriority : termsPriority(blocked),
             );
-            if (blocked === "prohibited") break;
+            if (release.prohibited) break;
           }
         }
-        if (!current && checkAdmittedBytes()) break;
+        if (!current && stopForAttachedProhibition()) break;
       } catch {
         this.verdict(
           verdicts,
@@ -5871,16 +5890,16 @@ export class OutboundGate {
           "The outgoing statement cannot be read.",
           { reason: "evidence-invalid" },
         );
-        stopForEvidence("evidence-invalid", () =>
+        holdItem("evidence-invalid", () =>
           this.decide("stop", "Uninspectable evidence cannot leave.", "evidence-invalid"),
         );
       }
     }
-    if (evidenceStop) {
-      if (confirmed && evidenceStop.reason !== "prohibited") return stopRepeated(confirmed);
-      evidenceStop.report();
-      return finish("stop", evidenceStop.reason);
-    }
+    if (
+      itemStop &&
+      (itemStop.priority === prohibitionPriority || itemStop.reason === "evidence-invalid")
+    )
+      return stopForItem(itemStop);
     let bodyHasPersonalData = false;
     const payloadKey =
       envelope.messageKind === "propose"
@@ -5903,6 +5922,7 @@ export class OutboundGate {
             ? "excessive-scope"
             : undefined;
       if (reason) {
+        if (itemStop) return stopForItem(itemStop);
         if (confirmed) return stopRepeated(confirmed);
         this.verdict(
           verdicts,
@@ -5920,6 +5940,7 @@ export class OutboundGate {
         payload.unknown &&
         freeStrings(body, { ...CORE_CONTENT_VOCABULARY, ...vocabulary }, known).length === 0
       ) {
+        if (itemStop) return stopForItem(itemStop);
         this.verdict(
           verdicts,
           digest,
@@ -5940,33 +5961,38 @@ export class OutboundGate {
           recipient: intent.recipient,
           retentionDays,
         });
-        this.verdict(
-          verdicts,
-          digest,
-          "data-terms",
-          terms.verdict,
-          `${item.label}: ${recipientBlock ? "The principal blocked the authority for the recipient's registration." : terms.text}`,
-          {
-            reason: terms.reason,
-            ...(recipientBlock ? resolutionTrace(recipientBlock, this.deps.gate) : {}),
-          },
-        );
+        const prohibited = terms.reason === "prohibited" || terms.prohibited;
+        if (!itemStop || prohibited)
+          this.verdict(
+            verdicts,
+            digest,
+            "data-terms",
+            terms.verdict,
+            `${item.label}: ${recipientBlock ? "The principal blocked the authority for the recipient's registration." : terms.text}`,
+            {
+              reason: terms.reason,
+              ...(recipientBlock ? resolutionTrace(recipientBlock, this.deps.gate) : {}),
+            },
+          );
         if (
           terms.verdict !== "pass" &&
           (!blocked || termsVerdictPriority(terms) > termsVerdictPriority(blocked))
         )
           blocked = terms;
-        if (terms.reason === "prohibited" || terms.prohibited) break;
+        if (prohibited) break;
       }
-      if (blocked) {
-        if (confirmed && blocked.reason !== "prohibited") return stopRepeated(confirmed);
-        this.decide(
-          "stop",
-          "The structured payload's item terms prohibit release.",
+      if (blocked && (!itemStop || termsVerdictPriority(blocked) === prohibitionPriority))
+        holdItem(
           blocked.reason,
+          () =>
+            this.decide(
+              "stop",
+              "The structured payload's item terms prohibit release.",
+              blocked.reason,
+            ),
+          termsVerdictPriority(blocked),
         );
-        return finish("stop", blocked.reason);
-      }
+      if (itemStop) return stopForItem(itemStop);
       if (payload.claims.length)
         this.verdict(
           verdicts,
@@ -5985,6 +6011,7 @@ export class OutboundGate {
           { reason: "no-personal-data" },
         );
     }
+    if (itemStop) return stopForItem(itemStop);
     if (
       (envelope.messageKind === "accept" || envelope.messageKind === "propose") &&
       free.length > 0
@@ -6395,12 +6422,13 @@ export class OutboundGate {
       recipient: scope.recipient,
       at: this.deps.now(),
     };
+    const configuration = activeConfiguration(this.deps.gate);
     const match = repeatedProhibition(
       texts,
       context,
       { ...request, party: this.deps.identity.party, knownParty: this.knownParty },
       this.deps.policyEngine ?? solidOdrlEngine,
-      activeConfiguration(this.deps.gate),
+      configuration,
     );
     if (onlyConfirmed && match?.reason !== "prohibited") return [];
     let repeatedStop: TermsVerdict | undefined;
@@ -6421,32 +6449,6 @@ export class OutboundGate {
         },
       );
       const prohibition = match?.reason;
-      const missing =
-        !prohibition && repeatsValue(item, texts, 1)
-          ? this.missingRecipientRole(item.terms, scope.recipient)
-          : undefined;
-      const repeats = repeatsValue(item, texts, 1);
-      if (missing) {
-        const { block } = missing;
-        this.verdict(
-          verdicts,
-          subject,
-          "data-terms",
-          "fail",
-          block
-            ? `The email repeats ${item.label}'s value and the principal blocked the authority for the recipient's registration.`
-            : `The email repeats ${item.label}'s value and the recipient lacks the registration its terms require.`,
-          { reason: "not-authorised", ...(block ? resolutionTrace(block, this.deps.gate) : {}) },
-        );
-        this.decide(
-          "stop",
-          block
-            ? "The recipient registration authority is blocked."
-            : "The required recipient registration is missing.",
-          "not-authorised",
-        );
-        return verdicts;
-      }
       if (prohibition && prohibition !== "prohibited") {
         this.verdict(
           verdicts,
@@ -6484,7 +6486,7 @@ export class OutboundGate {
         );
         return verdicts;
       }
-      const configuration = activeConfiguration(this.deps.gate);
+      const repeats = repeatsValue(item, texts, 1);
       const terms = evaluateItemTerms(
         item.terms,
         {
@@ -6513,6 +6515,28 @@ export class OutboundGate {
         if (!repeatedStop || termsVerdictPriority(terms) > termsVerdictPriority(repeatedStop))
           repeatedStop = terms;
         continue;
+      }
+      const missing = repeats ? this.missingRecipientRole(item.terms, scope.recipient) : undefined;
+      if (missing) {
+        const { block } = missing;
+        this.verdict(
+          verdicts,
+          subject,
+          "data-terms",
+          "fail",
+          block
+            ? `The email repeats ${item.label}'s value and the principal blocked the authority for the recipient's registration.`
+            : `The email repeats ${item.label}'s value and the recipient lacks the registration its terms require.`,
+          { reason: "not-authorised", ...(block ? resolutionTrace(block, this.deps.gate) : {}) },
+        );
+        this.decide(
+          "stop",
+          block
+            ? "The recipient registration authority is blocked."
+            : "The required recipient registration is missing.",
+          "not-authorised",
+        );
+        return verdicts;
       }
       this.verdict(
         verdicts,

@@ -10,6 +10,7 @@ import { TrustStore } from "../src/mechanisms/trust.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { craftSigned, newIssuer, signClaim } from "../src/scenarios/common.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import {
   controlsFixture,
   operation,
@@ -475,6 +476,56 @@ it.each([
     expect(result.reason).toBe("mandate-withdrawn");
   } finally {
     reopened.close();
+  }
+});
+
+it("admits a final refusal of an acceptance using the representation on the offer", async () => {
+  const f = await controlsFixture();
+  const key = await newIssuer();
+  const source = "urn:issuer:inspection";
+  f.cast.pinIssuer(principal.name, source, key);
+  f.cast.rule(principal.name, {
+    id: "urn:rule:inspection",
+    version: "1",
+    source,
+    claimTypes: ["inspection"],
+    subjects: "any",
+  });
+  const { runtime, offer, accept } = await offered(
+    false,
+    {
+      configuration: { ...BASELINE, versions: { commitments: "0.2" } },
+    },
+    f,
+  );
+  try {
+    const refusal: Message<"refuse"> = {
+      ...f.message(2),
+      conversation: offer.conversation,
+      kind: "refuse",
+      inReplyTo: accept.id,
+      body: { ref: accept.id, reason: "not-authorised" },
+      evidence: [
+        {
+          role: "credential",
+          format: "jws-compact",
+          value: await signClaim(key, {
+            id: "urn:claim:inspection",
+            claimType: "inspection",
+            issuer: source,
+            subject: sender.party,
+            method: "recorded-by-authority",
+            asOf: f.now().toISOString(),
+          }),
+        },
+      ],
+    };
+    expect(await runtime.receive(await craftSigned(f.peer, refusal))).toMatchObject({
+      disposition: "accepted",
+      phase: "refused",
+    });
+  } finally {
+    runtime.close();
   }
 });
 

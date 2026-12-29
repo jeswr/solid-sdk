@@ -255,7 +255,7 @@ export interface InboundDeps {
   /** The presentation in the last admitted authority-bearing message before this one. */
   readonly earlierRepresentation?: (
     conversation: ConversationState,
-    before: Iri,
+    before: Iri | number,
   ) => EvidenceItem | undefined;
   readonly requiresRepresentation?: (operation: OperationRef) => boolean;
   /** Whether an offer can wait for a reply to a provisional challenge of its acceptance. */
@@ -1814,11 +1814,11 @@ export class InboundGate {
   async recheckRepresentation(
     conv: ConversationState,
     msg: AnyMessage,
-    scope: { operation: OperationRef; purpose: Iri | undefined },
+    scope: { operation: OperationRef; purpose: Iri | undefined; historyEnd?: number },
     kid: string | undefined,
     accepted?: (shown: ShownMandate) => void,
   ): Promise<RepresentationAssessment> {
-    const earlier = this.deps.earlierRepresentation?.(conv, msg.id);
+    const earlier = this.deps.earlierRepresentation?.(conv, scope.historyEnd ?? msg.id);
     return this.evaluateRepresentation(
       conv,
       msg,
@@ -5457,6 +5457,7 @@ export class Admission {
   async complete(
     conv: ConversationState,
     msg: AnyMessage,
+    historyEnd?: number,
   ): Promise<
     | { ok: true }
     | {
@@ -5539,7 +5540,7 @@ export class Admission {
           ? await this.gate.recheckRepresentation(
               conv,
               msg,
-              { operation, purpose },
+              { operation, purpose, historyEnd },
               this.signedBy?.kid,
               (shown) => {
                 this.shownMandate = shown;

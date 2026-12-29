@@ -177,6 +177,83 @@ describe("UNS context and text", () => {
     }
   });
 
+  it.each([
+    ["0.1", false, "indeterminate-policy"],
+    ["0.1", true, "indeterminate-policy"],
+    ["0.2", false, "terms-not-acceptable"],
+    ["0.2", true, "terms-not-acceptable"],
+  ] as const)("ranks short and long repetitions in %s (short first: %s)", (version, shortFirst, reason) => {
+    const configuration = {
+      ...BASELINE,
+      versions: { "usage-control": version },
+      vocabularies: ["uses", "purposes"].map(
+        (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+      ),
+    };
+    const long = { value: "31400", terms: dated("2027-01-01") };
+    const short = {
+      value: "42",
+      terms: {
+        policy: {
+          id: "urn:test:short-terms",
+          prohibitions: [{ type: "prohibition", action: "distribute" }],
+        },
+      } satisfies ItemTerms,
+    };
+    const [first, second] = shortFirst ? [short, long] : [long, short];
+    const { gate, memory } = fixture(true, PURPOSE, { configuration }, first.terms);
+    const task = "urn:test:conversation";
+    storeBalance(memory, first.value);
+    memory.enter(task, {
+      ...required(memory.context(task)[0]),
+      id: "urn:test:second",
+      statement: { balance: second.value },
+      terms: second.terms,
+    });
+    const text = "Balance: 42. Balance: 31400";
+    const result = gate.checkMessage(receipt(text), { operation: OP.id, approved: true });
+    const email = gate.checkEmailContext(result.intent, text, true);
+    expect({ result, email }).toMatchObject({
+      result: { outcome: "stop", reason },
+      email: expect.arrayContaining([
+        expect.objectContaining({
+          check: "data-terms",
+          verdict: version === "0.2" ? "fail" : "indeterminate",
+          reason,
+        }),
+      ]),
+    });
+  });
+
+  it("checks short repeated email terms before missing registration", () => {
+    const configuration = {
+      ...BASELINE,
+      versions: { "usage-control": "0.2" },
+      vocabularies: ["uses", "purposes"].map(
+        (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+      ),
+    };
+    const { gate, memory } = fixture(
+      true,
+      PURPOSE,
+      { configuration },
+      {
+        ...terms,
+        recipientMustBe: { task: "urn:test:regulated-role", label: "a registered lender" },
+      },
+    );
+    storeBalance(memory, "42");
+    const text = "Balance: 42";
+    const { intent } = gate.checkMessage(receipt(text), { operation: OP.id, approved: true });
+    expect(gate.checkEmailContext(intent, text, true)).toContainEqual(
+      expect.objectContaining({
+        check: "data-terms",
+        verdict: "fail",
+        reason: "terms-not-acceptable",
+      }),
+    );
+  });
+
   it("keeps the 0.2 item ruling for a prohibition in prose and email", () => {
     const configuration = {
       ...BASELINE,
@@ -1369,6 +1446,151 @@ it.each([
       reason: "prohibited",
     });
   }
+});
+
+it.each([
+  false,
+  true,
+])("checks both carried papers before release authority (prohibited first: %s)", (first) => {
+  const permitPaper = "urn:test:permit-paper";
+  const prohibitPaper = "urn:test:prohibit-paper";
+  const permission = permit("distribute", permitPaper, [PURPOSE], [BANK.party]);
+  const mandate = mandateOf(
+    "papers",
+    [],
+    [permission],
+    [prohibitPaper, OP.id].map((target) => ({
+      type: "prohibition",
+      action: "distribute",
+      target,
+    })),
+  )({ owner: SAM.party, actor: SAM.actor, validFrom: AT, validUntil: "2026-12-01T00:00:00Z" });
+  const { gate } = fixture(true, PURPOSE, {}, reviewTerms, { mandate: () => mandate });
+  const message = receipt();
+  const evidence = (first ? [prohibitPaper, permitPaper] : [permitPaper, prohibitPaper]).map(
+    (id) => ({
+      role: "membership",
+      format: "jws-compact",
+      value: `header.${Buffer.from(JSON.stringify({ id })).toString("base64url")}.signature`,
+    }),
+  );
+  const releasePermitted = vi.fn(
+    (intent: Parameters<typeof evaluateIntent>[0]["intent"]) =>
+      evaluateIntent({
+        loaded: { mandate, digest: digestOf(mandate) },
+        intent,
+        at: AT,
+        decider: SAM.party,
+      }).outcome === "approval-required",
+  );
+  expect(
+    gate.checkMessage(
+      {
+        ...message,
+        body: { ...message.body, observed: {} },
+        evidence,
+      } as AnyMessage,
+      {
+        operation: OP.id,
+        approved: true,
+        yesNeeded: {
+          rule: {
+            id: "urn:test:release-rule",
+            text: "Release with approval.",
+            digest: digestOf(permission),
+          },
+          actionDigest: "sha-256:action",
+        },
+        releasePermitted,
+      },
+    ),
+  ).toMatchObject({ outcome: "stop", reason: "prohibited" });
+  expect(releasePermitted).not.toHaveBeenCalled();
+});
+
+it.each([
+  "structured",
+  "0.1",
+  "0.2",
+] as const)("checks credential bytes and structured terms (%s)", (mode) => {
+  const configuration =
+    mode === "structured"
+      ? BASELINE
+      : {
+          ...BASELINE,
+          versions: { "usage-control": mode },
+        };
+  const { gate, memory } = fixture(true, PURPOSE, {
+    configuration,
+    vocabulary: { "observed.amount": { type: "number", claimType: "amount" } },
+    purposes: { [PURPOSE]: ["balance", "amount"] },
+  });
+  const claim = {
+    id: "urn:test:carried-balance",
+    issuer: BANK.party,
+    subject: SAM.party,
+    claimType: "balance",
+    value: 42,
+  };
+  memory.facts.set(claim.id, {
+    id: claim.id,
+    label: "carried balance",
+    digest: digestOf(claim),
+    ...factProvenance(BANK.party, []),
+    subject: SAM.party,
+    claimType: "balance",
+    terms: {
+      policy: {
+        id: "urn:test:credential-terms",
+        prohibitions: [
+          {
+            type: "prohibition",
+            action: "distribute",
+            ...(mode === "structured" && {
+              constraints: [
+                { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" },
+              ],
+            }),
+          },
+        ],
+      },
+    },
+  });
+  if (mode === "structured") {
+    const task = "urn:test:conversation";
+    memory.enter(task, {
+      ...required(memory.context(task)[0]),
+      id: "urn:test:amount",
+      claimType: "amount",
+      terms: {
+        policy: {
+          id: "urn:test:amount-terms",
+          prohibitions: [{ type: "prohibition", action: "distribute" }],
+        },
+      },
+    });
+  }
+  const message = receipt();
+  const outgoing = mode === "structured" ? claim : { ...claim, value: 43 };
+  expect(
+    gate.checkMessage(
+      {
+        ...message,
+        body: { ...message.body, observed: mode === "structured" ? { amount: 42 } : {} },
+        evidence: [
+          {
+            role: "credential",
+            format: "jws-compact",
+            value: `header.${Buffer.from(JSON.stringify(outgoing)).toString("base64url")}.signature`,
+          },
+        ],
+      } as AnyMessage,
+      { operation: OP.id, approved: true },
+    ),
+  ).toMatchObject({
+    outcome: "stop",
+    reason: mode === "structured" ? "prohibited" : "evidence-invalid",
+  });
 });
 
 // CORE-C-3a: only Sam can decide the use of his own statement, and he is asked only once nothing

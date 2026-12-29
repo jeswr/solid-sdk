@@ -188,6 +188,8 @@ export interface TransmitRequest {
   readonly externalId: string;
   /** Digest of the wire unit the binding is about to send (must equal the outbox entry's). */
   readonly wireDigest: string;
+  /** Correlates this immediate send with the HTTP receive that produced its reply. */
+  readonly directHttpResponse?: object;
   /** Gmail sets this to the digest of the exact reviewed MIME used for send and lookup. */
   readonly mimeDigest?: string;
 }
