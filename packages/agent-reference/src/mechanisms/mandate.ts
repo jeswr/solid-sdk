@@ -379,6 +379,15 @@ export function actionDigest(intent: ActionIntent): string {
   return digestOf(intent);
 }
 
+/** Payments and bound effects need their own action approval. */
+export function canCombineReplyApproval(intent: ActionIntent): boolean {
+  return (
+    intent.action !== "pay" &&
+    intent.effectAdapter === undefined &&
+    intent.effectParametersDigest === undefined
+  );
+}
+
 export const NO_MANDATE_GRANT = "no applicable grant in the mandate (deny by default)";
 
 export function mandateWindowFailure(mandate: OwnerMandate, at: string): string | undefined {

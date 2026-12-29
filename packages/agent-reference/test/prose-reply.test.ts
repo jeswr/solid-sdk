@@ -1060,6 +1060,30 @@ it.each([
   expect(f.asks()).toHaveLength(1);
 });
 
+it.each([
+  "effectAdapter",
+  "effectParametersDigest",
+] as const)("keeps the action-stage stop for a prose reply with %s", async (field) => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  const incoming = await f.receive();
+  const reply = plan(incoming);
+  const result = await f.runtime.sendMessage(required(incoming.conversation), {
+    ...reply,
+    intent: {
+      ...reply.intent,
+      [field]: field === "effectAdapter" ? "urn:test:effect" : digestOf({ input: "effect" }),
+    },
+  });
+  refused(result, "approval-required");
+  expect(result.detail).toMatch(/action-level approval.*unavailable/i);
+  expect(result.pendingApproval).toBeUndefined();
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+  expect(f.asks()).toEqual([]);
+  expect(f.runtime.undeliveredOutbound()).toEqual([]);
+  expect(f.store.load().outbox).toEqual({});
+  expect(gateRunProblems(f.trace.events())).toEqual([]);
+});
+
 // H2-2 point 1: these approvals still stop before a prose document is built.
 it.each([
   "principal limit",

@@ -20,7 +20,7 @@
  */
 import type { ActionIntent, AuthorisationDecision } from "../core/types.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
-import { actionDigest } from "./mandate.js";
+import { actionDigest, canCombineReplyApproval } from "./mandate.js";
 import { runChecks, verifiesRun } from "./recorded-run.js";
 
 export interface ChainPoint {
@@ -287,9 +287,7 @@ async function judge(
     // A yes for a document also covers only the action and rule shown in that question.
     const linked =
       !!held &&
-      action.action !== "pay" &&
-      action.effectAdapter === undefined &&
-      action.effectParametersDigest === undefined &&
+      canCombineReplyApproval(action) &&
       message?.record.kind === "deliver" &&
       binding?.approval === recorded.approval &&
       matchesDocument(binding, message, releaseEntry) &&

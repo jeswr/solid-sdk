@@ -105,6 +105,7 @@ import { contributorUpperBound } from "../derive/verification.js";
 import type { FixedJointSession } from "../derive/verifiers.js";
 import {
   actionDigest,
+  canCombineReplyApproval,
   evaluateIntent,
   evaluateMandatePolicy,
   isPayeeScopedRule,
@@ -3148,7 +3149,7 @@ export class OutboundGate {
       const reason = ownerLimitText ? "limit-exceeded" : "approval-required";
       if (
         proseReply &&
-        scope.action !== "pay" &&
+        canCombineReplyApproval(intent) &&
         actionApprovalUnavailable &&
         !ownerLimitText &&
         !demandText &&
