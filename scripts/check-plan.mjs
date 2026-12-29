@@ -22,6 +22,7 @@ const ELSEWHERE = new Set([SUITE, REFERENCE, EXPLORER]);
 /** Projects whose own tests drive Chromium, all with the same Playwright version. */
 const BROWSER = new Set([
   "@jeswr/app-agent-daemon",
+  "@jeswr/agent-browser",
   "@jeswr/site-profiler",
 ]);
 /** Documents and pictures that no check but the root ones reads. Some apps' tests read others. */

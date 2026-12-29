@@ -144,7 +144,9 @@
     "@jeswr/site-executor",
     "@jeswr/test-shop",
     "@jeswr/site-profiler",
-    "@jeswr/agent-vault"
+    "@jeswr/agent-vault",
+    "@jeswr/agent-browser",
+    "@jeswr/webarena-bench"
   ],
   "applications": [
     {
