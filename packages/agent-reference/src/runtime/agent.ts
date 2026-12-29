@@ -9181,12 +9181,18 @@ export class AgentRuntime {
       }
       const expected = meta.directHttp.replyTo;
       const parent = msg.inReplyTo ? this.state.outbox[msg.inReplyTo] : undefined;
+      const conversation = this.state.conversations[msg.conversation];
+      const answersOurs =
+        (parent?.conversation === msg.conversation && parent.toActor === msg.from.actor) ||
+        (conversation?.id === msg.conversation &&
+          conversation.peer.actor === msg.from.actor &&
+          conversation.history.some(
+            (entry) =>
+              entry.id === msg.inReplyTo && entry.direction === "out" && entry.released === true,
+          ));
       if (
         (expected !== undefined && msg.inReplyTo !== expected) ||
-        (msg.inReplyTo !== undefined &&
-          (!parent ||
-            parent.conversation !== msg.conversation ||
-            parent.toActor !== msg.from.actor))
+        (msg.inReplyTo !== undefined && !answersOurs)
       ) {
         const detail =
           "The signed reply does not answer a request to this peer in this conversation.";
@@ -11700,6 +11706,79 @@ export class AgentRuntime {
     return undefined;
   }
 
+  /** History can precede admission, and the current admission precedes its replay checkpoint. */
+  private replyAdmitted(conversation: Iri, id: Iri): boolean {
+    const seen = this.state.seen[id];
+    return (
+      (seen?.disposition === "accepted" && seen.conversation === conversation) ||
+      this.replyAdmission(id)?.conversation === conversation ||
+      (this.admission?.subject === id &&
+        this.admission.admitted &&
+        this.retainedMessageViews.get(id)?.conversation === conversation)
+    );
+  }
+
+  /** The admitted peer message a fresh structured answer names (CORE-M-11). */
+  private structuredReplyTo(
+    conv: ConversationState,
+    ref: Iri,
+    kind: "deliver" | "receipt",
+  ): Iri | undefined {
+    const incoming = (id: Iri, kind: MessageKind) =>
+      this.replyAdmitted(conv.id, id) &&
+      conv.history.some(
+        (entry) => entry.id === id && entry.direction === "in" && entry.kind === kind,
+      );
+    const request = conv.requests?.[ref];
+    const agreement = ref === conv.agreement ? this.state.agreements[ref] : undefined;
+    let parent: Iri | undefined;
+    if (agreement?.conversation === conv.id) {
+      if (agreement.acceptor.actor === conv.peer.actor && incoming(agreement.acceptance, "accept"))
+        parent = agreement.acceptance;
+      // Our agreement is recorded only after releasing our acceptance of the admitted offer.
+      else if (
+        agreement.acceptor.actor === this.identity.actor &&
+        agreement.offeror.actor === conv.peer.actor &&
+        conv.history.some(
+          (entry) =>
+            entry.id === agreement.offer && entry.direction === "in" && entry.kind === "propose",
+        )
+      )
+        parent = agreement.offer;
+    } else if ((request?.by === "peer" || conv.invocation === ref) && incoming(ref, "invoke")) {
+      parent = ref;
+    } else if (kind === "receipt" && incoming(ref, "deliver")) {
+      parent = ref;
+    }
+    if (
+      request?.by === "peer" &&
+      !request.delivered &&
+      request.replacementUntil &&
+      instantBefore(this.now(), request.replacementUntil)
+    ) {
+      const challenge = conv.history.findLast((entry) => {
+        if (
+          entry.direction !== "in" ||
+          entry.kind !== "challenge" ||
+          !this.replyAdmitted(conv.id, entry.id)
+        )
+          return false;
+        const message = this.retainedMessageViews.get(entry.id);
+        return (
+          message?.kind === "challenge" &&
+          message.conversation === conv.id &&
+          message.from.actor === conv.peer.actor &&
+          message.body.ref === request.delivery &&
+          message.inReplyTo === request.delivery &&
+          "claim" in message.body.needs &&
+          message.body.needs.expiresAt === request.replacementUntil
+        );
+      });
+      return challenge?.id;
+    }
+    return parent;
+  }
+
   /**
    * Whether the agent holds content with this digest: bound by an admitted or held statement,
    * or received as a content part in any task memory (a part admitted without a statement).
@@ -11761,7 +11840,7 @@ export class AgentRuntime {
         (seen.disposition !== "accepted" ||
           seen.conversation !== conversation ||
           seen.digest !== plan.digest)) ||
-      (!seen && !admission) ||
+      !this.replyAdmitted(conversation, plan.inReplyTo) ||
       (admission
         ? admission.conversation !== conversation || admission.digest !== plan.digest
         : record?.direction !== "in" ||
@@ -12545,8 +12624,18 @@ export class AgentRuntime {
     }
     for (const [key, value] of Object.entries(this.state.domain))
       if (!isMandateStatusEntry(key) && contains(value)) delete this.state.domain[key];
-    for (const [key, value] of Object.entries(this.state.outbox))
-      if (contains(value.wire)) delete this.state.outbox[key];
+    for (const [key, value] of Object.entries(this.state.outbox)) {
+      if (!contains(value.wire)) continue;
+      const conv = this.state.conversations[value.conversation];
+      if (conv)
+        this.saveConversation({
+          ...conv,
+          history: conv.history.map((entry) =>
+            entry.id === key && entry.direction === "out" ? { ...entry, released: true } : entry,
+          ),
+        });
+      delete this.state.outbox[key];
+    }
     for (const [key, value] of Object.entries(this.state.pending))
       if (contains(value.continuation)) delete this.state.pending[key];
     for (const [key, value] of Object.entries(this.state.recordMessages))
@@ -17037,6 +17126,30 @@ export class AgentRuntime {
         outbound = r.outbound;
         // The current mandate can refuse what the principal approved.
         if ("reason" in r) reason = r.reason;
+        if (
+          r.disposition === "accepted" &&
+          r.reason === undefined &&
+          r.outbound.some(
+            (out) =>
+              out.conversation === pending.conversation && out.message.inReplyTo === cont.inReplyTo,
+          )
+        ) {
+          const seen = this.state.seen[cont.inReplyTo];
+          const record = this.state.recordMessages[cont.inReplyTo];
+          // The held reply finished; preserve its admission without changing replay disposition.
+          if (
+            seen?.disposition === "pending-approval" &&
+            seen.conversation === pending.conversation &&
+            record?.direction === "in" &&
+            record.conversation === pending.conversation &&
+            record.digest === seen.digest
+          )
+            this.setDomain(
+              `_replyAdmission:${cont.inReplyTo}`,
+              { digest: seen.digest, conversation: pending.conversation },
+              pending.conversation,
+            );
+        }
       }
     } else if (cont.type === "propose" || cont.type === "invoke") {
       if (a.decision === "deny") this.closeLocally(resumed.id, "refused", "owner declined");
@@ -17391,7 +17504,12 @@ export class AgentRuntime {
     );
     const anonymousRequester =
       cfg.requesterAuthentication === "not-applicable" && conv.role === "initiator";
-    const replyTo = opts.resume?.inReplyTo ?? opts.inReplyTo;
+    const replyTo = opts.resume
+      ? opts.resume.inReplyTo
+      : (opts.inReplyTo ??
+        ((kind === "deliver" || kind === "receipt") && typeof (body as JsonObject).ref === "string"
+          ? this.structuredReplyTo(conv, (body as JsonObject).ref as Iri, kind)
+          : undefined));
     if (
       opts.authoredText &&
       (anonymousRequester || (opts.compactJws && cfg.integrity.mechanism === "data-integrity"))
@@ -17623,7 +17741,7 @@ export class AgentRuntime {
           : {}),
         createdAt: at.toISOString(),
         expiresAt: new Date(at.getTime() + lifetime).toISOString(),
-        ...(opts.inReplyTo ? { inReplyTo: opts.inReplyTo } : {}),
+        ...(replyTo ? { inReplyTo: replyTo } : {}),
         body: copyData(body),
         ...(opts.content ? { content: copyData(opts.content) } : {}),
         ...(free.length > 0 && this.identity.party

@@ -112,6 +112,8 @@ export interface ConversationState {
     readonly kind: MessageKind;
     readonly id: Iri;
     readonly phaseAfter: Phase;
+    /** Erasure removed a released outbox payload; retain HTTP reply binding without its bytes. */
+    readonly released?: true;
   }>;
 }
 
