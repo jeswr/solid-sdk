@@ -389,7 +389,11 @@ tool, changing who can read something, making a payment, accepting an offer.
   expired and has not been used before. The approver can be the principal, a person the
   mandate names, or the holder of a role it names. For a role, the agent MUST verify who
   holds it at approval time through the trust framework, using the organization's records.
-  Every approval MUST expire and MUST be usable once. The request the approver sees MUST
+  Every approval MUST expire and MUST be usable once.
+  Accepting an offer and delivering what the offer needs are two actions. One approval covers
+  both only when the request showed both, with the terms that would be accepted and what would
+  be delivered to whom, and the approval is bound to each by digest. It is then usable once for
+  each. If the request showed only one of them, the approval covers only that one. The request the approver sees MUST
   describe the action itself and the rule that requires approval. It MUST NOT be text
   supplied by whatever proposed the action. If the mandate allows a task-budget exception
   for a payment, the signed approval MUST cover the task and the current step limit, action
@@ -912,5 +916,6 @@ The draft number stays at 0.7 until the configurations that name this document
 - CORE-M-12 says that an agent can decline to describe itself, and what follows.
 - CORE-R-2 makes the entry for a refusal name the stopped action that it explains.
 - CORE-R-2 makes the entry for a message name the action that the message carries out.
+- CORE-E-7 says when one approval covers both accepting an offer and delivering what it needs.
 - CORE-E-14 closes a waiting question when the principal stops the agent, and when the offer it
   is about is withdrawn.

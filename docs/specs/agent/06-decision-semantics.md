@@ -617,7 +617,8 @@ CORE-OUT-7. A prohibition still stops the action.
   statement the agent's own record does not support. Whether other parts of the accountability
   check also run before the question is left open, because that would change the order of
   CORE-C-1c. The approval MUST be bound to the exact action by digest, MUST expire, and MUST be
-  usable once. An offer that leaves the other party a choice from a closed list, such as
+  usable once. One approval covers both accepting an offer and delivering what it needs only
+  where the request showed both (CORE-E-7). An offer that leaves the other party a choice from a closed list, such as
   several times for a meeting, is one action. Approving it approves any one of the listed
   choices, taken once, unless the offer says that more than one may be taken and the request
   shows that. The request MUST show every choice, and the record of the release MUST keep the
@@ -845,6 +846,8 @@ The draft number stays at 0.1, for the reason given under 14 December.
   replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
+- CORE-OUT-7 points to CORE-E-7 for an approval that covers accepting an offer and delivering
+  what it needs.
 - CORE-C-7 ends a hold when the principal stops the agent, and when the offer it is about is
   withdrawn. The question stayed open in the record before.
 - Section 5.2 says that a needed kind whose only accepted source is not registered yet can
