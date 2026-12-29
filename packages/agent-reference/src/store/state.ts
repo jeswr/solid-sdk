@@ -100,6 +100,11 @@ export interface OutboxEntry {
   readonly createdAt: string;
   /** Set when a binding confirmed it took the message (only with hand-off tracking). */
   readonly handedOff?: string;
+  /**
+   * Set when a new mandate ruled out the terms of an acceptance that had not been handed off. The
+   * record holds the stop, so the message never leaves, whatever a later mandate allows (MG-8).
+   */
+  readonly ended?: import("../mechanisms/mandate.js").AcceptedTermFailure;
   /** Parties whose identities or authority this release relied on. */
   readonly authorities?: readonly Iri[];
   /**

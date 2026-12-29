@@ -108,6 +108,7 @@ import { ruleInputs } from "../derive/rules.js";
 import { contributorUpperBound } from "../derive/verification.js";
 import type { FixedJointSession } from "../derive/verifiers.js";
 import {
+  type AcceptedTermFailure,
   actionDigest,
   canCombineReplyApproval,
   evaluateIntent,
@@ -119,7 +120,6 @@ import {
   NO_MANDATE_GRANT,
   type OwnerMandate,
   PILOT_ODRL_SUBSET,
-  type TermLimitFailure,
   termLimitFailure,
 } from "../mechanisms/mandate.js";
 import { type PolicyEngine, solidOdrlEngine } from "../mechanisms/policy-engine.js";
@@ -264,7 +264,7 @@ type RefusalDetails = {
   /** The check that says no, when it is not the recipient or the evidence. */
   readonly check?: "mandate" | "limits-approval";
   /** The mandate's limit on an offer's terms that this `accept` no longer meets. */
-  readonly term?: TermLimitFailure;
+  readonly term?: AcceptedTermFailure;
 };
 
 export type ReleaseRefusal = RefusalDetails &
@@ -698,7 +698,10 @@ export class OutboundGate {
       verdict:
         reason === "lookup-failed" || reason === "indeterminate-policy" ? "indeterminate" : "fail",
       messageId: message.id,
-      recordSubject: this.recordSubject,
+      recordSubject:
+        term && this.recordSubject
+          ? { ...this.recordSubject, termsDigest: term.termsDigest }
+          : this.recordSubject,
       caption: refusal.detail,
       ...checkRefs(
         gate,
@@ -1452,17 +1455,24 @@ export class OutboundGate {
   /**
    * The mandate's limits on the terms this message would accept. The terms are those of the
    * offer that was admitted, found by the digest in the `accept` itself. Every permission's limits
-   * count, whichever permission allowed the action.
+   * count, whichever permission allowed the action. A definite excess decides before a term that
+   * cannot be read.
    */
-  acceptedTermFailure(operation: Iri | undefined, termsDigest: unknown) {
+  acceptedTermFailure(
+    operation: Iri | undefined,
+    termsDigest: unknown,
+  ): AcceptedTermFailure | undefined {
     const mandate = this.deps.mandate();
     const digest = String(termsDigest ?? "");
+    let unread: AcceptedTermFailure | undefined;
     for (const { permissions } of mandate ? [mandate.autonomous, mandate.withApproval] : [])
       for (const { termLimits } of permissions ?? []) {
         if (!termLimits || termLimits.operation !== operation) continue;
         const failure = termLimitFailure(termLimits, this.deps.offerTerms(digest, true));
-        if (failure) return failure;
+        if (failure?.reason === "limit-exceeded") return { ...failure, termsDigest: digest };
+        if (failure) unread ??= { ...failure, termsDigest: digest };
       }
+    return unread;
   }
 
   /** The offer that the action now under evaluation would accept, as the engine holds it. */
@@ -1485,15 +1495,17 @@ export class OutboundGate {
   }
 
   /** Over a limit on an offer's terms: the mandate lets nobody approve it (MG-8). */
-  private stopOverTerm(verdicts: CheckVerdict[], subject: string, failure: TermLimitFailure) {
-    const { reason, rule, detail } = failure;
+  private stopOverTerm(verdicts: CheckVerdict[], subject: string, failure: AcceptedTermFailure) {
+    const { reason, rule, detail, termsDigest } = failure;
+    this.recordSubject ??= attemptSubject("evaluate-release", subject);
     this.verdict(
       verdicts,
       subject,
       "mandate",
       reason === "limit-exceeded" ? "fail" : "indeterminate",
       detail,
-      { reason, rule },
+      // The action states no offer of its own that counts, so the check names the one it read.
+      { reason, rule, recordSubject: { ...this.recordSubject, termsDigest } },
     );
     this.decide("stop", "The offer is not accepted; nothing leaves.", reason);
   }

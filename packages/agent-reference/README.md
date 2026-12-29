@@ -695,7 +695,8 @@ version. Gate rows record
 the clause (`recordRule`) apart from the rule or policy applied (`recordAppliedRule` when it
 is an IRI, `recordAppliedRuleId` otherwise), what their digest is a digest of
 (`recordDigestBasis`), the one statement a check is about when it is not about the whole message
-(`recordStatementDigest`), and the configuration the recording agent had in force, from its own
+(`recordStatementDigest`), the offer whose terms a check read (`termsDigest`), and the
+configuration the recording agent had in force, from its own
 state, never from an unverified message (`configuration-state/none-selected` when it had
 none). The engine keeps the scenario
 ledger in memory and builds record graphs only when a consumer requests them.

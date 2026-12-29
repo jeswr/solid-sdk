@@ -508,32 +508,40 @@ export interface TermLimitFailure {
   readonly detail: string;
 }
 
+/** A failure bound to the offer whose terms were read, by the digest of those terms. */
+export interface AcceptedTermFailure extends TermLimitFailure {
+  readonly termsDigest: string;
+}
+
 /**
- * The first limit that the terms of an offer do not meet. A limited term that is missing, that
- * is not a number, or that is in another unit cannot be compared, so it never passes.
+ * The first limit that the terms of an offer exceed, or else the first that cannot be checked. A
+ * limited term that is missing, that is not a number, or that is in another unit cannot be
+ * compared, so it never passes, but it does not hide another term that is over its limit.
  */
 export function termLimitFailure(
   limits: TermLimits,
   terms: Readonly<Record<string, unknown>> | undefined,
 ): TermLimitFailure | undefined {
+  let unread: TermLimitFailure | undefined;
   for (const { id, term, label, max, unit } of limits.terms) {
     const rule = { id, text: `The ${label} is at most ${max} ${unit}.` };
     const offered = z
       .strictObject({ value: z.number().nonnegative(), unit: z.literal(unit) })
       .safeParse(terms && Object.hasOwn(terms, term) ? terms[term] : undefined);
     if (!offered.success)
-      return {
+      unread ??= {
         reason: "indeterminate-policy",
         rule,
         detail: `The offer does not state the ${label} in ${unit}, so the limit cannot be checked.`,
       };
-    if (offered.data.value > max)
+    else if (offered.data.value > max)
       return {
         reason: "limit-exceeded",
         rule,
         detail: `The offer's ${label} is ${offered.data.value} ${unit}. The mandate allows at most ${max}.`,
       };
   }
+  return unread;
 }
 
 export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };
@@ -649,6 +657,7 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     };
   }
   // An evaluator must identify the permission before its local approval or limit can be enforced.
+  // Limits on an offer's terms need no match: the outbound gate finds them by operation.
   if (
     (
       [
@@ -659,7 +668,7 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       ([verdict, policy]) =>
         verdict.effect === "permit" &&
         !verdict.matchedPermission &&
-        policy.permissions?.some((rule) => rule.approvals || rule.termLimits || "limit" in rule),
+        policy.permissions?.some((rule) => rule.approvals || "limit" in rule),
     )
   )
     return {

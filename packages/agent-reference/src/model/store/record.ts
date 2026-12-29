@@ -444,6 +444,8 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       ...gateAttribution,
       // The one statement of the message that the check is about.
       statementDigest: text("recordStatementDigest", true),
+      // The offer whose terms the check read (MG-8).
+      termsDigest: text("termsDigest", true),
       check,
       verdict,
       reason,

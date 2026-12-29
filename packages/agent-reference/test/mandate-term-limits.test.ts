@@ -4,17 +4,19 @@ import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { DirectBus } from "../src/bindings/direct.js";
 import { digestOf } from "../src/core/canonical.js";
-import type { ActionIntent, JsonObject } from "../src/core/types.js";
+import type { ActionIntent, Iri, JsonObject } from "../src/core/types.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
 import { NORTH, SAM } from "../src/fixtures/mortgage.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import {
+  evaluateIntent,
   mandateSchema,
   type OwnerMandate,
   signMandate,
   statusMandateSchema,
   type TermLimits,
 } from "../src/mechanisms/mandate.js";
+import type { PolicyEngine } from "../src/mechanisms/policy-engine.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
@@ -216,7 +218,12 @@ async function offer(
       });
     },
     /** The next version of Sam's mandate, which by default allows a rate of at most 4.5 percent. */
-    tighter: (people?: string[], rate: { max?: number; unit?: string } = { max: 4.5 }) => {
+    tighter: (
+      people?: string[],
+      rate: { max?: number; unit?: string } = { max: 4.5 },
+      /** The version, and whether the paper that goes with an acceptance may no longer be shared. */
+      { version = 2, withoutPaper = false } = {},
+    ) => {
       const agent = cast.get(SAM.name);
       const current = decodeCompactPayload(agent.mandateJws) as unknown as OwnerMandate;
       const lower = {
@@ -225,6 +232,19 @@ async function offer(
       };
       const change = (policy: OwnerMandate["autonomous"]) => ({
         ...policy,
+        ...(withoutPaper
+          ? {
+              prohibitions: [
+                ...(policy.prohibitions ?? []),
+                {
+                  id: "urn:test:prohibition:paper" as const,
+                  type: "prohibition" as const,
+                  action: PAPER.action,
+                  target: PAPER.target,
+                },
+              ],
+            }
+          : {}),
         permissions: policy.permissions?.map((p) =>
           p.target === OFFER.id
             ? { ...p, termLimits: lower }
@@ -235,7 +255,7 @@ async function offer(
       });
       return signMandate(agent.ownerKey, {
         ...current,
-        version: 2,
+        version,
         autonomous: change(current.autonomous),
         withApproval: change(current.withApproval),
       });
@@ -247,6 +267,12 @@ async function offer(
         .entries()
         .map((entry) => entry.record as JsonObject)
         .findLast((r) => r.type === "gate-check" && r.check === "mandate" && r.verdict === verdict),
+    /** Every recorded check that a limit on an offer's terms decided. */
+    limitStops: () =>
+      sam.ledger
+        .entries()
+        .map((entry) => entry.record as JsonObject)
+        .filter((r) => r.type === "gate-check" && r.reason === "limit-exceeded"),
   };
 }
 
@@ -309,7 +335,8 @@ describe("a mandate's limits on the terms of an offer", () => {
     // Sam's agent holds both offers, so either digest finds one.
     const run = await offer(over, { intent: change, before: TERMS });
     expect(run.accepted()).toBe(0);
-    expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+    // The record names the offer that was checked, not the one that the action states.
+    expect(run.stop()).toMatchObject({ reason: "limit-exceeded", termsDigest: digestOf(over) });
     expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
     const within = await offer({ ...TERMS, fees: { value: 1, unit: "USD" } }, { intent: change });
     expect(within.accepted()).toBe(1);
@@ -435,6 +462,66 @@ describe("a mandate's limits on the terms of an offer", () => {
   });
 
   it.each([
+    ["when the mandate is replaced", false],
+    ["on recovery, if the new mandate came with a restart", true],
+  ])("records the stop of a queued acceptance that no binding asks about, %s", async (_n, restart) => {
+    const run = await offer(TERMS, { approval: true });
+    const digest = run.pending()[0]?.actionDigest as string;
+    run.sam.runtime.close();
+    let runtime = await run.open({ trackHandOff: true });
+    const { outbound } = await runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    const accept = outbound.find(({ kind }) => kind === "accept");
+    if (!accept) throw new Error("an acceptance expected");
+    const mandateJws = await run.tighter();
+    if (restart) {
+      runtime.close();
+      runtime = await run.open({ trackHandOff: true, mandateJws });
+      await runtime.recover();
+    } else expect(await runtime.reloadMandate(mandateJws)).toMatchObject({ ok: true });
+    expect(run.limitStops()).toEqual([
+      expect.objectContaining({ messageId: accept.id, termsDigest: digestOf(TERMS) }),
+    ]);
+
+    // The stop is final: it is recorded once, and a wider mandate does not bring the message back.
+    runtime.close();
+    runtime = await run.open({ trackHandOff: true, mandateJws });
+    await runtime.recover();
+    expect(run.limitStops()).toHaveLength(1);
+    const wider = await run.tighter(undefined, { max: 9 }, { version: 3 });
+    expect(await runtime.reloadMandate(wider)).toMatchObject({ ok: true });
+    expect(runtime.undeliveredOutbound().filter(({ kind }) => kind === "accept")).toEqual([]);
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "test" }));
+    expect(
+      await runtime.transmit(
+        {
+          messageId: accept.id,
+          binding: "test",
+          externalId: "send-1",
+          wireDigest: wireDigest(accept.wire),
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: "refused" });
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("does not record a stop for an acceptance that a binding already took", async () => {
+    const run = await offer(TERMS, { approval: true });
+    const digest = run.pending()[0]?.actionDigest as string;
+    run.sam.runtime.close();
+    const runtime = await run.open({ trackHandOff: true });
+    const { outbound } = await runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    await runtime.markHandedOff(outbound.map(({ id }) => id));
+    expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
+    await runtime.recover();
+    expect(run.limitStops()).toEqual([]);
+  });
+
+  it.each([
     false,
     true,
   ])("reads the terms from the saved agreement once the offer is deleted (and its conversation: %s)", async (compacted) => {
@@ -523,6 +610,46 @@ describe("a mandate's limits on the terms of an offer", () => {
     expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
   });
 
+  it("records the limit as the reason when the new mandate also forbids sharing the papers", async () => {
+    const run = await offer(TERMS, { paper: true });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const approval = await run.cast.approval(SAM.name, digest, run.conversation);
+    const mandateJws = await run.tighter(undefined, undefined, { withoutPaper: true });
+    expect(await runtime.reloadMandate(mandateJws)).toMatchObject({ ok: true });
+    expect(await runtime.submitApproval(approval)).toMatchObject({
+      disposition: "rejected",
+      reason: "limit-exceeded",
+    });
+    expect(run.limitStops()).toEqual([
+      expect.objectContaining({ termsDigest: digestOf(TERMS), check: "mandate" }),
+    ]);
+    const last = run.sam.ledger
+      .entries()
+      .map(({ record }) => record as JsonObject)
+      .findLast(({ type }) => type === "gate-decision");
+    expect(last).toMatchObject({ outcome: "stop", reason: "limit-exceeded" });
+    expect(run.pending()).toEqual([]);
+  });
+
+  it("tells the owner that a limit decided, and the peer only that it is not authorised", async () => {
+    const run = await offer({ ...TERMS, rate: { value: 6.1, unit: "percent" } });
+    const refusals = (runtime: { ledger: AgentRuntime["ledger"] }, type: string) =>
+      runtime.ledger
+        .entries()
+        .map(({ record }) => record as JsonObject)
+        .filter((record) => record.type === type);
+    expect(refusals(run.sam, "refusal")).toEqual([
+      expect.objectContaining({ kind: "refuse", reason: "limit-exceeded" }),
+    ]);
+    const [sent] = Object.values(run.sam.runtime["state"].outbox).filter(
+      ({ kind }) => kind === "refuse",
+    );
+    expect(sent && run.sam.runtime["outboundFromEntry"](sent).message.body).toMatchObject({
+      reason: "not-authorised",
+    });
+  });
+
   it("asks nobody else to approve an acceptance that a new limit rules out", async () => {
     const people = ["urn:test:ada", "urn:test:ben"];
     const run = await offer(TERMS, { approval: true, people });
@@ -550,9 +677,68 @@ describe("a mandate's limits on the terms of an offer", () => {
         validUntil: "2026-11-13T10:00:00.000Z",
       }),
     );
-    expect(answered.disposition).toBe("rejected");
+    expect(answered).toMatchObject({ disposition: "rejected", reason: "limit-exceeded" });
+    expect(answered.outbound.map(({ kind }) => kind)).toEqual(["refuse"]);
+    // The question is closed, also after a restart, and one stop is recorded.
+    expect(run.pending()).toEqual([]);
+    expect(run.limitStops()).toHaveLength(1);
+    runtime.close();
+    expect((await run.open()).pendingApprovals()).toEqual([]);
     expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
     expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
+  });
+
+  it("reports a term that is over its limit before one that cannot be read", async () => {
+    const run = await offer({
+      ...TERMS,
+      loan: { value: 380_000, unit: "GBP" },
+      rate: { value: 6.1, unit: "percent" },
+    });
+    expect(run.accepted()).toBe(0);
+    expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+    expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
+  });
+
+  it("does not ask a policy engine for the matched permission of an unrelated action", () => {
+    const other = permit(
+      "use",
+      "urn:test:op:other",
+      [PURPOSE.mortgageApplication],
+      undefined,
+      "#o",
+    );
+    const limited = {
+      ...permit("use", OFFER.id, [PURPOSE.mortgageApplication]),
+      id: "#a" as Iri,
+      termLimits: LIMITS,
+    };
+    const mandate = mandateOf("m", [limited, other])({
+      owner: SAM.party,
+      actor: SAM.actor,
+      validFrom: "2026-11-01T00:00:00Z",
+      validUntil: "2026-12-01T00:00:00Z",
+    });
+    const evaluate = vi.fn((candidate: { id: Iri }) =>
+      candidate.id === mandate.autonomous.id
+        ? { effect: "permit" as const, reason: "a permission applies" }
+        : { effect: "not-applicable" as const, reason: "none" },
+    );
+    const decision = evaluateIntent({
+      loaded: { mandate, digest: digestOf(mandate) },
+      intent: {
+        operation: "urn:test:op:other",
+        action: "use",
+        target: "urn:test:op:other",
+        purpose: PURPOSE.mortgageApplication,
+        parameters: {},
+        conversation: "urn:test:conversation",
+      },
+      decider: SAM.actor,
+      at: "2026-11-13T09:00:00.000Z",
+      engine: { evaluate } as unknown as PolicyEngine,
+    });
+    expect(evaluate).toHaveBeenCalled();
+    expect(decision).toMatchObject({ outcome: "permit" });
   });
 
   it("changes nothing for a mandate that sets no limits", async () => {
