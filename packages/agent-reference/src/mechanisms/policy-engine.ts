@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 /**
  * Declared policy module seam: which ODRL evaluator decides ONE policy for ONE request.
  *

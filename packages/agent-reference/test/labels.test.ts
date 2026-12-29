@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29o)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38b)
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-03-c)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-38)

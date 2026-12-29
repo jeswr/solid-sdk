@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 /**
  * SYNTHETIC EU industrial maintenance data exchange (UC-05) as durable, independently

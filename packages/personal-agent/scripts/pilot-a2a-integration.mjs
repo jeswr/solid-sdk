@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // A2A + durable enterprise workflow (SYNTHETIC ONLY). Requires `npm run build` and a local SPARQ
 // policy binary (explicit path; never the ambient `sparq` command).
 //

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 /**
  * The DURABLE synthetic mortgage slice in-process: independently initialised consumer, lender
  * intake and underwriter agent directories (roles), each opened by the same persistent runtime

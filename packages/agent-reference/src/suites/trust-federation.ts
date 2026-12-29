@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278)
 // AUTHORED-BY Codex GPT-6.2 Sol
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80g)
 /** A presenter supplies a bounded chain. No register or resolver is queried during verification. */
 import type { EvidenceItem } from "../core/types.js";

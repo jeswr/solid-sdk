@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 /**
  * The personal-to-personal slice as executable cases for the demo report. Each case runs
  * real agents (fresh synthetic keys, real JWS verification, persistent or memory stores)

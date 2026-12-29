@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.3-Astra
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 import { policyFromRdf, policyInstantMilliseconds, unreadablePolicyTime } from "@jeswr/solid-odrl";
 import { canonicalize } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-36 / sst-ans.275d)
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";

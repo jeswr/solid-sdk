@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 /**
  * Fitness and item terms: the parts of the gates that read the quality information and the

@@ -1,4 +1,4 @@
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 /**
  * Durable UC-05 roles in-process (direct carriage between hosts; the separate-process A2A
  * workflow is scripts/pilot-regional-integration.mjs Part I): Alpine planner + data authority,

@@ -1,5 +1,5 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-// AUTHORED-BY Codex GPT-6.2 Sol
+// AUTHORED-BY Codex GPT-6
 import type { OdrlConstraint } from "@jeswr/solid-odrl";
 import { describe, expect, it } from "vitest";
 import { evaluateIntent, solidOdrlEngine } from "../src/policy.js";
