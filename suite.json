@@ -17,6 +17,8 @@
     "deploy": "GitHub Pages: https://jeswr.github.io/solid-sdk/<slug>/ for the ten Vite apps; Vercel: solid-suite (main only); Pod Manager, Issues and Coeliac: git deployments disabled"
   },
   "packages": [
+    "@jeswr/agent-browser",
+    "@jeswr/agent-vault",
     "@jeswr/agent-authz-verifier",
     "@jeswr/agentic-legacy-bridge",
     "@jeswr/app-session",
@@ -138,7 +140,12 @@
     "@jeswr/suite-i18n",
     "@jeswr/solid-mail",
     "@jeswr/solid-photos",
-    "@jeswr/pod-media-store"
+    "@jeswr/pod-media-store",
+    "@jeswr/site-model",
+    "@jeswr/site-executor",
+    "@jeswr/test-shop",
+    "@jeswr/site-profiler",
+    "@jeswr/webarena-bench"
   ],
   "applications": [
     {

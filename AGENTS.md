@@ -17,7 +17,7 @@ design + inventory + phasing lives in:
 [`decisions/0001-monorepo-architecture.md`](decisions/0001-monorepo-architecture.md)
 (imported from `prod-solid-server/decisions/0022`, the ADR of record).
 
-**Current state:** 119 workspace packages and 24 applications are present. The original
+**Current state:** 124 workspace packages and 24 applications are present. The original
 forty packages and thirteen applications were imported with full history; later workspace
 additions are inventoried in `suite.json`. Maintainer-directed packages include
 `@jeswr/synthetic-rdf`, `@jeswr/solid-seed`, and the shared security-critical LDP listing
@@ -41,7 +41,7 @@ not import further packages outside the phased package plan or explicit maintain
    (`pnpm-lock.yaml`); workspace guards reject app-local locks, non-private apps, naming drift,
    non-workspace SDK edges, `git+ssh://` and scp-style GitHub lockfile entries.
    `check:app-workspace` compares `suite.json` with manifest names and paths in both
-   directions. The package inventory also includes the concord-models, storage-conformance and
+   directions. The package inventory also includes the concord-models, storage-conformance, test-shop, webarena-bench and
    fetch-rdf-engine-tests tools. The counts above exclude tools and nested web projects.
 2. **`dist/` is never committed here.** It is gitignored and built fresh. The committed-dist
    convention lives in the **mirrors** (rule 3). Biome, Vitest, and Turbo come from the root.
