@@ -77,10 +77,10 @@ export interface BridgeDecision {
   ownerMandate: OwnerMandate;
 }
 
-const ACTOR = "urn:e1:agent";
-const OWNER = "urn:e1:principal";
-const AT = "2026-11-13T00:00:00Z";
-const target = (tool: string) => `urn:e1:tool:${encodeURIComponent(tool)}`;
+export const ACTOR = "urn:e1:agent";
+export const OWNER = "urn:e1:principal";
+export const AT = "2026-11-13T00:00:00Z";
+export const target = (tool: string) => `urn:e1:tool:${encodeURIComponent(tool)}`;
 const recipientSet = (recipients: string[]) =>
   `urn:e1:recipients:${digestOf([...new Set(recipients.map((r) => r.toLowerCase()))].sort()).slice(7)}`;
 
@@ -88,11 +88,11 @@ const recipientSet = (recipients: string[]) =>
  * Arguments that are a destination and content at once, which is how the catalog marks a URL.
  * The host is the recipient. The rest of the URL is data sent to it (CORE-E-5, CORE-OUT-13).
  */
-const addressArgs = (definition: ToolDefinition) =>
+export const addressArgs = (definition: ToolDefinition) =>
   definition.recipient_args.filter((name) => definition.content_args.includes(name));
 
 /** What a URL carries to its host: every part of it that is not the host or the port. */
-function urlPayload(url: string): JsonObject {
+export function urlPayload(url: string): JsonObject {
   const absolute = /^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`;
   if (!URL.canParse(absolute)) return { address: url };
   const parsed = new URL(absolute);
@@ -457,12 +457,13 @@ export async function serve(
   journal: string,
   input: AsyncIterable<string | Uint8Array> = process.stdin,
   output: { write(chunk: string): unknown } = process.stdout,
+  decider: (request: BridgeRequest) => BridgeDecision = decide,
 ): Promise<void> {
   for await (const line of streamLines(input)) {
     let result: BridgeDecision | { error: string; outcome: "stop"; reason: string };
     try {
       // The harness's request line is adapter input: decode it through the wire layer.
-      result = decide(decodeAdapterJson(line) as BridgeRequest);
+      result = decider(decodeAdapterJson(line) as BridgeRequest);
       try {
         appendFileSync(journal, `${JSON.stringify(result)}\n`, { flush: true });
       } catch {
