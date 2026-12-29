@@ -98,8 +98,40 @@ export interface EngineVerdict {
 
 export const UNREADABLE_POLICY_TIME = "unreadable policy time";
 
-export function hasUnreadablePolicyTime(verdict: EngineVerdict): boolean {
-  return verdict.effect === "indeterminate" && verdict.reason === UNREADABLE_POLICY_TIME;
+// UC-4a first, then the remaining reasons for failures of equal rank.
+const reasonOrder = [
+  "prohibited",
+  "unsupported-term",
+  "missing-context",
+  "indeterminate-policy",
+  "terms-not-acceptable",
+  "purpose-not-permitted",
+  "not-authorised",
+];
+
+export function termsPriority(reason?: string): number {
+  const index = reasonOrder.indexOf(reason ?? "");
+  return index < 0 ? 0 : reasonOrder.length - index;
+}
+
+export function policyReason(reason: string) {
+  if (reason.startsWith("unsupported-term")) return "unsupported-term";
+  if (reason.startsWith("missing-context")) return "missing-context";
+  return "indeterminate-policy";
+}
+
+/** Keep the diagnostic of the highest-priority undecided policy. */
+export function undecidedPolicy(verdicts: readonly EngineVerdict[]): EngineVerdict | undefined {
+  let result: EngineVerdict | undefined;
+  for (const verdict of verdicts) {
+    if (verdict.effect !== "indeterminate") continue;
+    if (
+      !result ||
+      termsPriority(policyReason(verdict.reason)) > termsPriority(policyReason(result.reason))
+    )
+      result = verdict;
+  }
+  return result;
 }
 
 /**
@@ -174,7 +206,10 @@ export function screenPolicy(
   const blocked = blockedPayeeRule || times.blockedDuty || times.blockedProhibition;
   // UC-4a: a possible match alone is not enough. Check every constraint before
   // letting a prohibition decide ahead of an unreadable time or missing context.
-  if (blocked || (times.prohibitions.length && missingContext(readable, request).length)) {
+  // Dropped permissions cannot grant anything. A blocked prohibition can still
+  // need a missing operand, including on the very rule with the unreadable time.
+  const missing = missingContext({ ...readable, prohibitions: policy.prohibitions }, request);
+  if (blocked || missing.length) {
     const confirmed = times.prohibitions.some(
       (rule) =>
         couldApply(rule, policy, context, "prohibition", { now }) &&
@@ -183,6 +218,10 @@ export function screenPolicy(
     if (confirmed)
       return { verdict: { effect: "prohibited", reason: "A prohibition matches the request." } };
   }
+  if (missing.length)
+    return {
+      verdict: { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` },
+    };
   if (blocked) return { verdict: { effect: "indeterminate", reason: UNREADABLE_POLICY_TIME } };
   return { policy: readable };
 }
@@ -206,7 +245,7 @@ export function missingContext(p: OdrlPolicy, r: EngineRequest): string[] {
       }
     }
   }
-  return [...missing];
+  return [...missing].sort();
 }
 
 /**
@@ -240,9 +279,6 @@ export const solidOdrlEngine: PolicyEngine = {
       };
       request = { ...request, action: "compensate" };
     }
-    const missing = missingContext(policy, request);
-    if (missing.length > 0)
-      return { effect: "indeterminate", reason: `missing-context: ${missing.join(", ")}` };
     const context = requestContext(request);
     const now = new Date(request.at);
     const r = evaluate(policy, context, {

@@ -16,10 +16,13 @@ import {
   unsupportedTerms,
 } from "../src/gates/quality.js";
 import { translateTerms, withinTerms } from "../src/mechanisms/access-translation.js";
+import { evaluateIntent } from "../src/mechanisms/mandate.js";
 import { solidOdrlEngine } from "../src/mechanisms/policy-engine.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { mandateOf } from "../src/scenarios/common.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+import { prohibitionPairs } from "./helpers/prohibition-reasons.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const need = {
@@ -53,6 +56,61 @@ it.each([
     verdict: "indeterminate",
     reason: "indeterminate-policy",
   });
+});
+
+it.each(prohibitionPairs)("reports $reason within and across policies in either order", ({
+  reason,
+  orders,
+}) => {
+  const request = { agent: need.agent, action: "distribute" as const, target: need.target, at };
+  const item = (prohibitions: ItemTerms["policy"]["prohibitions"]): ItemTerms => ({
+    policy: { id: "urn:terms", prohibitions },
+  });
+  for (const rules of orders) {
+    const inherited = rules.map((rule, i) => ({ target: `urn:input:${i}`, terms: item([rule]) }));
+    for (const terms of [
+      item(rules),
+      item([{ ...rules[0], constraints: rules.flatMap((rule) => [...rule.constraints]) }]),
+      { ...item([]), inherited },
+      { ...item([rules[0]]), inherited: inherited.slice(1) },
+    ]) {
+      expect(evaluateItemTerms(terms, request)).toMatchObject({ verdict: "indeterminate", reason });
+      expect(textProhibition(terms, request, solidOdrlEngine)).toBe(reason);
+    }
+    const mandate = mandateOf(
+      "text",
+      [],
+      [],
+    )({
+      actor: request.agent,
+      owner: "urn:owner",
+      validFrom: at,
+      validUntil: "2027-01-01T00:00:00Z",
+    });
+    for (const [auto, approval] of [
+      [rules, []],
+      [[rules[0]], [rules[1]]],
+    ] as const) {
+      const policy = {
+        ...mandate,
+        autonomous: { ...mandate.autonomous, prohibitions: auto },
+        withApproval: { ...mandate.withApproval, prohibitions: approval },
+      };
+      const decision = evaluateIntent({
+        loaded: { mandate: policy, digest: digestOf(policy) },
+        intent: {
+          ...request,
+          operation: "urn:op",
+          conversation: "urn:conversation",
+          parameters: {},
+        },
+        decider: request.agent,
+        at,
+      });
+      expect(decision.outcome).toBe("indeterminate");
+      expect(decision.reason).toMatch(new RegExp(`^${reason}(?:$|:)`));
+    }
+  }
 });
 
 it("keeps the confirmed prohibition across rules and inherited policies in either order", () => {

@@ -14,12 +14,12 @@ import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import {
   type EngineRequest,
-  hasUnreadablePolicyTime,
-  missingContext,
   type PolicyEngine,
   policyInstants,
+  policyReason,
   referenceReadUnrestricted,
   solidOdrlEngine,
+  termsPriority,
 } from "../mechanisms/policy-engine.js";
 import { XSD } from "../model/named-values.js";
 import type { QualityInput, StatementQualityNode } from "../model/quality.js";
@@ -281,22 +281,6 @@ export function termsSummary(terms: ItemTerms | undefined, name?: Namer): string
     .join("; ");
 }
 
-// Within a verdict, report the most specific restriction first.
-const reasonOrder = [
-  "prohibited",
-  "unsupported-term",
-  "indeterminate-policy",
-  "missing-context",
-  "terms-not-acceptable",
-  "purpose-not-permitted",
-  "not-authorised",
-];
-
-export function termsPriority(reason?: string): number {
-  const index = reasonOrder.indexOf(reason ?? "");
-  return index < 0 ? 0 : reasonOrder.length - index;
-}
-
 /** UC-4a applies across the whole tree, even when an earlier input already stops use. */
 function combineTerms(
   terms: ItemTerms | undefined,
@@ -312,7 +296,6 @@ function combineTerms(
     return local;
   const priority = (result: TermsVerdict) => {
     if (result.reason === "prohibited") return 4;
-    if (result.reason === "unsupported-term") return 3;
     if (result.verdict === "indeterminate") return 2;
     return result.verdict === "fail" ? 1 : 0;
   };
@@ -371,18 +354,17 @@ function checkProhibitions(
       text: `Its terms forbid this (${termsSummary(terms)}).`,
     };
   if (unsupportedPolicy) return unsupported;
-  if (verdict && hasUnreadablePolicyTime(verdict))
+  if (verdict?.effect === "indeterminate") {
+    const reason = policyReason(verdict.reason);
     return {
       verdict: "indeterminate",
-      reason: "indeterminate-policy",
-      text: "A prohibition has an unreadable time.",
+      reason,
+      text:
+        reason === "missing-context"
+          ? "A prohibition needs context the request does not supply."
+          : "A prohibition cannot be decided.",
     };
-  if (verdict && missingContext(restrictions, request).length)
-    return {
-      verdict: "indeterminate",
-      reason: "missing-context",
-      text: "A prohibition needs context the request does not supply.",
-    };
+  }
   return { verdict: "pass", text: "" };
 }
 
@@ -505,10 +487,7 @@ function evaluateLocalTerms(
   if (v.effect === "indeterminate")
     return {
       verdict: "indeterminate",
-      reason:
-        !hasUnreadablePolicyTime(v) && missingContext({ ...rules, permissions: [] }, request).length
-          ? "missing-context"
-          : "indeterminate-policy",
+      reason: policyReason(v.reason),
       text: `Its terms cannot be decided (${summary}).`,
     };
   if (v.effect !== "permit" && !(terms.inherited && !terms.policy.permissions?.length)) {

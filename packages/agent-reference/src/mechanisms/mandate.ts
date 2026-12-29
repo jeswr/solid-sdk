@@ -59,6 +59,7 @@ import {
   requestContext,
   screenPolicy,
   solidOdrlEngine,
+  undecidedPolicy,
 } from "./policy-engine.js";
 import {
   approvalSchema,
@@ -346,8 +347,38 @@ function engineRequest(intent: ActionIntent, agent: Iri, at: string): EngineRequ
 const originalPayeeRule = Symbol("original payee rule");
 type RuleSide = "permission" | "prohibition";
 
-/** Scope pay rules before invoking the selected policy engine. */
+/** Unsupported terms leave the policy undecided unless a readable prohibition decides it. */
 export function evaluateMandatePolicy(
+  engine: PolicyEngine,
+  policy: OdrlPolicy,
+  request: EngineRequest,
+  verifiedPayee?: Iri,
+): ReturnType<PolicyEngine["evaluate"]> {
+  const issues = subsetIssues(policy, "mandate");
+  if (!issues.length) return evaluateScopedPolicy(engine, policy, request, verifiedPayee);
+  const prohibitions = policy.prohibitions?.filter(
+    (rule) => !subsetIssues({ id: policy.id, prohibitions: [rule] }, "mandate").length,
+  );
+  if (prohibitions?.length) {
+    const verdict = evaluateScopedPolicy(
+      engine,
+      { id: policy.id, assignee: policy.assignee, prohibitions },
+      request,
+      verifiedPayee,
+    );
+    if (verdict.effect === "prohibited") return verdict;
+  }
+  return {
+    effect: "indeterminate",
+    reason: `unsupported-term: ${issues
+      .map((i) => i.term)
+      .sort()
+      .join("; ")}`,
+  };
+}
+
+/** Scope pay rules before invoking the selected policy engine. */
+function evaluateScopedPolicy(
   engine: PolicyEngine,
   policy: OdrlPolicy,
   request: EngineRequest,
@@ -535,17 +566,6 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   const m = input.loaded.mandate;
   const windowFailure = mandateWindowFailure(m, input.at);
   if (windowFailure) return { ...base, outcome: "deny", reason: windowFailure };
-  const issues = [
-    ...subsetIssues(m.autonomous, "autonomous"),
-    ...subsetIssues(m.withApproval, "withApproval"),
-  ];
-  if (issues.length > 0) {
-    return {
-      ...base,
-      outcome: "indeterminate",
-      reason: `unsupported-term: ${issues.map((i) => `${i.term} @${i.where}`).join("; ")}`,
-    };
-  }
   if (!(PILOT_ODRL_SUBSET.actions as readonly string[]).includes(input.intent.action)) {
     return {
       ...base,
@@ -590,10 +610,8 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     };
   }
   // A confirmed prohibition in either policy decides before an unreadable rule.
-  if (auto.effect === "indeterminate" || withApproval.effect === "indeterminate") {
-    const reasons = [auto, withApproval].filter((v) => v.effect === "indeterminate");
-    return { ...base, outcome: "indeterminate", reason: reasons.map((v) => v.reason).join("; ") };
-  }
+  const undecided = undecidedPolicy([auto, withApproval]);
+  if (undecided) return { ...base, outcome: "indeterminate", reason: undecided.reason };
   // An evaluator must identify the permission before its local approval or limit can be enforced.
   if (
     (

@@ -53,8 +53,24 @@ it("gives a matching prohibition precedence over an unreadable one in either ord
       constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: "urn:purpose" }],
     } as const;
     expect(
-      engine.evaluate({ id: "urn:policy", prohibitions: [missing, unreadable] }, request).effect,
-    ).toBe("indeterminate");
+      engine.evaluate(
+        {
+          id: "urn:policy",
+          permissions: [{ ...missing, type: "permission", target: request.target }],
+          prohibitions: [unreadable],
+        },
+        request,
+      ),
+    ).toMatchObject({ effect: "indeterminate", reason: "missing-context: purpose" });
+    for (const prohibitions of [
+      [missing, unreadable],
+      [unreadable, missing],
+    ]) {
+      expect(engine.evaluate({ id: "urn:policy", prohibitions }, request)).toMatchObject({
+        effect: "indeterminate",
+        reason: "missing-context: purpose",
+      });
+    }
   }
 });
 

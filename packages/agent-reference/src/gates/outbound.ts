@@ -119,9 +119,11 @@ import {
 } from "../mechanisms/mandate.js";
 import {
   type EngineRequest,
-  hasUnreadablePolicyTime,
   type PolicyEngine,
+  policyReason,
   solidOdrlEngine,
+  termsPriority,
+  undecidedPolicy,
 } from "../mechanisms/policy-engine.js";
 import { OWN_STATUS_KEY } from "../mechanisms/status-key.js";
 import type { TrustStore } from "../mechanisms/trust.js";
@@ -175,7 +177,6 @@ import {
   evaluateItemTerms,
   fitnessOf,
   type TermsVerdict,
-  termsPriority,
   termsSummary,
   textProhibition,
 } from "./quality.js";
@@ -483,7 +484,7 @@ function mandateReason(decision: AuthorisationDecision): string {
     return decision.reason;
   if (decision.reason.includes(OWN_STATUS_KEY)) return "representation-invalid";
   if (decision.reason.startsWith("mandate-invalid")) return "mandate-invalid";
-  if (decision.outcome === "indeterminate") return "indeterminate-policy";
+  if (decision.outcome === "indeterminate") return policyReason(decision.reason);
   return "not-authorised";
 }
 
@@ -2460,6 +2461,21 @@ export class OutboundGate {
       };
     }
 
+    // A confirmed source prohibition decides even when the mandate is pending.
+    if (decision.outcome === "indeterminate" && this.emailContext) {
+      const { text, approved } = this.emailContext;
+      const checks = this.emailChecks(intent, text, approved, true);
+      if (checks.length) {
+        this.emailContext = undefined;
+        this.emailContextVerdicts = checks;
+        verdicts.push(...checks);
+        return {
+          outcome: "stop",
+          verdicts,
+          decision: { ...decision, outcome: "deny", reason: "prohibited" },
+        };
+      }
+    }
     // 1. Mandate.
     if (decision.outcome === "deny" || decision.outcome === "indeterminate") {
       const reason = unshown?.reason ?? mandateReason(decision);
@@ -4564,6 +4580,7 @@ export class OutboundGate {
       typeof opts.intent?.parameters.retentionDays === "number"
         ? opts.intent.parameters.retentionDays
         : this.deps.conversationRetentionDays?.(envelope.conversationId);
+    const free = freeMessageStrings(message, vocabulary, known);
     const conveyed = this.conveyedItems(message, opts, purpose);
     const ruled = conveyed.filter(({ answer }) => answer === "approval");
     const intent: ActionIntent = {
@@ -4576,7 +4593,7 @@ export class OutboundGate {
       conversation: envelope.conversationId,
       parameters: {
         messageDigest: digest,
-        textDigest: digestOf(freeMessageStrings(message, vocabulary, known)),
+        textDigest: digestOf(free),
       },
     };
     const verdicts: CheckVerdict[] = [];
@@ -4592,6 +4609,34 @@ export class OutboundGate {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
     }
+    const context = this.deps.memory.context(this.deps.gate.taskId ?? envelope.conversationId);
+    const engine = this.deps.policyEngine ?? solidOdrlEngine;
+    const request = {
+      agent: this.deps.identity.actor,
+      action: intent.action,
+      target: intent.target,
+      purpose,
+      recipient: intent.recipient,
+      ...(retentionDays === undefined ? {} : { retentionDays }),
+      at: this.deps.now(),
+    };
+    const prohibition = free.length
+      ? repeatedProhibition(
+          free.map(({ text }) => text.toLowerCase()),
+          context,
+          request,
+          engine,
+        )
+      : undefined;
+    const confirmed = prohibition?.reason === "prohibited" ? prohibition.item : undefined;
+    const stopRepeated = (item: ContextItem) => {
+      const detail = "The source prohibits sharing this item.";
+      this.verdict(verdicts, digest, "data-terms", "fail", `${item.label}: ${detail}`, {
+        reason: "prohibited",
+      });
+      this.decide("stop", detail, "prohibited");
+      return finish("stop", "prohibited");
+    };
     // Statements whose use only the principal can decide. The question waits until every part of
     // the message was checked, because one that may not go stops it (CORE-C-3a).
     const undecided = new Map<string, string>();
@@ -4773,6 +4818,7 @@ export class OutboundGate {
         : undefined;
     if (unshown) {
       const { reason } = unshown;
+      if (reason === "lookup-failed" && confirmed) return stopRepeated(confirmed);
       this.verdict(
         verdicts,
         digest,
@@ -4943,6 +4989,7 @@ export class OutboundGate {
         return finish("stop", "prohibited");
       }
       if (effects.includes("indeterminate")) {
+        if (confirmed) return stopRepeated(confirmed);
         this.verdict(
           verdicts,
           digest,
@@ -5002,6 +5049,7 @@ export class OutboundGate {
         ? conveyed.find(({ answer }) => answer !== "allows")
         : undefined);
     if (kept) {
+      if (kept.answer === "undecided" && confirmed) return stopRepeated(confirmed);
       const reason = this.conveyanceVerdict(verdicts, digest, kept);
       this.decide("stop", "The message carries a statement that may not go.", reason);
       return finish("stop", reason);
@@ -5125,6 +5173,7 @@ export class OutboundGate {
             at: this.deps.now(),
           });
           if (checked.verdict === "indeterminate") {
+            if (confirmed) return stopRepeated(confirmed);
             this.verdict(verdicts, digest, "data-terms", checked.verdict, checked.text, {
               reason: checked.reason,
             });
@@ -5165,6 +5214,7 @@ export class OutboundGate {
             : !needed.includes(fact.claimType)
               ? "excessive-scope"
               : undefined;
+          if (reason && confirmed) return stopRepeated(confirmed);
           this.verdict(
             verdicts,
             digest,
@@ -5197,6 +5247,11 @@ export class OutboundGate {
             undecided.set(fact.id, fact.label);
             askReason ??= "approval-required";
           } else if (blocked) {
+            if (
+              confirmed &&
+              verdicts.some((v) => v.verdict === "indeterminate" && v.reason === blocked)
+            )
+              return stopRepeated(confirmed);
             this.decide("stop", "The actual credential's terms prohibit release.", blocked);
             return finish("stop", blocked);
           }
@@ -5252,6 +5307,7 @@ export class OutboundGate {
             ? "excessive-scope"
             : undefined;
       if (reason) {
+        if (confirmed) return stopRepeated(confirmed);
         this.verdict(
           verdicts,
           digest,
@@ -5279,9 +5335,7 @@ export class OutboundGate {
         this.decide("stop", "The untyped payload is held.", "missing-context");
         return finish("stop", "missing-context");
       }
-      for (const item of this.deps.memory.context(
-        this.deps.gate.taskId ?? envelope.conversationId,
-      )) {
+      for (const item of context) {
         if (!payload.claims.includes(item.claimType)) continue;
         const { terms, recipientBlock } = this.distributionTermsWithRecipient(item.terms, {
           target: item.id,
@@ -5289,6 +5343,7 @@ export class OutboundGate {
           recipient: intent.recipient,
           retentionDays,
         });
+        if (terms.verdict === "indeterminate" && confirmed) return stopRepeated(confirmed);
         this.verdict(
           verdicts,
           digest,
@@ -5327,7 +5382,6 @@ export class OutboundGate {
           { reason: "no-personal-data" },
         );
     }
-    const free = freeMessageStrings(message, vocabulary, known);
     if (
       (envelope.messageKind === "accept" || envelope.messageKind === "propose") &&
       free.length > 0
@@ -5343,35 +5397,28 @@ export class OutboundGate {
       this.decide("stop", "Free text never commits the principal.", "structured-form-required");
       return finish("stop", "structured-form-required");
     }
-    const context = this.deps.memory.context(this.deps.gate.taskId ?? envelope.conversationId);
     const needed = purpose ? purposes?.[purpose] : undefined;
     let contextClear = true;
     let askAboutText = false;
     if (free.length > 0) {
       // A person can only be asked when the mandate lets them decide; otherwise the check fails.
       const m = this.deps.mandate();
-      const request = {
-        agent: this.deps.identity.actor,
-        action: intent.action,
-        target: intent.target,
-        purpose,
-        recipient: intent.recipient,
-        ...(retentionDays === undefined ? {} : { retentionDays }),
-        at: this.deps.now(),
-      };
-      const engine = this.deps.policyEngine ?? solidOdrlEngine;
       const current =
         m &&
         Date.parse(m.validFrom) <= Date.parse(this.deps.now()) &&
         Date.parse(m.validUntil) > Date.parse(this.deps.now());
       const limits = current
         ? [m.autonomous, m.withApproval].flatMap(({ id, assignee, prohibitions }) =>
-            prohibitions?.length ? [engine.evaluate({ id, assignee, prohibitions }, request)] : [],
+            prohibitions?.length
+              ? [evaluateMandatePolicy(engine, { id, assignee, prohibitions }, request)]
+              : [],
           )
         : [];
       const forbidden = limits.some((limit) => limit.effect === "prohibited");
-      if (forbidden || limits.some(hasUnreadablePolicyTime)) {
-        const reason = forbidden ? "prohibited" : "indeterminate-policy";
+      const pending = undecidedPolicy(limits);
+      if (forbidden || pending) {
+        if (!forbidden && confirmed) return stopRepeated(confirmed);
+        const reason = pending && !forbidden ? policyReason(pending.reason) : "prohibited";
         this.verdict(
           verdicts,
           digest,
@@ -5379,7 +5426,7 @@ export class OutboundGate {
           forbidden ? "fail" : "indeterminate",
           forbidden
             ? "The mandate prohibits this text."
-            : "A mandate prohibition has an unreadable time.",
+            : "A mandate prohibition cannot be decided.",
           { reason },
         );
         this.decide(
@@ -5399,12 +5446,6 @@ export class OutboundGate {
         engine.evaluate(m.autonomous, request).effect !== "prohibited"
       );
       const unclear = canAsk ? "ask-principal" : "fail";
-      const prohibition = repeatedProhibition(
-        free.map(({ text }) => text.toLowerCase()),
-        context,
-        request,
-        engine,
-      );
       // Record the decisive restriction before any review could appear to waive it.
       for (const item of prohibition ? [prohibition.item] : context) {
         const missing = prohibition
@@ -5462,15 +5503,13 @@ export class OutboundGate {
         }
         if (prohibition) {
           const { reason } = prohibition;
-          const forbidden = reason === "prohibited";
-          const detail = forbidden
-            ? "The source prohibits sharing this item."
-            : prohibitionDetails[reason];
+          if (reason === "prohibited") return stopRepeated(item);
+          const detail = prohibitionDetails[reason];
           this.verdict(
             verdicts,
             digest,
             "data-terms",
-            forbidden ? "fail" : "indeterminate",
+            "indeterminate",
             `${item.label}: ${detail}`,
             { reason },
           );
@@ -5682,6 +5721,15 @@ export class OutboundGate {
     this.emailContext = context;
   }
   checkEmailContext(intent: ActionIntent, text: string, approved = false): readonly CheckVerdict[] {
+    return this.emailChecks(intent, text, approved, false);
+  }
+
+  private emailChecks(
+    intent: ActionIntent,
+    text: string,
+    approved: boolean,
+    onlyConfirmed: boolean,
+  ): readonly CheckVerdict[] {
     const scope = IntentScopeNode.fromIntent(intent);
     const verdicts: CheckVerdict[] = [],
       subject = actionDigest(intent),
@@ -5702,6 +5750,7 @@ export class OutboundGate {
       request,
       this.deps.policyEngine ?? solidOdrlEngine,
     );
+    if (onlyConfirmed && match?.reason !== "prohibited") return [];
     for (const item of match ? [match.item] : context) {
       const minimal = item.accepted === true && !!needed?.includes(item.claimType);
       this.verdict(

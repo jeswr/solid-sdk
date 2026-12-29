@@ -38,6 +38,7 @@ import { recordWait } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { type MessagePacket, packetDocumentDigest } from "../src/wire/message-packet.js";
+import { prohibitionPairs } from "./helpers/prohibition-reasons.js";
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("missing test fixture value");
@@ -176,6 +177,37 @@ describe("UNS context and text", () => {
     }
   });
 
+  it.each(prohibitionPairs)("reports $reason across repeated items in either order", ({
+    reason,
+    orders,
+  }) => {
+    for (const [first, second] of orders) {
+      const item = (rule: typeof first): ItemTerms => ({
+        policy: { id: "urn:terms", prohibitions: [rule] },
+      });
+      const { gate, memory, recorder } = fixture(true, PURPOSE, {}, item(first), {
+        conversationPurpose: () => undefined,
+      });
+      storeBalance(memory, "SECRET-1234");
+      const task = "urn:test:conversation";
+      memory.enter(task, {
+        ...required(memory.context(task)[0]),
+        id: "urn:test:other",
+        terms: item(second),
+      });
+      const text = "Reference: SECRET-1234";
+      const result = gate.checkMessage(receipt(text), { operation: OP.id, approved: true });
+      const expected = expect.objectContaining({
+        check: "data-terms",
+        verdict: "indeterminate",
+        reason,
+      });
+      expect(result).toMatchObject({ outcome: "stop", reason });
+      expect(recorder.events()).toContainEqual(expected);
+      expect(gate.checkEmailContext(result.intent, text, true)).toContainEqual(expected);
+    }
+  });
+
   it.each([
     [terms, "ABC", "Reference: abc"],
     [dated("2027-01-01"), "SECRET-1234", "hello"],
@@ -249,6 +281,105 @@ describe("UNS context and text", () => {
       expect.objectContaining({ check: "data-terms", verdict: "fail", reason: "prohibited" }),
     );
   });
+  it.each(prohibitionPairs)("reports $reason for an undecided text mandate in either order", ({
+    reason,
+    orders,
+  }) => {
+    for (const [first, second] of orders) {
+      const mandate = mandateOf(
+        "text",
+        [],
+        [],
+      )({
+        owner: SAM.party,
+        actor: SAM.actor,
+        validFrom: AT,
+        validUntil: "2026-12-01T00:00:00Z",
+      });
+      const { gate, memory } = fixture(true, PURPOSE, {}, reviewTerms, {
+        conversationPurpose: () => undefined,
+        mandate: () => ({
+          ...mandate,
+          autonomous: { ...mandate.autonomous, prohibitions: [first] },
+          withApproval: { ...mandate.withApproval, prohibitions: [second] },
+        }),
+      });
+      storeBalance(memory, "31400");
+      const result = gate.checkMessage(receipt(), { operation: OP.id, approved: true });
+      expect(result).toMatchObject({ outcome: "stop", reason });
+    }
+  });
+
+  it("checks repeated text when an accompanying structured claim has undecided terms", () => {
+    const { gate, memory } = fixture(
+      true,
+      PURPOSE,
+      {
+        vocabulary: { "observed.amount": { type: "number", claimType: "amount" } },
+        purposes: { [PURPOSE]: ["balance", "amount"] },
+      },
+      terms,
+    );
+    storeBalance(memory, "31400");
+    const task = "urn:test:conversation";
+    memory.enter(task, {
+      ...required(memory.context(task)[0]),
+      id: "urn:test:amount",
+      claimType: "amount",
+      statement: { amount: 42 },
+      terms: dated("2027-01-01"),
+    });
+    const message = receipt();
+    const mixed = {
+      ...message,
+      body: { ...message.body, observed: { amount: 42, note: "Balance: 31400" } },
+    } as AnyMessage;
+    expect(gate.checkMessage(mixed, { operation: OP.id, approved: true })).toMatchObject({
+      outcome: "stop",
+      reason: "prohibited",
+    });
+  });
+
+  it.each([
+    [terms, "prohibited", "fail"],
+    [dated("2027-01-01"), "indeterminate-policy", "indeterminate"],
+    [reviewTerms, "indeterminate-policy", "indeterminate"],
+  ] as const)("checks repeated values before an undecided mandate (%s)", (item, reason, verdict) => {
+    const mandate = mandateOf(
+      "text",
+      [],
+      [],
+      [
+        {
+          type: "prohibition",
+          action: "distribute",
+          constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01" }],
+        },
+      ],
+    )({ owner: SAM.party, actor: SAM.actor, validFrom: AT, validUntil: "2026-12-01T00:00:00Z" });
+    const { gate, recorder, memory } = fixture(true, PURPOSE, {}, item, { mandate: () => mandate });
+    storeBalance(memory, "31400");
+    const result = gate.checkMessage(receipt(), { operation: OP.id, approved: true });
+    const decision = evaluateIntent({
+      loaded: { mandate, digest: digestOf(mandate) },
+      intent: result.intent,
+      decider: SAM.actor,
+      at: AT,
+    });
+    gate.holdEmailContext({ text: "31400", approved: true });
+    const email = gate.release(result.intent, decision);
+    const expected = expect.objectContaining({
+      check: reason === "prohibited" ? "data-terms" : "mandate",
+      verdict,
+      reason,
+    });
+    expect(email.outcome).toBe("stop");
+    if (reason === "prohibited") expect(email.decision).toMatchObject({ outcome: "deny", reason });
+    expect(email.verdicts).toContainEqual(expected);
+    expect(result).toMatchObject({ outcome: "stop", reason });
+    expect(recorder.events()).toContainEqual(expected);
+  });
+
   it.each([
     "item",
     "autonomous",
