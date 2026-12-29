@@ -18,8 +18,9 @@
  *   digest. Outside: anything else.
  * - Indeterminate (`record-unavailable`): the mandate digest the decision names is not held.
  */
-import type { ActionIntent, AuthorisationDecision, Iri } from "../core/types.js";
+import type { ActionIntent, AuthorisationDecision } from "../core/types.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
+import { RecordedAgreements } from "./agreement-state.js";
 import { actionDigest, canCombineReplyApproval } from "./mandate.js";
 import { runChecks, verifiesRun } from "./recorded-run.js";
 
@@ -84,7 +85,6 @@ export async function auditReleases(
   evaluate: ReleaseEvaluator,
   evidence: {
     readonly head: LedgerHead | undefined;
-    readonly replyPurpose?: (action: ActionIntent) => Iri | undefined;
     readonly verifyApproval?: (
       entry: LedgerEntry,
       release: {
@@ -106,6 +106,7 @@ export async function auditReleases(
       outside: [],
     };
   const approvals = new Map<string, LedgerEntry>();
+  const agreements = new RecordedAgreements([]);
   const spent = new Set<string>();
   const releasedDocuments = new Map<string, { message: LedgerEntry; actionDigest: string }>();
   const judged: AuditedRelease[] = [];
@@ -117,6 +118,7 @@ export async function auditReleases(
   for (const entry of entries) {
     const record = entry.record as Record<string, unknown>;
     if (record.producer === "core") continue;
+    agreements.append(entry);
     if (record.type === "approval" && typeof record.id === "string")
       approvals.set(record.id, entry);
     if (record.type === "approval-consumed" && typeof record.id === "string") spent.add(record.id);
@@ -184,6 +186,7 @@ export async function auditReleases(
           typeof id === "string" && spent.has(id) && !repeated,
           evaluate,
           evidence,
+          agreements,
           message ?? (repeated ? saved?.message : undefined),
         );
         judged.push(
@@ -246,6 +249,7 @@ async function judge(
   spent: boolean,
   evaluate: ReleaseEvaluator,
   evidence: Parameters<typeof auditReleases>[2],
+  agreements: RecordedAgreements,
   message?: LedgerEntry,
 ): Promise<AuditedRelease> {
   const recorded = decisionEntry.record as unknown as AuthorisationDecision;
@@ -282,9 +286,16 @@ async function judge(
           approval?: string;
           message?: string;
           messageDigest?: string;
+          replyContext?: { request: string; requestPurpose?: string };
         }
       | undefined;
     const held = binding?.intent;
+    const context = binding?.replyContext;
+    const purpose = context
+      ? (context.requestPurpose ??
+        agreements.purposeInEffect(action.conversation, releaseEntry.at) ??
+        action.purpose)
+      : action.purpose;
     // A yes for a document also covers only the action and rule shown in that question.
     const linked =
       !!held &&
@@ -296,7 +307,8 @@ async function judge(
       held.operation === action.operation &&
       held.conversation === action.conversation &&
       held.recipient === action.recipient &&
-      held.purpose === (evidence.replyPurpose ? evidence.replyPurpose(action) : action.purpose) &&
+      (!context || context.request === action.parameters.inReplyTo) &&
+      held.purpose === purpose &&
       held.parameters?.actionDigest === digest &&
       typeof held.parameters.messageDigest === "string" &&
       held.parameters.messageDigest === binding.messageDigest &&

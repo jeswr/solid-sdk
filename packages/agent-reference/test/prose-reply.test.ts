@@ -3007,9 +3007,10 @@ it.each([
 });
 
 it.each([
-  "request",
-  "agreement plan",
-] as const)("binds the 0.2 %s reply to its release purpose and original action with one yes", async (route) => {
+  ["request", "erased"],
+  ["agreement plan", "ended"],
+  ["agreement plan", "expired"],
+] as const)("binds the 0.2 %s reply to its release purpose with one yes, even when %s", async (route, after) => {
   const f = await fixture({ note: false });
   f.runtime.close();
   const releasePurpose = "https://answerableagents.org/ns/purpose/service-provision";
@@ -3022,6 +3023,25 @@ it.each([
     ),
   };
   const forPlan = route === "agreement plan";
+  const credential = {
+    id: "urn:test:request-credential",
+    issuer: sender.party,
+    subject: sender.party,
+    claimType: "report",
+    method: "recorded-by-authority",
+    asOf: f.now().toISOString(),
+    value: "erase me",
+  };
+  if (!forPlan) {
+    f.cast.pinIssuer(principal.name, sender.party, f.peer.ownerKey);
+    f.cast.rule(principal.name, {
+      id: "urn:test:request-credential-source",
+      version: "1",
+      source: sender.party,
+      claimTypes: ["report"],
+      subjects: "any",
+    });
+  }
   const reply = (step: StepResult) => {
     const proposed = plan(step);
     return { ...proposed, intent: { ...proposed.intent, purpose: actionPurpose } };
@@ -3042,6 +3062,7 @@ it.each([
       purpose: releasePurpose,
     }),
     agreementDelivery: "offeror" as const,
+    ...(after === "expired" ? { agreementEnd: () => "2026-11-20T00:00:00Z" } : {}),
     onAgreement: (ctx: HandlerContext) => ({
       requiredOutcomes: [],
       messages: [
@@ -3058,9 +3079,12 @@ it.each([
   };
   const use = permit("use", operation.id, [actionPurpose], [sender.party]);
   const distribute = permit("distribute", operation.id, [releasePurpose], [sender.party]);
-  const runtime = await f.make({
+  const options: Partial<AgentRuntimeOptions> = {
     handlers: [handler],
     gates: { configuration, sink: f.trace.sink("receiver"), taskId: task, name: String },
+    recordPolicy: { period: "P30D" },
+    earlierClaims: [],
+    retention: { maxClosedConversations: 0 },
     mandateJws: await signMandate(f.receiver.ownerKey, {
       ...mandateOf(
         "combined",
@@ -3074,7 +3098,8 @@ it.each([
       }),
       version: 2,
     }),
-  });
+  };
+  const runtime = await f.make(options);
   let wire: WireMessage;
   if (forPlan) {
     const { runtime: peer } = await f.cast.runtime(
@@ -3117,6 +3142,13 @@ it.each([
     wire = await craftSigned(f.peer, {
       ...request,
       body: { ...request.body, purpose: releasePurpose },
+      evidence: [
+        {
+          role: "credential",
+          format: "jws-compact",
+          value: await signClaim(f.peer.ownerKey, credential),
+        },
+      ],
     });
   }
   const incoming = await runtime.receive(wire);
@@ -3168,5 +3200,42 @@ it.each([
     ]),
   ).toEqual([delivered.wire]);
   expect(f.asks()).toHaveLength(1);
-  expect(await runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  const inside = async (agent: typeof runtime) => {
+    const audit = await agent.auditRecord();
+    expect(audit).toMatchObject({ ok: true, outside: [] });
+    expect(audit.released).toContainEqual({
+      verdict: "inside",
+      actionDigest: actionDigest(proposed.intent),
+    });
+  };
+  await inside(runtime);
+  if (after === "expired") f.advance(8 * 86400000);
+  if (after === "ended")
+    await runtime.recordAgreementEnded(required(runtime.agreements()[0]).id, "completed");
+  if (forPlan) {
+    expect((await runtime.receive(wire)).outbound.some((out) => out.kind === "deliver")).toBe(
+      false,
+    );
+  } else {
+    runtime["erasePayloads"](new Set([credential.id]), conversation);
+    const retained = required(runtime["state"].recordMessages[required(incoming.messageId)]);
+    expect(retained.jws).toBeUndefined();
+    expect(retained.requestPurpose).toBe(releasePurpose);
+    await inside(runtime);
+  }
+  await runtime.markHandedOff(runtime.outboxMessages(conversation).map(({ id }) => id));
+  await runtime.closeConversation(conversation, "finished");
+  const compacted = await runtime.compact();
+  if (forPlan) expect(compacted.removedConversations).toBe(1);
+  await inside(runtime);
+  runtime.close();
+  if (!forPlan) {
+    // Strip all checkpoint evidence of the request before reopening from the record.
+    const saved = f.store.load();
+    delete saved.recordMessages[required(incoming.messageId)];
+    f.store.save(saved);
+  }
+  const restarted = await f.make(options);
+  await inside(restarted);
+  restarted.close();
 });

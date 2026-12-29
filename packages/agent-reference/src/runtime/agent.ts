@@ -3129,6 +3129,20 @@ export class AgentRuntime {
     this.publishingPlan = undefined;
   }
 
+  private passingPlanFailure(reason: string | undefined) {
+    return (
+      this.stopped ||
+      reason === "stopped-by-principal" ||
+      reason === "budget-exceeded" ||
+      reason === "execution-failed" ||
+      reason === "record-unavailable" ||
+      reason === "lookup-failed" ||
+      reason === "missing-context" ||
+      reason === "structured-form-required" ||
+      reason === "indeterminate-policy"
+    );
+  }
+
   private recordAcceptanceFailure(subject: Iri, conversation: Iri, reason: string) {
     this.recordEnding({ type: "action-stopped", subject, conversation, reason, at: this.now() });
   }
@@ -3184,7 +3198,7 @@ export class AgentRuntime {
         this.publishingPlan = { key, conversation: conv.id, plan: remaining };
         try {
           outbound.push(...(await this.performPlanMessage(conv.id, message)));
-          // A step that nobody took over is still owed, including an undecided action.
+          // A step that nobody took over is still owed.
           if (this.publishingPlan) return;
         } catch (error) {
           // The gate may have transferred the step to a held exact document.
@@ -3192,14 +3206,9 @@ export class AgentRuntime {
           if (!(error instanceof MessageReleaseError || error instanceof RejectError)) throw error;
           const reason = error instanceof MessageReleaseError ? error.result.reason : error.reason;
           if (
-            this.stopped ||
-            reason === "stopped-by-principal" ||
-            reason === "budget-exceeded" ||
-            reason === "execution-failed" ||
-            reason === "record-unavailable" ||
-            reason === "lookup-failed" ||
-            reason === "missing-context" ||
-            reason === "indeterminate-policy"
+            (error instanceof MessageReleaseError &&
+              error.result.disposition === "pending-agreement") ||
+            this.passingPlanFailure(reason)
           )
             throw error;
           this.advancePublishedPlan(conv.id);
@@ -8547,7 +8556,6 @@ export class AgentRuntime {
         },
         {
           head,
-          replyPurpose: (action) => this.approvedReplyPurpose(action),
           verifyApproval: async (entry, release) => {
             const id = entry.record.id;
             if (typeof id !== "string") return undefined;
@@ -12803,17 +12811,37 @@ export class AgentRuntime {
       );
       yesNeeded = decision.yesNeeded;
       this.refuseControlledAction(decision, conversationId, reply?.inReplyTo);
+      const owed = this.publishingPlan?.conversation === conversationId;
+      let reason = decision.reason;
+      if (owed && decision.outcome === "indeterminate") {
+        const code = reason.split(":", 1)[0];
+        reason =
+          code &&
+          (this.passingPlanFailure(code) ||
+            /^unsupported-(?:term|kind|profile|configuration|operation)$/.test(code) ||
+            [
+              "invalid-terms",
+              "terms-not-acceptable",
+              "terms-digest-mismatch",
+              "protocol-violation",
+              "mandate-invalid",
+              "not-authorised",
+              "prohibited",
+            ].includes(code))
+            ? code
+            : "indeterminate-policy";
+      }
       if (
         reply &&
         !yesNeeded &&
         (decision.outcome !== "permit" || decision.basis === "owner-approval")
       ) {
-        const reason = decision.outcome === "permit" ? "approval-required" : decision.reason;
+        const refusal = decision.outcome === "permit" ? "approval-required" : reason;
         this.rejectReplyPlan(
           conversationId,
           reply.inReplyTo,
-          reason,
-          reason === "approval-required" ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+          refusal,
+          refusal === "approval-required" ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
         );
       }
       if (decision.outcome === "approval-required" && !yesNeeded) {
@@ -12831,10 +12859,10 @@ export class AgentRuntime {
           type: "plan-message-blocked",
           conversation: conversationId,
           kind: m.kind,
-          reason: decision.reason,
+          reason,
           at: this.now(),
         });
-        if (decision.outcome === "deny") this.advancePublishedPlan(conversationId);
+        if (owed && !this.passingPlanFailure(reason)) this.advancePublishedPlan(conversationId);
         return [];
       }
     }
@@ -19297,6 +19325,10 @@ export class AgentRuntime {
       const held = opts.held && this.currentOwnerAnswer(opts.held.intent, this.now(), !!opts.again);
       if (!held || held.decision !== "approve")
         this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
+      const request =
+        opts.held?.rule && this.replyPurpose02(conv.id) ? message.inReplyTo : undefined;
+      // The audit can read the statement of purpose even if the request is later erased.
+      const requestPurpose = request ? this.replyRequestPurpose(conv.id, request) : undefined;
       approvalBindingRecord = {
         type: "approval-message-binding",
         approval: held.id,
@@ -19304,6 +19336,14 @@ export class AgentRuntime {
         intentDigest: opts.held ? actionDigest(opts.held.intent) : undefined,
         ...(opts.held?.rule
           ? { intent: opts.held.intent, rule: opts.held.rule, ruleDigest: opts.held.ruleDigest }
+          : {}),
+        ...(request
+          ? {
+              replyContext: {
+                request,
+                ...(requestPurpose ? { requestPurpose } : {}),
+              },
+            }
           : {}),
         termsDigest: null,
         message: message.id,
@@ -20288,16 +20328,20 @@ export class AgentRuntime {
     return !!configuration && this.usageControl(configuration)?.version === "0.2";
   }
 
+  private replyRequestPurpose(conversation: Iri, request: Iri) {
+    const recorded = this.state.recordMessages[request];
+    if (recorded?.conversation === conversation && recorded.direction === "in")
+      return (
+        recorded.requestPurpose ?? declaredPurpose(this.retainedMessageViews.get(request)?.body)
+      );
+  }
+
   private purposeOf(id: Iri, replyTo?: Iri): Iri | undefined {
     const conv = this.state.conversations[id];
     const agreement = conv?.agreement ? this.state.agreements[conv.agreement] : undefined;
     if (replyTo && this.replyPurpose02(id)) {
-      const recorded = this.state.recordMessages[replyTo];
-      if (recorded?.conversation === id && recorded.direction === "in") {
-        const purpose =
-          recorded.requestPurpose ?? declaredPurpose(this.retainedMessageViews.get(replyTo)?.body);
-        if (purpose) return purpose;
-      }
+      const purpose = this.replyRequestPurpose(id, replyTo);
+      if (purpose) return purpose;
       return agreement && this.currentAgreement(agreement.id, id)?.status === "in-effect"
         ? declaredPurpose(agreement.terms)
         : undefined;

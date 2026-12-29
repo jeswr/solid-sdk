@@ -25,6 +25,7 @@ interface FormedAgreement {
   state: AgreementState;
   readonly conversation: string | undefined;
   readonly termsDigest: string | undefined;
+  readonly purpose: string | undefined;
   /** The entry that records the formation. */
   readonly seq: number;
   readonly id: string;
@@ -62,6 +63,17 @@ export class RecordedAgreements {
     this.extend(entries, at);
   }
 
+  /** Advance a fold that reads a record in ledger order. */
+  append(entry: LedgerEntry): void {
+    this.extend([entry], entry.at);
+  }
+
+  purposeInEffect(conversation: string, at: string): string | undefined {
+    return this.#conversations
+      .get(conversation)
+      ?.findLast((agreement) => this.#state(agreement, at).status === "in-effect")?.purpose;
+  }
+
   /** Only the fold is reused. Expiry is evaluated at the time of each step. */
   read(ledger: EvidenceLedger, at: string): RecordedAgreements {
     if (ledger.readUpdates) {
@@ -92,10 +104,12 @@ export class RecordedAgreements {
       if (record.type === "agreement" && typeof record.id === "string") {
         const { id, termsDigest: terms } = record;
         const termsDigest = typeof terms === "string" ? terms : undefined;
+        const purpose = (record.terms as { purpose?: unknown } | undefined)?.purpose;
         const formed: FormedAgreement = {
           id,
           conversation,
           termsDigest,
+          purpose: typeof purpose === "string" ? purpose : undefined,
           offeror: (record.offeror as { onBehalfOf?: string } | undefined)?.onBehalfOf,
           acceptor: (record.acceptor as { onBehalfOf?: string } | undefined)?.onBehalfOf,
           commitmentsVersion: record.commitmentsVersion,

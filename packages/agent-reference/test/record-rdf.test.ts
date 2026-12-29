@@ -95,6 +95,20 @@ const formation = {
 const records = [
   gateCheck,
   {
+    type: "message-out",
+    id: "urn:message:reply",
+    kind: "deliver",
+    conversation: "urn:conversation",
+    digest,
+    approvalBinding: {
+      type: "approval-message-binding",
+      message: "urn:message:reply",
+      messageDigest: digest,
+      replyContext: { request: "urn:message:request", requestPurpose: "urn:purpose:request" },
+    },
+    at,
+  },
+  {
     type: "gate-decision",
     agent: "urn:actor",
     gate: "outbound-gate",
