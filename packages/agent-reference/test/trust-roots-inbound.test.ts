@@ -19,6 +19,7 @@ import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { idSource, testKey } from "../src/reference/keys.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
 import type { HandlerContext, HandlerReply } from "../src/runtime/operations.js";
+import { compactState, DEFAULT_RETENTION } from "../src/runtime/retention.js";
 import { Cast, mandateOf } from "../src/scenarios/common.js";
 import {
   acceptedRoot,
@@ -896,7 +897,7 @@ async function representedFixture(
   return { ...f, invocation, mandate };
 }
 
-async function chainFixture(world: TrustWorld, limit?: number) {
+async function chainFixture(world: TrustWorld, limit?: number, request = false) {
   world.accept(bankRoot, direct);
   const documents: Record<string, string> = {};
   const resolve = vi.fn(async (ref: string) => documents[ref]);
@@ -907,6 +908,7 @@ async function chainFixture(world: TrustWorld, limit?: number) {
         policy: {
           roots: [{ issuer: WEB.bank, entity: WEB.bank, operations: [operation.id] }],
           maxStatusAgeSeconds: 300,
+          ...(request && { actionField: "request" as const }),
           holders: "any",
           objectionRole: "director",
         },
@@ -937,7 +939,7 @@ async function chainFixture(world: TrustWorld, limit?: number) {
   const common = {
     type: "MandateLink",
     entity: WEB.bank,
-    actions: ["invoke"],
+    actions: request ? ["read", "inspect"] : ["invoke"],
     scope: { operations: [operation.id], purposes: [PURPOSE], subjects: [WEB.bank] },
     validFrom: START,
     validUntil,
@@ -1120,6 +1122,28 @@ describe("trust roots for mandates", () => {
     }
   });
 
+  it.each([4, 5])("charges the second status role against a budget of %i", async (limit) => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world, limit);
+    await f.status(world.key("other"));
+    const issuer = vi.spyOn(required(f.runtime["inbound"].roots), "issuer");
+    expect(await f.runtime.receive(f.wire)).toMatchObject({
+      reason: limit === 4 ? "bounds-exceeded" : "unknown-key",
+    });
+    expect(issuer).toHaveBeenCalledTimes(limit);
+    expect(issuer.mock.calls.slice(4).map(([q]) => q.role)).toEqual(limit === 4 ? [] : ["issuer"]);
+  });
+
+  it("charges all supporting lookups against one message budget", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world, 2);
+    const issuer = vi.spyOn(required(f.runtime["inbound"].roots), "issuer");
+    expect(await f.runtime.receive(f.wire)).toMatchObject({ reason: "bounds-exceeded" });
+    expect(issuer).toHaveBeenCalledTimes(2);
+    expect(f.resolve).toHaveBeenCalledTimes(1);
+    expect(f.onInvoke).not.toHaveBeenCalled();
+  });
+
   it("bounds links before resolving any of them", async () => {
     const world = await TrustWorld.create();
     const f = await chainFixture(world, 1);
@@ -1205,10 +1229,12 @@ describe("trust roots for mandates", () => {
     expect(world.web.requests).toEqual([]);
   });
 
-  it("does not look up a named approver by key alone or resume an outbound action", async () => {
+  it.each(["ordinary", "changed document"])("checks a named approver (%s)", async (mode) => {
     const world = await TrustWorld.create();
-    world.accept(direct);
-    const f = await representedFixture(world);
+    const f = await chainFixture(world);
+    const changed = mode === "changed document";
+    if (changed) expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    const runtime = changed ? await f.make() : f.runtime;
     const conversation = "urn:conversation:approval";
     const intent = {
       action: "use",
@@ -1220,7 +1246,7 @@ describe("trust roots for mandates", () => {
       parameters: {},
     };
     const actionDigest = digestOf(intent);
-    f.runtime["state"].pending[actionDigest] = {
+    runtime["state"].pending[actionDigest] = {
       actionDigest,
       intent,
       conversation,
@@ -1229,7 +1255,7 @@ describe("trust roots for mandates", () => {
       namedApproval: { people: [WEB.robin] },
     };
     vi.spyOn(
-      f.runtime as unknown as { namedApprovalRule: () => unknown },
+      runtime as unknown as { namedApprovalRule: () => unknown },
       "namedApprovalRule",
     ).mockReturnValue({ people: [WEB.robin], count: 1, distinctFromRequester: false });
     const answer = (key: SigningKey) =>
@@ -1243,8 +1269,19 @@ describe("trust roots for mandates", () => {
         issuedAt: START,
         validUntil,
       });
-    const submit = async (key: SigningKey) =>
-      f.runtime.submitOrganisationApproval(await answer(key));
+    const submit = async (key: SigningKey) => runtime.submitOrganisationApproval(await answer(key));
+    if (changed) {
+      await world.web.publish(WEB.robin, [{ key: world.key("new"), for: "assertionMethod" }]);
+      expect(await submit(world.key("robin"))).toMatchObject({ reason: "unknown-key" });
+      const id = f.invocation([]).conversation;
+      expect(f.store.load().rootEvidence?.mandates?.[id]?.ended).toBe(true);
+      const restarted = await f.make();
+      const next = { ...f.invocation([], 2), conversation: id };
+      expect(await restarted.receive(await f.signed(next))).toMatchObject({
+        reason: "representation-invalid",
+      });
+      return;
+    }
     expect(await submit(world.key("bank"))).toMatchObject({ reason: "unknown-key" });
     expect(await submit(world.key("robin"))).toMatchObject({
       reason: "unsupported-configuration",
@@ -1252,8 +1289,8 @@ describe("trust roots for mandates", () => {
       outbound: [],
     });
     expect(world.web.requests.some((r) => r.at === "https://robin.example/")).toBe(true);
-    expect(f.runtime["state"].usedApprovals).toEqual({});
-    expect(f.runtime["state"].organisationApprovals).toEqual({});
+    expect(runtime["state"].usedApprovals).toEqual({});
+    expect(runtime["state"].organisationApprovals).toEqual({});
   });
 
   it.each([
@@ -1261,21 +1298,36 @@ describe("trust roots for mandates", () => {
     "down",
     "withdrawn",
     "wrong party",
+    "party key",
+    "unpublished party key",
+    "exact age",
+    "active at exact age",
+    "expired at exact age",
+    "budget",
   ])("checks a statement status of %s", async (failure) => {
     const world = await TrustWorld.create();
     world.accept(bankRoot, robinRoot({ root: WEB.body, actions: [operation.id] }));
     const documents: Record<string, string> = {};
-    const f = await fixture(world, false, principal, world.web, undefined, {
-      organizations: {
-        policy: {
-          registrar: WEB.body,
-          requiredRoles: {},
-          maxStatusAgeSeconds: 300,
-          statusClaims: [CLAIM],
+    const f = await fixture(
+      world,
+      false,
+      principal,
+      world.web,
+      undefined,
+      {
+        organizations: {
+          policy: {
+            registrar: WEB.body,
+            requiredRoles: {},
+            maxStatusAgeSeconds: 300,
+            statusClaims: [CLAIM],
+          },
+          resolver: { resolve: async (id) => documents[id] },
         },
-        resolver: { resolve: async (id) => documents[id] },
       },
-    });
+      failure === "budget" ? 3 : undefined,
+    );
+    const issuer = vi.spyOn(required(f.runtime["inbound"].roots), "issuer");
     documents[WEB.bank] = await signCompact(world.key("body"), "awp-organization-identifier+jws", {
       type: "OrganizationIdentifier",
       id: WEB.bank,
@@ -1285,21 +1337,34 @@ describe("trust roots for mandates", () => {
       validUntil,
       keys: [
         { kid: world.key("bank").kid, role: "issuer", subject: WEB.bank },
+        { kid: world.key("new").kid, role: "party", subject: WEB.bank },
         { kid: world.key("bankAgent").kid, role: "actor", subject: WEB.bank },
       ],
     });
+    if (failure === "party key")
+      await world.web.publish(WEB.bank, [
+        { key: world.key("bank"), for: "assertionMethod" },
+        { key: world.key("new"), for: "assertionMethod" },
+        { key: world.key("bankAgent"), for: "authentication" },
+      ]);
+    if (failure.endsWith("exact age")) world.pass(300);
     const ref = "urn:status:statement";
     if (failure !== "down")
       documents[ref] = await signCompact(
-        world.key(failure === "wrong party" ? "robin" : "bank"),
+        world.key(
+          failure === "wrong party" ? "robin" : failure.endsWith("party key") ? "new" : "bank",
+        ),
         "awp-status-list+jws",
         {
           type: "StatusList",
           id: ref,
           issuer: WEB.bank,
           issuedAt: START,
-          validUntil,
-          entries: { claim: failure === "withdrawn" ? "withdrawn" : "active" },
+          validUntil: failure === "expired at exact age" ? world.at : validUntil,
+          entries: {
+            claim:
+              failure.startsWith("active") || failure === "wrong party" ? "active" : "withdrawn",
+          },
         },
       );
     const item = await f.claim();
@@ -1308,13 +1373,30 @@ describe("trust roots for mandates", () => {
       status: { ref, id: "claim" },
     });
     const wire = await f.signed(f.message(1, from, [{ ...item, value }]));
-    if (failure === "active") {
+    if (failure === "unpublished party key") {
+      await f.refused(wire, "unknown-key");
+      expect(
+        issuer.mock.calls.filter(([q]) => q.kid === world.key("new").kid).map(([q]) => q.role),
+      ).toEqual(["party"]);
+      return;
+    }
+    if (failure === "budget") {
+      expect(await f.runtime.receive(wire)).toMatchObject({ reason: "bounds-exceeded" });
+      expect(issuer).toHaveBeenCalledTimes(3);
+      return;
+    }
+    if (failure.startsWith("active")) {
       expect(await f.runtime.receive(wire)).toMatchObject({ admitted: true });
       const saved = required(
         f.store.load().contextItems[f.message().conversation]?.find((item) => item.issuerAnswer),
       );
       expect(saved.issuerAnswer?.support?.length).toBeGreaterThan(0);
-      world.pass(301);
+      if (failure === "active at exact age") {
+        expect(
+          f.runtime["inbound"].assessFactUse(saved, { purpose: PURPOSE, at: world.at }).usable,
+        ).toBe(true);
+        world.pass(1);
+      } else world.pass(301);
       const restarted = await f.make();
       expect(
         restarted["inbound"].assessFactUse(saved, { purpose: PURPOSE, at: world.at }).usable,
@@ -1322,12 +1404,12 @@ describe("trust roots for mandates", () => {
     } else
       await f.refused(
         wire,
-        failure === "down"
+        failure === "down" || failure === "expired at exact age"
           ? "lookup-failed"
-          : failure === "withdrawn"
-            ? "status-withdrawn"
-            : "unknown-key",
-        failure === "down" ? "indeterminate" : "fail",
+          : failure === "wrong party"
+            ? "unknown-key"
+            : "status-withdrawn",
+        failure === "down" || failure === "expired at exact age" ? "indeterminate" : "fail",
       );
   });
 
@@ -1364,6 +1446,25 @@ describe("trust roots for mandates", () => {
     const mandate = required(saved.rootEvidence?.mandates?.[f.invocation([]).conversation]);
     Reflect.set(mandate.issuerAnswer!, "retained", {});
     expect(() => normaliseState(saved)).toThrow("Invalid saved mandate");
+  });
+
+  it("checkpoints an ended path when a lookup throws after observing a change", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    const restarted = await f.make();
+    const roots = required(restarted["inbound"].roots);
+    const lookup = roots.issuer.bind(roots);
+    await world.web.publish(WEB.robin, [{ key: world.key("new"), for: "assertionMethod" }]);
+    vi.spyOn(roots, "issuer").mockImplementationOnce(async (...args) => {
+      await lookup(...args);
+      throw new Error("lookup interrupted");
+    });
+    const wire = await f.signed(f.invocation([await f.claim(world.key("robin"), WEB.robin)], 2));
+    await expect(restarted.receive(wire)).rejects.toThrow("lookup interrupted");
+    expect(f.store.load().rootEvidence?.mandates?.[f.invocation([]).conversation]?.ended).toBe(
+      true,
+    );
   });
 
   it("ends a saved mandate when an earlier register denies its second signer", async () => {
@@ -1404,6 +1505,65 @@ describe("trust roots for mandates", () => {
     });
     const next = { ...f.invocation([], 2), conversation: f.invocation([]).conversation };
     expect(await restarted.receive(await f.signed(next))).toMatchObject({ reason: "prohibited" });
+    expect(f.resolve).toHaveBeenCalledTimes(2);
+  });
+
+  it("compacts the saved mandate with its closed conversation", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    const state = f.store.load();
+    const id = f.invocation([]).conversation;
+    state.conversations[id] = { ...state.conversations[id]!, phase: "completed" };
+    state.seen = {};
+    compactState(
+      state,
+      START,
+      { ...DEFAULT_RETENTION, maxClosedConversations: 0 },
+      {
+        trackHandOff: false,
+        maxClockSkewMs: 0,
+      },
+    );
+    expect(state.conversations[id]).toBeUndefined();
+    expect(state.rootEvidence?.mandates?.[id]).toBeUndefined();
+  });
+
+  it.each([
+    "subject",
+    "request",
+    "permitted request",
+  ])("checks the saved chain against the current %s", async (field) => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world, undefined, true);
+    const invoke = (id: number, input: Record<string, string>) => {
+      const msg = f.invocation(id === 1 ? [f.chain()] : [], id);
+      return f.signed({
+        ...msg,
+        conversation: f.invocation([]).conversation,
+        body: { ...msg.body, input },
+      } as AnyMessage);
+    };
+    const input = { subject: WEB.bank, request: "read" };
+    expect(await f.runtime.receive(await invoke(1, input))).toMatchObject({ admitted: true });
+    const saved = required(f.store.load().rootEvidence?.mandates?.[f.invocation([]).conversation]);
+    expect(saved.chain).toMatchObject({ subject: WEB.bank, action: "read" });
+    const restarted = await f.make();
+    const changed =
+      field === "subject"
+        ? { subject: WEB.robin }
+        : { request: field === "request" ? "write" : "inspect" };
+    await restarted.receive(await invoke(2, { ...input, ...changed }));
+    expect(
+      f
+        .events()
+        .filter((e) => e.check === "authority")
+        .at(-1),
+    ).toMatchObject(
+      field === "permitted request"
+        ? { verdict: "pass" }
+        : { verdict: "fail", reason: "representation-out-of-scope" },
+    );
     expect(f.resolve).toHaveBeenCalledTimes(2);
   });
 

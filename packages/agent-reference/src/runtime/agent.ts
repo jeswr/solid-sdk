@@ -8130,14 +8130,19 @@ export class AgentRuntime {
       if (!this.inboundWindows) return received;
       return received
         .then((result) => {
-          // Early refusals have a staged rate window. A handler can also reject after
-          // admission, leaving its own records beyond the admission checkpoint.
-          if (this.inboundWindows || this.ledger.head().seq !== this.state.ledgerAuditHead?.seq)
+          // A handler can reject after admission, leaving records beyond the checkpoint.
+          if (!this.inboundWindows && this.ledger.head().seq !== this.state.ledgerAuditHead?.seq)
             this.commitInbound({ ...this.state });
           return result;
         })
         .finally(() => {
-          this.inboundWindows = undefined;
+          // Finish early refusals and save observations made before a lookup threw.
+          // An attempted checkpoint clears the window even if the save fails.
+          try {
+            if (this.inboundWindows) this.commitInbound({ ...this.state });
+          } finally {
+            this.inboundWindows = undefined;
+          }
         });
     });
   }
@@ -8978,6 +8983,25 @@ export class AgentRuntime {
     if (!evidence.credentials && !evidence.mandates) delete this.state.rootEvidence;
   }
 
+  /** Save the ends of both kinds of path, including observations made on refusal. */
+  private checkpointRootPaths(state: RuntimeState, staged?: GateMemory) {
+    const memory = this.inbound.checkpointIssuerChanges(staged);
+    const mandates = state.rootEvidence?.mandates;
+    if (mandates) {
+      const saved = { ...mandates };
+      for (const [id, mandate] of Object.entries(mandates)) {
+        if (!state.conversations[id]) delete saved[id];
+        else if (
+          !mandate.ended &&
+          mandatePaths(mandate).some((path) => this.inbound.roots!.ended(path))
+        )
+          saved[id] = { ...mandate, ended: true };
+      }
+      state.rootEvidence = { ...state.rootEvidence, mandates: saved };
+    }
+    return memory;
+  }
+
   /** The ledger is the first write. Keep presentation callbacks outside the commit and
    * leave a failed checkpoint for the ledger's normal uncommitted-suffix recovery. */
   private commitInbound(
@@ -8991,20 +9015,7 @@ export class AgentRuntime {
     try {
       decide?.();
       this.recordRateRefusals();
-      memory = this.inbound.checkpointIssuerChanges(memory);
-      const mandates = state.rootEvidence?.mandates;
-      if (mandates) {
-        const saved = { ...mandates };
-        for (const [id, mandate] of Object.entries(mandates)) {
-          if (!state.conversations[id]) delete saved[id];
-          else if (
-            !mandate.ended &&
-            mandatePaths(mandate).some((path) => this.inbound.roots!.ended(path))
-          )
-            saved[id] = { ...mandate, ended: true };
-        }
-        state.rootEvidence = { ...state.rootEvidence, mandates: saved };
-      }
+      memory = this.checkpointRootPaths(state, memory);
       this.saveState(
         memory && {
           contextItems: memory.contexts,
@@ -9020,6 +9031,7 @@ export class AgentRuntime {
       // Admission cleared the staged windows before dispatch. Handler writes are already
       // live, so their records must stay with them for the next checkpoint.
       if (!this.inboundWindows) throw error;
+      this.inboundWindows = undefined;
       const head = this.state.ledgerAuditHead;
       if (this.ledger.recoverUncommittedSuffix) this.ledgerAuditTrusted = false;
       else if (head) this.ledger.takeBack(head);
@@ -15110,7 +15122,14 @@ export class AgentRuntime {
 
   /** Approvals carry exact-action signatures from a current role holder or a named person. */
   submitOrganisationApproval(jws: string): Promise<StepResult> {
-    if (this.inbound.roots) return this.exclusive(() => this.checkRootApproval(jws));
+    if (this.inbound.roots)
+      return this.exclusive(async () => {
+        try {
+          return await this.checkRootApproval(jws);
+        } finally {
+          this.commitInbound({ ...this.state });
+        }
+      });
     return this.exclusive(async () => {
       try {
         const at = this.now();

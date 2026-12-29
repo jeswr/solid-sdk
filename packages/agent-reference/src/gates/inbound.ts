@@ -175,8 +175,15 @@ import type { TraceObservation, TraceSink, VerifiedStatement } from "../trace/re
 import type { InboundCheck, InboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { assessSourceAuthority, type Resolution, type SourceQuery } from "../trust/resolver.js";
 import { isRootIdentifier } from "../trust/roots/entry.js";
-import { type Answer, InboundRootResolver, methodFor, rootTrace } from "../trust/roots/inbound.js";
 import {
+  type Answer,
+  InboundRootResolver,
+  methodFor,
+  proofExpired,
+  rootTrace,
+} from "../trust/roots/inbound.js";
+import {
+  EvidenceLookups,
   mandatePaths,
   matchesMandate,
   RootProofs,
@@ -1597,15 +1604,7 @@ export class InboundGate {
       );
       const body = msg.body as unknown as JsonObject;
       const input = body.input as JsonObject | undefined;
-      const chain = new AuthorityChainChecks({
-        ...this.deps.gate.authorityChains,
-        scoped,
-        trust: this.deps.trust,
-        now: this.deps.now,
-        verifier: this.deps.identity.actor,
-        record: (v) => this.deps.record(v),
-      });
-      const result = await chain.check(credential?.value, {
+      const expected = {
         actor: msg.from.actor,
         kid: kid ?? "",
         entity: msg.from.onBehalfOf,
@@ -1615,7 +1614,25 @@ export class InboundGate {
         operation: handler.description.id,
         subject: typeof input?.subject === "string" ? input.subject : msg.from.onBehalfOf,
         purpose: typeof body.purpose === "string" ? body.purpose : "",
+      };
+      const chain = new AuthorityChainChecks({
+        ...this.deps.gate.authorityChains,
+        ...(scoped &&
+          credential && {
+            resolver: scoped.chainResolver(
+              credential.value,
+              expected.subject,
+              expected.action,
+              this.deps.gate.authorityChains.resolver,
+            ),
+          }),
+        scoped,
+        trust: this.deps.trust,
+        now: this.deps.now,
+        verifier: this.deps.identity.actor,
+        record: (v) => this.deps.record(v),
       });
+      const result = await chain.check(credential?.value, expected);
       return done({
         ...base,
         outcome: result.ok ? "accepted" : "not-accepted",
@@ -1681,7 +1698,7 @@ export class InboundGate {
   }
 
   /** A later observation may end a saved path, even on refusal. Stage that knowledge with
-   * the decision, so an old document returning after restart cannot revive the fact.
+   * the decision, so an old document returning after restart cannot revive the fact or mandate.
    * If writing a refusal fails and the process ends, the observation is lost with the run.
    * The next lookup sees it again. */
   checkpointIssuerChanges(staged?: GateMemory): GateMemory | undefined {
@@ -2061,6 +2078,7 @@ export class InboundGate {
     /** The purpose the caller would rely on the claim for. */
     purpose?: Iri,
     sender?: Iri,
+    lookups?: EvidenceLookups,
   ): Promise<{
     verdict: Verdict;
     reason?: string;
@@ -2110,6 +2128,7 @@ export class InboundGate {
       )
         return { verdict: "fail", reason: "unsupported-configuration" };
       const about = hint.subject ?? (subjectOf ? subjectOf(hint) : subject);
+      if (!lookups?.take()) return { verdict: "fail", reason: "bounds-exceeded" };
       rootAnswer = await this.roots.issuer(
         {
           identifier: issuer,
@@ -2247,6 +2266,7 @@ export class InboundGate {
         { identifier: sender, kid: "", purpose },
         [rootAnswer],
         { purpose, subject, claimTypes, actions },
+        lookups,
       );
       const organizations = this.organizations(proofs)!;
       const binding = await organizations.key(issuer, check.signer.kid, issuer, check.signer.role);
@@ -4452,6 +4472,7 @@ export class Admission {
   private readonly sources = new Map<string, Verdict>();
   private readonly claimCache: ClaimAssessments = new Map();
   private readonly paths: Answer[] = [];
+  private readonly lookups?: EvidenceLookups;
   private readonly reliedOn = new Set<Answer>();
   private mandateProofs?: RootProofs;
   private savedMandate?: SavedMandate;
@@ -4489,7 +4510,9 @@ export class Admission {
     private deps: InboundDeps,
     private about: GateSubject & { readonly messageId: string },
     private readonly authorityByConversation: Map<string, { id: string; party: string }>,
-  ) {}
+  ) {
+    if (gate.roots) this.lookups = new EvidenceLookups(deps.limits.maxEvidenceItems);
+  }
 
   get subject(): string {
     return this.about.messageId;
@@ -4800,11 +4823,18 @@ export class Admission {
     });
     if (this.deps.gate.organizations) {
       const { identifier, party, kid, actions, claimTypes } = sender.question;
-      const proofs = new RootProofs(roots, this.deps, sender.question, this.paths, {
-        purpose,
-        actions,
-        claimTypes,
-      });
+      const proofs = new RootProofs(
+        roots,
+        this.deps,
+        sender.question,
+        this.paths,
+        {
+          purpose,
+          actions,
+          claimTypes,
+        },
+        this.lookups,
+      );
       const binding = await this.gate.organizations(proofs)!.key(party, kid, identifier, "actor");
       const reason = proofs.current() ?? (!binding.ok ? binding.reason : undefined);
       if (reason)
@@ -4827,6 +4857,7 @@ export class Admission {
         msg.conversation,
         purpose,
         sender.question.identifier,
+        this.lookups,
       );
       const answer = assessed.rootAnswer;
       if (answer) {
@@ -5153,13 +5184,19 @@ export class Admission {
   }
 
   /** Reuse only the authority admitted in this conversation, with its original scope. */
-  private savedAuthority(saved: SavedMandate, msg: AnyMessage): ReasonCode | undefined {
+  private async savedAuthority(
+    saved: SavedMandate,
+    msg: AnyMessage,
+    conv: ConversationState,
+    handler: OperationHandler,
+    proofs: RootProofs,
+  ): Promise<ReasonCode | undefined> {
     const roots = this.gate.roots!;
     const sender = this.paths[0]!.question;
     if (!matchesMandate(saved, msg.conversation, sender)) return "representation-invalid";
     if (msg.from.onBehalfOf !== saved.party) return "representation-invalid";
     const now = this.deps.now();
-    if (!instantBefore(now, saved.until)) return "representation-expired";
+    if (proofExpired(now, saved)) return "representation-expired";
     for (const kid of saved.local) {
       if (roots.blockedOwner(kid, now)) return "prohibited";
       if (!this.deps.trust.resolver("party", undefined, now)(kid)) return "unknown-key";
@@ -5167,6 +5204,27 @@ export class Admission {
     for (const path of mandatePaths(saved)) {
       const result = roots.current(path);
       if (result.verdict !== "pass") return result.reason ?? "lookup-failed";
+    }
+    if (saved.chain) {
+      const evidence = [
+        { role: "representation", format: "mandate-chain+jws", value: saved.chain.value },
+      ] as const;
+      const rep = await this.gate.checkRepresentation(
+        conv,
+        { ...msg, evidence },
+        handler,
+        sender.kid,
+        proofs,
+      );
+      const failure = proofs.current();
+      if (failure) return failure;
+      if (rep?.outcome !== "accepted" || rep.statement !== saved.statement)
+        return rep?.reason ?? "representation-invalid";
+    } else if (
+      this.deps.gate.authorityChains &&
+      saved.statement === "urn:authority:verified-chain"
+    ) {
+      return "representation-invalid";
     }
     this.savedMandate = saved;
     for (const path of mandatePaths(saved)) this.reliedOn.add(path);
@@ -5178,15 +5236,23 @@ export class Admission {
     const sender = this.paths[0]!.question;
     const operation = handler.description.id;
     const saved = this.deps.mandates?.()?.[conv.id];
-    const proofs = new RootProofs(roots, this.deps, sender, this.paths, {
-      purpose: sender.purpose,
-      actions: [operation],
-      claimTypes: [],
-    });
     const items = (msg.evidence ?? []).filter((item) => item.role === "representation");
+    const proofs = new RootProofs(
+      roots,
+      this.deps,
+      sender,
+      this.paths,
+      {
+        purpose: sender.purpose,
+        actions: [operation],
+        claimTypes: [],
+      },
+      this.lookups,
+      items.length ? undefined : saved,
+    );
     let reason: ReasonCode | undefined;
     if (saved && !items.length) {
-      reason = this.savedAuthority(saved, msg);
+      reason = await this.savedAuthority(saved, msg, conv, handler, proofs);
       if (!reason)
         this.representation = {
           type: "representation-assessment",
@@ -6021,7 +6087,7 @@ export class Admission {
     const expired =
       !askMore &&
       (this.mandateProofs?.current() ??
-        (this.savedMandate && !instantBefore(this.deps.now(), this.savedMandate.until)
+        (this.savedMandate && proofExpired(this.deps.now(), this.savedMandate)
           ? "representation-expired"
           : undefined));
     if (expired) {

@@ -96,6 +96,7 @@ export class AuthorityChainChecks {
         expected,
         "party",
         typ === "awp-mandate-link+jws" ? undefined : this.options.policy.maxStatusAgeSeconds,
+        typ === "awp-mandate-link+jws" ? undefined : "issuer",
       );
     }
     const options = {

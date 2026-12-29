@@ -8,7 +8,7 @@ import {
   type PilotLimits,
   parseBoundedJson,
 } from "../../core/limits.js";
-import { instantBefore, iso, validateMessage } from "../../core/schema.js";
+import { instantAtOrBefore, instantBefore, iso, validateMessage } from "../../core/schema.js";
 import type { AnyMessage, Iri, ReasonCode } from "../../core/types.js";
 import type { AdmittedFact } from "../../gates/common.js";
 import { chainLinks } from "../../mechanisms/authority-chain.js";
@@ -42,7 +42,18 @@ export interface Answer {
   readonly result: RootResolution;
   readonly retained?: RetainedPath;
   readonly until?: string;
+  readonly freshThrough?: string;
   readonly support?: readonly Answer[];
+}
+
+export function proofExpired(
+  at: string,
+  { until, freshThrough }: Pick<Answer, "until" | "freshThrough">,
+) {
+  return (
+    (until !== undefined && !instantBefore(at, until)) ||
+    (freshThrough !== undefined && !instantAtOrBefore(at, freshThrough))
+  );
 }
 
 export interface IssuerAnswer extends Answer {
@@ -124,6 +135,7 @@ const savedPath = z.strictObject({
   proof: digest,
   binding: digest,
   until: iso.optional(),
+  freshThrough: iso.optional(),
 });
 const saved = savedPath.extend({
   support: z
@@ -402,20 +414,22 @@ export class InboundRootResolver {
   }
 
   /** A shared assertion relationship cannot turn a known issuer into a mandate signer. */
-  wrongRole(question: RootQuestion, paths: readonly Answer[]): boolean {
+  wrongRole(question: RootQuestion, paths: readonly Answer[], status = false): boolean {
     const { kid, role, identifier } = question;
     const differs = (key: { kid: string; role: string; identifier: string }) =>
       key.kid === kid &&
       (key.identifier !== identifier ||
-        (role === "party" && key.role !== "party") ||
-        (role === "issuer" && key.role === "party"));
+        (status
+          ? key.role === "actor"
+          : (role === "party" && key.role !== "party") ||
+            (role === "issuer" && key.role === "party")));
     return (
       this.options.settings().continuity.some(differs) || paths.some((p) => differs(p.question))
     );
   }
 
   retain(
-    { question, result, until, support }: Answer,
+    { question, result, until, freshThrough, support }: Answer,
     statement: string,
     proof: string,
   ): IssuerAnswer | undefined {
@@ -431,6 +445,7 @@ export class InboundRootResolver {
       retained,
       proof,
       ...(until && { until }),
+      ...(freshThrough && { freshThrough }),
       ...(extra && { support: extra as IssuerAnswer[] }),
     };
     const bound = { ...answer, binding: digestOf([this.options.configuration, statement, answer]) };
@@ -462,10 +477,10 @@ export class InboundRootResolver {
     );
   }
 
-  current({ question, result, retained, until, support }: Answer): RootResolution {
+  current({ question, result, retained, until, freshThrough, support }: Answer): RootResolution {
     const current = this.resolver.current(question, result, retained);
     if (current.verdict !== "pass") return current;
-    if (until && !instantBefore(this.now(), until))
+    if (proofExpired(this.now(), { until, freshThrough }))
       return { ...current, verdict: "indeterminate", reason: "lookup-failed" };
     for (const extra of support ?? []) {
       const checked = this.current(extra);
@@ -479,7 +494,7 @@ export class InboundRootResolver {
     const { failure, continuity } = this.resolver.admission(paths);
     if (!failure)
       for (const path of paths) {
-        if (path.until && !instantBefore(this.now(), path.until))
+        if (proofExpired(this.now(), path))
           return {
             failure: {
               ...path,

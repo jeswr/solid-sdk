@@ -135,6 +135,7 @@ export function compactState(
   const removedOwners = new Set<Iri>(remove);
   for (const id of remove) {
     delete state.conversations[id];
+    delete state.rootEvidence?.mandates?.[id];
   }
   for (const [id, o] of Object.entries(state.outbox)) {
     const t = state.transmissions[id];

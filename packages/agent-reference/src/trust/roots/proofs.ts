@@ -10,6 +10,7 @@ import type {
   VerificationResult,
 } from "../../core/types.js";
 import { peekHeader } from "../../mechanisms/jws.js";
+import type { DocumentResolver } from "../../mechanisms/organizations.js";
 import { type StatementCheck, verifyStatement } from "../../mechanisms/statements.js";
 import type { KeyRole, TrustStore } from "../../mechanisms/trust.js";
 import { Buffer } from "../../platform/index.js";
@@ -19,9 +20,20 @@ import {
   type InboundRootResolver,
   type IssuerAnswer,
   methodFor,
+  proofExpired,
   validIssuerAnswer,
 } from "./inbound.js";
 import type { RootQuestion } from "./question.js";
+
+export class EvidenceLookups {
+  constructor(private remaining: number) {}
+
+  take(): boolean {
+    if (this.remaining <= 0) return false;
+    this.remaining--;
+    return true;
+  }
+}
 
 export interface ScopedVerifier {
   verify<T>(
@@ -31,6 +43,7 @@ export interface ScopedVerifier {
     expected: Iri | undefined,
     role: "party" | "issuer",
     maxAgeSeconds?: number,
+    alternateRole?: "party" | "issuer",
   ): Promise<StatementCheck<T>>;
 }
 
@@ -40,7 +53,8 @@ export class RootProofs implements ScopedVerifier {
   failure?: ReasonCode;
   private readonly local: string[] = [];
   private readonly proofs = new Map<Answer, string>();
-  private until?: string;
+  private chain?: SavedChain;
+  private readonly validity: { until?: string; freshThrough?: string } = {};
 
   constructor(
     private readonly roots: InboundRootResolver,
@@ -54,6 +68,8 @@ export class RootProofs implements ScopedVerifier {
     private readonly sender: Pick<RootQuestion, "identifier" | "kid" | "purpose">,
     private readonly prior: readonly Answer[],
     private readonly scope: Pick<RootQuestion, "purpose" | "actions" | "claimTypes" | "subject">,
+    private readonly lookups = new EvidenceLookups(deps.limits.maxEvidenceItems),
+    private readonly saved?: SavedMandate,
   ) {}
 
   async verify<T>(
@@ -63,6 +79,7 @@ export class RootProofs implements ScopedVerifier {
     expected: Iri | undefined,
     role: "party" | "issuer",
     maxAgeSeconds?: number,
+    alternateRole?: "party" | "issuer",
   ): Promise<StatementCheck<T>> {
     const { trust, limits, now, identity } = this.deps;
     const at = now();
@@ -88,6 +105,7 @@ export class RootProofs implements ScopedVerifier {
     let resolve: ReturnType<typeof methodFor>;
     let signerRole: KeyRole = role;
     if (local) {
+      if (this.saved && !this.saved.local.includes(kid)) return invalid("representation-invalid");
       if (this.roots.blockedOwner(kid, at)) return invalid("prohibited");
       signerRole = "party";
       resolve = (id) => (id === kid ? trust.resolver("party", undefined, now())(id) : undefined);
@@ -95,11 +113,7 @@ export class RootProofs implements ScopedVerifier {
     } else {
       if (!isRootIdentifier(expected) || expected.length > 512) return invalid("unknown-key");
       const paths = [...this.prior, ...this.paths];
-      // A status list may use the party's key or an independent issuer key.
-      if (maxAgeSeconds !== undefined)
-        signerRole = paths.some((p) => p.question.kid === kid && p.question.role === "party")
-          ? "party"
-          : "issuer";
+      const status = typ === "awp-status-list+jws" || typ === "awp-authority-holders+jws";
       const question: RootQuestion = {
         ...this.scope,
         identifier: expected,
@@ -107,12 +121,41 @@ export class RootProofs implements ScopedVerifier {
         role: signerRole,
         kid,
       };
-      const answer = await this.roots.issuer(question, this.sender.identifier);
-      this.paths.push(answer);
-      this.proofs.set(answer, digestBytes(jws));
+      let answer: Answer;
+      const proof = digestBytes(jws);
+      if (this.saved) {
+        const path = mandatePaths(this.saved).find(
+          (p) =>
+            p.proof === proof &&
+            p.question.identifier === expected &&
+            p.question.kid === kid &&
+            (p.question.role === role || p.question.role === alternateRole),
+        );
+        if (!path) return invalid("representation-invalid");
+        answer = path;
+        signerRole = path.question.role;
+      } else {
+        if (!this.lookups.take()) return invalid("bounds-exceeded");
+        answer = await this.roots.issuer(question, this.sender.identifier);
+        const current = this.roots.current(answer);
+        if (
+          alternateRole &&
+          current.reason === "unknown-key" &&
+          current.identity?.path.at(-1)?.says === "no-such-key"
+        ) {
+          if (!this.lookups.take()) return invalid("bounds-exceeded");
+          signerRole = alternateRole;
+          answer = await this.roots.issuer(
+            { ...question, role: signerRole },
+            this.sender.identifier,
+          );
+        }
+      }
       const current = this.roots.current(answer);
+      this.paths.push(answer);
+      this.proofs.set(answer, proof);
       if (current.verdict !== "pass") return invalid(current.reason ?? "lookup-failed");
-      if (kid === this.sender.kid || this.roots.wrongRole(question, paths))
+      if (kid === this.sender.kid || this.roots.wrongRole(answer.question, paths, status))
         return invalid("sender-key-mismatch");
       resolve = methodFor(answer, expected, signerRole);
       if (!resolve) return invalid("unknown-key");
@@ -130,13 +173,19 @@ export class RootProofs implements ScopedVerifier {
     this.deps.record(check.verification);
     if (check.payload) {
       const body = check.payload as { validUntil?: string; issuedAt?: string };
-      const ends = [body.validUntil];
+      if (
+        body.validUntil &&
+        (!this.validity.until || instantBefore(body.validUntil, this.validity.until))
+      )
+        this.validity.until = body.validUntil;
       if (maxAgeSeconds !== undefined && body.issuedAt) {
         const end = new Date(Date.parse(body.issuedAt) + maxAgeSeconds * 1000);
-        if (Number.isFinite(end.getTime())) ends.push(end.toISOString());
+        if (Number.isFinite(end.getTime())) {
+          const through = end.toISOString();
+          if (!this.validity.freshThrough || instantBefore(through, this.validity.freshThrough))
+            this.validity.freshThrough = through;
+        }
       }
-      for (const end of ends)
-        if (end && (!this.until || instantBefore(end, this.until))) this.until = end;
     }
     return check;
   }
@@ -146,18 +195,40 @@ export class RootProofs implements ScopedVerifier {
     if (this.local.some((kid) => this.roots.blockedOwner(kid, at))) return "prohibited";
     if (this.local.some((kid) => !this.deps.trust.resolver("party", undefined, at)(kid)))
       return "unknown-key";
-    if (this.until && !instantBefore(at, this.until)) return "lookup-failed";
+    if (proofExpired(at, this.validity)) return "lookup-failed";
     return this.failure;
+  }
+
+  /** Keep the signed inputs to the chain check so a later invocation can run it offline. */
+  chainResolver(
+    value: string,
+    subject: Iri,
+    action: string,
+    resolver: DocumentResolver,
+  ): DocumentResolver {
+    if (this.saved) {
+      const documents = this.saved.chain?.documents;
+      return { resolve: async (ref) => documents?.find((doc) => doc.ref === ref)?.jws };
+    }
+    const documents: SavedChain["documents"] = [];
+    this.chain = { value, subject, action, documents };
+    return {
+      resolve: async (ref) => {
+        const jws = await resolver.resolve(ref);
+        if (jws) documents.push({ ref, jws });
+        return jws;
+      },
+    };
   }
 
   /** The statement and all the documents that made it usable expire together. */
   supporting(answer: Answer): Answer {
-    return { ...answer, ...(this.until && { until: this.until }), support: this.paths };
+    return { ...answer, ...this.validity, support: this.paths };
   }
 
   save(conversation: Iri, assessment: RepresentationAssessment): SavedMandate | undefined {
     const { actor, party, operation, statement } = assessment;
-    if (!operation || !statement || !this.until) return;
+    if (!operation || !statement || !this.validity.until) return;
     const scope = {
       conversation,
       actor,
@@ -166,8 +237,10 @@ export class RootProofs implements ScopedVerifier {
       statement,
       purpose: this.sender.purpose,
       actorKid: this.sender.kid,
-      until: this.until,
+      ...this.validity,
+      until: this.validity.until,
       local: this.local,
+      ...(this.chain && { chain: this.chain }),
     };
     const answers = this.paths.map((path) =>
       this.roots.retain(path, digestOf(scope), this.proofs.get(path)!),
@@ -180,7 +253,15 @@ export class RootProofs implements ScopedVerifier {
   }
 }
 
+interface SavedChain {
+  readonly value: string;
+  readonly subject: Iri;
+  readonly action: string;
+  readonly documents: { ref: Iri; jws: string }[];
+}
+
 export interface SavedMandate {
+  readonly chain?: SavedChain;
   readonly conversation: string;
   readonly actor: Iri;
   readonly party: Iri;
@@ -189,6 +270,7 @@ export interface SavedMandate {
   readonly purpose: Iri;
   readonly statement: Iri;
   readonly until: string;
+  readonly freshThrough?: string;
   readonly local: readonly string[];
   readonly issuerAnswer?: IssuerAnswer;
   readonly support: readonly IssuerAnswer[];
@@ -200,6 +282,16 @@ const id = z.string().min(1).max(512);
 const fingerprint = z.string().regex(/^[\w-]{43}$/);
 const path = z.custom<IssuerAnswer>((value) => validIssuerAnswer(value, true));
 const mandateSchema = z.strictObject({
+  chain: z
+    .strictObject({
+      value: z.string().min(1),
+      action: id,
+      subject: id,
+      documents: z
+        .array(z.strictObject({ ref: id, jws: z.string().min(1) }))
+        .max(DEFAULT_LIMITS.maxEvidenceItems),
+    })
+    .optional(),
   conversation: id,
   actor: id,
   party: id,
@@ -208,6 +300,7 @@ const mandateSchema = z.strictObject({
   purpose: id,
   statement: id,
   until: iso,
+  freshThrough: iso.optional(),
   local: z.array(fingerprint).max(DEFAULT_LIMITS.maxEvidenceItems * 4),
   issuerAnswer: path.optional(),
   support: z.array(path).max(DEFAULT_LIMITS.maxEvidenceItems * 4),
@@ -237,16 +330,15 @@ export function mandatePaths(saved: SavedMandate): readonly IssuerAnswer[] {
 }
 
 export function matchesMandate(saved: SavedMandate, conversation: Iri, sender: RootQuestion) {
-  const scope = saved;
   return (
     !saved.ended &&
     validMandate(saved) &&
-    scope.conversation === conversation &&
-    scope.actor === sender.identifier &&
-    scope.party === sender.party &&
-    scope.actorKid === sender.kid &&
-    scope.purpose === sender.purpose &&
+    saved.conversation === conversation &&
+    saved.actor === sender.identifier &&
+    saved.party === sender.party &&
+    saved.actorKid === sender.kid &&
+    saved.purpose === sender.purpose &&
     sender.actions.length === 1 &&
-    sender.actions[0] === scope.operation
+    sender.actions[0] === saved.operation
   );
 }
