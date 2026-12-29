@@ -30,6 +30,7 @@ import {
 } from "../derive/rules.js";
 import { proofRequestPolicy } from "../derive/verification.js";
 import type { ProofSystem, StoredDerivedRequest } from "../derive/verifiers.js";
+import { JOINT_INPUT_ATTESTATION } from "../mechanisms/joint-attestation.js";
 import type { TrustStore } from "../mechanisms/trust.js";
 import { qualityCertificateSchema } from "../suites/reliance-certificate.js";
 import { type ContextItem, type GateContext, GateMemory, type RelianceProfile } from "./common.js";
@@ -60,6 +61,8 @@ export interface CurabilityInput {
 }
 
 const INCOME = "income.gross.monthly-series";
+/** The kind of the bank's statement that shows the salary credits. */
+const BALANCE = "deposit.balance";
 export const TRIAL_TASK = "urn:hypothetical:task";
 const NONCE = "urn:hypothetical:nonce";
 
@@ -123,8 +126,8 @@ class Curability {
     this.evidenced = !!(gate.resolver?.readsAnswers || gate.federation || gate.reputation);
     this.trust = answering(trust, "assessSource", this.optimistic);
     const { resolver, qualityCertificate: certificate } = gate;
-    // An accepted certificate makes up for how a product was recorded. It needs a resolver, and it
-    // is worth nothing once the principal has blocked the certifier.
+    // An accepted certificate makes up for how a product was recorded. It needs a resolver and an
+    // authorised certifier, and is worth nothing once the principal has blocked that certifier.
     const certifies =
       !!certificate &&
       !!resolver &&
@@ -132,7 +135,8 @@ class Curability {
         party: certificate.policy.certifier,
         at: input.at,
         question: `May the agent rely on ${certificate.policy.certifier} for dataset quality?`,
-      });
+      }) &&
+      this.recognised(certificate.policy.certifier, "dataset.quality", certificate.policy.dataset);
     const rules = Object.fromEntries(
       RULES_IN_FORCE.flatMap((key) => (gate[key] === undefined ? [] : [[key, gate[key]]])),
     ) as Pick<GateContext, (typeof RULES_IN_FORCE)[number]>;
@@ -157,6 +161,27 @@ class Curability {
 
   async passes(claimType: string): Promise<boolean> {
     return !!((await this.stated(claimType, { value: true })) ?? (await this.derived(claimType)));
+  }
+
+  /** Whether the principal's own rules accept a source. The gate asks nothing else of some. */
+  private recognised(source: Iri, claimType: string, subject: string | undefined): boolean {
+    const { outcome } = this.input.trust.assessSource({
+      evaluator: source,
+      source,
+      claimType,
+      ...(subject === undefined ? {} : { subject }),
+      at: this.input.at,
+    });
+    return outcome === "accepted" || (outcome === "unresolved" && subject === undefined);
+  }
+
+  /** Who may state a kind, as far as anybody has been named. */
+  private namedFor(kind: string): readonly Iri[] {
+    return (
+      this.gate.claimSources?.[kind] ??
+      this.gate.resolver?.sourcesNamedFor(kind, this.input.at) ??
+      this.trust.sourcesNamedFor(kind)
+    );
   }
 
   /** A source counts as accepted here unless the rules in force already say no. */
@@ -216,6 +241,11 @@ class Curability {
   ): Promise<Found> {
     this.spend(path.length + 1);
     if (path.includes(kind) || this.neverCorroborated(kind)) return undefined;
+    const payroll = this.payrollFor(kind);
+    if (payroll) {
+      if (scope && !scope.includes(payroll)) return undefined;
+      scope = [payroll];
+    }
     const rule = relianceRuleFor(this.gate.reliance, kind);
     const methods = rule?.methods.filter((method) => method !== "derived") ?? [];
     if (!rule || !methods.length) return undefined;
@@ -240,11 +270,7 @@ class Curability {
     const named = this.gate.claimSources?.[kind];
     // Anyone could come to be accepted, or be shown to be independent of another source.
     if (this.evidenced && !named && (!scope || needed?.corroboration)) return "unknown";
-    const known =
-      named ??
-      this.gate.resolver?.sourcesNamedFor(kind, this.input.at) ??
-      this.trust.sourcesNamedFor(kind);
-    const candidates = new Set([...(scope ?? []), ...known]);
+    const candidates = new Set([...(scope ?? []), ...this.namedFor(kind)]);
     const support = needed?.corroboration;
     if (support && candidates.size < support.sources) return undefined;
     this.spend(candidates.size);
@@ -307,14 +333,26 @@ class Curability {
       .slice(0, needed.sources);
   }
 
+  /** The one party that may state monthly income, where the profile configures it. */
+  private payrollFor(kind: string): Iri | undefined {
+    return kind === INCOME ? this.input.gate.incomeCorroboration?.payroll : undefined;
+  }
+
   /** Monthly income needs the configured payroll provider and bank, each with a known controller
-   * of its own. No statement can change who controls them. */
+   * of its own, and a bank whose record of the salary credits counts. No statement changes that. */
   private neverCorroborated(kind: string): boolean {
     const pair = this.input.gate.incomeCorroboration;
     if (!pair || kind !== INCOME) return false;
     const controllers = this.trust.data.controllers ?? {};
     const [payroll, bank] = [controllers[pair.payroll], controllers[pair.bank]];
-    return !payroll || !bank || payroll === bank;
+    return (
+      !payroll ||
+      !bank ||
+      payroll === bank ||
+      !relianceRuleFor(this.gate.reliance, BALANCE)?.methods.length ||
+      !this.recognised(pair.bank, "income.salary-credits", this.input.subject) ||
+      !this.trial().accepts(pair.bank, BALANCE, this.subject)
+    );
   }
 
   /** An answer by a rule: recomputed, on somebody's word, or with a proof. */
@@ -339,7 +377,9 @@ class Curability {
         !!this.input.gate.acceptedJoint?.some(
           (entry) =>
             entry.rule === rule.id &&
-            this.input.gate.jointProtocols?.has(entry.method) &&
+            // What the host installed has to be able to check a result.
+            typeof this.input.gate.jointProtocols?.get(entry.method)?.verifyOutcome ===
+              "function" &&
             (this.input.purpose === undefined || entry.purposes.includes(this.input.purpose)) &&
             this.contributorsFor(entry),
         );
@@ -347,22 +387,27 @@ class Curability {
     return unknown ? "unknown" : undefined;
   }
 
-  /** Whether enough parties may attest an input of a joint result, and that theirs is complete. */
+  /**
+   * Whether enough parties may attest an input of a joint result: the attestation itself, its item,
+   * and that it is complete.
+   */
   private contributorsFor({
     item,
     completeness,
     minimumContributors,
   }: NonNullable<GateContext["acceptedJoint"]>[number]): boolean {
-    const kinds = completeness === undefined ? [item] : [item, completeness];
-    const lists = kinds.flatMap((kind) => this.gate.claimSources?.[kind] ?? []);
-    // Without a list for a kind, a party that nobody has named yet could still be accepted.
-    const named = kinds.filter((kind) => this.gate.claimSources?.[kind]);
-    if (!named.length) return true;
-    const parties = new Set(lists);
+    const kinds = [
+      JOINT_INPUT_ATTESTATION,
+      item,
+      ...(completeness === undefined ? [] : [completeness]),
+    ];
+    // Without a list for any kind, a party that nobody has named yet could still be accepted.
+    if (this.evidenced && !kinds.some((kind) => this.gate.claimSources?.[kind])) return true;
+    const parties = new Set(kinds.flatMap((kind) => this.namedFor(kind)));
     this.spend(parties.size);
     const trial = this.trial();
     const accepted = [...parties].filter((party) =>
-      named.every((kind) => trial.accepts(party, kind, this.subject)),
+      kinds.every((kind) => trial.accepts(party, kind, this.subject)),
     );
     return accepted.length >= Math.max(1, minimumContributors);
   }
@@ -372,10 +417,13 @@ class Curability {
   private authors(kind: string): Iri[] {
     const needed = this.gate.reliance?.rules.find(({ claimType }) => claimType === kind);
     const controlled = needed?.corroboration?.independent ? this.trust.data.controllers : undefined;
+    const payroll = this.payrollFor(kind);
+    if (payroll) return [payroll];
     return [this.subject, ...Object.keys(controlled ?? {})];
   }
 
   private async admits(trial: Trial, answer: MadeUp): Promise<Found> {
+    if ((this.payrollFor(answer.claimType) ?? answer.issuer) !== answer.issuer) return undefined;
     await this.admit(trial, [answer]);
     return trial.memory.facts.has(answer.id) ? [answer] : undefined;
   }
@@ -432,10 +480,13 @@ class Curability {
 
   /** On the word of a source that the rule reads, or of a party accepted to attest the answer. */
   private async vouched(rule: DerivationRule): Promise<Found> {
+    const { purpose } = this.input;
     const words = [
       ...ruleSources(rule, this.gate.sourceAliases).map((by) => ["by-source", by] as const),
       ...(this.gate.attestedDerivers ?? []).flatMap((entry) =>
-        entry.rule === rule.id ? [["attested", entry.deriver] as const] : [],
+        entry.rule === rule.id && (purpose === undefined || entry.purposes.includes(purpose))
+          ? [["attested", entry.deriver] as const]
+          : [],
       ),
     ].filter(([assurance]) => rule.assurances.includes(assurance));
     if (!words.length) return undefined;

@@ -31,6 +31,7 @@ import {
 } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
+import { JOINT_INPUT_ATTESTATION } from "../src/mechanisms/joint-attestation.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
@@ -42,11 +43,11 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { presentFederation } from "../src/standins/federation.js";
 import { issueAgentRating } from "../src/standins/reputation.js";
 import { emptyState } from "../src/store/state.js";
-import { qualityCertificatePolicySchema } from "../src/suites/reliance-certificate.js";
 import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
 import { ReputationResolver } from "../src/suites/trust-reputation.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { type OwnListEntry, TrustResolver, type TrustRoot } from "../src/trust/resolver.js";
+import { ToyJointProtocol } from "./doubles/joint.js";
 import { ToyProofSystem } from "./doubles/proof.js";
 
 const AT = "2026-11-13T09:00:00.000Z";
@@ -544,6 +545,20 @@ it.each([
     "stale-data",
   ],
   [
+    "comes with a fit one, and has both a fit and a stale statement of another",
+    ["assessment", "income"],
+    ["assessment", "fit", "stale"],
+    "ask-more",
+    "stale-data",
+  ],
+  [
+    "comes with a fit one, and has a fit statement of another",
+    ["assessment", "income"],
+    ["assessment", "fit"],
+    "refuse",
+    "unsupported-term",
+  ],
+  [
     "covers every other needed kind",
     ["assessment", "income"],
     ["fit"],
@@ -568,8 +583,8 @@ it.each([
     { ...f.claim, terms },
     ...others.map((age) => ({
       ...f.claim,
-      id: "urn:test:income",
-      claimType: "income",
+      id: `urn:test:other:${age}`,
+      claimType: age === "assessment" ? age : "income",
       ...(age === "stale" ? { asOf: "2026-01-01T00:00:00.000Z" } : {}),
     })),
   ];
@@ -1042,6 +1057,11 @@ const CURABILITY: [string, boolean, (f: Fixture) => unknown][] = [
     false,
     (f) => attestedReaders(f, [ISSUER]),
   ],
+  [
+    "a party accepted for another purpose attests it from inputs that two rules read",
+    false,
+    (f) => attestedReaders(f, [ISSUER, STRANGER], "urn:test:other-purpose"),
+  ],
   ["it is a joint result, and no list says who may attest an input", true, (f) => jointOnly(f, {})],
   [
     "it is a joint result, and enough parties may attest an input",
@@ -1062,6 +1082,33 @@ const CURABILITY: [string, boolean, (f: Fixture) => unknown][] = [
     "it is a joint result, and too few parties may say that their input is complete",
     false,
     (f) => jointOnly(f, { [LETTER]: [ISSUER, STRANGER], [COMPLETE.claimType]: [ISSUER] }, true),
+  ],
+  [
+    "it is a joint result, and enough parties may say that their input is complete",
+    true,
+    (f) =>
+      jointOnly(
+        f,
+        { [LETTER]: [ISSUER, STRANGER], [COMPLETE.claimType]: [ISSUER, STRANGER] },
+        true,
+      ),
+  ],
+  [
+    "it is a joint result, and only one of the two holders may sign an attestation",
+    false,
+    (f) => {
+      jointOnly(f, { [LETTER]: [ISSUER, STRANGER] });
+      const { claimTypes } = trustRules(f).at(-1)!;
+      claimTypes.splice(claimTypes.indexOf(JOINT_INPUT_ATTESTATION), 1);
+    },
+  ],
+  [
+    "it is a joint result, and what is installed cannot check one",
+    false,
+    (f) => {
+      jointOnly(f, { [LETTER]: [ISSUER, STRANGER] });
+      Object.assign(f.gate, { jointProtocols: new Map([["urn:test:joint", {}]]) });
+    },
   ],
   [
     "it is shown by a query proof over credentials pinned for somebody else",
@@ -1261,22 +1308,29 @@ function twoReaders(f: Fixture, accepted: string[]) {
   trustRules(f).push({ ...trustRules(f)[0]!, id: "urn:test:second", source: STRANGER });
   Object.assign(f.sources, { [LETTER]: accepted });
 }
-function attestedReaders(f: Fixture, accepted: string[]) {
+function attestedReaders(f: Fixture, accepted: string[], purpose = PURPOSE) {
   twoReaders(f, accepted);
   const [outer, ...inner] = f.gate.rules!;
   Object.assign(f.gate, {
     rules: [{ ...outer!, assurances: ["attested"] }, ...inner],
-    attestedDerivers: attesting(PURPOSE, ISSUER).map((entry) => ({ ...entry, rule: outer!.id })),
+    attestedDerivers: attesting(purpose, ISSUER).map((entry) => ({ ...entry, rule: outer!.id })),
   });
   Object.assign(f.sources, { assessment: [ISSUER] });
 }
 /** Two contributors compute the assessment together. No session has been held yet. */
 function jointOnly(f: Fixture, sources: Record<string, string[]>, complete = false) {
   deriveOnly(f, { ...RECOMPUTED, assurances: ["joint"] });
-  trustRules(f).push({ ...trustRules(f)[0]!, id: "urn:test:second", source: STRANGER });
+  const [first] = trustRules(f);
+  first!.claimTypes.push(JOINT_INPUT_ATTESTATION);
+  trustRules(f).push({
+    ...first!,
+    id: "urn:test:second",
+    source: STRANGER,
+    claimTypes: [...first!.claimTypes],
+  });
   Object.assign(f.gate, {
     claimSources: { assessment: [], ...sources },
-    jointProtocols: new Map([["urn:test:joint", {}]]),
+    jointProtocols: new Map([["urn:test:joint", new ToyJointProtocol()]]),
     acceptedJoint: [
       {
         rule: RECOMPUTED.id,
@@ -1396,54 +1450,161 @@ it.each(
   expect(f.recorder.events().at(-1)?.outcome).toBe(asks ? "ask-more" : "refuse");
 });
 
+/** The certifier signs that the products which the sender passes on are recorded well. */
+async function certify(f: Fixture, certifier: string, key: Awaited<ReturnType<typeof testKey>>) {
+  const policy = {
+    references: {},
+    certifier,
+    source: "urn:test:subject",
+    dataset: "urn:test:dataset",
+    category: "residential",
+    policy: "urn:test:quality-policy",
+  };
+  const reference = "urn:test:quality-certificate";
+  const signed = await signStatement(key, "awp-quality-certificate+jws", {
+    type: "QualityCertificate",
+    id: reference,
+    issuer: certifier,
+    source: policy.source,
+    dataset: policy.dataset,
+    category: policy.category,
+    policy: policy.policy,
+    claimType: "mortgage.product",
+    quality: { accurate: true, current: true, complete: true },
+    validFrom: AT,
+    validUntil: "2026-12-01T00:00:00.000Z",
+  });
+  Object.assign(f.gate, {
+    qualityCertificate: { policy, reference, resolver: { resolve: async () => signed } },
+  });
+  return { policy };
+}
+
 it("asks for a product that a quality certificate could cover, from an accepted source only", async () => {
   const kind = "mortgage.product";
-  const f = await fixture([kind]);
+  const certifier = "https://certifier.example/";
+  const certifierKey = await testKey(certifier);
+  const f = await fixture([kind], false, [], undefined, {
+    id: certifier,
+    key: certifierKey,
+    claim: "dataset.quality",
+  });
   const asks = () => f.inbound.curable(kind, "urn:test:subject", PURPOSE);
   expect(await asks()).toBe(true);
   Object.assign(f.gate.reliance!.rules[0]!, { methods: [] });
   expect(await asks()).toBe(false);
-  const certifier = "urn:test:certifier";
-  const policy = qualityCertificatePolicySchema.parse({
-    references: {},
-    certifier,
-    source: ISSUER,
-    dataset: "urn:test:dataset",
-    category: "urn:test:category",
-    policy: "urn:test:quality-policy",
-  });
-  Object.assign(f.gate, {
-    qualityCertificate: { policy, reference: "urn:test:certificate", resolver: {} },
-  });
+  const { policy } = await certify(f, certifier, certifierKey);
   expect(await asks()).toBe(true);
-  // A certificate from a blocked certifier exempts nothing.
+  expect(await f.inbound.curable(kind, undefined, PURPOSE)).toBe(true);
+  // Such a statement does pass.
+  const product = {
+    ...f.claim,
+    qualityDataset: policy.dataset,
+    productCategory: policy.category,
+  };
+  const passing = await fixture([kind], false, [], undefined, {
+    id: certifier,
+    key: certifierKey,
+    claim: "dataset.quality",
+  });
+  Object.assign(passing.gate.reliance!.rules[0]!, { methods: [] });
+  await certify(passing, certifier, certifierKey);
+  const admitted = await messageAdmission(passing, [await signClaim(f.key, product)]);
+  expect(admitted).toMatchObject({ ok: true });
+  // A certificate from a blocked certifier exempts nothing, and neither does one from a certifier
+  // that may not speak for this dataset.
   const ownList: OwnListEntry[] = [{ party: certifier, tasks: [], block: true }];
   const { resolver } = f.gate;
   Object.assign(f.gate, { resolver: resolverOf(f, { ownList }) });
   expect(await asks()).toBe(false);
+  Object.assign(f.gate, { resolver });
+  const authority = trustRules(f).at(-1)!;
+  for (const change of [
+    { claimTypes: ["agent.reputation"] },
+    { subjects: ["urn:test:other-dataset"] },
+  ]) {
+    const { claimTypes, subjects } = authority;
+    Object.assign(authority, change);
+    expect(await asks()).toBe(false);
+    expect(await f.inbound.curable(kind, undefined, PURPOSE)).toBe(false);
+    Object.assign(authority, { claimTypes, subjects });
+  }
   // Without a resolver the gate cannot look for that block, and accepts no certificate.
   Object.assign(f.gate, { resolver: undefined });
   expect(await asks()).toBe(false);
   Object.assign(f.gate, { resolver });
+  expect(await asks()).toBe(true);
   Object.assign(f.sources, { [kind]: [STRANGER] });
   expect(await asks()).toBe(false);
 });
 
-it("asks for monthly income only while the payroll provider and the bank have controllers of their own", async () => {
+const NO_CHANGE = () => {};
+it.each<[string, boolean, (f: Fixture) => unknown]>([
+  ["both have a controller of their own", true, NO_CHANGE],
+  [
+    "both have the same controller",
+    false,
+    (f) => Object.assign(f.trust.data, { controllers: { [ISSUER]: "urn:c", [STRANGER]: "urn:c" } }),
+  ],
+  [
+    "the controller of the bank is not known",
+    false,
+    (f) => Object.assign(f.trust.data, { controllers: { [ISSUER]: "urn:c" } }),
+  ],
+  ["no controller is known", false, (f) => Object.assign(f.trust.data, { controllers: undefined })],
+  [
+    "the profile accepts no statement of a balance",
+    false,
+    (f) =>
+      Object.assign(f.gate.reliance!, {
+        rules: f.gate.reliance!.rules.filter(({ claimType }) => claimType !== "deposit.balance"),
+      }),
+  ],
+  ...["deposit.balance", "income.salary-credits"].map(
+    (kind): [string, boolean, (f: Fixture) => unknown] => [
+      `the bank may not state ${kind}`,
+      false,
+      (f) => {
+        const { claimTypes } = trustRules(f).at(-1)!;
+        claimTypes.splice(claimTypes.indexOf(kind), 1);
+      },
+    ],
+  ),
+  [
+    "a list of accepted sources leaves the bank out",
+    false,
+    (f) => Object.assign(f.sources, { "deposit.balance": [ISSUER] }),
+  ],
+  [
+    "another source may state the income, and the payroll provider may not",
+    false,
+    (f) => {
+      Object.assign(f.sources, { "income.gross.monthly-series": [STRANGER] });
+      trustRules(f).at(-1)!.claimTypes.push("income.gross.monthly-series");
+    },
+  ],
+])("asks for monthly income only while the payroll provider and the bank can corroborate it: %s", async (_, asks, change) => {
   const kind = "income.gross.monthly-series";
   const f = await fixture([kind]);
   Object.assign(f.sources, { [kind]: [ISSUER] });
-  const incomeCorroboration = { receivers: [], payroll: ISSUER, bank: STRANGER, tolerance: 1 };
-  Object.assign(f.gate, { incomeCorroboration });
-  for (const [controllers, asks] of [
-    [{ [ISSUER]: "urn:c", [STRANGER]: "urn:d" }, true],
-    [{ [ISSUER]: "urn:c", [STRANGER]: "urn:c" }, false],
-    [{ [ISSUER]: "urn:c" }, false],
-    [undefined, false],
-  ] as const) {
-    Object.assign(f.trust.data, { controllers });
-    expect(await f.inbound.curable(kind, "urn:test:subject", PURPOSE)).toBe(asks);
-  }
+  Object.assign(f.gate, {
+    incomeCorroboration: { receivers: [], payroll: ISSUER, bank: STRANGER, tolerance: 1 },
+  });
+  Object.assign(f.trust.data, { controllers: { [ISSUER]: "urn:c", [STRANGER]: "urn:d" } });
+  trustRules(f).push({
+    ...trustRules(f)[0]!,
+    id: "urn:test:bank",
+    source: STRANGER,
+    claimTypes: ["deposit.balance", "income.salary-credits"],
+  });
+  (f.gate.reliance!.rules as RelianceRule[]).push({
+    ...f.gate.reliance!.rules[0]!,
+    id: "urn:test:balance",
+    claimType: "deposit.balance",
+  });
+  change(f);
+  expect(await f.inbound.curable(kind, "urn:test:subject", PURPOSE)).toBe(asks);
+  expect(await f.inbound.curable(kind, undefined, PURPOSE)).toBe(asks);
 });
 
 it("bounds the work of the question, and asks where the answer lies beyond it", async () => {
@@ -2155,7 +2316,8 @@ it.each([
 
   if (admission === "legacy") {
     ownList.push({ party, tasks: [], block: true });
-    await expectMissingProvenance({ ...f, inbound });
+    // While the bank is blocked, no income statement could be corroborated.
+    await expectMissingProvenance({ ...f, inbound }, false);
     ownList.pop();
     expect(await messageAdmission({ ...f, inbound }, [payroll, deposit])).toMatchObject({
       ok: true,
@@ -2539,31 +2701,7 @@ it.each([
     await reputation.present([rating], AT, () => {});
     Object.assign(f.gate, { resolver: reputation });
   } else {
-    const policy = {
-      references: {},
-      certifier: party,
-      source: "urn:test:subject",
-      dataset: "urn:test:dataset",
-      category: "residential",
-      policy: "urn:test:quality-policy",
-    };
-    const reference = "urn:test:quality-certificate";
-    const signed = await signStatement(serviceKey, "awp-quality-certificate+jws", {
-      type: "QualityCertificate",
-      id: reference,
-      issuer: party,
-      source: policy.source,
-      dataset: policy.dataset,
-      category: policy.category,
-      policy: policy.policy,
-      claimType,
-      quality: { accurate: true, current: true, complete: true },
-      validFrom: AT,
-      validUntil: "2026-12-01T00:00:00.000Z",
-    });
-    Object.assign(f.gate, {
-      qualityCertificate: { policy, reference, resolver: { resolve: async () => signed } },
-    });
+    const { policy } = await certify(f, party, serviceKey);
     Object.assign(f.claim, { qualityDataset: policy.dataset, productCategory: policy.category });
   }
   if (certificate) {

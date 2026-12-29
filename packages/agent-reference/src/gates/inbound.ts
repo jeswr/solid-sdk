@@ -5156,7 +5156,11 @@ export class Admission {
         // A failed kind keeps its CORE-IN-20 reason, while the same challenge also
         // names every other uncovered kind rather than concealing omissions.
         const { missing, blocked } = this.missingClaims(required, task, subject, need);
-        if (refusedByTerms(missing)) break;
+        if (refusedByTerms(missing)) {
+          if (missing.length) break;
+          // Everything is covered. A failure that a new statement cures still comes first.
+          if (reason === "unsupported-term") continue;
+        }
         const other = missing.filter((kind) => kind !== claimType);
         if (other.length || unreadable.size) {
           for (const kind of other) detail += ` ${this.coverageRequest(kind, blocked.get(kind))}`;
