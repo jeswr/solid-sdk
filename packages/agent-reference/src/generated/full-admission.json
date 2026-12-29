@@ -1448,6 +1448,18 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#ConfigurationHoldReplayShape",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#ConfigurationHoldReplayShape",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp#ConfigurationHoldIntentShape",
     "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
   },

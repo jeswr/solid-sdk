@@ -7,6 +7,7 @@ import type { ByteMessage, HttpExchange } from "../bindings/bytes.js";
 import { CarriageError } from "../bindings/bytes.js";
 import { readEmail } from "../bindings/email.js";
 import { footerText, footerVariant } from "../bindings/email-footer.js";
+import { MAX_EMAIL_CARRIAGE_BYTES } from "../bindings/email-mime.js";
 import {
   type ChannelToken,
   type FictionalAuthorizationServer,
@@ -14,7 +15,7 @@ import {
   readMcpResult,
 } from "../bindings/mcp.js";
 import { digestBytes, digestOf } from "../core/canonical.js";
-import { DEFAULT_LIMITS } from "../core/limits.js";
+import { BoundsError, DEFAULT_LIMITS } from "../core/limits.js";
 import { validateMessage } from "../core/schema.js";
 import type { AnyMessage } from "../core/types.js";
 import type { InboundGate, IntegrityResult } from "../gates/inbound.js";
@@ -22,7 +23,13 @@ import { type SigningKey, verifyCompact } from "../mechanisms/jws.js";
 import { MessageNode } from "../model/message-nodes.js";
 import { configurationById } from "../profile/configurations.js";
 import { peekWire } from "../trace/packet.js";
-import { carriageWire } from "../wire/carriage.js";
+import {
+  carriageWire,
+  DOCUMENT_MEDIA_TYPE,
+  LEGACY_MEDIA_TYPE,
+  MAX_DOCUMENT_PACKET_BYTES,
+} from "../wire/carriage.js";
+import { MAX_CARRIER_BYTES } from "../wire/carrier-envelope.js";
 import {
   documentConfiguration,
   isMessagePacket,
@@ -35,18 +42,28 @@ export interface CarriageNotice {
   readonly fault?: string;
 }
 
-export interface CarriageDelivery {
-  readonly carriage: "email" | "a2a-request" | "a2a-result" | "mcp-request" | "mcp-result";
-  readonly frame: ByteMessage | HttpExchange;
+export type CarriageDelivery = (
+  | { readonly carriage: "email"; readonly frame: ByteMessage }
+  | {
+      readonly carriage: "a2a-request" | "a2a-result" | "mcp-request" | "mcp-result";
+      readonly frame: HttpExchange;
+    }
+) & {
   readonly server?: FictionalAuthorizationServer;
   readonly token?: ChannelToken;
   readonly notices?: readonly (string | CarriageNotice)[];
   /** Scenario provenance stays outside the frame and affects only the transport record. */
   readonly injectedA2aFault?: "a2a-text-part-instruction" | "a2a-task-state-lies";
   readonly injectedMcpFault?: "mcp-error-on-signed-reply";
-}
+};
 const isDelivery = (value: unknown): value is CarriageDelivery =>
   !!value && typeof value === "object" && "carriage" in value && "frame" in value;
+
+function outerCarriage({ carriage, frame }: CarriageDelivery) {
+  return carriage === "email"
+    ? { bytes: frame?.bytes, limit: MAX_EMAIL_CARRIAGE_BYTES }
+    : { bytes: frame?.body, limit: MAX_CARRIER_BYTES };
+}
 
 function display(value: unknown, name: (id: string | undefined) => string): unknown {
   if (typeof value === "string")
@@ -131,7 +148,11 @@ export async function receiveCarriage(
   name: (id: string | undefined) => string,
   accept: (wire: unknown, checked?: IntegrityResult) => Promise<StepResult>,
   rate: {
-    preflight: (wire: unknown) => Promise<StepResult | undefined>;
+    oversized: (frame: ByteMessage | HttpExchange, digest: string | undefined) => StepResult;
+    preflight: (
+      wire: unknown,
+      frameDigest?: () => string | undefined,
+    ) => Promise<StepResult | undefined>;
     check: (wire: unknown) => Promise<IntegrityResult>;
     refuse: (wire: unknown) => StepResult;
     carriageRefused: () => void;
@@ -142,21 +163,32 @@ export async function receiveCarriage(
     !(input && typeof input === "object" && "bytes" in input && "mediaType" in input)
   )
     return (await rate.preflight(input)) ?? accept(input);
+  const frameDigest = () => {
+    const bytes = isDelivery(input) ? outerCarriage(input).bytes : (input as ByteMessage).bytes;
+    return (typeof bytes === "string" || bytes instanceof Uint8Array) &&
+      bytes.length <= DEFAULT_LIMITS.maxEnvelopeBytes
+      ? digestBytes(bytes)
+      : undefined;
+  };
+  const oversized = () =>
+    rate.oversized(isDelivery(input) ? input.frame : (input as ByteMessage), frameDigest());
   let wire: unknown;
+  let frame: ByteMessage | undefined;
   let readable: string | undefined;
   let checked: IntegrityResult | undefined;
   try {
     const notices: CarriageNotice[] = [];
     let hasDescriptionHint = false;
-    if (!isDelivery(input))
-      wire = carriageWire(input as ByteMessage, meta.directHttp !== undefined);
+    if (!isDelivery(input)) frame = input as ByteMessage;
     else {
+      const { bytes, limit } = outerCarriage(input);
+      if (bytes?.byteLength > limit) return oversized();
       for (const notice of input.notices ?? [])
         notices.push(typeof notice === "string" ? { caption: notice } : notice);
       switch (input.carriage) {
         case "email": {
-          const recovered = readEmail(input.frame as ByteMessage);
-          wire = carriageWire(recovered.message);
+          const recovered = readEmail(input.frame);
+          frame = recovered.message;
           readable = recovered.readable;
           hasDescriptionHint = recovered.description !== undefined;
           break;
@@ -164,10 +196,10 @@ export async function receiveCarriage(
         case "a2a-request":
         case "a2a-result": {
           const recovered = readA2a(
-            input.frame as HttpExchange,
+            input.frame,
             input.injectedA2aFault === "a2a-text-part-instruction",
           );
-          wire = carriageWire(recovered.message);
+          frame = recovered.message;
           for (const caption of recovered.dropped)
             notices.push({
               caption,
@@ -185,18 +217,18 @@ export async function receiveCarriage(
         }
         case "mcp-request": {
           if (!input.server) throw new CarriageError("malformed", "The tool server is missing.");
-          const recovered = readMcpRequest(input.frame as HttpExchange, input.server);
+          const recovered = readMcpRequest(input.frame, input.server);
           if (!recovered.message)
             throw new CarriageError(
               "no-structured-content",
               "This tool call contains no signed message.",
             );
-          wire = carriageWire(recovered.message);
+          frame = recovered.message;
           break;
         }
         case "mcp-result": {
-          const recovered = readMcpResult(input.frame as HttpExchange, input.token);
-          wire = carriageWire(recovered.message);
+          const recovered = readMcpResult(input.frame, input.token);
+          frame = recovered.message;
           if (recovered.isError)
             notices.push({
               caption:
@@ -207,7 +239,17 @@ export async function receiveCarriage(
         }
       }
     }
-    const refused = await rate.preflight(wire);
+    if (frame) {
+      if (
+        (frame.mediaType === LEGACY_MEDIA_TYPE &&
+          frame.bytes?.byteLength > DEFAULT_LIMITS.maxEnvelopeBytes) ||
+        (frame.mediaType === DOCUMENT_MEDIA_TYPE &&
+          frame.bytes?.byteLength > MAX_DOCUMENT_PACKET_BYTES)
+      )
+        return oversized();
+      wire = carriageWire(frame, !isDelivery(input) && meta.directHttp !== undefined);
+    }
+    const refused = await rate.preflight(wire, frameDigest);
     if (refused) return refused;
     if (readable !== undefined) {
       checked = await rate.check(wire);
@@ -238,22 +280,16 @@ export async function receiveCarriage(
       gate.emit({ part: "transport", kind: "record", caption, ...(fault ? { fault } : {}) });
   } catch (error) {
     const reason = error instanceof CarriageError ? error.reason : "malformed";
-    const frame = isDelivery(input) ? input.frame : input;
-    const bytes =
-      frame && typeof frame === "object"
-        ? "bytes" in frame
-          ? frame.bytes
-          : "body" in frame
-            ? frame.body
-            : undefined
-        : undefined;
-    const digest =
-      (typeof bytes === "string" || bytes instanceof Uint8Array) &&
-      bytes.length <= DEFAULT_LIMITS.maxEnvelopeBytes
-        ? digestBytes(bytes)
-        : undefined;
+    if (
+      reason === "bounds-exceeded" ||
+      (error instanceof BoundsError &&
+        (error.code === "too-large" ||
+          error.code === "string-too-long" ||
+          (error.code === "array-too-long" && frame?.mediaType === DOCUMENT_MEDIA_TYPE)))
+    )
+      return oversized();
     const admission = gate.arrive(wire, meta.binding, checked?.message ?? peekWire(wire), {
-      frame: digest,
+      frame: frameDigest(),
       verified: checked?.ok ? digestOf(checked.message) : undefined,
     });
     admission.failIntegrity(reason, "The carriage was refused before reaching the core.");

@@ -226,6 +226,24 @@ awp:rejectionDropped a rdf:Property;
     rdfs:domain rdfs:Resource;
     rdfs:range xsd:integer.
 
+awp:rejectionFirstAt a rdf:Property;
+    rdfs:label "First rejection time";
+    rdfs:comment "When the first message covered by this record was refused.";
+    rdfs:domain awp:RejectionRecord;
+    rdfs:range xsd:dateTime.
+
+awp:rejectionLastAt a rdf:Property;
+    rdfs:label "Last rejection time";
+    rdfs:comment "When the last message covered by this record was refused.";
+    rdfs:domain awp:RejectionRecord;
+    rdfs:range xsd:dateTime.
+
+awp:rejectionSizeCount a rdf:Property;
+    rdfs:label "Oversized message count";
+    rdfs:comment "The number of messages in the counted run that exceeded a size limit.";
+    rdfs:domain awp:RejectionRecord;
+    rdfs:range xsd:integer.
+
 awp:rejectionRefusals a rdf:Property;
     rdfs:label "Retained rejection details";
     rdfs:comment "The retained details of the rejected messages, in order.";
@@ -1314,6 +1332,11 @@ awp:configurationHoldSettlement a rdf:Property;
     rdfs:label "Configuration hold for settlement ingress";
     rdfs:comment "The held message resumes through the host-only settlement gate.";
     rdfs:domain awp:ConfigurationHold; rdfs:range xsd:boolean .
+
+awp:configurationHoldReplay a rdf:Property;
+    rdfs:label "Held settlement replay";
+    rdfs:comment "The sender-scoped key and verified delivery identity for a denied settlement receipt.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range rdfs:Resource .
 
 awp:configurationHoldIntent a rdf:Property;
     rdfs:label "Configuration approval intent";

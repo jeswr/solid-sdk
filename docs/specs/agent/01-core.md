@@ -912,8 +912,7 @@ The draft number stays at 0.7 until the configurations that name this document
 
 ## Revisions of 28 December 2026
 
-These changes bind a configuration published after them (CORE-L-15). On 29 December 2026 the
-reference engine is known not to meet CORE-M-12 as revised here.
+These changes bind a configuration published after them (CORE-L-15).
 
 - CORE-E-11 lets a stopped agent end access that it gave itself, and nothing else. CORE-E-4
   points to it.

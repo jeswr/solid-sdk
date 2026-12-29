@@ -656,6 +656,7 @@ interface ConfigurationIngress {
   readonly admission: Admission;
   readonly meta: ReceiveMetadata;
   readonly settlement?: true;
+  readonly settlementReplay?: ConfigurationHold["settlementReplay"];
   /** The replay entry a refusal is saved under, so that a retry gets the same answer. */
   readonly replay?: Omit<SeenEntry, "disposition" | "responses">;
 }
@@ -746,8 +747,11 @@ export interface StepResult {
   readonly conversation?: Iri;
   readonly phase?: string;
   readonly outbound: readonly OutboundMessage[];
-  /** A refusal for the rate alone, before the message was judged: from this time the same
-   * message can be judged. A caller must not keep the refusal as the message's verdict. */
+  /** Present only when a sender or peer rate limit prevented evaluation. Retry the same
+   * message later instead of keeping this refusal as its verdict. */
+  readonly rateRefused?: true;
+  /** Time by which the messages now counted will have left the window.
+   * The message can be judged from then on, and perhaps sooner. */
   readonly retryAfter?: string;
   readonly pendingApproval?: { readonly actionDigest: string; readonly intent: ActionIntent };
   readonly decisions: readonly AuthorisationDecision[];
@@ -878,11 +882,19 @@ function interactionOperation(msg: AnyMessage): OperationRef | undefined {
 }
 
 export class RejectError extends Error {
+  declare readonly rateRefused?: true;
+  declare readonly retryAfter?: string;
+
   constructor(
     readonly reason: ReasonCode,
     readonly detail: string,
+    rate?: Pick<StepResult, "rateRefused" | "retryAfter">,
   ) {
     super(`${reason}: ${detail}`);
+    if (rate?.rateRefused) {
+      this.rateRefused = rate.rateRefused;
+      this.retryAfter = rate.retryAfter;
+    }
     this.name = "RejectError";
   }
 }
@@ -1086,8 +1098,13 @@ export class AgentRuntime {
   private savedPending: Readonly<Record<string, PendingAction>> | undefined;
   private savedConfigurationHolds: RuntimeState["configurationHolds"];
   private inboundCheckpointPending = false;
-  private pendingRateRefusals = 0;
-  private rateRefusalDetails: { wireDigest: string | null; at: string }[] = [];
+  private pendingRateRefusals?: {
+    count: number;
+    firstAt: string;
+    lastAt: string;
+    sizeCount: number;
+    details: { wireDigest: string; at: string }[];
+  };
   private notificationWork: Promise<StepResult> | undefined;
   /** The pilot configuration of the exchange the gates are checking now. */
   private carriage: string | undefined;
@@ -2992,12 +3009,54 @@ export class AgentRuntime {
     this.inboundCheckpointPending = true;
   }
 
+  private refuseOversized(
+    wire: unknown,
+    gate: InboundGate,
+    binding: string | undefined,
+    bucket: "unattributed" | "unsigned",
+    detail: string,
+    frameDigest?: string,
+  ): StepResult {
+    // An oversized proof cannot establish a sender. Charge the same shared bucket
+    // as a failed proof, even when the size refusal takes priority over a full window.
+    if (!this.chargeShared(bucket)) {
+      this.countRateRefusal(frameDigest, true);
+      return this.result("rejected", { reason: "bounds-exceeded", detail, outbound: [] });
+    }
+    const admission = gate.arrive(wire, binding, undefined, { frame: frameDigest });
+    admission.failIntegrity("bounds-exceeded", detail);
+    admission.refuse("bounds-exceeded", detail);
+    gate.leave();
+    this.record({ type: "rejection", reason: "bounds-exceeded", detail, at: this.now() });
+    this.persist();
+    return this.result("rejected", { reason: "bounds-exceeded", detail, outbound: [] });
+  }
+
   private async preflightSender(
     wire: unknown,
-    replay?: SeenEntry,
-    digest?: string,
+    gate: InboundGate,
+    binding: string | undefined,
+    options: {
+      replay?: SeenEntry;
+      digest?: string;
+      held?: ConfigurationHold;
+      frameDigest?: () => string | undefined;
+    } = {},
   ): Promise<StepResult | undefined> {
-    const refuse = () => this.refuseSenderRate(digest ?? this.inbound.replayDigest(wire));
+    const { replay, digest, held } = options;
+    const bounds = gate.wireBounds(wire);
+    if (bounds?.reason === "bounds-exceeded") {
+      const bucket = gate.senderHint(wire).signed ? "unattributed" : "unsigned";
+      return this.refuseOversized(
+        wire,
+        gate,
+        binding,
+        bucket,
+        bounds.detail,
+        options.frameDigest?.(),
+      );
+    }
+    const refuse = () => this.refuseSenderRate(digest ?? this.inbound.replayDigest(wire), held);
     if (replay) return this.chargeDuplicate(replay.senderKid) ? undefined : refuse();
     const { signed, kid } = this.inbound.senderHint(wire);
     if (!signed) return this.chargeShared("unsigned") ? undefined : refuse();
@@ -3309,14 +3368,19 @@ export class AgentRuntime {
     return outbound;
   }
 
-  private chargeSender(message: AnyMessage, kid?: string, replayId?: Iri): boolean {
-    const keys = this.replayKeys(message, !!kid);
-    if (replayId === keys.id || replayId === keys.refused) return true; // Charged at preflight.
-    if (
-      this.liveMessageReplay(message, !!kid, this.clock().getTime()) ||
-      (message.kind === "accept" && this.ownOffer(message) && this.settlement(message.id))
-    )
-      return this.chargeDuplicate(kid);
+  private chargeSender(message: AnyMessage | undefined, kid?: string, replayId?: Iri): boolean {
+    if (message) {
+      const keys = this.replayKeys(message, !!kid);
+      if (replayId === keys.id || replayId === keys.refused) return true; // Charged at preflight.
+      if (
+        this.liveMessageReplay(message, !!kid, this.clock().getTime()) ||
+        (message.kind === "accept" && this.ownOffer(message) && this.settlement(message.id))
+      ) {
+        // Preflight reserved the last unsigned slot before the message id was known.
+        if (!kid) this.state.senderWindows?.unsigned?.pop();
+        return this.chargeDuplicate(kid);
+      }
+    }
     return !kid || this.chargeVerifiedSender(kid, "key:", this.limits.maxMessagesPerSenderWindow);
   }
 
@@ -3395,16 +3459,40 @@ export class AgentRuntime {
     return signed ? { ...checked, unverified: true } : checked;
   }
 
-  private refuseSenderRate(wireDigest: string | undefined): StepResult {
-    this.inbound.rateRefused(this.presentationSink);
-    this.pendingRateRefusals = Math.min(this.pendingRateRefusals + 1, Number.MAX_SAFE_INTEGER);
-    if (this.rateRefusalDetails.length === MAX_RATE_REFUSAL_DETAILS)
-      this.rateRefusalDetails.shift();
-    this.rateRefusalDetails.push({ wireDigest: wireDigest ?? null, at: this.now() });
+  private countRateRefusal(wireDigest: string | undefined, oversized = false): void {
+    const at = this.now();
+    this.pendingRateRefusals ??= {
+      count: 0,
+      firstAt: at,
+      lastAt: at,
+      sizeCount: 0,
+      details: [],
+    };
+    const pending = this.pendingRateRefusals;
+    pending.count = Math.min(pending.count + 1, Number.MAX_SAFE_INTEGER);
+    pending.lastAt = at;
+    if (oversized) pending.sizeCount = Math.min(pending.sizeCount + 1, pending.count);
+    if (wireDigest) {
+      if (pending.details.length === MAX_RATE_REFUSAL_DETAILS) pending.details.shift();
+      pending.details.push({ wireDigest, at });
+    }
     this.inboundCheckpointPending = true;
+  }
+
+  private refuseSenderRate(wireDigest: string | undefined, held?: ConfigurationHold): StepResult {
+    // A recorded answer gets its own decision on the held subject in finishHold.
+    if (!held) {
+      this.inbound.rateRefused(this.presentationSink);
+      this.countRateRefusal(wireDigest);
+    }
     // Every message now counted has left the window by then.
     const retryAfter = new Date(this.clock().getTime() + this.limits.senderWindowMs).toISOString();
-    return this.result("rejected", { reason: "bounds-exceeded", retryAfter, outbound: [] });
+    return this.result("rejected", {
+      reason: "bounds-exceeded",
+      rateRefused: true,
+      retryAfter,
+      outbound: [],
+    });
   }
 
   /**
@@ -3801,6 +3889,8 @@ export class AgentRuntime {
     const result = await this.queueSettlementMessage(wire);
     if ("disposition" in result) {
       if (result.disposition === "duplicate") return result;
+      if (result.reason === "bounds-exceeded")
+        throw new RejectError("bounds-exceeded", "bounds-exceeded", result);
       const reason =
         result.disposition === "pending-approval"
           ? "approval-required"
@@ -3815,7 +3905,12 @@ export class AgentRuntime {
       const evaluation: { refused?: () => void } = {};
       try {
         const result = await this.admitSettlementMessageInner(wire, decision, evaluation);
-        if ("disposition" in result && result.disposition === "rejected") {
+        // Preflight handles size refusals itself and defers flood counts to the next checkpoint.
+        if (
+          "disposition" in result &&
+          result.disposition === "rejected" &&
+          result.reason !== "bounds-exceeded"
+        ) {
           evaluation.refused?.();
           this.persist();
         }
@@ -3823,7 +3918,7 @@ export class AgentRuntime {
       } catch (error) {
         if (error instanceof RejectError || error instanceof SettlementError)
           evaluation.refused?.();
-        if (!(error instanceof RejectError && error.reason === "bounds-exceeded")) this.persist();
+        this.persist();
         throw error;
       }
     });
@@ -3832,6 +3927,37 @@ export class AgentRuntime {
       () => undefined,
     );
     return admitted;
+  }
+
+  private async settlementReplayIdentity(
+    wire: WireMessage,
+    { message, signedBy }: Extract<IntegrityResult, { ok: true }>,
+  ) {
+    const documentDigest = await this.admittedDocumentDigest(message, wire);
+    return {
+      key: this.replayKeys(message, !!signedBy).refused,
+      entry: {
+        digest: digestOf(message),
+        ...(documentDigest ? { documentDigest } : {}),
+        ...(signedBy ? { senderKid: signedBy.kid } : {}),
+        expiresAt: message.expiresAt,
+        conversation: message.conversation,
+        disposition: "rejected" as const,
+        responses: [],
+      },
+    };
+  }
+
+  private async recoverSettlementReplay(hold: ConfigurationHold) {
+    // Older snapshots retained only the wire. Verify it without a second sender charge.
+    const checked = await this.inbound.verifyIntegrity(
+      hold.wire,
+      { binding: hold.binding },
+      () => false,
+    );
+    if (!checked.ok || checked.message.id !== hold.messageId) return undefined;
+    const replay = await this.settlementReplayIdentity(hold.wire, checked);
+    return replay.entry.digest === hold.intent.parameters.message ? replay : undefined;
   }
 
   private async admitSettlementMessageInner(
@@ -3851,19 +3977,17 @@ export class AgentRuntime {
       agreementTerms: () => ({ purpose: "urn:purpose:valuation" }),
       configurationFloor: (msg) => this.configurationFloor(msg),
     });
-    if (await this.preflightSender(wire))
-      throw new RejectError("bounds-exceeded", "bounds-exceeded");
+    const held = decision?.held;
+    const refused = await this.preflightSender(wire, gate, "direct-local/0.1", { held });
+    if (refused) return refused;
     const checked = await this.checkInboundIntegrity(
       gate,
       wire,
       { binding: "direct-local/0.1" },
       () => false,
     );
-    if (!checked.ok && checked.rateRefused) {
-      this.refuseSenderRate(this.inbound.replayDigest(wire));
-      throw new RejectError("bounds-exceeded", "bounds-exceeded");
-    }
-    const held = decision?.held;
+    if (!checked.ok && checked.rateRefused)
+      return this.refuseSenderRate(this.inbound.replayDigest(wire), held);
     const admission = gate.arrive(wire, "direct-local/0.1", checked.message, {
       messageId: held?.messageId,
       verified: checked.ok
@@ -3880,14 +4004,8 @@ export class AgentRuntime {
     }
     const message = checked.message;
     const now = this.clock().getTime();
-    const documentDigest = await this.admittedDocumentDigest(message, wire);
-    const replay = {
-      digest: digestOf(message),
-      ...(documentDigest ? { documentDigest } : {}),
-      ...(checked.signedBy ? { senderKid: checked.signedBy.kid } : {}),
-      expiresAt: message.expiresAt,
-      conversation: message.conversation,
-    };
+    const settlementReplay = await this.settlementReplayIdentity(wire, checked);
+    const replay = settlementReplay.entry;
     const seen = this.liveMessageReplay(message, !!checked.signedBy, now);
     if (seen) {
       // An identical retry is not evaluated again, so it gets no verdict and no outcome.
@@ -3920,21 +4038,23 @@ export class AgentRuntime {
     )
       throw new SettlementError("evidence-invalid");
     this.pruneSeen(now);
-    if (Object.keys(this.state.seen).length >= this.limits.maxSeenMessages) {
+    if (this.replaySetFull()) {
       const detail = "replay set is full; refusing new input";
       admission.failIntegrity("capacity", detail);
       admission.refuse("capacity", detail);
       throw new RejectError("capacity", detail);
     }
-    if (this.keepsRecordByPolicy() && decision?.approve === false) gate.awaitChange();
+    if (
+      !decision &&
+      Object.values(this.state.configurationHolds ?? {}).some(
+        (hold) => hold.messageId === message.id && hold.intent.parameters.message === replay.digest,
+      )
+    )
+      gate.awaitChange();
     admission.passIntegrity(checked);
     // CORE-IN-2a: whatever refuses the message from here on, a retry of it is a duplicate.
     const saveRefusal = () => {
-      this.state.seen[this.replayKeys(message, !!checked.signedBy).refused] = {
-        ...replay,
-        disposition: "rejected",
-        responses: [],
-      };
+      this.state.seen[settlementReplay.key] = settlementReplay.entry;
     };
     if (!held) evaluation.refused = saveRefusal;
     const senderBlocked = checked.signedBy
@@ -3949,7 +4069,13 @@ export class AgentRuntime {
       digestOf(message),
       wire,
       checked.signedBy,
-      { gate, admission, meta: { binding: "direct-local/0.1" }, settlement: true },
+      {
+        gate,
+        admission,
+        meta: { binding: "direct-local/0.1" },
+        settlement: true,
+        settlementReplay,
+      },
       decision,
     );
     if (blocked) {
@@ -4751,25 +4877,21 @@ export class AgentRuntime {
   /** Address-only prose never enters facts or instruction channels, whatever it says. */
   receiveEmail(input: { from: string; text: string; purpose: Iri; challenge?: string }) {
     return this.exclusive(async () => {
-      if (!this.chargeShared("unsigned")) {
-        const text = input.text;
-        const digest =
-          typeof text === "string" &&
-          text.length <= MAX_PROSE_EMAIL_BYTES &&
-          Buffer.byteLength(text) <= MAX_PROSE_EMAIL_BYTES
-            ? digestContent(text)
-            : undefined;
+      const text = input.text;
+      const oversized =
+        typeof text === "string" &&
+        (text.length > MAX_PROSE_EMAIL_BYTES || Buffer.byteLength(text) > MAX_PROSE_EMAIL_BYTES);
+      const charged = this.chargeShared("unsigned");
+      const digest = typeof text === "string" && !oversized ? digestContent(text) : undefined;
+      if (!charged) {
+        if (oversized) {
+          this.countRateRefusal(undefined, true);
+          return { ok: false as const, reason: "bounds-exceeded" };
+        }
         this.refuseSenderRate(digest);
-        return { ok: false as const, reason: "bounds-exceeded" };
+        return { ok: false as const, reason: "bounds-exceeded", rateRefused: true as const };
       }
       const sink = this.options.gates?.sink;
-      const text = input.text;
-      const digest =
-        typeof text === "string" &&
-        text.length <= MAX_PROSE_EMAIL_BYTES &&
-        Buffer.byteLength(text) <= MAX_PROSE_EMAIL_BYTES
-          ? digestContent(text)
-          : undefined;
       let subject: GateSubject = digest
         ? messageSubject(digest, "wire-bytes")
         : messageSubject(digestOf({ carriage: "email", input: typeof text }), "observation");
@@ -4779,10 +4901,12 @@ export class AgentRuntime {
         emitGate({
           part: "inbound-gate",
           kind: "check",
-          check: "source",
+          check: oversized ? "integrity" : "source",
           verdict: "fail",
           reason,
-          caption: "The prose is from an unpinned email endpoint.",
+          caption: oversized
+            ? `The prose exceeds the email limit of ${MAX_PROSE_EMAIL_BYTES} bytes.`
+            : "The prose is from an unpinned email endpoint.",
         });
         emitGate({
           part: "inbound-gate",
@@ -4793,6 +4917,7 @@ export class AgentRuntime {
         });
         return { ok: false as const, reason };
       };
+      if (oversized) return fail("bounds-exceeded");
       if (!this.options.gates?.email || !(await this.checkEmailPin(input.from, input.purpose)))
         return fail("source-unknown");
       if (!text || !digest) return fail("bounds-exceeded");
@@ -7806,14 +7931,22 @@ export class AgentRuntime {
       const failure =
         answer?.decision !== "approve"
           ? "approval-denied"
-          : reason === "expired" || reason === "stopped-by-principal"
+          : reason === "expired" ||
+              reason === "stopped-by-principal" ||
+              reason === "bounds-exceeded"
             ? reason
             : "conversation-closed";
       this.endHeldRun(
         hold.record,
         question.actionDigest,
         failure,
-        reason === "expired" ? "The question expired." : "The question was withdrawn.",
+        reason === "expired"
+          ? "The question expired."
+          : reason === "bounds-exceeded"
+            ? "Inbound rate limit exceeded."
+            : reason === "approval-denied"
+              ? "The principal denied approval."
+              : "The question was withdrawn.",
       );
     }
     this.recordEnding({
@@ -9503,14 +9636,28 @@ export class AgentRuntime {
         (recovered, checked) =>
           this.receiveGuarded(recovered, meta, () => checked ?? check(recovered)),
         {
-          preflight: (recovered) => {
+          // An unparsed wrapper cannot establish a sender or an unsigned payload.
+          oversized: (frame, digest) =>
+            this.refuseOversized(
+              frame,
+              this.inbound,
+              meta.binding,
+              "unattributed",
+              "too-large",
+              digest,
+            ),
+          preflight: (recovered, frameDigest) => {
             const digest = this.seenByWireDigest.size
               ? this.inbound.replayDigest(recovered)
               : undefined;
             const id = digest ? this.seenByWireDigest.get(digest) : undefined;
             const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
             replayId = replay ? id : undefined;
-            return this.preflightSender(recovered, replay, digest);
+            return this.preflightSender(recovered, this.inbound, meta.binding, {
+              replay,
+              digest,
+              frameDigest,
+            });
           },
           check,
           refuse: (recovered) => this.refuseSenderRate(this.inbound.replayDigest(recovered)),
@@ -9882,11 +10029,7 @@ export class AgentRuntime {
           : {}),
       });
     }
-    if (
-      !ownOffer &&
-      !this.finalAnswer(msg) &&
-      Object.keys(this.state.seen).length >= this.limits.maxSeenMessages
-    ) {
+    if (!ownOffer && !this.finalAnswer(msg) && this.replaySetFull()) {
       admission.failIntegrity("capacity", "replay set is full; refusing new input");
       this.reject("capacity", "replay set is full; refusing new input");
     }
@@ -10726,6 +10869,7 @@ export class AgentRuntime {
         ...(meta.binding ? { binding: meta.binding } : {}),
         ...(meta.admissionReceipt ? { admissionReceipt: meta.admissionReceipt } : {}),
         ...(ingress.settlement ? { settlement: true } : {}),
+        ...(ingress.settlementReplay ? { settlementReplay: ingress.settlementReplay } : {}),
         expiresAt: msg.expiresAt,
       };
       if (msg.kind === "accept" && this.ownOffer(msg)) {
@@ -17752,6 +17896,25 @@ export class AgentRuntime {
     };
     // The recorded reply ends the question before even the first lookup.
     const recorded = this.keepsRecordByPolicy();
+    const question =
+      recorded && hold.settlement
+        ? this.questionsForRecord().find((q) => q.actionDigest === approval.actionDigest)
+        : undefined;
+    if (question && approval.decision === "deny") {
+      const replay = hold.settlementReplay ?? (await this.recoverSettlementReplay(hold));
+      // The record answers the question (CORE-C-7) even when there is no replay slot.
+      this.finishHold(question, "approval-denied");
+      this.pruneSeen(this.clock().getTime());
+      if (replay && this.replaySetFull()) {
+        consume();
+        return this.result("rejected", { reason: "capacity", outbound: [] });
+      }
+      if (replay) this.state.seen[replay.key] = replay.entry;
+      this.state.configurationRefusals ??= {};
+      this.state.configurationRefusals[String(hold.intent.parameters.message)] = hold.expiresAt;
+      consume();
+      return this.result("rejected", { reason: "approval-denied", outbound: [] });
+    }
     if (recorded) consume();
     const decision = {
       digest: approval.actionDigest,
@@ -17762,6 +17925,10 @@ export class AgentRuntime {
     if (hold.settlement) {
       try {
         const result = await this.queueSettlementMessage(hold.wire, decision);
+        if (question && "disposition" in result && result.rateRefused) {
+          this.finishHold(question, "bounds-exceeded");
+          this.persist();
+        }
         return "disposition" in result
           ? result
           : this.result("accepted", {
@@ -21385,6 +21552,10 @@ export class AgentRuntime {
     }
   }
 
+  private replaySetFull(): boolean {
+    return Object.keys(this.state.seen).length >= this.limits.maxSeenMessages;
+  }
+
   private forgetReplay(id: string) {
     const seen = this.state.seen[id];
     if (seen?.wireDigest) this.seenByWireDigest.delete(seen.wireDigest);
@@ -21724,16 +21895,19 @@ export class AgentRuntime {
   /** Refusals are counted in memory; write the count before a save marks them as kept. */
   private recordRateRefusals(): void {
     if (this.pendingRateRefusals) {
+      const { count, firstAt, lastAt, sizeCount, details } = this.pendingRateRefusals;
       this.record({
         type: "rejection",
         reason: "bounds-exceeded",
-        count: this.pendingRateRefusals,
-        dropped: this.pendingRateRefusals - this.rateRefusalDetails.length,
-        refusals: this.rateRefusalDetails,
+        count,
+        dropped: count - details.length,
+        firstAt,
+        lastAt,
+        sizeCount,
+        refusals: details,
         at: this.now(),
       });
-      this.pendingRateRefusals = 0;
-      this.rateRefusalDetails = [];
+      this.pendingRateRefusals = undefined;
     }
   }
   private persist(): void {

@@ -261,6 +261,8 @@ export interface ConfigurationHold {
   readonly binding?: string;
   readonly admissionReceipt?: string;
   readonly settlement?: boolean;
+  /** Verified delivery identity retained until the principal answers a settlement question. */
+  readonly settlementReplay?: { key: string; entry: SeenEntry };
   readonly messageId: Iri;
   readonly expiresAt: string;
 }
