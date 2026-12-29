@@ -7,15 +7,18 @@ import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, JsonObject } from "../src/core/types.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
 import { NORTH, SAM } from "../src/fixtures/mortgage.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import {
   mandateSchema,
   type OwnerMandate,
   signMandate,
   type TermLimits,
 } from "../src/mechanisms/mandate.js";
+import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import type { ContentVocabulary } from "../src/profile/content.js";
 import { PURPOSE } from "../src/profile/vocabulary.js";
 import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
@@ -85,6 +88,10 @@ async function offer(
     approval?: boolean;
     /** A permission for the same offers that sets no limits and comes first. */
     unlimitedFirst?: boolean;
+    /** People who must each approve an acceptance. */
+    people?: string[];
+    /** Values that only the lender's agent lets out, so that Sam's agent has to judge them. */
+    lenderVocabulary?: ContentVocabulary;
     /** An offer that Sam's agent admits and refuses before this one. */
     before?: JsonObject;
     intent?: (intent: ActionIntent) => ActionIntent;
@@ -96,6 +103,15 @@ async function offer(
   const accept = {
     ...permit("use", OFFER.id, [PURPOSE.mortgageApplication], [NORTH.party], "#accept"),
     ...(limits ? { termLimits: limits } : {}),
+    ...(options.people
+      ? {
+          approvals: {
+            count: options.people.length,
+            people: options.people,
+            distinctFromRequester: true,
+          },
+        }
+      : {}),
   };
   const other = permit("use", "urn:test:op:other", [PURPOSE.mortgageApplication], undefined, "#o");
   const { termLimits: _limits, ...unlimited } = { termLimits: undefined, ...accept };
@@ -113,6 +129,14 @@ async function offer(
     OFFER.id,
   ]);
   cast.introduce(SAM.name, NORTH.name);
+  for (const party of options.people ?? []) {
+    await cast.add(
+      { name: party, party, actor: `${party}:agent`, email: "agent@approver.example" },
+      mandateOf("p", [], []),
+      [],
+    );
+    cast.introduce(SAM.name, party);
+  }
   const consumer: OperationHandler = {
     ...base,
     onProposal: (ctx, body) => {
@@ -124,6 +148,9 @@ async function offer(
   };
   const lender: OperationHandler = {
     ...base,
+    contentProfile: {
+      vocabulary: { ...base.contentProfile.vocabulary, ...options.lenderVocabulary },
+    },
     intentForProposal: (ctx, body) => intent(ctx, digestOf(body)),
   };
   const store = new MemoryStateStore();
@@ -188,11 +215,11 @@ async function offer(
     },
     accepted: () => north.runtime.agreements().length,
     pending: () => sam.runtime.pendingApprovals(),
-    stop: () =>
+    stop: (verdict = "fail") =>
       sam.ledger
         .entries()
         .map((entry) => entry.record as JsonObject)
-        .findLast((r) => r.type === "gate-check" && r.check === "mandate" && r.verdict === "fail"),
+        .findLast((r) => r.type === "gate-check" && r.check === "mandate" && r.verdict === verdict),
   };
 }
 
@@ -218,18 +245,29 @@ describe("a mandate's limits on the terms of an offer", () => {
     }
   });
 
-  it.each([
+  const text: ContentVocabulary = {
+    "terms.rate.value": { type: "code", values: ["4.6"] },
+  };
+  const extra: ContentVocabulary = {
+    "terms.rate.for": { type: "code", values: ["one year"] },
+  };
+  it.each<[string, unknown, ContentVocabulary?]>([
     ["missing", undefined],
-    ["a bare number", 4.6],
-    ["text", { value: "4.6", unit: "percent" }],
+    ["a bare number", 4.6, { "terms.rate": { type: "number" } }],
+    ["text", { value: "4.6", unit: "percent" }, text],
     ["another unit", { value: 4.6, unit: "GBP" }],
     ["negative", { value: -1, unit: "percent" }],
-    ["qualified by an extra member", { value: 4.6, unit: "percent", for: "one year" }],
-  ])("never passes a limited term that is %s", async (_name, rate) => {
+    ["qualified by an extra member", { value: 4.6, unit: "percent", for: "one year" }, extra],
+  ])("never passes a limited term that is %s", async (_name, rate, lenderVocabulary) => {
     const { rate: _rate, ...rest } = TERMS;
-    const run = await offer({ ...rest, ...(rate === undefined ? {} : { rate }) } as JsonObject);
+    const offered = { ...rest, ...(rate === undefined ? {} : { rate }) } as JsonObject;
+    const run = await offer(offered, { lenderVocabulary });
     expect(run.accepted()).toBe(0);
     expect(run.pending()).toEqual([]);
+    expect(run.stop("indeterminate")).toMatchObject({ reason: "indeterminate-policy" });
+    expect(JSON.stringify(run.stop("indeterminate"))).toContain("urn:test:limit:rate");
+    const free = await offer(offered, { lenderVocabulary, limits: null });
+    expect(free.accepted()).toBe(1);
   });
 
   it.each([
@@ -337,6 +375,38 @@ describe("a mandate's limits on the terms of an offer", () => {
     const released = await runtime.submitApproval(approval);
     expect(released.outbound.filter(({ kind }) => kind === "accept")).toEqual([]);
     expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+  });
+
+  it("asks nobody else to approve an acceptance that a new limit rules out", async () => {
+    const people = ["urn:test:ada", "urn:test:ben"];
+    const run = await offer(TERMS, { approval: true, people });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const requests = await runtime.pendingNamedApprovalRequests();
+    expect(requests.map(({ party }) => party)).toEqual(people);
+    expect(await runtime.reloadMandate(await run.tighter())).toMatchObject({ ok: true });
+    expect(await runtime.pendingNamedApprovalRequests()).toEqual([]);
+    // A request that was already waiting to go out stays here too.
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "test" }));
+    const [request] = requests;
+    if (!request) throw new Error("a request expected");
+    expect(await runtime.transmit(request, { send })).toMatchObject({ status: "refused" });
+    expect(send).not.toHaveBeenCalled();
+    const answered = await runtime.submitOrganisationApproval(
+      await signStatement(run.cast.get(people[0] as string).actorKey, ORGANISATION_APPROVAL_TYP, {
+        type: "OrganisationApproval",
+        id: "urn:test:approval:ada",
+        actionDigest: digest,
+        signer: people[0],
+        actor: SAM.actor,
+        conversation: run.conversation,
+        issuedAt: "2026-11-13T09:00:00.000Z",
+        validUntil: "2026-11-13T10:00:00.000Z",
+      }),
+    );
+    expect(answered.disposition).toBe("rejected");
+    expect(run.stop()).toMatchObject({ reason: "limit-exceeded" });
+    expect(JSON.stringify(run.stop())).toContain("urn:test:limit:rate");
   });
 
   it("changes nothing for a mandate that sets no limits", async () => {

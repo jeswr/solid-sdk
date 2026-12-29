@@ -224,6 +224,11 @@ type PrincipalUseVerdict = Omit<TermsVerdict, "verdict"> & {
   readonly verdict: TermsVerdict["verdict"] | "ask-principal";
 };
 
+/** An offer that an action or a message would accept. */
+interface AcceptedOffer {
+  readonly operation?: Iri;
+  readonly termsDigest: string;
+}
 type HeldPayment = Pick<PaymentRecord, "agreement" | "proofsVerified" | "inEffect" | "ordered"> & {
   offeror?: string;
 };
@@ -1351,7 +1356,7 @@ export class OutboundGate {
    * offer that was admitted, found by the digest in the `accept` itself. Every permission's limits
    * count, whichever permission allowed the action.
    */
-  private acceptedTermFailure(operation: Iri | undefined, termsDigest: unknown) {
+  acceptedTermFailure(operation: Iri | undefined, termsDigest: unknown) {
     const mandate = this.deps.mandate();
     for (const { permissions } of mandate ? [mandate.autonomous, mandate.withApproval] : [])
       for (const { termLimits } of permissions ?? []) {
@@ -1365,9 +1370,9 @@ export class OutboundGate {
   }
 
   /** The offer that the action now under evaluation would accept, as the engine holds it. */
-  private accepted?: { readonly operation?: Iri; readonly termsDigest: string };
+  private accepted?: AcceptedOffer;
   /** Evaluate the action of an `accept`. What the action says about the offer decides nothing. */
-  accepting<T>(offer: { readonly operation?: Iri; readonly termsDigest: string }, work: () => T) {
+  accepting<T>(offer: AcceptedOffer | undefined, work: () => T) {
     this.accepted = offer;
     try {
       return work();

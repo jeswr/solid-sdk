@@ -3491,7 +3491,7 @@ export class AgentRuntime {
         // A stop can arrive during any wait here, and then no request may go out.
         if (this.stopped) break;
         const at = this.now();
-        const rule = this.namedApprovalRule(pending, at);
+        const rule = this.askedApprovalRule(pending, at);
         if (!rule?.people?.length) continue;
         const approvals = this.designatedApprovals(pending.intent, rule, at);
         if (approvals.state !== "missing") continue;
@@ -3608,7 +3608,7 @@ export class AgentRuntime {
       );
     };
     const named = () =>
-      this.namedApprovalRule(pending, this.now())?.people?.includes(to.party) === true;
+      this.askedApprovalRule(pending, this.now())?.people?.includes(to.party) === true;
     // The request is a message like any other, so it passes the outbound gate (CORE-OUT-12).
     const release = async (): Promise<OutboxEntry> => {
       const checked = this.outbound.checkMessage(message, {
@@ -3670,6 +3670,35 @@ export class AgentRuntime {
       );
       return undefined;
     }
+  }
+
+  /** The approvals to ask for. Nobody is asked about an offer over a limit (MG-8). */
+  private askedApprovalRule(pending: PendingAction, at: string): ApprovalsRule | undefined {
+    const offer = this.heldOffer(pending);
+    if (offer && this.outbound.acceptedTermFailure(offer.operation, offer.termsDigest)) return;
+    return this.namedApprovalRule(pending, at);
+  }
+
+  /** The offer that a waiting action would accept. */
+  private heldOffer(pending: PendingAction) {
+    const held = this.state.conversations[pending.conversation];
+    const continuation = pending.continuation as unknown as Continuation;
+    if (!held) return undefined;
+    if (continuation.type === "reply")
+      return continuation.reply.type === "accept" && held.openProposal
+        ? this.offerIn(held, held.openProposal.termsDigest)
+        : undefined;
+    if (continuation.type !== "message" && continuation.type !== "release-message")
+      return undefined;
+    const { kind, body } =
+      continuation.type === "message" ? continuation.plan : continuation.message;
+    return kind === "accept"
+      ? this.offerIn(held, String((body as { termsDigest?: unknown }).termsDigest))
+      : undefined;
+  }
+
+  private offerIn(held: ConversationState, termsDigest: string) {
+    return { operation: this.operationOf(held), termsDigest };
   }
 
   private namedApprovalRule(pending: PendingAction, at: string): ApprovalsRule | undefined {
@@ -10130,10 +10159,7 @@ export class AgentRuntime {
       const held = this.mustConversation(conv.id);
       const decision =
         reply.type === "accept" && held.openProposal
-          ? this.outbound.accepting(
-              { operation: this.operationOf(held), termsDigest: held.openProposal.termsDigest },
-              evaluate,
-            )
+          ? this.outbound.accepting(this.offerIn(held, held.openProposal.termsDigest), evaluate)
           : evaluate();
       this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
@@ -13702,7 +13728,7 @@ export class AgentRuntime {
       this.approvalConfiguration(pending.conversation) !== message.configuration
     )
       return false;
-    const rule = this.namedApprovalRule(pending, at);
+    const rule = this.askedApprovalRule(pending, at);
     if (
       !rule?.people?.includes(party) ||
       digestOf(message.body.input) !==
@@ -14459,20 +14485,22 @@ export class AgentRuntime {
         this.submittedOrganisationApproval = submitted;
         let decision: AuthorisationDecision;
         try {
-          decision = this.authorise(
-            waiting.intent,
-            false,
-            [],
-            undefined,
-            waiting.conversation,
-            "approval",
-            // Role approvals cannot release a held prose reply: only the owner's answer to the
-            // exact document can, so a partial quorum must not look like progress (sst-ans.116).
-            continuation.type === "release-message" && continuation.replyDigest
-              ? REPLY_ACTION_APPROVAL_UNAVAILABLE
-              : undefined,
-            undefined,
-            true,
+          decision = this.outbound.accepting(this.heldOffer(waiting), () =>
+            this.authorise(
+              waiting.intent,
+              false,
+              [],
+              undefined,
+              waiting.conversation,
+              "approval",
+              // Role approvals cannot release a held prose reply: only the owner's answer to the
+              // exact document can, so a partial quorum must not look like progress (sst-ans.116).
+              continuation.type === "release-message" && continuation.replyDigest
+                ? REPLY_ACTION_APPROVAL_UNAVAILABLE
+                : undefined,
+              undefined,
+              true,
+            ),
           );
         } finally {
           this.submittedOrganisationApproval = undefined;
