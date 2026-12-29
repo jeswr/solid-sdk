@@ -6,6 +6,7 @@ import {
   DirectHttpTransmissionError,
   directHttpRequest,
 } from "../src/bindings/direct-http.js";
+import { Admission } from "../src/gates/inbound.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { carriageBytes } from "../src/wire/carriage.js";
 import { statusFixture } from "./helpers/mandate-status.js";
@@ -173,6 +174,34 @@ it.each([
     expect(reached).toBe(true);
     await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]));
   } finally {
+    rt.close();
+  }
+});
+
+it("withholds a sent challenge on retry after its own deadline", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  const complete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  try {
+    const wire = await f.signed(1);
+    const step = await rt.receive(wire);
+    const { message } = required(step.outbound[0]);
+    if (message.kind !== "challenge") throw new Error("Expected challenge");
+    const request = directHttpRequest(carriageBytes(wire));
+    const binding = new DirectHttpBinding(rt);
+    expect((await binding.handle(request)).status).toBe(200);
+    await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "sent" }]));
+    expect((await binding.handle(request)).status).toBe(200);
+    f.advance(Date.parse(message.body.needs.expiresAt) - f.now().getTime() + 1);
+    expect(f.now().getTime()).toBeLessThan(Date.parse(message.expiresAt));
+    expect((await binding.handle(request)).status).toBe(202);
+  } finally {
+    complete.mockRestore();
     rt.close();
   }
 });

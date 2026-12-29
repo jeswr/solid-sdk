@@ -40,9 +40,17 @@
  * protection of the protocol is separate.
  */
 import { digestOf } from "../core/canonical.js";
-import type { Iri } from "../core/types.js";
+import { instantBefore } from "../core/schema.js";
+import type { AnyMessage, Iri } from "../core/types.js";
 import type { WireMessage } from "../store/state.js";
 import type { AgentRuntime, OutboundMessage } from "./agent.js";
+
+export function messageDeadline(message: AnyMessage): string {
+  return message.kind === "challenge" &&
+    instantBefore(message.body.needs.expiresAt, message.expiresAt)
+    ? message.body.needs.expiresAt
+    : message.expiresAt;
+}
 
 /** Digest identifying one wire unit (compared between the outbox and the send request). */
 export function wireDigest(wire: WireMessage): string {

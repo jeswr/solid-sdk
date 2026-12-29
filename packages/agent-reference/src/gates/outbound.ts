@@ -6487,7 +6487,7 @@ export class OutboundGate {
         return verdicts;
       }
       const repeats = repeatsValue(item, texts, 1);
-      let recipientBlock: Resolution | undefined;
+      const recipientBlocks = new Map<string, Resolution>();
       const terms = evaluateItemTerms(
         item.terms,
         {
@@ -6499,7 +6499,7 @@ export class OutboundGate {
           name: this.deps.gate.name,
           recipientAllowed: (role) => {
             const resolution = this.recipientRole(scope.recipient, role);
-            if (resolution?.outcome === "blocked") recipientBlock = resolution;
+            if (resolution?.outcome === "blocked") recipientBlocks.set(role, resolution);
             return resolution?.outcome === "accepted";
           },
         },
@@ -6514,6 +6514,10 @@ export class OutboundGate {
           item.source !== this.deps.identity.party ||
           !this.canApproveTerms(intent))
       ) {
+        const recipientBlock =
+          terms.failedRecipientRole === undefined
+            ? undefined
+            : recipientBlocks.get(terms.failedRecipientRole);
         this.verdict(verdicts, subject, "data-terms", terms.verdict, terms.text, {
           reason: terms.reason,
           ...(recipientBlock ? resolutionTrace(recipientBlock, this.deps.gate) : {}),

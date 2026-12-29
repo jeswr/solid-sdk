@@ -80,6 +80,7 @@ async function fixture(
     thirdOfferor?: boolean;
     legacyInvocation?: boolean;
     maxRetainedConversations?: number;
+    closedRetentionMs?: number;
     vocabularies?: string[];
     mixed?: boolean;
     segmentMaxEntries?: number;
@@ -319,6 +320,9 @@ async function fixture(
         ? {
             retention: {
               maxClosedConversations: 0,
+              ...(options.closedRetentionMs !== undefined && {
+                closedRetentionMs: options.closedRetentionMs,
+              }),
               maxRetainedConversations: options.maxRetainedConversations ?? 5000,
             },
           }
@@ -4137,9 +4141,15 @@ it.each([
   "compact while open",
   "compact after close",
   "compact before send settles",
+  "compact before last check",
 ] as const)("fences a provisional acceptance reply in Direct HTTP (%s)", async (mode) => {
   const f = await fixture(quote, undefined, false, true, true, {
-    trackHandOff: mode !== "compact after close" && mode !== "compact before send settles",
+    trackHandOff: ![
+      "compact after close",
+      "compact before send settles",
+      "compact before last check",
+    ].includes(mode),
+    ...(mode === "compact while open" && { closedRetentionMs: 60_000 }),
   });
   const accept = await f.approveAccept();
   const before = required(f.stores.get(offeror.name)).store.load().outbox;
@@ -4199,6 +4209,10 @@ it.each([
               f.advance(Date.parse(out.message.body.needs.expiresAt) - f.now().getTime());
             expect(Date.parse(out.message.expiresAt)).toBeGreaterThan(f.now().getTime());
           }
+          if (mode === "compact before last check") {
+            await runtime.closeConversation(f.conversation, "finished");
+            expect((await runtime.compact()).removedConversations).toBe(1);
+          }
           const result = await io.send(out, lastCheck);
           if (mode === "compact before send settles") {
             await runtime.closeConversation(f.conversation, "finished");
@@ -4212,21 +4226,25 @@ it.each([
   });
   try {
     const response = await binding.handle(directHttpRequest(carriageBytes(accept.wire)));
-    await required(transmitted);
+    const settlement = await required(transmitted);
     const reply = required(provisional);
     expect(reply.message).toMatchObject({
       kind: mode === "indeterminate" ? "indeterminate" : "challenge",
       inReplyTo: accept.id,
     });
-    const refused = mode === "stop" || mode === "expired challenge";
+    const refused =
+      mode === "stop" || mode === "expired challenge" || mode === "compact before last check";
     expect(response.status).toBe(refused ? 202 : 200);
     expect(reachedSend).toBe(true);
     expect(response.body).toEqual(refused ? new Uint8Array() : carriageBytes(reply.wire).bytes);
     const outbox = required(f.stores.get(offeror.name)).store.load().outbox;
     expect(outbox[reply.id]).toBeUndefined();
-    if (mode !== "compact before send settles") expect(outbox).toEqual(before);
+    if (mode !== "compact before send settles" && mode !== "compact before last check")
+      expect(outbox).toEqual(before);
     expect(runtime.mayRepeatReply(reply.id)).toBe(false);
-    if (mode === "compact before send settles") {
+    if (mode === "compact before last check")
+      expect(settlement).toMatchObject({ status: "refused", reason: "unknown-message" });
+    if (mode === "compact before send settles" || mode === "compact before last check") {
       expect(runtime.conversation(f.conversation)).toBeUndefined();
       expect(runtime.transmissions()).toEqual([]);
     }
@@ -4243,10 +4261,12 @@ it.each([
         expect((await runtime.compact()).removedConversations).toBe(1);
         expect(f.now().getTime()).toBeLessThan(Date.parse(reply.message.expiresAt));
       } else {
-        f.advance(Date.parse(reply.message.expiresAt) - f.now().getTime() + 1);
+        if (reply.message.kind !== "challenge") throw new Error("Expected challenge");
+        f.advance(Date.parse(reply.message.body.needs.expiresAt) - f.now().getTime() - 1);
         await runtime.compact();
         expect(runtime.transmissions()).toContainEqual(transmission);
-        f.advance(31 * 86_400_000);
+        f.advance(2);
+        expect(f.now().getTime()).toBeLessThan(Date.parse(reply.message.expiresAt));
         expect((await runtime.compact()).removedConversations).toBe(0);
       }
       expect(runtime.transmissions()).not.toContainEqual(transmission);

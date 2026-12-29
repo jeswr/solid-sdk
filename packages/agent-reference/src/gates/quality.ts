@@ -160,6 +160,7 @@ export interface TermsVerdict {
   readonly reason?: string;
   readonly text: string;
   readonly rule?: string;
+  readonly failedRecipientRole?: string;
   /** The current profile reports this to the gate as terms-not-acceptable. */
   readonly prohibited?: true;
 }
@@ -773,6 +774,7 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
       verdict: "fail",
       reason: "terms-not-acceptable",
       text: "The recipient's required registration is missing.",
+      failedRecipientRole: terms.recipientMustBe.task,
     });
   if (inheritedOnly || decision.result === "permitted" || (!need.until && !need.retentionDays)) {
     const until = Math.max(

@@ -493,6 +493,7 @@ import {
 } from "./retention.js";
 import {
   MAX_TRANSMISSION_ATTEMPTS,
+  messageDeadline,
   type ProviderLookupResult,
   type ProviderSendResult,
   providerLookupResultOf,
@@ -905,13 +906,6 @@ type DiscoveredSender = PinnedKey & { readonly backing?: readonly AnswerInUse[] 
 function withdrawnOffer(kind: MessageKind, body: unknown): Iri | undefined {
   const { ref, termsDigest } = body as JsonObject;
   return kind === "refuse" && termsDigest !== undefined ? String(ref) : undefined;
-}
-
-function messageDeadline(message: AnyMessage): string {
-  return message.kind === "challenge" &&
-    instantBefore(message.body.needs.expiresAt, message.expiresAt)
-    ? message.body.needs.expiresAt
-    : message.expiresAt;
 }
 
 /** Whether a message may start a conversation the receiver does not have yet. */
@@ -16623,7 +16617,7 @@ export class AgentRuntime {
         // Only the latest attempt may move the record; and a late REFUSAL of a resend says
         // nothing about an EARLIER request, which stays unresolved (positive evidence only).
         const current = rec?.attempts === attempt.number;
-        if (open && current && outcome?.outcome !== "accepted" && unsent?.()) {
+        if ((!rec || (open && current)) && outcome?.outcome !== "accepted" && unsent?.()) {
           // The dispatch fence established that this timed-out attempt never left.
           this.persist();
           return;
@@ -16854,7 +16848,7 @@ export class AgentRuntime {
     // Write-ahead: the attempt is durable before the provider sees anything.
     this.noteTransmission(req, "attempting", {
       attempts: attempts + 1,
-      ...(message && { conversation: message.conversation, expiresAt: message.expiresAt }),
+      ...(message && { conversation: message.conversation, expiresAt: messageDeadline(message) }),
       ...(resend
         ? { detail: "identical resend after an unresolved attempt (receiver deduplicates)" }
         : {}),
@@ -17077,16 +17071,21 @@ export class AgentRuntime {
         } as TransmitResult;
       }
       let result: TransmitResult;
+      const fenceRefusal = !passed && refused;
       const rec = this.state.transmissions[req.messageId];
       if (rec?.status === "sent" && rec.providerRef) {
         // An overlapping lookup already found the message. No later answer can undo that.
         this.noteSupersededResponse(req, attempt, sent);
         result = { status: "sent", providerRef: rec.providerRef, reconciled: true };
-      } else if (rec?.attempts !== attempt && sent?.outcome !== "accepted") {
+      } else if (
+        (rec || !fenceRefusal) &&
+        rec?.attempts !== attempt &&
+        sent?.outcome !== "accepted"
+      ) {
         this.noteSupersededResponse(req, attempt, sent);
         result = { status: "uncertain", detail: "a newer attempt replaced this one" };
-      } else if (sent?.outcome !== "accepted" && !passed && refused) {
-        result = finishRefusal(refused);
+      } else if (sent?.outcome !== "accepted" && fenceRefusal) {
+        result = finishRefusal(fenceRefusal);
       } else if (failure || !sent) {
         const detail = failure ?? "malformed provider send result";
         this.noteTransmission(req, "uncertain", { detail });
@@ -17349,7 +17348,7 @@ export class AgentRuntime {
     if (!entry) return false;
     const { message } = this.outboundFromEntry(entry);
     return (
-      (instantBefore(this.now(), message.expiresAt) || this.repeatedCommitment(message)) &&
+      (instantBefore(this.now(), messageDeadline(message)) || this.repeatedCommitment(message)) &&
       !this.messageAgreementRefusal(message) &&
       this.disclosureHold(messageId).holds
     );
