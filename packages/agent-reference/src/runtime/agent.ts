@@ -7820,6 +7820,16 @@ export class AgentRuntime {
     );
   }
 
+  private expirePlanQuestions(conversation: Iri) {
+    if (!this.commitments02(conversation)) return;
+    for (const pending of Object.values(this.state.pending)) {
+      if (pending.conversation !== conversation || !this.savedPlanQuestion(pending)) continue;
+      const { end } = this.questionEnd(pending);
+      if (end && !instantBefore(this.now(), end))
+        this.dropQuestions("expired", conversation, true, pending.actionDigest);
+    }
+  }
+
   /** A question's own deadline takes precedence over the stated period. */
   private questionEnd(pending: PendingAction) {
     const conv = this.state.conversations[pending.conversation];
@@ -9992,6 +10002,7 @@ export class AgentRuntime {
       this.reject(checked.reason, checked.detail, checked.extra ?? {});
     }
     const msg = checked.message!;
+    if (checked.ok) this.expirePlanQuestions(msg.conversation);
     const signedBy = checked.ok ? checked.signedBy : checked.unsupportedSender;
     if (meta.directHttp) {
       if (!signedBy) {
@@ -12834,6 +12845,7 @@ export class AgentRuntime {
     options?: { readonly compactJws?: boolean },
   ): Promise<StepResult> {
     return this.exclusive(async () => {
+      this.expirePlanQuestions(conversation);
       const findPending = () =>
         Object.values(this.state.pending).find((p) => p.conversation === conversation);
       const proposed =
@@ -13310,6 +13322,8 @@ export class AgentRuntime {
     paymentBudget?: PaymentTaskBudget;
     yesNeeded?: Release["yesNeeded"];
   } {
+    // End an earlier plan hold before the action gate starts a new run for it.
+    if (!quiet && phase === "proposal") this.expirePlanQuestions(intent.conversation);
     this.selectConversation(intent.conversation);
     // Invalid core proposals retain the existing fail-closed scope checks.
     if (intent.target && intent.conversation) intent = ActionIntentNode.toNode(intent).live;
@@ -17275,19 +17289,14 @@ export class AgentRuntime {
     paymentBudget?: PaymentTaskBudget,
   ) {
     const digest = actionDigest(intent);
-    const existing = this.state.pending[digest];
-    if (existing && this.savedPlanQuestion(existing)) {
-      const { end } = this.questionEnd(existing);
-      if (!end || instantBefore(this.now(), end)) {
-        this.approvalQuestions.delete(digest);
-        this.takeNamedApprovalQuestion(digest);
-        const pending = { actionDigest: digest, intent: existing.intent };
-        if (this.publishingStep?.run) this.publishingStep.run.pending ??= pending;
-        return pending;
-      }
-      this.dropQuestions("expired", existing.conversation, true, digest);
-    }
     const previous = this.state.pending[digest];
+    if (previous && this.savedPlanQuestion(previous)) {
+      this.approvalQuestions.delete(digest);
+      this.takeNamedApprovalQuestion(digest);
+      const pending = { actionDigest: digest, intent: previous.intent };
+      if (this.publishingStep?.run) this.publishingStep.run.pending ??= pending;
+      return pending;
+    }
     const releaseBinding = snapshotApprovalRelease(
       intent,
       continuation,
@@ -19034,6 +19043,8 @@ export class AgentRuntime {
     body: BodyByKind[K] | Record<string, unknown>,
     opts: Parameters<AgentRuntime["releaseMessage"]>[3],
   ): Promise<OutboundMessage> {
+    // A message without an action can ask at the message gate itself.
+    if (!opts.intent) this.expirePlanQuestions(conversationId);
     let options = opts;
     return this.evaluated(
       conversationId,

@@ -5083,34 +5083,69 @@ it("expires a plan's approval before asking again for the same digest", async ()
   const end = required(a["questionEnd"](original).end);
   f.advance(Date.parse(end) - f.now().getTime());
 
-  expect(await a.sendMessage(f.conversation, plan)).toMatchObject({
-    disposition: "pending-approval",
-    pendingApproval: ask,
-    outbound: [],
-  });
-  const fresh = required(a["state"].pending[ask.actionDigest]);
-  expect(fresh.createdAt).toBe(end);
-  expect(fresh.continuation).not.toHaveProperty("after");
-  const answer = await a.submitApproval(
-    await f.cast.approval(offeror.name, ask.actionDigest, f.conversation),
-  );
-  expect(answer.outbound.map((o) => o.kind)).toEqual(["invoke"]);
-  expect((await a.recover()).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
-  expect(f.execute).not.toHaveBeenCalled();
-  const lifecycle = required(f.stores.get(offeror.name))
-    .ledger.entries()
+  const { store, ledger } = required(f.stores.get(offeror.name));
+  const snapshot = {
+    store: MemoryStateStore.from(store.load()),
+    ledger: MemoryLedger.from(ledger.entries(), { expectedHead: required(ledger.head()) }),
+  };
+  const approval = await f.cast.approval(offeror.name, ask.actionDigest, f.conversation);
+  const retry = async (runtime: AgentRuntime) => {
+    expect(await runtime.sendMessage(f.conversation, plan)).toMatchObject({
+      disposition: "pending-approval",
+      pendingApproval: ask,
+      outbound: [],
+    });
+    const fresh = required(runtime["state"].pending[ask.actionDigest]);
+    expect(fresh.createdAt).toBe(end);
+    expect(fresh.continuation).not.toHaveProperty("after");
+    const answer = await runtime.submitApproval(approval);
+    expect(answer.outbound.map((o) => o.kind)).toEqual(["invoke"]);
+    expect((await runtime.recover()).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
+    expect(f.execute).not.toHaveBeenCalled();
+  };
+  await retry(a);
+  const lifecycle = ledger
+    .entries()
     .map(({ record }) => record)
     .filter(
       (record) =>
         record.actionDigest === ask.actionDigest &&
-        (record.type === "question-dropped" || record.type === "approval-requested"),
+        (record.type === "question-dropped" ||
+          record.type === "approval-requested" ||
+          record.type === "gate-decision" ||
+          record.type === "approval"),
     );
   expect(lifecycle).toMatchObject([
+    { type: "gate-decision", outcome: "ask-principal" },
     { type: "approval-requested" },
+    { type: "approval", decision: "timeout" },
+    { type: "gate-decision", outcome: "stop" },
     { type: "question-dropped", reason: "expired" },
+    { type: "gate-decision", outcome: "ask-principal" },
     { type: "approval-requested" },
+    { type: "approval", decision: "approve" },
   ]);
+  const report = verifyCoreRecord(ledger.entries(), ledger.head());
+  expect(
+    report.findings.filter(
+      ({ problem, detail }) =>
+        problem === "request-unmatched" || (problem === "hold-open" && detail === "no answer"),
+    ),
+  ).toEqual([]);
+  expect(await a.auditRecord()).toMatchObject({ ok: true, outside: [] });
   a.close();
+
+  // Compare the whole ledger with expiry on a separate turn. An action followed by
+  // a message already has mixed-subject findings independent of the question's expiry.
+  f.stores.set(offeror.name, snapshot);
+  const control = await f.open(offeror);
+  await control.recover();
+  await retry(control);
+  control.close();
+  const expected = verifyCoreRecord(snapshot.ledger.entries(), snapshot.ledger.head());
+  const problems = (findings: typeof report.findings) =>
+    findings.map(({ clause, problem, type }) => ({ clause, problem, type }));
+  expect(problems(report.findings)).toEqual(problems(expected.findings));
   f.b.close();
 });
 
