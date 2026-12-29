@@ -2285,6 +2285,16 @@ it.each([
     if (stage === "before") {
       expect(held.disposition).toBe("rejected");
       expect(f.asks()).toEqual([]);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+      expect(f.trace.events()).toContainEqual(
+        expect.objectContaining({
+          part: "outbound-gate",
+          kind: "check",
+          check: "data-terms",
+          verdict: "fail",
+          reason: "not-authorised",
+        }),
+      );
       continue;
     }
     expect(held.disposition).toBe("pending-approval");
@@ -2528,7 +2538,6 @@ it.each([
 it.each([
   "rule",
   "distribution",
-  "step-up",
 ] as const)("rechecks the combined %s binding in the record audit", async (changed) => {
   const f = await fixture({ mandateAsk: true, note: false });
   let auditing = false;
@@ -2556,14 +2565,45 @@ it.each([
   const action = required(f.store.load().outbox[out.id]?.intent);
   const honest = await runtime.auditRecord();
   expect(honest.outside).toEqual([]);
-  if (changed === "step-up")
-    vi.spyOn(runtime["outbound"], "effectMayNeedStepUp").mockReturnValue(true);
   auditing = true;
   const checked = await runtime.auditRecord();
   expect(checked.released).toContainEqual({
     verdict: "outside",
     actionDigest: actionDigest(action),
   });
+});
+
+it("audits a combined release inside after a restart with a tighter local retention limit", async () => {
+  const f = await fixture({ mandateAsk: true, note: false });
+  f.runtime.close();
+  const make = (maxRetentionDays: number) =>
+    f.make({
+      gates: {
+        sink: f.trace.sink("receiver"),
+        taskId: task,
+        name: String,
+        principalLimits: { id: "urn:limit:retention", maxRetentionDays },
+      },
+    });
+  const runtime = await make(3);
+  const incoming = await runtime.receive(await f.signed(1));
+  const reply = plan(incoming);
+  reply.intent.parameters.retentionDays = 2;
+  const held = await runtime.sendMessage(required(incoming.conversation), reply);
+  expect(held.disposition).toBe("pending-approval");
+  const out = required((await runtime.submitApproval(await f.approve(held))).outbound[0]);
+  const action = required(f.store.load().outbox[out.id]?.intent);
+  const released = { verdict: "inside", actionDigest: actionDigest(action) };
+  const before = await runtime.auditRecord();
+  expect(before.outside).toEqual([]);
+  expect(before.released).toContainEqual(released);
+  runtime.close();
+
+  const restarted = await make(1);
+  const after = await restarted.auditRecord();
+  expect(after.outside).toEqual([]);
+  expect(after.released).toContainEqual(released);
+  restarted.close();
 });
 
 it.each([

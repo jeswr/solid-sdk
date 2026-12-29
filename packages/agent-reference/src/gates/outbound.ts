@@ -4501,7 +4501,7 @@ export class OutboundGate {
       this.verdict(
         verdicts,
         digest,
-        "mandate",
+        "data-terms",
         "fail",
         "The current mandate does not permit this distribution under the principal's yes.",
         { reason: "not-authorised" },

@@ -7099,7 +7099,6 @@ export class AgentRuntime {
                 !matched?.withApproval ||
                 matched.rule.approvals ||
                 release.action.action === "pay" ||
-                this.outbound.effectMayNeedStepUp(release.action, matched, false) ||
                 release.heldRelease?.ruleDigest !== digestOf(matched.rule) ||
                 !this.releaseMandatePermitted(release.heldRelease.intent, release.at)
               )
