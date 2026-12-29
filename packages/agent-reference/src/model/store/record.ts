@@ -11,6 +11,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6.2 Sol
 import { parseRdfSync, type Term } from "@jeswr/fetch-rdf";
 import { isSafeAbsoluteIri, readLiteral, tryRead } from "@jeswr/model-runtime";
 import { RequiredAs, TermFrom } from "@rdfjs/wrapper";
@@ -203,6 +204,7 @@ const approval: PayloadSpec = {
     appliedRule: gateAttribution.appliedRule,
     appliedRuleId: gateAttribution.appliedRuleId,
     configuration: gateAttribution.configuration,
+    late: field("boolean", "recordLate", true),
   },
 };
 
@@ -232,6 +234,26 @@ const subjectQueryFields = Object.fromEntries(
 
 // These kinds were previously written as UntypedRecord in sealed ledger segments.
 const formerlyUntypedPayloads = {
+  "items-deleted": {
+    className: "ItemsDeletedRecord",
+    fields: {
+      items: list("deletedItems"),
+      conversation: iri("conversation", true),
+      at,
+    },
+  },
+  "question-dropped": {
+    className: "QuestionDroppedRecord",
+    fields: {
+      conversation: iri("conversation"),
+      actionDigest: gateAttribution.actionDigest,
+      messageDigest: gateAttribution.messageDigest,
+      // The operator may give a free-text reason when closing a conversation.
+      reason: text("questionDropReason"),
+      at,
+      expiresAt: field("time", "effectiveUntil", true),
+    },
+  },
   "offer-withdrawn": {
     className: "OfferWithdrawnRecord",
     fields: {
@@ -298,11 +320,13 @@ const formerlyUntypedPayloads = {
   "approval-refused": {
     className: "ApprovalRefusedRecord",
     fields: {
-      id: iri("recordIdentifier"),
+      // A challenge can expire without an answer.
+      id: iri("recordIdentifier", true),
       // Older rows do not name the action.
       actionDigest: text("actionDigest", true),
       reason: { ...reason, optional: false },
       at,
+      conversation: iri("conversation", true),
     },
   },
   "mandate-revoked": {
@@ -354,6 +378,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       reason,
       at,
       standIn,
+      conversation: iri("conversation", true),
     },
   },
   "gate-decision": {
@@ -375,6 +400,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
       // Only a decision that rests on no check of its own states its question here.
       check: { ...check, optional: true },
       at,
+      conversation: iri("conversation", true),
     },
   },
   verification: {
@@ -887,13 +913,19 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     if (recordType === undefined || id === undefined || id !== scopedId(graph, "record"))
       throw new TypeError("Missing record payload");
     const type = new RdfNode(id, local).types.has(UNTYPED) ? "untyped" : recordType;
-    legacyUntyped = type === "untyped" && Object.hasOwn(formerlyUntypedPayloads, recordType);
     const payload = new RecordPayloadNode(id, local, "store/" + type);
     record =
       type === "untyped"
         ? (payload.values(VALUES) as LedgerEntry["record"])
         : payload.readOrdered();
     if (record.type !== recordType) throw new TypeError("Record type mismatch");
+    // Older segments used the generic encoding when these optional fields were unknown.
+    legacyUntyped =
+      type === "untyped" &&
+      (Object.hasOwn(formerlyUntypedPayloads, recordType) ||
+        ((recordType === "gate-check" || recordType === "gate-decision") &&
+          Object.hasOwn(record, "conversation")) ||
+        (recordType === "approval" && Object.hasOwn(record, "late")));
     if (type !== "untyped" && typeof record.reason === "string") {
       const canonical = reasonRegistry().byCode.get(record.reason);
       const term = LEGACY_REASON + record.reason;
