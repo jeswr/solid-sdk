@@ -6,26 +6,38 @@
  * peer's receipt settles the replacement.
  */
 import { A2A_BINDING, a2aResponse } from "@jeswr/agent-reference/bindings/a2a";
+import { envelopeBytes, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
+import {
+  FictionalAuthorizationServer,
+  mcpDiscovery,
+  mcpToolList,
+  readMcpRequest,
+} from "@jeswr/agent-reference/bindings/mcp";
 import type { ActionIntent } from "@jeswr/agent-reference/core/types";
 import type { OutboundGate } from "@jeswr/agent-reference/gates/outbound";
 import { actionDigest } from "@jeswr/agent-reference/mechanisms/mandate";
+import { signPrincipalInstruction } from "@jeswr/agent-reference/mechanisms/statements";
 import { TrustStore } from "@jeswr/agent-reference/mechanisms/trust";
 import { CONFIG_TRANSPORT_A2A } from "@jeswr/agent-reference/profile/configurations";
-import { AgentRuntime, type OutboundMessage } from "@jeswr/agent-reference/runtime/agent";
+import {
+  AgentRuntime,
+  type OutboundMessage,
+  type StepResult,
+} from "@jeswr/agent-reference/runtime/agent";
 import type { HandlerContext, OperationHandler } from "@jeswr/agent-reference/runtime/operations";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import { MemoryLedger } from "@jeswr/agent-reference/store/ledger";
 import { MemoryStateStore } from "@jeswr/agent-reference/store/state";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
-import { mkdirSync, mkdtempSync, rmSync } from "fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, expect, test, vi } from "vitest";
-import { Adapter, trackCheckpoint } from "../src/adapter.js";
+import { Adapter, type Operation, trackCheckpoint } from "../src/adapter.js";
 import { approvalRequest } from "../src/approvals.js";
 import { answerRequest } from "../src/approve.js";
-import { DIRECT_BINDING, peerCarriage } from "../src/carriage.js";
+import { DIRECT_BINDING, directCarriage, peerCarriage } from "../src/carriage.js";
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
 const step = "urn:step:quote";
@@ -148,6 +160,9 @@ async function fixture({ ask = false }: { ask?: boolean } = {}) {
   const arrived: string[] = [];
   const answers: OutboundMessage[] = [];
   let lose: OutboundMessage["kind"] | undefined;
+  /** Runs when a request leaves, before it reaches the peer. */
+  let leaving: ((frame: HttpExchange) => Promise<unknown> | unknown) | undefined;
+  let custom: ((runtime: AgentRuntime) => Promise<StepResult>) | undefined;
   const agent = cast.get("buyer");
   async function open() {
     const tracked = trackCheckpoint(saved);
@@ -170,7 +185,8 @@ async function fixture({ ask = false }: { ask?: boolean } = {}) {
       runtime,
       stateDir: directory,
       approvals,
-      operations: new Map([
+      operations: new Map<string, Operation>([
+        ["custom", (_input) => required(custom)(runtime)],
         ["step", ({ conversation }) => request(runtime, String(conversation))],
         [
           // A change is accepted after the step is released and before either is sent.
@@ -186,6 +202,7 @@ async function fixture({ ask = false }: { ask?: boolean } = {}) {
         ],
       ]),
       carry: peerCarriage({ kind: "a2a", actor: supplier.actor, endpoint }, async (_url, frame) => {
+        await leaving?.(frame);
         const result = await peer.receive(
           { carriage: "a2a-request", frame },
           { binding: A2A_BINDING },
@@ -250,6 +267,11 @@ async function fixture({ ask = false }: { ask?: boolean } = {}) {
     digest,
     replace,
     peer,
+    directory,
+    pin: (gate: { leaving?: typeof leaving; custom?: typeof custom }) => {
+      if (gate.leaving) leaving = gate.leaving;
+      if (gate.custom) custom = gate.custom;
+    },
     get runtime() {
       return current.runtime;
     },
@@ -297,16 +319,18 @@ test.each([
   for (let i = 0; i < 3; i++) await f.adapter.pollApprovals();
   if (restart) await f.restart();
   expect(await f.adapter.status(proposed.id)).toEqual(proposed);
-  expect(f.arrived).toEqual(["accept", "accept"]);
+  // After a restart the adapter asks again for the receipt that it is missing.
+  expect(f.arrived).toEqual(["accept", "accept", ...(restart ? ["duplicate"] : [])]);
   await f.deliver(receipt);
   expect(await f.adapter.status(proposed.id)).toMatchObject({
     outcome: "go",
     receipt: { conversation, delivery: "completed", messages: [expect.any(String)] },
   });
-  expect(f.arrived).toEqual(["accept", "accept", "invoke"]);
+  const asked = ["accept", "accept", ...(restart ? ["duplicate"] : [])];
+  expect(f.arrived).toEqual([...asked, "invoke"]);
   await f.restart();
   await f.adapter.pollApprovals();
-  expect(f.arrived).toHaveLength(3);
+  expect(f.arrived).toHaveLength(asked.length + 1);
   expect(f.runtime.agreementMessages()).toEqual([]);
 });
 
@@ -406,20 +430,20 @@ test("a failed lookup is tried again after a growing pause", async () => {
   };
   const lookup = vi.spyOn(engine, "actionRefusal").mockReturnValue({ reason: "lookup-failed" });
   await f.deliver(receipt);
-  const recover = vi.spyOn(f.runtime, "recover");
+  const release = vi.spyOn(f.runtime, "releaseAgreementMessages");
   for (let i = 0; i < 5; i++) await f.adapter.pollApprovals();
   expect(await f.adapter.status(proposed.id)).toMatchObject({ outcome: "waiting" });
-  expect(recover).not.toHaveBeenCalled();
+  expect(release).not.toHaveBeenCalled();
   f.advance(30_000);
   for (let i = 0; i < 5; i++) await f.adapter.pollApprovals();
-  expect(recover).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledTimes(1);
   f.advance(30_000);
   await f.adapter.pollApprovals();
-  expect(recover).toHaveBeenCalledTimes(1);
+  expect(release).toHaveBeenCalledTimes(1);
   lookup.mockRestore();
   f.advance(30_000);
   await f.adapter.pollApprovals();
-  expect(recover).toHaveBeenCalledTimes(2);
+  expect(release).toHaveBeenCalledTimes(2);
   expect(await f.adapter.status(proposed.id)).toMatchObject({
     outcome: "go",
     receipt: { delivery: "completed" },
@@ -443,7 +467,7 @@ test.each([
     await f.deliver(await f.refuse(required(f.answers.at(-1))));
     expect(f.runtime.agreementMessages()).toEqual([]);
     // The step went out once. This supplier had settled the change, so it turns the step down.
-    expect(f.arrived.slice(-2)).toEqual(["accept", "rejected"]);
+    expect(f.arrived.slice(-2)).toEqual(["duplicate", "rejected"]);
     // The sending of both messages stays uncertain.
     expect(await f.adapter.status(proposed.id)).toMatchObject({
       outcome: "go",
@@ -506,4 +530,271 @@ test.each([
   expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(
     decision === "approve" ? 1 : 0,
   );
+});
+
+test("an in-process peer gets no step while its agreement is pending", async () => {
+  const f = await fixture();
+  const step = required((await request(f.runtime, f.first.conversation)).outbound[0]);
+  const second = required((await request(f.runtime, f.first.conversation)).outbound[0]);
+  const receive = vi.spyOn(f.peer, "receive");
+  const carry = directCarriage(f.peer);
+  expect(await carry(f.runtime, step)).toHaveLength(1);
+  expect(f.runtime.messageProgress(step.id)).toEqual({ state: "sent" });
+  // A second copy of a message that was sent does not go out.
+  expect(await carry(f.runtime, step)).toEqual([]);
+  expect(receive).toHaveBeenCalledTimes(1);
+  await f.replace();
+  receive.mockClear();
+  expect(await carry(f.runtime, second)).toBe("waiting");
+  expect(receive).not.toHaveBeenCalled();
+  expect(f.runtime.messageProgress(second.id)).toEqual({ state: "kept", released: true });
+});
+
+test.each([
+  "a change",
+  "a failure",
+] as const)("no tool is called when %s comes up while the peer's tools are read", async (event) => {
+  const f = await fixture();
+  const step = required((await request(f.runtime, f.first.conversation)).outbound[0]);
+  const server = new FictionalAuthorizationServer(
+    "https://channel.example",
+    endpoint,
+    f.cast.get("supplier").actorKey,
+  );
+  const token = await server.token(server.authorize({ resource: endpoint }));
+  const methods: string[] = [];
+  let failing = event === "a failure";
+  const carry = peerCarriage(
+    { kind: "mcp", actor: supplier.actor, endpoint, token },
+    async (_url, frame) => {
+      const { id, method } = readMcpRequest(frame, server);
+      methods.push(method);
+      if (failing) throw new Error("connection refused");
+      if (method === "server/discover") {
+        await f.replace();
+        return { ...frame, body: envelopeBytes(mcpDiscovery(id)) };
+      }
+      return { ...frame, body: envelopeBytes(mcpToolList(id, "Fictional quotes")) };
+    },
+  );
+  if (failing) await expect(carry(f.runtime, step)).rejects.toThrow("connection refused");
+  else expect(await carry(f.runtime, step)).toBe("waiting");
+  failing = false;
+  expect(methods).not.toContain("tools/call");
+  // Nothing was sent, so the engine still keeps the step.
+  expect(f.runtime.messageProgress(step.id)).toEqual({ state: "kept", released: true });
+});
+
+test("a crash in the middle of a send repeats the same signed step", async () => {
+  const f = await fixture();
+  const { conversation, receipt } = await f.replace();
+  const proposed = await f.adapter.propose("step", { conversation });
+  const sent: string[] = [];
+  let crash = true;
+  f.pin({
+    leaving: (frame) => {
+      sent.push(Buffer.from(frame.body).toString());
+      if (!crash) return;
+      // The attempt is saved, and the process stops before the peer gets anything.
+      crash = false;
+      f.runtime.close();
+      throw new Error("the process stopped");
+    },
+  });
+  await f.deliver(receipt).catch(() => undefined);
+  await f.restart();
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "completed" },
+  });
+  expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(1);
+  const steps = sent.filter((body) => body.includes("urn:op:fictional-quote"));
+  expect(steps.at(-1)).toBe(steps[0]);
+});
+
+test.each([
+  "waits",
+  "waits after an approval",
+  "was released",
+] as const)("a crash before the adapter saves keeps the proposal with a step that %s", async (kind) => {
+  const f = await fixture({ ask: kind === "waits after an approval" });
+  if (kind === "waits after an approval") {
+    const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+    if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+    const { receipt } = await f.replace();
+    const statuses = join(f.directory, "proposals");
+    const copy = join(f.directory, "copy");
+    cpSync(statuses, copy, { recursive: true });
+    await f.answer(asked.requestId);
+    expect(await f.adapter.status(asked.id)).toMatchObject({ outcome: "waiting" });
+    cpSync(copy, statuses, { recursive: true });
+    await f.restart();
+    expect(await f.adapter.status(asked.id)).toMatchObject({ outcome: "waiting" });
+    // The change was made, so the approved step rests on an agreement that has ended.
+    await f.deliver(receipt);
+    expect(await f.adapter.status(asked.id)).toMatchObject({ outcome: "stop" });
+    expect(f.arrived).not.toContain("invoke");
+    return;
+  }
+  let restarted = false;
+  const change = kind === "waits" ? await f.replace() : undefined;
+  const conversation = change?.conversation ?? f.first.conversation;
+  const statuses = join(f.directory, "proposals");
+  const copy = join(f.directory, "copy");
+  f.pin({
+    custom: async (runtime) => {
+      const result = await request(runtime, conversation);
+      cpSync(statuses, copy, { recursive: true });
+      runtime.close();
+      return { ...result, outbound: [] };
+    },
+    leaving: () => {
+      if (!restarted) throw new Error("the process stopped");
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  restarted = true;
+  rmSync(statuses, { recursive: true });
+  cpSync(copy, statuses, { recursive: true });
+  await f.restart();
+  if (change) {
+    expect(await f.adapter.status(id)).toMatchObject({ outcome: "waiting" });
+    await f.deliver(change.receipt);
+  }
+  // The step went out once. What else the operation made is not known, so it is not completed.
+  expect(await f.adapter.status(id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "unresolved", messages: [expect.any(String)] },
+  });
+  expect(f.arrived.filter((arrival) => arrival === "invoke")).toHaveLength(1);
+});
+
+test("each waiting step keeps its own pause", async () => {
+  const f = await fixture();
+  const { conversation, receipt } = await f.replace();
+  const first = await f.adapter.propose("step", { conversation });
+  const second = await f.adapter.propose("step", { conversation });
+  const [a, b] = f.runtime.agreementMessages().map(({ id }) => id);
+  const engine = f.runtime as unknown as {
+    actionRefusal(opts: object): { reason: string } | undefined;
+  };
+  const lookup = vi.spyOn(engine, "actionRefusal").mockReturnValue({ reason: "lookup-failed" });
+  const release = vi.spyOn(f.runtime, "releaseAgreementMessages");
+  await f.deliver(receipt);
+  expect(release.mock.calls).toEqual([[[a, b]]]);
+  const { tries } = f.adapter as unknown as { tries: Map<string, { next: number }> };
+  required(tries.get(required(a))).next += 3_600_000;
+  release.mockClear();
+  lookup.mockRestore();
+  f.advance(30_000);
+  await f.adapter.pollApprovals();
+  expect(release.mock.calls).toEqual([[[b]]]);
+  expect(await f.adapter.status(first.id)).toMatchObject({ outcome: "waiting" });
+  expect(await f.adapter.status(second.id)).toMatchObject({ outcome: "go" });
+});
+
+test("a proposal is not completed while an answer to a reply is unsent", async () => {
+  const f = await fixture();
+  const { conversation, receipt } = await f.replace();
+  const proposed = await f.adapter.propose("step", { conversation });
+  const receive = f.runtime.receive.bind(f.runtime);
+  let followed: string | undefined;
+  vi.spyOn(f.runtime, "receive").mockImplementation(async (...args) => {
+    const result = await receive(...args);
+    if (result.kind !== "receipt" || followed || !f.arrived.includes("invoke")) return result;
+    // The reply to the step leads to one more message, and its own reply is lost.
+    const more = required((await request(f.runtime, conversation)).outbound[0]);
+    followed = more.id;
+    f.lose("invoke");
+    return { ...result, outbound: [more] };
+  });
+  await f.deliver(receipt);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "unresolved", messages: [expect.any(String), required(followed)] },
+  });
+});
+
+test("a proposal with several messages reports on all of them", async () => {
+  const f = await fixture();
+  let conversation = f.first.conversation;
+  f.pin({
+    custom: async (runtime) => {
+      const sent = await request(runtime, conversation);
+      const change = await f.offer({ ...quote, replaces: [f.digest] });
+      const accepted = await runtime.receive(carriageBytes(change.wire), {
+        binding: DIRECT_BINDING,
+      });
+      conversation = change.conversation;
+      const waits = await request(runtime, conversation);
+      expect(waits.disposition).toBe("pending-agreement");
+      f.lose("accept");
+      return { ...sent, outbound: [...accepted.outbound, ...sent.outbound] };
+    },
+  });
+  const proposed = await f.adapter.propose("custom", {});
+  // One is uncertain, one was released and is overtaken, and one was never released.
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
+  if (proposed.outcome !== "go") throw new Error("not released");
+  expect(proposed.receipt.messages).toHaveLength(2);
+  await f.deliver(required(f.answers.at(-1)));
+  expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(1);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "unresolved" },
+  });
+});
+
+test.each([
+  ["sent", { outcome: "go", receipt: { delivery: "completed" } }],
+  ["nothing", { outcome: "unknown", reason: "outcome-not-recorded" }],
+] as const)("a pruned record that shows %s never becomes a stop", async (shows, expected) => {
+  const f = await fixture();
+  const { conversation, receipt } = await f.replace();
+  const proposed = await f.adapter.propose("step", { conversation });
+  const statuses = join(f.directory, "proposals");
+  const copy = join(f.directory, "copy");
+  cpSync(statuses, copy, { recursive: true });
+  const [waiting] = f.runtime.agreementMessages();
+  await f.deliver(receipt);
+  cpSync(copy, statuses, { recursive: true });
+  const id = required(waiting).id;
+  const adapter = f.adapter as unknown as {
+    following: Set<string>;
+    committed(): { rows: { record: Record<string, unknown> }[]; settled: boolean };
+  };
+  adapter.following.add(proposed.id);
+  const { rows } = adapter.committed();
+  vi.spyOn(adapter, "committed").mockReturnValue({
+    settled: true,
+    rows: rows.filter(({ record }) =>
+      shows === "sent" ? record.type === "transmission" : ![record.message, record.id].includes(id),
+    ),
+  });
+  vi.spyOn(f.runtime, "messageProgress").mockReturnValue({ state: "absent" });
+  expect(await f.adapter.status(proposed.id)).toMatchObject(expected);
+});
+
+test("a stop by the principal holds a step back, and its expiry ends it", async () => {
+  const f = await fixture();
+  const { conversation } = await f.replace();
+  const proposed = await f.adapter.propose("step", { conversation });
+  const agent = f.cast.get("buyer");
+  await f.runtime.stop(
+    await signPrincipalInstruction(agent.ownerKey, {
+      type: "PrincipalInstruction",
+      actor: buyer.actor,
+      issuer: buyer.party,
+      action: "stop",
+      sequence: 1,
+      issuedAt: f.now().toISOString(),
+      validUntil: "2026-12-13T10:00:00Z",
+    }),
+  );
+  await f.adapter.pollApprovals();
+  expect(await f.adapter.status(proposed.id)).toMatchObject({ outcome: "waiting" });
+  f.advance(40 * 24 * 3_600_000);
+  await f.adapter.pollApprovals();
+  expect(await f.adapter.status(proposed.id)).toMatchObject({ outcome: "stop", reason: "expired" });
+  expect(f.runtime.agreementMessages()).toEqual([]);
 });

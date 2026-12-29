@@ -1113,7 +1113,7 @@ it("lists a sealed step that a later change overtakes, and an expired one as rea
   const f = await pair();
   const queued = required((await f.step(f.conversation)).outbound[0]);
   await f.change();
-  expect(f.b.agreementMessages()).toEqual([]);
+  expect(listed(f.b)).toEqual([{ id: queued.id, state: "waiting" }]);
   const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
   expect(await f.b.transmit(transmitRequest(queued), { send })).toMatchObject({
     status: "waiting",
@@ -1125,6 +1125,81 @@ it("lists a sealed step that a later change overtakes, and an expired one as rea
   expect((await f.b.transmit(transmitRequest(queued), { send })).status).toBe("refused");
   expect(f.b.agreementMessages()).toEqual([]);
   expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  f.b.close();
+});
+
+it("keeps a step due when a lookup finds it absent and the principal has stopped the agent", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  expect(listed(f.b)).toEqual([{ id: step.id, state: "due" }]);
+  const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
+  // The process stops right after the attempt is saved.
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async () => {
+    f.b.close();
+    return { status: "uncertain" };
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  await f.b.transmit(transmitRequest(step), { send });
+  const b = await f.open(offeree);
+  const instruction = (action: "stop" | "resume", sequence: number) =>
+    signPrincipalInstruction(f.cast.get(offeree.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeree.actor,
+      issuer: offeree.party,
+      action,
+      sequence,
+      issuedAt: f.now().toISOString(),
+      validUntil: "2026-11-13T10:00:00Z",
+    });
+  const stop = await instruction("stop", 1);
+  const internals = b as unknown as {
+    transmitAttempt(...args: unknown[]): Promise<unknown>;
+    refuseTransmission(...args: unknown[]): unknown;
+  };
+  vi.spyOn(internals, "transmitAttempt").mockImplementationOnce(async (request) => ({
+    result: internals.refuseTransmission(request, "stopped-by-principal", "stopped"),
+  }));
+  const io = {
+    send,
+    lookup: async () => ({ outcome: "absent" as const }),
+    finalAbsence: true as const,
+  };
+  expect(await b.transmit(transmitRequest(step), io)).toMatchObject({ status: "refused" });
+  await b.stop(stop);
+  expect(b.messageProgress(step.id)).toEqual({ state: "kept", released: true });
+  expect(send).not.toHaveBeenCalled();
+  await b.resume(await instruction("resume", 2));
+  expect(await b.transmit(transmitRequest(step), io)).toMatchObject({ status: "sent" });
+  expect(b.messageProgress(step.id)).toEqual({ state: "sent" });
+  f.a.close();
+  b.close();
+});
+
+it("a binding can carry the provisional answer to a step that comes too early", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const early = await f.a.invokeUnderAgreement({
+    conversation: change.conversation,
+    operation,
+    input: {},
+  });
+  const step = required(early.outbound[0]);
+  const answer = required((await f.b.receive(step.wire)).outbound[0]);
+  expect(answer.kind).toBe("indeterminate");
+  const rows = Object.keys(f.b["state"].transmissions).length;
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  expect(await f.b.transmit(transmitRequest(answer), { send })).toMatchObject({ status: "sent" });
+  expect(send).toHaveBeenCalledTimes(1);
+  // It leaves no saved delivery, and the step is still open to a later decision.
+  expect(Object.keys(f.b["state"].transmissions)).toHaveLength(rows);
+  expect(await f.b.transmit(transmitRequest(answer), { send })).toMatchObject({
+    status: "refused",
+    reason: "unknown-message",
+  });
+  await f.b.receive(receipt.wire);
+  expect((await f.b.receive(step.wire)).reason).not.toBe("missing-context");
   f.a.close();
   f.b.close();
 });

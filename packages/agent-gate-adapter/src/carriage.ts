@@ -12,7 +12,7 @@ import {
 import { digestBytes } from "@jeswr/agent-reference/core/canonical";
 import type { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
 import type { CarriageDelivery } from "@jeswr/agent-reference/runtime/carriage-gate";
-import { wireDigest } from "@jeswr/agent-reference/runtime/transmission";
+import { type TransmitResult, wireDigest } from "@jeswr/agent-reference/runtime/transmission";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
 import { createNodeGuardedFetch } from "@jeswr/guarded-fetch/node";
 import type { Carriage, Delivery } from "./adapter.js";
@@ -24,17 +24,45 @@ export function directCarriage(peer: AgentRuntime): Carriage {
   return async (runtime, out) => {
     if (out.toActor !== peer.identity.actor) throw new Error("No local route for recipient");
     const replies: Delivery[] = [];
-    const bus = new DirectBus().register(runtime, peer).send(runtime, [out]);
-    await bus.run(({ from, out: reply }) => {
-      if (from !== peer) return;
-      // The host must supply its admission receipt when it receives a peer reply.
-      replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
-      return "drop";
-    });
-    // This route sends without `transmit`, so it confirms the hand-off itself.
-    if (runtime.holdsForAgreement) await runtime.markHandedOff([out.id]);
-    return replies;
+    const deliver = () =>
+      new DirectBus()
+        .register(runtime, peer)
+        .send(runtime, [out])
+        .run(({ from, out: reply }) => {
+          if (from !== peer) return;
+          // The host must supply its admission receipt when it receives a peer reply.
+          replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
+          return "drop";
+        });
+    if (!runtime.holdsForAgreement) {
+      await deliver();
+      return replies;
+    }
+    // The engine checks the agreement right before the send, and records it before and after.
+    const result = await runtime.transmit(
+      {
+        messageId: out.id,
+        binding: DIRECT_BINDING,
+        externalId: peer.identity.actor,
+        wireDigest: wireDigest(out.wire),
+      },
+      {
+        idempotentResend: true,
+        async send() {
+          await deliver();
+          return { outcome: "accepted", providerRef: digestBytes(out.id) };
+        },
+      },
+    );
+    return carried(result, replies);
   };
+}
+
+function carried(result: TransmitResult, replies: readonly Delivery[]) {
+  if (result.status === "waiting") return "waiting";
+  if (result.status !== "sent" && result.status !== "duplicate")
+    throw new Error("Peer transmission did not complete");
+  return replies;
 }
 
 export function endpointOf(value: string): URL {
@@ -108,12 +136,31 @@ export function peerCarriage(
     return reply;
   }
 
+  async function discover(token: ChannelToken) {
+    if (discovered) return;
+    for (const method of ["server/discover", "tools/list"] as const) {
+      const frame = mcpRequest(method, method, path, token, endpoint.href);
+      const body = envelopeJson((await request(frame, method)).body);
+      if (method === "server/discover") readMcpDiscovery(body);
+      else readMcpToolList(body);
+    }
+    discovered = true;
+  }
+
   return async (runtime, out) => {
     if (out.toActor !== actor || !out.endpoints.includes(endpoint.href))
       throw new Error("No pinned route for recipient");
     const id = out.id;
     const bytes = carriageBytes(out.wire);
     const replies: Delivery[] = [];
+    const holds = runtime.holdsForAgreement;
+    if (holds && route.kind === "mcp" && !discovered) {
+      // Learn the peer's tools first, so that nothing comes between the engine's last check of
+      // the agreement and the send. A message that cannot go now does not contact the peer.
+      if (runtime.agreementMessages().some((kept) => kept.id === id && kept.state === "waiting"))
+        return "waiting";
+      if (!runtime.principalControl().stopped) await discover(route.token);
+    }
     const result = await runtime.transmit(
       {
         messageId: id,
@@ -122,15 +169,13 @@ export function peerCarriage(
         wireDigest: wireDigest(out.wire),
       },
       {
+        // The receiving agent drops a second copy of a signed message, so after a crash in the
+        // middle of a send the same bytes can go again.
+        ...(holds ? { idempotentResend: true as const } : {}),
         async send() {
           if (route.kind === "mcp" && !discovered) {
-            for (const method of ["server/discover", "tools/list"] as const) {
-              const frame = mcpRequest(method, method, path, route.token, endpoint.href);
-              const body = envelopeJson((await request(frame, method)).body);
-              if (method === "server/discover") readMcpDiscovery(body);
-              else readMcpToolList(body);
-            }
-            discovered = true;
+            if (holds) return { outcome: "rejected", detail: "The peer's tools are not known." };
+            await discover(route.token);
           }
           const frame =
             route.kind === "mcp"
@@ -151,9 +196,6 @@ export function peerCarriage(
         },
       },
     );
-    if (result.status === "waiting") return "waiting";
-    if (result.status !== "sent" && result.status !== "duplicate")
-      throw new Error("Peer transmission did not complete");
-    return replies;
+    return carried(result, replies);
   };
 }

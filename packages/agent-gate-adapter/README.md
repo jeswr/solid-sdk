@@ -132,8 +132,7 @@ The assistant sees four tools.
   record shows no answer for it (expired, closed, stopped, or superseded by a new hold of
   the same action). After an answer, the outcome comes from the committed record for that
   one hold: `go` only when a `message-out` row carries the approval binding for that
-  action and that answer, or when the message held with that question left the gate after
-  the answer, `approval-denied` for a deny, the gate's reason when it refused
+  action and that answer, `approval-denied` for a deny, the gate's reason when it refused
   the action on re-evaluation, and `not-authorised` or the engine's reason when an
   approved action was not released (for example a final release check refused the
   message). An approved action that the gate holds again follows the new request only
@@ -270,15 +269,25 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   was sent. When the receipt or refusal arrives, in any later message, the step is
   released and sent, held for the principal, or stopped with the engine's reason.
 - `go` with `delivery: waiting` means that the gate released messages and at least one of
-  them now waits, because a change overtook it. The adapter sends it once the change is
-  settled. The other messages of that receipt can be sent or uncertain. The status shows
-  `completed` only when all of them were sent.
-- A step whose send had an uncertain result is `unresolved`. It is not sent again.
+  them has not gone out yet, because a change overtook it or a try failed before anything
+  was sent.
+- `completed` means that every message of the proposal was sent and every reply was read,
+  including the messages that the replies led to. Otherwise the delivery is `unresolved`.
+- A send with an uncertain result is `unresolved`, and the adapter does not repeat it. The
+  exception is a stop of the process in the middle of a send. The next start sends the same
+  signed bytes again, and the receiving agent drops a second copy.
+- `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
+  record shows any more what became of a message, for example after the record was pruned.
 
-The engine saves these messages with its own state, so they survive a restart, and the
-adapter goes on with them when it starts. If a message cannot be sent yet, for example
-because a status lookup failed, the adapter tries again when it checks for answers, after
-a pause that grows from 30 seconds to one hour.
+The engine saves these messages with its own state, so they survive a restart. At start-up
+the adapter first ties them to their proposals and then goes on with them. A proposal that
+was cut off while its operation ran is followed too, but it is never `completed`, because
+the operation may have made something that the adapter did not see.
+
+If a message cannot be sent yet, for example because a status lookup failed, the adapter
+tries again when it checks for answers. Each message has its own pause, which grows from 30
+seconds to one hour. An MCP peer's tools are read before the engine's last check, so nothing
+comes between that check and the send.
 
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

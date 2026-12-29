@@ -711,11 +711,23 @@ export type AgreementMessage = {
       /** `waiting`: the agreement is not in effect yet. `retry`: it settled, but the release
        * failed for a reason that can pass, or the message expired. */
       readonly state: "waiting" | "retry";
-      /** The digest of the approval that the message was released under. */
+      /** The digest of the action that the principal was asked about, or may have been. */
       readonly approval?: string;
     }
-  | { readonly state: "due"; readonly message: OutboundMessage }
+  | { readonly state: "due"; readonly message: OutboundMessage; readonly approval?: string }
 );
+
+/** Where one outbound message stands, from the engine's saved state. */
+export type MessageProgress =
+  /** Kept by the engine: for its agreement, or, once released, until a binding takes it. */
+  | { readonly state: "kept"; readonly released: boolean }
+  /** Held for this approval. */
+  | { readonly state: "asked"; readonly actionDigest: string }
+  | { readonly state: "sent" }
+  /** Released, and not known to have arrived. A late answer can still show it as sent. */
+  | { readonly state: "unconfirmed" }
+  /** The saved state no longer names it: it was stopped before release, or it was pruned. */
+  | { readonly state: "absent" };
 
 export type Disposition =
   | "pending-agreement"
@@ -3256,6 +3268,9 @@ export class AgentRuntime {
     return run;
   }
 
+  /** Provisional answers that no binding has carried yet, oldest first. */
+  private readonly provisionalAnswers = new Map<Iri, OutboundMessage>();
+
   /** A message belongs to its plan or to the agreement wait until publication or approval.
    * Advance the plan or remove the wait in the same write that transfers responsibility. */
   private publishingStep?: {
@@ -4364,7 +4379,9 @@ export class AgentRuntime {
           actionDigest: p.actionDigest,
           intent: copyData(p.intent),
           conversation: p.conversation,
-          ...(type === "release-message" && message && { message: message.id }),
+          ...(type === "release-message" &&
+            message &&
+            this.commitments02(p.conversation) && { message: message.id }),
         };
       }),
       ...Object.entries(this.state.configurationHolds ?? {})
@@ -16426,28 +16443,60 @@ export class AgentRuntime {
     const waits = (message: AnyMessage) =>
       instantBefore(this.now(), message.expiresAt) &&
       this.messageAgreementRefusal(message)?.reason === "pending-agreement";
+    const approvalOf = (intent?: ActionIntent) => intent && { approval: actionDigest(intent) };
     for (const [key, value] of Object.entries(this.state.domain)) {
       if (key.startsWith("_agreementWait:")) {
-        const { message, held } = domainValue(value) as unknown as WaitingStep;
+        const { message, held, intent } = domainValue(value) as unknown as WaitingStep;
         messages.push({
           id: message.id,
           conversation: message.conversation,
           state: waits(message) ? "waiting" : "retry",
-          ...(held && { approval: actionDigest(held.intent) }),
+          ...approvalOf(held?.intent ?? intent),
         });
       } else if (key.startsWith("_agreementDue:")) {
         const entry = this.state.outbox[key.slice("_agreementDue:".length)];
         if (!entry) continue;
         const { id, conversation } = entry;
         const message = this.outboundFromEntry(entry);
+        const approval = entry.approval ? { approval: entry.approval } : approvalOf(entry.intent);
         messages.push(
           waits(message.message)
-            ? { id, conversation, state: "waiting" }
-            : { id, conversation, state: "due", message },
+            ? { id, conversation, state: "waiting", ...approval }
+            : { id, conversation, state: "due", message, ...approval },
         );
       }
     }
     return messages;
+  }
+
+  /**
+   * Try to release these messages of {@link agreementMessages}, and no others. While the
+   * principal has stopped the agent, only expired messages are ended.
+   */
+  releaseAgreementMessages(ids: readonly Iri[]): Promise<StepResult> {
+    return this.exclusive(async () => {
+      const run = await this.resumeAgreementSteps({ outbound: [] }, new Set(ids));
+      this.persist();
+      return this.result("accepted", {
+        outbound: run.outbound,
+        ...(run.pending && { pendingApproval: run.pending }),
+      });
+    });
+  }
+
+  /** Where this outbound message stands. The answer survives a restart. */
+  messageProgress(id: Iri): MessageProgress {
+    const { domain, pending, transmissions, outbox } = this.state;
+    if (domain[`_agreementWait:${id}`]) return { state: "kept", released: false };
+    if (domain[`_agreementDue:${id}`]) return { state: "kept", released: true };
+    for (const { actionDigest: digest, continuation } of Object.values(pending)) {
+      const { type, message } = continuation as { type?: string; message?: { id: Iri } };
+      if (type === "release-message" && message?.id === id)
+        return { state: "asked", actionDigest: digest };
+    }
+    const status = transmissions[id]?.status;
+    if (status === "sent" || (!status && outbox[id]?.handedOff)) return { state: "sent" };
+    return { state: status || outbox[id] ? "unconfirmed" : "absent" };
   }
 
   /** A binding confirms it durably took these outbound messages. */
@@ -16487,6 +16536,8 @@ export class AgentRuntime {
    * A revocation that lands once I/O starts applies to every later attempt.
    */
   async transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> {
+    const provisional = this.provisionalAnswers.get(req.messageId);
+    if (provisional) return this.transmitProvisional(provisional, req, io);
     let step = await this.exclusive(async () => {
       const s = await this.transmitStart(req, io);
       this.persist();
@@ -16505,6 +16556,55 @@ export class AgentRuntime {
     if ("result" in step) return step.result;
     if ("lookup" in step) throw new Error("transmission: lookup requested twice");
     return this.sendOutside(req, io, step.send, step.resend, step.approvalCurrent);
+  }
+
+  /**
+   * Carry a provisional answer. It commits this agent to nothing and is made again when the peer
+   * asks again, so it has no saved record: a failed try only ends in a new question.
+   */
+  private async transmitProvisional(
+    out: OutboundMessage,
+    req: TransmitRequest,
+    io: TransmissionIo,
+  ): Promise<TransmitResult> {
+    const refused = (reason: TransmissionRefusal, detail: string): TransmitResult => ({
+      status: "refused",
+      reason,
+      detail,
+    });
+    if (this.stopped) return refused("stopped-by-principal", "The principal stopped the agent.");
+    if (wireDigest(out.wire) !== req.wireDigest)
+      return refused("wire-mismatch", "payload differs from the prepared answer");
+    this.provisionalAnswers.delete(req.messageId);
+    if (!instantBefore(this.now(), out.message.expiresAt))
+      return refused("expired", `message expired at ${out.message.expiresAt}`);
+    let result: TransmitResult;
+    try {
+      const sent = providerSendResultOf(await this.bounded(io.send(out), "provider send"));
+      result = !sent
+        ? { status: "uncertain", detail: "malformed provider send result" }
+        : sent.outcome === "accepted"
+          ? { status: "sent", providerRef: sent.providerRef, reconciled: false }
+          : { status: "not-sent", detail: sent.detail };
+    } catch (error) {
+      const detail = `provider error: ${(error as Error).message.slice(0, 200)}`;
+      result = { status: "uncertain", detail };
+    }
+    await this.exclusive(async () => {
+      if (this.closed) return;
+      this.record({
+        type: "transmission",
+        message: req.messageId,
+        ...this.inConversation(out.conversation),
+        binding: req.binding,
+        externalId: req.externalId,
+        status: result.status,
+        attempts: 1,
+        at: this.now(),
+      });
+      this.persist();
+    });
+    return result;
   }
 
   /** Update (or create) the durable record for `req` and log it. */
@@ -16530,8 +16630,9 @@ export class AgentRuntime {
       updatedAt: at,
     };
     this.state.transmissions[req.messageId] = rec;
-    // An attempt that has an outcome is an ordinary delivery, which the host already follows.
-    if (status !== "attempting") delete this.state.domain[`_agreementDue:${req.messageId}`];
+    // It left, or it may have. After `not-sent` the reason decides whether the message stays due.
+    if (status === "sent" || status === "uncertain")
+      delete this.state.domain[`_agreementDue:${req.messageId}`];
     this.record({
       type: "transmission",
       message: req.messageId,
@@ -16575,11 +16676,12 @@ export class AgentRuntime {
           this.noteTransmission(req, "uncertain", {
             detail: `resend refused after the effect timeout (${outcome.detail.slice(0, 160)}); an earlier request remains unresolved`,
           });
-        else if (open && current && outcome?.outcome === "rejected")
+        else if (open && current && outcome?.outcome === "rejected") {
           this.noteTransmission(req, "not-sent", {
             detail: `provider refused after the effect timeout: ${outcome.detail.slice(0, 200)}`,
           });
-        else if (open && current && !outcome)
+          delete this.state.domain[`_agreementDue:${req.messageId}`];
+        } else if (open && current && !outcome)
           this.noteTransmission(req, "uncertain", { detail: `late settlement: ${why}` });
         else this.noteSupersededResponse(req, attempt.number, outcome);
         this.persist();
@@ -16643,6 +16745,20 @@ export class AgentRuntime {
 
   /** Phase 1 (serial): what to do with this request now. */
   private async transmitStart(req: TransmitRequest, io: TransmissionIo): Promise<TransmitStep> {
+    const queued = this.state.outbox[req.messageId];
+    if (
+      this.stopped &&
+      queued &&
+      this.state.domain[`_agreementDue:${req.messageId}`] &&
+      !this.state.transmissions[req.messageId]
+    ) {
+      // Resuming cannot bring back a message that expired during the stop.
+      const { expiresAt } = this.outboundFromEntry(queued).message;
+      if (!instantBefore(this.now(), expiresAt))
+        return {
+          result: this.refuseTransmission(req, "expired", `message expired at ${expiresAt}`),
+        };
+    }
     const stopped = this.stoppedTransmission(req);
     if (stopped) return { result: this.refuseTransmission(req, ...stopped) };
     const rec = this.state.transmissions[req.messageId];
@@ -16942,6 +17058,8 @@ export class AgentRuntime {
         result = { status: "uncertain", detail };
       } else {
         this.noteTransmission(req, "not-sent", { detail: sent.detail.slice(0, 200) });
+        // The peer or provider refused it. The host reports that and does not try again.
+        delete this.state.domain[`_agreementDue:${req.messageId}`];
         result = { status: "not-sent", detail: sent.detail };
       }
       this.persist();
@@ -17020,8 +17138,8 @@ export class AgentRuntime {
     this.inFlight.delete(req.messageId);
     const due = this.state.domain[`_agreementDue:${req.messageId}`];
     this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", { detail });
-    // Nothing left this agent. The reason for the refusal decides whether the message stays due.
-    if (due && !attempt.resend) this.state.domain[`_agreementDue:${req.messageId}`] = due;
+    // This attempt sent nothing. The reason for the refusal decides whether the message stays due.
+    if (due) this.state.domain[`_agreementDue:${req.messageId}`] = due;
   }
 
   /** The stop landed between the durable transmission decision and provider I/O. */
@@ -17228,7 +17346,14 @@ export class AgentRuntime {
     }
     for (const [key, value] of Object.entries(this.state.domain)) {
       const owner = domainOwner(value);
-      if (owner && /^_agreement(?:Wait|After|Due):/.test(key)) protectedAgreements.add(owner);
+      if (!owner || !/^_agreement(?:Wait|After|Due):/.test(key)) continue;
+      const due = key.startsWith("_agreementDue:")
+        ? this.state.outbox[key.slice("_agreementDue:".length)]
+        : undefined;
+      // An expired message can no longer be sent, so it keeps nothing alive.
+      if (due && !instantBefore(this.now(), this.outboundFromEntry(due).message.expiresAt))
+        continue;
+      protectedAgreements.add(owner);
     }
     for (const { grant } of Object.values(this.state.pendingPodGrants)) {
       const conversation = this.state.agreements[grant.pointer.agreement]?.conversation;
@@ -20627,6 +20752,20 @@ export class AgentRuntime {
           !opts.provisional &&
           !entry.namedApproval &&
           (this.publishingStep?.conversation === entry.conversation || opts.after !== undefined);
+        // A change can overtake this step before a binding takes it, so a host must find it.
+        const follow =
+          !opts.provisional &&
+          !!conv.agreement &&
+          ["invoke", "deliver", "receipt", "challenge"].includes(message.kind) &&
+          this.commitments02(entry.conversation) &&
+          !(message.kind === "receipt" && this.acceptanceAnswer(message));
+        const followed = (domain: RuntimeState["domain"]) =>
+          follow
+            ? {
+                ...domain,
+                [`_agreementDue:${entry.id}`]: { owner: entry.conversation, value: true },
+              }
+            : domain;
         if (opened) {
           // Open access stays under cleanup until the delivery that needs it is saved.
           const pendingPodGrants = { ...this.state.pendingPodGrants };
@@ -20634,7 +20773,7 @@ export class AgentRuntime {
           const save = (domain: RuntimeState["domain"]) =>
             this.writing(() =>
               this.saveState({
-                domain,
+                domain: followed(domain),
                 pendingPodGrants,
                 outbox: { ...this.state.outbox, [entry.id]: entry },
                 seen: { ...this.state.seen, ...linked },
@@ -20655,6 +20794,7 @@ export class AgentRuntime {
         }
         if (!opts.provisional) {
           this.state.outbox[entry.id] = entry;
+          this.state.domain = followed(this.state.domain);
           if (
             message.kind === "receipt" &&
             (opts.held || waiting) &&
@@ -20696,6 +20836,14 @@ export class AgentRuntime {
         }
       }
       for (const present of publication.trace) present();
+      if (opts.provisional && this.commitments02(entry.conversation)) {
+        this.provisionalAnswers.delete(out.id);
+        this.provisionalAnswers.set(out.id, out);
+        for (const id of this.provisionalAnswers.keys()) {
+          if (this.provisionalAnswers.size <= 256) break;
+          this.provisionalAnswers.delete(id);
+        }
+      }
       return out;
     };
 
@@ -21737,12 +21885,17 @@ export class AgentRuntime {
     this.finishPublishingStep(message.conversation);
   }
 
-  private async resumeAgreementSteps(run: PlanRun = { outbound: [] }) {
+  private async resumeAgreementSteps(
+    run: PlanRun = { outbound: [] },
+    only?: ReadonlySet<Iri>,
+  ): Promise<PlanRun> {
     for (const key of Object.keys(this.state.domain)) {
       if (!key.startsWith("_agreementWait:")) continue;
-      if (this.stopped) break;
       const step = this.getDomain(key) as unknown as WaitingStep;
       const { message, held, document, ...options } = step;
+      if (only && !only.has(message.id)) continue;
+      // A stop holds back every step, but one that expired meanwhile ends all the same.
+      if (this.stopped && !(only && !instantBefore(this.now(), message.expiresAt))) continue;
       const { conversation } = message;
       this.publishingStep = { key, conversation, after: step.after, run };
       const refuse = (reason: string) => {
@@ -21804,6 +21957,7 @@ export class AgentRuntime {
     }
     for (const key of Object.keys(this.state.domain)) {
       if (!key.startsWith("_agreementAfter:") || this.stopped) continue;
+      if (only && !only.has(key.slice("_agreementAfter:".length))) continue;
       const { plan, agreement } = this.getDomain(key) as unknown as AgreementContinuation;
       await this.runSavedPlan(key, plan, agreement, agreement.conversation, run);
     }
