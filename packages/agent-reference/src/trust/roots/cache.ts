@@ -1,9 +1,10 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /**
  * Answers that may be used again (TA-6 to TA-8). It lives in memory only: no file can fill it. An
  * entry is found only by everything it was made under, and is judged again on every use.
  */
-import { digestOf } from "../../core/canonical.js";
+import { type Digest, digestOf } from "../../core/canonical.js";
 import { instantAtOrBefore, instantBefore } from "../../core/schema.js";
 import type { Iri } from "../../core/types.js";
 import type { TrustPolicy } from "../material.js";
@@ -77,8 +78,11 @@ export interface Usable extends Pick<Entry, "found" | "verifiedAt" | "until"> {
 /** A lookup under way. What is learned meanwhile can keep its answer out of the cache. */
 export interface Pending {
   readonly names: EntryNames;
+  readonly party: Iri;
   stale: boolean;
   readonly documents: Map<string, string | undefined>;
+  readonly served: Map<Iri, readonly Digest[]>;
+  readonly using: Map<Iri, Digest>;
 }
 
 const later = (at: string, seconds: number) =>
@@ -95,7 +99,7 @@ export class RootCache {
     for (const pending of this.#pending) pending.stale = true;
   }
 
-  /** A new document can remove a key used by a different question, including a root key. */
+  /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
   observe(found: Found, pending: Pending): void {
     if (pending.stale) return;
     const steps = (answer: Found) =>
@@ -103,23 +107,50 @@ export class RootCache {
         ({ kind, says }) => kind === "document" && says !== "unreachable",
       );
     const documents = steps(found);
+    const conflicts = found.resolution.authority.path.filter(
+      ({ says }) => says === "contradictory",
+    );
+    const missing = (issuer: Iri, digest: Digest) =>
+      pending.served.get(issuer)?.includes(digest) === false;
     for (const other of this.#pending) {
       if (
         other !== pending &&
-        documents.some(({ at, evidence }) => {
+        (documents.some(({ at, evidence }) => {
           const address = documentAddress(at);
           return other.documents.has(address) && other.documents.get(address) !== evidence;
-        })
+        }) ||
+          (other.party === pending.party &&
+            [...other.using].some(([issuer, digest]) => missing(issuer, digest))))
       )
         other.stale = true;
     }
     for (const [name, entry] of this.#entries) {
+      const { path, question } = entry.found.resolution.authority;
       if (
         steps(entry.found).some((old) =>
           documents.some((next) => old.at === next.at && old.evidence !== next.evidence),
-        )
-      )
+        ) ||
+        (question?.party === pending.party &&
+          path.some(
+            ({ says, at, evidence }) =>
+              (says === "authorized" || says === "delegates" || says === "contradictory") &&
+              evidence &&
+              missing(at, evidence),
+          ))
+      ) {
         this.#entries.delete(name);
+      } else if (
+        entry.names.authority === pending.names.authority &&
+        conflicts.some(({ evidence }) => path.some((old) => old.evidence === evidence))
+      ) {
+        // A refresh found the held reply in conflict. Keep the verdict for this question
+        // only while both replies and the path to them are current.
+        let until = entry.until;
+        for (const { expiresAt } of found.resolution.authority.path) {
+          if (expiresAt && instantBefore(expiresAt, until)) until = expiresAt;
+        }
+        this.#entries.set(name, { ...entry, found, until });
+      }
     }
   }
 
@@ -142,8 +173,15 @@ export class RootCache {
     return { found, verifiedAt, until, fresh: instantBefore(at, askAgainAt) };
   }
 
-  begin(names: EntryNames): Pending {
-    const pending = { names, stale: false, documents: new Map<string, string | undefined>() };
+  begin(names: EntryNames, party: Iri): Pending {
+    const pending: Pending = {
+      names,
+      party,
+      stale: false,
+      documents: new Map(),
+      served: new Map(),
+      using: new Map(),
+    };
     this.#pending.add(pending);
     return pending;
   }

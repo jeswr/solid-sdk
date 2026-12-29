@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /** One lookup from the accepted roots, without memory: the same inputs give the same answer. */
 import { type Authority, earliest, type LookupContext, resolveAuthority } from "./authority.js";
@@ -60,7 +61,7 @@ export async function lookUp(question: RootQuestion, context: LookupContext): Pr
   const { rootKey, root } = authority;
   return {
     ...found,
-    backing: bound ? [...backing, bound] : backing,
+    backing,
     ...(notMade && { notMade }),
     // A register's current signed answer explains the key it lists (TA-18).
     keys: [
@@ -72,7 +73,7 @@ export async function lookUp(question: RootQuestion, context: LookupContext): Pr
             },
           ]
         : []),
-      ...(method ? [{ key: method, explained: bound !== undefined }] : []),
+      ...(method ? [{ key: method, explained: bound === true }] : []),
     ],
     resolution: {
       verdict,

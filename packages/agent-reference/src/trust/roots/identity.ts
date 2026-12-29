@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 /**
  * Which key is this identifier's in this role (TA-2, TA-4)? A register that answered for the party
@@ -5,7 +6,6 @@
  */
 import { LAST_EXPIRY_SECONDS } from "../../wire/federation.js";
 import { vetoOf } from "../material.js";
-import type { AnswerInUse } from "../signed-answers.js";
 import type { Authority, LookupContext } from "./authority.js";
 import { LookupNotMade, type NotMade } from "./dereference.js";
 import { isRootIdentifier } from "./entry.js";
@@ -21,7 +21,7 @@ import { documentAddress, webIdKeys } from "./webid-document.js";
 export interface Identity extends IdentityAnswer {
   readonly expires?: string;
   /** Set when a current signed answer bound the party to this key, which explains a change. */
-  readonly bound?: AnswerInUse;
+  readonly bound?: true;
   readonly notMade?: NotMade;
 }
 
@@ -34,7 +34,7 @@ export async function resolveIdentity(
   context: LookupContext,
 ): Promise<Identity> {
   const { identifier, role, kid, party } = question;
-  const { policy, profile, dereference, at, answers } = context;
+  const { policy, profile, dereference, at } = context;
   const path: RootStep[] = [];
   if (!identifier.startsWith("https:") || !isRootIdentifier(identifier)) {
     return {
@@ -63,7 +63,7 @@ export async function resolveIdentity(
 
   const { answered } = authority;
   if (answered && role !== "actor") {
-    const key = answered.keys.find((listed) => listed.kid === kid);
+    const key = answered.find((listed) => listed.kid === kid);
     path.push(...authority.path);
     const last = (says: RootStep["says"]) => {
       const step = path.at(-1);
@@ -73,15 +73,10 @@ export async function resolveIdentity(
       last("no-such-key");
       return refuse("unknown-key");
     }
-    const bound = answered.using(kid);
-    if (answers.ends(bound).length) {
-      last("superseded");
-      return refuse("lookup-failed", "indeterminate");
-    }
     return {
       verdict: "pass",
       path,
-      bound,
+      bound: true,
       method: {
         identifier,
         role,

@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Claude Opus 5.6 (sst-ans.338)
 import { describe, expect, it } from "vitest";
@@ -784,6 +785,255 @@ describe("what a lookup remembers", () => {
     },
   ];
 
+  it("keeps a same-time conflict on refresh during an outage", async () => {
+    const world = await TrustWorld.create();
+    const purposes = [PURPOSE, savings];
+    world.accept(acceptedRoot({ purposes }));
+    await world.says("root", "register", { purposes });
+    const wide = world.reply("register", "bank", { purposes });
+    await world.web.reply(WEB.bank, wide);
+    const resolver = world.resolver();
+    const mortgage = world.ask("bank");
+    expect(brief(await resolver.resolve(mortgage))).toBe("pass");
+    await world.web.reply(WEB.bank, wide, world.reply("register", "bank"));
+    const conflict = "indeterminate indeterminate-policy";
+    expect(brief(await resolver.resolve({ ...mortgage, askAgain: true }))).toBe(conflict);
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(mortgage))).toBe(conflict);
+  });
+
+  it("keeps the wider answer when the overlapping reply was signed earlier", async () => {
+    const world = await TrustWorld.create();
+    const purposes = [PURPOSE, savings];
+    world.accept(acceptedRoot({ purposes }));
+    await world.says("root", "register", { purposes });
+    const narrow = world.reply("register", "bank");
+    world.pass(1);
+    const wide = world.reply("register", "bank", { purposes });
+    await world.web.reply(WEB.bank, wide);
+    const resolver = world.resolver();
+    const mortgage = world.ask("bank");
+    expect(brief(await resolver.resolve(mortgage))).toBe("pass");
+    await world.web.reply(WEB.bank, wide, narrow);
+    expect(brief(await resolver.resolve({ ...mortgage, askAgain: true }))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(mortgage))).toBe("pass");
+  });
+
+  it.each(scopes)("accepts a newly served independent $kind in any signing order", async ({
+    wide,
+    other,
+    question,
+  }) => {
+    for (const offset of [-1, 0, 1]) {
+      const world = await TrustWorld.create();
+      world.accept(acceptedRoot(wide));
+      await world.says("root", "register", wide);
+      world.pass(1);
+      const first = world.reply("register", "bank", other);
+      await world.web.reply(WEB.bank, first);
+      const resolver = world.resolver();
+      const initial = world.ask("bank", question);
+      const added = world.ask("bank");
+      expect(brief(await resolver.resolve(initial))).toBe("pass");
+      world.pass(1);
+      await world.web.reply(
+        WEB.bank,
+        first,
+        world.reply("register", "bank", { signedAt: later(first.signedAt, offset) }),
+      );
+      const result = await resolver.resolve(added);
+      world.web.outage(WEB.root, "down");
+      expect(brief(result)).toBe("pass");
+      for (const ask of [initial, added]) expect(brief(await resolver.resolve(ask))).toBe("pass");
+    }
+  });
+
+  it("ends the newer independent answer when only the older one is still served", async () => {
+    const world = await TrustWorld.create();
+    const purposes = [PURPOSE, savings];
+    world.accept(acceptedRoot({ purposes }));
+    await world.says("root", "register", { purposes });
+    const other = world.reply("register", "bank", { purposes: [savings] });
+    world.pass(1);
+    await world.web.reply(WEB.bank, other, world.reply("register", "bank"));
+    const resolver = world.resolver();
+    const mortgage = world.ask("bank");
+    expect(brief(await resolver.resolve(mortgage))).toBe("pass");
+    await world.web.reply(WEB.bank, other);
+    expect(brief(await resolver.resolve(world.ask("bank", { purpose: savings })))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(mortgage))).toBe("indeterminate lookup-failed");
+  });
+
+  it.each(scopes)("rejects a wider reply replayed after a narrower $kind was seen", async ({
+    wide,
+    question,
+  }) => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot(wide));
+    await world.says("root", "register", wide);
+    const old = world.reply("register", "bank", wide);
+    await world.web.reply(WEB.bank, old);
+    const resolver = world.resolver();
+    const dropped = world.ask("bank", question);
+    expect(brief(await resolver.resolve(dropped))).toBe("pass");
+    world.pass(1);
+    await world.says("register", "bank");
+    expect(brief(await resolver.resolve(world.ask("bank")))).toBe("pass");
+    await world.web.reply(WEB.bank, old);
+    const replay = await resolver.resolve(dropped);
+    expect(says(replay).at(-1)).toBe("superseded");
+    expect(brief(replay)).toBe("indeterminate lookup-failed");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(dropped))).toBe("indeterminate lookup-failed");
+  });
+
+  it("keeps independent delegations when a second register starts answering", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ purposes: [PURPOSE, savings] }));
+    world.pass(1);
+    const first = world.reply("root", "body", { purposes: [savings] });
+    await world.web.reply(WEB.bank, first);
+    await world.says("body", "bank", { purposes: [savings] });
+    const resolver = world.resolver();
+    const saving = world.ask("bank", { purpose: savings });
+    const mortgage = world.ask("bank");
+    expect(brief(await resolver.resolve(saving))).toBe("pass");
+    await world.web.reply(WEB.bank, first, world.reply("root", "register", { signedAt: START }));
+    const added = await resolver.resolve(mortgage);
+    world.web.outage(WEB.root, "down");
+    expect(brief(added)).toBe("pass");
+    expect(added.authority.path.at(-1)?.at).toBe(WEB.register);
+    expect(brief(await resolver.resolve(saving))).toBe("pass");
+    expect(brief(await resolver.resolve(mortgage))).toBe("pass");
+  });
+
+  it.each([
+    "withdrawn",
+    "suspended",
+  ] as const)("ends the bank's cached answer when Robin sees a %s delegation", async (status) => {
+    const world = await TrustWorld.create();
+    world.set({ domain: { reuseInOutage: true } });
+    const resolver = world.resolver();
+    const bank = world.ask("bank");
+    expect(brief(await resolver.resolve(bank))).toBe("pass");
+    world.pass(1);
+    await world.web.reply(WEB.robin, world.reply("root", "register", { status }));
+    expect(brief(await resolver.resolve(world.ask("robin")))).toBe("fail status-withdrawn");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(bank))).toBe("indeterminate lookup-failed");
+  });
+
+  it("ends the bank's cached answer when Robin's delegation drops the register's signing key", async () => {
+    const world = await TrustWorld.create();
+    world.set({ domain: { reuseInOutage: true } });
+    const resolver = world.resolver();
+    const bank = world.ask("bank");
+    expect(brief(await resolver.resolve(bank))).toBe("pass");
+    world.pass(1);
+    const replacement = world.key("new");
+    await world.web.reply(WEB.robin, world.reply("root", "register", { keys: [replacement] }));
+    await world.web.reply(WEB.robin, world.reply("register", "robin", { by: replacement }));
+    expect(brief(await resolver.resolve(world.ask("robin")))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(bank))).toBe("indeterminate lookup-failed");
+  });
+
+  it("reuses the bank's answer when the root signs the same delegation afresh for Robin", async () => {
+    const world = await TrustWorld.create();
+    world.set({ domain: { reuseInOutage: true } });
+    const resolver = world.resolver();
+    const bank = world.ask("bank");
+    expect(brief(await resolver.resolve(bank))).toBe("pass");
+    world.pass(1);
+    await world.web.reply(WEB.robin, world.reply("root", "register"));
+    await world.web.reply(WEB.robin, world.reply("register", "robin"));
+    expect(brief(await resolver.resolve(world.ask("robin")))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    const cached = await resolver.resolve({ ...bank, askAgain: true });
+    expect(brief(cached)).toBe("pass");
+    expect(cached.reused).toEqual({ verifiedAt: START, lookup: "down" });
+  });
+
+  it.each([
+    "bank",
+    "robin",
+  ] as const)("keeps both delegations live when asking about %s first", async (first) => {
+    const world = await TrustWorld.create();
+    world.pass(1);
+    await world.web.reply(WEB.robin, world.reply("root", "register"));
+    await world.web.reply(WEB.robin, world.reply("register", "robin"));
+    const resolver = world.resolver();
+    const second = first === "bank" ? "robin" : "bank";
+    for (const party of [first, second, first, second] as const) {
+      const live = await resolver.resolve(world.ask(party, { askAgain: true }));
+      expect(brief(live)).toBe("pass");
+      expect(live.reused).toBeUndefined();
+    }
+    world.web.outage(WEB.root, "down");
+    for (const party of [first, second] as const) {
+      expect(brief(await resolver.resolve(world.ask(party)))).toBe("pass");
+    }
+  });
+
+  it("ends a missing delegation only for the party the root was asked about", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ purposes: [PURPOSE, savings] }));
+    const first = world.reply("root", "body", { purposes: [savings] });
+    world.pass(1);
+    const second = world.reply("root", "register");
+    await world.web.reply(WEB.bank, first, second);
+    await world.says("body", "bank", { purposes: [savings] });
+    await world.web.reply(WEB.robin, second);
+    await world.web.reply(WEB.robin, world.reply("register", "robin"));
+    const resolver = world.resolver();
+    const bank = world.ask("bank");
+    const robin = world.ask("robin");
+    expect(brief(await resolver.resolve(bank))).toBe("pass");
+    expect(brief(await resolver.resolve(robin))).toBe("pass");
+    await world.web.reply(WEB.bank, first);
+    expect(brief(await resolver.resolve(world.ask("bank", { purpose: savings })))).toBe("pass");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(bank))).toBe("indeterminate lookup-failed");
+    expect(brief(await resolver.resolve(robin))).toBe("pass");
+  });
+
+  it.each(scopes)("rejects a dropped $kind on first seeing both replies", async ({
+    wide,
+    question,
+  }) => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot(wide));
+    await world.says("root", "register", wide);
+    const old = world.reply("register", "bank", wide);
+    world.pass(1);
+    await world.web.reply(WEB.bank, old, world.reply("register", "bank"));
+    const resolver = world.resolver();
+    const dropped = world.ask("bank", question);
+    expect(says(await resolver.resolve(dropped)).at(-1)).toBe("superseded");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(dropped))).toBe("indeterminate lookup-failed");
+  });
+
+  it("ends a reply for actions alone when a refusal names no kinds of claim", async () => {
+    const world = await TrustWorld.create();
+    const old = world.reply("register", "bank", { claimTypes: [] });
+    await world.web.reply(WEB.bank, old);
+    const resolver = world.resolver();
+    const action = world.ask("bank", { claimTypes: [], actions: [APPLY] });
+    expect(brief(await resolver.resolve(action))).toBe("pass");
+    world.pass(1);
+    await world.web.reply(
+      WEB.bank,
+      old,
+      world.reply("register", "bank", { status: "withdrawn", claimTypes: [] }),
+    );
+    expect(brief(await resolver.resolve(world.ask("bank")))).toBe("fail source-not-authoritative");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(action))).toBe("indeterminate lookup-failed");
+  });
+
   it.each(scopes)("reuses independent answers by $kind in either order", async ({
     wide,
     other,
@@ -1140,6 +1390,51 @@ describe("the question at the time of use", () => {
     expect(brief(await pending)).toBe("indeterminate lookup-failed");
     world.web.outage(WEB.robin, "down");
     expect(brief(await resolver.resolve(old))).toBe("indeterminate lookup-failed");
+  });
+
+  it("ends a lookup in flight when the register stops serving its reply", async () => {
+    const world = await TrustWorld.create();
+    const purposes = [PURPOSE, "urn:purpose:savings"];
+    world.accept(acceptedRoot({ purposes }));
+    await world.says("root", "register", { purposes });
+    const other = world.reply("register", "bank", { purposes: ["urn:purpose:savings"] });
+    world.pass(1);
+    await world.web.reply(WEB.bank, other, world.reply("register", "bank"));
+    const begin = world.web.begin.bind(world.web);
+    let ready!: () => void;
+    const read = new Promise<void>((resolve) => {
+      ready = resolve;
+    });
+    let release!: () => void;
+    const paused = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    world.web.begin = (sender) => {
+      const lookup = begin(sender);
+      if (sender !== WEB.bankAgent) return lookup;
+      return {
+        ...lookup,
+        async document(address) {
+          if (address === "https://agents.northbank.example/") {
+            ready();
+            await paused;
+          }
+          return lookup.document(address);
+        },
+      };
+    };
+    const resolver = world.resolver();
+    const mortgage = world.ask("bankAgent");
+    const pending = resolver.resolve(mortgage);
+    await read;
+    await world.web.reply(WEB.bank, other);
+    expect(
+      brief(await resolver.resolve(world.ask("bank", { purpose: "urn:purpose:savings" }))),
+    ).toBe("pass");
+    release();
+    expect(brief(await pending)).toBe("indeterminate lookup-failed");
+    world.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve(mortgage))).toBe("indeterminate lookup-failed");
   });
 
   it("keeps the route of a failed refresh alongside the cached path", async () => {

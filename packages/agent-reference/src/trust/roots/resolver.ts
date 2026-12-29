@@ -68,7 +68,7 @@ export class RootResolver {
     const held = this.#cache.get(names, at, this.#answers);
     if (held?.fresh && !question.askAgain) return this.#again(held, question, at);
 
-    const pending = this.#cache.begin(names);
+    const pending = this.#cache.begin(names, question.party);
     let found: Found;
     try {
       const lookup = this.options.dereferencer.begin(question.identifier);
@@ -88,6 +88,8 @@ export class RootResolver {
         },
         at,
         answers: this.#answers,
+        served: pending.served,
+        using: pending.using,
       });
       if (pending.stale) return overtaken(found.resolution);
       this.#cache.observe(found, pending);
@@ -113,6 +115,8 @@ export class RootResolver {
     if (found.resolution.verdict === "pass" && kept?.found !== found)
       return overtaken(found.resolution);
     if (kept && found.notMade) {
+      if (kept.found.resolution.reason === "indeterminate-policy")
+        return this.#again(kept, question, now);
       const limited = found.notMade === "limited";
       // TA-19: a limit never stops the use of a key that is already held. TA-8: an outage does,
       // unless the domain profile says otherwise. No other route may stand in for the one down.
@@ -137,6 +141,8 @@ export class RootResolver {
     const settings = this.#current();
     const { verifiedAt, until } = held;
     const judgement = await this.#judge(held, question, at, settings);
+    if (judgement.reason === "indeterminate-policy")
+      return structuredClone({ ...judgement, checkedAt: at });
     if (judgement.reason === "lookup-failed" || judgement.reason === "prohibited") return judgement;
     const lookup = attempted?.notMade;
     const refresh = attempted?.resolution;

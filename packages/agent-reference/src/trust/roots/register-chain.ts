@@ -13,7 +13,12 @@ import {
   sharedScope,
 } from "../../wire/federation.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
-import type { AnswerInUse, SignedAnswer, SignedAnswers } from "../signed-answers.js";
+import {
+  type AnswerInUse,
+  type SignedAnswer,
+  type SignedAnswers,
+  stillBacked,
+} from "../signed-answers.js";
 import { type Dereference, LookupNotMade, type NotMade } from "./dereference.js";
 import { type AcceptedRoot, isRootIdentifier } from "./entry.js";
 import type {
@@ -26,9 +31,9 @@ import type {
 import { REGISTER_REPLY_LIMIT, type RootProfile } from "./settings.js";
 import { documentAddress, webIdKeys } from "./webid-document.js";
 
-/** Stands for "anything at all" where a question names no kind of claim. */
+/** Stands for "anything at all" where a reply names no kind of claim. */
 const ANY_CLAIM = "*";
-/** Listed with the keys of every answer that authorizes, so an answer that does not ends it. */
+/** Listed alongside the current keys only while the subject is authorized. */
 const STANDING = "authorized";
 
 export interface LookupContext {
@@ -40,6 +45,9 @@ export interface LookupContext {
   readonly at: string;
   /** The replies already known. Read only: a lookup reports its own as news. */
   readonly answers: Pick<SignedAnswers, "ends">;
+  /** Successful steps and the replies this lookup is relying on, by issuer for this party. */
+  readonly served: Map<Iri, readonly Digest[]>;
+  readonly using: Map<Iri, Digest>;
 }
 
 /** An authority answer with what the rest of the lookup needs from it. */
@@ -49,12 +57,8 @@ export interface Authority extends AuthorityAnswer {
   /** The root's key that signed its delegation. */
   readonly rootKey?: PublicKeyRecord;
   readonly expires?: string;
-  /** A register's answer about the party: the keys it lists, and what using one rests on. */
-  readonly answered?: {
-    readonly issuer: Iri;
-    readonly keys: readonly FederationKey[];
-    readonly using: (kid: string) => AnswerInUse;
-  };
+  /** The keys listed in the signed answer about the party. */
+  readonly answered?: readonly FederationKey[];
   readonly backing: readonly AnswerInUse[];
   readonly news: readonly SignedAnswer[];
   readonly notMade?: NotMade;
@@ -114,7 +118,7 @@ const instant = (seconds: number) =>
 
 /** `invalid`: it does not verify or is not this issuer's. `not-current`: it or its key is not. */
 async function readReply(
-  jwt: string,
+  { jwt, evidence }: { jwt: string; evidence: Digest },
   issuer: Iri,
   keys: readonly FederationKey[],
   at: string,
@@ -151,7 +155,7 @@ async function readReply(
       allows,
       keys: admitted.keys,
       signedBy: kid,
-      evidence: digestBytes(jwt),
+      evidence,
       issuedAt: instant(node.number("iat") as number),
       expiresAt: instant(Math.min(node.number("exp") as number, signer?.exp ?? Infinity)),
     };
@@ -182,50 +186,33 @@ function bears(reply: Reply, question: RootQuestion): boolean {
   );
 }
 
-/** Names for an issuer's word on a subject, and on who answers about a party. */
-const wordOn = (issuer: Iri, subject: Iri, purpose: string) =>
-  digestBytes(JSON.stringify(["word", issuer, subject, purpose]));
-const whoAnswers = (issuer: Iri, party: Iri, purpose: string) =>
-  digestBytes(JSON.stringify(["who-answers", issuer, party, purpose]));
-
-const revisionOf = (issuer: Iri, party: Iri) =>
-  digestBytes(JSON.stringify(["revision", issuer, party]));
-
-/** A refusal that leaves a dimension empty speaks for all of it. */
-function shares(a: Reply, b: Reply, field: keyof ReplyScope): boolean {
-  const first = a.stated[field];
-  const second = b.stated[field];
-  return (
-    (!first.length && a.status !== "authorized") ||
-    (!second.length && b.status !== "authorized") ||
-    first.some((item) => second.includes(item))
-  );
-}
-
 function latestIssue(replies: readonly Reply[]): string {
   let latest = (replies[0] as Reply).issuedAt;
   for (const { issuedAt } of replies) if (instantBefore(latest, issuedAt)) latest = issuedAt;
   return latest;
 }
 
-/** A later reply that overlaps an older one replaces it in full, including what it drops. */
-function revision(name: string, replies: readonly Reply[]): SignedAnswer {
-  const keys = replies
-    .filter(
-      (reply) =>
-        !replies.some(
-          (later) =>
-            instantBefore(reply.issuedAt, later.issuedAt) &&
-            shares(reply, later, "purposes") &&
-            shares(reply, later, "claimTypes"),
-        ),
-    )
-    .map(({ evidence }) => evidence);
-  return { name, claims: [ANY_CLAIM], issuedAt: latestIssue(replies), keys };
+/** Only the party asked about depends on this exact signed reply. */
+function partyAnswers(reply: Reply, party: Iri, received: ReplyScope): SignedAnswer[] {
+  const { issuer, issuedAt, evidence, stated, status } = reply;
+  const refusal = status !== "authorized";
+  const purposes = refusal && !stated.purposes.length ? received.purposes : stated.purposes;
+  const claims = stated.claimTypes.length
+    ? stated.claimTypes
+    : [...(refusal ? received.claimTypes : []), ANY_CLAIM];
+  return purposes.map((purpose) => ({
+    name: digestBytes(JSON.stringify([issuer, party, purpose])),
+    claims,
+    issuedAt,
+    keys: [evidence],
+  }));
 }
 
-/** What a reply says within what its issuer may speak about. The rest is not its to say. */
-function newsOf(reply: Reply, party: Iri, received: ReplyScope, at: string): SignedAnswer[] {
+const wordOn = (issuer: Iri, subject: Iri, purpose: string) =>
+  digestBytes(JSON.stringify(["word", issuer, subject, purpose]));
+
+/** A delegation speaks for the register across parties, within what the issuer received. */
+function subjectAnswers(reply: Reply, received: ReplyScope, at: string): SignedAnswer[] {
   const authorized = reply.status === "authorized";
   const { purposes, claimTypes } = authorized ? reply.allows : reply.stated;
   const scope = overlap(received, {
@@ -234,24 +221,18 @@ function newsOf(reply: Reply, party: Iri, received: ReplyScope, at: string): Sig
   });
   const claims = [...scope.claimTypes, ANY_CLAIM];
   const { issuer, about, issuedAt } = reply;
-  return scope.purposes.flatMap((purpose) => [
-    {
-      name: wordOn(issuer, about, purpose),
-      claims,
-      issuedAt,
-      ...(authorized && { keys: [STANDING, ...currentKeys(reply, at).map(({ kid }) => kid)] }),
-    },
-    // Only a reply that names who answers replaces an earlier one that named someone else.
-    ...(authorized
-      ? [{ name: whoAnswers(issuer, party, purpose), claims, issuedAt, keys: [about] }]
-      : []),
-  ]);
+  return scope.purposes.map((purpose) => ({
+    name: wordOn(issuer, about, purpose),
+    claims,
+    issuedAt,
+    ...(authorized && { keys: [STANDING, ...currentKeys(reply, at).map(({ kid }) => kid)] }),
+  }));
 }
 
 export async function verifyRegisterChain(
   root: AcceptedRoot,
   question: RootQuestion,
-  { policy, profile, dereference, at, answers }: LookupContext,
+  { policy, profile, dereference, at, answers, served, using }: LookupContext,
   { path, news }: Walk,
 ): Promise<Route> {
   const backing: AnswerInUse[] = [];
@@ -328,7 +309,7 @@ export async function verifyRegisterChain(
     let above: ReplyScope | undefined;
     let expires: string | undefined = root.expiresAt;
     let rootKey: (PublicKeyRecord & { validUntil?: string }) | undefined;
-    let using: ((kid: string) => AnswerInUse) | undefined;
+    let delegation: AnswerInUse | undefined;
     const visited = new Set<Iri>([root.root]);
     let remaining = REGISTER_REPLY_LIMIT;
     for (;;) {
@@ -343,17 +324,22 @@ export async function verifyRegisterChain(
         return failed();
       }
       remaining -= statements.length;
+      const signed = statements.map((jwt) => ({ jwt, evidence: digestBytes(jwt) }));
       const read = await Promise.all(
-        statements.map((statement) => readReply(statement, asked, keys, at)),
+        signed.map((statement) => readReply(statement, asked, keys, at)),
       );
       if (read.includes("invalid")) {
         step(asked, "reply", "invalid");
         return invalid();
       }
       const replies = read.filter((reply): reply is Reply => typeof reply !== "string");
-      const name = revisionOf(asked, question.party);
-      if (replies.length) news.push(revision(name, replies));
-      for (const reply of replies) news.push(...newsOf(reply, question.party, received, at));
+      served.set(
+        asked,
+        signed.map(({ evidence }) => evidence),
+      );
+      const exact = replies.flatMap((reply) => partyAnswers(reply, question.party, received));
+      const words = [...exact, ...replies.flatMap((reply) => subjectAnswers(reply, received, at))];
+      news.push(...words);
 
       // The issuer's word about the party itself goes before its word about who else to ask.
       const direct = replies.filter(({ about }) => about === question.party);
@@ -401,26 +387,29 @@ export async function verifyRegisterChain(
         return invalid();
       }
       if (vetoed(reply.about)) return blocked(reply.about);
-      const claims = question.claimTypes.length ? question.claimTypes : [ANY_CLAIM];
-      const { about, issuedAt } = reply;
-      const resting = (name: string, key: string): AnswerInUse => ({ name, claims, issuedAt, key });
-      const word = wordOn(asked, about, question.purpose);
-      backing.push(
-        {
-          name,
-          claims: [ANY_CLAIM],
-          issuedAt,
-          key: reply.evidence,
-        },
-        ...(using ? [using(reply.signedBy)] : []),
-        resting(whoAnswers(asked, question.party, question.purpose), about),
-        resting(word, STANDING),
-      );
-      if (backing.some((item) => answers.ends(item).length)) {
+      const { about, evidence } = reply;
+      using.set(asked, evidence);
+      for (const { name, claims, issuedAt, keys } of exact) {
+        if (keys?.[0] !== evidence) continue;
+        for (const claim of claims)
+          backing.push({ name, claims: [claim], issuedAt, key: evidence });
+      }
+      if (delegation) backing.push({ ...delegation, key: reply.signedBy });
+      delegation = {
+        name: wordOn(asked, about, question.purpose),
+        claims: question.claimTypes.length ? question.claimTypes : [ANY_CLAIM],
+        issuedAt: reply.issuedAt,
+        key: STANDING,
+      };
+      backing.push(delegation);
+      // Losing even one claim of one purpose ends the entire reply, including on first sight.
+      if (
+        stillBacked(backing, words) !== backing ||
+        backing.some((item) => answers.ends(item).length)
+      ) {
         step(asked, "reply", "superseded", facts);
         return failed();
       }
-      using = (kid) => resting(word, kid);
       step(asked, "reply", answer ? "authorized" : "delegates", facts);
       rootKey ??= usable.find(({ kid }) => kid === reply.signedBy);
       const listed = currentKeys(reply, at).filter(({ kid }) => !vetoed(about, kid));
@@ -436,7 +425,7 @@ export async function verifyRegisterChain(
             path,
             news,
             backing,
-            answered: { issuer: asked, keys: listed, using },
+            answered: listed,
             ...(expires === undefined ? {} : { expires }),
           },
         };
