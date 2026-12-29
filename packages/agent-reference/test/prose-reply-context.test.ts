@@ -186,12 +186,16 @@ it("does not take the sender's word for the party it acts for", async () => {
   f.runtime.close();
   const runtime = await f.make({ trust });
   const step = await runtime.receive(await f.signed(1));
-  expect(step.admitted).toBe(true);
-  expect(f.store.load().contextItems[task]).toEqual([
-    expect.not.objectContaining({ answerableTo: expect.anything() }),
-  ]);
-  const result = await answer(f, step, runtime);
-  expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
+  // Nothing shows that this key acts for the party, so the request is refused (CORE-IN-7).
+  expect(step).not.toHaveProperty("admitted", true);
+  expect(f.trace.events()).toContainEqual(
+    expect.objectContaining({
+      part: "inbound-gate",
+      outcome: "refuse",
+      reason: "representation-missing",
+    }),
+  );
+  expect(f.store.load().contextItems[task] ?? []).toEqual([]);
 });
 
 it("does not cover a request whose saved item names another party, or none", async () => {

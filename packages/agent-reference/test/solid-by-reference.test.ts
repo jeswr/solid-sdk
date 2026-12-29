@@ -1009,6 +1009,13 @@ it.each([
     try {
       const running = run(
         (input) => {
+          // One yes covers the acceptance and its delivery, unless the profile separates them.
+          if (byPerson)
+            for (const handler of input.runtimes.get("sam-agent")?.["handlers"].values() ?? [])
+              if (handler.contentProfile)
+                Object.assign(handler, {
+                  contentProfile: { ...handler.contentProfile, separateAcceptanceApproval: true },
+                });
           if (input.step.id !== "consent" || fixture) return;
           fixture = input;
           const agent = input.runtimes.get("sam-agent")!;
@@ -1056,7 +1063,9 @@ it.each([
       const sender = fixture!.runtimes.get("sam-agent")!;
       const ledger = fixture!.ledgers.get("sam-agent")!;
       expect(sender["state"].outbox).not.toHaveProperty([intended!]);
-      expect(approvals).toEqual(byPerson ? ["urn:approval:delivery"] : []);
+      // The use of an approval is recorded with the save, after the rows that the other cases lose.
+      const used = byPerson ? "urn:approval:delivery" : expect.stringContaining("-approval:");
+      expect(approvals).toEqual(lost ? [] : [used]);
       for (const id of approvals) expect(sender["state"].usedApprovals).not.toHaveProperty([id]);
       expect(sender["state"].pendingPodGrants).toEqual({});
       expect(Object.values(sender["state"].duties.work)).toEqual([]);

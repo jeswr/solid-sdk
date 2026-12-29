@@ -951,6 +951,7 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     legacyUntyped =
       type === "untyped" &&
       (Object.hasOwn(formerlyUntypedPayloads, recordType) ||
+        recordType === "approval-consumed" ||
         ((recordType === "gate-check" || recordType === "gate-decision") &&
           Object.hasOwn(record, "conversation")) ||
         (recordType === "approval" && Object.hasOwn(record, "late")));

@@ -36,6 +36,7 @@ import {
 } from "../src/profile/configurations.js";
 import { craftSigned } from "../src/scenarios/common.js";
 import {
+  FileLedger,
   LEDGER_GENESIS,
   legacyApprovalRedaction,
   MemoryLedger,
@@ -469,6 +470,29 @@ it("re-verifies a sealed segment with a legacy untyped derivation", () => {
   expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
 });
 
+it("opens a ledger whose approval uses were written before they had a type", () => {
+  const file = new URL("fixtures/legacy/approval-consumed-record.nq", import.meta.url);
+  const text = readFileSync(file, "utf8");
+  expect(readNQuads(text).countQuads(null, rdfType, awp + "UntypedRecord", null)).toBe(2);
+  const entries = readLedgerSegment(fileURLToPath(file));
+  const actionDigest = `sha-256:${"a".repeat(64)}`;
+  expect(entries.map(({ record }) => record)).toEqual([
+    {
+      type: "approval-consumed",
+      conversation: "urn:conversation",
+      id: "urn:approval:1",
+      actionDigest,
+    },
+    { type: "approval-consumed", id: "urn:approval:2", actionDigest },
+  ]);
+  const head = {
+    seq: 2,
+    hash: "sha-256:d621320610a5075104dc8a47e62c67773b2691c26f9c630b0d4d5519ad7dc878",
+  };
+  expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
+  expect(new FileLedger(fileURLToPath(file)).entries()).toHaveLength(2);
+});
+
 it("falls back to a shape-valid untyped record when the payload timestamp is invalid", async () => {
   const entry = new MemoryLedger().append({ type: "approval", at: "invalid" }, at);
   const graph = recordGraphIri(entry.hash);
@@ -574,6 +598,7 @@ const legacyRecords: (JsonObject & { type: string })[] = [
   { type: "items-deleted", items: ["urn:item:1"], at },
   { ...gateCheck, conversation: "urn:conversation" },
   { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
+  { type: "approval-consumed", id: "urn:approval", actionDigest: digest },
   withdrawal,
 ];
 it.each(legacyRecords)("still reads the canonical legacy untyped encoding of $type", (record) => {

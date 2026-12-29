@@ -2069,10 +2069,12 @@ export class AgentRuntime {
         };
       },
       organisationApprovals: (intent, rule, at) => {
-        const { state } = this.designatedApprovals(intent, rule, at, {
+        const { state, valid } = this.designatedApprovals(intent, rule, at, {
           allowUsed: this.reauthorising,
           submitted: this.submittedOrganisationApproval,
         });
+        if (state === "pass")
+          this.countedApprovals.set(actionDigest(intent), new Set(valid.map(({ id }) => id)));
         return this.reauthorising &&
           state === "missing" &&
           this.state.organisationApprovals[actionDigest(intent)]?.length
@@ -7581,7 +7583,18 @@ export class AgentRuntime {
             "binding",
             "at",
           ]
-        : ["type", "id", "kind", "conversation", "digest", "at"];
+        : [
+            "type",
+            "id",
+            "kind",
+            "conversation",
+            "digest",
+            "at",
+            // The action of a sent message and the row that let it go: digests and a row number.
+            "actionId",
+            "actionDigest",
+            "releaseDecision",
+          ];
     return (
       (record.type === "message-in" || record.type === "message-out") &&
       record.conversation === conversation &&
@@ -9687,6 +9700,7 @@ export class AgentRuntime {
         ...(admitted && rememberCredentials ? { credentialsAdmitted: true } : {}),
         ...(representationIndex !== undefined &&
         (this.statusAnswers ||
+          admission.replacedRepresentation ||
           !admitted ||
           !rememberCredentials ||
           (msg.evidence ?? []).filter((item) => item.role === "representation").length > 1)
@@ -12522,6 +12536,7 @@ export class AgentRuntime {
     let paymentBudget: PaymentTaskBudget | undefined;
     if (!quiet && !this.resuming) this.outbound.propose(intent, this.proposalOrigin);
     this.namedApprovalQuestion = undefined;
+    this.countedApprovals.delete(actionDigest(intent));
     this.reauthorising = quiet;
     try {
       const overBudget =
@@ -13689,13 +13704,28 @@ export class AgentRuntime {
     )
       return;
     const approval = this.state.approvals[digest];
-    for (const answer of [...(approval?.decision === "approve" ? [approval] : []), ...orgApprovals])
+    // One that has expired, or no longer counts for another reason, was not used.
+    const counted = this.countedApprovals.get(digest);
+    for (const answer of [
+      ...(approval?.decision === "approve" ? [approval] : []),
+      ...orgApprovals.filter(({ id }) => counted?.has(id)),
+    ])
       this.recordApprovalUse(
         answer.id,
         digest,
         intent.conversation,
         this.decided?.about.configuration,
       );
+  }
+
+  /** The rule that asked for the approval, as the question states it. */
+  private approvalRule(digest: string): RowAbout {
+    const { rule, appliedRule, appliedRuleId } = this.answers(digest, "approve");
+    return {
+      ...(rule ? { rule } : {}),
+      ...(appliedRule ? { appliedRule } : {}),
+      ...(appliedRuleId ? { appliedRuleId } : {}),
+    };
   }
 
   private recordApprovalUse(
@@ -13709,6 +13739,7 @@ export class AgentRuntime {
       type: "approval-consumed",
       ...this.inConversation(conversation),
       ...actionSubject(digest),
+      ...this.approvalRule(digest),
       configuration: configuration ?? CONFIGURATION_NONE_SELECTED,
       at: this.now(),
       id,
@@ -16305,6 +16336,9 @@ export class AgentRuntime {
     }
   }
 
+  /** The approvals that the last decision about each action rests on. */
+  private readonly countedApprovals = new Map<string, ReadonlySet<Iri>>();
+
   private takeNamedApprovalQuestion(digest: string) {
     if (this.namedApprovalQuestion?.digest !== digest) return undefined;
     const { request } = this.namedApprovalQuestion;
@@ -16881,12 +16915,27 @@ export class AgentRuntime {
         .some(({ record }) => record.type === "approval-refused" && record.id === approval.id)
     )
       this.recordRefusedApproval(approval, reason);
+    if (!used && reason !== "expired") this.showRefusedApproval(approval.actionDigest, reason);
     this.state.usedApprovals[approval.id] = true;
     this.persist();
     return this.result("rejected", {
       reason,
       ...(used && reason === "approval-denied" ? { detail: "approval already used" } : {}),
       outbound: [],
+    });
+  }
+
+  private showRefusedApproval(digest: string, reason: ReasonCode) {
+    this.options.gates?.sink?.emit({
+      part: "principal",
+      kind: "record",
+      outcome: "refuse",
+      reason,
+      actionDigest: digest,
+      caption:
+        reason === "stopped-by-principal"
+          ? "The signed approval is refused because of the principal's stop."
+          : "The signed approval is refused because it is for no action that is waiting.",
     });
   }
 
@@ -17184,26 +17233,11 @@ export class AgentRuntime {
         reason === "approval-denied" ? check.detail : undefined,
       );
       if (reason === "approval-denied") {
-        if (check.otherAction)
-          this.options.gates?.sink?.emit({
-            part: "principal",
-            kind: "record",
-            outcome: "refuse",
-            reason,
-            actionDigest: check.otherAction,
-            caption: "The signed approval is refused because it is for no action that is waiting.",
-          });
+        if (check.otherAction) this.showRefusedApproval(check.otherAction, reason);
         return refused;
       }
       if (reason === "stopped-by-principal")
-        this.options.gates?.sink?.emit({
-          part: "principal",
-          kind: "record",
-          outcome: "refuse",
-          reason,
-          actionDigest: check.approval.actionDigest,
-          caption: "The signed approval is refused because of the principal's stop.",
-        });
+        this.showRefusedApproval(check.approval.actionDigest, reason);
       return refused;
     }
     const { approval: a, held, conv } = check;
@@ -17703,9 +17737,11 @@ export class AgentRuntime {
     );
     for (let i = position - 1; i >= 0; i--) {
       const entry = history[i]!;
-      if (entry.direction !== "in" || !LASTING_KINDS.has(entry.kind)) continue;
+      if (entry.direction !== "in") continue;
       const record = this.state.recordMessages[entry.id];
+      // Any kind of message can show a mandate that took the place of the earlier one.
       const selected = record?.representationIndex !== undefined;
+      if (!selected && !LASTING_KINDS.has(entry.kind)) continue;
       if (this.statusAnswers && !record) return undefined;
       if (entry.kind === "deliver" && !selected) continue;
       const request = entry.kind === "invoke" ? conv.requests?.[entry.id] : undefined;

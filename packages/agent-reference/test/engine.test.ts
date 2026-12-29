@@ -387,17 +387,22 @@ it("resumes a scripted principal's approval through the executor", async () => {
   const rule = required(mandate.autonomous.find((r) => r.action === "distribute"));
   mandate.autonomous = mandate.autonomous.filter((r) => r !== rule);
   mandate.withApproval = [rule];
-  modified.script.splice(4, 0, {
-    id: "principal-approves",
-    agent: "person-agent",
-    type: "approve",
-    decision: "approve",
-    note: "Share this contact code for the named query.",
-    evidence: [],
-  });
+  // The scripted acceptance does not name its delivery, so each has a question of its own.
+  modified.script.splice(
+    4,
+    0,
+    ...["principal-approves-offer", "principal-approves-delivery"].map((id) => ({
+      id,
+      agent: "person-agent",
+      type: "approve" as const,
+      decision: "approve" as const,
+      note: "Share this contact code for the named query.",
+      evidence: [],
+    })),
+  );
   const result = await runScenario(profile, modified, { compare: false });
   const events = required(required(result[0]).trace).events;
-  expect(events.some((e) => e.kind === "ask-principal" && e.reason === undefined)).toBe(true);
+  expect(events.filter((e) => e.kind === "ask-principal")).toHaveLength(2);
   expect(events.some((e) => e.kind === "message-out" && e.packet?.kind === "deliver")).toBe(true);
 });
 

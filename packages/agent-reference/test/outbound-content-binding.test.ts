@@ -111,7 +111,8 @@ async function fixture({
   const at = f.now().toISOString();
   const nextTick = new Date(f.now().getTime() + 1000).toISOString();
   const until = "2026-12-01T00:00:00Z";
-  const issuerKey = f.peer.ownerKey;
+  // The publisher has its own key. Pinning the sender's key for it would end the sender's own.
+  const issuerKey = await testKey("outbound-content-binding/publisher");
   const registrarKey = f.receiver.ownerKey;
   f.cast.pinIssuer(principal.name, source, issuerKey);
   // A key the receiver trusts, but only for another issuer.
@@ -477,6 +478,7 @@ async function fixture({
     setStatus,
     at,
     nextTick,
+    issuerKey,
     otherKey,
     paymentParameters: () => paymentParameters,
   };
@@ -807,7 +809,7 @@ async function fetchedFor(granted: string) {
   const reference = {
     ref,
     claimTypes: [claimType],
-    grant: await signStatement(f.peer.ownerKey, "awp-resource-grant+jws", grant),
+    grant: await signStatement(f.issuerKey, "awp-resource-grant+jws", grant),
   };
   const jws = await f.statement(id, { resourceGrant: reference.grant });
   const reader = { read: async () => ({ ok: true as const, jws, grant }) };

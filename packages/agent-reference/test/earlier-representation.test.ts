@@ -188,6 +188,60 @@ it.each([
   }
 });
 
+it.each([
+  ["a valid replacement", {}, undefined],
+  ["another operation", { operations: ["urn:op:other"] }, "representation-expired"],
+  ["another agent", { actor: "urn:agent:other" }, "representation-expired"],
+  ["another principal", { party: "urn:party:other" }, "representation-expired"],
+  ["an expired replacement", { validUntil: "short" }, "representation-expired"],
+] as const)("judges %s that a receipt shows after the first mandate expired (AU-7)", async (_, change, reason) => {
+  const { f, runtime, make, offer, agreement } = await offered();
+  const start = f.now().getTime();
+  const receipt = async (nonce: number, evidence?: EvidenceItem[]) =>
+    craftSigned(f.peer, {
+      ...f.message(nonce),
+      conversation: offer.conversation,
+      kind: "receipt",
+      body: { ref: agreement, activity: agreement, outcome: "completed", final: false },
+      ...(evidence ? { evidence } : {}),
+    } as Message<"receipt">);
+  f.advance(1000);
+  const replacement = await signStatement(f.peer.ownerKey, TYP.representation, {
+    type: "RepresentationStatement",
+    id: "urn:representation:next",
+    party: sender.party,
+    actor: sender.actor,
+    actorKid: f.peer.actorKey.kid,
+    operations: [operation.id],
+    issuedAt: new Date(start).toISOString(),
+    validFrom: new Date(start).toISOString(),
+    ...change,
+    validUntil: new Date(start + ("validUntil" in change ? 500 : 60_000)).toISOString(),
+  });
+  const shown = await runtime.receive(
+    await receipt(2, [{ role: "representation", format: "jws-compact", value: replacement }]),
+  );
+  runtime.close();
+  if (reason) {
+    expect(shown.admitted).toBeUndefined();
+    expect(shown.reason).toBe(reason);
+    return;
+  }
+  expect(shown, shown.reason).toMatchObject({ admitted: true });
+  expect(f.trace.events().findLast((e) => e.check === "authority")).toMatchObject({
+    verdict: "pass",
+    rule: { id: "urn:representation:next" },
+  });
+  // It is now the mandate accepted earlier, also after a restart.
+  f.store.save(stateFromRdf(stateDataset(f.store.load())));
+  const reopened = await make();
+  try {
+    expect(await reopened.receive(await receipt(3))).toMatchObject({ admitted: true });
+  } finally {
+    reopened.close();
+  }
+});
+
 it("leaves the agreement open when the last required receipt is refused", async () => {
   const { f, runtime, make, offer, agreement } = await offered();
   runtime.close();

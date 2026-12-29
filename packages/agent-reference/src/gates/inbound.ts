@@ -1585,6 +1585,8 @@ export class InboundGate {
     accepted?: (index: number, shown?: ShownMandate) => void,
     recheck = false,
     purpose?: Iri,
+    /** The agreement's operation, which a statement shown later has to cover too. */
+    within?: Iri,
   ): Promise<RepresentationAssessment> {
     // The current authority verdict records the recheck. Do not repeat the original
     // presentation's verification and assessment rows in the evidence ledger.
@@ -1687,6 +1689,7 @@ export class InboundGate {
           actor: msg.from.actor,
           party: msg.from.onBehalfOf,
           operation,
+          ...(within ? { within } : {}),
           ...(this.deps.mandateStatus && LASTING_KINDS.has(msg.kind)
             ? {
                 conversation: conv.id,
@@ -4499,6 +4502,8 @@ export class Admission {
   private shownMandate?: ShownMandate;
   /** Index in the signed message, only needed to distinguish multiple presentations. */
   representationIndex?: number;
+  /** The mandate this message shows took the place of the one accepted earlier. */
+  replacedRepresentation = false;
   private readonly done = new Set<InboundCheck>();
   private readonly sources = new Map<string, Verdict>();
   private readonly claimCache: ClaimAssessments = new Map();
@@ -5300,6 +5305,52 @@ export class Admission {
     );
   }
 
+  /**
+   * The mandate a later message shows, when it passes the whole check for this message: its
+   * operation, and the agreement's (AU-7, "Later messages"). Otherwise the earlier one decides.
+   */
+  private async replacementAuthority(
+    conv: ConversationState,
+    msg: AnyMessage,
+    operation: OperationRef,
+    purpose: Iri | undefined,
+  ): Promise<RepresentationAssessment | undefined> {
+    const evidence = msg.evidence ?? [];
+    if (!evidence.some(({ role }) => role === "representation")) return undefined;
+    const within = conv.operation?.id === operation.id ? undefined : conv.operation?.id;
+    let index: number | undefined;
+    let mandate: ShownMandate | undefined;
+    const check = (id: Iri, items: readonly EvidenceItem[]) =>
+      this.gate.evaluateRepresentation(
+        conv,
+        msg,
+        id,
+        this.signedBy?.kid,
+        items,
+        (at, shown) => {
+          index = evidence.indexOf(items[at]!);
+          mandate = shown;
+        },
+        false,
+        purpose,
+        within,
+      );
+    const assessment = await check(operation.id, evidence);
+    const item = index === undefined ? undefined : evidence[index];
+    if (assessment.outcome !== "accepted" || !item) return undefined;
+    // A representation statement was checked for both operations at once.
+    if (
+      within &&
+      item.format !== "jws-compact" &&
+      (await check(within, [item])).outcome !== "accepted"
+    )
+      return undefined;
+    this.representationIndex = index;
+    this.shownMandate = mandate;
+    this.replacedRepresentation = true;
+    return assessment;
+  }
+
   private endAsking(asked: AskedFor): void {
     this.askedFor = asked;
     this.outcome = asked.outcome;
@@ -5422,8 +5473,13 @@ export class Admission {
               (first
                 ? msg.evidence?.some((e) => e.role === "representation")
                 : msg.kind !== "describe" && msg.kind !== "description" && required))));
+      // A lasting action was tried above. Any other later message can show a new mandate too.
+      const replacement =
+        needsAuthority && operation && !first && !lasting
+          ? await this.replacementAuthority(conv, msg, operation, purpose)
+          : undefined;
       const earlier =
-        needsAuthority && operation
+        needsAuthority && operation && !replacement
           ? first
             ? await this.gate.evaluateRepresentation(
                 conv,
@@ -5468,7 +5524,10 @@ export class Admission {
         };
       }
       const accepted = shown ?? earlier;
-      if (accepted?.outcome === "accepted" && lasting) {
+      if (replacement) {
+        this.representedParty = replacement.party;
+        this.authorityEvent(replacement);
+      } else if (accepted?.outcome === "accepted" && lasting) {
         this.representedParty = accepted.party;
         this.gate.verdictEvent(
           "authority",

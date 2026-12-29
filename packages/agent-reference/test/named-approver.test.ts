@@ -1288,6 +1288,19 @@ it("counts a current quorum when a surplus approval expires during the final flu
   ).toBe("accepted");
   expect(flushes).toBe(2);
   expect(f.released()).toBe(1);
+  // The record names the two that counted, and the rule they answer (CORE-R-2).
+  const rows = f.ledger.entries().map(({ record }) => record);
+  const asked = required(rows.find(({ type }) => type === "approval-requested"));
+  expect(asked.rule).toEqual(expect.any(String));
+  const { rule, appliedRule, appliedRuleId } = asked;
+  const used = rows.filter(({ type }) => type === "approval-consumed");
+  expect(used.map(({ id }) => id)).toEqual(["urn:approval:current", "urn:approval:other"]);
+  for (const row of used)
+    expect({
+      rule: row.rule,
+      appliedRule: row.appliedRule,
+      appliedRuleId: row.appliedRuleId,
+    }).toEqual({ rule, appliedRule, appliedRuleId });
 });
 
 it("does not execute or consume an approval that expires during the final record flush", async () => {

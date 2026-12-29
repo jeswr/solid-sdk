@@ -4884,7 +4884,15 @@ export class OutboundGate {
         : [`${item.role} (${item.format}, ${digestOf(item.value)})`];
     });
     const parts = (message.content ?? []).map((part) => `${part.mediaType} (${part.id})`);
-    const asked = () => [...new Set([...attached, ...parts, ...undecided.values()])];
+    const attachedIds = new Set((message.evidence ?? []).flatMap((e) => this.statementIds(e)));
+    // An attached statement is already named, so an undecided use of it does not name it again.
+    const asked = () => [
+      ...new Set([
+        ...attached,
+        ...parts,
+        ...[...undecided].flatMap(([id, label]) => (attachedIds.has(id) ? [] : [label])),
+      ]),
+    ];
     /** One verdict for each statement that needs approval, under the rule that says so. */
     const approvalVerdicts = (check: OutboundCheck, verdict: Verdict, reason?: string) => {
       if (opts.yesNeeded)

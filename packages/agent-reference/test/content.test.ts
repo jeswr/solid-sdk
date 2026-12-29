@@ -1428,7 +1428,9 @@ describe("a statement only the principal can decide on", () => {
     expect(result).not.toHaveProperty("undecidedUse");
     expect(asked).toHaveLength(1);
     expect(asked[0]).toMatchObject({ reason: "approval-required" });
-    expect(asked[0]?.chat?.text).toMatch(/Balance: 31400\nIt goes with statement 1\./);
+    expect(asked[0]?.chat?.text).toMatch(
+      /> Balance: 31400\n\nIt goes with statement 1 \(urn:test:own:1\)\. /,
+    );
   });
 
   it.each([

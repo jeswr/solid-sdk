@@ -13,7 +13,7 @@ import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import type { JsonObject } from "../src/core/types.js";
+import type { AnyMessage, JsonObject } from "../src/core/types.js";
 import { SPARQ_ZK_QUERY, SparqZkQuery } from "../src/derive/adapters/sparq-zk-query.js";
 import { SPARQ_ZK_RESULT, SparqZkResult } from "../src/derive/adapters/sparq-zk-result.js";
 import { ruleSchema } from "../src/derive/rules.js";
@@ -238,6 +238,33 @@ it("restores the numbered revision over an unnumbered one in a later task", () =
   expect(memory.facts.get("urn:test:revised")?.statement?.value).toBe("numbered");
 });
 
+/** The message's key is trusted for the party that the message names, so it needs no mandate. */
+function arriveSigned(f: Awaited<ReturnType<typeof fixture>>, message: AnyMessage) {
+  const admission = f.inbound.arrive({}, undefined, message);
+  admission.passIntegrity({
+    ok: true,
+    message,
+    verification: {
+      type: "verification",
+      protectedObject: digestOf("urn:test:message"),
+      property: "integrity-and-key-attribution",
+      mechanism: "jws",
+      verifier: "urn:test:receiver-agent",
+      at: AT,
+      verificationMaterial: "urn:test:subject-key",
+      outcome: "valid",
+      limitations: [],
+    },
+    signedBy: {
+      subject: "urn:test:subject-agent",
+      party: "urn:test:subject",
+      alg: "EdDSA",
+      kid: "urn:test:subject-key",
+    },
+  });
+  return admission;
+}
+
 async function messageAdmission(
   f: Awaited<ReturnType<typeof fixture>>,
   evidence: string[],
@@ -268,7 +295,7 @@ async function messageAdmission(
     at: AT,
   });
   if (evidence.length) expect(message.evidence?.[0]?.value).toBe(evidence[0]);
-  return f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  return arriveSigned(f, message).complete(conversation, message);
 }
 
 it("checks evidence-bearing deliveries and leaves discovery, negotiation and closure kinds outside operation coverage", async () => {
@@ -338,7 +365,7 @@ it("checks evidence-bearing deliveries and leaves discovery, negotiation and clo
                       outcome: "completed",
                     },
                   };
-    const message = MessageNode.toNode(input as import("../src/core/types.js").AnyMessage).live;
+    const message = MessageNode.toNode(input as AnyMessage).live;
     const conv = {
       ...openConversation({
         id: message.conversation,
@@ -348,7 +375,7 @@ it("checks evidence-bearing deliveries and leaves discovery, negotiation and clo
       }),
       operation,
     };
-    const result = await f.inbound.arrive({}, undefined, message).complete(conv, message);
+    const result = await arriveSigned(f, message).complete(conv, message);
     expect(result, kind).toMatchObject(
       kind === "deliver" ? { ok: false, reason: "evidence-missing" } : { ok: true },
     );
@@ -765,7 +792,7 @@ it.each([
       },
     },
   };
-  const result = await f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  const result = await arriveSigned(f, message).complete(conversation, message);
   expect(f.recorder.events().at(-1)).toMatchObject({
     kind: "decision",
     outcome: row.outcome,

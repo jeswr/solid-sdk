@@ -791,16 +791,10 @@ it.each([
 it("refuses an answer to an invocation whose release failed late", async () => {
   const f = await fixture();
   f.runtime.close();
-  let failed: string | undefined;
-  let withMirror: AgentRuntime | undefined;
-  const flush = vi.fn(async () => {
-    // biome-ignore lint/complexity/useLiteralKeys: inspect the state staged before the mirror accepts the release
-    failed ??= withMirror?.["state"].conversations[f.conversation]?.history.findLast(
-      (entry) => entry.direction === "out" && entry.kind === "invoke",
-    )?.id;
-    return !failed;
+  let writes = 0;
+  const withMirror = await f.make({
+    gates: { recordMirror: { flush: async () => ++writes !== 2 } },
   });
-  withMirror = await f.make({ gates: { recordMirror: { flush } } });
   const result = await withMirror.invokeUnderAgreement({
     conversation: f.conversation,
     operation,
@@ -811,10 +805,13 @@ it("refuses an answer to an invocation whose release failed late", async () => {
     reason: "record-unavailable",
     outbound: [],
   });
-  const id = required(failed);
+  const id = String(
+    required(f.ledger.entries().findLast(({ record }) => record.type === "message-release-aborted"))
+      .record.id,
+  );
   expect(f.store.load().outbox[id]).toBeUndefined();
-  expect(f.store.load().conversations[f.conversation]?.history).toContainEqual(
-    expect.objectContaining({ id, direction: "out" }),
+  expect(f.store.load().conversations[f.conversation]?.history).not.toContainEqual(
+    expect.objectContaining({ id }),
   );
   const wire = await craftSigned(f.cast.get(sender.name), {
     ...f.message(31),
