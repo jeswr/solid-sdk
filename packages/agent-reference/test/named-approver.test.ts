@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
@@ -43,9 +44,14 @@ import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { ActionIntentNode } from "../src/model/message-nodes.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
+import { recordEntryDataset } from "../src/model/store/record.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
-import { AgentRuntime, type NamedApprovalRequest } from "../src/runtime/agent.js";
+import {
+  AgentRuntime,
+  type AgentRuntimeOptions,
+  type NamedApprovalRequest,
+} from "../src/runtime/agent.js";
 import type { EffectAdapter, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
@@ -100,6 +106,8 @@ async function fixture({
   webId = false,
   invoke = false,
   usage,
+  task = conversation,
+  segmentMaxEntries,
 }: {
   peopleRule?: MandateRule["approvals"];
   actorOnly?: boolean;
@@ -122,6 +130,8 @@ async function fixture({
   webId?: boolean;
   invoke?: boolean;
   usage?: { current: boolean; timed?: boolean };
+  task?: string;
+  segmentMaxEntries?: number;
 } = {}) {
   const selected = {
     ...BASELINE,
@@ -228,7 +238,7 @@ async function fixture({
   let released = 0;
   const executed: JsonObject[] = [];
   const trace = new TraceRecorder();
-  const ledger = new MemoryLedger();
+  const ledger = new MemoryLedger({ segmentMaxEntries });
   const handlers: OperationHandler[] = invoke
     ? [
         {
@@ -272,7 +282,10 @@ async function fixture({
     },
   ];
   const store = new MemoryStateStore();
-  const open = async (state = store) =>
+  const open = async (
+    state = store,
+    extra: Pick<AgentRuntimeOptions, "recordPolicy" | "earlierClaims"> = {},
+  ) =>
     AgentRuntime.create({
       identity: publisher.identity,
       actorKeys: [publisher.actorKey],
@@ -285,6 +298,7 @@ async function fixture({
       ledger,
       recordPolicy,
       store: state,
+      ...extra,
       now: () => new Date(now),
       gates: {
         sink: trace.sink("publisher"),
@@ -436,7 +450,7 @@ async function fixture({
         basis: { kind: "public" },
         models: [],
       })
-    : propose());
+    : propose(task));
   const pending = runtime.pendingApprovals()[0]!;
   if (!autonomousRules.length && !usage)
     expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
@@ -529,6 +543,9 @@ it("spends a second countersignature once after the question was answered, inclu
       .slice(start)
       .map(({ record }) => record),
   ).toEqual([expect.objectContaining({ type: "approval-refused", id: "urn:approval:late" })]);
+  expect(writeNQuads(recordEntryDataset(required(f.ledger.entries().at(-1))))).not.toContain(
+    "UntypedRecord",
+  );
   expect((await f.propose("urn:task:again", runtime)).pendingApproval).toBe(f.pending.actionDigest);
   const before = f.ledger.head();
   expect((await runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
@@ -536,13 +553,70 @@ it("spends a second countersignature once after the question was answered, inclu
   expect(f.released()).toBe(1);
 });
 
-it("counts two designated people who independently choose the same approval id", async () => {
+it.each([
+  false,
+  true,
+])("keeps an ID spent on policy adoption (retained approval: %s)", async (retained) => {
+  const f = await fixture();
+  const validUntil = "2027-06-13T10:00:00.000Z";
+  expect((await f.submit({ validUntil })).disposition).toBe("accepted");
+  f.runtime.close();
+  const state = f.store.load();
+  if (!retained) state.organisationApprovals = {};
+  const runtime = await f.open(MemoryStateStore.from(state), {
+    recordPolicy: { period: "P30D" },
+    earlierClaims: [],
+  });
+  expect(runtime.description().recordPolicy).toBeDefined();
+  expect((await f.propose("urn:task:again", runtime)).pendingApproval).toBe(f.pending.actionDigest);
+  const { conversation } = required(runtime.pendingApprovals()[0]);
+  const replay = await f.sign({ conversation, validUntil });
+  expect((await runtime.submitOrganisationApproval(replay)).disposition).toBe("rejected");
+  expect(f.released()).toBe(1);
+});
+
+it.each([
+  false,
+  true,
+])("refuses a shared ID across designated people (pruned: %s)", async (pruned) => {
   const f = await fixture({
     recordPolicy: { period: "P30D" },
+    segmentMaxEntries: 2,
     peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
   });
-  expect((await f.submit()).disposition).toBe("pending-approval");
-  expect((await f.submit({ signer: "urn:other" }, f.other.actorKey)).disposition).toBe("accepted");
+  let timing = {};
+  if (pruned) {
+    await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
+    const issuedAt = "2026-12-14T10:00:00.000Z";
+    f.advance(issuedAt);
+    await f.runtime.removeExpiredRecord();
+    expect(
+      f.ledger.entries().some(({ record }) => record.type === "implementation-statement"),
+    ).toBe(false);
+    await f.propose("urn:task:again");
+    timing = { issuedAt, validUntil: "2026-12-15T10:00:00.000Z" };
+  }
+  const { conversation } = required(f.runtime.pendingApprovals()[0]);
+  expect((await f.submit({ ...timing, conversation })).disposition).toBe("pending-approval");
+  const second = { ...timing, conversation, signer: "urn:other" };
+  expect((await f.submit(second, f.other.actorKey)).disposition).toBe("rejected");
+  expect(f.released()).toBe(0);
+  expect(
+    (await f.submit({ ...second, id: "urn:approval:other" }, f.other.actorKey)).disposition,
+  ).toBe("accepted");
+  expect(f.released()).toBe(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("uses the intent's role evidence when the task and conversation differ", async () => {
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    task: "urn:task:first",
+    peopleRule: { count: 1, roles: ["controller"], distinctFromRequester: true },
+    role: true,
+  });
+  expect(f.pending.conversation).not.toBe(f.pending.intent.conversation);
+  expect((await f.submit({ signer: roleHolder }, f.roleKey)).disposition).toBe("accepted");
   expect(f.released()).toBe(1);
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });

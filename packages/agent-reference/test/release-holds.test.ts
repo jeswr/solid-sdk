@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
 import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
@@ -144,8 +145,15 @@ it("keeps an approved held message usable until its conversation exists (sst-ans
     reason: "protocol-violation",
   });
   expect(f.store.load().seen[late.id]).toBeUndefined();
-  expect(f.store.load().usedApprovals).toEqual({});
-  expect(runtime.pendingTrustRequests()[held.id]).toBeDefined();
+  const recorded = runtime.description().recordPolicy;
+  if (recorded) {
+    expect(Object.keys(f.store.load().usedApprovals)).toHaveLength(1);
+    expect(runtime.pendingTrustRequests()).toEqual({});
+    expect((await held.submit()).reason).toBe("approval-denied");
+  } else {
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(runtime.pendingTrustRequests()[held.id]).toBeDefined();
+  }
 
   const first = propose(1, 1);
   await runtime.receive(await craftSigned(f.peer, first));
@@ -154,7 +162,7 @@ it("keeps an approved held message usable until its conversation exists (sst-ans
     ["urn:test:receiver:1", "propose"],
   ]);
 
-  expect(await held.submit()).toMatchObject({
+  expect(recorded ? await runtime.receive(lateWire) : await held.submit()).toMatchObject({
     disposition: "accepted",
     outbound: [{ kind: "refuse" }],
   });
@@ -466,29 +474,45 @@ it("spends a refused trust signature even if the sender asks again", async () =>
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
-it.each(["close", "expire"])("ends a trust question that already has a yes on %s", async (how) => {
+it.each([
+  "purpose-not-permitted",
+  "unknown-key",
+])("ends a trust question immediately on %s after a yes", async (reason) => {
   const f = await controlsFixture();
   const runtime = await f.make({ recordPolicy, gates: trustGate });
   const message = f.message(1);
-  await runtime.receive(
-    await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } }),
-  );
+  const wire = await craftSigned(f.peer, { ...message, body: { ...message.body, purpose } });
+  await runtime.receive(wire);
   const held = await approveSender(f, runtime, message);
+  const hold = required(runtime.pendingTrustRequests()[held.id]);
+  const no = await f.cast.approval(principal.name, hold.digest, message.conversation, "deny");
   runtime.close();
-  const next = await f.make({ recordPolicy, gates: { ...trustGate, purposes: {} } });
-  expect(await next.submitTrustDecision(held.id, held.approval)).toMatchObject({
-    reason: "purpose-not-permitted",
+  const next = await f.make({
+    recordPolicy,
+    gates: reason === "unknown-key" ? trustGate : { ...trustGate, purposes: {} },
   });
-  if (how === "close") await next.closeConversation(message.conversation, "over");
-  else {
-    f.advance(2 * 3600_000);
-    await next.removeExpiredRecord();
+  if (reason === "unknown-key") {
+    const { kid, alg, publicJwk } = f.peer.actorKey;
+    next["state"].trustHolds[held.id] = {
+      ...hold,
+      verifiedKey: { kid, alg, publicJwk, role: "party", subject: sender.party },
+    };
   }
+  expect(await next.submitTrustDecision(held.id, held.approval)).toMatchObject({
+    disposition: "rejected",
+    reason,
+  });
+  expect(next.pendingTrustRequests()).toEqual({});
+  expect(Object.keys(f.store.load().usedApprovals)).toHaveLength(1);
+  expect((await next.submitTrustDecision(held.id, held.approval)).disposition).toBe("rejected");
+  expect((await next.submitTrustDecision(held.id, no)).disposition).toBe("rejected");
   const rows = f.ledger.entries().map(({ record }) => record);
   expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual(["approve"]);
   expect(
-    rows.filter((r) => r.type === "gate-decision" && r.outcome === "refuse").map((r) => r.reason),
-  ).toEqual([how === "close" ? "conversation-closed" : "expired"]);
+    rows
+      .filter((r) => r.type === "gate-decision" && r.messageId === message.id)
+      .map((r) => r.outcome),
+  ).toEqual(["ask-principal", "refuse"]);
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 

@@ -326,7 +326,7 @@
         "representation-out-of-scope",
         "mandate-withdrawn"
       ],
-      "note": "The representation check verifies the principal's signature, actor key, validity window and operation, and a published run refuses a representation received after its window, but no test or trace shows mandate coverage of the requested action, purpose and recipient being checked inbound."
+      "note": "The representation check verifies the principal's signature, actor key, validity window and operation, and a published run refuses a representation received after its window, but no test or trace shows mandate coverage of the requested action, purpose and recipient being checked inbound. A later message in the same conversation passes with established-earlier, and the earlier mandate is not checked again (sst-ans.393)."
     },
     {
       "id": "CORE-IN-8",
