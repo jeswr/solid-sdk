@@ -3105,15 +3105,18 @@ importers:
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
       jose:
         specifier: ^6.0.0
         version: 6.2.3
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       multiformats:
         specifier: ^14.0.0
         version: 14.0.4
@@ -3829,12 +3832,15 @@ importers:
       '@solid/object':
         specifier: ^0.6.0
         version: 0.6.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -3930,12 +3936,15 @@ importers:
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -3982,15 +3991,18 @@ importers:
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
       jose:
         specifier: ^6.0.0
         version: 6.2.3
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       multiformats:
         specifier: ^14.0.0
         version: 14.0.4
@@ -4302,12 +4314,15 @@ importers:
       '@jeswr/guarded-fetch':
         specifier: workspace:*
         version: link:../guarded-fetch
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -4446,9 +4461,6 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^4.1.12
         version: 4.1.12(vitest@4.1.12)
-      jsonld-streaming-parser:
-        specifier: ^5.0.1
-        version: 5.0.1
       typescript:
         specifier: ^6.0.3
         version: 6.0.3
@@ -4714,9 +4726,6 @@ importers:
       fflate:
         specifier: 0.8.3
         version: 0.8.3
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -5222,12 +5231,15 @@ importers:
       '@solid/object':
         specifier: ^0.6.0
         version: 0.6.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -5286,12 +5298,15 @@ importers:
       '@rdfjs/wrapper':
         specifier: ^0.34.0
         version: 0.34.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -6379,9 +6394,15 @@ importers:
       '@solid/object':
         specifier: ^0.6.0
         version: 0.6.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^2.0.0
         version: 2.0.0
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       jsonld-streaming-parser:
         specifier: ^5.0.0
         version: 5.0.1
@@ -6557,12 +6578,15 @@ importers:
       '@solid/object':
         specifier: ^0.6.0
         version: 0.6.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.4
-        version: 5.0.4
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -7321,15 +7345,18 @@ importers:
       '@solid/object':
         specifier: ^0.6.0
         version: 0.6.0
+      canonicalize:
+        specifier: ^2.0.0
+        version: 2.1.0
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
       jose:
         specifier: ^6.0.0
         version: 6.2.3
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
+      jsonld-context-parser:
+        specifier: ^3.1.0
+        version: 3.1.0
       multiformats:
         specifier: ^14.0.0
         version: 14.0.4
@@ -7959,9 +7986,6 @@ importers:
       content-type:
         specifier: ^1.0.5
         version: 1.0.5
-      jsonld-streaming-parser:
-        specifier: ^5.0.0
-        version: 5.0.1
       n3:
         specifier: ^2.0.3
         version: 2.1.1
@@ -17298,9 +17322,6 @@ packages:
 
   jsonld-streaming-parser@5.0.1:
     resolution: {integrity: sha512-Rf230DRAWe5p1H4e7phk1vo4FHEMOmC5xVcIywKJBBcwy6zaJWFcAvPcwngufNTdJs7dpTMbKQDjp4TYDpMKUQ==}
-
-  jsonld-streaming-parser@5.0.4:
-    resolution: {integrity: sha512-lmJmCZ8aqtYIR+/zItwoRy3f+NkkcKwIr7C4eUzfDaUywnPAweEvEUn/dP798ZNgLUGVqVHRl2X7LSRYGySPsw==}
 
   jsonld-streaming-serializer@2.1.0:
     resolution: {integrity: sha512-COHdLoeMTnrqHMoFhN3PoAwqnrKrpPC7/ACb0WbELYvt+HSOIFN3v4IJP7fOtLNQ4GeaeYkvbeWJ7Jo4EjxMDw==}
@@ -34653,18 +34674,6 @@ snapshots:
       buffer: 6.0.3
       canonicalize: 1.0.8
       http-link-header: 1.1.3
-      jsonld-context-parser: 3.1.0
-      rdf-data-factory: 2.0.2
-      readable-stream: 4.7.0
-
-  jsonld-streaming-parser@5.0.4:
-    dependencies:
-      '@bergos/jsonparse': 1.4.2
-      '@types/http-link-header': 1.0.7
-      '@types/readable-stream': 4.0.24
-      buffer: 6.0.3
-      canonicalize: 2.1.0
-      http-link-header: 1.1.4
       jsonld-context-parser: 3.1.0
       rdf-data-factory: 2.0.2
       readable-stream: 4.7.0

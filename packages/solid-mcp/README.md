@@ -27,6 +27,10 @@ Access is confined to one pod root, and writes are disabled by default.
 
 Everything needs Node.js 24 or newer.
 
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
+`jsonld-streaming-parser` is still required by the bounded RDF parser.
+
 ## Minimal usage
 
 ```ts

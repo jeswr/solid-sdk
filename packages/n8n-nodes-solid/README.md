@@ -18,6 +18,9 @@ npm install github:jeswr/n8n-nodes-solid#main
 After publication, install `n8n-nodes-solid` from **Settings → Community Nodes**. Requires Node.js
 22.19 or newer and n8n workflow APIs from the declared peer range.
 
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
+
 ## Minimal usage
 
 1. Create **Solid Pod (OIDC / Bearer) API** credentials with a pod base URL and access token.

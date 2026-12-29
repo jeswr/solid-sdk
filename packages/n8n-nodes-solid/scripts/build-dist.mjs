@@ -20,8 +20,8 @@
  *       - `@solid/object` + `@rdfjs/wrapper` — ESM-ONLY (`"type":"module"`, no CJS
  *         export). A CJS `require()` of them would FAIL, so they are bundled in.
  *   - EXTERNAL (resolved by the consumer / provided by the n8n runtime):
- *       - `n3`, `content-type`, `jsonld-streaming-parser` — all CJS-importable, so
- *         they stay external (in our `dependencies`, consumer resolves them).
+ *       - `n3`, `content-type`, `jsonld-context-parser`, `canonicalize` — all
+ *         CJS-importable, so the consumer installs them from `dependencies`.
  *       - `@rdfjs/types` — types only, no runtime; never emitted.
  *       - `n8n-workflow` — a PEER dependency PROVIDED BY THE n8n RUNTIME; bundling
  *         it would create a second copy of n8n's enums/types and break the node
@@ -48,7 +48,8 @@ const outdir = join(root, "dist");
 const EXTERNAL = [
   // CJS runtime deps — kept external, resolved from our `dependencies`:
   "n3",
-  "jsonld-streaming-parser",
+  "jsonld-context-parser",
+  "canonicalize",
   "content-type",
   // n8n-workflow is a PEER dependency provided by the n8n runtime — NEVER bundle.
   "n8n-workflow",
