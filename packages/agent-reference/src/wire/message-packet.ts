@@ -218,6 +218,53 @@ export function declaredJwsKid(packet: MessagePacket): string | undefined {
   }
 }
 
+/** Who a document says sent it, for whom and for which purpose. */
+export interface DeclaredRouting {
+  readonly actor?: string;
+  readonly onBehalfOf?: string;
+  readonly purpose?: string;
+}
+
+/**
+ * Routing hints only, read before any proof is checked: the sender's binding and the block of
+ * the declared party are decided again on the verified graph. Empty when unreadable.
+ */
+export function declaredRouting(packet: MessagePacket): DeclaredRouting {
+  try {
+    const document = readJson(packet.jsonld);
+    const included = Array.isArray(document["@included"]) ? document["@included"] : [];
+    const node = (value: unknown): Record<string, unknown> => {
+      if (!value || typeof value !== "object") return {};
+      const { id } = value as { id?: unknown };
+      const full = included.find((item) => typeof id === "string" && item?.id === id);
+      return { ...full, ...value };
+    };
+    // Offered terms are carried as a list of named values.
+    const proposed = (terms: unknown) => {
+      const items = node(terms).itemListElement;
+      const named = Array.isArray(items) ? items.map(node) : [];
+      return node(named.find((item) => item.name === "purpose")?.domainValue).id;
+    };
+    const from = node(document.from);
+    const body = node(document.body);
+    const hints = {
+      actor: from.actor,
+      onBehalfOf: from.onBehalfOf,
+      purpose:
+        document.kind === "invoke"
+          ? body.purpose
+          : document.kind === "propose"
+            ? proposed(body.terms)
+            : undefined,
+    };
+    return Object.fromEntries(
+      Object.entries(hints).filter(([, value]) => typeof value === "string"),
+    );
+  } catch {
+    return {};
+  }
+}
+
 /** Unverified outer proof routing hint for the inbound limiter. */
 export function declaredSender(
   packet: MessagePacket,

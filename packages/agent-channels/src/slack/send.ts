@@ -1,5 +1,7 @@
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+// AUTHORED-BY Codex GPT-6.1-Sol
 import { canonicalJson, digestBytes } from "@jeswr/agent-model";
+import { proseBodyText } from "../email/bodies.js";
 import { decodeMetadataField, encodeMetadataField } from "../envelope.js";
 import { ProviderRejectedError } from "../errors.js";
 import { exactKeys, previewText } from "../preview.js";
@@ -31,6 +33,14 @@ export function createSlackSend(options: SlackSendOptions) {
   return createChatSend(options, {
     id: "slack",
     profile: SLACK_METADATA,
+    carriesProse(text) {
+      try {
+        blocks(`${proseBodyText(text, "")}\n${AGENT_FOOTER}`);
+        return true;
+      } catch {
+        return false;
+      }
+    },
     build(actor, text, { compactJws }) {
       const route = { teamId, userId };
       const request = {

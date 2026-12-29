@@ -49,6 +49,8 @@ import type {
 import { type ApprovalsRule, approvalsRuleSchema } from "../gates/approvals.js";
 import { EmbeddedCredentialNode } from "../model/evidence-item.js";
 import { scopedId } from "../model/named-values.js";
+import type { LedgerEntry } from "../store/ledger.js";
+import type { RuntimeState } from "../store/state.js";
 import type { SigningKey } from "./jws.js";
 import { type EngineRequest, type PolicyEngine, solidOdrlEngine } from "./policy-engine.js";
 import {
@@ -408,6 +410,57 @@ export function mandateWindowFailure(mandate: OwnerMandate, at: string): string 
   if (!instantBefore(at, mandate.validUntil)) return "mandate-invalid: expired";
 }
 
+export type SavedMandateVersions = Readonly<Record<Iri, { version: number; digest: string }>>;
+
+/** The saved-state entry that names the mandate installed last. */
+export const CURRENT_MANDATE_KEY = "_currentMandate";
+
+/**
+ * The saved mandate that was installed last. Earlier code did not name it, and the order of its
+ * entries does not tell, so for its states the record does.
+ */
+export function currentSavedMandate(
+  { mandateVersions, domain }: Pick<RuntimeState, "mandateVersions" | "domain">,
+  entries: () => readonly LedgerEntry[],
+): Iri | undefined {
+  const savedId = (value: unknown): Iri | undefined => {
+    const { id, digest } = (value ?? {}) as { id?: Iri; digest?: string };
+    return id && digest && mandateVersions?.[id]?.digest === digest ? id : undefined;
+  };
+  return (
+    savedId(domain[CURRENT_MANDATE_KEY]) ??
+    savedId(
+      entries().findLast(
+        ({ record }) =>
+          record.type === "grant" &&
+          record.kind === "owner-mandate" &&
+          record.producer !== "core" &&
+          savedId(record),
+      )?.record,
+    )
+  );
+}
+
+/**
+ * Why a mandate cannot follow the versions this agent has saved. The floor covers every saved
+ * mandate, because a new version may carry a new id. Only the exact current mandate may stand at
+ * the floor or, as earlier code kept a floor for each id, below it.
+ */
+export function savedVersionFailure(
+  saved: SavedMandateVersions | undefined,
+  mandate: Pick<OwnerMandate, "id" | "version">,
+  digest: string,
+  current: Iri | undefined,
+): string | undefined {
+  const floor = Math.max(0, ...Object.values(saved ?? {}).map(({ version }) => version));
+  const same = saved?.[mandate.id];
+  const exact = same?.version === mandate.version && same.digest === digest;
+  if (exact && current === mandate.id) return;
+  if (mandate.version < floor) return "mandate version is below the saved version";
+  if (saved && mandate.version === floor && (!exact || current !== undefined))
+    return `different mandate at saved version ${floor}; use the saved mandate or a higher version`;
+}
+
 export type MatchedMandatePermission = { rule: MandateRule; withApproval: boolean };
 
 export interface EvaluateInput {
@@ -424,6 +477,8 @@ export interface EvaluateInput {
   readonly engine?: PolicyEngine;
   readonly requiresPerson?: boolean;
   readonly onMatchedPermission?: (match: MatchedMandatePermission) => void;
+  /** The prohibition that decided, where one of the mandate's rules alone also decides so. */
+  readonly onMatchedProhibition?: (rule: MandateRule) => void;
 }
 
 /**
@@ -489,6 +544,24 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   if (auto.effect === "indeterminate" || withApproval.effect === "indeterminate") {
     const reasons = [auto, withApproval].filter((v) => v.effect === "indeterminate");
     return { ...base, outcome: "indeterminate", reason: reasons.map((v) => v.reason).join("; ") };
+  }
+  if (input.onMatchedProhibition) {
+    const policy =
+      auto.effect === "prohibited"
+        ? m.autonomous
+        : withApproval.effect === "prohibited"
+          ? m.withApproval
+          : undefined;
+    const rule = policy?.prohibitions?.find(
+      (one) =>
+        evaluateMandatePolicy(
+          engine,
+          { ...policy, permissions: [], prohibitions: [one] },
+          request,
+          input.verifiedPayee,
+        ).effect === "prohibited",
+    );
+    if (rule) input.onMatchedProhibition(rule);
   }
   if (auto.effect === "prohibited") {
     return { ...base, outcome: "deny", reason: `prohibited (autonomous policy): ${auto.reason}` };

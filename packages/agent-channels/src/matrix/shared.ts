@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
-import { DEFAULT_LIMITS, parseBoundedJson } from "@jeswr/agent-model";
+import { DEFAULT_LIMITS, type PilotLimits, parseBoundedJson } from "@jeswr/agent-model";
 import { accountId, assertGrant } from "../direct/shared.js";
 import { ChannelParseError } from "../errors.js";
 import { createOriginScopedFetch, type OriginFetchOptions } from "../origins.js";
@@ -33,15 +33,29 @@ export const MATRIX_LIMITS = Object.freeze({
   maxStringLength: 65536,
   maxJsonNodes: 50000,
 });
+// Responses contain unjudged events, so structural limits follow the 1 MiB byte cap.
+export const MATRIX_RESPONSE_LIMITS = Object.freeze({
+  ...MATRIX_LIMITS,
+  maxJsonDepth: MATRIX_LIMITS.maxEnvelopeBytes,
+  maxJsonNodes: MATRIX_LIMITS.maxEnvelopeBytes,
+  maxArrayLength: MATRIX_LIMITS.maxEnvelopeBytes,
+  maxStringLength: MATRIX_LIMITS.maxEnvelopeBytes,
+});
+// Saved events already passed their bounds; only the cursor and pending array add depth.
+export const MATRIX_CURSOR_LIMITS = Object.freeze({
+  ...MATRIX_RESPONSE_LIMITS,
+  maxJsonDepth: MATRIX_LIMITS.maxJsonDepth + 2,
+});
 export function json(
   raw: string | Uint8Array,
   maxBytes = MATRIX_LIMITS.maxEnvelopeBytes,
+  limits: PilotLimits = MATRIX_LIMITS,
 ): Record<string, unknown> {
   try {
     if (typeof raw !== "string" && raw.byteLength > maxBytes) throw new Error();
     const text =
       typeof raw === "string" ? raw : new TextDecoder("utf-8", { fatal: true }).decode(raw);
-    return record(parseBoundedJson(text, { ...MATRIX_LIMITS, maxEnvelopeBytes: maxBytes }));
+    return record(parseBoundedJson(text, { ...limits, maxEnvelopeBytes: maxBytes }));
   } catch {
     throw new ChannelParseError("invalid bounded Matrix JSON");
   }
@@ -85,5 +99,5 @@ export function matrixRest(homeserver: string, options?: OriginFetchOptions) {
 }
 export async function responseBody(response: Response): Promise<Record<string, unknown>> {
   if (!response.ok) throw new Error(`Matrix read failed: HTTP ${response.status}`);
-  return json(await response.text());
+  return json(await response.text(), undefined, MATRIX_RESPONSE_LIMITS);
 }

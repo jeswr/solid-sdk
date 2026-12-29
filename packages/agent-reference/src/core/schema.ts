@@ -49,6 +49,15 @@ export function instantNanoseconds(value: unknown): bigint | undefined {
   return (BigInt(tick) - (below > 0n ? 1n : 0n)) * 1_000_000n + below;
 }
 
+/** A duration in whole nanoseconds, rounded down, by its decimal digits and not by a product. */
+export function secondsToNanoseconds(seconds: number): bigint {
+  const [digits = "", exponent] = seconds.toExponential().split("e");
+  const [whole = "", fraction = ""] = digits.split(".");
+  const shift = Number(exponent) + 9 - fraction.length;
+  const value = BigInt(whole + fraction);
+  return shift < 0 ? value / 10n ** BigInt(-shift) : value * 10n ** BigInt(shift);
+}
+
 /** Whether instant `a` is strictly before instant `b`; false unless both are valid. */
 export function instantBefore(a: unknown, b: unknown): boolean {
   const x = a === undefined ? undefined : instantNanoseconds(a);

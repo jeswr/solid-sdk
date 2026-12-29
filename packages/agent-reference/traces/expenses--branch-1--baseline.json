@@ -83,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
     "core": "scripted",
-    "statement": "sha-256:4359aba82cdf6f36289402d1478037a6deb65595f0504b64761d599f16f78839"
+    "statement": "sha-256:55f8aa45024d3a8fdaa2d9ceaae2230c6bd4f07de7a8308866d0cfc4affbfff8"
   },
   "standIns": [
     {
@@ -263,7 +263,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:06e688c518cc6bc32267fc7db342b03d3703a39cc739f536b1cfbf36329dec71"
+        "sha-256:09103adc2fc54dd59ec602d50ebe63b9faaf73ad431b65897ebf97aa8694606a"
       ]
     },
     {
@@ -849,7 +849,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:7b9ad7747d0dfab638e0f5997fe7b0800d9e472cdc86711137b063f02ad9bf75"
+        "sha-256:87e43b2b2d74a3437546fc31a8fecc470d2cd62c4c136f439333e540d6717d36"
       ]
     },
     {
@@ -1348,7 +1348,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:323db41df4615310401b6b532c9b202ae861fec7654793d99bc6900d0631a2ae"
+        "sha-256:fdb6c999b94f85705a68fa7930f71d40757b1e349daa1462dc6a46f2e3651d1e"
       ]
     },
     {
@@ -2256,7 +2256,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:df9a81bde2cdec7747de81bf6be4bd19b25352c54ae2c707738cbf8b78636512"
+        "sha-256:e803cab34cd3d92daaf67b9b81c154e3563d6ddfeb679eadfc995984738737ab"
       ]
     },
     {
@@ -2469,7 +2469,7 @@
       "caption": "The gate holds the action and asks The employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:092e79ad838c663ae297ac3cba9708e85340aa69f654ce3901649d08b08bcbce"
+        "sha-256:81d25250e42c12930cb2adbe3091814e2886cf761fa7960a2a222760bd13817c"
       ]
     },
     {
@@ -2478,11 +2478,16 @@
       "agent": "business-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
       "chat": {
         "who": "agent",
         "text": "May I accept Reimburse the merchant receipt from The employee for 75.00 GBP?"
       },
-      "caption": "The employer is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "The employer is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:scenario:expenses:business-agent:limits",
+        "text": "The employer's mandate lets the agent use File and agree an expense claim for Expenses with The employee, on its own. This commitment exceeds the principal's GBP 50 limit."
+      }
     }
   ],
   "linkedTable": "linked/expenses--baseline.json"

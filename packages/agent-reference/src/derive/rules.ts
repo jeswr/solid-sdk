@@ -147,6 +147,22 @@ export function ruleInputs(r: DerivationRule): string[] {
     ...("completeness" in p ? [p.completeness] : []),
   ];
 }
+/** The rule that gives a kind which another rule reads, if one does. */
+export function ruleDependency(
+  rules: readonly DerivationRule[],
+  kind: string,
+): DerivationRule | undefined {
+  return rules.find((rule) => rule.output === kind || rule.id === kind);
+}
+/** The issuers a rule reads from, by the names that the trust rules use. */
+export function ruleSources(
+  rule: DerivationRule,
+  aliases?: Readonly<Record<string, string>>,
+): string[] {
+  return rule.inputsFrom.map((source) => aliases?.[source] ?? source);
+}
+/** The deepest chain of rules that `evaluateRule` follows. */
+export const MAX_RULE_DEPTH = 3;
 export function validateRules(rules: readonly DerivationRule[]): void {
   const ids = new Set(rules.map((r) => r.id));
   if (ids.size !== rules.length || new Set(rules.map((r) => r.output)).size !== rules.length)
@@ -162,9 +178,7 @@ export function validateRules(rules: readonly DerivationRule[]): void {
     if (done.has(r.id)) return;
     visiting.add(r.id);
     for (const input of ruleInputs(r)) {
-      const dependency = rules.find(
-        (candidate) => candidate.output === input || candidate.id === input,
-      );
+      const dependency = ruleDependency(rules, input);
       if (dependency) visit(dependency);
     }
     visiting.delete(r.id);
@@ -311,7 +325,8 @@ export function evaluateRule(options: {
   const evaluate = (id: string, depth: number): DerivedResult => {
     const r = rules.find((candidate) => candidate.id === id || candidate.output === id);
     if (!r) return { ok: false, reason: "rule-not-accepted" };
-    if (depth > 3 || seen.has(r.id)) return { ok: false, reason: "completeness-not-established" };
+    if (depth > MAX_RULE_DEPTH || seen.has(r.id))
+      return { ok: false, reason: "completeness-not-established" };
     const assurance = options.assurance ?? "recomputed";
     if (!r.assurances.includes(assurance)) return { ok: false, reason: "rule-not-accepted" };
     seen.add(r.id);
@@ -338,7 +353,7 @@ export function evaluateRule(options: {
         currentRuleInput(i.statement, at),
     );
     const get = (kind: string): JsonObject[] | undefined => {
-      const dependency = rules.find((rule) => rule.output === kind || rule.id === kind);
+      const dependency = ruleDependency(rules, kind);
       if (dependency) {
         const result = evaluate(dependency.id, depth + 1);
         if (!result.ok) return undefined;
@@ -348,11 +363,7 @@ export function evaluateRule(options: {
       }
       const matching = pool
         .toSorted((a, b) => a.digest.localeCompare(b.digest))
-        .filter(
-          (i) =>
-            i.claimType === kind &&
-            r.inputsFrom.map((source) => options.sources?.[source] ?? source).includes(i.source),
-        );
+        .filter((i) => i.claimType === kind && ruleSources(r, options.sources).includes(i.source));
       if (!matching.length) return undefined;
       inputs.push(...matching);
       return matching.map((i) => i.statement as JsonObject);
@@ -494,12 +505,7 @@ export function evaluateRule(options: {
     const unique = [...new Map(inputs.map((input) => [input.digest, input])).values()].sort(
       (a, b) => a.digest.localeCompare(b.digest),
     );
-    if (
-      unique.some(
-        (i) =>
-          !r.inputsFrom.map((source) => options.sources?.[source] ?? source).includes(i.source),
-      )
-    )
+    if (unique.some((i) => !ruleSources(r, options.sources).includes(i.source)))
       return { ok: false, reason: "completeness-not-established" };
     if (new Set(unique.map((i) => i.statement?.currency).filter((c) => c !== undefined)).size > 1)
       return { ok: false, reason: "completeness-not-established" };
@@ -668,9 +674,7 @@ export function verifyDerivation(
     return { ok: false, reason: "derivation-not-verified" };
   const leaves = (r: DerivationRule): string[] =>
     ruleInputs(r).flatMap((kind) => {
-      const dependency = options.rules.find(
-        (candidate) => candidate.id === kind || candidate.output === kind,
-      );
+      const dependency = ruleDependency(options.rules, kind);
       return dependency ? leaves(dependency) : [kind];
     });
   validateRules(options.rules);
@@ -699,9 +703,7 @@ export function verifyDerivation(
   if (d.assurance === "by-source") {
     if (
       statement.issuer !== d.deriver ||
-      !rule.inputsFrom
-        .map((source) => options.sources?.[source] ?? source)
-        .includes(String(statement.issuer)) ||
+      !ruleSources(rule, options.sources).includes(String(statement.issuer)) ||
       !Array.isArray(d.inputs) ||
       !d.inputs.length ||
       d.inputs.some(

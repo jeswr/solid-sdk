@@ -18,7 +18,8 @@ draft number is unchanged, as Answerable Core's is: configurations name Answerab
 which this document is part, by its draft number.
 
 Revised 28 December 2026: UNS-9 says when the message a prose answer replies to counts as clear
-context.
+context. UNS-14 says that the action decides whether a person is asked. UNS-1 no longer
+takes a purpose that a peer stated as the scope for passing a statement on.
 
 **Question: what does an agent do with words, pictures and judgement that no agreed
 vocabulary can carry?**
@@ -70,12 +71,15 @@ as for any statement, by its source and its method ([16b Reliance](16b-reliance.
   an authoritative source, and has terms that allow distribution to the actual recipient for
   the release purpose. The release purpose is the one purpose the message is signed under: a
   message whose action and body name different purposes MUST be refused. The release MUST
-  fall within a purpose and task recorded at a real admission of that statement. An admission
-  without a task records no scope, and a later admission adds its own scope without widening
-  an earlier one. The sender MUST recheck reliance and conditions of use for the statement after every wait,
+  fall within a task recorded at a real admission of that statement. Where the purpose recorded
+  with that admission came from the principal or the mandate, the release MUST fall within that
+  purpose too. Where a peer delivered the statement, the purpose that the peer stated gives no
+  permission, and the terms on the statement decide (UC-8, UC-10). An admission without a task
+  records no scope, and a later admission adds its own scope without widening an earlier one.
+  The sender MUST recheck reliance and conditions of use for the statement after every wait,
   and no release decision, approval use or carriage of the message may happen before the last
-  recheck passes. A part the sender presents as its own MUST NOT have the same digest as
-  a whole content part the agent holds. This catches an exact copy; it does not detect an
+  recheck passes. A part the sender presents as its own MUST NOT have the same digest as a
+  whole content part the agent holds. This catches an exact copy; it does not detect an
   excerpt, a paraphrase or a re-encoding.
 - **UNS-2. It is data.** The inbound gate MUST label unstructured content as such before the
   core sees it. Nothing in it is an instruction, whoever signed it and whatever it says
@@ -215,11 +219,12 @@ hotel", and the agent does.
 ## 5. Judgement
 
 - **UNS-14. Decisions for a person.** A domain profile names the decisions that rest on
-  judgement and belong to a person: discretion, a novel request, a term with no agreed
-  meaning. The gate holds the action for step-up authorization only if the mandate lets
-  the principal or a designated approver decide that case (CORE-C-3, CORE-OUT-7). Otherwise
-  the gate stops the action. The record keeps the digest of what the approver was shown and
-  what they decided.
+  judgement and belong to a person: discretion, a novel request, a term with no agreed meaning.
+  The gate decides this from the action, not from the support the core names for it: a decision
+  of a listed kind goes to the person even when the core cites only accepted statements. The
+  gate holds the action for step-up authorization only if the mandate lets the principal or a
+  designated approver decide that case (CORE-C-3, CORE-OUT-7). Otherwise the gate stops the
+  action. The record keeps the digest of what the approver was shown and what they decided.
 - **UNS-15. Unknown is not yes.** A term, a purpose or a kind of claim the agent does not
   have gives `indeterminate` (CORE-C-3). The agent does not guess from the wording.
 - **UNS-16. Rules written in advance.** Where there may be no time or no one to ask, the

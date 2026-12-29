@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
-import { digestBytes } from "@jeswr/agent-model";
+import { assertJsonBounds, digestBytes, digestOf } from "@jeswr/agent-model";
 import { matrixEventToCanonical } from "@jeswr/matrix-chat-to-pod/transform";
-import type { ChannelBinding } from "./binding.js";
+import type { ChannelBinding, InboundRefusal } from "./binding.js";
 import type { InboundRawMessage } from "./channel.js";
 import { accountId } from "./direct/shared.js";
 import { decodeEventContent, ENVELOPE_KEY, encodeEnvelope } from "./envelope.js";
@@ -18,6 +18,9 @@ import { flushOutgoing, type MatrixOutgoingRequest, sendOutgoing } from "./matri
 import {
   identifier,
   json,
+  MATRIX_CURSOR_LIMITS,
+  MATRIX_LIMITS,
+  MATRIX_RESPONSE_LIMITS,
   matrixOrigins,
   matrixRest,
   record,
@@ -64,9 +67,10 @@ interface State {
   userId: string;
   since: string;
   pending: Record<string, unknown>[];
+  refusals?: InboundRefusal[];
   bridges?: Record<string, BridgeHint>;
 }
-/** Failed room/decryption never advances the caller's checkpoint or hides a gap. */
+/** Room and key failures never advance the caller's checkpoint or hide a gap. */
 export class MatrixRoomError extends ChannelParseError {
   constructor(
     readonly roomId: string,
@@ -94,10 +98,10 @@ const TIMELINE_TYPES = Object.freeze([
   ...MATRIX_BRIDGE_STATE,
 ]);
 function cursorState(cursor: string, account: string, homeserver: string, userId: string): State {
-  const state = json(cursor);
+  const state = json(cursor, undefined, MATRIX_CURSOR_LIMITS);
   if (
     Object.keys(state)
-      .filter((key) => key !== "bridges")
+      .filter((key) => key !== "bridges" && key !== "refusals")
       .sort()
       .join() !== "account,homeserver,pending,since,userId" ||
     state.account !== account ||
@@ -113,6 +117,24 @@ function cursorState(cursor: string, account: string, homeserver: string, userId
     identifier(event.room_id, "!");
     identifier(event.event_id, "$");
   });
+  if (state.refusals !== undefined) {
+    if (
+      !Array.isArray(state.refusals) ||
+      state.pending.length + state.refusals.length > MAX_PENDING
+    )
+      throw new ChannelParseError("invalid Matrix cursor refusals");
+    for (const value of state.refusals) {
+      const refusal = record(value);
+      identifier(refusal.id, "$");
+      if (
+        Object.keys(refusal).sort().join() !== "digest,id,reason" ||
+        refusal.reason !== "bounds-exceeded" ||
+        typeof refusal.digest !== "string" ||
+        !/^sha-256:[0-9a-f]{64}$/.test(refusal.digest)
+      )
+        throw new ChannelParseError("invalid Matrix cursor refusal");
+    }
+  }
   if (state.bridges !== undefined) {
     const bridges = record(state.bridges);
     for (const [id, channel] of Object.entries(bridges)) {
@@ -123,6 +145,47 @@ function cursorState(cursor: string, account: string, homeserver: string, userId
     }
   }
   return state as unknown as State;
+}
+function boundedEvent(event: Record<string, unknown>): string {
+  // Check depth before recursive serialization can exhaust the stack.
+  assertJsonBounds(event, MATRIX_LIMITS);
+  const raw = JSON.stringify(event);
+  if (Buffer.byteLength(raw) > MATRIX_CONTENT.maxBytes)
+    throw new ChannelParseError("Matrix event exceeds byte bound", "bounds-exceeded");
+  return raw;
+}
+function boundsRefusal(event: Record<string, unknown>, raw?: string): InboundRefusal {
+  let digest: string;
+  try {
+    digest = digestBytes(raw ?? JSON.stringify(event));
+  } catch {
+    digest = digestOf([event.room_id, event.event_id]);
+  }
+  return { id: event.event_id as string, digest, reason: "bounds-exceeded" };
+}
+function cryptoSync(sync: Record<string, unknown>): Record<string, unknown> {
+  if (sync.to_device === undefined || sync.to_device === null) return sync;
+  const device = record(sync.to_device);
+  const events = device.events ?? [];
+  if (!Array.isArray(events)) throw new ChannelParseError("invalid Matrix to-device events");
+  return {
+    ...sync,
+    to_device: {
+      ...device,
+      events: events.filter((event) => {
+        try {
+          // Real key events are shallow, so this drops no usable keys.
+          assertJsonBounds(event, {
+            ...MATRIX_RESPONSE_LIMITS,
+            maxJsonDepth: MATRIX_LIMITS.maxJsonDepth,
+          });
+          return true;
+        } catch {
+          return false;
+        }
+      }),
+    },
+  };
 }
 function hasCleartextCarrier(event: Record<string, unknown>): boolean {
   const content = event.content;
@@ -221,6 +284,14 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
   // Key upload/query/claim and to-device requests go out under the read grant's device.
   const upkeep = (request: MatrixOutgoingRequest) =>
     sendOutgoing(rest, request, account, tokens, "read");
+  async function decrypt(event: Record<string, unknown>): Promise<string | undefined> {
+    try {
+      return JSON.stringify(await crypto.decrypt(event, event.room_id as string));
+    } catch (error) {
+      if (error instanceof ChannelParseError) return undefined;
+      throw error;
+    }
+  }
   /**
    * Recover the events a limited incremental timeline omitted: `/messages` backwards from
    * the timeline's `prev_batch` to the previous sync token, following `end` until `end` is
@@ -300,7 +371,7 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
           cursor === undefined
             ? { account: account.id, homeserver, userId, since: "", pending: [] }
             : cursorState(cursor, account.id, homeserver, userId);
-        if (!state.pending.length) {
+        if (!state.pending.length && !state.refusals?.length) {
           const response = await rest(
             `/user/${encodeURIComponent(userId)}/account_data/m.direct`,
             account,
@@ -340,9 +411,10 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
           // A newly direct room was excluded from this request's filter. Retry from
           // the previous checkpoint with fresh m.direct data instead of losing its timeline.
           for (const room of rooms) if (!requestedRooms.has(room)) throw new MatrixRoomError(room);
-          await crypto.receiveSync(sync);
+          await crypto.receiveSync(cryptoSync(sync));
           await flushOutgoing(crypto, upkeep);
           const pending: Record<string, unknown>[] = [];
+          const refusals: InboundRefusal[] = [];
           const bridges: Record<string, BridgeHint> = Object.create(null);
           const roomUpdates = record(sync.rooms ?? {});
           for (const membership of ["join", "leave"]) {
@@ -369,7 +441,7 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                     roomId,
                     timeline.prev_batch,
                     state.since,
-                    MAX_PENDING - pending.length - events.length,
+                    MAX_PENDING - pending.length - refusals.length - events.length,
                   );
                 } catch {
                   let accepted = false;
@@ -387,7 +459,15 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                   const event = record(value);
                   if (!MATRIX_BRIDGE_STATE.includes(event.type as string)) return false;
                   if (typeof event.state_key !== "string") throw new Error();
-                  bridgeState.set(`${event.type}:${event.state_key}`, event);
+                  let bounded: Record<string, unknown>;
+                  try {
+                    boundedEvent(event);
+                    bounded = event;
+                  } catch {
+                    // Keep unreadable state unresolved instead of trusting its visible protocol.
+                    bounded = { type: event.type, state_key: event.state_key };
+                  }
+                  bridgeState.set(`${event.type}:${event.state_key}`, bounded);
                   return true;
                 }
                 const stateEvents = record(room.state ?? {}).events ?? [];
@@ -407,6 +487,13 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                   if (event.room_id !== undefined && event.room_id !== roomId) throw new Error();
                   if (seen.has(id)) return;
                   seen.add(id);
+                  const item = { ...event, room_id: roomId };
+                  try {
+                    boundedEvent(item);
+                  } catch {
+                    refusals.push(boundsRefusal(item));
+                    return;
+                  }
                   if (!hasCleartextCarrier(event)) {
                     let bridge: BridgeHint | undefined;
                     try {
@@ -418,7 +505,7 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                     }
                     if (bridge !== undefined) bridges[id] = bridge;
                   }
-                  pending.push({ ...event, room_id: roomId });
+                  pending.push(item);
                 }
                 // Backfilled events precede the sync timeline; both apply bridge state in order.
                 if (!gapChangesBridge) stateEvents.forEach(updateBridge);
@@ -430,16 +517,19 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
               }
             }
           }
-          if (pending.length > MAX_PENDING)
+          if (pending.length + refusals.length > MAX_PENDING)
             throw new ChannelParseError("Matrix sync item cap exceeded");
           state = { ...state, since, pending };
+          delete state.refusals;
+          if (refusals.length) state.refusals = refusals;
           delete state.bridges;
           if (Object.keys(bridges).length) state.bridges = bridges;
-          json(JSON.stringify(state));
+          json(JSON.stringify(state), undefined, MATRIX_CURSOR_LIMITS);
         }
         const items: InboundRawMessage[] = [];
+        const refusals = state.refusals?.splice(0, maxItems) ?? [];
         let bytes = 0;
-        while (state.pending.length && items.length < maxItems) {
+        while (state.pending.length && items.length + refusals.length < maxItems) {
           const event = state.pending[0] as Record<string, unknown>;
           const unsigned = event.unsigned;
           if (
@@ -453,16 +543,27 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
             if (state.bridges) delete state.bridges[event.event_id as string];
             continue;
           }
-          const raw = JSON.stringify(event);
+          let raw: string;
+          try {
+            raw = boundedEvent(event);
+          } catch {
+            // Older cursors could retain an event before reaching its bounds check.
+            refusals.push(boundsRefusal(event));
+            state.pending.shift();
+            if (state.bridges) delete state.bridges[event.event_id as string];
+            continue;
+          }
           const size = Buffer.byteLength(raw);
-          if (size > MATRIX_CONTENT.maxBytes || bytes + size > maxBytes) {
-            if (!items.length) throw new RangeError("next Matrix item exceeds byte bound");
+          if (bytes + size > maxBytes) {
+            if (!items.length && !refusals.length)
+              throw new RangeError("next Matrix item exceeds byte bound");
             break;
           }
           let native: unknown = event;
           if (event.type === "m.room.encrypted") {
+            let plaintext: string | undefined;
             try {
-              native = JSON.stringify(await crypto.decrypt(event, event.room_id as string));
+              plaintext = await decrypt(event);
             } catch {
               try {
                 // A later to-device key can unblock buffered ciphertext. Apply only
@@ -480,14 +581,21 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
                   await rest(`/sync?${params}`, account, tokens, "read"),
                 );
                 const since = syncToken(sync.next_batch);
-                await crypto.receiveSync(sync);
+                await crypto.receiveSync(cryptoSync(sync));
                 await flushOutgoing(crypto, upkeep);
                 cryptoProgress = { deliverySince: state.since, since };
-                native = JSON.stringify(await crypto.decrypt(event, event.room_id as string));
+                plaintext = await decrypt(event);
               } catch {
                 throw new MatrixRoomError(event.room_id as string);
               }
             }
+            if (plaintext === undefined) {
+              refusals.push(boundsRefusal(event, raw));
+              state.pending.shift();
+              if (state.bridges) delete state.bridges[event.event_id as string];
+              continue;
+            }
+            native = plaintext;
           }
           const bridge = state.bridges?.[event.event_id as string];
           if (bridge !== undefined) {
@@ -509,7 +617,7 @@ export function createMatrixReader(options: MatrixReaderOptions): ChannelBinding
           bytes += size;
           state.pending.shift();
         }
-        return { items, next: JSON.stringify(state) };
+        return { items, ...(refusals.length ? { refusals } : {}), next: JSON.stringify(state) };
       },
       parse: parseMatrixMessage,
       threadKey: (message) => message.threadId,

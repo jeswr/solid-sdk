@@ -44,7 +44,11 @@ import {
 import type { A2A_BINDING } from "@jeswr/agent-reference/bindings/a2a";
 import type { ByteMessage, HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import type { ChannelToken, MCP_BINDING } from "@jeswr/agent-reference/bindings/mcp";
-import { mandateWindowFailure } from "@jeswr/agent-reference/mechanisms/mandate";
+import {
+  currentSavedMandate,
+  mandateWindowFailure,
+  savedVersionFailure,
+} from "@jeswr/agent-reference/mechanisms/mandate";
 import {
   LEDGER_GENESIS,
   type LedgerHead,
@@ -269,6 +273,8 @@ export const storedVerdict = z.discriminatedUnion("outcome", [
     outcome: z.literal("refused"),
     reason: reasonCode,
     detail: z.string().optional(),
+    // Set when only the sender's rate was refused: the message itself was never judged.
+    retryAfter: time.optional(),
     ...finalFields,
   }),
 ]);
@@ -276,7 +282,7 @@ export type StoredVerdict = z.infer<typeof storedVerdict>;
 type Decision =
   | { outcome: "admitted"; messageId: string; conversation: string; messageDigest?: string }
   | { outcome: "unstructured" }
-  | { outcome: "refused"; reason: string; detail?: string };
+  | { outcome: "refused"; reason: string; detail?: string; retryAfter?: string };
 export type VerdictStore = {
   get(hex: string): Promise<StoredVerdict | undefined>;
   put(
@@ -427,9 +433,20 @@ function refused(reason: string, detail?: string): Extract<Decision, { outcome: 
   return { outcome: "refused", reason, ...(detail !== undefined && { detail }) };
 }
 
+/** A refusal for the rate alone answers a redelivery until its window ends, and then no longer. */
+function unlessRetryDue(previous: StoredVerdict | undefined, now: Date) {
+  const due =
+    previous?.outcome === "refused" &&
+    previous.retryAfter !== undefined &&
+    Date.parse(previous.retryAfter) <= now.getTime();
+  return due ? undefined : previous;
+}
+
 function savedRefusal(previous: StoredVerdict | undefined) {
   if (previous?.outcome === "checking") return refused("result-uncertain");
-  if (previous?.outcome === "refused") {
+  // TA-20: a lookup that failed at integrity established no sender, so the message was never
+  // received. Sent again, it is a first delivery. Its records stay in the ledger.
+  if (previous?.outcome === "refused" && previous.reason !== "lookup-failed") {
     // Round 6 could save the own-list sentinel as a party name.
     const detail = previous.detail === `${OWN_LIST} is blocked.` ? undefined : previous.detail;
     return refused(previous.reason, detail);
@@ -454,10 +471,13 @@ function inboundDecision(step: GateStep): Decision {
         };
       return refused("indeterminate");
     case "rejected":
-      return refused(
-        reasonCode.safeParse(step.reason).data ?? "indeterminate",
-        step.ownListBlocked ? step.detail : undefined,
-      );
+      return {
+        ...refused(
+          reasonCode.safeParse(step.reason).data ?? "indeterminate",
+          step.ownListBlocked ? step.detail : undefined,
+        ),
+        ...(step.retryAfter !== undefined && { retryAfter: step.retryAfter }),
+      };
     case "pending-approval":
       return refused("ask-principal");
     case "duplicate":
@@ -754,7 +774,12 @@ export function createGate(
       input.binding,
       "replayKey" in input ? input.replayKey : undefined,
     );
-    const { admissionReceipt, messageDigest, ...verdict } = await check(
+    const {
+      admissionReceipt,
+      messageDigest,
+      retryAfter: _,
+      ...verdict
+    } = await check(
       input,
       (verdict, completion) => writer.prepare(inboundAuditDecision(verdict), completion),
       (digest) => writer.begin(inboundAuditDecision({ ...refused("indeterminate"), digest })),
@@ -784,7 +809,9 @@ export function createGate(
     prepare: (verdict: GateVerdict, completion: DecisionCompletion) => Promise<void>,
     begin: (digest: string) => Promise<void>,
     authorize: (verdict: GateVerdict, completion: DecisionCompletion) => Promise<void>,
-  ): Promise<GateVerdict & { admissionReceipt?: string; messageDigest?: string }> {
+  ): Promise<
+    GateVerdict & { admissionReceipt?: string; messageDigest?: string; retryAfter?: string }
+  > {
     const { binding } = input;
     const message = "message" in input ? input.message : undefined;
     const delivery = "delivery" in input ? input.delivery : undefined;
@@ -798,14 +825,15 @@ export function createGate(
       // The same bytes can be refused under different carriage metadata. Do not
       // reuse a polling verdict or an HTTP verdict for a different media type or extension.
       const accountKey = `${hex}-${scope.slice(8)}`;
-      const previous = await verdicts.get(delivery ? accountKey : hex);
+      const saved = async (key: string) => unlessRetryDue(await verdicts.get(key), now());
+      const previous = await saved(delivery ? accountKey : hex);
       const priorRefusal =
         // A polling retry can reuse its completed import verdict. An HTTP retry
         // cannot turn a prior admission into a fresh one.
         (delivery && previous?.outcome === "admitted"
           ? refused("replay-conflict")
           : savedRefusal(previous)) ??
-        (!delivery ? savedRefusal(await verdicts.get(accountKey)) : undefined);
+        (!delivery ? savedRefusal(await saved(accountKey)) : undefined);
       if (priorRefusal) {
         const verdict = { ...priorRefusal, digest };
         await prepare(verdict, undefined);
@@ -1171,7 +1199,20 @@ const lookupRecord = z.object({
   checkedAt: time,
   expires: time.optional(),
   cached: z.literal(true).optional(),
-  path: z.array(z.object({ at: z.string(), kind: z.string(), says: z.string() })).max(64),
+  path: z
+    .array(
+      z.object({
+        at: z.string(),
+        kind: z.string(),
+        says: z.string(),
+        // Records written before each answer kept its own times have none.
+        checkedAt: time.optional(),
+        fetchedAt: time.optional(),
+        issuedAt: time.optional(),
+        expires: time.optional(),
+      }),
+    )
+    .max(64),
 });
 const STATUS_LOOKUPS = 20;
 
@@ -1237,6 +1278,7 @@ export async function readGateStatus(directory: string): Promise<GateStatus> {
     identity: stored.identity,
     now: () => new Date(),
   });
+  lookups.restore(checkpointed);
   return gateStatus(
     trustedVerdicts(fileVerdicts(stored.dir), { entries: () => checkpointed }, lookups),
     ledger,
@@ -1364,8 +1406,8 @@ function registerRuntime(
           .map(({ record }) => record);
         return written;
       };
-      // The key seam can only say the key is unknown or the lookup failed; when the runtime
-      // refused for exactly that, the gate decides with the lookup's own reason.
+      // The key seam has no reason for a block or for a party no register lists. When the runtime
+      // refused for the seam's reason, the gate decides with the lookup's own.
       const refusal =
         received.result.disposition === "rejected" && received.result.reason === scope.refusal?.seam
           ? scope.refusal
@@ -1378,9 +1420,11 @@ function registerRuntime(
             r.type === "verification" && r.outcome === "valid" && r.verificationMaterial === kid,
         );
       // An accepted lookup is recorded only when the runtime verified the message with that
-      // key: forged traffic naming a cached key leaves no audit record of its own.
+      // key: forged traffic naming a cached key leaves no audit record of its own. One that
+      // brought a signed answer ending an earlier key is kept: its issuer is the evidence.
       const records = scope.records.filter(
-        (lookup) => lookup.outcome !== "accepted" || verifiedWith(lookup.kid),
+        (lookup) =>
+          lookup.outcome !== "accepted" || verifiedWith(lookup.kid) || scope.ending.has(lookup),
       );
       if (scope.accepted && verifiedWith(scope.accepted.kid)) lookups.confirm(scope);
       let basis: AdmissionBasis | undefined;
@@ -1428,8 +1472,9 @@ function registerRuntime(
 /**
  * A saved admission is reused only while the basis recorded for its own admission receipt is
  * still retained in the ledger and still holds: no identity behind it blocked, and the same pin
- * or the same register scope and root keys in effect. A verdict without a receipt, or whose
- * basis is missing or pruned, needs fresh evidence. The retained ledger is read on every reuse,
+ * or the same register scope and root keys in effect, with the register's answer neither expired
+ * nor ended by a later signed status. A verdict without a receipt, or whose basis is missing or
+ * pruned, needs fresh evidence. The retained ledger is read on every reuse,
  * so a basis pruned after an earlier read is never served from memory. Exported for tests.
  */
 export function trustedVerdicts(
@@ -1481,6 +1526,7 @@ async function openRuntime(
     const ledger = await openGateLedger(stored.dir, saved);
     // Verify the same saved prefix that the offline auditor uses before rolling back writes.
     if (savedGateLedger(ledger, saved).hasSuffix && saved) ledger.recoverUncommittedSuffix(saved);
+    lookups.restore(ledger.entries());
     const runtime = await AgentRuntime.create({
       identity: stored.identity,
       actorKeys: [stored.actorKey],
@@ -1658,10 +1704,14 @@ async function savedMandateFailure(
   if (!result.ok) return result.reason;
   const { mandate, digest } = result.loaded;
   const state = readRuntimeStateFile(join(stored.dir, "state.json"));
-  const floor = state.mandateVersions?.[mandate.id];
-  if (floor && mandate.version < floor.version) return "mandate version is below the saved version";
-  if (floor && mandate.version === floor.version && digest !== floor.digest)
-    return "mandate version differs from the saved mandate";
+  const current = currentSavedMandate(
+    state,
+    () =>
+      savedGateLedger(new FileLedger(join(stored.dir, "ledger.jsonl")), state.ledgerAuditHead)
+        .entries,
+  );
+  const versionFailure = savedVersionFailure(state.mandateVersions, mandate, digest, current);
+  if (versionFailure) return versionFailure;
   if (
     state.revokedMandates.some(
       (r) => r.digest === digest || (r.id === mandate.id && mandate.version <= r.version),

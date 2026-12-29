@@ -14,6 +14,7 @@ import ShaclValidator from "rdf-validate-shacl";
 import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import type { JsonObject } from "../src/core/types.js";
 import { GateMemory } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { entities } from "../src/generated/model.js";
@@ -159,6 +160,29 @@ const records = [
   },
   { type: "approval-requested", actionDigest: digest, conversation: "urn:conversation", at },
   { type: "approval", jws: "exact.compact.jws" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
+  { type: "approval-refused", reason: "expired", conversation: "urn:conversation", at },
+  {
+    type: "items-deleted",
+    items: ["urn:item:2", "urn:item:1"],
+    conversation: "urn:conversation",
+    at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    actionDigest: digest,
+    reason: "expired",
+    at,
+    expiresAt: at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    messageDigest: digest,
+    reason: "Closed by the operator",
+    at,
+  },
   {
     type: "ledger-checkpoint",
     prunedSegments: ["record.seg-2", "record.seg-1"],
@@ -466,7 +490,13 @@ it.each([
   ],
   [
     "ApprovalRefusedRecord",
-    { type: "approval-refused", reason: "stopped-by-principal", id: "urn:approval", at },
+    {
+      type: "approval-refused",
+      reason: "stopped-by-principal",
+      id: "urn:approval",
+      actionDigest: digest,
+      at,
+    },
   ],
   [
     "MandateRevokedRecord",
@@ -499,10 +529,14 @@ it.each([
   );
 });
 
-it.each([
+const legacyRecords: (JsonObject & { type: string })[] = [
   { type: "duplicate", message: "urn:message", interrupted: false, at },
+  { type: "items-deleted", items: ["urn:item:1"], at },
+  { ...gateCheck, conversation: "urn:conversation" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
   withdrawal,
-])("still reads the canonical legacy untyped encoding of $type", (record) => {
+];
+it.each(legacyRecords)("still reads the canonical legacy untyped encoding of $type", (record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
   const encoded = recordEntryDataset(entry);
@@ -793,6 +827,27 @@ it("writes an applied rule as an IRI when it is one and as an identifier otherwi
   expect(
     (await validator.validate(storeProjection(recordEntryDataset(bad), graph) as never)).conforms,
   ).toBe(false);
+});
+
+it("writes the one statement that a check is about, and only a digest", async () => {
+  const validator = await shapes();
+  for (const [statementDigest, conforms] of [
+    [digest, true],
+    ["the income statement", false],
+  ] as const) {
+    const entry = new MemoryLedger().append(
+      { ...gateCheck, digestBasis: "message-object", statementDigest },
+      at,
+    );
+    const graph = recordGraphIri(entry.hash);
+    const dataset = recordEntryDataset(entry);
+    const [payload] = dataset.getObjects(graph, awp + "record", graph);
+    expect(dataset.getObjects(payload!, `${awp}recordStatementDigest`, graph)).toHaveLength(1);
+    expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+    expect((await validator.validate(storeProjection(dataset, graph) as never)).conforms).toBe(
+      conforms,
+    );
+  }
 });
 
 // PR 885 review M3: a stop helper attributes its record to the subject it was given.

@@ -118,7 +118,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:22813200008604698cf2fc1197489624c74eb8585713ead79c021b9af320d30a"
   },
@@ -378,7 +378,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 1,
       "linked": [
-        "sha-256:26607567b5daa3718cd9be621149f885e51a8c9a534dba5b62094682adddf9ed"
+        "sha-256:6c86d3d0b65f9a8d906ca5acdd6792eea79addf5654b0eb02271d4e7a60c793f"
       ]
     },
     {
@@ -387,7 +387,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -399,7 +399,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -411,7 +411,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -423,7 +423,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -435,7 +435,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 3,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -447,7 +447,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 1,
+      "gateRun": 3,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -689,7 +689,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7ce7f52381d33cc6d83684314272edaa2967dcce849867d38536ab4949c2f814"
+        "sha-256:e8f19bbc6a700727cffcca35cf0e54c14247a43b23b24c2951a9bbbb706e8f3c"
       ]
     },
     {
@@ -698,7 +698,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
+      "gateRun": 4,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -710,7 +710,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
+      "gateRun": 4,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -722,7 +722,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
+      "gateRun": 4,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -734,7 +734,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
+      "gateRun": 4,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -746,7 +746,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 2,
+      "gateRun": 4,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -758,7 +758,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 2,
+      "gateRun": 4,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -1000,7 +1000,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1cab6a468db51ddd61934147a6bdf48ffd5dc55574dabace3449027cc2568831"
+        "sha-256:c69f86bf0337b2060fdc51b1e7ba4a3564fd74bcf2bd7407760b74fc21a6b0a0"
       ]
     },
     {
@@ -1009,7 +1009,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
+      "gateRun": 5,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1021,7 +1021,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
+      "gateRun": 5,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1033,7 +1033,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
+      "gateRun": 5,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -1045,7 +1045,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
+      "gateRun": 5,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -1057,7 +1057,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 3,
+      "gateRun": 5,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -1069,7 +1069,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 3,
+      "gateRun": 5,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -1311,7 +1311,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 2,
       "linked": [
-        "sha-256:886ffe17e39b332b067fa254da56a9a6a2c843decfc62632ccb9f7d8ecc58cb0"
+        "sha-256:66bc414cf8bf5ce3e9b1f3ef55cf4f37bc3ea25c24241c22bc77c2bd74bb149b"
       ]
     },
     {
@@ -1320,7 +1320,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
+      "gateRun": 6,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1332,7 +1332,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
+      "gateRun": 6,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1344,7 +1344,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
+      "gateRun": 6,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -1356,7 +1356,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
+      "gateRun": 6,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -1368,7 +1368,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 4,
+      "gateRun": 6,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -1380,7 +1380,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 4,
+      "gateRun": 6,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -1622,7 +1622,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b0a27c867ec75fffdc999dcd1e70e0024d159f86616460775a16469a2b9ac8e0"
+        "sha-256:906633f4922edc50d1f68f2e7f674cff07ffe1af05eb65fa063c04966db4b4f5"
       ]
     },
     {
@@ -1631,7 +1631,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
+      "gateRun": 7,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1643,7 +1643,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
+      "gateRun": 7,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1655,7 +1655,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
+      "gateRun": 7,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -1667,7 +1667,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
+      "gateRun": 7,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -1679,7 +1679,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 5,
+      "gateRun": 7,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -1691,7 +1691,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 5,
+      "gateRun": 7,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -1933,7 +1933,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 2,
       "linked": [
-        "sha-256:968377817b99af8dceb25b40bd2a10b1a7d69adc34bd9a449369774bd11c52e2"
+        "sha-256:e602ffdcd4726a1ff99521fc775e80024d6b371d7f954b612b6a72362d0b1330"
       ]
     },
     {
@@ -1942,7 +1942,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
+      "gateRun": 8,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -1954,7 +1954,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
+      "gateRun": 8,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -1966,7 +1966,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
+      "gateRun": 8,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -1978,7 +1978,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
+      "gateRun": 8,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -1990,7 +1990,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 6,
+      "gateRun": 8,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -2002,7 +2002,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 6,
+      "gateRun": 8,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -2244,7 +2244,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 2,
       "linked": [
-        "sha-256:d23570f17411bac28952987a70c3dfdc34d820152b2447d7c1b5911a48617434"
+        "sha-256:2c7b4e16b6f208cad58f6db44ffa2ba9e5db543e3530d93ad48d6c8f6ccbba13"
       ]
     },
     {
@@ -2253,7 +2253,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
+      "gateRun": 9,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -2265,7 +2265,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
+      "gateRun": 9,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -2277,7 +2277,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
+      "gateRun": 9,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -2289,7 +2289,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
+      "gateRun": 9,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -2301,7 +2301,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 7,
+      "gateRun": 9,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -2313,7 +2313,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 7,
+      "gateRun": 9,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -2555,7 +2555,7 @@
       "caption": "The action goes: take the next step in Accepting the same agreement terms with The licence registrar.",
       "gateRun": 4,
       "linked": [
-        "sha-256:a2bd3edb14144a5ca251443a0b0c191b3d6de1833f707974221a91ab753208e8"
+        "sha-256:541d0058488d518e0bcdb27e539e52cfceece09355898dfe47ef3aabe5d40aaf"
       ]
     },
     {
@@ -2564,7 +2564,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
+      "gateRun": 10,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -2576,7 +2576,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
+      "gateRun": 10,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -2588,7 +2588,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
+      "gateRun": 10,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -2600,7 +2600,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
+      "gateRun": 10,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -2612,7 +2612,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 8,
+      "gateRun": 10,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -2624,7 +2624,7 @@
       "agent": "coordinator",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 8,
+      "gateRun": 10,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."
@@ -2866,7 +2866,7 @@
       "caption": "The action goes: share Accepting the same agreement terms with The publishing platform.",
       "gateRun": 3,
       "linked": [
-        "sha-256:4371c2179693769b36723036fd31239274dd6fc793156731a861282181d1a5fc"
+        "sha-256:442f23508d87bf915fe12b60429da50526156a6f2f76f0fc82a8b4fb055879e7"
       ]
     },
     {
@@ -2875,7 +2875,7 @@
       "agent": "external-receiver-agent",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 6,
       "check": "integrity",
       "verdict": "pass",
       "reason": "intact",
@@ -2887,7 +2887,7 @@
       "agent": "external-receiver-agent",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 6,
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
@@ -2899,7 +2899,7 @@
       "agent": "external-receiver-agent",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 6,
       "check": "authority",
       "verdict": "pass",
       "reason": "authority-valid",
@@ -2911,7 +2911,7 @@
       "agent": "external-receiver-agent",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 6,
       "check": "terms",
       "verdict": "pass",
       "reason": "terms-acceptable",
@@ -2923,7 +2923,7 @@
       "agent": "external-receiver-agent",
       "part": "inbound-gate",
       "kind": "check",
-      "gateRun": 1,
+      "gateRun": 6,
       "check": "fitness",
       "verdict": "pass",
       "reason": "fit-for-use",
@@ -2935,7 +2935,7 @@
       "agent": "external-receiver-agent",
       "part": "inbound-gate",
       "kind": "decision",
-      "gateRun": 1,
+      "gateRun": 6,
       "outcome": "admit",
       "reason": "authority-valid",
       "caption": "The service admits the signed request."

@@ -129,7 +129,7 @@ it("keeps generated captions and rule explanations free of identifiers in every 
         path.configuration === "transport-a2a",
     ),
   ).toMatchObject({
-    notReached: [expect.objectContaining({ seq: 131 }), expect.objectContaining({ seq: 153 })],
+    notReached: [expect.objectContaining({ seq: 132 }), expect.objectContaining({ seq: 154 })],
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(

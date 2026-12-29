@@ -16,6 +16,7 @@
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
+import { isIri } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { isoDateTime } from "../core/schema.js";
 import { CORE_REASON_CODES } from "../core/types.js";
@@ -109,6 +110,10 @@ const baseDomainProfileSchema = z.strictObject({
         method: z.string(),
         minimumContributors: z.number().int().positive(),
         item: z.string().min(1),
+        inputKinds: z
+          .strictObject({ count: z.string().min(1), sum: z.string().min(1) })
+          .refine(({ count, sum }) => count !== sum)
+          .optional(),
         receivers: z.array(iri).optional(),
         completeness: z.string().min(1).optional(),
         purposes: z.array(iri),
@@ -140,7 +145,13 @@ const baseDomainProfileSchema = z.strictObject({
   id: slug,
   parties: z.record(slug, z.string()).default({}),
   labels: z.record(iri, z.string().min(1)).default({}),
-  sources: z.record(z.string(), iri).default({}),
+  /** Local names for sources. One that reads as an IRI would name a different source in the RDF view. */
+  sources: z
+    .record(
+      z.string().refine((name) => !isIri(name), "a source alias must not be an IRI"),
+      iri,
+    )
+    .default({}),
   claims: z.array(
     z.strictObject({
       kind: z.string(),
@@ -895,7 +906,7 @@ export const scenarioSchema = z.strictObject({
       subject: slug,
       reader: slug,
       index: slug,
-      purpose: iri,
+      purpose: z.union([iri, z.array(iri).min(1)]),
       claimTypes: strings,
       expired: z.boolean().optional(),
       businessOnly: z.boolean().optional(),

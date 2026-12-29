@@ -12,10 +12,13 @@ import {
   buildAttestation,
   jointInputFailure,
 } from "../src/mechanisms/joint-attestation.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { messageSubject } from "../src/trace/gate-subject.js";
+import { type SourceQuery, TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import {
   completeness,
@@ -27,6 +30,7 @@ import {
   required,
   subject,
 } from "./helpers/joint.js";
+import { PurposeResolver } from "./helpers/purpose-resolver.js";
 
 function bindGate(f: Awaited<ReturnType<typeof gateFixture>>) {
   return f.inbound.checkInputAttestations.bind(f.inbound);
@@ -59,6 +63,131 @@ it("admits an identity-attested total about the subject with oldest observation 
   );
 });
 
+it("asks whether a holder is a source for the purpose the session was fixed for", async () => {
+  const f = await gateFixture();
+  const party = required(f.parties[0]);
+  const trust = await TrustStore.load({
+    ...f.trust.data,
+    sourceAuthority: [
+      ...f.trust.data.sourceAuthority,
+      {
+        id: "urn:keys",
+        version: "1",
+        source: party,
+        subjects: [party],
+        claimTypes: ["joint.keys"],
+      },
+    ],
+  });
+  const publicKeys = { fictional: "key" };
+  const keyBinding = await signClaim(required(f.holderKeys[0]), {
+    id: "urn:binding",
+    issuer: party,
+    subject: party,
+    claimType: "joint.keys",
+    method: "recorded-by-authority",
+    asOf: now,
+    value: { publicKeys, computeOnly: false },
+  });
+  const session = { wire: {}, roster: [{ party, publicKeys, keyBinding }] };
+  const accepts = async (purpose: string) => {
+    const options = { principal: "receiver", trust, name: (id?: string) => id ?? "unknown" };
+    Object.assign(f.gate, { resolver: new PurposeResolver(options, purpose) });
+    return {
+      keys: await f.inbound.checkJointBindings(session, f.fixed.purpose),
+      inputs: (await bindGate(f)(f.fixed, f.contributions, f.attestations)).ok,
+    };
+  };
+  expect(await accepts(f.fixed.purpose)).toEqual({ keys: true, inputs: true });
+  expect(await accepts("urn:purpose:other")).toEqual({ keys: false, inputs: false });
+});
+
+it.each([
+  ["the question's purpose, for which the roster is accepted", undefined, undefined, true],
+  ["no purpose of its own", null, undefined, true],
+  [
+    "another purpose, for which the roster is accepted",
+    "urn:purpose:other",
+    "urn:purpose:other",
+    false,
+  ],
+  ["another purpose, for which the roster is not accepted", "urn:purpose:other", undefined, false],
+  [
+    "the question's purpose, for which the roster is not accepted",
+    undefined,
+    "urn:purpose:other",
+    false,
+  ],
+] as const)("judges a signed opening whose message states %s", async (_, stated, roster, accepted) => {
+  const f = await gateFixture();
+  const party = required(f.parties[0]);
+  const authority = (source: string, claimType: string) => ({
+    id: `urn:source:${claimType}`,
+    version: "1",
+    source,
+    subjects: [source],
+    claimTypes: [claimType],
+  });
+  const trust = await TrustStore.load({
+    ...f.trust.data,
+    sourceAuthority: [...f.trust.data.sourceAuthority, authority(party, "joint.keys")],
+  });
+  const publicKeys = { fictional: "key" };
+  const statement = { subject: party, method: "recorded-by-authority", asOf: now };
+  const keyBinding = await signClaim(required(f.holderKeys[0]), {
+    ...statement,
+    id: "urn:binding",
+    issuer: party,
+    claimType: "joint.keys",
+    value: { publicKeys, computeOnly: false },
+  });
+  // Only the key bindings depend on the purpose here; the sender's own authority does not.
+  const options = { principal: "receiver", trust, name: (id?: string) => id ?? "unknown" };
+  const byPurpose = new PurposeResolver(options, roster ?? f.fixed.purpose);
+  const resolver = new TrustResolver(options);
+  const members = [{ party, publicKeys, keyBinding }];
+  const session: JsonObject = { ...f.fixed.session, wire: {}, roster: members };
+  const resolveSource = (input: SourceQuery) =>
+    (input.claimType === "joint.keys" ? byPurpose : resolver).resolveSource(input);
+  Object.assign(f.gate, {
+    resolver: Object.assign(Object.create(resolver), { resolveSource }),
+    fixedJointSessions: { [String(session.sessionId)]: { ...f.fixed, session } },
+    // The holder's own checks of the question pass.
+    jointOpeningFailure: () => undefined,
+  });
+  const issuer = "urn:computer";
+  const jws = await signClaim(f.key, {
+    ...statement,
+    id: "urn:opening",
+    issuer,
+    subject: issuer,
+    claimType: "joint.message",
+    value: {
+      sessionId: session.sessionId,
+      session,
+      question: f.fixed.question,
+      ruleDigest: f.fixed.ruleDigest,
+    },
+  });
+  const cache = new Map();
+  const purpose = stated === undefined ? f.fixed.purpose : (stated ?? undefined);
+  const passed = await f.inbound.claimChecks(
+    messageSubject(digestOf(jws), "message-object"),
+    { role: "credential", format: "derivation+jws", value: jws },
+    undefined,
+    {
+      task: "",
+      carriedBy: issuer,
+      jointOperation: "urn:op:joint:open",
+      ...(purpose === undefined ? {} : { purpose }),
+    },
+    "source",
+    cache,
+  );
+  expect(passed).toBe(accepted);
+  if (stated) expect(cache.get(jws)).toMatchObject({ reason: "rule-not-accepted" });
+});
+
 it("stops every computing party before it can make a partial when one holder omits its attestation", async () => {
   const f = await gateFixture();
   const performPartial = vi.spyOn(f.protocol, "receiveAndPartial");
@@ -73,6 +202,7 @@ it("stops every computing party before it can make a partial when one holder omi
       verifyInputAttestations: bindGate(f),
       queueInputAttestations: bindGate(f),
       derivationRelease: release,
+      derivationStopped: () => false,
     } as unknown as AgentRuntime;
     const holder = new JointParty({
       fixed: f.fixed,
@@ -354,6 +484,7 @@ async function localHolder(f: Awaited<ReturnType<typeof gateFixture>>) {
     verifyInputAttestations: bindGate(f),
     queueInputAttestations: bindGate(f),
     derivationRelease: release,
+    derivationStopped: () => false,
   } as unknown as AgentRuntime;
   const holder = new JointParty({
     fixed: f.fixed,

@@ -247,7 +247,7 @@ export class MandateStatusGate {
   async readEntries(entries: readonly OutboxEntry[]): Promise<void> {
     const actions = new Map<Iri, string[]>();
     for (const entry of entries)
-      if (LASTING_KINDS.has(entry.kind))
+      if (entry.intent || LASTING_KINDS.has(entry.kind))
         actions.set(entry.conversation, [
           ...(actions.get(entry.conversation) ?? []),
           statusKey(entry),
@@ -275,7 +275,9 @@ export class MandateStatusGate {
   }
 
   entryRefusal(entry: OutboxEntry): MandateStatusRefusal | undefined {
-    return LASTING_KINDS.has(entry.kind) ? this.refusal(statusKey(entry)) : undefined;
+    return entry.intent || LASTING_KINDS.has(entry.kind)
+      ? this.refusal(statusKey(entry))
+      : undefined;
   }
 
   /** Keep what was read for a message while a provider is called outside the turn. */
@@ -288,7 +290,7 @@ export class MandateStatusGate {
   sendingRefusal(entry: OutboxEntry): MandateStatusRefusal | undefined {
     const status = this.sending.get(entry.id);
     this.sending.delete(entry.id);
-    return LASTING_KINDS.has(entry.kind) ? this.refusalOf(status) : undefined;
+    return entry.intent || LASTING_KINDS.has(entry.kind) ? this.refusalOf(status) : undefined;
   }
 
   // ----------------------------------------------------------------- stops and withdrawals

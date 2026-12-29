@@ -25,6 +25,7 @@ import {
   JOINT_INPUT_ATTESTATION,
   jointInputFailure,
 } from "../src/mechanisms/joint-attestation.js";
+import { jointLogView } from "../src/mechanisms/joint-privacy.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
@@ -34,6 +35,7 @@ import type { HandlerContext } from "../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore } from "../src/store/state.js";
+import { messageSubject } from "../src/trace/gate-subject.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { ToyJointProtocol } from "./doubles/joint.js";
 import {
@@ -195,7 +197,14 @@ it("resumes durable holder state with signed attestations after restart", async 
         })),
       },
     };
-    const trust = await TrustStore.load(cast.trust.get("holder"));
+    const held = cast.trust.get("holder")!;
+    // The holder signs its input attestations with a pin that states a current window (ID-4).
+    const trust = await TrustStore.load({
+      ...held,
+      keys: held.keys.map((key) =>
+        key.kid === source.kid ? { ...key, validFrom: "2020-01-01T00:00:00Z" } : key,
+      ),
+    });
     const ledger = new (await import("../src/store/ledger.js")).MemoryLedger();
     const makeRuntime = async () =>
       AgentRuntime.create({
@@ -375,6 +384,7 @@ async function openingFixture() {
   const local = {
     entry: f.gate.acceptedJoint?.[0],
     facts,
+    stopped: false,
     order: ["recorded-by-authority"] as string[],
   };
   const release = vi.fn(() => true);
@@ -404,6 +414,7 @@ async function openingFixture() {
           jointCompleteness: () => undefined,
           signJointInputAttestation: sign,
           derivationRelease: release,
+          derivationStopped: () => local.stopped,
           verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
           queueInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
@@ -605,6 +616,46 @@ it("admits the fixed question for a compute-only party with no inputs", async ()
   expect(await f.receive(holder, message)).toEqual({ ok: true });
 });
 
+it.each([
+  ["before the contribution", false],
+  ["as the contribution is made", false],
+  ["as the attestation is signed", false],
+  ["as the contribution is made", true],
+])("saves and gives back no contribution for a stop %s (compute-only: %s, sst-ans.58)", async (when, computeOnly) => {
+  const f = await openingFixture();
+  const party = computeOnly ? required(f.parties.at(-1)) : undefined;
+  const roster = (f.fixed.session.roster as JsonObject[]).map((member) =>
+    member.party === party ? { ...member, computeOnly: true } : member,
+  );
+  const session = { ...f.fixed.session, roster };
+  const store = new MemoryStateStore();
+  const holder = f.make({ ...f.fixed, session }, store, party);
+  expect(await f.receive(holder, { ...f.message, session })).toEqual({ ok: true });
+  // The stop arrives once the value exists, before the holder goes on with it.
+  const stop = <T>(value: T): T => {
+    f.local.stopped = true;
+    return value;
+  };
+  const { protocol } = holder.options;
+  const contribute = protocol.contribute.bind(protocol);
+  const made = vi.spyOn(protocol, "contribute").mockImplementation(async (input) => {
+    const result = await contribute(input);
+    return when === "as the contribution is made" ? stop(result) : result;
+  });
+  const sign = f.sign.getMockImplementation() ?? (async () => "");
+  if (when === "as the attestation is signed")
+    f.sign.mockImplementation(async (statement) => stop(await sign(statement)));
+  if (when === "before the contribution") stop(undefined);
+  try {
+    expect(await holder.contribute()).toEqual({ ok: false, reason: "stopped-by-principal" });
+    expect(made).toHaveBeenCalledTimes(when === "before the contribution" ? 0 : 1);
+  } finally {
+    made.mockRestore();
+  }
+  expect(store.load().domain.joint).toMatchObject({ contributions: {}, attestations: {} });
+  expect(store.load().domain.joint).not.toHaveProperty("own");
+});
+
 it("rejects a second opening under the same session ID with a changed question", async () => {
   const f = await openingFixture();
   const store = new MemoryStateStore();
@@ -672,6 +723,7 @@ it.each([
     value: f.outcomeMessage,
   });
   const passed = await f.inbound.claimChecks(
+    messageSubject(digestOf(jws), "message-object"),
     { role: "credential", format: "derivation+jws", value: jws },
     undefined,
     { task: "urn:task", purpose: f.fixed.purpose },
@@ -892,6 +944,129 @@ it("signs the available completeness references without marking the joint result
   expect(result.ok && result.statement).not.toHaveProperty("partial");
 });
 
+it("signs no joint result once the principal has stopped the agent (sst-ans.58)", async () => {
+  const f = await jointSender({ requireCompleteness: true });
+  const joint = required((f.statement.derivation as JsonObject).joint) as JsonObject;
+  const runtime = f.runtime as unknown as { state: { principalControl?: unknown } };
+  runtime.state.principalControl = { stopped: true, sequence: 1 };
+  expect(await f.runtime.jointResult(f.fixed.rule, joint)).toEqual({
+    ok: false,
+    reason: "stopped-by-principal",
+  });
+});
+
+it.each([
+  "joint result",
+  "protocol statement",
+])("gives back no %s for a stop during its signature (CORE-OUT-10)", async (made) => {
+  const f = await jointSender({ requireCompleteness: true });
+  const joint = required((f.statement.derivation as JsonObject).joint) as JsonObject;
+  const runtime = f.runtime as unknown as { state: { principalControl?: unknown } };
+  const record = vi.spyOn(
+    f.runtime as unknown as { record: (row: JsonObject) => unknown },
+    "record",
+  );
+  // The stop comes after the last check before the signature, and before the signature is ready.
+  const options = f.runtime["options"];
+  const { sourceKey } = options;
+  Object.defineProperty(options, "sourceKey", {
+    get: () => {
+      queueMicrotask(() => {
+        runtime.state.principalControl = { stopped: true, sequence: 1 };
+      });
+      return sourceKey;
+    },
+  });
+  const signed =
+    made === "joint result"
+      ? f.runtime.jointResult(f.fixed.rule, joint)
+      : f.runtime.protocolStatement("joint.message", {}, f.fixed.purpose);
+  if (made === "joint result")
+    expect(await signed).toEqual({ ok: false, reason: "stopped-by-principal" });
+  else await expect(signed).rejects.toMatchObject({ reason: "stopped-by-principal" });
+  const rows = record.mock.calls.map(([row]) => row);
+  expect(rows.map(({ type }) => type)).not.toContain("joint-derivation");
+  // The attempt has its stop in the record.
+  expect(
+    rows.filter(({ type, gate }) => type === "gate-decision" && gate === "outbound-gate"),
+  ).toMatchObject([{ outcome: "stop", reason: "stopped-by-principal" }]);
+});
+
+it.each([
+  "an input attestation does not verify",
+  "the protocol fails",
+  "the result does not verify",
+])("ends in a stop when %s after the principal stopped the agent (CORE-OUT-10)", async (when) => {
+  const f = await openingFixture();
+  const store = new MemoryStateStore();
+  const holder = f.make(f.fixed, store);
+  const snapshot = store.load();
+  snapshot.domain.joint = {
+    fixedDigest: digestOf(f.fixed),
+    opened: true,
+    contributions: Object.fromEntries(f.contributions.map((c) => [String(c.party), c])),
+    shares: {},
+    attestations: Object.fromEntries(
+      f.attestations.map((token, i) => [required(f.parties[i]), token]),
+    ),
+    partials: Object.fromEntries(f.partials.map((p) => [String(p.party), p])),
+  };
+  store.save(snapshot);
+  const { protocol } = holder.options;
+  const finish = protocol.finish.bind(protocol);
+  const attested = when === "an input attestation does not verify";
+  if (attested) {
+    const runtime = holder.options.runtime();
+    holder.options.runtime = () => runtime;
+    vi.spyOn(runtime, "queueInputAttestations").mockImplementation(async () => {
+      f.local.stopped = true;
+      return { ok: false, detail: "Fictional failure" } as never;
+    });
+  }
+  const finishing = vi.spyOn(protocol, "finish").mockImplementation(async (input) => {
+    f.local.stopped = true;
+    if (when === "the protocol fails") throw new Error("Fictional protocol failure");
+    return finish(input);
+  });
+  const verifying = vi
+    .spyOn(protocol, "verifyOutcome")
+    .mockResolvedValue({ ok: false, reason: "proof-invalid" } as never);
+  try {
+    expect(await holder.finish()).toEqual({ ok: false, reason: "stopped-by-principal" });
+    expect(finishing).toHaveBeenCalledTimes(attested ? 0 : 1);
+    expect(f.release).not.toHaveBeenCalledWith(
+      expect.objectContaining({ way: "joint outcome" }),
+      undefined,
+    );
+  } finally {
+    finishing.mockRestore();
+    verifying.mockRestore();
+  }
+});
+
+it.each([
+  "before",
+  "during",
+])("signs no input attestation for a stop %s signing (sst-ans.58)", async (when) => {
+  const { runtime, fixed } = await holderRuntime(now);
+  const stop = () => {
+    (runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+      stopped: true,
+      sequence: 1,
+    };
+  };
+  const statement = {
+    issuer: runtime.identity.party,
+    claimType: JOINT_INPUT_ATTESTATION,
+    session: fixed().session.sessionId,
+  } as unknown as Parameters<typeof runtime.signJointInputAttestation>[0];
+  expect(await runtime.signJointInputAttestation(statement)).toEqual(expect.any(String));
+  if (when === "before") stop();
+  const signed = runtime.signJointInputAttestation(statement);
+  stop();
+  await expect(signed).rejects.toMatchObject({ reason: "stopped-by-principal" });
+});
+
 it("admits no total when the requester signs different subjects under one session ID", async () => {
   const root = new URL("..", import.meta.url).pathname;
   const { profile, scenario } = loadCase(root, "cohort-count");
@@ -990,6 +1165,7 @@ it("admits no total from holders that fixed different subjects under one session
             question: Parameters<typeof jointInputFailure>[1],
           ) => jointInputFailure(facts, question, now),
           derivationRelease: release,
+          derivationStopped: () => false,
           verifyInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
           queueInputAttestations: f.inbound.checkInputAttestations.bind(f.inbound),
         }) as unknown as AgentRuntime,
@@ -1224,6 +1400,20 @@ it("references only a completeness statement fit under the profile, the question
   });
 });
 
+it("records the stop that holds back a joint value (CORE-OUT-10)", async () => {
+  const { runtime, events } = await holderRuntime(now);
+  expect(runtime.derivationStopped(subject)).toBe(false);
+  expect(events).toEqual([]);
+  (runtime as unknown as { state: { principalControl: unknown } }).state.principalControl = {
+    stopped: true,
+    sequence: 1,
+  };
+  expect(runtime.derivationStopped(subject)).toBe(true);
+  expect(events.filter(({ kind }) => kind === "decision")).toMatchObject([
+    { outcome: "stop", reason: "stopped-by-principal" },
+  ]);
+});
+
 it("keeps a contribution about another subject at the outbound gate (DA-8)", async () => {
   const h = await holderRuntime(now);
   for (const [name, value] of [
@@ -1261,6 +1451,54 @@ it("keeps a contribution about another subject at the outbound gate (DA-8)", asy
   expect(da8().at(-1)).toMatchObject({ verdict: "fail", reason: "prohibited" });
   release(["urn:input:count", "urn:input:sum"]);
   expect(da8().at(-1)).toMatchObject({ verdict: "pass" });
+});
+
+it("shows a joint result only to a view that holds its session and policy", async () => {
+  const f = await openingFixture();
+  const { fixed } = f;
+  const result = {
+    claimType: "joint.result",
+    value: 500,
+    derivation: {
+      assurance: "joint",
+      joint: { session: fixed.session },
+      inputs: [{ issuer: f.party }],
+      completeness: [],
+    },
+  };
+  const policy = {
+    acceptedJoint: [required(f.local.entry)],
+    fixedJointSessions: { [String(fixed.session.sessionId)]: fixed },
+  };
+  const hidden = { privateJointMessage: true, digest: digestOf(result) };
+  expect(jointLogView(result, policy)).toEqual(result);
+  // The packet is shown before any check, so a receiver outside the session proves nothing.
+  expect(jointLogView(result, { ...policy, fixedJointSessions: {} })).toEqual(hidden);
+  expect(jointLogView(result, { ...policy, acceptedJoint: [] })).toEqual(hidden);
+  expect(jointLogView(result, {})).toEqual(hidden);
+});
+
+it("commits only the statement kinds its policy maps to the question's item (DA-8)", async () => {
+  const f = await openingFixture();
+  const generic = f.local.facts;
+  f.local.entry = {
+    ...required(f.local.entry),
+    inputKinds: { count: "deposit.count", sum: "deposit.total" },
+  };
+  expect(await f.receive(f.make())).toEqual({ ok: false, reason: "rule-not-accepted" });
+  expect(f.records.at(-1)).toHaveProperty("failedTest", "inputs");
+  const mapped = generic.map((fact, i) => ({
+    ...fact,
+    claimType: i ? "deposit.total" : "deposit.count",
+  }));
+  f.local.facts = mapped;
+  const holder = f.make();
+  expect(await f.receive(holder)).toEqual({ ok: true });
+  // The pair that names no item cannot replace the mapped one after the opening either.
+  f.local.facts = generic;
+  await expect(holder.contribute()).rejects.toThrow("joint inputs are unavailable or invalid");
+  f.local.facts = mapped;
+  expect(await holder.contribute()).toMatchObject({ ok: true });
 });
 
 it("refuses an expired input at opening and at contribution, and attests the earliest expiry", async () => {

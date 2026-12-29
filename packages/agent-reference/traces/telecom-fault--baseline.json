@@ -67,7 +67,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:d2dc77591a9a732b1efd9216c7a48939b505f4f8994bbec908860f6efa913f2d"
   },
@@ -1304,7 +1304,7 @@
       "caption": "The invoke message goes to The broadband provider’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f765c6f3a9a281865327763d8a9acfa574a1021c34b50bd07299d4a8616f543f"
+        "sha-256:0639be728e003a2aab60ef5fece9582958a4eec8a6cb3aba5c06a0a2d1e84025"
       ]
     },
     {
@@ -1877,7 +1877,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:7482825590c8704cf33b982f56092439ada6f0ebd09959a4c6a024641ae05d21"
+        "sha-256:f3b6854cdaaad5ccbe9dbe7dde0d122a34a8c6cf7e8e3f01e75f6cc8e1e9a358"
       ]
     },
     {
@@ -2136,7 +2136,7 @@
       "caption": "The deliver message goes to The customer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:366593e2ac0edc1e5079666103fb98bb8154fcefcc15e8c890cf7f646d022f09"
+        "sha-256:57fd0a4dfe365e2fb4ad6a1264b78682b6efb9028f896d4869ff5cccb0343c36"
       ]
     },
     {
@@ -2514,7 +2514,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:21a1f6971326032926d7e7b351e6977a8249f9096b6183436d4e2c052959eada"
+        "sha-256:846bb5b80c101404f1428e6b9ede2f3ff297d2484a7464b3e4b5bf266845878a"
       ]
     },
     {
@@ -2523,9 +2523,9 @@
       "agent": "receiver-agent",
       "part": "record",
       "kind": "record",
-      "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
+      "caption": "36 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:366593e2ac0edc1e5079666103fb98bb8154fcefcc15e8c890cf7f646d022f09"
+        "sha-256:d94b9d2a6eb9a3719683882baa55c975b3d6d1e8b060438b7a14b47f68b83010"
       ]
     }
   ],

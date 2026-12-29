@@ -22,8 +22,8 @@ if (existsSync(join(root, 'media'))) cpSync(join(root, 'media'), join(out, 'medi
 // The paper's pre-publication page (built by scripts/build-paper.mjs) is hosted at paper/.
 mkdirSync(join(out, 'paper'), { recursive: true });
 // So are the rows and scripts of its security experiments, which the online supplement cites by URL
-// and SHA-256: never change that file; publish a new version under a new name.
-for (const f of ['index.html', 'figure-1.svg', 'security-experiments-1.0.0.tar.xz']) {
+// and SHA-256: never change those files; publish a new version under a new name.
+for (const f of ['index.html', 'figure-1.svg', 'security-experiments-1.0.0.tar.xz', 'security-experiments-2.0.0.tar.xz']) {
   cpSync(join(root, 'paper', f), join(out, 'paper', f));
 }
 // The Errand consumer app (apps/agent-chat), when a prebuilt copy is given, is hosted at app/.

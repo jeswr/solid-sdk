@@ -23,9 +23,11 @@ import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js"
 import type { EffectAdapter } from "../src/runtime/operations.js";
 import { FileLedger, MemoryLedger, verifyLedgerAtHead } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
+import { recordWait } from "../src/trace/types.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import * as jws from "../src/wire/jws-compact.js";
+import { controlledWait } from "./helpers/controlled-wait.js";
 import { deferred } from "./helpers/deferred.js";
 import { serviceRuns } from "./helpers/service-runs.js";
 
@@ -349,7 +351,7 @@ it.each([
       expect(ledger.entries()).toContainEqual(
         expect.objectContaining({
           record: expect.objectContaining({
-            reason: "First-attempt authority provenance is missing.",
+            detail: "First-attempt authority provenance is missing.",
           }),
         }),
       );
@@ -523,6 +525,134 @@ it.each([
   }
 });
 
+it.each([
+  ["counts its own redemption after a wait for the record, once", true],
+  ["ends the wait for the record with the age of its redemption", false],
+])(
+  "%s (CORE-OUT-9a)",
+  async (_, recovers) => {
+    const { profile, scenario } = loadCase(join(import.meta.dirname, ".."), "sell-a-car");
+    scenario.branches = [];
+    scenario.expect = [];
+    const owner = required(scenario.parties.find(({ id }) => id === "owner-agent"));
+    const rule = required(profile.singleUse[0]);
+    if (!recovers) rule.maxAgeSeconds = 1;
+    const execute = vi.fn<EffectAdapter["execute"]>().mockResolvedValue({
+      conclusion: "completed",
+      observed: {},
+    });
+    let state: "whole" | "redeemed" | "lost" = "whole";
+    let runtime: AgentRuntime | undefined;
+    // Just before the age of the redemption, and at that age.
+    const wait = controlledWait(999, 1);
+    const create = AgentRuntime.create.bind(AgentRuntime);
+    const creating = vi.spyOn(AgentRuntime, "create").mockImplementation(async (options) => {
+      const gates = options.gates;
+      if (options.identity.actor !== owner.actor || !gates?.singleUse) return create(options);
+      runtime = await create({
+        ...options,
+        effects: options.effects?.map((effect) =>
+          effect.id === "urn:scenario:effect" ? { ...effect, execute } : effect,
+        ),
+        gates: {
+          ...gates,
+          recordMirror: {
+            flush: async () => {
+              if (state !== "redeemed") return true;
+              state = "lost";
+              if (!recovers) wait.begin();
+              return false;
+            },
+            recover: recovers ? async () => {} : wait.recover,
+            maxWaitMs: 60_000,
+          },
+        },
+      });
+      return runtime;
+    });
+    const request = LocalSingleUseRegister.prototype.request;
+    const operations: unknown[] = [];
+    let registerNow: string | undefined;
+    const requests = vi
+      .spyOn(LocalSingleUseRegister.prototype, "request")
+      .mockImplementation(async function (this: LocalSingleUseRegister, token) {
+        const { operation } = decodeCompactPayload(token);
+        operations.push(operation);
+        if (registerNow) Object.assign(this["options"], { now: () => registerNow });
+        const answer = await request.call(this, token);
+        if (answer.ok && operation === rule.operation && state === "whole") state = "redeemed";
+        return answer;
+      });
+    try {
+      const [result] = await runScenario(profile, scenario, { compare: false });
+      expect(state).toBe("lost");
+      if (!recovers) {
+        expect(wait.waiting).toEqual([1, 0]);
+        expect(operations).toEqual(["status", rule.operation]);
+        expect(execute).not.toHaveBeenCalled();
+        const events = required(result?.trace).events;
+        expect(events.filter(recordWait)).toEqual([]);
+        const written = events.filter(({ part, gateRun }) => part === "outbound-gate" && gateRun);
+        expect(written.slice(-2)).toMatchObject([
+          { check: "evidence", verdict: "indeterminate", reason: "record-unavailable" },
+          { outcome: "stop", reason: "record-unavailable" },
+        ]);
+        return;
+      }
+      // The new evaluation reads the status again, and redeems nothing a second time.
+      expect(operations).toEqual(["status", rule.operation, "status"]);
+      expect(execute).toHaveBeenCalledOnce();
+      expect(result?.trace?.events.filter(recordWait)).toHaveLength(1);
+      // The redemption carried that effect, so the same action under another key gets none.
+      const agent = required(runtime);
+      const effect = required(
+        Object.values(agent["state"].effects).find(
+          ({ adapter }) => adapter === "urn:scenario:effect",
+        ),
+      );
+      const plan = required(agent["planOf"](effect));
+      const redeem = (key: string) =>
+        agent["redeemForEffect"]({ ...plan, key }, [rule], () => true);
+      expect(await redeem(plan.key)).toMatchObject({ ends: [expect.any(String)] });
+      expect(await redeem("urn:effect:again")).toBe(false);
+      expect(operations.slice(3)).toEqual(["status", "status"]);
+      // The age itself is compared, as finely as the instants are stated.
+      const now = agent["now"]();
+      const aged = (maxAgeSeconds: number) =>
+        agent["redeemForEffect"](plan, [{ ...rule, maxAgeSeconds }], () => true);
+      const refusals = () =>
+        agent["ledger"]
+          .entries()
+          .flatMap(({ record }) =>
+            record.type === "single-use-effect-refusal" ? [record.reason] : [],
+          );
+      const before = refusals().length;
+      const later = vi.spyOn(agent as unknown as { now: () => string }, "now");
+      const second = new Date(Date.parse(now) + 1000).toISOString();
+      later.mockReturnValue(second);
+      expect(await aged(1)).toMatchObject({ ends: [second] });
+      expect(await aged(0.99999999)).toBe(false);
+      const later1025 = new Date(Date.parse(now) + 1025).toISOString();
+      later.mockReturnValue(later1025);
+      expect(await aged(1.025)).toMatchObject({ ends: [later1025] });
+      expect(await aged(1.024)).toBe(false);
+      later.mockReturnValue(second);
+      expect(await aged(0.9999999999)).toBe(false);
+      registerNow = now.replace("Z", "900Z");
+      expect(await aged(0.99911)).toMatchObject({ ends: [second] });
+      expect(await aged(0.999)).toBe(false);
+      later.mockReturnValue(now);
+      expect(await aged(1)).toBe(false);
+      expect(refusals().slice(before)).toEqual(Array(5).fill("lookup-failed"));
+      later.mockRestore();
+    } finally {
+      vi.useRealTimers();
+      requests.mockRestore();
+      creating.mockRestore();
+    }
+  },
+  60_000,
+);
 it("checks all escrow conditions, both acceptances, exact effect parameters and current issuer standing", async () => {
   for (const attack of [
     "none",

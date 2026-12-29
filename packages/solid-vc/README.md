@@ -61,6 +61,9 @@ credential or `undefined`; always verify the result before trusting its bits.
 including lists signed by a non-extractable P-256 owner key with `ecdsa-rdfc-2019`.
 Status signature, issuer-control, URL, validity and decoded-size checks apply to both formats.
 
+The bundle inlines `@jeswr/fetch-rdf`. Its `jsonld-context-parser` and
+`canonicalize` runtime dependencies stay external and are installed by the package manager.
+
 ## Minimal usage
 
 ```ts

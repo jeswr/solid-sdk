@@ -35,6 +35,7 @@ import type { HandlerContext } from "../src/runtime/operations.js";
 import { signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { item, jointFacts, now, subject } from "./helpers/joint.js";
+import { PurposeResolver } from "./helpers/purpose-resolver.js";
 
 const installed = loadSparqAggregate();
 if (!installed)
@@ -284,6 +285,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
     const f = await fixture(),
       identity = await testKey("aggregate/binding");
     const party = required(f.parties[0]),
+      purpose = "urn:purpose:aggregate",
       events: { reason?: string }[] = [];
     const trust = await TrustStore.load({
       version: 1,
@@ -314,7 +316,13 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       now: () => "2026-11-13T09:00:00Z",
       record: () => {},
       memory: new GateMemory(),
-      gate: { sink: { agent: "requester", emit: (e) => events.push(e) } },
+      gate: {
+        sink: { agent: "requester", emit: (e) => events.push(e) },
+        resolver: new PurposeResolver(
+          { principal: "requester", trust, name: (id) => id ?? "unknown" },
+          purpose,
+        ),
+      },
       agreementTerms: () => undefined,
     });
     const member = { party, publicKeys: required(f.keys[0]).publicKeys };
@@ -328,9 +336,19 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       value: { publicKeys: member.publicKeys, computeOnly: false },
     });
     expect(
-      await gate.checkJointBindings({ wire: {}, roster: [{ ...member, keyBinding: binding }] }),
+      await gate.checkJointBindings(
+        { wire: {}, roster: [{ ...member, keyBinding: binding }] },
+        purpose,
+      ),
     ).toBe(true);
-    expect(await gate.checkJointBindings({ wire: {}, roster: [member] })).toBe(false);
+    // The holder is a source for its keys only for the purpose of this session.
+    expect(
+      await gate.checkJointBindings(
+        { wire: {}, roster: [{ ...member, keyBinding: binding }] },
+        "urn:purpose:other",
+      ),
+    ).toBe(false);
+    expect(await gate.checkJointBindings({ wire: {}, roster: [member] }, purpose)).toBe(false);
     expect(events.at(-1)?.reason).toBe("source-not-accepted");
     const outsider = await testKey("aggregate/outsider");
     const forged = await signClaim(outsider, {
@@ -342,7 +360,10 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       value: { publicKeys: member.publicKeys, computeOnly: false },
     });
     expect(
-      await gate.checkJointBindings({ wire: {}, roster: [{ ...member, keyBinding: forged }] }),
+      await gate.checkJointBindings(
+        { wire: {}, roster: [{ ...member, keyBinding: forged }] },
+        purpose,
+      ),
     ).toBe(false);
   }, 60000);
   it("requires an attestation signed by the party key bound to the real roster", async () => {
@@ -409,7 +430,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
         item,
       },
     };
-    expect(await inbound.checkJointBindings(fixed.session)).toBe(true);
+    expect(await inbound.checkJointBindings(fixed.session, fixed.purpose)).toBe(true);
     const claims = f.contributions.map((contribution, i) => ({
       id: `urn:attestation:${i}`,
       ...required(
@@ -465,6 +486,7 @@ describe.skipIf(!installed)("real research-grade, unaudited aggregation", () => 
       signJointInputAttestation: (statement: JsonObject) =>
         signClaim(signingKey, { id: "urn:attestation", ...statement }),
       derivationRelease: () => true,
+      derivationStopped: () => false,
     } as unknown as AgentRuntime;
     const holder = new JointParty({
       party,

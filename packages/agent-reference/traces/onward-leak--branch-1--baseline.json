@@ -107,8 +107,29 @@
     }
   ],
   "generated": {
-    "commit": "14bd39dd396a12bca72f72fd41041994f31da0be",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
+    "profile": {
+      "id": "onward-leak",
+      "changes": [
+        {
+          "purposes": [
+            {
+              "id": "urn:purpose:onward-leak",
+              "claims": [
+                "income.total"
+              ]
+            },
+            {
+              "id": "urn:purpose:lending",
+              "claims": [
+                "income.total"
+              ]
+            }
+          ]
+        }
+      ]
+    },
     "statement": "sha-256:e83952b398eada92e9a6be904cfb48165994d402db90451a795db7e6da3cb59c"
   },
   "standIns": [

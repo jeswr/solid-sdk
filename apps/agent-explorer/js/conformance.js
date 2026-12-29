@@ -133,7 +133,7 @@
 
   // The reasons in the introduction of the conformance document. The test checks each one there.
   var GAPS = [
-    'What other parties can observe, <a href="' + AX.buildHash('specs', { doc: '01-core', at: '11-conformance' }) + '">Answerable Core</a>, cannot be tested yet. The record that a comparison needs has not been published for any scenario, and no checker for it exists.',
+    'What other parties can observe, <a href="' + AX.buildHash('specs', { doc: '01-core', at: '11-conformance' }) + '">Answerable Core</a>, cannot be tested yet. The expected record that a comparison needs has not been published for any scenario, and the published runs lack some of what it needs.',
     'Nobody has reviewed the expected results apart from the runs that produced them.',
     'The scenario runner checks the order of checks (CORE-C-1c) on every run, but 15 published runs are older recordings that break it. No test applies the whole <a href="' + AX.buildHash('specs', { doc: '06-decision-semantics', at: '51-verdicts-and-outcomes' }) + '">table of outcomes</a>.',
     'The runs record the commit that produced them, but no claim ties that commit to them and their expected results.',

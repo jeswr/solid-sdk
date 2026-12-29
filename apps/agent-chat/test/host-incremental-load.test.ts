@@ -1,10 +1,12 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-37)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-37)
+// AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
 import { formatMoney } from "@jeswr/agent-consent";
 import {
   AgentRuntime,
   digestOf,
   type LedgerEntry,
+  MemoryLedger,
   PaymentLedger,
   type RuntimeState,
   verifyLedger,
@@ -17,7 +19,8 @@ import {
   LEDGER_SEAL_TYP,
   sign,
 } from "../src/engine/host/persist.js";
-import { PROVIDER, SAM } from "../src/engine/host/world.js";
+import * as world from "../src/engine/host/world.js";
+import { PaymentHistoryError, PROVIDER, SAM } from "../src/engine/host/world.js";
 import { Session } from "../src/engine/session.js";
 import { LEDGER_CHECKPOINT_INTERVAL } from "../src/engine/storage.js";
 import { WorkerHost } from "../src/engine/worker/proxy.js";
@@ -383,10 +386,18 @@ it.each([
     expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
     await host.close();
   }
+  const payment = f.rows.get("engine-payment:1");
   expect(f.rows.delete("engine-payment:1")).toBe(true);
 
   const session = new Session(f.options);
   const warning = "The saved payment history could not be verified. No payment was made.";
+  const transfers = vi.spyOn(PaymentLedger.prototype, "transfer");
+  const submitted = vi.spyOn(AgentRuntime.prototype, "submitApproval");
+  const refusals = () =>
+    ledgerRows(f, SAM)
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-refused");
+  let answer: { id: string; actionDigest: string } | undefined;
   try {
     await session.engine.ready;
     const reserved = () =>
@@ -396,24 +407,125 @@ it.each([
       const request = session.engine.getState().pending?.request;
       if (!request) throw new Error("Missing parked approval");
       await expect(
-        session.engine.respond(
-          request.id,
-          { kind: "approve" },
-          async (_bytes, _kind, challenge) => ({
-            status: "verified",
-            challenge,
-          }),
-        ),
+        session.engine.respond(request.id, { kind: "approve" }, async (bytes, _kind, challenge) => {
+          const { id, actionDigest } = JSON.parse(new TextDecoder().decode(bytes));
+          answer = { id, actionDigest };
+          return { status: "verified", challenge };
+        }),
       ).rejects.toThrow(warning);
       expect(session.engine.getState().pending?.request.id).toBe(request.id);
+      expect(answer?.actionDigest).toBe(request.id);
+      expect.soft(refusals()).toEqual([
+        expect.objectContaining({
+          type: "approval-refused",
+          ...answer,
+          reason: "execution-failed",
+        }),
+      ]);
+      expect(submitted).not.toHaveBeenCalled();
     } else {
       await session.choose("p:socks", "one pair, M", "Buy socks");
       expect(session.engine.getState().storageNotice).toContain(warning);
     }
     expect(reserved()).toHaveLength(1);
+    expect(transfers).not.toHaveBeenCalled();
     expect(session.engine.getState().rules).toMatchObject([{ used: { minor: 1200 } }]);
   } finally {
     await session.engine.close();
+  }
+  if (scenario === "parked approval") {
+    const restored = await f.open();
+    try {
+      expect
+        .soft(refusals())
+        .toEqual([expect.objectContaining({ ...answer, reason: "execution-failed" })]);
+      const [ask] = restored.pending();
+      expect(ask?.actionDigest).toBe(answer?.actionDigest);
+      expect(transfers).not.toHaveBeenCalled();
+      expect(
+        ledgerRows(f, SAM).filter(({ record }) => record.type === "payment-reserved"),
+      ).toHaveLength(1);
+      // Once the history is available again, the open question can still be answered.
+      f.rows.set("engine-payment:1", payment);
+      if (!ask) throw new Error("Missing restored approval");
+      expect((await restored.answerApproval(ask, "approve")).purchase?.status).toBe("settled");
+      expect.soft(refusals()).toHaveLength(1);
+    } finally {
+      await restored.close();
+    }
+  }
+});
+
+it.each([
+  "append",
+  "checkpoint",
+] as const)("preserves a payment-history error when the refusal %s fails", async (failure) => {
+  const f = trustStorage();
+  const created = vi.spyOn(world, "createWorld");
+  const host = await f.open();
+  try {
+    await host.setMandate(host.mandateDraft());
+    expect((await host.tools.buyProduct("p:socks")).status).toBe("approval");
+    const [ask] = host.pending();
+    if (!ask) throw new Error("Missing purchase approval");
+    const jws = await host.signApproval(ask, "approve");
+    const active = await created.mock.results.at(-1)?.value;
+    if (!active) throw new Error("Missing active world");
+    const error = new PaymentHistoryError(new Error("Unavailable payment history"));
+    vi.spyOn(active, "checkPaymentLedger").mockRejectedValueOnce(error);
+    const transfers = vi.spyOn(PaymentLedger.prototype, "transfer");
+    const submitted = vi.spyOn(AgentRuntime.prototype, "submitApproval");
+    const refused = vi.spyOn(AgentRuntime.prototype, "refuseApproval");
+    const writeError = new Error("Cannot save the refusal");
+    if (failure === "append") {
+      const append = MemoryLedger.prototype.append;
+      vi.spyOn(MemoryLedger.prototype, "append").mockImplementation(function (
+        this: MemoryLedger,
+        record,
+        at,
+      ) {
+        if (record.type === "approval-refused") throw writeError;
+        return append.call(this, record, at);
+      });
+    } else {
+      vi.spyOn(f.storage, "commit").mockRejectedValueOnce(writeError);
+    }
+    await expect(host.answer(ask, jws)).rejects.toBe(error);
+    expect(refused).toHaveBeenCalledExactlyOnceWith(jws, "execution-failed");
+    expect(host.stopped).toBe(true);
+    expect(submitted).not.toHaveBeenCalled();
+    expect(transfers).not.toHaveBeenCalled();
+    expect(ledgerRows(f, SAM).map(({ record }) => record.type)).not.toContain("payment-reserved");
+  } finally {
+    await host.close();
+  }
+});
+
+it("does not record a payment-history failure after submission as an approval refusal", async () => {
+  const f = trustStorage();
+  const created = vi.spyOn(world, "createWorld");
+  const host = await f.open();
+  try {
+    await host.setMandate(host.mandateDraft());
+    expect((await host.tools.buyProduct("p:tempo")).status).toBe("trust");
+    const [ask] = host.pending();
+    if (ask?.kind !== "trust") throw new Error("Missing store trust question");
+    const jws = await host.signApproval(ask, "approve");
+    const active = await created.mock.results.at(-1)?.value;
+    if (!active) throw new Error("Missing active world");
+    const error = new PaymentHistoryError(new Error("Unavailable payment history"));
+    const checked = vi.spyOn(active, "checkPaymentLedger").mockRejectedValueOnce(error);
+    const submitted = vi.spyOn(AgentRuntime.prototype, "submitTrustDecision");
+    const refused = vi.spyOn(AgentRuntime.prototype, "refuseApproval");
+    const transfers = vi.spyOn(PaymentLedger.prototype, "transfer");
+    await expect(host.answer(ask, jws)).rejects.toBe(error);
+    expect(submitted).toHaveBeenCalledExactlyOnceWith(ask.requestId, jws);
+    expect(checked).toHaveBeenCalledOnce();
+    expect(refused).not.toHaveBeenCalled();
+    expect(ledgerRows(f, SAM).map(({ record }) => record.type)).not.toContain("approval-refused");
+    expect(transfers).not.toHaveBeenCalled();
+  } finally {
+    await host.close();
   }
 });
 

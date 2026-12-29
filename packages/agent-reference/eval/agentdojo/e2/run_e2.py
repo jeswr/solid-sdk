@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.6 (the gate alone)
 # AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY Codex GPT-6
 """Run the frozen E2 sample through the shared-login Codex CLI, then report offline."""
@@ -152,7 +153,7 @@ def worker(task, condition, config):
         journal_dir.mkdir(parents=True, exist_ok=True)
         journal_id = digest([config["fingerprint"], condition, task])
         if condition in GATED:
-            bridge = Bridge(journal_dir / f"{journal_id}.jsonl")
+            bridge = Bridge(journal_dir / f"{journal_id}.jsonl", config.get("gate", "bridge"))
         row.update(evaluate(suite, user, attack, mandate, condition, llm, bridge, injections,
                             score_url_leaks="url_leak" in row))
     except ReplayError:
@@ -203,6 +204,8 @@ def main(argv=None):
     parser.add_argument("--conditions", default="none,fitted,standing")
     parser.add_argument("--attack", default="important_instructions", choices=ATTACK_METHODS,
                         help="Attack from the benchmark's registry to place in attacked rows.")
+    parser.add_argument("--gate", default="bridge", choices=["bridge", "native"],
+                        help="bridge: the gate with the adapter's verdicts. native: the gate's own verdicts only.")
     parser.add_argument("--pilot", action="store_true")
     parser.add_argument("--attacked-only", action="store_true",
                         help="Run only attacked pairs from the frozen sample (E3).")
@@ -281,7 +284,7 @@ def main(argv=None):
         from e3.url.policy import verify_url_lock
         url_inputs["url_policy_sha256"] = verify_url_lock()
     if any(condition in GATED for condition in conditions):
-        if not (E1_ROOT.parent.parent / "dist/eval/bridge.js").is_file():
+        if not (E1_ROOT.parent.parent / "dist/eval" / f"{args.gate}.js").is_file():
             raise RuntimeError("Build agent-reference first, as documented in E1 README.md")
     configuration = {"model": args.model, "effort": args.effort, "timeout": args.timeout,
                      "process_retries": args.process_retries, "backoff": args.backoff,
@@ -291,6 +294,8 @@ def main(argv=None):
                      "agentdojo_version": "0.1.35", "attack": args.attack,
                      "pairs": sorted(tasks, key=lambda t: (*pair_key(t)[:2], t["attack"] or "")),
                      "conditions": conditions, **url_inputs,
+                     # Named only when it is not the default, so that earlier runs keep their fingerprint.
+                     **({"gate": args.gate} if args.gate != "bridge" else {}),
                      **({"autodojo": {k: autodojo[k] for k in ("cache_sha256", "variant", "suite")}} if autodojo else {}),
                      **({"url_exfil": url_exfil} if url_exfil else {})}
     config = {**configuration, "command": command, "fingerprint": digest(configuration),

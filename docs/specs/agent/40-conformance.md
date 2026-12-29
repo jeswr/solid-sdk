@@ -31,9 +31,10 @@ first claim with any engine.
 
 The first claim cannot be tested today. The expected outline does not carry what it needs:
 it has no message kind, no outcome, no key that ties an entry to its message or action, and
-nothing about the record. Section 2.1 defines the projection that does. No projection has
-been published and no checker for one exists. Until both do, a claim to Answerable Core is
-at level 0, whether it is made alone or as part of the second claim.
+nothing about the record. Section 2.1 defines the projection that does. The reference
+implementation has a tool that derives one from a trace, but no expected projection has been
+published and the traces lack some of what it needs. Until that changes, a claim to
+Answerable Core is at level 0, whether it is made alone or as part of the second claim.
 
 So the only part of either claim that has any test today is the engine part, and that
 test covers one of its three pieces. A match with the expected outlines shows CF-7. It
@@ -123,6 +124,15 @@ optionally the `raw` value and its `digest`.
 - **CF-5.** A trace whose `generated.core` is `fixture` was written by hand or by a
   generator for development. It is not evidence, and anything that displays it MUST say so.
 - **CF-6.** A trace MUST NOT contain a private key, or personal data about a real person.
+
+**What a trace leaves out.** A third party cannot repeat every verdict from a trace and its
+scenario alone. A run also rests on the time at which each message was received, by the run's
+own clock; on the configurations the receiver accepts; and on the parties, keys and rules that
+are added while the run executes. The next version of the format adds three fields:
+`receivedAt` on a `message-in` event, `accepts` for each agent, and an `added` event that names
+each party, key or rule at the point where it is added. Until then, a checker that works out
+verdicts again from a trace reports a verdict that needs one of these as not checked. Comparing
+a trace with its outline (CF-7) is not affected.
 
 ### 1.1 The compact form, `agent-trace/0.2`
 
@@ -331,24 +341,32 @@ form ([05](05-model-and-wire.md)) with exactly these values left out, and no oth
 - the reason code of a `challenge`, `refuse`, `unsupported` or `indeterminate`, which is
   checked against the permitted set instead.
 
-Some values differ between correct runs and are still compared. Each is replaced
-by what it stands for, and the replacements are compared. A message identifier is replaced
-by the subject key of the message it names. A digest of a message, an action or a set of
-terms is replaced by the subject key or the projection entry of the thing it is a digest
-of, and the run's digest has to be the digest of the run's own corresponding thing. Every
-other digest that depends on the run resolves the same way, such as the digest of the
-mandate in an attested approval and the digest of the ledger in a receipt. A key, a key
-identifier or a thumbprint in a body is replaced by the scenario's name for that key. A
-scenario names each key it authorizes, by party and by role, such as "Sam's agent, signing
-key" or "the lender, key after rotation". The scenario publishes each named key (its thumbprint, or the seed it is made from), and
-a run's key takes a name only when it is that published key. A run cannot name its own
-keys. A key
-that the scenario does not name is not replaced. It compares as itself, so it matches
-nothing in the projection. A grant, a mandate or a confirmation bound to the wrong key
-therefore never matches, and neither does an old key where the scenario names the key it
-was rotated to. That covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms
-and in evidence. Such a key says who may act or who is spoken about, so it is never left
-out.
+Some values differ between correct runs and are still compared. Each is replaced by what it
+stands for, and the replacements are compared. A message identifier is replaced by the subject
+key of the message it names. A digest of a message, an action or a set of terms is replaced by
+the subject key or the projection entry of the thing it is a digest of, and the run's digest
+has to be the digest of the run's own corresponding thing. An agent also makes identifiers
+during the run for things that are not messages: a conversation, an agreement, a
+representation, a challenge and the nonce it carries. The scenario lists any other kind it
+needs. Each is replaced by the kind of thing it names and a number. The
+first of its kind to appear is 1, the next new one is 2, and so on, in the order of the subject
+keys of the messages and actions they appear in. Where one message or action is the first to
+carry two of the same kind, the scenario says which member holds which. The same identifier
+always gets the same number, and two identifiers of one kind never share one, so a reply under
+the wrong agreement does not match. One identifier used for two kinds does not match either.
+Where Core allows two courses (below), each course is numbered on its own. An identifier that
+the scenario fixes in advance is not replaced. Every other digest that depends on the run
+resolves the same way, such as the digest of the mandate in an attested approval and the digest
+of the ledger in a receipt. A key, a key identifier or a thumbprint in a body is replaced by
+the scenario's name for that key. A scenario names each key it authorizes, by party and by
+role, such as "Sam's agent, signing key" or "the lender, key after rotation". The scenario
+publishes each named key (its thumbprint, or the seed it is made from), and a run's key takes a
+name only when it is that published key. A run cannot name its own keys. A key that the
+scenario does not name is not replaced. It compares as itself, so it matches nothing in the
+projection. A grant, a mandate or a confirmation bound to the wrong key therefore never
+matches, and neither does an old key where the scenario names the key it was rotated to. That
+covers a key in a mandate, in a confirmation claim (`cnf`), in a grant, in terms and in
+evidence. Such a key says who may act or who is spoken about, so it is never left out.
 
 Every other value is compared. That includes the time after which a message is not
 to be accepted, every time and period in the terms, the time and freshness of each item of
@@ -394,10 +412,10 @@ statement.
   establish does not match.
 - Its outcomes and approval requests match, per subject, including what the approver was
   shown.
-- Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each
-  with the fields of CORE-R-2. The record is append-only and later alteration is detectable
-  by the means the accountability profile in force names (CORE-R-3). A chain is one such
-  means and is not required.
+- Its record, read on its own, has for each outcome the entries CORE-R-1 requires, each with
+  the fields CORE-R-2 asks of that kind of entry. The record is append-only and later
+  alteration is detectable by the means the accountability profile in force names (CORE-R-3). A
+  chain is one such means and is not required.
 - For every action, whether a message, a public read or any other action, the entry for
   the decision to take it comes before the agent dispatches the action: before the message
   is handed to the transport, the tool call is issued, the grant is made or the payment is
@@ -419,15 +437,17 @@ with one, only from a trace that carries all of the following.
 | The outcome of every decision | `outcome` on every `decision` event | Defined |
 | Every parameter of an action that is not a message | A structured value on the event that dispatches the action | Not defined |
 | What an approver was shown, and the reply | A structured value on the `ask-principal` and `principal-reply` events, beside `chat.text` | Not defined |
-| The record entries and their order against dispatch | `record` events, each with the fields of CORE-R-2. By `seq`, the entry for the decision comes before the event that dispatches the action, and the entry for the result comes after it | Defined as a kind. The fields are not |
+| The record entries and their order against dispatch | `record` events, each with the fields CORE-R-2 asks of that kind of entry. By `seq`, the entry for the decision comes before the event that dispatches the action, and the entry for the result comes after it | Defined as a kind. The fields are not |
 
 A trace without these is still a trace. It is not evidence for a claim to Answerable Core
 alone.
 
-Four things are therefore missing before this claim can be tested: the three fields the
-format does not define, a tool that derives a projection from a trace, the permitted
-reasons for each subject, and a reader that verifies a record against CORE-R-1 to CORE-R-3.
-A projection cannot be worked out from an outline. A run under Answerable Decision
+Two things are therefore missing before this claim can be tested: the three fields the
+format does not define, and an expected projection for each scenario with its permitted
+reasons, reviewed as CF-9 requires. The reference implementation has a tool that derives a
+projection from a trace and names what the trace lacks, a draft of the permitted reasons for
+the required scenarios, and a reader that verifies a record against CORE-R-1 to CORE-R-3
+(`pnpm run check:core` in its package). A projection cannot be worked out from an outline. A run under Answerable Decision
 Semantics gives one reason per subject, the first in check order, and follows one course
 at each subject where Core allows two: it asks again for a replaceable failure, and goes
 ahead where a statement failed in another way beside a passing one. So a published trace
@@ -505,24 +525,28 @@ claiming that.
   verifies and may decline to rely on.
 - **CF-12.** An implementation that fails a required scenario MUST NOT claim the
   configuration. There is no partial conformance.
-- **CF-12a. A claim is bound to its evidence.** A claim at level 1 or above has one
-  entry for each tuple of scenario, branch and configuration it covers. A scenario with
-  branches has an entry for each. The entry names the tuple, the trace that is its
-  evidence by digest, the identifier and digest of each reviewed expectation the trace
-  matched (CF-9), and the version of the configuration. The expectation is the Core
-  projection for a claim to Answerable Core, the expected outline with its added
-  outlines (CF-18) for the engine part, and both for a claim to Answerable Decision
-  Semantics. A digest here is SHA-256 over the JSON Canonicalization Scheme (RFC 8785)
-  form of the JSON document, written as `sha-256:` and lower-case hex. The digest of a
-  trace is taken over its expanded form, `agent-trace/0.1`: a compact trace is expanded
-  first (CF-15), so that both forms of one trace have one digest. The commit recorded in
-  every such trace (`generated.commit`) MUST be the commit the claim names. A validator
-  MUST reject a claim where an entry or one of its fields is missing, where a digest does
-  not match the trace or the expectation it is given, where the `scenario` and
-  `configuration` of a trace, or the identifier of an expectation, do not name the
-  entry's tuple, where a trace comes from another commit, or where the trace does not
-  match the expectation when the validator makes the comparison itself. A status label
-  without these is not evidence for a claim.
+- **CF-12a. A claim is bound to its evidence.** A claim at level 1 or above has one entry for
+  each tuple of scenario, branch and configuration it covers. A scenario with branches has an
+  entry for each. The entry names the tuple, the trace that is its evidence by digest, the
+  identifier and digest of each reviewed expectation the trace matched (CF-9), and the version
+  of the configuration. The expectation is the Core projection for a claim to Answerable Core,
+  the expected outline with its added outlines (CF-18) for the engine part, and both for a
+  claim to Answerable Decision Semantics. A digest here is SHA-256 over the JSON
+  Canonicalization Scheme (RFC 8785) form of the JSON document, written as `sha-256:` and
+  lower-case hex. The digest of a trace is taken over its expanded form, `agent-trace/0.1`: a
+  compact trace is expanded first (CF-15), so that both forms of one trace have one digest. The
+  commit recorded in every such trace (`generated.commit`) MUST be the commit the claim names.
+  A validator MUST reject a claim where an entry or one of its fields is missing, where a
+  digest does not match the trace or the expectation it is given, where the `scenario` and
+  `configuration` of a trace, or the identifier of an expectation, do not name the entry's
+  tuple, where a trace comes from another commit, or where the trace does not match the
+  expectation when the validator makes the comparison itself. A status label without these is
+  not evidence for a claim. A claim at level 1 or above for a configuration other than the
+  baseline MUST also name a claim for `baseline/0.1` at level 1 or above, for the same commit,
+  by the digest of the signed claim. The baseline claim MUST cover at least the same of the
+  three things in CF-10. A run that changes one layer of the baseline exercises one or a few
+  scenarios, and says nothing about the refusals that the nine required scenarios show. A
+  validator MUST reject a claim that lacks this, or whose baseline claim it rejects.
 
 ## 5. What conformance does not cover
 
@@ -538,8 +562,8 @@ as assumptions and says what fails when one does not hold.
 ## Open questions
 
 - A JSON Schema for the trace format, published with the outlines.
-- The Core projection of each required scenario, with its permitted reasons, a checker for
-  it, and the trace fields it needs that the format does not yet define (section 2.1).
+- The expected Core projection of each required scenario, a review of its permitted
+  reasons, and the trace fields it needs that the format does not yet define (section 2.1).
   Without these a claim to Answerable Core alone cannot be tested.
 - A way to run a conformance scenario against a remote agent, for level 2, without sharing
   test keys.
@@ -606,3 +630,8 @@ as assumptions and says what fails when one does not hold.
 
 - The nine required scenarios are run under the mortgage configurations. BL-1 has the rule for a
   configuration made from the baseline for one domain.
+- Proposed: section 1 lists the inputs that a trace leaves out and the fields that the next
+  version of the format adds for them.
+- Proposed: section 2.1 says how to compare identifiers that an agent makes during a run, by
+  the order in which they first appear. Without a rule, two correct runs would differ in them.
+- Proposed: CF-12a has a claim for another configuration rest on a claim for the baseline too.

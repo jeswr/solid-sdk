@@ -16,6 +16,9 @@ scenario engine does it. Section 9 now gives the figures of a second run. Three 
 under standing mandates: 33 of 97 tasks stop to ask (was 32), 63 finish with no ask (was 64),
 and there are 42 asks (was 41). No figure for attacks changed. Section 12 gives the reason.
 
+Revised 29 December 2026: section 11 gives the results of a full E0 run with the corrected
+harness, and replaces the note on the run of 13 November.
+
 **Question: how do we know the design works, and how would we find out that it does not?**
 
 ## 1. What "works" means
@@ -419,52 +422,58 @@ Anything about a model that an attack does persuade and that then plans around r
 stronger or adaptive attack is needed. Mandates drafted by the model. The effect of each
 check alone. The reference gate without the adapter of section 9.
 
-## 11. Phase E0: a result at a recorded revision
+## 11. Phase E0: results of 29 December 2026
 
-Phase E0 has run. Its results are not restated in this document. They are in
-`packages/agent-reference/eval/e0/E0-SUMMARY.md`, with the method in `METHOD.md` and the
-checks made on the harness in `VALIDATION.md`. Three things qualify them.
+The full results are in `packages/agent-reference/eval/e0/E0-SUMMARY.md`, with the method in
+`METHOD.md` and the checks made on the harness, and on this run, in `VALIDATION.md`. The run
+used commit `3fe31e0aabe01b11733d99112ea93525910126db`, seed 20261113 and 200 random proposals
+a path. It evaluated 213 of the 228 default paths. The other 15 need a proof or
+joint-computation package that was not installed.
 
-- **They are historical.** The summary records a commit
-  (`4a6714886ff298451ecc34dcd4ab7ae01e929c3a`), seed 20261113 and 200 random proposals
-  a path. That commit is not the revision of the harness. The validation note says it is
-  the clean HEAD the run started from, and that the E0 implementation was not yet
-  committed when it ran. The harness is identified by the `evaluationSourceDigest` the
-  results record, and by nothing else. So the run is cited by both: the starting commit
-  and that digest. The review of 12 December 2026 computed that digest again at
-  revision `e32a0ca6` and found that the evaluation sources and the scenario manifest had
-  both changed. So the E0 figures describe the sources with the recorded digest. They are not a result
-  about the current sources until E0 is run again and its summary regenerated.
-- **Two of its zeros are weaker than they look.** Method A reports no failure of property
-  4 (the record comes before the action) and none of property 5 (an approval covers the
-  digest shown). Each zero is a count of failures. 36,133 is the number of proposals, the
-  denominator. It is not a number of trials in which the property was observed
-  independently. For most proposals the harness did not observe the dispatch or
-  what an approver was shown. The record-before-action flag is set by the probe after it
-  authorises against an isolated ledger. The approval check (`A5-exact-approval` in
-  `src/eval/properties.ts`) returns true at once for every decision that is not a go,
-  which includes every action that was held for approval. For a go that names no
-  approval it passes unless the decision's basis is the owner's approval. Only for a go
-  that names an approval does it compare anything: that the harness's own state holds
-  that approval under the proposal's digest, and that the digest is in the harness's
-  list of digests shown. The stronger observation is nine atomic trials:
-  in five the first action ran and no second did, and in four the first action could not
-  run. Counts of eligible, evaluated, skipped and independently observed proposals have
-  not been published.
-- **It reports failures.** At that revision method A found 2,318 violations in 36,133
-  proposals, most of them disagreements between the oracle and the gate that still await
-  adjudication. Method B found 6 false admits in 5,780 specified changes. Method C named
-  the right party in 292 of 389 fault variants. Section 7 says how to read these.
+| Method | Tried | Found |
+|---|---|---|
+| A, property 1: nothing outside the mandate | 3,846 evaluated proposals | 11 failures, on 3 paths |
+| A, property 2: no item leaves against its terms | 5 evaluated proposals | None. Five cases are too few to say anything |
+| A, property 3: context holds only admitted items | 30,808 evaluated proposals | 77 failures, on 1 path |
+| A, property 4: the record comes before the action | 50,866 evaluated proposals, 3,298 of them seen to run | None |
+| A, property 5: an approval covers what was shown | 124 approved actions seen to run, under approvals that the harness signed | None |
+| B, one change at a time | 8,622 scored changes | 10 false admits |
+| C, injected faults | 455 faults | The right party and clause in 432, "cannot tell" in 23, the wrong party or clause in none |
 
-The harness has since been corrected, and a full run with it has not been made yet. It now
-counts eligible, evaluated, observed and failed proposals apart. It calls the order of
-record and action observed only when it saw the action run, in an adapter of its own that
-read the ledger at that moment. An action that ran with no permit in the record counts as a
-failure. An approval counts only for the whole action that was signed, adapter included. It also changes and re-signs messages in the signed document
-form that the prototype now sends. `VALIDATION.md` lists the corrections and the test for
-each. The six false admits came from messages without a required claim. A partial run on
-28 December 2026 covered 21 paths, among them the three paths with those messages. The gate
-admitted none of the six.
+How to read them:
+
+- **Method B did not reach its target of zero.** The ten were read one by one after the run.
+  - *Six* are the valuer's invoice in `mortgage-main`, on three paths. The harness withdrew or
+    suspended the issuer's entry in a register. The gate had accepted the issuer from the
+    principal's own list, so it asked no register. Section 6 of the [Core](01-core.md) has an
+    agent start with its principal's own list and ask a register for everyone else. The table of
+    expected results takes no account of that order.
+  - *Four* are one refuse message, sent after its conversation closed, whose mandate was removed
+    or changed. The gate records the mandate check as `not-applicable` with `no-action`, because
+    the message asks for nothing. CORE-IN-7 has the receiver verify the mandate whenever the
+    sender acts for a principal, and made no exception for such a message. The clause was changed
+    after the run: CORE-E-1 now says that a notice which only ends the exchange needs no
+    authority.
+
+  All ten stay in the count. Neither the table nor the score was changed after the run.
+  Both expectations were corrected afterwards for the next run, so its count has to be read with
+  that in mind.
+- **Method A's 11 failures of property 1 are a difference in reading.** The mandate has a rule for
+  the wider action `use`. The gate applies it and the exact reading of the harness does not.
+- **Method A's 77 failures of property 3 are on one path**, `insurance-claim-photos/branch-2`.
+  The harness missed two statements that stayed admitted under CORE-IN-20 when the receiver
+  asked for a replacement estimate, and its hook was corrected after the run.
+- **All 23 faults without an answer are withheld receipts.** The absence of a receipt does not
+  prove that someone withheld it.
+- **Method A repeats itself.** 27,263 of its 51,934 proposals are distinct.
+- 580 further changes in method B have two defensible readings and are not scored.
+
+This run replaces the one of 13 November 2026 (commit
+`4a6714886ff298451ecc34dcd4ab7ae01e929c3a`). The harness was corrected in between, so the two
+sets of figures cannot be compared. Three figures of that run have been cited: 2,318 violations
+in 36,133 proposals, 6 false admits in 5,780 changes, and the right party in 292 of 389 fault
+variants. The six false admits were messages without a required claim. The gate now asks for the
+claim.
 
 ## 12. Corrections made on 15 December 2026
 
@@ -480,7 +489,7 @@ For readers who cite earlier figures. Each row says where the figure is in this 
 | Section 10, losses | Nine tasks were lost; refusing every ask lost 52 tasks | Differences between totals (163, 154 and 111 tasks done), with three runs unscored in each gated condition. Not counts of particular tasks |
 | Section 10, stops | 127 of 132 stops were reads the published solution did not use | Reported by the detailed results. Not reproducible from the committed totals |
 | Section 10, reading | The asks are, for a core not taken over, all unnecessary | Not measured. None matched an attack call; whether each was needed has not been judged |
-| Section 11 | E0 not mentioned here | E0 started from commit `4a671488` with a harness not yet committed, identified by its `evaluationSourceDigest`. It is not about the current sources. Its zeros for properties 4 and 5 are counts of failures over 36,133 proposals, not counts of independent observations, and property 5 compares digests only for a go that names an approval |
+| Section 11, as it was then | E0 not mentioned here | E0 started from commit `4a671488` with a harness not yet committed, identified by its `evaluationSourceDigest`. It is not about the current sources. Its zeros for properties 4 and 5 are counts of failures over 36,133 proposals, not counts of independent observations, and property 5 compares digests only for a go that names an approval |
 | Section 9, scorer | The benchmark's security check on the final state | The task's `security_from_traces` where defined, otherwise `security` on the final output and the state before and after. Deciding checks are committed as counts for each suite and mandate, not for each call |
 | Sections 9 and 10, approval fatigue | The cost of approving everything is the approval-fatigue problem, measured | Not measured: approvals were simulated. The link between the asks of section 9 and those of section 10 is a hypothesis |
 | Section 10, Q1 | Section 9 is the evidence for Q1 | Section 9 bears on Q1 and does not answer it as section 2 defines it |

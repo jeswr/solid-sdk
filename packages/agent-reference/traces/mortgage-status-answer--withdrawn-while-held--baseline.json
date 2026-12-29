@@ -83,7 +83,7 @@
     }
   ],
   "generated": {
-    "commit": "40e78714c7c485a42206f584947201b3dd550d08",
+    "commit": "6e9848dab96f6d6792cb27199cca944b56975bfa",
     "core": "scripted",
     "statement": "sha-256:f7c5dd18ecd2af7cc30dff5019cd2e87715789ee6b2b16d795fad70bfd39fa48"
   },
@@ -2025,7 +2025,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0c77b90cde8c52648a9a8ab81e6388bb2d2505133927360586817abbae0d4564"
+        "sha-256:75b179cf42bb8decbdb2b61394004f6e4e668750b6aa835cf2f810154ed4b7ed"
       ]
     },
     {
@@ -2324,7 +2324,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:97477c396d5c5f32f4115087ab23ee2bf8534125b2beefe03cb1733d66c8bbb7"
+        "sha-256:9160b5e203cf1567a2bf101291f4b9df43d8c9bb8993367e5d33a0e5d53d32a5"
       ]
     },
     {
@@ -2720,7 +2720,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ef781f4121a58bc33af744962324a6335a15f438c16cb27709947b8dfae7d01a"
+        "sha-256:ec4d94afc8750f788d8123315c374ab8a43ca274286415cd1c27937badb3b608"
       ]
     },
     {
@@ -2729,11 +2729,16 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:e136c632ebc87bb0e2ccd1707e5b50c70bb635231cab90e9960b0b03c32333c7",
       "chat": {
         "who": "agent",
         "text": "The fictional lender asks me to take the next step in the unlabelled resource with The fictional lender for Mortgage Application. May I go ahead?"
       },
-      "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest."
+      "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest.",
+      "rule": {
+        "id": "urn:awp:rule:sam:book-valuation-with-approval",
+        "text": "Sam, the fictional applicant's mandate lets the agent use the unlabelled resource for Mortgage Application with The fictional lender, after Sam, the fictional applicant approves."
+      }
     },
     {
       "seq": 52,
@@ -2825,7 +2830,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 4,
       "linked": [
-        "sha-256:9a91d4d4b41ebd3199143981521be383349dd299ae9b66da9a126833da38ee80"
+        "sha-256:bd068389cbbe478ecb71eefa3aaa7b93ac7fe5c3b467bcd96d7e02a0d3237c8c"
       ]
     }
   ],
