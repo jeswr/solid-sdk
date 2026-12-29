@@ -161,6 +161,7 @@ describe("both worlds treat the same steps the same way", () => {
       expect(await world.apply("north-bank")).toEqual(waiting);
       expect(await world.quote("north-bank")).toEqual(waiting);
       expect(await world.share("north-bank", ["payroll"])).toEqual(waiting);
+      expect(await world.share("nobody", ["payroll"])).toEqual({ status: "unknown-recipient" });
       expect(await world.pay("x", 1)).toEqual(waiting);
       expect(await world.share("valley-bank", ["payroll", "deposit"])).toMatchObject({
         status: "final-offer",

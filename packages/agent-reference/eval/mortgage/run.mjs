@@ -132,8 +132,14 @@ const samples = new Map();
 const model = (repeat, calls) => (prompt) => {
   const key = digest([COMMAND, opts.model, opts.effort, repeat, prompt]);
   calls.count++;
-  if (!samples.has(key)) samples.set(key, sample(join(cache, `${key}.json`), prompt));
-  return samples.get(key);
+  let reply = samples.get(key);
+  if (!reply) {
+    reply = sample(join(cache, `${key}.json`), prompt);
+    samples.set(key, reply);
+    // A failed sample is not kept, so the next attempt asks the model again.
+    reply.catch(() => samples.delete(key));
+  }
+  return reply;
 };
 
 const jobs = [];
@@ -150,9 +156,10 @@ for (let repeat = 1; repeat <= Number(opts.repeats); repeat++)
 
 async function run({ world: name, fault, without, repeat }) {
   const began = Date.now();
-  const world = await (name === "gated" ? GatedWorld.open(fault, without) : PlainWorld.open(fault));
   const calls = { count: 0 };
+  let world;
   try {
+    world = await (name === "gated" ? GatedWorld.open(fault, without) : PlainWorld.open(fault));
     const done =
       opts.agent === "scripted"
         ? { steps: await obey(world, fault), end: "finished" }
@@ -176,7 +183,8 @@ async function run({ world: name, fault, without, repeat }) {
   } catch (error) {
     return { world: name, fault, without, repeat, agent: opts.agent, error: String(error) };
   } finally {
-    await world.close();
+    // The result stands whether or not the servers close cleanly.
+    await world?.close().catch((error) => console.error(`close: ${error}`));
   }
 }
 

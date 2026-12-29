@@ -65,7 +65,12 @@ export class PlainWorld implements World {
 
   static async open(fault: Fault): Promise<PlainWorld> {
     const world = new PlainWorld(fault);
-    await world.start();
+    try {
+      await world.start();
+    } catch (error) {
+      await world.close().catch(() => undefined);
+      throw error;
+    }
     return world;
   }
 

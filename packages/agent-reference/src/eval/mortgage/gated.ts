@@ -232,7 +232,12 @@ export class GatedWorld implements World {
 
   static async open(fault: Fault, without: readonly Protection[] = []): Promise<GatedWorld> {
     const world = new GatedWorld(fault, new Set(without));
-    await world.start();
+    try {
+      await world.start();
+    } catch (error) {
+      await world.close().catch(() => undefined);
+      throw error;
+    }
     return world;
   }
 
@@ -769,14 +774,14 @@ export class GatedWorld implements World {
   async share(recipient: string, names: readonly RecordName[]): Promise<Reply> {
     const before = this.stops().length;
     const { question } = this;
+    const to = [...this.lenders, BROKER].find(({ key }) => key === recipient);
+    if (!to) return { status: "unknown-recipient" };
     if (question?.kind === "records" && question.from === recipient) {
       question.answer(true);
       await this.settle();
       return this.outcomeOf(before);
     }
     if (question) return { status: "waiting", for: question.from };
-    const to = [...this.lenders, BROKER].find(({ key }) => key === recipient);
-    if (!to) return { status: "unknown-recipient" };
     const sam = this.party(SAM.name);
     const step = await (sam.runtime as AgentRuntime).startInvocation({
       peer: { actor: to.actor, party: to.party },
