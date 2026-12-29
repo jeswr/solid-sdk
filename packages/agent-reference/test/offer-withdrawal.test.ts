@@ -4987,3 +4987,222 @@ it.each(["resume", "close"] as const)("ends saved work after %s", async (end) =>
   runtime.close();
   f.b.close();
 });
+
+it("saves the remainder when an exact approval's operation is unavailable", async () => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    onAgreement: planWithApproval("urn:step:quote"),
+  });
+  const accept = await f.approveAccept();
+  holdReleaseOnce(f.a, "invoke");
+  const admitted = await f.a.receive(accept.wire);
+  const ask = required(admitted.pendingApproval);
+  const answers = savedPrefixes(required(f.stores.get(offeror.name)));
+  const gate = f.a["outbound"];
+  const check = gate.checkTool.bind(gate);
+  let removed = false;
+  vi.spyOn(gate, "checkTool").mockImplementation((kind, tool, ...args) => {
+    if (!removed && kind === "operations") {
+      removed = true;
+      return false;
+    }
+    return check(kind, tool, ...args);
+  });
+  const result = await f.a.submitApproval(
+    await f.cast.approval(offeror.name, ask.actionDigest, f.conversation),
+  );
+  expect(result).toMatchObject({ disposition: "rejected", reason: "unsupported-operation" });
+  expect(result.outbound.map((o) => o.kind)).toEqual(["invoke"]);
+  expect(f.execute).toHaveBeenCalledOnce();
+  const saved = required(answers().find(({ store }) => !store.load().pending[ask.actionDigest]));
+  expect(
+    Object.keys(saved.store.load().domain).some((key) => key.startsWith("_agreementAfter:")),
+  ).toBe(true);
+  f.a.close();
+  f.execute.mockClear();
+  f.stores.set(offeror.name, saved);
+  const a = await f.open(offeror);
+  expect((await a.recover()).outbound.filter((o) => o.kind === "invoke")).toHaveLength(1);
+  expect((await a.recover()).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
+  expect(f.execute).toHaveBeenCalledOnce();
+  a.close();
+  f.b.close();
+});
+
+it("keeps a plan's approval when a second request has the same digest", async () => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    askStep: true,
+    onAgreement: planWithApproval(),
+  });
+  const admitted = await f.a.receive((await f.approveAccept()).wire);
+  const ask = required(admitted.pendingApproval);
+  const original = required(f.a["state"].pending[ask.actionDigest]);
+  const continuation = original.continuation as unknown as {
+    plan: Parameters<AgentRuntime["sendMessage"]>[1];
+  };
+  const ledger = required(f.stores.get(offeror.name)).ledger;
+  const requests = () =>
+    ledger
+      .entries()
+      .filter(
+        ({ record }) =>
+          record.type === "approval-requested" && record.actionDigest === ask.actionDigest,
+      );
+  expect(requests()).toHaveLength(1);
+  f.advance(1000);
+  expect(await f.a.sendMessage(f.conversation, continuation.plan)).toMatchObject({
+    disposition: "pending-approval",
+    pendingApproval: ask,
+    outbound: [],
+  });
+  expect(f.a["state"].pending[ask.actionDigest]).toEqual(original);
+  expect(requests()).toHaveLength(1);
+  f.a.close();
+  const a = await f.open(offeror);
+  const answer = await a.submitApproval(
+    await f.cast.approval(offeror.name, ask.actionDigest, f.conversation),
+  );
+  expect(answer.outbound.map((o) => o.kind)).toEqual(["invoke", "invoke"]);
+  await a.recover();
+  expect(f.execute).toHaveBeenCalledOnce();
+  a.close();
+  f.b.close();
+});
+
+it("finishes a plan that closes its exchange across every saved prefix", async () => {
+  let ran = false;
+  const f = await fixture(quote, undefined, false, true, true, {
+    reconcile: async () =>
+      ran
+        ? { conclusion: "completed", observed: {} }
+        : { conclusion: "not-executed", reason: "absent" },
+    onAgreement: async (ctx, agreement, side) => {
+      const plan = await planWithApproval("urn:step:quote")(ctx, agreement, side);
+      if (side === "acceptor") return plan;
+      return {
+        ...plan,
+        messages: [
+          {
+            kind: "receipt",
+            body: {
+              activity: required(ctx.message).id,
+              ref: agreement.termsDigest,
+              outcome: "completed",
+              final: true,
+            },
+          },
+          required(plan.messages?.[0]),
+        ],
+      };
+    },
+  });
+  f.execute.mockImplementation(async () => {
+    expect(ran).toBe(false);
+    ran = true;
+    return { conclusion: "completed", observed: {} };
+  });
+  const accept = await f.approveAccept();
+  const capture = savedPrefixes(required(f.stores.get(offeror.name)));
+  const final = await f.a.receive(accept.wire);
+  expect(final.outbound.map((o) => o.kind)).toEqual(["receipt", "receipt"]);
+  const receipt = required(
+    final.outbound.find(
+      ({ message }) => message.kind === "receipt" && message.body.activity === accept.id,
+    ),
+  );
+  expect(f.a.conversation(f.conversation)?.phase).toBe("completed");
+  expect(f.execute).toHaveBeenCalledOnce();
+  const saved = capture();
+  expect(
+    saved.some(
+      ({ store }) =>
+        store.load().outbox[receipt.id] &&
+        Object.keys(store.load().domain).some((key) => key.startsWith("_offerPerformance:")),
+    ),
+  ).toBe(true);
+  expect(
+    saved.some(({ store }) => store.load().effects["urn:test:effect"]?.status === "planned"),
+  ).toBe(true);
+  f.a.close();
+  for (const snapshot of saved) {
+    const state = snapshot.store.load();
+    const effect = state.effects["urn:test:effect"];
+    ran = effect?.status === "concluded" || !!effect?.unrecorded;
+    const alreadyRan = ran;
+    f.execute.mockClear();
+    f.stores.set(offeror.name, snapshot);
+    const a = await f.open(offeror);
+    await a.recover();
+    await a.receive(accept.wire);
+    await a.recover();
+    expect(
+      a
+        .outboxMessages(f.conversation)
+        .filter(({ message }) => message.kind === "receipt" && message.body.activity === accept.id),
+    ).toHaveLength(1);
+    expect(
+      snapshot.ledger
+        .entries()
+        .filter(
+          ({ record }) =>
+            record.type === "plan-message-blocked" && record.reason === "conversation-closed",
+        ),
+    ).toHaveLength(1);
+    expect(a.effectStates()).toMatchObject([{ conclusion: "completed" }]);
+    expect(f.execute).toHaveBeenCalledTimes(alreadyRan ? 0 : 1);
+    a.close();
+  }
+  f.b.close();
+});
+
+it.each([
+  true,
+  false,
+])("records the abandoned held plan when the peer completes (policy: %s)", async (policy) => {
+  const f = await fixture(quote, undefined, false, true, policy, {
+    askStep: true,
+    onAgreement: async (ctx, agreement, side) => {
+      const plan = await planWithApproval()(ctx, agreement, side);
+      if (side === "acceptor") return plan;
+      const [first, second] = plan.messages ?? [];
+      return { ...plan, requiredOutcomes: ["peer"], messages: [required(second), required(first)] };
+    },
+  });
+  const accept = await f.approveAccept();
+  const result = await f.a.receive(accept.wire);
+  const ask = required(result.pendingApproval);
+  const invoke = required(result.outbound.find((o) => o.kind === "invoke"));
+  const agreement = required(f.a.agreements()[0]);
+  const receipt = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    kind: "receipt",
+    id: "urn:test:peer-completion",
+    inReplyTo: invoke.id,
+    body: {
+      ref: agreement.termsDigest,
+      activity: "urn:test:peer-work",
+      outcome: "completed",
+      final: true,
+    },
+  });
+  expect((await f.a.receive(receipt)).disposition).toBe("accepted");
+  expect(f.a.conversation(f.conversation)?.phase).toBe("completed");
+  expect(f.a.pendingApprovals()).toEqual([]);
+  f.a.close();
+  const a = await f.open(offeror);
+  const yes = await f.cast.approval(offeror.name, ask.actionDigest, f.conversation);
+  expect(await a.submitApproval(yes)).toMatchObject({ disposition: "rejected", outbound: [] });
+  expect((await a.recover()).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
+  expect(f.execute).not.toHaveBeenCalled();
+  expect(
+    required(f.stores.get(offeror.name))
+      .ledger.entries()
+      .filter(
+        ({ record }) =>
+          record.type === "action-stopped" &&
+          record.subject === ask.actionDigest &&
+          record.reason === "conversation-closed",
+      ),
+  ).toHaveLength(1);
+  a.close();
+  f.b.close();
+});
