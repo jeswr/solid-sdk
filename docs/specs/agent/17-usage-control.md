@@ -31,7 +31,8 @@ place who decides whether an item may be passed on. The clauses it names have no
 Revised 29 December 2026: `odrl-rules` 0.2 says what a date with no time zone means, and how a
 holder states a time limit on a statement it did not sign. It also says what a count counts,
 which recipients are named as parties, who the assignee is, and what an agent does that cannot
-send the notice a duty to inform asks for. Version 0.2 is not yet in the registry, so no
+send the notice a duty to inform asks for. It says what a duty to delete covers, and what the
+holder of its own statement still checks. Version 0.2 is not yet in the registry, so no
 published version changes.
 
 **Question: what may be done with the data, and who enforces it?**
@@ -309,11 +310,25 @@ same way.
   came with it, and keeps the terms and the time of the first arrival it admitted. A later
   arrival replaces those terms only when the statement's own source sent it with nothing
   attached: then the terms and the time are those of the later arrival. Once an item has been
-  deleted, its next arrival is a first arrival. Another holder's terms never tighten or loosen a copy the agent already holds,
-  whatever version of this profile the later message is under. An item the agent holds under
-  attached terms leaves only in a message that can carry such terms.
+  deleted, its next arrival is a first arrival. Another holder's terms never tighten or loosen a
+  copy the agent already holds, whatever version of this profile the later message is under. An
+  item the agent holds under attached terms leaves only in a message that can carry such terms.
+- An item is the statement its source signed, named by the digest of that statement. Two
+  statements with the same `id` and different content, or from different issuers, are two items.
+  Each has its own terms, its own time and its own duties, and the arrival of one never cancels
+  or starts a duty on the other.
+- A duty to delete covers the item wherever the agent holds its content: in the context, in what
+  it took from the item by a mapping, and in the messages that carried it. The agent finds these
+  by the item's digest and never by a value that the item or its sender chose, such as an `id`.
+  A message that carried the item loses its content and keeps its digest. The other items that
+  came in it stay, as do statements that only name the deleted one, its subject or its issuer.
+- The messages that prove an agreement are kept for as long as the agreement needs its proof, so
+  they cannot carry an item that must be deleted. A `propose` or an `accept` that carries an item
+  under a duty to delete is refused with `terms-not-acceptable`, and an agent does not send one.
+  Such an item goes in a message of its own.
 - A count is `odrl:count` with an `xsd:integer` that is not negative. On a permission to
-  `aggregate` it counts the subjects or inputs the result covers. On any other action it counts
+  `aggregate` it counts the distinct subjects of the inputs. Many inputs about one subject count
+  as one, except in that subject's own consent, where it counts the inputs. On any other action it counts
   how many times the action has been done under that permission, the proposed one included. For
   a subject's consent that is the number of answers released under it. An agent that does not
   keep the number gives `missing-context`.
@@ -359,6 +374,15 @@ UTC, for an item admitted on 13 November 2026, 12:00 UTC:
 | Permission to `store`, `odrl:elapsedTime` `odrl:gteq` `P1D` | Any | Not decided, `unsupported-term` |
 | Permission to `store`, `odrl:dateTime` `odrl:lteq` `2027-01-31T00:00:00`, with no time zone | Any | Not decided, `unsupported-term` |
 
+An agent that sends its own statement, or one its party issued, is not bound as a holder by the
+terms it attaches: it has nobody to inform and no time of admission. Every other check applies to
+it as to any item: the purpose of the message, the need for the item, and the principal's rules on
+what may be disclosed (UNS-9, CORE-OUT-4).
+
+A reply that carries an item is for the purpose the request it answers stated, or the one its own
+action states. A purpose is never taken from the item, from how the agent came to hold it, or
+from another exchange. Where neither states one, the check gives `missing-context` (UC-11).
+
 The duty to inform the assigner arises only when the item is shared. An agent that cannot send
 that notice MAY admit the item and use it, and MUST NOT share it: the proposed sharing gives
 `fail` with `terms-not-acceptable`, and no approval waives it.
@@ -385,11 +409,15 @@ in it, as the subset above says. A permission to `aggregate` MAY carry a count c
 smallest number of subjects or inputs the result must cover. Without such a permission, a
 derived statement carries the terms of every input.
 
-A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`, which a
-permission to `use` also gives (UC-10), and to `aggregate` where the rule aggregates: the
+A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`. Where the rule
+aggregates it is also a permission to `aggregate`, and a consent that gives only `derive` does
+not cover such a rule. A permission to `use` gives both (UC-10). In the consent the
 subject is the assigner, the reader the assignee, the holder's records about the subject
 the target, with the purpose, a count and an expiry as constraints. The rule and the terms
-the output carries are stated in the consent that holds the policy (DA-14).
+the output carries are stated in the consent that holds the policy (DA-14). Where the consent
+states no terms for the output, the answer carries a permission to `use` for the consent's
+purpose, by its reader, until its expiry, and nothing else: no permission to `share`, and no
+count, which limits the holder's answers and not their use.
 
 Purposes are terms from the vocabulary named by the shared meaning profile. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
