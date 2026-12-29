@@ -745,7 +745,7 @@ test("navigation anchors exist in the bundled production views", async (t) => {
         const group = page.locator("#inspector .rdf-linked");
         await page.evaluate(() =>
           window.AX.go(
-            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=244&level=checks",
+            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=245&level=checks",
           ),
         );
         await group.waitFor();
@@ -765,7 +765,7 @@ test("navigation anchors exist in the bundled production views", async (t) => {
         // It stays open from one event to the next, and the table is not asked for again.
         await page.evaluate(() =>
           window.AX.go(
-            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=226&level=checks",
+            "#/explore?scenario=mortgage-main&config=baseline&step=11&seq=227&level=checks",
           ),
         );
         await group.getByRole("heading", { name: "The rule as policy" }).waitFor();

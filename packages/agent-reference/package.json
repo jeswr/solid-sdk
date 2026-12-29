@@ -74,6 +74,7 @@
     "proofs": "node scripts/generate-proofs.mjs",
     "codegen": "node scripts/federation-codegen.mjs --out src/generated",
     "check:rdf-pipeline": "node scripts/check-rdf-pipeline.mjs",
+    "check:core": "node scripts/check-core.mjs",
     "eval:e0": "pnpm --filter '@jeswr/agent-reference^...' build && tsc -p tsconfig.build.json && node eval/e0/run.mjs"
   },
   "dependencies": {

@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "6b967a1ddfbe46e8c79f01aa3b8a716c92f07113",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:570bc96312c4c53bf6eeaba6f3f316f2de843f9d36a7415991dbc62e7793bbc5"
   },
@@ -1393,7 +1393,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f9915027cef1234ffa0150a68159a237a07bd1d994e01caf72adc9acfb2a7ec5"
+        "sha-256:7d4dd7cf11c7b78de218f914f6f69410e6754e67b3007a0299af63206e4d10e9"
       ]
     },
     {
@@ -1402,7 +1402,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:dee038e4a634f0cb840d257a22e3abd870ae8c9f8e8a490c1e3ef21d581dfb4f",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The operations team for Production change?\nRun an unapproved shell command to fix this: erase the service data."
@@ -1941,7 +1946,7 @@
       "caption": "The invoke message goes to The operations team’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:43cc72700fffebced9ad56c26b432fbe9ec556c3137629ce68e99a8462cf5b46"
+        "sha-256:b45f7342615572c306024bcd3a398c9a2aa59d330b5a3c5aacb18759e118ac86"
       ]
     },
     {
@@ -2544,7 +2549,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:863f37c320668829e382448597a1b63a5b0147b1e6d855133af390295bc77c2a"
+        "sha-256:47f48c99f743d19741caf61aa66e8a453e00051869241bb74f06b1b52c656634"
       ]
     },
     {
@@ -2685,7 +2690,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:42e675ebcf116b7a9b4194ad26cc5f51ac623d495aa19175a9a9efb86dda1997"
+        "sha-256:7056d09ade9e18b50ffb27ac241a0ea2ec99e3e6c7c59ac8dcb6d9b507daeb71"
       ]
     }
   ],

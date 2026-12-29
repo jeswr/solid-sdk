@@ -201,7 +201,7 @@ agree. Group membership is unordered.
 
 ## Committed-trace report
 
-Against Core and Decision Semantics as revised on 24 December 2026, run on the committed
+Against Core and Decision Semantics as revised in December 2026, run on 29 December on the committed
 traces.
 
 The report of 17 December found 311 phase restarts inside one `gateRun`, 66 runs with checks
@@ -231,14 +231,15 @@ What remains:
   findings, and 5 `missing-check`. They need a proof adapter that is not installed here, so
   they could not be recorded again. `test/gate-runs.test.ts` lists them, and fails when one
   is sound and still on the list.
-- **14 outcome conflicts**: 13 runs admit a message in which one item has a blocking verdict,
-  which section 5.2 allows and the projection does not model, and one run waits for the
-  record where the rules give stop (CORE-OUT-9a).
+- **16 outcome conflicts**: each run admits a message or statement in which one item has a
+  blocking verdict, which section 5.2 allows and the projection does not model. In three of
+  them a better source replaces a stored statement: its fitness check fails, and it stays on
+  record.
 - **One outbound `ask-more` from the accountability check** (`verdict-check`,
   `incident-notice--branch-1--baseline.json`): CORE-OUT-15 allows outbound `ask-more` only
   from the support part, and CORE-OUT-9a calls ask for more for a wait a defect.
-- 39 further `missing-check`, 10 `unexplained-outcome` (interaction refusals with no deciding
-  check), 42 `context-reason`, 3 `reason-group` and one decision without checks, as before.
+- 37 further `missing-check`, 10 `unexplained-outcome` (interaction refusals with no deciding
+  check), 42 `context-reason` and one decision without checks.
   Three of the `missing-check` findings are the new decision on a statement that a better
   source replaces, which runs the fitness check alone.
 
@@ -249,18 +250,17 @@ first example of each kind with a zero-based event index.
 ```text
 SHACL: 0 findings
 Model: 121 clauses, 16 decision rules, 98 reason codes
-Traces: 356 files, 8500 gate runs, 8432 gate decisions, 85 files with findings
+Traces: 356 files, 8502 gate runs, 8433 gate decisions, 83 files with findings
   check-order: 130  age-check--baseline.json[45] owner-agent outbound-gate mandate after evidence
   context-reason: 42  mortgage-fee-refusals--receipt-differs--baseline.json[147] sams-agent inbound-gate check receipt-mismatch -> evidence-invalid
-  missing-check: 44  cohort-count--branch-1--baseline.json[941] computer-agent outbound-gate mandate, recipient, limits-approval
+  missing-check: 42  cohort-count--branch-1--baseline.json[941] computer-agent outbound-gate mandate, recipient, limits-approval
   no-checks: 1  mortgage-income-answer--query-about-second-person--baseline.json[8] paywell inbound-gate decision without checks
   no-decision: 46  cohort-count--baseline.json[805] contributor-1-agent inbound-gate 1 pending checks
-  outcome-conflict: 14  expenses--baseline.json[32] business-agent inbound-gate admit, rules give ask-more or refuse
-  reason-group: 3  credit-file-dispute--baseline.json[14] owner-agent inbound-gate fitness pass / superseded-by-better-source
+  outcome-conflict: 16  credit-file-dispute--baseline.json[15] owner-agent inbound-gate admit, rules give ask-more or refuse
   unexplained-outcome: 10  incident-notice--branch-1--baseline.json[176] provider-agent outbound-gate ask-more / result-uncertain
   verdict-check: 1  incident-notice--branch-1--baseline.json[175] provider-agent outbound-gate evidence ask-more
 check-order disclosure after evidence (6), integrity after source (50), mandate after evidence (74)
 verdict-check evidence ask-more (1)
-outcome-conflict admit, rules give ask-more or refuse (13), ask-more, rules give stop (1)
+outcome-conflict admit, rules give ask-more or refuse (16)
 context-reason check amount-differs -> no-agreement (12), check payee-differs -> no-agreement (8), check receipt-mismatch -> evidence-invalid (1), decision amount-differs -> no-agreement (12), decision payee-differs -> no-agreement (8), decision receipt-mismatch -> evidence-invalid (1)
 ```

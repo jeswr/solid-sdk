@@ -23,37 +23,37 @@ Open `#/explore?scenario=mortgage-main&config=baseline&step=2&seq=2&level=checks
 
 ## The lender asks for more
 
-Open `#/explore?scenario=mortgage-main&config=baseline&step=5&seq=115&level=checks&present=1` to show North Bank’s request. Cut to `#/explore?scenario=mortgage-main&config=baseline&step=7&seq=129&level=checks&present=1`. Pause on the authority check, then click **Next** for Harbour Bank’s decision to hold the request.
+Open `#/explore?scenario=mortgage-main&config=baseline&step=5&seq=116&level=checks&present=1` to show North Bank’s request. Cut to `#/explore?scenario=mortgage-main&config=baseline&step=7&seq=130&level=checks&present=1`. Pause on the authority check, then click **Next** for Harbour Bank’s decision to hold the request.
 
 “North Bank asks for evidence for the mortgage. Before Harbour Bank will release a balance statement, it asks Sam’s agent for stronger proof that Sam approved the request.”
 
 ## Asking Sam
 
-Open `#/explore?scenario=mortgage-main&config=baseline&step=11&seq=221&level=checks&present=1`. Show the approval on the phone, open **Why am I being asked?**, then click **Next** to show Sam’s recorded answer.
+Open `#/explore?scenario=mortgage-main&config=baseline&step=11&seq=222&level=checks&present=1`. Show the approval on the phone, open **Why am I being asked?**, then click **Next** to show Sam’s recorded answer.
 
 “Sam’s agent asks before sharing the statements with the lender. Sam can see who will receive them and why, and the signed answer applies to this exact action.”
 
 ## RDF at a gate
 
-Open `#/explore?scenario=mortgage-main&config=baseline&step=10&seq=195&level=checks&present=1`. Click **Exit presentation**. Under **The rule as policy** in the Inspector, click **Open side by side** and show the JSON-LD and Turtle panes.
+Open `#/explore?scenario=mortgage-main&config=baseline&step=10&seq=196&level=checks&present=1`. Click **Exit presentation**. Under **The rule as policy** in the Inspector, click **Open side by side** and show the JSON-LD and Turtle panes.
 
 “The bank sets rules on how its statement may be used, including who can receive it and when it must be deleted. The linked view shows the same policy in two RDF formats that computers can read.”
 
 ## Payment as a contract
 
-Open `#/explore?scenario=mortgage-main&config=baseline&step=30&seq=483&level=checks&present=1`. Show the amount check and click **Next** for the payee check. Keep the **Payment, settled by** row in frame.
+Open `#/explore?scenario=mortgage-main&config=baseline&step=30&seq=484&level=checks&present=1`. Show the amount check and click **Next** for the payee check. Keep the **Payment, settled by** row in frame.
 
 “Sam has agreed to pay for a valuation. Before sending the order, the gate checks the amount and payee against that agreement.”
 
 ## Swap one layer
 
-Open `#/explore?scenario=mortgage-main&config=baseline&step=6&seq=125&level=checks&present=1`. Click **Exit presentation**, open **Configuration** if needed, then choose **Email** under **Transport**. Show the selected transport and the timeline.
+Open `#/explore?scenario=mortgage-main&config=baseline&step=6&seq=126&level=checks&present=1`. Click **Exit presentation**, open **Configuration** if needed, then choose **Email** under **Transport**. Show the selected transport and the timeline.
 
 “Here the same mortgage journey is carried over email. The explorer switches to the recorded email run and marks the steps that differ from the baseline.”
 
 ## A refused replay
 
-Open `#/explore?scenario=mortgage-replay&config=baseline&step=7&seq=61&level=checks&present=1`. Show the failed integrity check and click **Next** for the refusal.
+Open `#/explore?scenario=mortgage-replay&config=baseline&step=7&seq=70&level=checks&present=1`. Show the failed integrity check and click **Next** for the refusal.
 
 “The lender sees a message ID it has seen before, this time with different content. The inbound gate refuses the message before the core sees it.”
 

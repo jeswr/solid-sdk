@@ -458,15 +458,23 @@ it("describes exact-text review against the item's restriction when the approved
   expect(event?.caption).toContain("reviewed this exact text against");
   expect(event?.caption).toContain("restriction");
 });
-it.each([
-  ["SECRET-1234", "The reference is secret-1234."],
-  [1234, "The reference is 1234."],
-  [{ b: 2, a: 1 }, 'The reference is {"a":1,"b":2}.'],
-] as const)("stops approved verbatim disclosure of %j under an explicit recipient/purpose prohibition", async (value, text) => {
+it.each(
+  [
+    ["SECRET-1234", "The reference is secret-1234."],
+    [1234, "The reference is 1234."],
+    [{ b: 2, a: 1 }, 'The reference is {"a":1,"b":2}.'],
+  ].flatMap(([value, text]) => [false, true].map((asked) => [value, text, asked] as const)),
+)("stops verbatim disclosure of %j under an explicit recipient/purpose prohibition (%s, asked before: %s)", async (value, text, asked) => {
   const f = await fixture();
-  await privateContext(f, value);
-  await f.send("urn:restricted-email", text);
-  await f.approve();
+  // An approval given before the prohibition was known does not waive it. Once it is known,
+  // nobody is asked for one (CORE-C-3a).
+  if (!asked) await privateContext(f, value as never);
+  await f.send("urn:restricted-email", text as string);
+  expect(f.runtime.pendingApprovals()).toHaveLength(asked ? 1 : 0);
+  if (asked) {
+    await privateContext(f, value as never);
+    await f.approve();
+  }
   expect(f.mailbox.inbox()).toEqual([]);
   expect(f.recorder.events().findLast((e) => e.kind === "decision")).toMatchObject({
     outcome: "stop",

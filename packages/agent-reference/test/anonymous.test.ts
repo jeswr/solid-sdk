@@ -217,3 +217,66 @@ it("public reads cannot evade a mandate prohibition or a profile recipient block
     expect(gate.checkMessage(message(), { operation: op }).outcome).toBe("stop");
   }
 });
+
+// A public read needs no permission, but it stops while a prohibition cannot be decided.
+it.each([
+  { rule: "prohibition" as const, purpose: undefined, reason: "indeterminate-policy" },
+  { rule: "prohibition" as const, purpose: "urn:test:sales", reason: "prohibited" },
+  { rule: "prohibition" as const, purpose: "urn:test:browsing" },
+  { rule: "permission" as const, purpose: undefined },
+])("decides a public read for $purpose under a $rule for one purpose", async (row) => {
+  const cast = new Cast(() => new Date(at));
+  const constraints = [
+    { leftOperand: "purpose" as const, operator: "eq" as const, rightOperand: "urn:test:sales" },
+  ];
+  const rules = [{ type: row.rule, action: "read" as const, target: op, constraints }];
+  const client = { actor: "urn:test:client-agent", party: "urn:test:owner" };
+  const service = { actor: "urn:test:service-agent", party: recipient };
+  await cast.add(
+    { name: "client", ...client },
+    row.rule === "prohibition" ? mandateOf("public", [], [], rules) : mandateOf("public", rules),
+    [op],
+  );
+  await cast.add({ name: "service", ...service }, mandateOf("public", []), [op]);
+  cast.introduce("client", "service");
+  const recorder = new TraceRecorder();
+  const handler = {
+    description: {
+      id: op,
+      version: "0.1",
+      label: "Public query",
+      pattern: "invoke" as const,
+      access: "public" as const,
+      roles: ["initiator" as const, "responder" as const],
+      effects: [],
+      outcomes: [],
+      models: [],
+    },
+    contentProfile: { vocabulary },
+    requiresRepresentation: false,
+  };
+  const { runtime } = await cast.runtime("client", [handler], [], [CONFIG_PUBLIC], {
+    gates: {
+      sink: recorder.sink("client"),
+      vocabulary,
+      identifiers: [op],
+      purposes: { "urn:test:sales": [], "urn:test:browsing": [] },
+    },
+  });
+  const start = await runtime.startInvocation({
+    peer: service,
+    operation: { id: op, version: "0.1" },
+    input: { query: "catalogue" },
+    basis: { kind: "public" },
+    ...(row.purpose && { purpose: row.purpose }),
+    models: [],
+    discover: false,
+    configuration: CONFIG_PUBLIC,
+  });
+  const last = recorder.events().findLast((e) => e.kind === "decision");
+  expect(start.outbound).toHaveLength(row.reason ? 0 : 1);
+  expect(last).toMatchObject({
+    outcome: row.reason ? "stop" : "go",
+    ...(row.reason && { reason: row.reason }),
+  });
+});

@@ -73,7 +73,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:90ee43ec2dfe791f0b6290cc67bfc365c0b058b4da5461be358300e3e3063c3d"
   },
@@ -321,7 +321,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8560c136a990409f7df51969ec9631dc7b42320a839b77a4d5196c406ab77020"
+        "sha-256:45631caa6fe2ed7428e58f05a9e3333d57e940d5dc8b02a0ddddce7136553455"
       ]
     },
     {
@@ -646,7 +646,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6071dd3a8a67572dc06e70ccf632fb8f10df2a17b22cdf216095ac2895c16f9b"
+        "sha-256:1da115846fdc22563669ac5f162ba889730121e8d7f1195afe90be5afbc6e351"
       ]
     },
     {
@@ -858,7 +858,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6dadc64561c1a95439d35852418fc0e859cb2596b06caa3882d20743c13ca0b5"
+        "sha-256:2b8f2c4348eb281d3bcc06827550934196ec9b2c1323879be0440b12e9bb8e3f"
       ]
     },
     {
@@ -2003,7 +2003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d37cc499f28bb99a01cbeba18507f5e5346767e80e3e7e94a2514c25d791484a"
+        "sha-256:d5f4a9db1d3db626c13c2d574d55d4cccf6fe200e62f1d09f773caeb2ce684e0"
       ]
     },
     {
@@ -2294,7 +2294,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ecf7ed496dc24ec514a8d402f7cace7521e0520021dcdde3068721525a0bbb21"
+        "sha-256:f2ac1d7075bfe311e26cabf9d11cc8ae12c8b74578899c7620866dd220adb208"
       ]
     },
     {
@@ -2617,7 +2617,7 @@
       "caption": "The message is refused (protocol-violation: closing notice must refer to a message we sent in this conversation); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9a2fa24cf6519b0d694812c03592d95b796a7a6c77df585ab0dc8161da99074a"
+        "sha-256:717b121eca3756982e589ad0ff5c870bfcd83e22c70eceee8e27c9856d2f392b"
       ]
     }
   ],

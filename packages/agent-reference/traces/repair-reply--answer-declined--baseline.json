@@ -70,9 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "d3540e6ac357c2c8f44371f36549aea35e242512",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
-    "statement": "sha-256:b54af4973ce8dff758bf32f4fb09c99574fd5291b5e303be86db4a33fc9ab91f"
+    "statement": "sha-256:1f95c32ce0e2b9284a27a3f00b818e804555fe0ab59f76b509065fcd5b4b3ab2"
   },
   "standIns": [
     {
@@ -242,7 +242,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a462a8cc122c13973432c15ba8ecad7aa096989bdf2f18506fffd38e4e10f3b0"
+        "sha-256:f8b3ecd7c2a299ed36e6cbe03316c7be905507fab80c71eac078361ebdc50e87"
       ]
     },
     {
@@ -666,7 +666,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3b2a6a8ce109794849563c81795a2947454c56cffc3499c2657b3ec1e59b7d92"
+        "sha-256:875bfab31142657682948da9e6dc763ae6a19fc0f74aafcce8233d6c9e403694"
       ]
     },
     {
@@ -1269,7 +1269,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f07545764ff7d3434ccbb0d1f5dbdd45138ad178ef8e90a017f4a0b9b4db23cd"
+        "sha-256:ca1cbb458342ef7d1d0281eb2966865a1b336521833a0c095b8d607fadffc086"
       ]
     },
     {
@@ -1711,7 +1711,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:954061522f82e20975404be53ffac70d3c41378aa17b8d876cd5ae4cca775dc4"
+        "sha-256:11b1f1d8d7aa9642ea61263911f55091f71e05faefcf22122065ed491fdc70e4"
       ]
     },
     {
@@ -2314,7 +2314,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9abdd36fdac5699a2923388bce5c8805eb0155df32c650efde8f7233f10a577b"
+        "sha-256:93d2dea662b3fbafd7799d1d7d94c6413d210812425706316d983956dcccbade"
       ]
     },
     {
@@ -2822,7 +2822,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "ask-principal",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "usage-control",
@@ -2835,8 +2835,8 @@
           "id": "urn:fictional:repair-request:owner-agent:actor"
         }
       ],
-      "reason": "context-not-clear",
-      "caption": "invoke from The tenant’s agent: Default terms permit this interaction only and prohibit onward sharing.",
+      "reason": "terms-allow",
+      "caption": "invoke from The tenant’s agent: it is the request this text answers, it carried no terms of its own, and the text goes only to the party that sent it.",
       "gateRun": 1
     },
     {
@@ -2861,7 +2861,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a4247e3bd55d877cd094808b29e3488ffe0cc7b64d225bb9c4d40a1cd6b691ab"
+        "sha-256:ff00c39f8561d0d82c1cd83eb2f75a1fa01d2a3fe03bb400da91f0730f9804ed"
       ]
     },
     {
@@ -2870,7 +2870,12 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:fb5a00573bf3f4f4d9540739eb81618e5670c2bb040f59acf4822870b4138182",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The tenant for Repair request?\nThank you for the report. An inspector will visit on Tuesday 17 November at 10:00."
@@ -2913,7 +2918,7 @@
       "caption": "The landlord declined; the action is stopped.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3821abbbca6fae5a8432045f9bae78eb02c5c9d34d12679944a09e5e059ee5f2"
+        "sha-256:4728b82a02a86752cf685e9eba6400000806c51ac0b3bc63f8f9d939d9ff04ac"
       ]
     }
   ],

@@ -1227,10 +1227,8 @@ export class EngineHost {
             ? "approve"
             : undefined;
         const recorded =
-          ask.kind === "trust"
-            ? decision === "approve"
-              ? result.admitted === true
-              : result.reason === "source-unknown" && !shopper.pendingTrustRequests()[ask.requestId]
+          ask.kind === "trust" && decision === "approve"
+            ? result.admitted === true
             : this.#recorder
                 .events()
                 .some(

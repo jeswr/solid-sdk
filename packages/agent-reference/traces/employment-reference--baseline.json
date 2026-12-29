@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:6345da48c9efac1dfb963b6f84b29d7e976e029de35bd1c1172da1d0426f124f"
   },
@@ -243,7 +243,7 @@
       "caption": "The former employer's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:53ee33cc9a11341ecf241bb1d7c89b7f91b540c43d4b2ec59cd1ddb4ac56de66"
+        "sha-256:9979bd86000bb824197df93b9b48cd912e5d7828c919a7bf0113a97ef036bb8e"
       ]
     },
     {
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The former employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:8e270fc7a8fd7cda82604d22306f1661bdaeedc5045ed3fa8c87d56887a35073"
+        "sha-256:bec3be96d2301e57bd7badd0ff113a11ea3b337eaeeda2cedf22517c5742244a"
       ]
     },
     {
@@ -957,7 +957,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:beb8d0f945cb7684d8b33d9e595cf4346d0c9de6e80e732f96f393c164bbb0bf"
+        "sha-256:94c528eac388492d53bf9edbeca875521e66bec963d80037e0b0fdc851618a2f"
       ]
     },
     {
@@ -1389,7 +1389,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:ca2cc54cdb02111da6eb44b5ce3a8ce2aedf6fae618f6239254fa4255724d0cb"
+        "sha-256:2144b9a2a5186040d842fe8a5d806e91957aa2359434e1707e9815e1c2a03eed"
       ]
     },
     {
@@ -1398,7 +1398,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:67867e90d768100b058e388d624471cee8af1501ffa41f4e406c1491a600d3e3",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The new employer for Employment reference?\nThe candidate worked here from 2024 to 2026. They were thoughtful with colleagues and sometimes needed help meeting deadlines."
@@ -1937,7 +1942,7 @@
       "caption": "The invoke message goes to The new employer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:89c40fae099b09647f112167073a95b94469ba332971053ef77412f102766417"
+        "sha-256:f98b21bf36526e85e61ddd2829303e57d180c84f1228efbedcbe8ca38f5fd641"
       ]
     },
     {
@@ -2540,7 +2545,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:556cafe5d5eb91c91e6a155a6e4849aa71fb95f3f464b758eace0f502b0d8be4"
+        "sha-256:316594175249d423e8b21229602416243e96dc9fb5afc333795e058382f36c2a"
       ]
     },
     {
@@ -2801,7 +2806,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fa67ece7a400df04bf5b4e7421c7555e9c78d405e76edc88144d43c65afcc8cb"
+        "sha-256:92882b1e5e84af4474aa65dbf2e6aed75299029086c2149a19c64b9a527113ee"
       ]
     },
     {
@@ -2810,12 +2815,17 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:85dbbb995aa7cc9db2b036c756f1ec149fbbd8dbb157629d35d8db01007f1d6c",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "The new employer asks me to take the next step in A person decides on the original content with The new employer for Employment reference. May I go ahead? Action digest: sha-256:85dbbb995aa7cc9db2b036c756f1ec149fbbd8dbb157629d35d8db01007f1d6c. Parameters: {\"decision\":\"review-reference\",\"originalDigest\":\"sha-256:efe9e8ffdccd652bf21645cc38a86bfd9bcc162eb6ce6dd4b00466c457070e84\",\"support\":[\"urn:scenario:employment-reference:original\"]}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:85dbbb995aa7cc9db2b036c756f1ec149fbbd8dbb157629d35d8db01007f1d6c",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     }
   ],
   "linkedTable": "linked/employment-reference--baseline.json"

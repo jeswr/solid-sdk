@@ -3,7 +3,7 @@ import { encodeEnvelope, readEnvelope } from "@jeswr/agent-channels";
 import { CONFIG_ED25519, PILOT_PROFILE } from "@jeswr/agent-reference";
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import { describe, expect, it, vi } from "vitest";
-import { createGate, type StoredVerdict } from "../src/gate.js";
+import { createGate, type StoredVerdict, storedVerdict } from "../src/gate.js";
 
 describe("W17 signed-message compatibility", () => {
   it("admits a reference-signed describe message recovered from the W17 carrier", async () => {
@@ -115,4 +115,77 @@ it("requires a positive inbound admission even when the protocol result is accep
       },
     }),
   ).toMatchObject({ outcome: "refused", reason: "indeterminate" });
+});
+
+it("keeps a refusal for the sender's rate only until the window ends", async () => {
+  const stored = new Map<string, StoredVerdict>();
+  let at = Date.parse("2026-10-19T08:00:00Z");
+  const now = () => new Date(at);
+  const step = { outbound: [], decisions: [] };
+  const receive = vi
+    .fn()
+    .mockImplementationOnce(async () => ({
+      ...step,
+      disposition: "rejected",
+      reason: "bounds-exceeded",
+      retryAfter: "2026-10-19T08:01:00.000Z",
+    }))
+    .mockImplementation(async () => ({
+      ...step,
+      disposition: "accepted",
+      admitted: true,
+      messageId: "urn:test:message",
+      conversation: "urn:test:conversation",
+    }));
+  const gate = createGate(
+    {
+      identity: { actor: "urn:actor:fixture", party: "urn:party:fixture" },
+      recordHead: vi.fn(),
+      witnessRecordHead: vi.fn(),
+      receive,
+      commitBindingEvent: vi.fn(),
+      admittedFacts: () => [],
+      publicKeys: () => [],
+      close: vi.fn(),
+    },
+    {
+      get: async (hex) => stored.get(hex),
+      put: async (hex, next) => {
+        stored.set(hex, storedVerdict.parse(next));
+      },
+      digests: async () => [],
+    },
+    { entries: () => [] },
+    [],
+    now,
+  );
+  const send = () =>
+    gate.check({
+      binding: "direct",
+      account: "fixture",
+      message: {
+        channel: "direct",
+        textBody: "",
+        signals: {},
+        rawSha256: "a".repeat(64),
+        rawByteLength: 0,
+        rawMediaType: "application/json",
+        warnings: [],
+        jsonLdBlocks: [encodeEnvelope("a.b.c")],
+      },
+    });
+  const refusal = {
+    outcome: "refused",
+    reason: "bounds-exceeded",
+    digest: `sha-256:${"a".repeat(64)}`,
+  };
+  expect(await send()).toEqual(refusal);
+  // Sending it again and again within the window costs no further check.
+  at += 59_999;
+  expect(await send()).toEqual(refusal);
+  expect(receive).toHaveBeenCalledTimes(1);
+  at += 1;
+  expect(await send()).toMatchObject({ outcome: "admitted", messageId: "urn:test:message" });
+  expect(await send()).toMatchObject({ outcome: "admitted", messageId: "urn:test:message" });
+  expect(receive).toHaveBeenCalledTimes(2);
 });

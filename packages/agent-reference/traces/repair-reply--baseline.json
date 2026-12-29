@@ -67,9 +67,9 @@
     }
   ],
   "generated": {
-    "commit": "d3540e6ac357c2c8f44371f36549aea35e242512",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
-    "statement": "sha-256:2e25b7670da73b99ed933d3e11e6cf5df88c9a018d3efdba5ae78e48952986f2"
+    "statement": "sha-256:cd63b29f19b40ebfa50a75cbb244f092f6dbf6bab3d814a7d322765fda4e5b43"
   },
   "standIns": [
     {
@@ -239,7 +239,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:07c6d3e2bbda810dafc1e5ccdedb09be504a09db289b3cbc0acc6ef88e9d3d04"
+        "sha-256:cba0a72e539f575b5b26536777b54b7fe031e14e094b82e5819655944560c6d6"
       ]
     },
     {
@@ -663,7 +663,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:af66e41e50990ce457308abf562bf519055311bbf1aa855fa9d52aa9c78fc7b8"
+        "sha-256:b3b0085a9bb0d02837d5fe2cf136e6ccd79770ccc352f18fa5de928d2476cece"
       ]
     },
     {
@@ -1266,7 +1266,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b34b6a6f9b5d51565a948d67b85bc1d6edcfe3dc84faa43197ec48c112322024"
+        "sha-256:f945d0d65083b421e8202f74b0480e9901c2c0894482a9fa3adb8c6bb01aad79"
       ]
     },
     {
@@ -1708,7 +1708,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:803c8866bd909e6c394be4744161682206b1ba88639fd905c40148b134340ad9"
+        "sha-256:76cfb5a40b1f72fab3cf5e3a0c82e29981b6acee35f0d6dbe0d4146a86893157"
       ]
     },
     {
@@ -2311,7 +2311,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cc338eb06771f6ffed501c33ee44eee23ef8314b516a49a58c9f21cc8213c038"
+        "sha-256:25f475b2495221c9d3f9e34bde93c6daf098c56f4c5327e01a5a1f679a15ddb1"
       ]
     },
     {
@@ -2819,7 +2819,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "ask-principal",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "usage-control",
@@ -2832,8 +2832,8 @@
           "id": "urn:fictional:repair-request:owner-agent:actor"
         }
       ],
-      "reason": "context-not-clear",
-      "caption": "invoke from The tenant’s agent: Default terms permit this interaction only and prohibit onward sharing.",
+      "reason": "terms-allow",
+      "caption": "invoke from The tenant’s agent: it is the request this text answers, it carried no terms of its own, and the text goes only to the party that sent it.",
       "gateRun": 1
     },
     {
@@ -2858,7 +2858,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e76238ca2896a510017b7ca52820ed3954287ec13a98bd75cb1856f768e8c82c"
+        "sha-256:610fc411aa7e8e1b26485f8c1d0fd7b81d181c8345b995562d5ad2e88281977f"
       ]
     },
     {
@@ -2867,7 +2867,12 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:96887f03b1e65428d84d8fa241d8dbb994d091660154bea012bf6fca69fb3aa2",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The tenant for Repair request?\nThank you for the report. An inspector will visit on Tuesday 17 November at 10:00."
@@ -3358,8 +3363,8 @@
           "id": "urn:fictional:repair-request:owner-agent:actor"
         }
       ],
-      "reason": "approval-given",
-      "caption": "invoke from The tenant’s agent: Default terms permit this interaction only and prohibit onward sharing. The principal approved this exact text.",
+      "reason": "terms-allow",
+      "caption": "invoke from The tenant’s agent: it is the request this text answers, it carried no terms of its own, and the text goes only to the party that sent it.",
       "gateRun": 2
     },
     {
@@ -3481,7 +3486,7 @@
       "caption": "The deliver message goes to The tenant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2255df222b9341a32e62c5b0ad3cfcf449ae623fd6bce973f1bd3f5e07857871"
+        "sha-256:4afbb06441c43a0eb206d348d32d7eb87df184d2b0f6b058d695e3d079f4739e"
       ]
     },
     {
@@ -3893,7 +3898,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:269c971e712be9d91cffd401bc83ba7ed1f46efeb592d05a8244cd8334d0f8c3"
+        "sha-256:077e4b29db77250869d68d567cc9ae348bf8ea17101e391945c91b2ba4926601"
       ]
     },
     {

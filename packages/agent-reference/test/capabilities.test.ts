@@ -7,6 +7,7 @@ import { join } from "path";
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { CORE_REASON_CODES } from "../src/core/types.js";
+import { projectCore } from "../src/engine/core-projection.js";
 import { loadCase } from "../src/engine/load.js";
 import { patch, runScenario } from "../src/engine/run.js";
 import { checkOrganisationApprovals } from "../src/gates/approvals.js";
@@ -105,7 +106,7 @@ it("an unknown sender is held outside core memory, and refusal cannot admit it",
     "A sender who claims to act for Alex, a fictional flatmate presented a new key (…RmWrfBKY). Trust it for Flat share until 2026-11-13T15:00:00.000Z?",
   );
   expect(question?.chat?.text).not.toMatch(/key presented for Alex/);
-  expect(held.at(-1)).toMatchObject({ outcome: "refuse", reason: "source-unknown" });
+  expect(held.at(-1)).toMatchObject({ outcome: "refuse", reason: "approval-denied" });
   expect(
     held.filter(
       (e) => e.agent === "blair-agent" && ["store", "recall", "propose"].includes(e.kind),
@@ -118,8 +119,17 @@ it("an unknown sender is held outside core memory, and refusal cannot admit it",
       { id: "deny", agent: "blair-agent", type: "trust-decision", decision: "deny" },
     ],
   });
-  const events = (await runScenario(profile, denied, { compare: false }))[0]?.trace?.events ?? [];
-  expect(events.at(-1)).toMatchObject({ outcome: "refuse", reason: "source-unknown" });
+  const trace = (await runScenario(profile, denied, { compare: false }))[0]?.trace;
+  expect(trace?.events.at(-1)).toMatchObject({ outcome: "refuse", reason: "approval-denied" });
+  if (!trace) throw new Error("trace");
+  // Without its events a reader of the trace could not tell which message the person refused.
+  const projected = projectCore(trace);
+  expect(projected.outcomes.at(-1)).toEqual({
+    subject: "blair-agent#received-1",
+    outcome: ["refuse"],
+  });
+  expect(projected.reasons).toMatchObject([{ at: "refuse", code: "approval-denied" }]);
+  expect(projected.approvals).toMatchObject([{ subject: "blair-agent#received-1", reply: "deny" }]);
 });
 it("does not count repeated signers, missing/expired/withdrawn roles or the requester", () => {
   const memory = new GateMemory();

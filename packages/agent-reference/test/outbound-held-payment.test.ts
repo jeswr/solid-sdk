@@ -7,7 +7,7 @@
 import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
+import type { ActionIntent, AnyMessage, AuthorisationDecision } from "../src/core/types.js";
 import { ruleSchema } from "../src/derive/rules.js";
 import type { ProofSystem } from "../src/derive/verifiers.js";
 import { type ContextItem, factProvenance, GateMemory } from "../src/gates/common.js";
@@ -15,6 +15,8 @@ import { type OutboundDeps, OutboundGate } from "../src/gates/outbound.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { PaymentAgreementNode } from "../src/model/payment.js";
+import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { mandateOf, signClaim } from "../src/scenarios/common.js";
 import { BASELINE } from "../src/suites/baseline.js";
@@ -39,6 +41,15 @@ const resolver = new TrustResolver({
   name: String,
   ownList: [{ party: bank, tasks: [target] }],
 });
+const listing = async (ownList: ConstructorParameters<typeof TrustResolver>[0]["ownList"]) =>
+  new TrustResolver({
+    principal: owner,
+    trust: await TrustStore.load({ version: 1, owner, keys: [], sourceAuthority: [] }),
+    name: String,
+    ownList,
+  });
+const unlisted = await listing([]);
+const blocking = await listing([{ party: bank, tasks: [target], block: true }]);
 const approval = { id: "urn:approval", decision: "approve" as const };
 const budget = { task, maxSteps: 4, maxActions: 2, actionWindowMs: 60_000 };
 const combinedApproval = {
@@ -187,7 +198,8 @@ function fixture(
       actionApprovalUnavailable,
       { rule, withApproval: false },
     );
-  return { gate, release, intent, decision, admit, asks, lastCheck };
+  const events = () => trace.events();
+  return { gate, release, intent, decision, admit, asks, lastCheck, events, memory };
 }
 
 it.each([
@@ -502,6 +514,162 @@ it.each([
   const intent = { ...f.intent, parameters: { ...f.intent.parameters, amount, currency } };
   const limit = { perAction, perPeriod: 2000, period: "calendar-month" as const, currency };
   expect(f.gate["paymentExceedsLimit"](intent, "urn:rule:spend", limit, now)).toBe(over);
+});
+
+// CORE-C-3a: a budget that no approval can raise stops the action, so no person is asked first.
+it.each([
+  true,
+  false,
+])("asks for a person's decision only when the action can still go (over budget: %s)", (over) => {
+  const f = fixture({
+    mandate: () =>
+      mandateOf("person", [
+        { type: "permission", action: "pay" as OdrlRule["action"], target },
+        { type: "permission", action: "use", target },
+      ])({ owner, actor, validFrom: now, validUntil }),
+    gate: { personDecisions: [{ action: "use", claims: [] }] as never },
+  });
+  const intent = { ...f.intent, action: "use" as const, parameters: {} };
+  const decision = {
+    ...f.decision,
+    action: intent,
+    actionDigest: actionDigest(intent),
+    outcome: "approval-required" as const,
+  };
+  expect(f.release(intent, decision, [], over)).toMatchObject(
+    over
+      ? { outcome: "stop", decision: { reason: "budget-exceeded" } }
+      : { outcome: "ask-principal" },
+  );
+  expect(f.asks()).toHaveLength(over ? 0 : 1);
+});
+
+/** An action that a person decides, with whatever approval rule and state the case needs. */
+function personDecides(
+  options: Partial<OutboundDeps> = {},
+  approvals?: { roles: string[]; count: number },
+) {
+  const use: OdrlRule = { type: "permission", action: "use", target };
+  const f = fixture({
+    ...options,
+    mandate: () =>
+      mandateOf("person", [use, { ...use, action: "pay" as OdrlRule["action"] }])({
+        owner,
+        actor,
+        validFrom: now,
+        validUntil,
+      }),
+    gate: { personDecisions: [{ action: "use", claims: [] }] as never, ...options.gate },
+  });
+  const intent = { ...f.intent, action: "use" as const, parameters: {} };
+  const decision = {
+    ...f.decision,
+    action: intent,
+    actionDigest: actionDigest(intent),
+    outcome: "approval-required" as const,
+  };
+  const release = (over: boolean) =>
+    f.gate.release(intent, decision, [], over, undefined, true, undefined, {
+      rule: { ...use, id: "urn:rule:use", ...(approvals && { approvals }) } as never,
+      withApproval: !!approvals,
+    });
+  return { ...f, intent, release };
+}
+
+// The first stop in the order of section 5.3 gives the reason, whatever else would stop it.
+it.each([
+  ["mismatch", "approval-mismatch"],
+  ["invalid", "not-authorised"],
+] as const)("stops for a %s approval before the budget that nobody can raise", (state, reason) => {
+  const f = personDecides(
+    { organisationApprovals: () => state },
+    { roles: ["urn:role:finance"], count: 1 },
+  );
+  expect(f.release(true)).toMatchObject({ outcome: "stop", decision: { reason } });
+  expect(f.lastCheck()).toMatchObject({ check: "limits-approval", verdict: "fail", reason });
+  expect(f.asks()).toEqual([]);
+});
+
+// RL-8 lets a person rely on a self-made statement, but not when the action stops anyway.
+it.each([
+  ["mismatch", false, "approval-mismatch"],
+  ["invalid", false, "not-authorised"],
+  ["missing", true, "budget-exceeded"],
+  ["missing", false, undefined],
+] as const)("asks about a self-made statement only past the approvals (%s, over budget %s)", (state, over, reason) => {
+  const f = personDecides(
+    {
+      organisationApprovals: () => state,
+      gate: { personMayRelyOn: ["skill"], actionClaims: [{ action: "use", claims: ["skill"] }] },
+    },
+    { roles: ["urn:role:finance"], count: 1 },
+  );
+  const statement = { id: "urn:test:skill", claimType: "skill", issuer: bank, subject: bank };
+  f.memory.relianceHolds[`${task}|${statement.id}`] = {
+    task,
+    statement,
+    digest: digestOf(statement),
+    reason: "method-not-accepted",
+  };
+  expect(f.release(over)).toMatchObject(
+    reason
+      ? { outcome: "stop", decision: { reason } }
+      : { outcome: "ask-principal", decision: { reason: "method-not-accepted" } },
+  );
+  expect(f.asks()).toHaveLength(reason ? 0 : 1);
+});
+
+it("names the first question of a combined one as the reason for the hold", () => {
+  const f = fixture({}, { limited: false });
+  // The mandate asks about the payment itself (P6), and the task budget needs an exception too.
+  const result = f.release(f.intent, { ...f.decision, outcome: "approval-required" }, [], budget);
+  expect(result).toMatchObject({
+    outcome: "ask-principal",
+    paymentBudget: budget,
+    decision: { outcome: "approval-required", reason: "approval-required" },
+  });
+  const first = result.verdicts.find(({ verdict }) => verdict === "ask-principal");
+  expect(first).toMatchObject({ check: "P6", reason: "approval-required" });
+  expect(f.events().filter((e) => e.kind === "decision")).toMatchObject([
+    { outcome: "ask-principal", reason: "approval-required" },
+  ]);
+  expect(f.asks()).toHaveLength(1);
+});
+
+it.each([
+  ["no own-list pin", { recipientPinned: () => false }, "source-unknown"],
+  ["no route to it", { gate: { resolver: unlisted } }, "lookup-failed"],
+  ["a block", { gate: { resolver: blocking } }, "not-authorised"],
+] as const)("stops an action with the recipient's own reason: %s", (_, options, reason) => {
+  const f = personDecides(options);
+  expect(f.release(false)).toMatchObject({ outcome: "stop", decision: { reason } });
+  expect(f.lastCheck()).toMatchObject({ check: "recipient", reason });
+  expect(f.events().at(-1)).toMatchObject({ kind: "decision", outcome: "stop", reason });
+});
+
+it.each([
+  [true, "lookup-failed"],
+  [false, "source-unknown"],
+])("stops a message with the recipient's own reason (pinned: %s)", (pinned, reason) => {
+  const f = fixture({ recipientPinned: () => pinned, gate: { resolver: unlisted } });
+  f.memory.rememberIdentifiers(task, ["urn:their:request"]);
+  const message = {
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:our:refusal",
+    conversation: task,
+    kind: "refuse",
+    from: { actor, onBehalfOf: owner },
+    to: { actor: "urn:bank:agent", party: bank },
+    createdAt: now,
+    expiresAt: validUntil,
+    body: { ref: "urn:their:request", reason: "not-authorised" },
+  } as AnyMessage;
+  expect(f.gate.checkMessage(message, { operation: target })).toMatchObject({
+    outcome: "stop",
+    reason,
+  });
+  expect(f.events().at(-1)).toMatchObject({ kind: "decision", outcome: "stop", reason });
 });
 
 const unavailable = "Action-level approval is unavailable for prose replies.";

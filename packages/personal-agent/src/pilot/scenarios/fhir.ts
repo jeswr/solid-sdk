@@ -9,8 +9,10 @@ import { DirectBus } from "../bindings/direct.js";
 import { newUrn } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
 import {
+  ACCESS_GRANT_CONDITION,
   AUTHZ_OP,
   AuthorisationServerHandler,
+  accessGrantCheck,
   CareBriefHandler,
   FHIR_MODEL,
   FHIR_SEARCH_OP,
@@ -117,14 +119,21 @@ export async function runFhir(clock: { now: () => Date; advance: (ms: number) =>
   const cbWrite = new CareBriefHandler(FHIR_WRITE_OP, { cvParty: CV_FHIR.party });
   const cb = await cast.runtime("carebrief", [cbAuth, cbSearch, cbWrite]);
   const auth = await cast.runtime("cv-auth", [authHandler]);
-  const fhir = await cast.runtime("cv-fhir", [
-    new ResourceServerHandler({
-      self: CV_FHIR.actor,
-      issuer: TOKEN_ISSUER,
-      revocations,
-      resources: syntheticResources(PATIENT_ID),
-    }),
-  ]);
+  const fhir = await cast.runtime(
+    "cv-fhir",
+    [
+      new ResourceServerHandler({
+        self: CV_FHIR.actor,
+        issuer: TOKEN_ISSUER,
+        revocations,
+        resources: syntheticResources(PATIENT_ID),
+      }),
+    ],
+    [],
+    undefined,
+    // The gate asks this again for each delivery, just before it goes out.
+    { disclosureChecks: { [ACCESS_GRANT_CONDITION]: accessGrantCheck(revocations) } },
+  );
   const birch = await cast.runtime("birch-auth", [
     new AuthorisationServerHandler({
       self: BIRCH.actor,
