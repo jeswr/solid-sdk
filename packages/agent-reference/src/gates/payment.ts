@@ -9,6 +9,7 @@ import { z } from "zod";
 import { minorUnits } from "../core/money.js";
 import { instantAtOrBefore, instantBefore } from "../core/schema.js";
 import type { ActionIntent } from "../core/types.js";
+import type { Configuration } from "../suites/registry.js";
 import type { AdmittedFact, GateMemory } from "./common.js";
 import { evaluateItemTerms } from "./quality.js";
 export const paymentSchema = z
@@ -47,6 +48,7 @@ export function paymentBinding(
   actor: string,
   recipientAllowed?: (task: string) => boolean,
   relyOnBinding?: (fact: AdmittedFact) => string | undefined,
+  configuration?: Configuration,
 ): string | undefined {
   const payment = paymentSchema.safeParse(intent.parameters);
   if (!payment.success) return "structured-form-required";
@@ -69,15 +71,22 @@ export function paymentBinding(
   for (const binding of bindings) {
     if (!binding.terms && binding.admittedPurpose !== intent.purpose)
       return "purpose-not-permitted";
-    const terms = evaluateItemTerms(binding.terms, {
-      agent: actor,
-      action: p.account === undefined ? "use" : "distribute",
-      target: binding.id,
-      purpose: intent.purpose,
-      recipient: intent.recipient,
-      at,
-      recipientAllowed,
-    });
+    const terms = evaluateItemTerms(
+      binding.terms,
+      {
+        admittedAt: binding.admittedAt,
+        forwarding: p.account !== undefined,
+        agent: actor,
+        action: p.account === undefined ? "use" : "distribute",
+        target: binding.id,
+        purpose: intent.purpose,
+        recipient: intent.recipient,
+        at,
+        recipientAllowed,
+      },
+      undefined,
+      configuration,
+    );
     if (terms.verdict !== "pass") return terms.reason ?? "purpose-not-permitted";
   }
   if (

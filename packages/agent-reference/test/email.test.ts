@@ -355,6 +355,22 @@ it("never interprets an acceptance or an instruction in prose as claims, command
     expect(bind.pendingApproval).toBeDefined();
   }
 });
+it("reports the byte limit for oversized prose from a pinned endpoint", async () => {
+  const f = await fixture();
+  expect(
+    await f.runtime.receiveEmail({ from: address, purpose, text: "x".repeat(32_769) }),
+  ).toEqual({
+    ok: false,
+    reason: "bounds-exceeded",
+  });
+  expect(f.recorder.events().findLast((event) => event.kind === "check")).toMatchObject({
+    check: "integrity",
+    verdict: "fail",
+    reason: "bounds-exceeded",
+    caption: expect.stringContaining("32768 bytes"),
+  });
+});
+
 it("rejects another endpoint, an expired pin and an unpinned send before any release", async () => {
   const f = await fixture();
   expect(

@@ -91,11 +91,16 @@ test.each([
       expect(() => create()).toThrow(/record mirror/);
       for (const directory of ["proposals", "admissions", "presented", "answers"])
         expect(existsSync(join(root, directory))).toBe(false);
-      expect(reads).toEqual(["hasRecordMirror"]);
+      expect(reads).toEqual(["assertHostAgreementSupport", "hasRecordMirror"]);
     } else {
       expect(create()).toBeInstanceOf(Adapter);
       // Startup also reconciles the ledger tail with the saved head (recoverRecord).
-      expect(reads).toEqual(["hasRecordMirror", "recoverRecord", "pendingApprovals"]);
+      expect(reads).toEqual([
+        "assertHostAgreementSupport",
+        "hasRecordMirror",
+        "recoverRecord",
+        "pendingApprovals",
+      ]);
     }
     expect(runtime).toHaveProperty("hasRecordMirror", configured);
   } finally {

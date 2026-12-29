@@ -296,6 +296,7 @@ export class Adapter {
       now?: () => Date;
     },
   ) {
+    options.runtime.assertHostAgreementSupport();
     if (recordMirror(options.runtime))
       throw new Error("The gate adapter cannot use a runtime with a record mirror");
     this.statuses = join(options.stateDir, "proposals");

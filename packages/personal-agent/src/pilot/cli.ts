@@ -63,7 +63,7 @@ import {
 } from "./policy-config.js";
 import { CONFIG_ED25519, CONFIG_P256 } from "./profile/configurations.js";
 import { type RoleInstance, roleById } from "./roles/index.js";
-import { AgentRuntime } from "./runtime/agent.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "./runtime/agent.js";
 import type { EffectAdapter } from "./runtime/operations.js";
 import {
   type InputFormat,
@@ -370,7 +370,7 @@ export async function openAgent(
       ...(issuerKey ? { issuerKey } : {}),
     });
     const trust = await TrustStore.load(stored.trust);
-    const rt = await AgentRuntime.create({
+    const runtimeOptions: AgentRuntimeOptions = {
       identity: {
         actor: identity.actor,
         party: identity.party,
@@ -410,7 +410,9 @@ export async function openAgent(
         ...(identity.email ? [{ id: "email-mime/0.1", endpoint: `mailto:${identity.email}` }] : []),
         ...(options.extraBindings ?? []),
       ],
-    });
+    };
+    AgentRuntime.assertHostAgreementSupport(runtimeOptions.gates);
+    const rt = await AgentRuntime.create(runtimeOptions);
     created = rt;
     const mandate = rt.mandateStatus();
     if (!mandate.loaded && /not a valid IRI/.test(mandate.failure ?? "")) {

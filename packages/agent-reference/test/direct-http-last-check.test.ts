@@ -177,6 +177,36 @@ it.each([
   }
 });
 
+it("writes the HTTP reply in the same turn as the last check", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  let afterCheck = false;
+  const transmit = rt.transmit.bind(rt);
+  vi.spyOn(rt, "transmit").mockImplementation((req, io) =>
+    transmit(req, {
+      ...io,
+      send: (out, lastCheck) =>
+        io.send(out, () => {
+          lastCheck();
+          queueMicrotask(() => {
+            afterCheck = true;
+          });
+        }),
+    }),
+  );
+  const write = vi.fn(() => expect(afterCheck).toBe(false));
+  try {
+    const request = directHttpRequest(carriageBytes(await f.signed(1)));
+    const binding = new DirectHttpBinding(rt);
+    const response = await binding.handleBody(request, async () => request.body, 1000, write);
+    expect(response.status).toBe(200);
+    expect(write).toHaveBeenCalledExactlyOnceWith(response);
+    await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "sent" }]));
+  } finally {
+    rt.close();
+  }
+});
+
 function deferred() {
   let resolve = () => {};
   const promise = new Promise<void>((done) => {

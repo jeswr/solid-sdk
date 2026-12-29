@@ -56,7 +56,7 @@ export class DirectHttpTransmissionError extends Error {
 
   constructor(result: TransmitResult) {
     const detail = "detail" in result ? result.detail : "Message already sent; nothing sent again";
-    const reason = result.status === "refused" ? result.reason : undefined;
+    const reason = "reason" in result ? result.reason : undefined;
     super(`Direct HTTP transmission ${reason ?? result.status}: ${detail}`);
     this.status = result.status;
     this.reason = reason;
@@ -200,6 +200,7 @@ export class DirectHttpBinding {
     head: RequestHead,
     read: (length: number, signal: AbortSignal) => Promise<Uint8Array>,
     remainingMs = this.deadlineMs,
+    write?: (response: DirectHttpResponse) => void,
   ): Promise<DirectHttpResponse> {
     if (remainingMs <= 0) return empty(408);
     const frame = requestFrame(head, this.maxEnvelopeBytes);
@@ -244,7 +245,8 @@ export class DirectHttpBinding {
           body: new Uint8Array(message.bytes),
         };
       };
-      // Resolve at the response write; recording continues afterwards and owns its errors.
+      // Socket carriage writes in the dispatch fence's own turn. Materialized
+      // carriage hands the checked response back to its caller there.
       return await new Promise<DirectHttpResponse>((resolve, reject) => {
         void respondWithReplies(
           this.runtime,
@@ -267,10 +269,11 @@ export class DirectHttpBinding {
             },
           ],
           (included) => {
-            const response = included[0];
-            resolve(
-              response && response.body.byteLength <= this.maxEnvelopeBytes ? response : empty(202),
-            );
+            const reply = included[0];
+            const response =
+              reply && reply.body.byteLength <= this.maxEnvelopeBytes ? reply : empty(202);
+            write?.(response);
+            resolve(response);
           },
         ).catch(reject);
       });
@@ -478,15 +481,21 @@ async function listen(
     req.on("error", () => {
       /* The ensuing close aborts the read. */
     });
+    let written = false;
+    const write = (response: DirectHttpResponse) => {
+      if (res.destroyed) throw new Error("The response connection closed before dispatch");
+      written = true;
+      res
+        .writeHead(response.status, { ...response.headers, connection: "close" })
+        .end(response.body);
+    };
     const response = await binding.handleBody(
       { method: req.method ?? "", path: req.url ?? "", headers: req.headersDistinct },
       (length, signal) => readBody(req, length, signal),
       pending ? pending.expires - performance.now() : deadlineMs,
+      write,
     );
-    if (!res.destroyed)
-      res
-        .writeHead(response.status, { ...response.headers, connection: "close" })
-        .end(response.body);
+    if (!written && !res.destroyed) write(response);
   };
   const headerTimeoutMs = Math.min(deadlineMs, MAX_HEADER_MS);
   const server = createServer(

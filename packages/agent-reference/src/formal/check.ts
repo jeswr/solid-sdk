@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
-import { type OutlineEntry, recordWait } from "../trace/types.ts";
+import { recordWait } from "../trace/record-wait.ts";
+import type { OutlineEntry } from "../trace/types.js";
 import type { Conditions, DecisionRule, Direction, Gate, ProseClause, Semantics } from "./load.js";
 
 /** One verdict. Curability and approval belong to the verdict, not to the evaluation. */

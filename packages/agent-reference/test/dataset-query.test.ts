@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29m)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29l)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-29k)
@@ -26,6 +27,7 @@ import { loadCase, loadScenario, readCaseGraph } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
+import { deletionDuties, evaluateItemTerms } from "../src/gates/quality.js";
 import {
   DATASET_QUERY_OPERATION,
   DATASET_QUERY_TYP,
@@ -44,6 +46,7 @@ import { FictionalOriginDirectory } from "../src/standins/origin-hosted.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, MemoryStateStore, type StateStore } from "../src/store/state.js";
 import { OriginHostedVerifier } from "../src/suites/authenticity-origin.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { controlsFixture, principal } from "./helpers/runtime-controls.js";
@@ -556,6 +559,34 @@ async function subjectFixture(
   const consentDigest = digestOf(payload(await consent()));
   return { ...f, protocol, consent, declaration, query, consentDigest };
 }
+
+it.each([
+  "0.1",
+  "0.2",
+])("keeps the private terms finding for a refused subject query under %s", async (version) => {
+  const f = await subjectFixture();
+  const grant = await f.service.issueSubjectGrant(await f.declaration());
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    configuration: {
+      ...BASELINE,
+      versions: { "usage-control": version },
+      vocabularies: ["https://answerableagents.org/ns/vocab/uses/0.1"],
+    },
+  });
+  const result = await f.query({ grant }, service);
+  if (version === "0.1") expect(result.ok).toBe(true);
+  else {
+    expect(result).toEqual(ruleNotAccepted);
+    expect(f.options.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "subject-query-consent",
+        reason: "unsupported-term",
+        publicReason: "rule-not-accepted",
+      }),
+    );
+  }
+});
 
 it("answers a subject query with a signed subject, consent, grant and terms", async () => {
   const f = await subjectFixture();
@@ -3437,3 +3468,234 @@ function required<T>(value: T | undefined | null): T {
     throw new Error("required capability value is missing");
   return value;
 }
+
+// AUTHORED-BY OpenAI Codex GPT-6
+it.each([
+  "derive",
+  "use",
+] as const)("counts answers for a %s consent, independently of aggregate size", async (action) => {
+  const f = await subjectFixture();
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    configuration: {
+      ...BASELINE,
+      versions: { "usage-control": "0.2" },
+      vocabularies: ["uses", "purposes"].map(
+        (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+      ),
+    },
+  });
+  const permission = {
+    type: "permission",
+    action,
+    constraints: [
+      { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
+      { leftOperand: "count", operator: "lteq", rightOperand: 1 },
+      { leftOperand: "dateTime", operator: "lteq", rightOperand: expiry },
+    ],
+  };
+  const consent = await f.consent({
+    purpose,
+    maxAnswers: 2,
+    terms: {
+      policy: {
+        ...terms.policy,
+        permissions:
+          action === "derive"
+            ? [
+                permission,
+                {
+                  type: "permission",
+                  action: "aggregate",
+                  constraints: [permission.constraints[0]],
+                },
+              ]
+            : [permission],
+      },
+    },
+  });
+  const grant = await service.issueSubjectGrant(
+    await f.declaration({ purpose, consent, relatedQueryCap: 2 }),
+  );
+  expect((await f.query({ grant, purpose }, service)).ok).toBe(true);
+  expect((await f.query({ grant, purpose }, service)).ok).toBe(false);
+  expect(
+    f.options.ledger
+      .entries()
+      .some(
+        ({ record }) =>
+          record.type === "subject-query-consent" && record.reason === "indeterminate-policy",
+      ),
+  ).toBe(true);
+});
+
+it.each([
+  "derive",
+  "use",
+  "aggregate",
+])("refuses a subject's count rule with a prohibition of %s", async (action) => {
+  const f = await subjectFixture();
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const service = new LocalDatasetHolder({
+    ...f.options,
+    configuration: {
+      ...BASELINE,
+      versions: { "usage-control": "0.2" },
+      vocabularies: ["uses", "purposes"].map(
+        (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+      ),
+    },
+  });
+  const consent = await f.consent({
+    purpose,
+    terms: {
+      policy: {
+        ...terms.policy,
+        permissions: [
+          {
+            type: "permission",
+            action: "use",
+            constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: purpose }],
+          },
+        ],
+        prohibitions: [{ type: "prohibition", action }],
+      },
+    },
+  });
+  await expect(
+    service.issueSubjectGrant(await f.declaration({ purpose, consent })),
+  ).rejects.toThrow("consent is not accepted");
+});
+
+// AUTHORED-BY Codex GPT-6.2 Sol
+it("requires aggregate permission and gives the reader a count-free, purpose-bound answer", async () => {
+  const base = await subjectFixture();
+  const row = required(base.options.rows.find((entry) => entry.person === person(0)));
+  const f = await subjectFixture(
+    undefined,
+    Array.from({ length: 10 }, () => structuredClone(row)),
+  );
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const service = new LocalDatasetHolder({ ...f.options, configuration });
+  const permission = (action: string) => ({
+    type: "permission",
+    action,
+    constraints: [
+      { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
+      { leftOperand: "count", operator: "eq", rightOperand: action === "aggregate" ? 10 : 1 },
+    ],
+  });
+  const issue = async (actions: string[]) =>
+    service.issueSubjectGrant(
+      await f.declaration({
+        purpose,
+        consent: await f.consent({
+          purpose,
+          terms: { policy: { ...terms.policy, permissions: actions.map(permission) } },
+        }),
+      }),
+    );
+  await expect(issue(["derive"])).rejects.toThrow("consent is not accepted");
+  const grant = await issue(["derive", "aggregate"]);
+  const answer = await f.query({ grant, purpose }, service);
+  if (!answer.ok) throw new Error("No answer");
+  const statement = payload(answer.jws);
+  expect(statement.terms.policy.permissions).toMatchObject([
+    {
+      action: "use",
+      constraints: [
+        { leftOperand: "purpose", rightOperand: purpose },
+        { leftOperand: "dateTime", rightOperand: expiry },
+      ],
+    },
+  ]);
+  expect(JSON.stringify(statement.terms)).not.toContain("count");
+  const use = {
+    agent: "urn:reader:actor",
+    party: "urn:reader",
+    action: "use" as const,
+    target: statement.id,
+    purpose,
+    at: f.options.now(),
+  };
+  const check = (need: Parameters<typeof evaluateItemTerms>[1]) =>
+    evaluateItemTerms(statement.terms, need, undefined, configuration).verdict;
+  expect(check(use)).toBe("pass");
+  expect(check({ ...use, party: "urn:other" })).not.toBe("pass");
+  expect(check({ ...use, at: "2027-01-01T00:00:00Z" })).not.toBe("pass");
+  expect(check({ ...use, action: "distribute", recipient: "urn:other" })).not.toBe("pass");
+});
+
+it("applies subject-targeted permissions and deletion to the reader's answer", async () => {
+  const f = await subjectFixture();
+  const target = person(0);
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const service = new LocalDatasetHolder({ ...f.options, configuration });
+  const consent = await f.consent({
+    purpose,
+    terms: {
+      policy: {
+        ...terms.policy,
+        permissions: terms.policy.permissions.map((rule) => ({
+          ...rule,
+          target,
+          constraints: rule.constraints.map((c) => ({ ...c, rightOperand: purpose })),
+        })),
+        obligations: [
+          {
+            action: "delete",
+            target,
+            constraints: [
+              {
+                leftOperand: "elapsedTime",
+                operator: "lteq",
+                rightOperand: "P5D",
+                datatype: "http://www.w3.org/2001/XMLSchema#duration",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  const grant = await service.issueSubjectGrant(await f.declaration({ consent, purpose }));
+  const answer = await f.query({ grant, purpose }, service);
+  if (!answer.ok) throw new Error("No answer");
+  const statement = payload(answer.jws);
+  expect(statement.terms.policy.permissions[0].target).toBeUndefined();
+  expect(statement.terms.policy.obligations[0].target).toBeUndefined();
+  expect([...deletionDuties(statement.terms, statement.id, f.options.now())]).toMatchObject([
+    { due: new Date(Date.parse(f.options.now()) + 5 * 86400000).toISOString() },
+  ]);
+  expect(
+    evaluateItemTerms(
+      statement.terms,
+      {
+        agent: "urn:reader:actor",
+        party: "urn:reader",
+        action: "use",
+        target: statement.id,
+        purpose,
+        at: f.options.now(),
+        admittedAt: f.options.now(),
+      },
+      undefined,
+      configuration,
+    ).verdict,
+  ).toBe("pass");
+});

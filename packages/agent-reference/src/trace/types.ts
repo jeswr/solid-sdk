@@ -7,9 +7,10 @@
  * of the architecture. The gates and the runtime emit these events themselves; a scenario
  * driver never writes agent events. Ids follow the explorer model (model.json 0.2).
  */
-import { contextReasonOf, type JsonObject } from "../core/types.ts";
+import { contextReasonOf, type JsonObject } from "../core/types.js";
 import type { LayerId, SuiteId } from "../suites/registry.js";
 
+export { recordWait } from "./record-wait.js";
 export { contextReasonOf };
 
 export const TRACE_SCHEMA = "agent-trace/0.1" as const;
@@ -277,10 +278,6 @@ export const OUTLINE_KINDS: readonly EventKind[] = [
   "message-out",
   "ask-principal",
 ];
-
-/** The end of an evaluation whose action waited for the record: it has no decision (CORE-OUT-9a). */
-export const recordWait = (event: Pick<OutlineEntry, "part" | "kind" | "reason">): boolean =>
-  event.part === "record" && event.kind === "record" && event.reason === "record-unavailable";
 
 /** The expected outline of a trace: every check, decision, message and ask-principal event (CF-7). */
 export function outlineOf(trace: Pick<TraceFile, "events">): OutlineEntry[] {

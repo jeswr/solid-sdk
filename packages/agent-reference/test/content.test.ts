@@ -177,6 +177,28 @@ describe("UNS context and text", () => {
     }
   });
 
+  it("keeps the 0.2 item ruling for a prohibition in prose and email", () => {
+    const configuration = {
+      ...BASELINE,
+      versions: { "usage-control": "0.2" },
+      vocabularies: ["uses", "purposes"].map(
+        (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+      ),
+    };
+    const { gate, memory } = fixture(true, PURPOSE, { configuration }, terms);
+    storeBalance(memory, "SECRET-1234");
+    const text = "Reference: secret-1234";
+    const result = gate.checkMessage(receipt(text), { operation: OP.id, approved: true });
+    expect(result).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
+    expect(gate.checkEmailContext(result.intent, text, true)).toContainEqual(
+      expect.objectContaining({
+        check: "data-terms",
+        verdict: "fail",
+        reason: "terms-not-acceptable",
+      }),
+    );
+  });
+
   it.each(prohibitionPairs)("reports $reason across repeated items in either order", ({
     reason,
     orders,

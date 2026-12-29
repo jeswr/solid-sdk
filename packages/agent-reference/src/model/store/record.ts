@@ -292,6 +292,9 @@ const formerlyUntypedPayloads = {
       conversation: iri("conversation", true),
       count: field("integer", "rejectionCount", true),
       dropped: field("integer", "rejectionDropped", true),
+      firstAt: field("time", "rejectionFirstAt", true),
+      lastAt: field("time", "rejectionLastAt", true),
+      sizeCount: field("integer", "rejectionSizeCount", true),
       refusals: field("value", "rejectionRefusals", true),
       at,
     },
@@ -324,6 +327,7 @@ const formerlyUntypedPayloads = {
       id: iri("recordIdentifier", true),
       // Older rows do not name the action.
       actionDigest: text("actionDigest", true),
+      signer: iri("approvalSigner", true),
       reason: { ...reason, optional: false },
       at,
       conversation: iri("conversation", true),
@@ -352,7 +356,74 @@ const formerlyUntypedPayloads = {
   },
 } satisfies Readonly<Record<string, PayloadSpec>>;
 
+const changeFields = {
+  agreement: iri("agreement"),
+  conversation: iri("conversation"),
+  acceptDigest: text("acceptDigest"),
+  replaces: list("replacedTerms"),
+  replacedConversations: list("replacedConversations", true),
+  nothingFurtherDue: field("boolean", "nothingFurtherDue", true),
+};
+
+const itemDeletion: PayloadSpec = {
+  className: "ItemDeletionDutyRecord",
+  fields: {
+    id: text("deletionWork"),
+    kind: text("deletionKind"),
+    source: text("deletionDuty"),
+    items: list("deletedItems"),
+    itemDigests: list("deletionDigests"),
+    due: field("time", "deletionDue"),
+    status: text("deletionStatus"),
+    missedAt: field("time", "deletionMissedAt", true),
+    at,
+  },
+};
+
 const payloads: Readonly<Record<string, PayloadSpec>> = {
+  "duty-created": itemDeletion,
+  "duty-cancelled": itemDeletion,
+  "duty-missed": itemDeletion,
+  "duty-discharged": itemDeletion,
+  agreement: {
+    className: "AgreementRecord",
+    fields: {
+      id: iri("recordIdentifier"),
+      conversation: iri("conversation"),
+      operation: open("operation"),
+      offer: iri("offer"),
+      acceptance: iri("acceptance"),
+      termsDigest: text("termsDigest"),
+      terms: open("terms"),
+      selection: open("selection", true),
+      offeror: open("offeror"),
+      acceptor: open("acceptor"),
+      formedAt: field("time", "formedAt"),
+      commitmentsVersion: text("commitmentsVersion"),
+      expiresAt: field("time", "expiresAt", true),
+    },
+  },
+  "agreement-pending": {
+    className: "AgreementPendingRecord",
+    fields: changeFields,
+  },
+  "agreement-settled": {
+    className: "AgreementSettledRecord",
+    fields: { ...changeFields, effectiveAt: field("time", "effectiveAt") },
+  },
+  "agreement-condition-terms": {
+    className: "AgreementConditionTermsRecord",
+    fields: {
+      agreement: iri("agreement"),
+      claim: text("recordClaim", true),
+      reason,
+      verdict: text("recordVerdict"),
+    },
+  },
+  "query-refusal": {
+    className: "QueryRefusalRecord",
+    fields: { gateRun: gateAttribution.gateRun, reason, publicReason: text("publicReason") },
+  },
   "agreement-voided": {
     className: "AgreementVoidedRecord",
     fields: {
@@ -576,7 +647,10 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
 };
 
 export const REQUIRED_TYPED_RECORDS: ReadonlyMap<string, string> = new Map(
-  Object.entries(payloads).map(([type, spec]) => [type, classIri(spec)]),
+  // Unversioned formations keep their original encoding.
+  Object.entries(payloads)
+    .filter(([type, spec]) => type !== "agreement" && spec !== itemDeletion)
+    .map(([type, spec]) => [type, classIri(spec)]),
 );
 
 function setTerm(node: RdfNode, predicate: string, value: Term): void {
@@ -830,10 +904,16 @@ function recordPayload(
 ): RecordPayloadNode {
   assertJsonBounds(record, STORE_LIMITS);
   if (typeof record.type !== "string") throw new TypeError("Expected a record type");
-  if (!legacyUntyped && REQUIRED_TYPED_RECORDS.has(record.type)) {
+  const typed =
+    record.type === "agreement" && record.commitmentsVersion === "0.2"
+      ? classIri(payloads.agreement!)
+      : payloads[record.type] === itemDeletion && record.itemDigests
+        ? classIri(itemDeletion)
+        : REQUIRED_TYPED_RECORDS.get(record.type);
+  if (!legacyUntyped && typed) {
     const node = new RecordPayloadNode(id, new IndexedStore(), "store/" + record.type);
     try {
-      node.types.add(REQUIRED_TYPED_RECORDS.get(record.type)!);
+      node.types.add(typed);
       node.writeObject(record);
       const decoded = node.toObject();
       if (digestOf(decoded) === digestOf(record)) {
@@ -923,6 +1003,7 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     legacyUntyped =
       type === "untyped" &&
       (Object.hasOwn(formerlyUntypedPayloads, recordType) ||
+        (recordType === "agreement" && record.commitmentsVersion === "0.2") ||
         ((recordType === "gate-check" || recordType === "gate-decision") &&
           Object.hasOwn(record, "conversation")) ||
         (recordType === "approval" && Object.hasOwn(record, "late")));

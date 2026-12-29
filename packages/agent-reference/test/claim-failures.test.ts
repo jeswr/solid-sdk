@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 8)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 7)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
@@ -22,6 +23,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import type { Scenario } from "../src/engine/schema.js";
+import type { ItemTerms } from "../src/gates/common.js";
 import {
   type ContextItem,
   factProvenance,
@@ -31,6 +33,7 @@ import {
 } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
 import { OutboundGate } from "../src/gates/outbound.js";
+import { evaluateItemTerms } from "../src/gates/quality.js";
 import { JOINT_INPUT_ATTESTATION } from "../src/mechanisms/joint-attestation.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -43,6 +46,7 @@ import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { presentFederation } from "../src/standins/federation.js";
 import { issueAgentRating } from "../src/standins/reputation.js";
 import { emptyState } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { PresentedFederationResolver } from "../src/suites/trust-federation.js";
 import { ReputationResolver } from "../src/suites/trust-reputation.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
@@ -242,34 +246,299 @@ async function messageAdmission(
   f: Awaited<ReturnType<typeof fixture>>,
   evidence: string[],
   input: JsonObject = {},
+  delivery = false,
+  purpose = PURPOSE,
+  holder?: JsonObject,
+  sender?: string,
 ) {
+  const agreement = "urn:test:request";
+  const operation = { id: OP, version: "1" };
+  const agreementBasis = { kind: "agreement" as const, agreement };
   const message = MessageNode.toNode({
     profile: PILOT_PROFILE,
     configuration: CONFIG_ED25519,
     id: "urn:test:message",
     conversation: "urn:test:conversation",
-    kind: "invoke",
     from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
     to: { actor: "urn:test:receiver-agent" },
     createdAt: AT,
     expiresAt: "2026-11-13T10:00:00.000Z",
-    body: {
-      operation: { id: OP, version: "1" },
-      input,
-      basis: { kind: "public" },
-      purpose: PURPOSE,
-    },
-    evidence: evidence.map((value) => ({ role: "credential", format: "jws-compact", value })),
+    ...(delivery
+      ? {
+          kind: "deliver" as const,
+          body: {
+            ref: agreement,
+            operation,
+            basis: agreementBasis,
+            output: {},
+          },
+        }
+      : {
+          kind: "invoke" as const,
+          body: {
+            operation: { id: OP, version: "1" },
+            input,
+            basis: { kind: "public" as const },
+            purpose,
+          },
+        }),
+    evidence: evidence.map((value) => ({
+      role: "credential",
+      format: "jws-compact",
+      value,
+      ...(holder && { terms: holder }),
+    })),
   }).live;
-  const conversation = openConversation({
+  const open = openConversation({
     id: message.conversation,
-    role: "responder",
+    role: delivery ? "initiator" : "responder",
     peer: { actor: "urn:test:subject-agent" },
     at: AT,
   });
+  // complete() receives the candidate after the delivery transition has been checked.
+  const conversation = delivery
+    ? {
+        ...open,
+        phase: "agreed" as const,
+        agreement,
+        requests: {
+          [agreement]: {
+            operation,
+            basis: agreementBasis,
+            by: "self" as const,
+            delivered: true,
+            delivery: message.id,
+          },
+        },
+      }
+    : open;
   if (evidence.length) expect(message.evidence?.[0]?.value).toBe(evidence[0]);
-  return f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  const arrival = f.inbound.arrive({}, undefined, message);
+  if (sender)
+    arrival.passIntegrity({
+      ok: true,
+      message,
+      signedBy: { subject: message.from.actor!, party: sender, alg: f.key.alg, kid: f.key.kid },
+      verification: {
+        type: "verification",
+        protectedObject: digestOf(message),
+        property: "integrity-and-key-attribution",
+        mechanism: "jws",
+        verifier: "urn:test:receiver-agent",
+        at: AT,
+        outcome: "valid",
+        limitations: [],
+      },
+    });
+  return arrival.complete(conversation, message);
 }
+
+const marketing = "https://answerableagents.org/ns/purpose/marketing";
+const odrl = {
+  ...BASELINE,
+  id: "urn:test:configuration/0.2",
+  versions: { "usage-control": "0.2" },
+  vocabularies: ["uses", "purposes"].map(
+    (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+  ),
+};
+const permitUse = { type: "permission", action: "use" };
+const restricted = {
+  ...permitUse,
+  constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: marketing }],
+};
+const offered = { policy: { id: "urn:test:terms", permissions: [restricted] } };
+
+it.each([
+  [
+    "absent purpose",
+    offered,
+    "indeterminate",
+    "missing-context",
+    "evidence-missing",
+    "missing-context",
+  ],
+  [
+    "unreadable duty",
+    { policy: { ...offered.policy, permissions: [permitUse], obligations: [{ action: "train" }] } },
+    "indeterminate",
+    "unsupported-term",
+    "unsupported-term",
+    "unsupported-term",
+  ],
+  [
+    "one day to delete",
+    {
+      policy: {
+        ...offered.policy,
+        permissions: [permitUse],
+        obligations: [
+          {
+            id: "urn:test:deletion",
+            action: "delete",
+            constraints: [
+              {
+                leftOperand: "elapsedTime",
+                operator: "lteq",
+                rightOperand: "P1D",
+                datatype: "http://www.w3.org/2001/XMLSchema#duration",
+              },
+            ],
+          },
+        ],
+      },
+    },
+    "fail",
+    "terms-not-acceptable",
+    "evidence-missing",
+    "unsupported-term",
+  ],
+  [
+    "prohibition",
+    {
+      policy: {
+        ...offered.policy,
+        permissions: [permitUse],
+        prohibitions: [{ type: "prohibition", action: "use" }],
+      },
+    },
+    "fail",
+    "terms-not-acceptable",
+    "evidence-missing",
+    "prohibited",
+  ],
+  [
+    "no applicable permission",
+    { policy: { ...offered.policy, permissions: [{ ...permitUse, target: "urn:test:other" }] } },
+    "indeterminate",
+    "indeterminate-policy",
+    "evidence-missing",
+    "purpose-not-permitted",
+  ],
+] as const)("checks a delivery with %s under both profiles", async (label, terms, verdict, reason, reply, legacy) => {
+  for (const configuration of [odrl, BASELINE]) {
+    const f = await fixture();
+    Object.assign(f.gate, { configuration });
+    f.agreed.terms = { retentionDays: 7 };
+    const result = await messageAdmission(
+      f,
+      [await signClaim(f.key, { ...f.claim, terms })],
+      {},
+      true,
+    );
+    const expected = configuration === odrl ? reason : legacy;
+    const code =
+      configuration === odrl ? reply : legacy === "unsupported-term" ? legacy : "evidence-missing";
+    expect(f.memory.facts.has(String(f.claim.id))).toBe(false);
+    expect(f.memory.refusals[`statement:${f.claim.id}`]).toBe(expected);
+    const event = f.recorder.events().find((e) => e.check === "terms");
+    expect(event).toMatchObject({
+      reason: expected,
+      verdict:
+        configuration === odrl
+          ? verdict
+          : legacy === "unsupported-term" || legacy === "missing-context"
+            ? "indeterminate"
+            : "fail",
+    });
+    if (label === "one day to delete" && configuration === odrl)
+      expect(event?.caption).toContain("urn:test:deletion");
+    expect(result).toMatchObject({ ok: false, reason: code });
+    if (code === "evidence-missing")
+      expect(result).toMatchObject({
+        askMore: true,
+        detail: expect.stringContaining("assessment"),
+      });
+  }
+});
+
+it.each([
+  odrl,
+  BASELINE,
+])("refuses a request whose offered uses exceed the principal's policy under $id", async (configuration) => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration, termsAcceptance: { purposes: [PURPOSE] } });
+  const result = await messageAdmission(f, [], { terms: offered }, false, marketing);
+  expect(result).toMatchObject({ ok: false, reason: "terms-not-acceptable" });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({ check: "terms", verdict: "fail", reason: "terms-not-acceptable" }),
+  );
+});
+
+it.each([
+  odrl,
+  BASELINE,
+])("preserves the request-level reason for a permission that does not apply under $id", async (configuration) => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration });
+  const terms = {
+    policy: { ...offered.policy, permissions: [{ ...permitUse, target: "urn:test:unrelated" }] },
+  };
+  const result = await messageAdmission(
+    f,
+    [await signClaim(f.key, f.claim)],
+    { terms },
+    false,
+    marketing,
+  );
+  if (configuration === odrl) {
+    expect(result).toMatchObject({ ok: false, reason: "indeterminate-policy" });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({
+        check: "terms",
+        verdict: "indeterminate",
+        reason: "indeterminate-policy",
+      }),
+    );
+  } else {
+    expect(result).toMatchObject({ ok: true });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({ check: "terms", verdict: "pass", reason: "terms-acceptable" }),
+    );
+  }
+});
+
+it("keeps a missing operand or a matching prohibition on a legacy request's terms", async () => {
+  const prohibition = { type: "prohibition", action: "use" };
+  const needsRecipient = {
+    ...prohibition,
+    constraints: [{ leftOperand: "recipient", operator: "eq", rightOperand: "urn:test:recipient" }],
+  };
+  for (const confirmed of [false, true]) {
+    const f = await fixture();
+    Object.assign(f.gate, { configuration: BASELINE });
+    const terms = {
+      policy: {
+        ...offered.policy,
+        permissions: [permitUse],
+        prohibitions: confirmed ? [needsRecipient, prohibition] : [needsRecipient],
+      },
+    };
+    const reason = confirmed ? "prohibited" : "missing-context";
+    expect(await messageAdmission(f, [], { terms })).toMatchObject({ ok: false, reason });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({
+        check: "terms",
+        verdict: confirmed ? "fail" : "indeterminate",
+        reason,
+      }),
+    );
+  }
+});
+
+it("keeps a request's unknown purpose private finding and reply code distinct from a refusal of known terms", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const result = await messageAdmission(f, [], { terms: offered });
+  expect(result).toMatchObject({ ok: false, reason: "unsupported-term" });
+  expect(f.recorder.events()).toContainEqual(
+    expect.objectContaining({
+      check: "terms",
+      verdict: "indeterminate",
+      reason: "unsupported-term",
+    }),
+  );
+});
 
 it("checks evidence-bearing deliveries and leaves discovery, negotiation and closure kinds outside operation coverage", async () => {
   for (const kind of [
@@ -3288,3 +3557,678 @@ it("holds the insurer's core at the coverage check until a structured estimate a
     events.some((e) => e.agent === challenge.agent && e.part === "core" && e.seq > admitted.seq),
   ).toBe(true);
 }, 120_000);
+
+it("checks each copy but only an unattached source delivery can replace the first terms", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const terms = { policy: { id: "urn:test:source", permissions: [permitUse] } };
+  const signed = await signClaim(f.key, { ...f.claim, terms });
+  const arrive = (sender: string, holder?: JsonObject) =>
+    messageAdmission(f, [signed], {}, false, marketing, holder, sender);
+  const kept = () => f.memory.facts.get(String(f.claim.id))!;
+  const first = "urn:test:holder:first";
+  const second = "urn:test:holder:second";
+  await arrive(first, offered);
+  const initial = kept().terms;
+  expect(initial?.inherited).toHaveLength(2);
+  f.setNow("2026-11-14T09:00:00.000Z");
+  for (const sender of [second, first, second, first]) {
+    await arrive(sender, sender === first ? offered : terms);
+    expect(kept().terms).toEqual(initial);
+    expect(kept().admittedAt).toBe(AT);
+  }
+  await arrive(ISSUER, terms);
+  expect(kept().terms).toEqual(initial);
+  await arrive(ISSUER);
+  expect(kept().terms).toEqual(terms);
+  await arrive(first, offered);
+  expect(kept().terms).toEqual(terms);
+  expect(kept().admittedAt).toBe("2026-11-14T09:00:00.000Z");
+  const denied = {
+    policy: { ...terms.policy, prohibitions: [{ type: "prohibition", action: "use" }] },
+  };
+  expect(await arrive(second, denied)).toMatchObject({ ok: true });
+  expect(f.memory.refusals[`statement:${f.claim.id}`]).toBe("terms-not-acceptable");
+  expect(kept().terms).toEqual(terms);
+  const unreadable = {
+    policy: { ...terms.policy, permissions: [{ ...permitUse, action: "write" }] },
+  };
+  expect(await arrive(second, unreadable)).toMatchObject({ ok: false, reason: "unsupported-term" });
+  expect(kept().terms).toEqual(terms);
+});
+
+it("retains both the source and holder deadlines across a restart and onward sharing", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const time = {
+    operator: "lteq",
+    datatype: "http://www.w3.org/2001/XMLSchema#duration",
+    leftOperand: "elapsedTime",
+    rightOperand: "P90D",
+  };
+  const policy = {
+    id: "urn:test:terms",
+    permissions: [permitUse, { type: "permission", action: "distribute" }],
+  };
+  const terms = { policy: { ...policy, obligations: [{ action: "delete", constraints: [time] }] } };
+  const deadline = "2027-02-11T09:00:00.000Z";
+  const holder = {
+    policy: {
+      ...policy,
+      obligations: [
+        {
+          action: "delete",
+          constraints: [
+            {
+              ...time,
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+              leftOperand: "dateTime",
+              rightOperand: deadline,
+            },
+          ],
+        },
+      ],
+    },
+  };
+  const signed = await signClaim(f.key, { ...f.claim, terms });
+  f.setNow("2026-11-23T09:00:00.000Z");
+  await messageAdmission(f, [signed], {}, false, marketing, holder);
+  const fact = f.memory.facts.get(String(f.claim.id))!;
+  expect(fact.terms?.inherited?.map((i) => i.terms)).toEqual([terms, holder]);
+  const check = (days: number) =>
+    evaluateItemTerms(
+      fact.terms,
+      {
+        agent: "urn:test:receiver-agent",
+        target: fact.id,
+        action: "use",
+        admittedAt: fact.admittedAt,
+        at: fact.admittedAt!,
+        retentionDays: days,
+      },
+      undefined,
+      odrl,
+    );
+  expect(check(80).verdict).toBe("pass");
+  expect(check(81).verdict).toBe("fail");
+  expect(check(90).verdict).toBe("fail");
+  const next = f.outbound.attachHolderTerms([
+    { role: "credential", format: "jws-compact", value: signed },
+  ])[0]!;
+  expect(next.value).toBe(signed);
+  expect(next.terms).toMatchObject({
+    inherited: [
+      {
+        terms: {
+          policy: {
+            obligations: [{ constraints: [{ rightOperand: "2027-02-21T09:00:00.000Z" }] }],
+          },
+        },
+      },
+      { terms: holder },
+    ],
+  });
+  const receiver = await fixture();
+  Object.assign(receiver.gate, { configuration: odrl });
+  receiver.setNow("2026-12-03T09:00:00.000Z");
+  await messageAdmission(receiver, [signed], {}, false, marketing, next.terms);
+  const forwarded = receiver.memory.facts.get(fact.id)!;
+  const evaluate = (retentionDays: number) =>
+    evaluateItemTerms(
+      forwarded.terms,
+      {
+        agent: "urn:test:receiver-agent",
+        action: "use",
+        target: fact.id,
+        at: forwarded.admittedAt!,
+        admittedAt: forwarded.admittedAt,
+        retentionDays,
+      },
+      undefined,
+      odrl,
+    );
+  expect(evaluate(70).verdict).toBe("pass");
+  expect(evaluate(71).verdict).toBe("fail");
+  const snapshot = new SnapshotMemo(false);
+  const state = { ...emptyState(), contextItems: f.memory.contexts };
+  expect(
+    readStateSnapshot(snapshot.write(state)).contextItems["urn:test:task"]?.[0]?.terms,
+  ).toEqual(fact.terms);
+});
+
+it("does not let the holder grant use beyond the signed terms or the default", async () => {
+  for (const terms of [
+    undefined,
+    {
+      policy: {
+        id: "urn:test:source",
+        permissions: [permitUse],
+        prohibitions: [{ type: "prohibition", action: "distribute" }],
+      },
+    },
+  ]) {
+    const f = await fixture();
+    Object.assign(f.gate, { configuration: odrl });
+    const holder = {
+      policy: {
+        id: "urn:test:holder",
+        permissions: [permitUse, { type: "permission", action: "distribute" }],
+      },
+    };
+    await messageAdmission(
+      f,
+      [await signClaim(f.key, { ...f.claim, ...(terms && { terms }) })],
+      {},
+      false,
+      marketing,
+      holder,
+    );
+    const fact = f.memory.facts.get(String(f.claim.id))!;
+    expect(
+      evaluateItemTerms(
+        fact.terms,
+        {
+          agent: "urn:test:receiver-agent",
+          target: fact.id,
+          action: "distribute",
+          recipient: "urn:test:other",
+          at: AT,
+        },
+        undefined,
+        odrl,
+      ).verdict,
+    ).toBe("fail");
+  }
+});
+
+const day = (n: number) => new Date(Date.parse(AT) + n * 86_400_000).toISOString();
+const elapsed = {
+  leftOperand: "elapsedTime",
+  operator: "lteq",
+  rightOperand: "P90D",
+  datatype: "http://www.w3.org/2001/XMLSchema#duration",
+};
+const until = (at: string) => ({
+  leftOperand: "dateTime",
+  operator: "lteq",
+  rightOperand: at,
+  datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+});
+const base = {
+  id: "urn:test:p",
+  permissions: [permitUse, { type: "permission", action: "distribute" }],
+};
+
+it("0.2 copy with holder terms, then the same statement in a 0.1 conversation", async () => {
+  const f = await fixture();
+  // The holder adds a deletion time to the signed policy.
+  const signedTerms = { policy: { ...base } };
+  const holder = {
+    policy: { ...base, obligations: [{ action: "delete", constraints: [until(day(5))] }] },
+  };
+  const signed = await signClaim(f.key, { ...f.claim, terms: signedTerms });
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, holder, "urn:test:holder")).ok,
+  ).toBe(true);
+  const one = f.memory.facts.get(String(f.claim.id))!;
+  f.setNow(day(1));
+  Object.assign(f.gate, { configuration: { ...BASELINE } });
+  const copy = await messageAdmission(
+    f,
+    [signed],
+    {},
+    false,
+    marketing,
+    undefined,
+    "urn:test:other-peer",
+  );
+  // The legacy evaluator cannot read the attached absolute duty.
+  expect(copy).toMatchObject({ ok: false, reason: "evidence-missing" });
+  const two = f.memory.facts.get(String(f.claim.id))!;
+  const v = evaluateItemTerms(
+    two.terms,
+    {
+      agent: "urn:test:receiver-agent",
+      target: two.id,
+      action: "use",
+      admittedAt: two.admittedAt,
+      at: day(10),
+    },
+    undefined,
+    odrl,
+  );
+  const w = evaluateItemTerms(
+    one.terms,
+    {
+      agent: "urn:test:receiver-agent",
+      target: two.id,
+      action: "use",
+      admittedAt: one.admittedAt,
+      at: day(10),
+    },
+    undefined,
+    odrl,
+  );
+  expect(two.terms).toEqual(one.terms);
+  expect(two.admittedAt).toBe(AT);
+  expect([w.verdict, v.verdict]).toEqual(["fail", "fail"]);
+  expect(
+    f.outbound.checkMessage(
+      MessageNode.toNode({
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        id: "urn:test:forward",
+        conversation: "urn:test:conversation",
+        from: { actor: "urn:test:receiver-agent" },
+        to: { actor: "urn:test:peer" },
+        createdAt: AT,
+        expiresAt: day(1),
+        kind: "deliver",
+        body: {
+          ref: "urn:test:request",
+          operation: { id: OP, version: "1" },
+          basis: { kind: "represented" },
+          output: {},
+        },
+        evidence: [{ role: "credential", format: "jws-compact", value: signed }],
+      }).live,
+    ).reason,
+  ).toBe("terms-not-acceptable");
+  expect((await messageAdmission(f, [signed], {}, false, marketing, undefined, ISSUER)).ok).toBe(
+    true,
+  );
+  expect(f.memory.facts.get(two.id)).toMatchObject({ terms: signedTerms, admittedAt: AT });
+});
+
+it("a 0.1 copy cannot restart an elapsed period first counted under 0.2", async () => {
+  const f = await fixture();
+  const signed = await signClaim(f.key, {
+    ...f.claim,
+    terms: {
+      policy: {
+        ...base,
+        permissions: [permitUse, { type: "permission", action: "distribute" }],
+        obligations: [{ action: "delete", constraints: [{ ...elapsed, rightOperand: "P8D" }] }],
+      },
+    },
+  });
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  f.setNow(day(6));
+  Object.assign(f.gate, { configuration: { ...BASELINE } });
+  // The older evaluator refuses the elapsed duty. A refused copy cannot reset the clock.
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(false);
+  f.setNow(day(7));
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  expect(f.memory.facts.get(String(f.claim.id))!.admittedAt).toBe(AT);
+});
+
+it("a 0.1 admission preserves the original deleteWithinDays clock", async () => {
+  const f = await fixture();
+  const terms = { policy: { ...base }, deleteWithinDays: 8 };
+  const signed = await signClaim(f.key, { ...f.claim, terms });
+  const fact = () => f.memory.facts.get(String(f.claim.id))!;
+  const usable = (at: string) =>
+    evaluateItemTerms(
+      fact().terms,
+      {
+        agent: "urn:test:receiver-agent",
+        target: fact().id,
+        action: "use",
+        admittedAt: fact().admittedAt,
+        at,
+      },
+      undefined,
+      odrl,
+    ).verdict;
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  f.setNow(day(6));
+  Object.assign(f.gate, { configuration: { ...BASELINE } });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  f.setNow(day(7));
+  Object.assign(f.gate, { configuration: odrl });
+  expect(
+    (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+  ).toBe(true);
+  expect(fact().admittedAt).toBe(AT);
+  expect(usable(day(10))).toBe("fail");
+});
+
+it("blank policy with inherited terms and deleteWithinDays", () => {
+  const need = {
+    agent: "urn:a:a",
+    target: "urn:t:t",
+    action: "use" as const,
+    admittedAt: AT,
+    at: day(20),
+    retentionDays: 0,
+  };
+  const inherited = [
+    {
+      target: "urn:t:u",
+      terms: {
+        policy: { id: "p", permissions: [permitUse, { type: "permission", action: "archive" }] },
+      },
+    },
+  ];
+  const r = evaluateItemTerms(
+    { policy: { id: "q" }, inherited, deleteWithinDays: 1 } as ItemTerms,
+    need,
+    undefined,
+    odrl,
+  );
+  const r2 = evaluateItemTerms(
+    { policy: { id: "q" }, inherited, deleteWithinDays: 1 } as ItemTerms,
+    { ...need, at: AT, retentionDays: 30 },
+    undefined,
+    odrl,
+  );
+  expect([r.verdict, r2.verdict]).toEqual(["fail", "fail"]);
+  expect(
+    evaluateItemTerms(
+      { policy: { id: "q" }, inherited, deleteWithinDays: 1 } as ItemTerms,
+      { ...need, at: AT, retentionDays: 1 },
+      undefined,
+      odrl,
+    ).verdict,
+  ).toBe("pass");
+});
+
+it("a statement first held under 0.1 keeps its legacy admission behavior", async () => {
+  const f = await fixture();
+  const signed = await signClaim(f.key, { ...f.claim, terms: { policy: base } });
+  Object.assign(f.gate, { configuration: BASELINE });
+  for (const at of [AT, day(1)]) {
+    f.setNow(at);
+    expect(
+      (await messageAdmission(f, [signed], {}, false, marketing, undefined, "urn:test:peer")).ok,
+    ).toBe(true);
+    expect(f.memory.facts.get(String(f.claim.id))?.admittedAt).toBeUndefined();
+  }
+});
+
+// AUTHORED-BY OpenAI Codex GPT-6
+it("admits a statement without an id by digest and checks the actual target", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl });
+  const { id: _id, ...claim } = f.claim;
+  const statement = { ...claim, terms: { policy: base } };
+  expect(
+    (await messageAdmission(f, [await signClaim(f.key, statement)], {}, false, marketing)).ok,
+  ).toBe(true);
+  expect(f.memory.facts.get(digestOf(statement))).toMatchObject({ digest: digestOf(statement) });
+});
+
+it("accepts a request for a narrower purpose only under the selected scheme", async () => {
+  const narrow = "https://answerableagents.org/ns/purpose/current-interaction";
+  const wide = "https://answerableagents.org/ns/purpose/service-provision";
+  for (const configuration of [BASELINE, odrl]) {
+    const f = await fixture();
+    Object.assign(f.gate, {
+      configuration,
+      actionClaims: [],
+      termsAcceptance: { purposes: [wide] },
+    });
+    const terms = {
+      policy: {
+        ...base,
+        permissions: [
+          {
+            ...permitUse,
+            constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: narrow }],
+          },
+        ],
+      },
+    };
+    expect((await messageAdmission(f, [], { terms }, false, narrow)).ok).toBe(
+      configuration === odrl,
+    );
+  }
+});
+
+function ownMandate(rule?: "permission" | "prohibition" | "approval") {
+  const grant = {
+    id: "urn:test:release",
+    type: "permission" as const,
+    action: "distribute" as const,
+    target: OP,
+  };
+  return mandateOf(
+    "own",
+    rule === "permission" ? [grant] : [],
+    rule === "approval" ? [grant] : [],
+    rule === "prohibition" ? [{ ...grant, type: "prohibition" }] : [],
+  )({
+    actor: "urn:test:receiver-agent",
+    owner: ISSUER,
+    validFrom: "2026-11-01T00:00:00Z",
+    validUntil: day(10),
+  });
+}
+
+it("checks the issuer and a holder with and without an elapsed limit", async () => {
+  for (const own of [false, true])
+    for (const timed of [false, true]) {
+      const f = await fixture();
+      const terms = {
+        policy: {
+          ...base,
+          ...(timed && {
+            obligations: [
+              {
+                action: "delete",
+                constraints: [
+                  {
+                    leftOperand: "elapsedTime",
+                    operator: "lteq",
+                    rightOperand: "P90D",
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      };
+      const signed = await signClaim(f.key, { ...f.claim, terms });
+      if (own)
+        Object.assign(f.outbound["deps"], {
+          mandate: () => ownMandate("permission"),
+          identity: { actor: "urn:test:receiver-agent", party: ISSUER },
+        });
+      else {
+        Object.assign(f.gate, { configuration: BASELINE });
+        expect((await messageAdmission(f, [signed], {}, false, marketing)).ok).toBe(true);
+      }
+      Object.assign(f.gate, { configuration: odrl, purposes: { [marketing]: ["assessment"] } });
+      const evidence = f.outbound.attachHolderTerms([
+        { role: "credential", format: "jws-compact", value: signed },
+      ]);
+      expect(evidence[0]?.terms).toBeUndefined();
+      const message = MessageNode.toNode({
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        id: "urn:test:forward",
+        conversation: "urn:test:conversation",
+        from: { actor: "urn:test:receiver-agent" },
+        to: { actor: "urn:test:peer" },
+        createdAt: AT,
+        expiresAt: day(1),
+        kind: "deliver",
+        body: {
+          ref: "urn:test:request",
+          operation: { id: OP, version: "1" },
+          basis: { kind: "represented" },
+          output: {},
+        },
+        evidence,
+      }).live;
+      const result = f.outbound.checkMessage(message, {
+        intent: {
+          action: "distribute",
+          operation: OP,
+          target: OP,
+          conversation: message.conversation,
+          recipient: "urn:test:peer",
+          purpose: marketing,
+          parameters: {},
+        },
+      });
+      expect(result.outcome, JSON.stringify({ own, timed, reason: result.reason })).toBe(
+        !own && timed ? "stop" : "go",
+      );
+    }
+});
+
+it("allows approved unrelated prose but stops repetition of a held value", async () => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl, purposes: { [marketing]: ["assessment"] } });
+  const signed = await signClaim(f.key, {
+    ...f.claim,
+    terms: { policy: { ...base, permissions: [permitUse] } },
+  });
+  await messageAdmission(f, [signed], {}, false, marketing, undefined, ISSUER);
+  const send = (note: string) =>
+    f.outbound.checkMessage(
+      MessageNode.toNode({
+        profile: PILOT_PROFILE,
+        configuration: CONFIG_ED25519,
+        id: "urn:test:forward",
+        conversation: "urn:test:conversation",
+        from: { actor: "urn:test:receiver-agent" },
+        to: { actor: "urn:test:peer" },
+        createdAt: AT,
+        expiresAt: day(1),
+        kind: "deliver",
+        body: {
+          ref: "urn:test:request",
+          operation: { id: OP, version: "1" },
+          basis: { kind: "represented" },
+          output: { note },
+        },
+      }).live,
+      { approved: true },
+    );
+  expect(send("Our office closes on Monday.").outcome).toBe("go");
+  expect(send("The result is assessed.").outcome).toBe("stop");
+});
+
+// AUTHORED-BY Codex GPT-6.2 Sol
+it.each([
+  false,
+  true,
+])("checks the purpose and need for an issuer's own inform-duty statement, held=%s", async (held) => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl, purposes: { [marketing]: ["assessment"] } });
+  const terms = { policy: { ...base, obligations: [{ action: "inform" }] } };
+  const claim = { ...f.claim, terms };
+  const value = await signClaim(f.key, claim);
+  if (held)
+    expect((await messageAdmission(f, [value], {}, false, marketing, undefined, ISSUER)).ok).toBe(
+      true,
+    );
+  const message = MessageNode.toNode({
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:test:forward",
+    conversation: "urn:test:conversation",
+    from: { actor: "urn:test:receiver-agent" },
+    to: { actor: "urn:test:peer" },
+    createdAt: AT,
+    expiresAt: day(1),
+    kind: "deliver",
+    body: {
+      ref: "urn:test:request",
+      operation: { id: OP, version: "1" },
+      basis: { kind: "represented" },
+      output: {},
+    },
+    evidence: [{ role: "credential", format: "jws-compact", value }],
+  }).live;
+  f.memory.rememberIdentifiers(message.conversation, [
+    OP,
+    message.id,
+    "urn:test:request",
+    "urn:test:peer",
+  ]);
+  const send = () => f.outbound.checkMessage(message);
+  if (held) {
+    expect(send()).toMatchObject({ outcome: "stop", reason: "missing-context" });
+    Object.assign(f.outbound["deps"], { conversationPurpose: () => marketing });
+    expect(send()).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
+  }
+  Object.assign(f.outbound["deps"], {
+    identity: { actor: "urn:test:receiver-agent", party: ISSUER },
+    conversationPurpose: () => undefined,
+  });
+  expect(send()).toMatchObject({ outcome: "stop", reason: "missing-context" });
+  Object.assign(f.outbound["deps"], { conversationPurpose: () => marketing });
+  Object.assign(f.gate, { purposes: { [marketing]: ["other"] } });
+  expect(send()).toMatchObject({ outcome: "stop", reason: "excessive-scope" });
+  Object.assign(f.gate, { purposes: { [marketing]: ["assessment"] } });
+  const deps = f.outbound["deps"];
+  for (const withIntent of [false, true]) {
+    const intent = {
+      action: "distribute",
+      operation: OP,
+      target: OP,
+      conversation: message.conversation,
+      recipient: "urn:test:peer",
+      purpose: marketing,
+      parameters: { evidence: [String(f.claim.id)] },
+    };
+    const check = (approved = false) =>
+      f.outbound.checkMessage(message, { ...(withIntent && { intent }), approved });
+    Object.assign(deps, { mandate: () => undefined });
+    expect(check()).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+    for (const rule of [undefined, "approval", "permission", "prohibition"] as const) {
+      Object.assign(deps, { mandate: () => ownMandate(rule) });
+      const verdict =
+        rule === "permission" ? "go" : rule === "prohibition" ? "stop" : "ask-principal";
+      expect(check().outcome, String(rule)).toBe(verdict);
+      expect(check(true).outcome).toBe(rule === "prohibition" ? "stop" : "go");
+    }
+  }
+  const agreed = "urn:purpose:agreed";
+  Object.assign(f.gate, { purposes: { [marketing]: ["assessment"], [agreed]: ["assessment"] } });
+  Object.assign(deps, { mandate: () => ownMandate("approval") });
+  const intent = {
+    action: "distribute",
+    operation: OP,
+    target: OP,
+    conversation: message.conversation,
+    recipient: "urn:test:peer",
+    purpose: agreed,
+    parameters: { evidence: [String(f.claim.id)] },
+  };
+  for (const approval of [
+    { intentApproved: true },
+    { approved: true },
+    { intentApprovedBy: () => true },
+  ]) {
+    const result = f.outbound.checkMessage(message, { intent, ...approval });
+    expect(result).toMatchObject({
+      outcome: "ask-principal",
+      reason: "approval-required",
+      intent: { purpose: marketing },
+    });
+  }
+  expect(
+    f.outbound.checkMessage(message, {
+      intent: { ...intent, purpose: marketing },
+      intentApproved: true,
+    }).outcome,
+  ).toBe("go");
+});
