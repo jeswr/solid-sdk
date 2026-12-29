@@ -109,6 +109,7 @@ export class AgentHost {
     readonly now: () => Date,
     readonly preparedCacheLimit: number = MAX_PREPARED_CACHE,
   ) {
+    agent.rt.assertHostAgreementSupport();
     const ctx: OperationContext = {
       rt: agent.rt,
       now,

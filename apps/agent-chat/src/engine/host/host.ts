@@ -33,6 +33,7 @@ import {
   type StepResult,
   type TraceFile,
   TraceRecorder,
+  UnsupportedHostAgreementVersion,
 } from "@jeswr/agent-reference/host";
 import { base64url, compactVerify, decodeJwt, importJWK } from "jose";
 import { type PasskeyEnv, verifyUser } from "../../ui/passkey.js";
@@ -494,7 +495,9 @@ export class EngineHost {
             host.#ownerGeneration = undefined;
             host.#halted = host.#stopped = true;
             host.#discard();
-            host.#notices.add(RESTORE_FAILED);
+            host.#notices.add(
+              error instanceof UnsupportedHostAgreementVersion ? error.message : RESTORE_FAILED,
+            );
             host.#peers?.close?.();
             host.#publish();
           }
@@ -2151,7 +2154,7 @@ export class EngineHost {
         return;
       } catch (error) {
         if (error instanceof GenerationConflict) continue;
-        if (grant === "queued") throw error;
+        if (grant === "queued" || error instanceof UnsupportedHostAgreementVersion) throw error;
         await this.#halt();
         return;
       }
@@ -2223,6 +2226,7 @@ export class EngineHost {
       if (snapshot && saved && this.#isStopped() !== saved.stopped)
         throw new Error("The saved stop does not match the engine checkpoint");
     } catch (error) {
+      if (error instanceof UnsupportedHostAgreementVersion) throw error;
       // A failed full restore may never reach the shopper cursor.
       stoppedOnReload ||= this.#isStopped() || savedEngineStop(saved?.snapshot, SAM);
       if (!stoppedOnReload && saved && this.#storage)

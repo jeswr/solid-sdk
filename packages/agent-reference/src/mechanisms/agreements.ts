@@ -11,6 +11,7 @@ import type { ItemTerms } from "../gates/common.js";
 import { claimSchema } from "../gates/inbound.js";
 import { evaluateItemTerms } from "../gates/quality.js";
 import type { StateStore } from "../store/state.js";
+import { profileVersion } from "../suites/registry.js";
 import type { SigningKey } from "./jws.js";
 import { type ServiceContext, ServiceGate } from "./service-gate.js";
 import { signStatement, TYP } from "./statements.js";
@@ -181,7 +182,10 @@ export class LocalAgreementCoordinator {
     s.reason = reason;
     for (const key of Object.keys(s.holds)) s.holds[key] = "released";
     this.save(s);
-    return gate.fail(reason, step === "condition" ? "fitness" : "authority");
+    return gate.fail(
+      reason,
+      step === "condition" ? "fitness" : step === "terms" ? "terms" : "authority",
+    );
   }
   async request(jws: string) {
     const gate = new ServiceGate(this.options);
@@ -254,6 +258,7 @@ export class LocalAgreementCoordinator {
         proofs = balance;
       }
       let met = false;
+      let termsFailure: ReasonCode | undefined;
       for (const evidence of proofs) {
         const checked = await gate.verify(evidence, TYP.statement, claimSchema, "issuer");
         const claim = checked.payload;
@@ -277,16 +282,31 @@ export class LocalAgreementCoordinator {
             Date.parse(String(claim.validUntil)) <= Date.parse(this.options.now()))
         )
           continue;
-        if (
-          evaluateItemTerms(claim.terms as ItemTerms | undefined, {
+        const terms = evaluateItemTerms(
+          claim.terms as ItemTerms | undefined,
+          {
+            admittedAt: this.options.now(),
             agent: d.coordinator,
             action: "use",
             target: claim.id ?? "",
             purpose: d.terms.purpose,
             at: this.options.now(),
-          }).verdict !== "pass"
-        )
+          },
+          undefined,
+          this.options.configuration,
+        );
+        if (terms.verdict !== "pass") {
+          if (profileVersion(this.options.configuration, "usage-control") === "0.2") {
+            termsFailure = terms.reason as ReasonCode;
+            gate.record("agreement-condition-terms", {
+              agreement: d.id,
+              claim: claim.id,
+              reason: termsFailure,
+              verdict: terms.verdict,
+            });
+          }
           continue;
+        }
         if (
           c.equals &&
           !Object.entries(c.equals).every(
@@ -296,7 +316,10 @@ export class LocalAgreementCoordinator {
           continue;
         met = true;
       }
-      if (!met) return this.abort(gate, this.state(), "condition", "evidence-missing");
+      if (!met)
+        return termsFailure
+          ? this.abort(gate, this.state(), "terms", termsFailure)
+          : this.abort(gate, this.state(), "condition", "evidence-missing");
     }
     const current = this.state();
     const acceptedActors: string[] = [];
