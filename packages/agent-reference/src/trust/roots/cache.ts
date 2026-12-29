@@ -135,7 +135,7 @@ export class RootCache {
   /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
   observe(
     pending: Observations,
-    displaced: (answer: RootResolution["authority"], entry?: AcceptedRoot) => boolean,
+    displaced: (answer: RootResolution, entry?: AcceptedRoot) => boolean,
     invalidate?: (
       changed: (
         result: RootResolution,
@@ -171,7 +171,7 @@ export class RootCache {
         return "route-changed" as const;
       }
       if (
-        displaced(result.authority, entry) ||
+        displaced(result, entry) ||
         (question?.party === party &&
           path.some(
             ({ says, at, evidence }) =>

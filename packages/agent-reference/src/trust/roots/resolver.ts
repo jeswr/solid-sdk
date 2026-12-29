@@ -326,31 +326,47 @@ export class RootResolver {
     return this.#unsavedEnds.get(digestOf([result, path]));
   }
 
+  /**
+   * Whether an earlier answer would not pass now, judged by what this lookup saw of the routes to
+   * the same party (TA-7, TA-8, TA-10). An outage alone ends nothing: it is no news about a route.
+   */
   #displaced(
-    { question }: AuthorityAnswer,
+    { authority: { question }, identity }: RootResolution,
     entry: AcceptedRoot | undefined,
     { question: asked }: AuthorityAnswer,
     observed: readonly Observation[],
     settings: RootSettings,
     at: string,
   ): boolean {
-    if (
-      !entry ||
-      !question ||
-      !asked ||
-      question.party !== asked.party ||
-      question.purpose !== asked.purpose
-    )
-      return false;
+    if (!entry || !question || !asked || question.party !== asked.party) return false;
     const routes = this.#routes(question, settings, at);
     const rank = routeIndex(routes, entry);
-    return observed.some((route) => {
-      const index = routeIndex(routes, route.root);
-      if (index < 0 || rank < 0) return false;
-      // A later route counts only for the question that actually reached it during an outage.
-      if (index >= rank && digestOf(question) !== digestOf(asked)) return false;
-      const { found } = decideRoute(route, question);
-      return found === "refused" || found === "conflict";
+    if (rank < 0) return false;
+    const seen = observed.map((route) => ({
+      index: routeIndex(routes, route.root),
+      decision: decideRoute(route, question),
+    }));
+    const own = seen.find(({ index }) => index === rank)?.decision;
+    // Its own route has another word on it now, or none.
+    if (own && own.found !== "accepted" && own.found !== "missing" && own.found !== "down")
+      return true;
+    const same = digestOf(question) === digestOf(asked);
+    return seen.some(({ index, decision }) => {
+      if (index < 0 || index === rank) return false;
+      const { found } = decision;
+      const refuses = found === "refused" || found === "conflict" || found === "blocked";
+      // A route after its own is heard only while its own cannot be reached.
+      if (index > rank) return refuses && own?.found === "down";
+      if (refuses || found === "invalid" || found === "bad-evidence") return true;
+      // The route before it answers now. For another question that changes nothing as long as
+      // both routes give the same key. An agent's key comes from its own document on any route.
+      return (
+        decision.found === "accepted" &&
+        (same ||
+          (!!identity?.method &&
+            identity.method.role !== "actor" &&
+            !decision.keys.includes(identity.method.kid)))
+      );
     });
   }
 

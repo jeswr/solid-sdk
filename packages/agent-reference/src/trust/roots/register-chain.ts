@@ -198,21 +198,40 @@ interface Verified {
   replies: readonly Reply[];
   incomplete: boolean;
 }
+/** What one lookup saw of a route, whether or not the route decided. */
 export interface Observation {
   readonly root: AcceptedRoot;
-  readonly registers: ReadonlyMap<Iri, Verified>;
+  readonly registers: Map<Iri, Verified>;
+  /** The keys that the root's own document shows. Undefined until the root is authenticated. */
+  rootKeys?: readonly string[];
+  /** Where the lookup left the route without a signed decision, and for which reply. */
+  stopped?: {
+    readonly at: Iri;
+    readonly why: "blocked" | "bad-evidence" | "down";
+    readonly evidence?: Digest;
+  };
 }
 
 /** Follow only the delegations this question would take. A missing register is a request
  * to fetch it on a fresh walk, and no decision about an older path on replay. */
-export function decideRoute({ root, registers }: Observation, question: Question) {
+export function decideRoute(
+  { root, registers, rootKeys, stopped }: Observation,
+  question: Question,
+) {
+  // Without the root, the route says the same about every question.
+  if (!rootKeys) return { found: stopped?.why ?? "down" } as const;
+  if (root.kind === "direct-party")
+    return { found: "accepted", reply: undefined, keys: rootKeys } as const;
   const visited = new Set<Iri>();
   let issuer = root.root;
   let delegation: Reply | undefined;
   for (;;) {
     visited.add(issuer);
     const batch = registers.get(issuer);
-    if (!batch) return { found: "missing", delegation } as const;
+    if (!batch)
+      return stopped?.at === issuer
+        ? ({ found: stopped.why } as const)
+        : ({ found: "missing", delegation } as const);
     const { replies, received, incomplete } = batch;
     if (!covers(received, question)) return { found: "absent" } as const;
     // A word about the party itself goes before a word about who else to ask.
@@ -235,7 +254,7 @@ export function decideRoute({ root, registers }: Observation, question: Question
           replies: outside,
           says: "outside-scope",
         } as const;
-      if (incomplete) return { found: "missing", delegation: undefined } as const;
+      if (incomplete) return { found: "down" } as const;
       return { found: "absent" } as const;
     }
     let latest = first.issuedAt;
@@ -262,7 +281,12 @@ export function decideRoute({ root, registers }: Observation, question: Question
       !reply.about.startsWith("https:")
     )
       return { found: "invalid", reply, reason: "invalid" } as const;
-    if (reply.about === question.party) return { found: "accepted", reply } as const;
+    // An older answer already ended this reply, so it decides nothing.
+    if (stopped?.evidence === reply.evidence) return { found: stopped.why } as const;
+    if (reply.about === question.party)
+      return stopped?.at === reply.about
+        ? ({ found: stopped.why } as const)
+        : ({ found: "accepted", reply, keys: reply.keys.map(({ kid }) => kid) } as const);
     delegation = reply;
     issuer = reply.about;
   }
@@ -332,7 +356,11 @@ export async function verifyRegisterChain(
       downRoot: digestOf(root),
       ...(notMade && { notMade }),
     });
+  const observation: Observation = { root, registers: new Map() };
+  routes.push(observation);
+  const { registers } = observation;
   const blocked = (issuer: Iri) => {
+    observation.stopped = { at: issuer, why: "blocked" };
     step(issuer, "accepted-root", "blocked");
     return end("refused", "fail", "prohibited");
   };
@@ -353,6 +381,7 @@ export async function verifyRegisterChain(
       ({ kid }) => root.onlyKey === undefined || kid === root.onlyKey,
     );
     if (!own || !accepted?.length) {
+      observation.stopped = { at: root.root, why: "bad-evidence" };
       step(root.root, "document", own ? "no-such-key" : "invalid", {
         ...(own && { evidence: own.digest }),
       });
@@ -360,6 +389,7 @@ export async function verifyRegisterChain(
     }
     const usable = accepted.filter(({ kid }) => !vetoed(root.root, kid));
     if (!usable.length) return blocked(root.root);
+    observation.rootKeys = usable.map(({ kid }) => kid);
     step(root.root, "document", "key", { evidence: own.digest });
     const { kind } = root;
     if (kind === "direct-party")
@@ -383,21 +413,20 @@ export async function verifyRegisterChain(
       ...(validUntil === undefined ? {} : { exp: Date.parse(validUntil) / 1000 }),
     }));
     let received: ReplyScope = root;
-    const registers = new Map<Iri, Verified>();
-    const observation = { root, registers };
-    routes.push(observation);
     let expires: string | undefined = root.expiresAt;
     let rootKey: (PublicKeyRecord & { validUntil?: string }) | undefined;
     let delegation: AnswerInUse | undefined;
     let remaining = REGISTER_REPLY_LIMIT;
     for (;;) {
       if (!remaining) {
+        observation.stopped = { at: asked, why: "down" };
         step(asked, "reply", "too-many-replies");
         return failed();
       }
       asking = "reply";
       const statements = [...new Set(await dereference.replies(asked, question.party))];
       if (statements.length > remaining) {
+        observation.stopped = { at: asked, why: "down" };
         step(asked, "reply", "too-many-replies");
         return failed();
       }
@@ -407,6 +436,7 @@ export async function verifyRegisterChain(
         signed.map((statement) => readReply(statement, asked, keys, at)),
       );
       if (read.includes("invalid")) {
+        observation.stopped = { at: asked, why: "bad-evidence" };
         step(asked, "reply", "invalid");
         return invalid();
       }
@@ -444,7 +474,12 @@ export async function verifyRegisterChain(
         return invalid();
       }
       const answer = decision.found === "accepted";
-      const reply = answer ? decision.reply : decision.delegation;
+      const reply =
+        decision.found === "accepted"
+          ? decision.reply
+          : decision.found === "missing"
+            ? decision.delegation
+            : undefined;
       if (!reply) {
         step(asked, "reply", "not-current");
         return failed();
@@ -477,6 +512,7 @@ export async function verifyRegisterChain(
         stillBacked(backing, words) !== backing ||
         backing.some((item) => answers.ends(item).length)
       ) {
+        observation.stopped = { at: asked, why: "down", evidence };
         step(asked, "reply", "superseded", facts);
         return failed();
       }
@@ -505,6 +541,7 @@ export async function verifyRegisterChain(
     }
   } catch (error) {
     if (!(error instanceof LookupNotMade)) throw error;
+    observation.stopped = { at: asked, why: "down" };
     step(asked, asking, "unreachable");
     return failed(error.why);
   }

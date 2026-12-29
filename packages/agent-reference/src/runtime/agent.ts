@@ -1172,7 +1172,7 @@ export class AgentRuntime {
           // If the writer cannot take the suffix back, never checkpoint it.
           const windows = this.inboundWindows;
           this.inboundWindows = undefined;
-          this.ledger.takeBack(head);
+          this.takeBack(head);
           this.inboundWindows = windows;
         }
       };
@@ -1235,7 +1235,7 @@ export class AgentRuntime {
           this.state.usedApprovals = usedApprovals;
           this.state.ledgerAuditHead = ledgerAuditHead;
           try {
-            this.ledger.takeBack(head);
+            this.takeBack(head);
           } catch {
             // The file cannot be changed now. The ledger takes the rows back before the next one.
           }
@@ -1604,7 +1604,7 @@ export class AgentRuntime {
         pendingContinuity: () => this.state.rootEvidence?.pendingContinuity,
         mandates: () => this.state.rootEvidence?.mandates,
         checkRootLookup: () => {
-          if (this.closed) throw new Error("runtime is closed");
+          this.assertOpen();
         },
       }),
       conversationScope: (id) => {
@@ -9191,7 +9191,7 @@ export class AgentRuntime {
           current.seq === head.seq &&
           current.hash === head.hash &&
           !this.ledger.hasIncompleteTail;
-      } else if (head) this.ledger.takeBack(head);
+      } else if (head) this.takeBack(head);
       this.inboundCheckpointPending = false;
       throw error;
     } finally {
@@ -14905,6 +14905,8 @@ export class AgentRuntime {
   /** Save the current state and audit head for a host-managed checkpoint. */
   checkpoint(): Promise<void> {
     return this.exclusive(async () => {
+      // A checkpoint that saves nothing must not look like one that did.
+      this.assertOpen();
       this.recordRateRefusals();
       this.saveState();
     });
@@ -18816,6 +18818,7 @@ export class AgentRuntime {
     at: string,
     statement: string,
   ): LedgerEntry {
+    this.assertOpen();
     const entry = this.ledger.append(record, at, statement);
     if (entry.sealVersion !== 2 || entry.statement !== statement)
       throw new Error("The ledger did not seal the implementation statement digest");
@@ -18868,7 +18871,25 @@ export class AgentRuntime {
     this.ledgerAuditTrusted = true;
   }
 
+  /**
+   * With trust roots, nothing is saved, written or sent after `close()`: another runtime may own
+   * the state and the record by then. The other configurations keep what they always did.
+   */
+  private get ended(): boolean {
+    return this.closed && this.inbound.roots !== undefined;
+  }
+
+  private assertOpen(): void {
+    if (this.ended) throw new Error("runtime is closed");
+  }
+
+  /** Take rows back, unless the record is no longer this runtime's to change. */
+  private takeBack(head: LedgerHead): void {
+    if (!this.ended) this.ledger.takeBack(head);
+  }
+
   private ensureRecordWritable(): void {
+    this.assertOpen();
     this.recoverRecord();
     this.writeImplementation();
     this.settleInterruptedStep();
@@ -19109,7 +19130,7 @@ export class AgentRuntime {
   }
 
   private saveSnapshot(state: RuntimeState): void {
-    if (!this.closed) this.store.save(state);
+    if (!this.ended) this.store.save(state);
   }
 
   /** Save the state, with `changes` that become visible in it only after the save. */

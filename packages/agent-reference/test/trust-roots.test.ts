@@ -16,6 +16,7 @@ import {
 import { signKeyChange, withVerified } from "../src/trust/roots/continuity.js";
 import { loadRoots } from "../src/trust/roots/entry.js";
 import type { RootQuestion, RootResolution } from "../src/trust/roots/question.js";
+import type { RetainedPath } from "../src/trust/roots/resolver.js";
 import { ROOT_PROFILE, tightened } from "../src/trust/roots/settings.js";
 import { deferred } from "./helpers/deferred.js";
 
@@ -1663,5 +1664,165 @@ describe("the question at the time of use", () => {
     world.pass(10);
     world.web.outage(WEB.root, "down");
     expect(brief(await resolver.resolve(question))).toBe("indeterminate lookup-failed");
+  });
+});
+
+/**
+ * After a lookup, everything saved about the same party is judged again from what the lookup saw.
+ * It ends when it would not pass now (TA-7, TA-8, TA-10).
+ */
+describe("what one lookup does to the answers before it", () => {
+  const sector = (more = {}) =>
+    acceptedRoot({
+      root: WEB.body,
+      kind: "register",
+      approval: "urn:approval:sector-body",
+      ...more,
+    });
+  const world = async (...roots: ReturnType<typeof acceptedRoot>[]) => {
+    const w = await TrustWorld.create();
+    w.accept(...roots);
+    return w;
+  };
+  /** Whether the cached answer and the kept path are both still there, with nobody asked again. */
+  const kept = async (
+    w: TrustWorld,
+    resolver: ReturnType<TrustWorld["resolver"]>,
+    question: RootQuestion,
+    result: RootResolution,
+    path: RetainedPath,
+  ) => {
+    const saved = resolver.current(question, result, path).verdict === "pass";
+    const asked = w.web.requests.length;
+    const cached = await resolver.resolve(question);
+    const reused = cached.verdict === "pass" && w.web.requests.length === asked;
+    return { saved, reused };
+  };
+  const warm = async (w: TrustWorld, question: RootQuestion) => {
+    const paths: { result: RootResolution; retained: RetainedPath }[] = [];
+    const resolver = w.resolver(undefined, undefined, undefined, () => paths);
+    const result = await resolver.resolve(question);
+    expect(brief(result)).toBe("pass");
+    const retained = resolver.retain(question, result);
+    if (!retained) throw new Error("Expected a path");
+    paths.push({ result, retained });
+    expect(await kept(w, resolver, question, result, retained)).toEqual({
+      saved: true,
+      reused: true,
+    });
+    return { resolver, still: () => kept(w, resolver, question, result, retained) };
+  };
+  const gone = { saved: false, reused: false };
+  const both = { saved: true, reused: true };
+
+  it("ends an answer when a refresh finds another acceptance and not the actor", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const question = w.ask("bankAgent");
+    const { resolver, still } = await warm(w, question);
+    await w.says("body", "bank");
+    w.web.outage(WEB.bankAgent, "down");
+    const refresh = await resolver.resolve({ ...question, askAgain: true });
+    expect(refresh.authority.root?.id).toBe(WEB.body);
+    expect(brief(refresh)).toBe("indeterminate lookup-failed");
+    expect(await still()).toEqual(gone);
+  });
+
+  it("ends an answer when its own route no longer has one and the next route does", async () => {
+    const w = await world(acceptedRoot(), sector());
+    const question = w.ask("bankAgent");
+    const { resolver, still } = await warm(w, question);
+    await w.says("body", "bank");
+    w.web.present(WEB.root, WEB.bank, []);
+    w.web.outage(WEB.bankAgent, "down");
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
+      "indeterminate lookup-failed",
+    );
+    expect(await still()).toEqual(gone);
+  });
+
+  it.each([
+    ["withdrawal for every subject", {}, true],
+    ["withdrawal of another kind of claim", { claimTypes: ["balance"] }, false],
+  ] as const)("applies a later route's %s to every subject while the first is down", async (_, more, ends) => {
+    const claimTypes = [CLAIM, "balance"];
+    const w = await world(acceptedRoot({ claimTypes }), sector({ claimTypes }));
+    const question = w.ask("bank", { subject: WEB.bank });
+    const { resolver, still } = await warm(w, question);
+    await w.says("body", "bank", { status: "withdrawn", ...more });
+    w.web.outage(WEB.root, "down");
+    const other = await resolver.resolve(
+      w.ask("bank", { subject: WEB.robin, claimTypes: ends ? [CLAIM] : ["balance"] }),
+    );
+    expect(brief(other)).toBe("fail source-not-authoritative");
+    expect(await still()).toEqual(ends ? gone : both);
+  });
+
+  it("keeps an answer when a later route refuses while its own route is up", async () => {
+    const w = await world(acceptedRoot(), sector());
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    await w.says("body", "bank", { status: "withdrawn" });
+    expect(brief(await resolver.resolve(w.ask("bank", { subject: WEB.robin })))).toBe("pass");
+    expect(await still()).toEqual(both);
+  });
+
+  it.each([
+    ["the root of the later route", "root"],
+    ["the only key of the later route's root", "key"],
+    ["the register that the later route names", "register"],
+  ] as const)("ends an answer on a block of %s while the first is down (TA-10)", async (_, what) => {
+    const w = await TrustWorld.create();
+    w.accept(acceptedRoot(), sector());
+    await w.says("body", "fourth");
+    await w.says("fourth", "bank");
+    const from = later(START, -60);
+    w.set({
+      policy: {
+        sourceAuthority: [],
+        ownList:
+          what === "key"
+            ? []
+            : [{ party: WEB[what === "root" ? "body" : "fourth"], tasks: [], block: true }],
+        ...(what === "key" && { blockedKeys: [{ kid: w.key("body").kid, from }] }),
+      },
+    });
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    w.web.outage(WEB.root, "down");
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe("fail prohibited");
+    expect(await still()).toEqual(gone);
+  });
+
+  it("ends an answer of a later route when an earlier one shows bad evidence", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    await w.says("body", "bank", { by: w.key("other") });
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
+      "fail evidence-invalid",
+    );
+    expect(await still()).toEqual(gone);
+  });
+
+  it("ends an answer about another subject when an earlier route lists another key", async () => {
+    for (const key of ["bank", "new"] as const) {
+      const w = await world(sector(), acceptedRoot());
+      const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+      await w.says("body", "bank", { keys: [w.key(key)] });
+      await resolver.resolve(w.ask("bank", { subject: WEB.robin }));
+      expect(await still()).toEqual(key === "bank" ? both : gone);
+    }
+  });
+
+  it("keeps an answer in a plain outage of any route", async () => {
+    for (const down of [WEB.body, WEB.root]) {
+      const w = await world(sector(), acceptedRoot());
+      const question = w.ask("bank");
+      const { resolver, still } = await warm(w, question);
+      w.web.outage(down, "down");
+      expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
+        "indeterminate lookup-failed",
+      );
+      expect(await still()).toEqual(both);
+    }
   });
 });

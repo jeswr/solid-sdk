@@ -316,6 +316,57 @@ describe("retained issuer answers", () => {
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 
+  it("writes nothing to the record or the state after close, from a handler that still runs", async () => {
+    const f = await setup();
+    const running = deferred();
+    const resume = deferred();
+    const written = vi.fn();
+    f.onInvoke.mockImplementationOnce(async (ctx) => {
+      running.resolve();
+      await resume.promise;
+      ctx.record({ type: "duplicate", message: "urn:late", interrupted: false, at: START });
+      written();
+      return { type: "none" };
+    });
+    const pending = f.send(1);
+    await running.promise;
+    const waiting = f.runtime.checkpoint();
+    f.runtime.close();
+    const { revision } = f.store;
+    const head = f.ledger.head();
+    const takeBack = vi.spyOn(f.ledger, "takeBack");
+    resume.resolve();
+    await expect(pending).rejects.toThrow("runtime is closed");
+    // A checkpoint that waited does not look like one that was saved.
+    await expect(waiting).rejects.toThrow("runtime is closed");
+    expect(written).not.toHaveBeenCalled();
+    expect(f.ledger.head()).toEqual(head);
+    expect(takeBack).not.toHaveBeenCalled();
+    expect(f.store.revision).toBe(revision);
+  });
+
+  it("still saves a checkpoint that waited at close without trust roots", async () => {
+    const world = await TrustWorld.create();
+    const f = await fixture(world, true);
+    const running = deferred();
+    const resume = deferred();
+    f.onInvoke.mockImplementationOnce(async () => {
+      running.resolve();
+      await resume.promise;
+      return { type: "none" };
+    });
+    const pending = f.runtime.receive(await f.signed());
+    await running.promise;
+    const waiting = f.runtime.checkpoint();
+    f.runtime.close();
+    const { revision } = f.store;
+    resume.resolve();
+    await pending;
+    await waiting;
+    expect(f.store.revision).toBeGreaterThan(revision);
+    expect(f.store.load().ledgerAuditHead).toEqual(f.ledger.head());
+  });
+
   it("refuses at admission when the required saved issuer loses authority", async () => {
     const f = await setup({ actionClaims });
     f.world.set({
@@ -639,7 +690,7 @@ describe("retained issuer answers", () => {
     { label: "another claim", status: "withdrawn", claimTypes: ["balance"], ends: false },
     { label: "another purpose", status: "withdrawn", purpose: "urn:purpose:other", ends: false },
     { label: "another party", status: "withdrawn", party: WEB.fourth, ends: false },
-    { label: "later route", status: "withdrawn", later: true, ends: false },
+    { label: "later route in an outage", status: "withdrawn", later: true, ends: true },
   ] as const)("checks saved and cached paths against a register refusal ($label)", async (row) => {
     const f = await setup({ actionClaims });
     const purpose = row.purpose ?? PURPOSE;

@@ -96,14 +96,22 @@ export class TrustWorld {
   pass(seconds: number): void {
     this.at = later(this.at, seconds);
   }
-  resolver(profile?: RootProfile, principal: Iri = WEB.sam, store?: RootStoreData): RootResolver {
-    return new RootResolver({
-      principal,
-      settings: () => (store ? { ...this.settings, store } : this.settings),
-      dereferencer: this.web,
-      now: () => this.at,
-      ...(profile && { profile }),
-    });
+  resolver(
+    profile?: RootProfile,
+    principal: Iri = WEB.sam,
+    store?: RootStoreData,
+    retained?: ConstructorParameters<typeof RootResolver>[1],
+  ): RootResolver {
+    return new RootResolver(
+      {
+        principal,
+        settings: () => (store ? { ...this.settings, store } : this.settings),
+        dereferencer: this.web,
+        now: () => this.at,
+        ...(profile && { profile }),
+      },
+      retained,
+    );
   }
   ask(name: "bank" | "bankAgent" | "robin" | "robinAgent", more: Partial<RootQuestion> = {}) {
     const agent = name.endsWith("Agent");
