@@ -45,13 +45,13 @@ export function endpointOf(value: string): URL {
 const maxReply = 8 * 1024 * 1024;
 type Exchange = (endpoint: URL, request: HttpExchange) => Promise<HttpExchange>;
 
-const guardedFetch = createNodeGuardedFetch({
-  maxBytes: maxReply,
-  timeoutMs: 8_000,
-  allowedContentTypes: ["application/json"],
-});
-
-const exchangeHttp: Exchange = async (endpoint, request) => {
+async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: () => void) {
+  const guardedFetch = createNodeGuardedFetch({
+    maxBytes: maxReply,
+    timeoutMs: 8_000,
+    allowedContentTypes: ["application/json"],
+    beforeDispatch: lastCheck,
+  });
   const response = await guardedFetch(endpoint.href, {
     method: request.method,
     headers: request.headers,
@@ -73,14 +73,14 @@ const exchangeHttp: Exchange = async (endpoint, request) => {
     headers,
     body: new Uint8Array(await response.arrayBuffer()),
   };
-};
+}
 
 export function peerCarriage(
   route: { actor: string; endpoint: string } & (
     | { kind: "mcp"; token: ChannelToken }
     | { kind: "a2a" }
   ),
-  exchange: Exchange = exchangeHttp,
+  exchange?: Exchange,
 ): Carriage {
   const { actor } = route;
   const endpoint = endpointOf(route.endpoint);
@@ -97,8 +97,16 @@ export function peerCarriage(
   const binding = route.kind === "mcp" ? MCP_BINDING : A2A_BINDING;
   let discovered = false;
 
-  async function request(frame: HttpExchange, id: string): Promise<HttpExchange> {
-    const reply = await exchange(endpoint, frame);
+  async function request(
+    frame: HttpExchange,
+    id: string,
+    lastCheck?: () => void,
+  ): Promise<HttpExchange> {
+    let reply: HttpExchange;
+    if (exchange) {
+      lastCheck?.();
+      reply = await exchange(endpoint, frame);
+    } else reply = await exchangeHttp(endpoint, frame, lastCheck);
     if (reply.body.length > maxReply) throw new Error("Peer response exceeds limit");
     const result = envelopeJson(reply.body);
     if (!object(result) || result.jsonrpc !== "2.0" || result.id !== id)
@@ -120,7 +128,7 @@ export function peerCarriage(
         wireDigest: wireDigest(out.wire),
       },
       {
-        async send() {
+        async send(_outbound, lastCheck) {
           if (route.kind === "mcp" && !discovered) {
             for (const method of ["server/discover", "tools/list"] as const) {
               const frame = mcpRequest(method, method, path, route.token, endpoint.href);
@@ -134,7 +142,7 @@ export function peerCarriage(
             route.kind === "mcp"
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
               : a2aRequest(bytes, id, path);
-          const reply = await request(frame, id);
+          const reply = await request(frame, id, lastCheck);
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.
           replies.push({

@@ -67,7 +67,7 @@ export class ScenarioDirectHttp {
       {
         receive: (input, meta) => runtime().receive(input, meta),
         endpointsFor: (actor) => runtime().endpointsFor(actor),
-        disclosureHold: (id) => runtime().disclosureHold(id),
+        releaseReply: (request, fresh) => runtime().releaseReply(request, fresh),
         transmit: (request, io) => runtime().transmit(request, io),
       },
       {

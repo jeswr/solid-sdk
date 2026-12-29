@@ -245,7 +245,7 @@ export async function startPublicServer(
       // transmitted before (`duplicate`), and their SAME signed bytes are returned again —
       // public data, re-authorised by `transmit` like any send, no handler re-run.
       const rt = host.agent.rt;
-      const outbound: WireMessage[] = [];
+      const replies: { item: (typeof report.outbound)[number]; fresh: boolean }[] = [];
       for (const item of report.outbound) {
         const result = await rt.transmit(
           {
@@ -262,10 +262,24 @@ export async function startPublicServer(
           },
         );
         if (result.status === "sent" || result.status === "duplicate") {
-          outbound.push(item.envelope);
+          replies.push({ item, fresh: result.status === "sent" });
           await host.call(() => host.ack([item.id]));
         }
       }
+      // No awaits after these response-write checks, including for duplicate replies.
+      const outbound = replies
+        .filter(({ item, fresh }) =>
+          rt.releaseReply(
+            {
+              messageId: item.id,
+              binding: PUBLIC_BINDING,
+              externalId: `public:${item.id}`,
+              wireDigest: wireDigest(item.envelope),
+            },
+            fresh,
+          ),
+        )
+        .map(({ item }) => item.envelope);
       reply(res, 200, {
         binding: PUBLIC_BINDING,
         disposition: report.step?.disposition ?? "rejected",
@@ -520,8 +534,8 @@ export class PublicDispatcher {
           {
             idempotentResend: true,
             maxAttempts: PUBLIC_MAX_ATTEMPTS,
-            send: async (): Promise<ProviderSendResult> => {
-              const r = await this.#post(peer, m.wire);
+            send: async (_outbound, lastCheck): Promise<ProviderSendResult> => {
+              const r = await this.#post(peer, m.wire, lastCheck);
               if (r.kind === "refused") return { outcome: "rejected", detail: r.detail };
               if (r.kind === "unknown") throw new Error(r.detail);
               // Retain BEFORE the send counts as done: a crash from here on loses nothing.
@@ -580,6 +594,7 @@ export class PublicDispatcher {
   async #post(
     peer: PublicPeer,
     wire: WireMessage,
+    lastCheck: () => void,
   ): Promise<
     | { kind: "ok"; status: number; bytes: number; outbound: z.infer<typeof signedWire>[] }
     | { kind: "refused"; detail: string }
@@ -589,6 +604,7 @@ export class PublicDispatcher {
     const body = JSON.stringify({ wire });
     let res: Response;
     try {
+      lastCheck();
       res = await this.fetchImpl(target, {
         method: "POST",
         headers: { "content-type": "application/json" },

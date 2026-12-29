@@ -118,7 +118,7 @@ describe("request framing", () => {
     {
       receive,
       endpointsFor: () => [],
-      disclosureHold: () => ({ protected: false, holds: true }),
+      releaseReply: () => true,
       transmit: vi.fn(),
     },
     { maxEnvelopeBytes: 16 },
@@ -171,7 +171,7 @@ describe("request framing", () => {
         {
           receive,
           endpointsFor: () => [],
-          disclosureHold: () => ({ protected: false, holds: true }),
+          releaseReply: () => true,
           transmit: vi.fn(),
         },
         { maxInProgress: 1, deadlineMs: 20 },
@@ -199,7 +199,7 @@ describe("request framing", () => {
       {
         receive,
         endpointsFor: () => [],
-        disclosureHold: () => ({ protected: false, holds: true }),
+        releaseReply: () => true,
         transmit: vi.fn(),
       },
       { maxInProgress: 1, deadlineMs: 20 },
@@ -377,9 +377,9 @@ it("recovers an interrupted synchronous reply across a runtime restart", async (
   const interrupt = vi.spyOn(runtime, "transmit").mockImplementation((request, io) =>
     transmit(request, {
       ...io,
-      send: async (outbound) => {
+      send: async (outbound, lastCheck) => {
         replyBytes = carriageBytes(outbound.wire).bytes;
-        const sent = await io.send(outbound);
+        const sent = await io.send(outbound, lastCheck);
         runtime.close();
         return sent;
       },
@@ -559,7 +559,7 @@ it.each([
     {
       receive: runtime.receive.bind(runtime),
       endpointsFor: () => [endpoint],
-      disclosureHold: runtime.disclosureHold.bind(runtime),
+      releaseReply: runtime.releaseReply.bind(runtime),
       transmit: runtime.transmit.bind(runtime),
     },
     { exchange },

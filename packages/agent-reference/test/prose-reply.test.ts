@@ -548,7 +548,7 @@ it.each([
       {
         receive: runtime.receive.bind(runtime),
         endpointsFor: () => ["https://sender.example/awp/exchange"],
-        disclosureHold: runtime.disclosureHold.bind(runtime),
+        releaseReply: runtime.releaseReply.bind(runtime),
         transmit: runtime.transmit.bind(runtime),
       },
       { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
@@ -782,7 +782,7 @@ it.each([
     {
       receive: runtime.receive.bind(runtime),
       endpointsFor: () => ["https://sender.example/awp/exchange"],
-      disclosureHold: runtime.disclosureHold.bind(runtime),
+      releaseReply: runtime.releaseReply.bind(runtime),
       transmit: runtime.transmit.bind(runtime),
     },
     { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
@@ -1242,7 +1242,7 @@ it.each([
           return result;
         },
         endpointsFor: () => ["https://sender.example/awp/exchange"],
-        disclosureHold: f.runtime.disclosureHold.bind(f.runtime),
+        releaseReply: f.runtime.releaseReply.bind(f.runtime),
         transmit: f.runtime.transmit.bind(f.runtime),
       },
       { exchange },

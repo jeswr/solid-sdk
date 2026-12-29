@@ -88,8 +88,11 @@ export interface TransmissionIo {
   /**
    * Perform the provider request. A throw, a timeout (which does not cancel the request) or
    * a result that is not a well-formed `ProviderSendResult` is treated as `uncertain`.
+   * Call lastCheck synchronously immediately before dispatch, after transport preparation,
+   * with no await between the check and dispatch. A refusal before any successful check
+   * establishes that this attempt did not leave, unless the provider accepts it.
    */
-  send(outbound: OutboundMessage): Promise<ProviderSendResult>;
+  send(outbound: OutboundMessage, lastCheck: () => void): Promise<ProviderSendResult>;
   /** Current binding validation can refuse a new send while permitting recovery by lookup. */
   readonly sendRefusal?: string;
   /** Look up an earlier request. Without it, an uncertain send stays uncertain. */
@@ -155,6 +158,17 @@ export type TransmissionRefusal =
   | "attempt-limit"
   /** A protected disclosure's authorisation basis no longer holds (or cannot be checked). */
   | "condition-failed";
+
+/** The runtime's synchronous dispatch fence refused this transmission. */
+export class TransmissionLastCheckError extends Error {
+  constructor(
+    readonly reason: TransmissionRefusal,
+    readonly detail: string,
+  ) {
+    super(detail);
+    this.name = "TransmissionLastCheckError";
+  }
+}
 
 export type TransmitResult =
   | { readonly status: "sent"; readonly providerRef: string; readonly reconciled: boolean }

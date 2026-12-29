@@ -1,0 +1,249 @@
+// AUTHORED-BY Codex GPT-6.1 Sol
+import { createGuardedFetch, type GuardOptions } from "@jeswr/guarded-fetch";
+import { beforeEach, expect, it, vi } from "vitest";
+import {
+  DirectHttpBinding,
+  DirectHttpTransmissionError,
+  directHttpRequest,
+} from "../src/bindings/direct-http.js";
+import { signApproval } from "../src/mechanisms/mandate.js";
+import { carriageBytes } from "../src/wire/carriage.js";
+import { statusFixture } from "./helpers/mandate-status.js";
+import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+
+const transport = vi.hoisted(() => ({
+  fetch: vi.fn<typeof fetch>(),
+  lookup: vi.fn<() => Promise<void>>(),
+}));
+vi.mock("../src/bindings/direct-http-guarded-fetch.js", () => ({
+  createDirectHttpGuardedFetch: (options: GuardOptions) =>
+    createGuardedFetch({
+      ...options,
+      pinningFetch: transport.fetch,
+      dnsLookup: async () => {
+        await transport.lookup();
+        return [{ address: "1.1.1.1", family: 4 }];
+      },
+    }),
+}));
+beforeEach(() => {
+  transport.fetch.mockReset().mockResolvedValue(new Response(null, { status: 202 }));
+  transport.lookup.mockReset().mockResolvedValue();
+});
+
+it.each([
+  "stop",
+  "approval",
+  "expiry",
+  "allowed",
+] as const)("checks %s after held DNS, directly at dispatch", async (change) => {
+  const f = await controlsFixture(change === "approval", change !== "approval");
+  const rt = await f.make();
+  const reached = deferred();
+  const wait = deferred();
+  transport.lookup.mockImplementation(async () => {
+    reached.resolve();
+    await wait.promise;
+  });
+  try {
+    let step = await f.start(rt);
+    if (change === "approval") {
+      const pending = required(step.pendingApproval);
+      step = await rt.submitApproval(
+        await signApproval(f.receiver.ownerKey, {
+          type: "OwnerApproval",
+          id: "urn:approval:last-check",
+          issuer: principal.party,
+          actor: principal.actor,
+          actionDigest: pending.actionDigest,
+          conversation: pending.intent.conversation,
+          decision: "approve",
+          issuedAt: f.now().toISOString(),
+          validUntil: new Date(f.now().getTime() + 1000).toISOString(),
+        }),
+      );
+    }
+    const out = required(step.outbound[0]);
+    const binding = new DirectHttpBinding(
+      {
+        receive: rt.receive.bind(rt),
+        releaseReply: rt.releaseReply.bind(rt),
+        transmit: rt.transmit.bind(rt),
+        endpointsFor: () => ["https://peer.example/awp/exchange"],
+      },
+      { maxEnvelopeBytes: 1024 * 1024 },
+    );
+    const sending = binding.send(out).catch((error: unknown) => error);
+    await reached.promise;
+    if (change === "stop") await rt.stop(await f.instruction("stop", 1));
+    if (change === "approval") f.advance(1000);
+    if (change === "expiry") f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+    wait.resolve();
+    const result = await sending;
+    if (change === "allowed") {
+      expect(result).toMatchObject({ response: { status: 202 } });
+      expect(transport.fetch).toHaveBeenCalledOnce();
+      expect(rt.transmissions()).toMatchObject([{ status: "sent", attempts: 1 }]);
+    } else {
+      expect(result).toBeInstanceOf(DirectHttpTransmissionError);
+      expect(result).toMatchObject({
+        status: "refused",
+        reason:
+          change === "stop"
+            ? "stopped-by-principal"
+            : change === "expiry"
+              ? "expired"
+              : "not-authorised",
+      });
+      expect(transport.fetch).not.toHaveBeenCalled();
+      expect(rt.transmissions()).toMatchObject([{ status: "not-sent", attempts: 1 }]);
+    }
+  } finally {
+    wait.resolve();
+    rt.close();
+  }
+});
+
+it("retains the mandate-signed 0.2 answer through DNS, including its expiry, and refreshes it next time", async () => {
+  const f = await statusFixture();
+  const rt = await f.make("sam");
+  const reached = deferred();
+  const wait = deferred();
+  transport.lookup.mockImplementationOnce(async () => {
+    reached.resolve();
+    await wait.promise;
+  });
+  try {
+    const out = required((await f.propose(rt)).outbound[0]);
+    const binding = new DirectHttpBinding(
+      {
+        receive: rt.receive.bind(rt),
+        releaseReply: rt.releaseReply.bind(rt),
+        transmit: rt.transmit.bind(rt),
+        endpointsFor: () => ["https://peer.example/awp/exchange"],
+      },
+      { maxEnvelopeBytes: 1024 * 1024 },
+    );
+    const sending = binding.send(out).catch((error: unknown) => error);
+    await Promise.race([
+      reached.promise,
+      sending.then((result) => {
+        expect(result).toEqual("waiting at DNS");
+      }),
+    ]);
+    const reads = f.asked.sam.length;
+    f.advance(60_000);
+    wait.resolve();
+    expect(await sending).toMatchObject({ status: "refused", reason: "lookup-failed" });
+    expect(f.asked.sam).toHaveLength(reads);
+    expect(transport.fetch).not.toHaveBeenCalled();
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
+    expect(await binding.send(out)).toMatchObject({ response: { status: 202 } });
+    expect(f.asked.sam.length).toBeGreaterThan(reads);
+    expect(transport.fetch).toHaveBeenCalledOnce();
+  } finally {
+    wait.resolve();
+    rt.close();
+  }
+});
+
+it.each([
+  [false, "expiry"],
+  [true, "expiry"],
+  [false, "stop"],
+  [true, "stop"],
+] as const)("checks replies after transmission settles (duplicate %s, %s)", async (duplicate, change) => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  try {
+    const request = directHttpRequest(carriageBytes(await f.signed(1)));
+    const binding = new DirectHttpBinding(rt);
+    if (duplicate) expect((await binding.handle(request)).status).toBe(200);
+    const transmit = rt.transmit.bind(rt);
+    vi.spyOn(rt, "transmit").mockImplementation(async (req, io) => {
+      const result = await transmit(req, io);
+      if (change === "expiry") f.advance(24 * 3600_000);
+      else await rt.stop(await f.instruction("stop", 1));
+      return result;
+    });
+    expect((await binding.handle(request)).status).toBe(202);
+    expect(rt.transmissions()).toMatchObject([{ status: duplicate ? "sent" : "not-sent" }]);
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "transmission-refused",
+        reason: change === "expiry" ? "expired" : "stopped-by-principal",
+      }),
+    );
+  } finally {
+    rt.close();
+  }
+});
+
+function deferred() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+it("records a late DNS refusal after the runtime send timed out as not sent", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make({ effectTimeoutMs: 20 });
+  const wait = deferred();
+  transport.lookup.mockImplementationOnce(() => wait.promise);
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const binding = new DirectHttpBinding({
+      receive: rt.receive.bind(rt),
+      releaseReply: rt.releaseReply.bind(rt),
+      transmit: rt.transmit.bind(rt),
+      endpointsFor: () => ["https://peer.example/awp/exchange"],
+    });
+    await expect(binding.send(out)).rejects.toMatchObject({ status: "uncertain" });
+    f.advance(Date.parse(out.message.expiresAt) - f.now().getTime());
+    wait.resolve();
+    await vi.waitFor(() => expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]));
+    expect(transport.fetch).not.toHaveBeenCalled();
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "transmission-refused", reason: "expired" }),
+    );
+  } finally {
+    wait.resolve();
+    rt.close();
+  }
+});
+
+it("fences a caller-supplied exchange immediately before calling it", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  const exchange = vi.fn(async () => ({
+    status: 202,
+    headers: { "content-length": "0" },
+    body: new Uint8Array(),
+  }));
+  try {
+    const out = required((await f.start(rt)).outbound[0]);
+    const binding = new DirectHttpBinding(
+      {
+        receive: rt.receive.bind(rt),
+        releaseReply: rt.releaseReply.bind(rt),
+        endpointsFor: () => ["https://peer.example/awp/exchange"],
+        transmit: (req, io) =>
+          rt.transmit(req, {
+            ...io,
+            send: (outbound, lastCheck) => {
+              f.advance(Date.parse(outbound.message.expiresAt) - f.now().getTime());
+              return io.send(outbound, lastCheck);
+            },
+          }),
+      },
+      { exchange },
+    );
+    await expect(binding.send(out)).rejects.toMatchObject({ status: "refused", reason: "expired" });
+    expect(exchange).not.toHaveBeenCalled();
+    expect(rt.transmissions()).toMatchObject([{ status: "not-sent", attempts: 1 }]);
+  } finally {
+    rt.close();
+  }
+});

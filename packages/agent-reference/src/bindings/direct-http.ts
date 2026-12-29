@@ -135,7 +135,7 @@ function requestFrame(head: RequestHead, maxBytes: number) {
 
 type DirectHttpRuntime = Pick<
   AgentRuntime,
-  "receive" | "endpointsFor" | "disclosureHold" | "transmit"
+  "receive" | "endpointsFor" | "releaseReply" | "transmit"
 >;
 
 export interface DirectHttpOptions {
@@ -238,36 +238,32 @@ export class DirectHttpBinding {
       if (!reply) return empty(202);
       let message = carriageBytes(reply.wire);
       if (message.bytes.byteLength > this.maxEnvelopeBytes) return empty(202);
-      const transmitted = await this.runtime.transmit(
-        {
-          messageId: reply.id,
-          binding: DIRECT_HTTP_BINDING,
-          externalId: `direct-http:${reply.id}`,
-          wireDigest: wireDigest(reply.wire),
+      const request = {
+        messageId: reply.id,
+        binding: DIRECT_HTTP_BINDING,
+        externalId: `direct-http:${reply.id}`,
+        wireDigest: wireDigest(reply.wire),
+      };
+      const transmitted = await this.runtime.transmit(request, {
+        idempotentResend: true,
+        send: async (outbound) => {
+          message = carriageBytes(outbound.wire);
+          if (message.bytes.byteLength > this.maxEnvelopeBytes)
+            return {
+              outcome: "rejected",
+              detail: "Direct HTTP reply exceeds the envelope limit",
+            };
+          return { outcome: "accepted", providerRef: "direct-http:200" };
         },
-        {
-          idempotentResend: true,
-          send: async (outbound) => {
-            message = carriageBytes(outbound.wire);
-            if (message.bytes.byteLength > this.maxEnvelopeBytes)
-              return {
-                outcome: "rejected",
-                detail: "Direct HTTP reply exceeds the envelope limit",
-              };
-            return { outcome: "accepted", providerRef: "direct-http:200" };
-          },
-        },
-      );
-      if (
-        transmitted.status !== "sent" &&
-        (transmitted.status !== "duplicate" || !this.runtime.disclosureHold(reply.id).holds)
-      )
-        return empty(202);
-      return {
+      });
+      if (transmitted.status !== "sent" && transmitted.status !== "duplicate") return empty(202);
+      const response = {
         status: 200,
         headers: bodyHeaders(message.bytes, message.mediaType),
         body: new Uint8Array(message.bytes),
       };
+      if (!this.runtime.releaseReply(request, transmitted.status === "sent")) return empty(202);
+      return response;
     } catch {
       return empty(500);
     } finally {
@@ -289,7 +285,7 @@ export class DirectHttpBinding {
         },
         {
           idempotentResend: true,
-          send: async (outbound) => {
+          send: async (outbound, lastCheck) => {
             let attempted = false;
             try {
               if (!outbound.toActor) throw new Error("Direct HTTP needs an addressed peer");
@@ -306,10 +302,12 @@ export class DirectHttpBinding {
                 throw new Error("Direct HTTP request exceeds the envelope limit");
               let received: DirectHttpResponse;
               if (exchange) {
+                lastCheck();
                 attempted = true;
                 received = await exchange(endpoint, request);
               } else
                 received = await this.guardedExchange(endpoint, request, () => {
+                  lastCheck();
                   attempted = true;
                 });
               this.responseMediaType(received);
@@ -389,8 +387,8 @@ export class DirectHttpBinding {
       timeoutMs: this.deadlineMs,
       maxRedirects: 0,
       beforeDispatch: () => {
-        attempted = true;
         beforeDispatch();
+        attempted = true;
       },
     });
     let response: Response;
