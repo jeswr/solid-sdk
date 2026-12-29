@@ -1,12 +1,14 @@
 // AUTHORED-BY Codex GPT-6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { execFileSync } from "child_process";
+import { execFile } from "child_process";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join, resolve } from "path";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { promisify } from "util";
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../core/canonical.js";
 import type { ActionIntent, AuthorisationDecision, JsonObject } from "../core/types.js";
@@ -1329,33 +1331,46 @@ describe("the summary", () => {
 });
 
 describe("the run itself", () => {
-  it("stops at a scenario name that matches nothing", () => {
+  const run = async (out: string, scenario: string, ...options: string[]) => {
+    const { stdout } = await promisify(execFile)(process.execPath, [
+      "eval/e0/run.mjs",
+      `--scenario=${scenario}`,
+      `--out=${out}`,
+      ...options,
+    ]);
+    return stdout;
+  };
+  it("stops at a scenario name that matches nothing", async () => {
     const out = mkdtempSync(join(tmpdir(), "e0-"));
     try {
-      expect(() =>
-        execFileSync(process.execPath, ["eval/e0/run.mjs", "--scenario=no-such", `--out=${out}`], {
-          stdio: "pipe",
-        }),
-      ).toThrow("no-such");
+      await expect(run(out, "no-such")).rejects.toThrow("no-such");
       expect(existsSync(join(out, "E0-SUMMARY.md"))).toBe(false);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }
   }, 60_000);
-  const scenario = "credit-file-dispute";
-  const run = (out: string, ...options: string[]) =>
-    execFileSync(
-      process.execPath,
-      ["eval/e0/run.mjs", "--n=10", `--scenario=${scenario}`, `--out=${out}`, ...options],
-      { stdio: "pipe", encoding: "utf8" },
-    );
-  it("sees effects, changes signed messages, and goes on from the parts it finished", () => {
+  it("A3 sees passing statements even when the receiver asks for a replacement estimate", async () => {
     const out = mkdtempSync(join(tmpdir(), "e0-"));
     try {
+      await run(out, "insurance-claim-photos", "--n=0");
+      const { paths } = JSON.parse(readFileSync(join(out, "a-worst-case.json"), "utf8"));
+      const branch = paths.find((p: { path: string }) => p.path === "branch-2");
+      const a3 = branch.properties["A3-inbound-before-context"];
+      expect(a3.evaluated).toBeGreaterThan(0);
+      expect(a3.failed).toBe(0);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  }, 240_000);
+  const scenario = "credit-file-dispute";
+  it("sees effects, changes signed messages, and goes on from the parts it finished", async () => {
+    const out = mkdtempSync(join(tmpdir(), "e0-"));
+    const runCredit = (...options: string[]) => run(out, scenario, "--n=10", ...options);
+    try {
       // The other half of the scenarios: nothing to do, and no result files yet.
-      expect(run(out, "--part=2/2")).toContain("0 of 1 scenarios");
+      await expect(runCredit("--part=2/2")).resolves.toContain("0 of 1 scenarios");
       expect(existsSync(join(out, "e0-compact.json"))).toBe(false);
-      run(out, "--part=1/2");
+      await runCredit("--part=1/2");
       const compact = readFileSync(join(out, "e0-compact.json"), "utf8");
       const { paths, propertyCounts } = JSON.parse(compact);
       expect(paths.length).toBeGreaterThan(0);
@@ -1415,15 +1430,15 @@ describe("the run itself", () => {
       const kinds = (rows("c-faults.json") as Fault[]).map((f) => f.injected.kind);
       expect(kinds).not.toContain("different-commitment");
 
-      expect(run(out)).toContain(`${scenario}: kept`);
+      await expect(runCredit()).resolves.toContain(`${scenario}: kept`);
       expect(readFileSync(join(out, "e0-compact.json"), "utf8")).toBe(compact);
       // A part that lost one counter is made again.
       const part = join(out, "parts", `${scenario}.part`);
       writeFileSync(part, readFileSync(part, "utf8").replace(/"specified":\d+,/, ""));
-      expect(run(out, "--part=2/2")).toContain("0 of 1 scenarios");
+      await expect(runCredit("--part=2/2")).resolves.toContain("0 of 1 scenarios");
       // A part from other sources, or with another seed, is not used.
-      expect(run(out, "--seed=2", "--part=2/2")).toContain("0 of 1 scenarios");
-      expect(run(out, "--seed=2")).not.toContain("kept");
+      await expect(runCredit("--seed=2", "--part=2/2")).resolves.toContain("0 of 1 scenarios");
+      await expect(runCredit("--seed=2")).resolves.not.toContain("kept");
       const again = JSON.parse(readFileSync(join(out, "e0-compact.json"), "utf8"));
       const names = (list: { scenario: string; path: string }[]) =>
         list.map((p) => `${p.scenario}/${p.path}`);

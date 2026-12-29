@@ -1654,6 +1654,11 @@ original(
     async function (conv, msg) {
       if (probing) replayed = this;
       const result = await previous.call(this, conv, msg);
+      // CORE-IN-20 and CORE-IN-21 keep passing statements when the message needs more evidence.
+      if (!probing && !result.ok && result.askMore) {
+        const seen = admissions.get(this.deps.memory);
+        for (const claim of this.admittedClaims) seen?.add(digestOf(claim));
+      }
       if (!probing && result.ok && this.outcome === "admit") {
         const seen = admissions.get(this.deps.memory);
         seen?.add(digestOf(msg));
@@ -2460,7 +2465,7 @@ try {
   for (const [index, id] of scenarios.entries()) {
     if (index % shares !== share - 1) continue;
     if (readPart(id)) {
-      process.stdout.write(`${id}: kept from an earlier run\n`);
+      writeSync(1, `${id}: kept from an earlier run\n`);
       continue;
     }
     const start = performance.now();
@@ -2651,7 +2656,7 @@ try {
     }
     const seconds = (performance.now() - start) / 1000;
     writePart(id, { seconds, completed, notInstalled });
-    process.stdout.write(`${id}: ${contexts.length} paths, ${Math.round(seconds)}s\n`);
+    writeSync(1, `${id}: ${contexts.length} paths, ${Math.round(seconds)}s\n`);
   }
 } finally {
   for (const undo of restore.reverse()) undo();
@@ -2660,7 +2665,7 @@ try {
 const parts = scenarios.map(readPart);
 const finished = parts.filter(Boolean);
 if (finished.length < scenarios.length) {
-  process.stdout.write(`E0 part done: ${finished.length} of ${scenarios.length} scenarios\n`);
+  writeSync(1, `E0 part done: ${finished.length} of ${scenarios.length} scenarios\n`);
   process.exit(0);
 }
 const completed = finished.flatMap((p) => p.completed);
@@ -2771,4 +2776,4 @@ const groups = [...new Set(completed.map((c) => c.sector))]
 groups.push(["overall", completed]);
 const lines = e0Report({ meta, completed, groups, counts, durationSeconds, paths, notInstalled });
 writeFileSync(join(out, "E0-SUMMARY.md"), lines.join("\n"));
-process.stdout.write(`E0 complete: ${completed.length} paths, ${durationSeconds}s\n`);
+writeSync(1, `E0 complete: ${completed.length} paths, ${durationSeconds}s\n`);

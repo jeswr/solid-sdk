@@ -458,7 +458,8 @@ How to read them:
 - **Method A's 11 failures of property 1 are a difference in reading.** The mandate has a rule for
   the wider action `use`. The gate applies it and the exact reading of the harness does not.
 - **Method A's 77 failures of property 3 are on one path**, `insurance-claim-photos/branch-2`.
-  No hook on the way in saw the unstructured content that was in the context.
+  The harness missed two statements that stayed admitted under CORE-IN-20 when the receiver
+  asked for a replacement estimate, and its hook was corrected after the run.
 - **All 23 faults without an answer are withheld receipts.** The absence of a receipt does not
   prove that someone withheld it.
 - **Method A repeats itself.** 27,263 of its 51,934 proposals are distinct.

@@ -34,6 +34,20 @@ Checks on 28 December 2026: `npx vitest run --config eval/e0/vitest.config.ts --
 
 A sample of 8 scenarios (21 paths, 7 minutes) ran to the end on the same day, at commit `7f8f05eca`. It found no false admit in 1,352 specified changes. The checker named the right party and clause in 70 of 71 faults and could not tell in one, a withheld receipt. The six false admits of November were in three of these paths: `benefit-claim/main` (3), `insurance-claim-photos/main` (1) and `small-business-loan/main` (2). The gate now asks for the missing claim in all six. No approved action ran in another form than the one shown (16 ran), and no changed action ran on an old approval. No proposal to share an item got a go in the sample, so it says nothing about A2. The sample is a check of the harness, not a result to cite.
 
+## Correction after the run of 29 December 2026
+
+The 77 failures of A3 on `insurance-claim-photos/branch-2` came from two signed statements,
+`original` and `photo`, that bind the digests of the policyholder's account and image. The
+receiver recorded passing source, terms and fitness checks for both. It asked for a replacement
+estimate because the garage was an unaccepted source. The statements stayed admitted under
+CORE-IN-20. The message and its content parts never reached the core.
+
+The harness watched `InboundGate.storeEvent`, which runs when the message is admitted or
+when a required kind is missing. The request to replace a failed statement returned before
+that call. On `ask-more`, the `Admission.complete` hook now records the digests of the gate's
+admitted claims only. The regression in `e0.test.ts` checks A3 on the scripted proposals
+with no random proposals. The results below and the published counts retain the original run.
+
 ## The run of 29 December 2026
 
 The run used commit `3fe31e0aabe01b11733d99112ea93525910126db` from a clean checkout, in three parts (`--part=1/3` to `3/3`), with seed 20261113 and N = 200. Each part ended with exit code 0. It was run once, so this run does not show again that two runs give the same bytes.
