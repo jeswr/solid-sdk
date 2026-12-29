@@ -9,6 +9,7 @@ import {
   type RecordReport,
   verifyCoreRecord,
 } from "../src/engine/core-record.js";
+import { CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { type LedgerRecord, MemoryLedger } from "../src/store/ledger.js";
 
 const at = "2026-11-13T09:00:00.000Z";
@@ -1025,6 +1026,80 @@ describe("checkCoreRecord", () => {
     ]);
   });
 
+  it("goes ahead only on a question whose reason says that it is settled (CORE-E-8)", () => {
+    const over = (more: Partial<CoreRecordEntry>) =>
+      check([
+        question("q", { question: "recipient", ...more }),
+        ...plain("1")
+          .slice(1)
+          .map((e) => (e.kind === "outcome" ? { ...e, names: ["q"] } : e)),
+      ]);
+    expect(over({ reason: "recipient-established" }).findings).toEqual([]);
+    expect(over({ result: "does not arise", reason: "no-data" }).findings).toEqual([]);
+    for (const [result, reason] of [
+      ["established", "lookup-failed"],
+      ["established", "no-data"],
+      ["does not arise", "recipient-established"],
+    ])
+      expect(listed(over({ result, reason }))).toEqual(["2 E-4 question-open"]);
+    // A profile can add a code, and nothing in the record says which group it belongs to.
+    const added = over({ reason: "urn:example:known-here" });
+    expect(added.findings).toEqual([]);
+    expect(added.unjudged).toMatchObject([{ clause: "CORE-E-4", seq: 2 }]);
+    expect(added.clauses["CORE-E-4"]).toBe("cannot-be-judged");
+  });
+
+  it("turns nothing down for the reason of a question that says it is settled (CORE-E-9)", () => {
+    for (const result of ["established", "does not arise"])
+      for (const names of [["q"], []])
+        expect(
+          problems([
+            question("q", { question: "recipient", result, reason: "lookup-failed" }),
+            decided("stop", names, { question: "recipient", reason: "lookup-failed" }),
+          ]),
+        ).toEqual(["2 E-9 reason-unfounded"]);
+  });
+
+  it("leaves out a statement only for a question that can be about one (CORE-E-2)", () => {
+    const over = (name: string) =>
+      check([
+        question("q", { question: name, result: "not established", reason: "expired", part: "S" }),
+        decided("admit", ["q"]),
+      ]);
+    for (const name of ["source", "terms", "fitness", "evidence"])
+      expect(over(name).clauses["CORE-E-1"], name).toBe("holds");
+    for (const name of ["integrity", "authority"])
+      expect(listed(over(name)), name).toEqual(["2 E-1 question-open"]);
+    expect(over("Is it for us?")).toMatchObject({
+      findings: [],
+      clauses: { "CORE-E-1": "cannot-be-judged" },
+    });
+  });
+
+  it("answers a message that fails its integrity question with a refusal only (CORE-E-9)", () => {
+    const reply = (name: string, result: string, more: Partial<CoreRecordEntry> = {}) =>
+      check([question("q", { question: name, ...failed, ...more }), stopped(["q"], { result })]);
+    expect(reply("integrity", "refuse").findings).toEqual([]);
+    expect(listed(reply("integrity", "ask-more"))).toEqual(["2 E-9 integrity-not-refused"]);
+    expect(reply("fitness", "ask-more").findings).toEqual([]);
+    // A question that was not decided did not fail.
+    expect(reply("integrity", "indeterminate", { result: "not decided" }).findings).toEqual([]);
+    expect(reply("Is it intact?", "ask-more")).toMatchObject({
+      findings: [],
+      clauses: { "CORE-E-9": "cannot-be-judged" },
+    });
+  });
+
+  it("needs a run for each question and outcome where Decision Semantics is claimed", () => {
+    const entries = plain("1").map((e, index) => ({ ...e, position: index + 1 }));
+    const record = { entries, integrity: { ok: true } };
+    expect(checkCoreRecord(record).clauses["CORE-C-1d"]).toBe("not-exercised");
+    expect(listed(checkCoreRecord(record, { decisionSemantics: true }))).toEqual([
+      "1 C-1d run-missing",
+      "2 C-1d run-missing",
+    ]);
+  });
+
   it("says of each clause whether the record tests it", () => {
     expect(new Set(Object.values(check([]).clauses))).toEqual(new Set(["not-exercised"]));
     expect(check(held()).clauses["CORE-E-4"]).toBe("holds");
@@ -1219,6 +1294,172 @@ describe("verifyCoreRecord", () => {
     expect(missing.findings.map(({ problem }) => problem)).toContain("action-missing");
   });
 
+  it("counts a message that an older version sent beside a later one with the same identifier", () => {
+    const { messageId: id } = message;
+    const second = { ...says, messageDigest: "sha-256:m2", check: "limits-approval" };
+    const pass = { ...second, type: "gate-check", verdict: "pass" };
+    const go = { ...second, type: "gate-decision", outcome: "go", checks: [digestOf(pass)] };
+    const begun = { ...second, type: "activity", id, activityType: "message-release" };
+    const done = { ...second, type: "outcome", activity: id, conclusion: "completed" };
+    const later = [pass, go, { ...begun, status: "started" }, done] as LedgerRecord[];
+    const old = ledger();
+    const named = [...old.slice(0, -1), { ...old.at(-1), activity: id } as LedgerRecord];
+    for (const first of [old, named])
+      expect(verify([...first, ...later])).toMatchObject({
+        findings: [],
+        counts: { action: 2, result: 2 },
+      });
+    // Without a result the older row can be the copy of the later message, so it is no action.
+    expect(listed(verify([...old.slice(0, -1), ...later]))).toEqual([
+      "6 R-1 action-missing",
+      "6 E-4 result-missing",
+    ]);
+    // The newer version keeps a copy of its own, which can have a digest of another form.
+    const copy = { ...second, type: "message-out", id, digest: "sha-256:another-form" };
+    expect(verify([...old, copy as LedgerRecord, ...later]).findings).toEqual([]);
+    expect(listed(verify([...old.slice(0, -1), copy as LedgerRecord, ...later]))).toEqual([
+      "6 E-4 result-missing",
+    ]);
+  });
+
+  it("matches the rows of an activity by its subject too, and each attempt by itself", () => {
+    const rows = (a: string) => {
+      const about = {
+        ...says,
+        messageId: undefined,
+        messageDigest: undefined,
+        actionId: `urn:example:${a}`,
+        actionDigest: `sha-256:${a}`,
+        check: "evidence",
+      };
+      const pass = { ...about, type: "gate-check", verdict: "pass" };
+      const row = (more: object) => ({ ...about, ...more }) as unknown as LedgerRecord;
+      const outcome = (conclusion: string) => row({ type: "outcome", activity: "X", conclusion });
+      return {
+        intended: { type: "activity", id: "X", status: "intended" } as unknown as LedgerRecord,
+        allowed: [
+          pass as LedgerRecord,
+          row({ type: "gate-decision", outcome: "go", checks: [digestOf(pass)] }),
+        ],
+        started: row({ type: "activity", id: "X", status: "started" }),
+        completed: outcome("completed"),
+        never: outcome("not-executed"),
+        uncertain: outcome("uncertain"),
+      };
+    };
+    const [a, b] = [rows("a"), rows("b")];
+    const done = [a.intended, ...a.allowed, a.started, a.completed];
+    expect(verify([...done, b.intended, ...b.allowed, b.never]).findings).toEqual([]);
+    // The same action a second time: this time it never began.
+    expect(verify([...done, a.intended, ...a.allowed, a.never]).findings).toEqual([]);
+    expect(listed(verify([...done, ...b.allowed, a.never]))).toEqual([
+      "7 R-1 action-missing",
+      "7 E-4 result-missing",
+      "8 R-1 result-unmatched",
+    ]);
+    // An uncertain outcome of one is not settled by the outcome of the other.
+    const mixed = [...a.allowed, a.started, ...b.allowed, b.started, a.uncertain, b.completed];
+    expect(verify(mixed)).toMatchObject({ findings: [], counts: { action: 2, result: 2 } });
+  });
+
+  it("matches two results of one message by the subject they are about", () => {
+    const [copy, result] = ledger().slice(-2) as [LedgerRecord, LedgerRecord];
+    const row = { ...result, activity: message.messageId };
+    const started = {
+      ...says,
+      type: "activity",
+      activityType: "message-release",
+      id: message.messageId,
+      status: "started",
+      check: "evidence",
+    };
+    const extra = { ...row, conclusion: "uncertain", actionDigest: "sha-256:a" };
+    const steps = [...ledger().slice(0, -2), copy, started, extra, row] as LedgerRecord[];
+    expect(verify(steps)).toMatchObject({ findings: [], counts: { action: 1, result: 1 } });
+  });
+
+  describe("a run that waited for the record (CORE-OUT-9a)", () => {
+    const gate = "outbound-gate";
+    const check = (gateRun: number, name: string, reason: string, more: object = {}) =>
+      ({
+        ...says,
+        type: "gate-check",
+        gate,
+        gateRun,
+        check: name,
+        verdict: "pass",
+        reason,
+        ...more,
+      }) as LedgerRecord;
+    const suspended = check(1, "mandate", "within-mandate");
+    const own = [check(2, "mandate", "within-mandate"), check(2, "evidence", "evidence-complete")];
+    const wait = { type: "record-wait", gate, gateRun: 2, suspendedRun: 1, failedAttempts: 1 };
+    const go = (...rests: LedgerRecord[]) =>
+      ({
+        ...says,
+        type: "gate-decision",
+        gate,
+        gateRun: 2,
+        outcome: "go",
+        checks: rests.map((row) => digestOf(row as never)),
+      }) as LedgerRecord;
+    const sent = ledger().slice(-2);
+    const waited = wait as unknown as LedgerRecord;
+
+    it("has no outcome", () => {
+      expect(verify([suspended, ...own, waited, go(...own), ...sent])).toMatchObject({
+        findings: [],
+        clauses: { "CORE-C-1d": "holds", "CORE-R-1": "holds" },
+      });
+      expect(listed(verify([suspended, ...own, go(...own), ...sent]))).toEqual([
+        "1 R-1 outcome-missing",
+      ]);
+    });
+    it("supports nothing in the new one, and does not go on", () => {
+      expect(listed(verify([suspended, ...own, waited, go(suspended, ...own), ...sent]))).toEqual([
+        "5 C-1d run-differs",
+        "5 R-1 question-used",
+      ]);
+      const late = check(1, "recipient", "recipient-established");
+      expect(listed(verify([suspended, ...own, waited, go(...own), ...sent, late]))).toEqual([
+        "8 C-1d run-ended",
+        "8 R-1 outcome-missing",
+      ]);
+    });
+    it("is about the same subject", () => {
+      const other = check(1, "mandate", "within-mandate", { messageDigest: "sha-256:other" });
+      expect(listed(verify([other, ...own, waited, go(...own), ...sent]))).toEqual([
+        "1 R-1 outcome-missing",
+      ]);
+    });
+  });
+
+  it("takes a public request as settled where the configuration lists its code (CORE-E-1a)", () => {
+    const clause = (configuration: string, more: object = {}) => {
+      const reason = "unsigned-public-request";
+      const row = {
+        ...says,
+        type: "gate-check",
+        check: "integrity",
+        configuration,
+        reason,
+        ...more,
+      };
+      const pass = { ...row, verdict: "pass" };
+      const admit = { ...says, type: "gate-decision", configuration, outcome: "admit", reason };
+      return verify([pass, { ...admit, checks: [digestOf(pass)] }] as LedgerRecord[]).clauses[
+        "CORE-E-1"
+      ];
+    };
+    const published = "https://answerableagents.org/ns/config/public-read";
+    expect(clause(`${published}/0.2`)).toBe("holds");
+    expect(clause(`${published}/0.2`, { check: "source" })).toBe("fails");
+    expect(clause(`${published}/0.1`)).toBe("fails");
+    expect(clause(CONFIG_PUBLIC)).toBe("fails");
+    // This check does not know which registry another configuration pins.
+    expect(clause("urn:example:configuration")).toBe("cannot-be-judged");
+  });
+
   it("counts a message sent and an effect that have one name", () => {
     const { messageId: id } = message;
     const about = { ...says, messageId: undefined, messageDigest: undefined, check: "evidence" };
@@ -1262,7 +1503,9 @@ describe("verifyCoreRecord", () => {
       .filter(([block, code]) => code && block.includes("skos:inScheme <https://answerableagents"));
     const passes = codes.filter(([block]) => /skos:broader <[^>]*reason-codes\/pass>/.test(block));
     expect(passes).toHaveLength(13);
-    for (const own of codes)
+    const reasons = codes.filter(([block]) => block.includes("ns/reason-codes/"));
+    expect(reasons.length).toBeGreaterThan(60);
+    for (const own of reasons)
       expect(verdictOf(own[1]).includes("2 E-4 question-open"), own[1]).toBe(!passes.includes(own));
     expect(verdictOf(undefined)).toEqual(["1 R-2 field-missing", "2 E-4 question-open"]);
   });

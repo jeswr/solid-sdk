@@ -25,10 +25,11 @@
  *    supports what follows. An outcome names questions of its own evaluation, or states one of
  *    them, and covers all.
  * 3. `go` and `admit` need every question of the evaluation to be established, however the outcome
- *    refers to them (CORE-E-1, CORE-E-4, CORE-E-8). A message can be admitted without one of its
- *    statements (CORE-E-2), so a question that says it is about one statement does not stop
- *    `admit`. The record cannot show whether the message could do without that statement. A question
- *    that does not say so is taken to be about the whole message.
+ *    refers to them (CORE-E-1, CORE-E-4, CORE-E-8). One that says it is settled and gives a reason
+ *    of another group than section 9 gives it is not. A message can be admitted without one of its
+ *    statements (CORE-E-2), so a question about source, terms, fitness or evidence that says it is
+ *    about one statement does not stop `admit`. The record cannot show whether the message could do
+ *    without that statement. Any other question is about the whole message.
  * 4. After a no or a timeout the next decision stands alone, with `approval-denied` (CORE-C-7).
  *    An action needs a `go` that no later outcome of another kind has replaced.
  * 5. Each question, request, answer, action and result is used once, and an approval is used once
@@ -39,9 +40,16 @@
  *    result names. The name of an action is never the name of a question.
  * 8. An outcome that turns something down gives the reason of a question of its evaluation that was
  *    not established (CORE-E-9). Only the decision of rule 4, after a no or a timeout, needs none.
+ *    One that says it is settled gives none. After a failed integrity question the outcome is
+ *    `refuse`, or `stop` where the subject is an action.
  * 9. A run is one evaluation of one subject by one gate (CORE-C-1d). It ends with its decision, and
  *    nothing after that has its identifier. An outcome names questions of its own run only. Once
- *    one question or outcome in a record has a run, each of them needs one.
+ *    one question or outcome in a record has a run, each of them needs one, and with
+ *    `decisionSemantics` they always do. A run that waited for the record has no outcome, where the
+ *    outcome of the run that replaced it names it (CORE-OUT-9a).
+ * 10. Where an entry says too little to judge a clause, the entry is in `unjudged` and the clause
+ *    `cannot-be-judged`: a question under a name this check does not know, a reason in no group it
+ *    knows, or `unsigned-public-request` under a configuration whose registry it does not know.
  *
  * An entry has no field that says whether its subject is a message or an action, so after a no it
  * accepts `refuse` for an action and `stop` for a message.
@@ -50,8 +58,9 @@
  * the entries themselves contradict or leave out.
  */
 import { digestOf } from "../core/canonical.js";
+import { CORE_REASON_CODES, REASON_CODES } from "../core/types.js";
 import { NOT_APPLICABLE, PASS_CODE } from "../gates/common.js";
-import { CONFIGURATION_NONE_SELECTED } from "../profile/configurations.js";
+import { CONFIGURATION_NONE_SELECTED, CONFIGURATIONS } from "../profile/configurations.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 
 export const RECORD_CLAUSES = [
@@ -111,6 +120,8 @@ export type RecordProblem =
   | "question-open"
   /** CORE-E-9: no question that was not established gives the reason for turning this down. */
   | "reason-unfounded"
+  /** CORE-E-9: a message that failed its integrity question was answered with more than a no. */
+  | "integrity-not-refused"
   /** CORE-C-1d: a question or an outcome has the identifier of a run that had already ended. */
   | "run-ended"
   /** CORE-C-1d: a question or an outcome has the identifier of a run about another subject. */
@@ -134,13 +145,18 @@ export interface RecordFinding {
   readonly detail: string;
 }
 
-/** A clause about something the record has no entry for is `not-exercised`. */
-export type ClauseResult = "holds" | "fails" | "not-exercised";
+/** An entry that does not carry what is needed to judge a clause. It is no finding. */
+export type UnjudgedEntry = Omit<RecordFinding, "problem">;
+
+/** A clause about something the record has no entry for is `not-exercised`. One that nothing breaks,
+ * and that an entry says too little about, is `cannot-be-judged`. */
+export type ClauseResult = "holds" | "fails" | "cannot-be-judged" | "not-exercised";
 
 export interface RecordReport {
   /** Entries of each kind CORE-R-1 names. */
   readonly counts: Readonly<Record<EntryKind, number>>;
   readonly findings: readonly RecordFinding[];
+  readonly unjudged: readonly UnjudgedEntry[];
   readonly clauses: Readonly<Record<RecordClause, ClauseResult>>;
 }
 
@@ -162,13 +178,15 @@ export interface CoreRecordEntry {
   readonly subject?: { readonly id?: string; readonly digest?: string; readonly of?: string };
   /** Set when the digest stands in for one the writer did not have. */
   readonly placeholder?: string;
-  /** For a question about one statement of the message, what identifies that statement. Never for a
-   * question about the whole message, such as its integrity, its audience or its purpose. */
+  /** For a question about one statement of the message, what identifies that statement. It counts
+   * only for the questions that can be about one: `source`, `terms`, `fitness` and `evidence`. */
   readonly part?: string;
+  /** The question. `integrity`, `source`, `authority`, `terms` and `fitness` for a message and
+   * `mandate`, `recipient`, `disclosure`, `data-terms`, `limits-approval` and `evidence` for an
+   * action are known here. With any other name some clauses cannot be judged. */
   readonly question?: string;
-  /** For a question, `established`, or anything else where it was not established or not decided.
-   * One that was found not to arise counts as `established`, if its reason says why (CORE-E-8).
-   * With a reason of another group, neither counts as `established` (section 9).
+  /** For a question, `established`, `does not arise` (CORE-E-8), `not established` or
+   * `not decided`. The first two need a reason of the group that section 9 gives them.
    * For a reply, `approve`, `deny`, or `timeout` for the entry that says nobody answered in the
    * time allowed. For an outcome, one that Core names. For a result, `not taken` where a decision to
    * act led to no action. It then names none. */
@@ -183,7 +201,14 @@ export interface CoreRecordEntry {
   readonly names?: readonly string[];
   /** For a question or an outcome, the run that gave it. Its identifier is unique for its gate.
    * A record gives it for all of them or for none. */
-  readonly run?: { readonly gate: string; readonly id: string | number };
+  readonly run?: Run;
+  /** For an outcome, the run that was suspended while the record could not be written, and that this
+   * run replaces (CORE-OUT-9a). */
+  readonly replaces?: Run;
+}
+interface Run {
+  readonly gate: string;
+  readonly id: string | number;
 }
 export interface CoreRecord {
   /** In the order they were written. */
@@ -204,7 +229,7 @@ const kindOf = new Map<string, EntryKind>([
   ["activity", "action"],
   ["outcome", "result"],
 ]);
-/** Why a question does not arise. With another reason it is not decided (CORE-E-8, section 9). */
+/** Why a question does not arise (CORE-E-8, section 9). */
 const DOES_NOT_ARISE = new Set<unknown>(Object.values(NOT_APPLICABLE));
 /** The reasons of a question that is established: the Pass group of section 9. */
 const PASSES = new Set<unknown>([
@@ -212,95 +237,174 @@ const PASSES = new Set<unknown>([
   "approval-given",
   "established-earlier",
 ]);
-const isEstablished = ({ verdict, reason }: LedgerEntry["record"]) =>
-  (verdict === "pass" && PASSES.has(reason)) ||
-  (verdict === "not-applicable" && DOES_NOT_ARISE.has(reason));
-const PLACEHOLDERS = new Set(["observation", "attempt"]);
+/** The codes whose group is known here. A profile can add others (CORE-X-2). */
+const KNOWN_CODES = new Set<unknown>([
+  ...CORE_REASON_CODES,
+  ...REASON_CODES,
+  ...PASSES,
+  ...DOES_NOT_ARISE,
+]);
+/** Section 9 puts this code in the Pass group of a later registry, which `public-read/0.2` pins.
+ * No configuration published before that lists it. */
+const PUBLIC_REQUEST = "unsigned-public-request";
+const CONFIGURATION = "https://answerableagents.org/ns/config/";
+const LISTS_PUBLIC_REQUEST = `${CONFIGURATION}public-read/0.2`;
+const EARLIER_CONFIGURATIONS = new Set<unknown>([
+  ...Object.keys(CONFIGURATIONS),
+  `${CONFIGURATION}public-read/0.1`,
+  `${CONFIGURATION}public-read-mortgage/0.1`,
+]);
 
-/** The checks that can be about one statement of a message, which can then be left out (CORE-E-2).
+const ESTABLISHED = "established";
+const NOT_ARISING = "does not arise";
+const INTEGRITY = "integrity";
+/** The questions this check knows. */
+const QUESTIONS = new Set<unknown>(Object.keys(PASS_CODE));
+/** Those that can be about one statement of a message, which can then be left out (CORE-E-2).
  * The integrity of a message, its audience and its purpose are always about the whole message. */
 const ABOUT_A_STATEMENT = new Set<unknown>(["source", "terms", "fitness", "evidence"]);
+/** How an entry says that a question was not established, rather than not decided. */
+const FAILED = new Set<unknown>(["fail", "not established"]);
 
-/** What the rows of the activities say together. */
-interface Activities {
-  /** Those with a row that says that they began. Rows of older versions only say `intended`. */
-  readonly started: ReadonlySet<unknown>;
-  /** Those that never began, and whose last outcome says that they did not run. */
-  readonly neverRan: ReadonlySet<unknown>;
-  /** The messages with a row that says that sending began. */
-  readonly sent: ReadonlySet<unknown>;
-  /** The uncertain outcomes that a later one about the same start settles. */
-  readonly settled: ReadonlySet<LedgerEntry>;
-}
-function activitiesOf(entries: readonly LedgerEntry[]): Activities {
-  const started = new Set<unknown>();
-  const sent = new Set<unknown>();
-  const last = new Map<unknown, LedgerEntry>();
-  const settled = new Set<LedgerEntry>();
-  /** The uncertain outcome of the latest start of one activity about one subject. */
-  const uncertain = new Map<string, LedgerEntry>();
-  for (const entry of entries) {
-    const { type, id, activity, activityType, status, conclusion } = entry.record;
-    if (type !== "activity" && type !== "outcome") continue;
-    const { messageId, messageDigest, actionId, actionDigest } = entry.record;
-    const own = type === "activity" ? id : activity;
-    const key = digestOf([own, messageId, messageDigest, actionId, actionDigest].map(String));
-    if (status === "started") {
-      started.add(own);
-      if (activityType === "message-release") sent.add(own);
-      uncertain.delete(key);
-    }
-    if (type === "activity") continue;
-    last.set(own, entry);
-    const earlier = uncertain.get(key);
-    if (earlier) settled.add(earlier);
-    uncertain.delete(key);
-    if (conclusion === "uncertain") uncertain.set(key, entry);
+/** What a question entry shows. `contradicted` is one that says it is settled and gives a reason
+ * that says otherwise: nothing goes ahead on it, and it is no ground to turn anything down. */
+type Standing = "settled" | "open" | "contradicted" | "unknown";
+function standingOf({ question, result, reason, configuration }: CoreRecordEntry): Standing {
+  if (result !== ESTABLISHED && result !== NOT_ARISING) return "open";
+  if ((result === ESTABLISHED ? PASSES : DOES_NOT_ARISE).has(reason)) return "settled";
+  if (result === ESTABLISHED && reason === PUBLIC_REQUEST) {
+    if (question !== INTEGRITY && QUESTIONS.has(question)) return "contradicted";
+    if (configuration === LISTS_PUBLIC_REQUEST) return "settled";
+    return EARLIER_CONFIGURATIONS.has(configuration) ? "contradicted" : "unknown";
   }
-  const neverRan = [...last].filter(
-    ([own, { record }]) => !started.has(own) && record.conclusion === "not-executed",
-  );
-  return { started, sent, settled, neverRan: new Set(neverRan.map(([own]) => own)) };
+  return reason === undefined || KNOWN_CODES.has(reason) ? "contradicted" : "unknown";
 }
+const PLACEHOLDERS = new Set(["observation", "attempt"]);
 
-/**
- * Rows that are not entries CORE-R-1 names: the copy of a message kept before it is decided on,
- * where a row says that this message was sent, an activity that was intended and has a row for its
- * start or never ran, and an uncertain outcome that a later row about the same start settles.
- */
-function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry | undefined {
-  const { record, seq, at } = entry;
-  const kind = kindOf.get(record.type);
-  if (!kind) return undefined;
-  if (record.type === "message-out" && activities.sent.has(record.id)) return undefined;
-  const own = record.type === "outcome" ? record.activity : record.id;
-  const neverRan = activities.neverRan.has(own);
-  if (
-    record.type === "activity" &&
-    record.status === "intended" &&
-    (activities.started.has(own) || neverRan)
-  )
-    return undefined;
-  if (activities.settled.has(entry)) return undefined;
-  const text = (name: string) => {
-    const value = record[name];
-    return typeof value === "string" && value ? value : undefined;
-  };
+const textOf = (record: LedgerEntry["record"], name: string) => {
+  const value = record[name];
+  return typeof value === "string" && value ? value : undefined;
+};
+/** What a row is about. One that gives two subjects names neither. */
+function subjectsOf(record: LedgerEntry["record"]) {
+  const text = (name: string) => textOf(record, name);
   const basis = text("digestBasis");
   // The digest of the action a person was asked about, beside the message that is held for it.
   const beside = text("messageId") && text("messageDigest") && !text("actionId");
-  const subjects = [
+  return [
     ...(record.type === "message-out"
       ? [{ id: text("id"), digest: text("digest"), of: "message-object" }]
       : []),
     { id: text("messageId"), digest: text("messageDigest"), of: basis },
     { id: text("actionId"), digest: beside ? undefined : text("actionDigest"), of: basis },
   ].filter(({ id, digest }) => id || digest);
+}
+
+/** What the rows of the activities say together. */
+interface Activities {
+  /** Rows that another one says more about, so they are not entries that CORE-R-1 names. */
+  readonly repeated: ReadonlySet<LedgerEntry>;
+  /** The outcomes that say that an activity which never began did not run. */
+  readonly neverRan: ReadonlySet<LedgerEntry>;
+}
+/**
+ * Goes through the attempts at each activity. Rows are about one attempt when they give the same
+ * activity and the same subject. An attempt starts with the row that says so and ends with an
+ * outcome that is not uncertain, so the next row belongs to another one.
+ *
+ * Three rows only repeat another: the copy of a message kept before it is decided on, where a later
+ * row says that this message was sent; an activity that was intended, where a later row says that it
+ * began or never ran; and an uncertain outcome that a later one about the same attempt settles. An
+ * older record has no row for the start, and its copy or intention counts as the action.
+ */
+function activitiesOf(entries: readonly LedgerEntry[]): Activities {
+  const repeated = new Set<LedgerEntry>();
+  const neverRan = new Set<LedgerEntry>();
+  const attempts = new Map<string, { started: boolean; uncertain?: LedgerEntry }>();
+  /** The copies and intentions that no later row has been matched with. */
+  let copies: LedgerEntry[] = [];
+  let intended: LedgerEntry[] = [];
+  for (const entry of entries) {
+    const { type, id, activity, activityType, status, conclusion } = entry.record;
+    if (type === "message-out") copies.push(entry);
+    if (type === "activity" && status === "intended") intended.push(entry);
+    const starts = type === "activity" && status === "started";
+    if (!starts && type !== "outcome") continue;
+    const own = starts ? id : activity;
+    const subjects = JSON.stringify(subjectsOf(entry.record).map((s) => [s.id, s.digest]));
+    const key = JSON.stringify([own, subjects]);
+    const attempt = starts ? { started: true } : (attempts.get(key) ?? { started: false });
+    const final = !starts && conclusion !== "uncertain";
+    const none = final && !attempt.started && conclusion === "not-executed";
+    if (none) neverRan.add(entry);
+    if (attempt.uncertain) repeated.add(attempt.uncertain);
+    if (final) attempts.delete(key);
+    else attempts.set(key, { ...attempt, uncertain: starts ? undefined : entry });
+    // The first row about an attempt is the one that its copy and its intention are matched with.
+    if (attempt.started && !starts) continue;
+    if (starts || final) {
+      // Older rows do not say what the intended activity is about.
+      const same = ({ record }: LedgerEntry) => {
+        const about = subjectsOf(record).map((s) => [s.id, s.digest]);
+        return record.id === own && (!about.length || JSON.stringify(about) === subjects);
+      };
+      if (starts || none) for (const row of intended.filter(same)) repeated.add(row);
+      intended = intended.filter((row) => !same(row));
+    }
+    const { messageId, messageDigest } = entry.record;
+    const sending = starts
+      ? activityType === "message-release" && (messageId ?? own) === own
+      : !none && (own ?? messageId) === messageId;
+    if (!sending) continue;
+    // The copy can have a digest of another form. Then it is the last one of that message.
+    const ofMessage = copies.filter(({ record }) => record.id === (messageId ?? own));
+    const exact = ofMessage.filter(({ record }) => record.digest === messageDigest);
+    const matched = new Set(exact.length ? exact : ofMessage.slice(-1));
+    if (starts) for (const row of matched) repeated.add(row);
+    copies = copies.filter((row) => !matched.has(row));
+  }
+  return { repeated, neverRan };
+}
+
+/** The runs that a later one replaced after a wait for the record (CORE-OUT-9a), by the later one. */
+function replacedRuns(entries: readonly LedgerEntry[]): ReadonlyMap<string, Run> {
+  return new Map(
+    entries.flatMap(({ record }) => {
+      const earlier = runIn(record, "suspendedRun");
+      const later = runIn(record, "gateRun");
+      return record.type === "record-wait" && earlier && later ? [[runKey(later), earlier]] : [];
+    }),
+  );
+}
+function runIn(record: LedgerEntry["record"], field: string): Run | undefined {
+  const gate = textOf(record, "gate");
+  const id = record[field];
+  return gate && (typeof id === "string" || typeof id === "number") ? { gate, id } : undefined;
+}
+const runKey = ({ gate, id }: Run) => JSON.stringify([gate, id]);
+
+/** The verdicts that say a question is settled. The others stay as they are written. */
+const SETTLED = new Map<unknown, string>([
+  ["pass", ESTABLISHED],
+  ["not-applicable", NOT_ARISING],
+]);
+
+function readEntry(
+  entry: LedgerEntry,
+  activities: Activities,
+  replaced: ReadonlyMap<string, Run>,
+): CoreRecordEntry | undefined {
+  const { record, seq, at } = entry;
+  const kind = kindOf.get(record.type);
+  if (!kind || activities.repeated.has(entry)) return undefined;
+  const text = (name: string) => textOf(record, name);
+  const neverRan = activities.neverRan.has(entry);
+  const basis = text("digestBasis");
+  const subjects = subjectsOf(record);
   const names = kind === "outcome" && Array.isArray(record.checks) ? record.checks.map(String) : [];
   const activity = text("activity");
-  const { gateRun } = record;
-  const gate = text("gate");
-  const hasRun = gate && (typeof gateRun === "string" || typeof gateRun === "number");
+  const run = runIn(record, "gateRun");
+  const replaces = kind === "outcome" && run ? replaced.get(runKey(run)) : undefined;
   return {
     position: seq,
     kind,
@@ -309,25 +413,23 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
-    ...(kind === "question" && ABOUT_A_STATEMENT.has(record.check) && text("statementDigest")
-      ? { part: text("statementDigest") }
-      : {}),
+    ...(kind === "question" && text("statementDigest") ? { part: text("statementDigest") } : {}),
     question: text("check"),
-    result: isEstablished(record)
-      ? "established"
-      : record.type === "outcome" && neverRan
-        ? NOT_TAKEN
-        : (text("verdict") ??
-          text("outcome") ??
-          text("decision") ??
-          text("conclusion") ??
-          text("status")),
+    result: neverRan
+      ? NOT_TAKEN
+      : (SETTLED.get(record.verdict) ??
+        text("verdict") ??
+        text("outcome") ??
+        text("decision") ??
+        text("conclusion") ??
+        text("status")),
     reason: text("reason"),
     rule: text("rule"),
     configuration: text("configuration"),
     noConfiguration: record.configuration === CONFIGURATION_NONE_SELECTED,
     names: kind !== "result" ? names : activity && !neverRan ? [activity] : [],
-    ...(hasRun ? { run: { gate, id: gateRun } } : {}),
+    ...(run ? { run } : {}),
+    ...(replaces ? { replaces } : {}),
   };
 }
 
@@ -349,7 +451,7 @@ const digestIn = ({ subject }: CoreRecordEntry) =>
   `${subject?.digest}${subject?.of ? ` (${subject.of})` : ""}`;
 
 /** The run of an entry. Entries without one have the same: they are told apart by subject alone. */
-const runOf = ({ run }: CoreRecordEntry) => (run ? JSON.stringify([run.gate, run.id]) : "");
+const runOf = ({ run }: CoreRecordEntry) => (run ? runKey(run) : "");
 
 /** What the record holds so far about one subject. */
 interface About {
@@ -379,8 +481,9 @@ export function readReferenceRecord(
   head: LedgerHead | undefined,
 ): CoreRecord {
   const activities = activitiesOf(entries);
+  const replaced = replacedRuns(entries);
   return {
-    entries: entries.flatMap((entry) => readEntry(entry, activities) ?? []),
+    entries: entries.flatMap((entry) => readEntry(entry, activities, replaced) ?? []),
     integrity: verifyLedgerAtHead(entries, head),
   };
 }
@@ -388,10 +491,22 @@ export function readReferenceRecord(
 export const verifyCoreRecord = (
   entries: readonly LedgerEntry[],
   head: LedgerHead | undefined,
-): RecordReport => checkCoreRecord(readReferenceRecord(entries, head));
+  options?: RecordCheckOptions,
+): RecordReport => checkCoreRecord(readReferenceRecord(entries, head), options);
 
-export function checkCoreRecord({ entries: record, integrity }: CoreRecord): RecordReport {
+export interface RecordCheckOptions {
+  /** The writer claims Answerable Decision Semantics, so every question and outcome needs a run. */
+  readonly decisionSemantics?: boolean;
+}
+
+export function checkCoreRecord(
+  { entries: record, integrity }: CoreRecord,
+  { decisionSemantics = false }: RecordCheckOptions = {},
+): RecordReport {
   const findings: RecordFinding[] = [];
+  const unjudged: UnjudgedEntry[] = [];
+  const unsure = (clause: RecordClause, detail: string, entry: CoreRecordEntry) =>
+    unjudged.push({ clause, seq: entry.position, type: entry.label, detail });
   const find = (
     clause: RecordClause,
     problem: RecordProblem,
@@ -429,7 +544,8 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
   /** What each run is about, and whether it has had its decision. */
   const runs = new Map<string, { subject?: string; ended?: boolean }>();
   const numbered = record.some(
-    ({ kind, run }) => (kind === "question" || kind === "outcome") && run !== undefined,
+    ({ kind, run }) =>
+      (kind === "question" || kind === "outcome") && (decisionSemantics || run !== undefined),
   );
   /** Actions with no decision before them. */
   const strays: CoreRecordEntry[] = [];
@@ -505,6 +621,14 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
     const { hold, evaluations } = about;
     const evaluation = evaluations.get(runOf(outcome)) ?? [];
     evaluations.delete(runOf(outcome));
+    // The run that waited for the record ends without an outcome, and nothing rests on it.
+    const { replaces } = outcome;
+    const waited = replaces && runs.get(runKey(replaces));
+    if (replaces && waited && !waited.ended && waited.subject === keyOf(outcome)) {
+      waited.ended = true;
+      for (const question of evaluations.get(runKey(replaces)) ?? []) used.add(question);
+      evaluations.delete(runKey(replaces));
+    }
     const ahead = LETS_THROUGH.has(result);
     const turnsDown = result !== "" && result !== HOLD && !ahead;
     if (turnsDown) about.turnedDown++;
@@ -525,19 +649,33 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
       if (hold ? !answer : claimed && ahead)
         find("CORE-R-1", "reply-missing", nameOf(outcome), outcome);
     }
-    const founded = own.some((q) => q.result !== "established" && q.reason === reason);
+    const founded = own.some((q) => standingOf(q) === "open" && q.reason === reason);
     if (turnsDown && reason && !founded && !follows)
       find("CORE-E-9", "reason-unfounded", `${result} ${reason}`, outcome);
-    const open = rests.find(
-      ({ result: found, part }) => found !== "established" && !(part && result === "admit"),
-    );
-    if (ahead && open)
-      find(
-        result === "go" ? "CORE-E-4" : "CORE-E-1",
-        "question-open",
-        `${open.question} ${open.result}`,
-        outcome,
-      );
+    if (turnsDown && !DENIED.has(result)) {
+      const failures = own.filter((q) => FAILED.has(q.result));
+      const other = failures.find((q) => !q.part && !QUESTIONS.has(q.question));
+      if (failures.some((q) => q.question === INTEGRITY))
+        find("CORE-E-9", "integrity-not-refused", `${result} ${reason}`, outcome);
+      else if (other)
+        unsure("CORE-E-9", `${other.question}: may be about the integrity of the message`, outcome);
+    }
+    if (ahead) {
+      const clause = result === "go" ? "CORE-E-4" : "CORE-E-1";
+      // A message can go in without a statement that a question about it found wanting.
+      const stands = (q: CoreRecordEntry): Standing => {
+        const standing = standingOf(q);
+        if (standing === "settled" || !q.part || result === "go") return standing;
+        if (ABOUT_A_STATEMENT.has(q.question)) return "settled";
+        return q.question === undefined || QUESTIONS.has(q.question) ? standing : "unknown";
+      };
+      const open = rests.find((q) => ["open", "contradicted"].includes(stands(q)));
+      const unknown = rests.find((q) => stands(q) === "unknown");
+      if (open)
+        find(clause, "question-open", `${open.question} ${open.result} ${open.reason}`, outcome);
+      else if (unknown)
+        unsure(clause, `${unknown.question} ${unknown.result} ${unknown.reason}`, outcome);
+    }
     if (hold && !answer) unanswered(hold);
     about.hold = result === HOLD ? { entry: outcome } : undefined;
     if (result === "go") about.released.push({ go: outcome });
@@ -658,10 +796,12 @@ export function checkCoreRecord({ entries: record, integrity }: CoreRecord): Rec
       clause,
       findings.some((finding) => finding.clause === clause)
         ? "fails"
-        : exercised[clause]
-          ? "holds"
-          : "not-exercised",
+        : unjudged.some((entry) => entry.clause === clause)
+          ? "cannot-be-judged"
+          : exercised[clause]
+            ? "holds"
+            : "not-exercised",
     ]),
   ) as Record<RecordClause, ClauseResult>;
-  return { counts, findings, clauses };
+  return { counts, findings, unjudged, clauses };
 }
