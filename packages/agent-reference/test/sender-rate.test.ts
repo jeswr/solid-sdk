@@ -34,6 +34,7 @@ it("counts by verified key across carriage hints, short-circuits and slides the 
     expect(blocked).toMatchObject({
       disposition: "rejected",
       reason: "bounds-exceeded",
+      retryAfter: new Date(f.now().getTime() + limits.senderWindowMs).toISOString(),
       outbound: [],
     });
     expect(blocked.detail).toBeUndefined();
@@ -259,6 +260,53 @@ it.each([
   expect((await runtime.receive(await compact(key, message(10)))).reason).toBe("lookup-failed");
 });
 
+it("evaluates the same delivery again once the lookup of its sender works (TA-20)", async () => {
+  const f = await controlsFixture();
+  const key = await testKey("fictional-discovered-sender");
+  const actor = "https://fictional.example/profile#agent";
+  let found = false;
+  const resolveDeclared = async (configuration: unknown, kid: string | undefined) => {
+    if (configuration !== CONFIG_WEBID || kid !== key.kid) return undefined;
+    if (!found) return { ok: false as const, reason: "lookup-failed" as const };
+    const { alg, publicJwk } = key;
+    return {
+      ok: true as const,
+      key: { kid: key.kid, alg, publicJwk, subject: actor, role: "actor" as const },
+    };
+  };
+  const resolve = (jws: string) =>
+    resolveDeclared(decodeJws(jws).payload?.configuration, peekHeader(jws).kid);
+  const runtime = await f.make({
+    accepted: [CONFIG_ED25519, CONFIG_WEBID],
+    gates: {
+      sink: f.trace.sink("receiver"),
+      webId: { ...compactDirectory(resolve), resolveDeclared },
+    },
+  });
+  const base = f.message(1);
+  const wire = await compact(key, {
+    ...base,
+    kind: "invoke" as const,
+    configuration: CONFIG_WEBID,
+    from: { actor },
+    body: { ...base.body, basis: { kind: "public" as const } },
+  });
+  const integrity = () =>
+    f.trace
+      .events()
+      .filter(({ check }) => check === "integrity")
+      .map(({ verdict, reason }) => [verdict, reason]);
+  expect(await runtime.receive(wire)).toMatchObject({
+    disposition: "rejected",
+    reason: "lookup-failed",
+  });
+  expect(integrity()).toEqual([["indeterminate", "lookup-failed"]]);
+  expect(f.store.load().seen).toEqual({});
+  found = true;
+  expect((await runtime.receive(wire)).disposition).not.toBe("duplicate");
+  expect(integrity().slice(1)).toEqual([["pass", "intact"]]);
+});
+
 it("refuses an exact replay that fails verification after the unattributed window fills", async () => {
   const f = await controlsFixture();
   const limits = { maxMessagesPerSenderWindow: 1 };
@@ -393,6 +441,23 @@ it.each([
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+it("writes pending rate refusals at a checkpoint, so close has nothing left to lose", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    limits: { maxMessagesPerSenderWindow: 1, senderWindowMs: 1_000 },
+  });
+  const mail = { from: "fictional@example.invalid", text: "Hello", purpose: "urn:purpose:test" };
+  expect((await runtime.receiveEmail(mail)).reason).toBe("source-unknown");
+  expect((await runtime.receiveEmail(mail)).reason).toBe("bounds-exceeded");
+  const refusals = () =>
+    f.ledger.entries().filter(({ record }) => record.type === "rejection" && record.count === 1);
+  expect(refusals()).toHaveLength(0);
+  await runtime.checkpoint();
+  expect(refusals()).toHaveLength(1);
+  runtime.close();
+  expect(refusals()).toHaveLength(1);
 });
 
 it("does no writes on rate refusal and flushes unsaved counters on normal close", async () => {
@@ -612,4 +677,17 @@ it("reserves pinned slots when the discovered-key table fills and frees expired 
   f.advance(1000);
   expect((await runtime.receive(extra)).reason).toBe("wrong-audience");
   expect(Object.keys(f.store.load().senderWindows ?? {})).toHaveLength(1);
+});
+
+it("judges a message refused for the rate once the window has passed, and then only once", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1, senderWindowMs: 1000 } });
+  expect((await runtime.receive(await f.signed(1))).admitted).toBe(true);
+  const late = await f.signed(2);
+  const refused = await runtime.receive(late);
+  expect(refused).toMatchObject({ reason: "bounds-exceeded" });
+  f.advance(Date.parse(required(refused.retryAfter)) - f.now().getTime());
+  expect((await runtime.receive(late)).admitted).toBe(true);
+  expect((await runtime.receive(late)).disposition).toBe("duplicate");
+  expect(f.onInvoke).toHaveBeenCalledTimes(2);
 });

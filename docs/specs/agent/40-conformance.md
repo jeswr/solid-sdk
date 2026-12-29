@@ -31,9 +31,10 @@ first claim with any engine.
 
 The first claim cannot be tested today. The expected outline does not carry what it needs:
 it has no message kind, no outcome, no key that ties an entry to its message or action, and
-nothing about the record. Section 2.1 defines the projection that does. No projection has
-been published and no checker for one exists. Until both do, a claim to Answerable Core is
-at level 0, whether it is made alone or as part of the second claim.
+nothing about the record. Section 2.1 defines the projection that does. The reference
+implementation has a tool that derives one from a trace, but no expected projection has been
+published and the traces lack some of what it needs. Until that changes, a claim to
+Answerable Core is at level 0, whether it is made alone or as part of the second claim.
 
 So the only part of either claim that has any test today is the engine part, and that
 test covers one of its three pieces. A match with the expected outlines shows CF-7. It
@@ -424,10 +425,12 @@ with one, only from a trace that carries all of the following.
 A trace without these is still a trace. It is not evidence for a claim to Answerable Core
 alone.
 
-Four things are therefore missing before this claim can be tested: the three fields the
-format does not define, a tool that derives a projection from a trace, the permitted
-reasons for each subject, and a reader that verifies a record against CORE-R-1 to CORE-R-3.
-A projection cannot be worked out from an outline. A run under Answerable Decision
+Two things are therefore missing before this claim can be tested: the three fields the
+format does not define, and an expected projection for each scenario with its permitted
+reasons, reviewed as CF-9 requires. The reference implementation has a tool that derives a
+projection from a trace and names what the trace lacks, a draft of the permitted reasons for
+the required scenarios, and a reader that verifies a record against CORE-R-1 to CORE-R-3
+(`pnpm run check:core` in its package). A projection cannot be worked out from an outline. A run under Answerable Decision
 Semantics gives one reason per subject, the first in check order, and follows one course
 at each subject where Core allows two: it asks again for a replaceable failure, and goes
 ahead where a statement failed in another way beside a passing one. So a published trace
@@ -538,8 +541,8 @@ as assumptions and says what fails when one does not hold.
 ## Open questions
 
 - A JSON Schema for the trace format, published with the outlines.
-- The Core projection of each required scenario, with its permitted reasons, a checker for
-  it, and the trace fields it needs that the format does not yet define (section 2.1).
+- The expected Core projection of each required scenario, a review of its permitted
+  reasons, and the trace fields it needs that the format does not yet define (section 2.1).
   Without these a claim to Answerable Core alone cannot be tested.
 - A way to run a conformance scenario against a remote agent, for level 2, without sharing
   test keys.

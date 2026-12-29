@@ -21,6 +21,15 @@ it("uses only scoped own-list keys, confines the mortgage, and withholds the str
       .flatMap((e) => e.resolution?.path ?? [])
       .some((p) => p.kind === "register" || p.kind === "root"),
   ).toBe(false);
+  // Each question names its rule and the exact action or statement it is about (CORE-E-7).
+  const questions = paths
+    .flatMap((p) => p.trace!.events)
+    .filter((event) => event.kind === "ask-principal");
+  expect(new Set(questions.map((q) => (q.actionDigest ? "action" : "statement"))).size).toBe(2);
+  for (const question of questions) {
+    expect(question.rule?.id, question.chat?.text).toBeTruthy();
+    expect(question.actionDigest ?? question.messageDigest, question.chat?.text).toMatch(/^sha-/);
+  }
   const events = paths.find((p) => p.path === "stranger")!.trace!.events;
   expect(
     events.some(

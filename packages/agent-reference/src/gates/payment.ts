@@ -287,7 +287,6 @@ export function checkPayment(facts: PaymentFacts, record: PaymentRecord): Paymen
         : "The mandate permits this purpose and amount within its payment and period limits.",
       mandate.reason ?? "not-authorised",
       mandate.ask,
-      mandate.requiresApproval ? "limit-exceeded" : undefined,
     ) &&
     !pendingAsk
   )

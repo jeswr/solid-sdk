@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "c8f551af8d7a572e01bf3b65975821e0477dd30d",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:5ebd87f41f2ca7c833b82bb38e3a908e1e7e4addbfafdfb50d0eb3b0a99e3bf1"
   },
@@ -1971,7 +1971,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f8bfb66776267e265be353ca38fc84d85d2e3e32c50f0b76701d194b98119e0c"
+        "sha-256:ba8787469b7ae80b536b552707b64c2fc1c7d85f6e388d0faba56866f649e14e"
       ]
     },
     {
@@ -1984,7 +1984,7 @@
       "messageId": "urn:awp:engine-mortgage-discovery-mismatch-main:north-agent:0001",
       "caption": "The strongest configuration both agents accept is not the one used for discovery, so the agent refuses to go on.",
       "linked": [
-        "sha-256:71b71f7c026895a0ac1dbc383555b49cf89e6734ca940a38fb6da9e7dc430731"
+        "sha-256:63663594a4535c1803ef028815f1e5be10b3233f145481b905da69b1e58a1854"
       ]
     }
   ],

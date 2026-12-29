@@ -15,6 +15,7 @@
 /** The on-disk contract. Runtime validation and published JSON Schemas share this source. */
 import { z } from "zod";
 import { emailAddress } from "../bindings/email.js";
+import { isIri } from "../core/canonical.js";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { isoDateTime } from "../core/schema.js";
 import { CORE_REASON_CODES } from "../core/types.js";
@@ -143,7 +144,13 @@ const baseDomainProfileSchema = z.strictObject({
   id: slug,
   parties: z.record(slug, z.string()).default({}),
   labels: z.record(iri, z.string().min(1)).default({}),
-  sources: z.record(z.string(), iri).default({}),
+  /** Local names for sources. One that reads as an IRI would name a different source in the RDF view. */
+  sources: z
+    .record(
+      z.string().refine((name) => !isIri(name), "a source alias must not be an IRI"),
+      iri,
+    )
+    .default({}),
   claims: z.array(
     z.strictObject({
       kind: z.string(),

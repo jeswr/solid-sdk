@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6 (Review round 7)
-import {
+import fs, {
   appendFileSync,
   cpSync,
   mkdtempSync,
@@ -12,10 +12,12 @@ import {
   // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { syncBuiltinESMExports } from "module";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   FileLedger,
   LEDGER_GENESIS,
@@ -478,4 +480,105 @@ it("refuses N-Quads recovery when the saved entries are not a byte prefix", () =
     writeFileSync(path, corrupted);
     expect(() => ledger.recoverUncommittedSuffix(saved)).toThrow("invalid saved head");
     expect(readFileSync(path, "utf8")).toBe(corrupted);
+  }));
+
+/** Make one file-system call fail, after `effect` has done what it did. */
+function failOnce(
+  name: "fsyncSync" | "appendFileSync",
+  effect: (...args: never[]) => void,
+  call = 1,
+) {
+  const error = new Error(`Fictional ${name} failure`);
+  const real = fs[name] as (...args: never[]) => void;
+  let calls = 0;
+  const spy = vi.spyOn(fs, name as "fsyncSync").mockImplementation(((...args: never[]) => {
+    if (++calls !== call) return real(...args);
+    effect(...args);
+    throw error;
+  }) as never);
+  syncBuiltinESMExports();
+  return {
+    error,
+    [Symbol.dispose]() {
+      spy.mockRestore();
+      syncBuiltinESMExports();
+    },
+  };
+}
+
+it.each(
+  (["nquads", "jsonl"] as const).flatMap((segmentFormat) =>
+    // With three rows before it, the row starts a new segment, and the first sync is the rotation.
+    [
+      [0, 1],
+      [2, 1],
+      [3, 1],
+      [3, 2],
+    ].flatMap(([earlier = 0, sync = 1]) =>
+      ["the same row", "another row"].map((next) => ({ segmentFormat, earlier, sync, next })),
+    ),
+  ),
+)("holds one row when $next follows failed sync $sync ($segmentFormat, $earlier rows before it)", ({
+  segmentFormat,
+  earlier,
+  sync,
+  next,
+}) =>
+  temp((path) => {
+    const ledger = new FileLedger(path, { segmentFormat, segmentMaxEntries: 3 });
+    const kept = Array.from({ length: earlier }, (_, value) =>
+      ledger.append({ type: "event", value }, now),
+    );
+    const head = ledger.head();
+    const stop = { type: "event", value: "stop" };
+    {
+      using failure = failOnce("fsyncSync", () => {}, sync);
+      expect(() => ledger.append(stop, now)).toThrow(failure.error);
+    }
+    // The row can be in the file, but the caller was told that it is not recorded.
+    const rotating = earlier === 3 && sync === 1;
+    expect(ledger.entries()).toHaveLength(rotating ? earlier : earlier + 1);
+    expect(ledger.head()).toEqual(head);
+    const written = ledger.append(next === "the same row" ? stop : { type: "event" }, now);
+    expect(ledger.entries()).toEqual([...kept, written]);
+    const last = ledger.append({ type: "event", value: "after" }, now);
+    const reopened = new FileLedger(path, { segmentFormat, segmentMaxEntries: 3 });
+    expect(reopened.entries()).toEqual([...kept, written, last]);
+    expect(verifyLedgerAtHead(reopened.entries(), ledger.head()).ok).toBe(true);
+  }));
+
+it("takes back a row that was only written in part", () =>
+  temp((path) => {
+    const ledger = new FileLedger(path);
+    const first = ledger.append({ type: "event", value: 1 }, now);
+    const append = fs.appendFileSync;
+    {
+      using failure = failOnce("appendFileSync", (file: string, text: string) =>
+        append(file, text.slice(0, text.length / 2)),
+      );
+      expect(() => ledger.append({ type: "event", value: 2 }, now)).toThrow(failure.error);
+    }
+    const second = ledger.append({ type: "event", value: 2 }, now);
+    expect(new FileLedger(path).entries()).toEqual([first, second]);
+    expect(verifyLedgerAtHead(ledger.entries(), ledger.head()).ok).toBe(true);
+  }));
+
+it.each([
+  ["a memory ledger", () => new MemoryLedger()],
+  ["a file ledger", (path: string) => new FileLedger(path, { segmentMaxEntries: 3 })],
+])("takes back the rows after a head of %s", (_, make) =>
+  temp((path) => {
+    const ledger = make(path);
+    ledger.append({ type: "event", value: 1 }, now);
+    const kept = ledger.append({ type: "event", value: 2 }, now);
+    const head = ledger.head();
+    // The file ledger starts a new segment between these two.
+    ledger.append({ type: "event", value: 3 }, now);
+    ledger.append({ type: "event", value: 4 }, now);
+    ledger.takeBack(head);
+    expect(ledger.head()).toEqual(head);
+    const next = ledger.append({ type: "event", value: 5 }, now);
+    expect(next).toMatchObject({ seq: 3, prev: kept.hash });
+    expect(ledger.entries().map(({ record }) => record.value)).toEqual([1, 2, 5]);
+    expect(verifyLedgerAtHead(ledger.entries(), ledger.head()).ok).toBe(true);
   }));

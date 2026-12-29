@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:f8cdd6eebdab192d7afca224309a8698d7a7d742ef7c86081731beae603feb94"
   },
@@ -240,7 +240,7 @@
       "caption": "The borrower's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6c463f15878c47e6ae78140e2f575b5dd58ca9abf2ae79053995def9a58dc02b"
+        "sha-256:a9244492d27a9daa8d23251b350d84bbad0e9e53a11c061f4b15e7bf9bb4fb2b"
       ]
     },
     {
@@ -536,7 +536,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:72a74b2f522eb1abb4d9d19a723981e6d1eaf7c72b46b67dabb0b4c21cf4c059"
+        "sha-256:630851e7ce8be55978a35089b2c85ec1726c86b2c4fdd9f564793f396b8c32e2"
       ]
     },
     {
@@ -954,7 +954,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6de715a4e97d8f878b73984e82db8e840a00cc01bdaca368598f0df986f8378c"
+        "sha-256:8cf5d65a607c9ed59bd029e400377f4572ff55e6023178291a0eaed030c112b0"
       ]
     },
     {
@@ -1160,7 +1160,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9f804f50d1b3a56d02fd4d95537c446acb65163635f200efa1596374e7711b1f"
+        "sha-256:59c0191d3c5d9ec3f7f9fb1eb363ad3c43f4f9e4e7533097845bb2858a4e7497"
       ]
     },
     {
@@ -1169,12 +1169,17 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:b7f9b926b71c470d2a0c60ceab8a80d0de6d455613e03087b6227f60f9683b3d",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "The lender asks for one of your statements: The borrower's unstructured content statement (unstructured-content). They would use them for Hardship request. May I share them? Action digest: sha-256:b7f9b926b71c470d2a0c60ceab8a80d0de6d455613e03087b6227f60f9683b3d. Parameters: {}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:b7f9b926b71c470d2a0c60ceab8a80d0de6d455613e03087b6227f60f9683b3d",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     },
     {
       "seq": 33,
@@ -1615,7 +1620,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9cc4d0eb59e2264d9f0547907ee634bcfd9d3205efc9908a3e7f93796117291c"
+        "sha-256:42df39a69ccdaaa9fad2b095b355197f5743fa4113200df71876d2372d1e56fd"
       ]
     },
     {
@@ -1624,7 +1629,12 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:ed7d91275c0bb2248f9bb8a640317c8746bf13b4b9c173b2cc1a95514fbc6af2",
       "reason": "context-not-clear",
+      "rule": {
+        "id": "UNS-9",
+        "text": "Free text leaves without approval only when every item behind it could be sent too."
+      },
       "chat": {
         "who": "agent",
         "text": "May I send this exact text to The lender for Hardship request?\nI have lost my work and am caring for a relative. Please consider reduced payments while I recover."
@@ -2167,7 +2177,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:613730a0cc92860848ff76940b37689149e985ddd4347f800bebcf661f26fdf8"
+        "sha-256:b0f04dd58786ae1bdf53d0f3f397af502e1aac056c7d3ca06c0bc251648944b9"
       ]
     },
     {
@@ -2770,7 +2780,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0de44c1a653dff06cdf02b6c44b9a609a39fdef5cf85fc9af83ceb64e73dd640"
+        "sha-256:a804df1d8749f070fed5a86017757fec656026df2b4650a83cefd29dac08d0b5"
       ]
     },
     {
@@ -3031,7 +3041,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9164653a00a3ce0198bd7784bddb2eb42d74f5b0b07c255aa04ac706614d050c"
+        "sha-256:ae0f3de6e537d7eb52a0538be4f3a0b5bee74fcdb05520d79bcac18b4a8a20ad"
       ]
     },
     {
@@ -3040,12 +3050,17 @@
       "agent": "receiver-agent",
       "part": "principal",
       "kind": "ask-principal",
+      "actionDigest": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
       "reason": "approval-required",
       "chat": {
         "who": "agent",
         "text": "The lender asks me to take the next step in A person decides on the original content with The lender for Hardship request. May I go ahead? Action digest: sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58. Parameters: {\"decision\":\"consider-reduced-payments\",\"originalDigest\":\"sha-256:b2c34fad4f9a0152bb5737aabaf78dc891ad87c6bb00dc9097f01958a3020562\",\"support\":[\"urn:scenario:hardship-request:original\"]}"
       },
-      "caption": "The gate built this request from the action and the approval rule."
+      "caption": "The gate built this request from the action and the approval rule.",
+      "rule": {
+        "id": "sha-256:bbe157ac3dc4c3058b601bb79bb9c7ce3f26a3c0ca06d97cbd92bc45c7e52c58",
+        "text": "Requires 1 approval(s) from the principal."
+      }
     }
   ],
   "linkedTable": "linked/hardship-request--baseline.json"

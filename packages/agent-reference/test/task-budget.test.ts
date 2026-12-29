@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
-import { expect, it } from "vitest";
-import { controlsFixture, principal, required } from "./helpers/runtime-controls.js";
+import { expect, it, vi } from "vitest";
+import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
 it.each([
   "relative-task",
@@ -69,4 +69,28 @@ it("asks for approval only where the mandate allows it and resumes just the appr
   expect((await runtime.submitApproval(approval)).outbound).toHaveLength(1);
   expect((await runtime.submitApproval(approval)).outbound).toHaveLength(0);
   expect((await f.start(runtime)).disposition).toBe("pending-approval");
+});
+
+// The gate gives the reason of the first check that asked (CORE-C-3a), and says beside it that the
+// question also covers the budget.
+it("parks an action under an agreement whose question covers the budget, whatever its reason", async () => {
+  const f = await controlsFixture(true);
+  const runtime = await f.make();
+  const { conversation } = await f.start(runtime);
+  const id = required(conversation);
+  Object.assign(required(runtime["state"].conversations[id]), {
+    agreement: "urn:awp:agreement:catalogue",
+  });
+  const paymentBudget = { task: "urn:task:catalogue", limit: "steps", count: 1 };
+  vi.spyOn(runtime as never as { authorise: () => unknown }, "authorise").mockReturnValue({
+    outcome: "approval-required",
+    reason: "approval-required",
+    paymentBudget,
+  });
+  const held = await runtime.invokeUnderAgreement({ conversation: id, operation, input: {} });
+  expect(held).toMatchObject({ disposition: "pending-approval", reason: "approval-required" });
+  const { actionDigest } = required(held.pendingApproval);
+  expect(runtime["state"].pending[actionDigest]).toMatchObject({
+    releaseBinding: { paymentBudget },
+  });
 });
