@@ -164,6 +164,8 @@ export interface EffectState {
   readonly basis: Iri;
   readonly params: Json;
   readonly erasedParamsDigest?: string;
+  /** Outbound message that closed the conversation before this agreement plan finished. */
+  readonly closedBy?: Iri;
   readonly intentDigest: string;
   /** Parties whose identities or authority were checked before executing this effect. */
   readonly authorities?: readonly Iri[];
