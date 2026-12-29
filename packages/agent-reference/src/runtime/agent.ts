@@ -755,10 +755,26 @@ export interface StepResult {
 
 type HeldRelease = {
   readonly intent: ActionIntent;
+  readonly heldByRule?: boolean;
+  readonly undecidedUse?: boolean;
   readonly rule?: string;
   readonly ruleText?: string;
   readonly ruleDigest?: string;
 };
+
+interface ReleaseStep {
+  /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
+  undecidedUse?: boolean;
+  heldByRule?: boolean;
+  yesNeeded?: Release["yesNeeded"];
+  message: AnyMessage;
+  document?: MessagePacket;
+  intent?: ActionIntent;
+  force?: boolean;
+  conditions?: readonly DisclosureCondition[];
+  replyDigest?: string;
+  compactJws?: boolean;
+}
 
 type Continuation =
   | { type: "reply"; inReplyTo: Iri; reply: HandlerReply; operation?: OperationRef }
@@ -766,21 +782,15 @@ type Continuation =
   | { type: "invoke"; operation: OperationRef; input: JsonObject; basis: JsonObject; purpose?: Iri }
   | { type: "message"; plan: OutboundPlan }
   | { type: "effect"; plan: EffectPlan; basis?: Iri }
-  | {
+  | (ReleaseStep & {
       type: "release-message";
-      /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
-      undecidedUse?: boolean;
-      heldByRule?: boolean;
-      yesNeeded?: Release["yesNeeded"];
-      message: AnyMessage;
-      document?: MessagePacket;
-      intent?: ActionIntent;
-      force?: boolean;
-      conditions?: readonly DisclosureCondition[];
-      replyDigest?: string;
-      compactJws?: boolean;
       after?: { plan: AgreementPlan; agreement: Agreement };
-    };
+    });
+
+interface WaitingStep extends ReleaseStep {
+  approved?: boolean;
+  held?: HeldRelease;
+}
 
 interface ImplementationStatement {
   readonly id: Iri;
@@ -3145,15 +3155,16 @@ export class AgentRuntime {
     return outbound;
   }
 
-  /** The saved plan is the remaining work, keyed by the one settled acceptance.
-   * A published step advances it in the same write as its outbox entry. */
-  private publishingPlan?: { key: string; conversation: Iri; plan: AgreementPlan };
+  /** A message belongs to its plan or to the agreement wait until publication or approval.
+   * Advance the plan or remove the wait in the same write that transfers responsibility. */
+  private publishingStep?: { key: string; conversation: Iri; plan?: AgreementPlan };
 
-  private advancePublishedPlan(conversation: Iri) {
-    const step = this.publishingPlan;
+  private finishPublishingStep(conversation: Iri) {
+    const step = this.publishingStep;
     if (!step || step.conversation !== conversation) return;
-    this.setDomain(step.key, step.plan as unknown as Json, conversation);
-    this.publishingPlan = undefined;
+    if (step.plan) this.setDomain(step.key, step.plan as unknown as Json, conversation);
+    else delete this.state.domain[step.key];
+    this.publishingStep = undefined;
   }
 
   private passingPlanFailure(reason: string | undefined) {
@@ -3221,20 +3232,20 @@ export class AgentRuntime {
       while (plan.messages?.length && !this.stopped) {
         const message = plan.messages[0]!;
         const remaining: AgreementPlan = { ...plan, messages: plan.messages.slice(1) };
-        this.publishingPlan = { key, conversation: conv.id, plan: remaining };
+        this.publishingStep = { key, conversation: conv.id, plan: remaining };
         try {
           outbound.push(...(await this.performPlanMessage(conv.id, message)));
           // A step that nobody took over is still owed.
-          if (this.publishingPlan) return;
+          if (this.publishingStep) return;
         } catch (error) {
           // The gate may have transferred the step to a held exact document.
           // Only passing failures leave it available for another attempt.
           if (!(error instanceof MessageReleaseError || error instanceof RejectError)) throw error;
           const reason = error instanceof MessageReleaseError ? error.result.reason : error.reason;
-          if (this.publishingPlan && this.passingPlanFailure(reason)) throw error;
-          this.advancePublishedPlan(conv.id);
+          if (this.publishingStep && this.passingPlanFailure(reason)) throw error;
+          this.finishPublishingStep(conv.id);
         } finally {
-          this.publishingPlan = undefined;
+          this.publishingStep = undefined;
         }
         plan = remaining;
         this.persist();
@@ -7792,6 +7803,11 @@ export class AgentRuntime {
     if (dropped) return;
     const at = this.now();
     if (hold?.record.outcome === "ask-principal") {
+      const unanswered = this.commitmentsVersion02(
+        typeof hold.record.configuration === "string"
+          ? hold.record.configuration
+          : this.state.conversations[conversation]?.configuration,
+      );
       if (typeof answer?.id === "string") this.state.usedApprovals[answer.id] = true;
       if (!answer)
         this.recordEnding({
@@ -7800,7 +7816,10 @@ export class AgentRuntime {
           ...subject,
           ...about,
           at,
-          decision: reason === "expired" ? "timeout" : "deny",
+          decision: reason === "expired" || unanswered ? "timeout" : "deny",
+          ...(unanswered && {
+            detail: reason === "sender-established" ? "superseded" : reason,
+          }),
           reason: "approval-denied",
         });
       const failure =
@@ -12818,7 +12837,7 @@ export class AgentRuntime {
       );
       yesNeeded = decision.yesNeeded;
       this.refuseControlledAction(decision, conversationId, reply?.inReplyTo);
-      const owed = this.publishingPlan?.conversation === conversationId;
+      const owed = this.publishingStep?.conversation === conversationId;
       let reason = decision.reason;
       if (owed && decision.outcome === "indeterminate") {
         const code = reason.split(":", 1)[0];
@@ -12870,7 +12889,7 @@ export class AgentRuntime {
           reason,
           at: this.now(),
         });
-        if (owed && !this.passingPlanFailure(reason)) this.advancePublishedPlan(conversationId);
+        if (owed && !this.passingPlanFailure(reason)) this.finishPublishingStep(conversationId);
         return [];
       }
     }
@@ -16936,7 +16955,7 @@ export class AgentRuntime {
       if (changePhase && conv) this.apply(conv, { type: "approval-pending", at: this.now() });
       this.recordRequest(digest, ownerId, this.unroutedApprovalRecord(namedApproval));
       if (continuation.type === "message" || continuation.type === "release-message")
-        this.advancePublishedPlan(ownerId);
+        this.finishPublishingStep(ownerId);
     } catch (error) {
       // The record never asked this question, so the earlier hold (if any) still stands.
       if (previous) this.state.pending[digest] = previous;
@@ -18162,6 +18181,8 @@ export class AgentRuntime {
         this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
       const heldRelease: HeldRelease = {
         intent: pending.intent,
+        heldByRule: cont.heldByRule,
+        undecidedUse: cont.undecidedUse,
         ...(cont.yesNeeded
           ? {
               rule: cont.yesNeeded.rule.id,
@@ -18170,102 +18191,7 @@ export class AgentRuntime {
             }
           : {}),
       };
-      // The checks before the message stage. They run again when the release waited for the record.
-      const refusal = async (): Promise<{ reason: string; detail?: string } | undefined> => {
-        const intent = cont.intent ?? pending.intent;
-        if (this.statusAnswers) {
-          await this.statusAnswers.readAction(intent, conv.id);
-          if (cont.intent) await this.statusAnswers.readAction(pending.intent, conv.id);
-          if (this.stopped) {
-            this.outbound.bindMessage(message);
-            this.outbound.stopForPrincipal(message.id, conv.id);
-            return { reason: "stopped-by-principal" };
-          }
-          const unshown =
-            this.statusAnswers.refusal(actionDigest(intent)) ??
-            this.statusAnswers.refusal(actionDigest(pending.intent));
-          if (unshown) {
-            const failed = this.outbound.statusRefusal(unshown);
-            this.outbound.refuseQueuedRelease(message, failed);
-            return { reason: unshown.reason, detail: failed.detail };
-          }
-        }
-        if (!this.currentOwnerAnswer(pending.intent, this.now(), true))
-          return { reason: "not-authorised", detail: "the approval of this message has ended" };
-        if (cont.replyDigest) {
-          // Fresh prose holds include all three fields. Refuse an incomplete restored hold.
-          if (!message.inReplyTo || !cont.document || !cont.intent)
-            this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
-          this.replyRequest(conv.id, { inReplyTo: message.inReplyTo, digest: cont.replyDigest });
-          const decision = this.authorise(
-            cont.intent,
-            true,
-            message.evidence,
-            undefined,
-            conv.id,
-            cont.yesNeeded ? "retry" : "proposal",
-            REPLY_ACTION_APPROVAL_UNAVAILABLE,
-            undefined,
-            !cont.yesNeeded,
-            heldRelease,
-          );
-          if (
-            decision.outcome !== "permit" ||
-            (decision.basis === "owner-approval" && !cont.yesNeeded)
-          ) {
-            const needsApproval =
-              decision.reason === "approval-required" || decision.basis === "owner-approval";
-            this.rejectReplyPlan(
-              conv.id,
-              message.inReplyTo,
-              needsApproval ? "approval-required" : "not-authorised",
-              needsApproval ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
-            );
-          }
-        }
-        if (Date.parse(message.expiresAt) <= Date.parse(this.now())) return { reason: "expired" };
-        // Brief 31 §2.1: an undecided use of the principal's own statement has no mandate rule
-        // to permit it; the digest-bound approval is its only basis, so the mandate is not
-        // re-evaluated as a grant. It must still be current and not withdrawn, and the resumed
-        // gate run below re-checks it for a prohibition.
-        const mandate = this.mandate;
-        const at = Date.parse(this.now());
-        // A message that proposes no action has no action stage either. The rule that asked must
-        // still be in the mandate, and the message stage below checks each statement again.
-        const messageOnly = cont.heldByRule === true && !cont.intent;
-        // Both intents are checked in the same run; a distribution check asks nobody else.
-        const permitted = cont.yesNeeded
-          ? this.releaseMandatePermitted(pending.intent)
-          : messageOnly
-            ? this.actionDecision(pending.intent, this.now(), undefined, true, true).decision
-                .outcome === "permit"
-            : cont.undecidedUse === true
-              ? !!mandate &&
-                !this.mandateFailure &&
-                !this.isRevoked(mandate) &&
-                Date.parse(mandate.mandate.validFrom) <= at &&
-                Date.parse(mandate.mandate.validUntil) > at
-              : this.authorise(
-                  pending.intent,
-                  true,
-                  undefined,
-                  undefined,
-                  undefined,
-                  "proposal",
-                  cont.replyDigest ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
-                  undefined,
-                  // The action stage of the run that releases the approved message.
-                  false,
-                ).outcome === "permit";
-        if (!permitted)
-          return {
-            reason: "not-authorised",
-            detail: "the current mandate no longer permits this release",
-          };
-        // With no action stage, the message must not join a run that another evaluation left open.
-        if (cont.undecidedUse || messageOnly) this.outbound.beginMessageRun();
-        return undefined;
-      };
+      const refusal = () => this.heldReleaseRefusal(cont, message, heldRelease);
       const refused = await refusal();
       if (refused) {
         if (opens) this.closeStoppedOpening(conv.id, refused.reason);
@@ -18367,6 +18293,121 @@ export class AgentRuntime {
       ...(reason ? { reason } : {}),
       outbound,
     });
+  }
+
+  /** Recheck both actions after approval, agreement settlement or a wait for the record. */
+  private async heldReleaseRefusal(
+    cont: ReleaseStep,
+    message: AnyMessage,
+    heldRelease: HeldRelease,
+  ): Promise<{ reason: string; detail?: string } | undefined> {
+    const intent = cont.intent ?? heldRelease.intent;
+    if (this.statusAnswers) {
+      await this.statusAnswers.readAction(intent, message.conversation);
+      if (cont.intent)
+        await this.statusAnswers.readAction(heldRelease.intent, message.conversation);
+      if (this.stopped) {
+        this.outbound.bindMessage(message);
+        this.outbound.stopForPrincipal(message.id, message.conversation);
+        return { reason: "stopped-by-principal" };
+      }
+      const unshown =
+        this.statusAnswers.refusal(actionDigest(intent)) ??
+        this.statusAnswers.refusal(actionDigest(heldRelease.intent));
+      if (unshown) {
+        const failed = this.outbound.statusRefusal(unshown);
+        this.outbound.refuseQueuedRelease(message, failed);
+        return { reason: unshown.reason, detail: failed.detail };
+      }
+    }
+    if (!this.currentOwnerAnswer(heldRelease.intent, this.now(), true))
+      return { reason: "not-authorised", detail: "the approval of this message has ended" };
+    if (cont.replyDigest) {
+      // Fresh prose holds include all three fields. Refuse an incomplete restored hold.
+      if (!message.inReplyTo || !cont.document || !cont.intent) {
+        const ref = cont.intent?.parameters.inReplyTo;
+        this.rejectReplyPlan(
+          message.conversation,
+          message.inReplyTo ?? (typeof ref === "string" ? ref : undefined),
+          "approval-mismatch",
+        );
+      }
+      this.replyRequest(message.conversation, {
+        inReplyTo: message.inReplyTo,
+        digest: cont.replyDigest,
+      });
+      const decision = this.authorise(
+        cont.intent,
+        true,
+        message.evidence,
+        undefined,
+        message.conversation,
+        cont.yesNeeded ? "retry" : "proposal",
+        REPLY_ACTION_APPROVAL_UNAVAILABLE,
+        undefined,
+        !cont.yesNeeded,
+        heldRelease,
+      );
+      if (
+        decision.outcome !== "permit" ||
+        (decision.basis === "owner-approval" && !cont.yesNeeded)
+      ) {
+        const needsApproval =
+          decision.reason === "approval-required" || decision.basis === "owner-approval";
+        this.rejectReplyPlan(
+          message.conversation,
+          message.inReplyTo,
+          this.commitments02(message.conversation) && this.passingPlanFailure(decision.reason)
+            ? decision.reason
+            : needsApproval
+              ? "approval-required"
+              : "not-authorised",
+          needsApproval ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+        );
+      }
+    }
+    if (Date.parse(message.expiresAt) <= Date.parse(this.now())) return { reason: "expired" };
+    // Brief 31 §2.1: an undecided use of the principal's own statement has no mandate rule
+    // to permit it; the digest-bound approval is its only basis, so the mandate is not
+    // re-evaluated as a grant. It must still be current and not withdrawn, and the resumed
+    // gate run below re-checks it for a prohibition.
+    const mandate = this.mandate;
+    const at = Date.parse(this.now());
+    // A message that proposes no action has no action stage either. The rule that asked must
+    // still be in the mandate, and the message stage below checks each statement again.
+    const messageOnly = heldRelease.heldByRule === true && !cont.intent;
+    // Both intents are checked in the same run; a distribution check asks nobody else.
+    const permitted = cont.yesNeeded
+      ? this.releaseMandatePermitted(heldRelease.intent)
+      : messageOnly
+        ? this.actionDecision(heldRelease.intent, this.now(), undefined, true, true).decision
+            .outcome === "permit"
+        : heldRelease.undecidedUse === true
+          ? !!mandate &&
+            !this.mandateFailure &&
+            !this.isRevoked(mandate) &&
+            Date.parse(mandate.mandate.validFrom) <= at &&
+            Date.parse(mandate.mandate.validUntil) > at
+          : this.authorise(
+              heldRelease.intent,
+              true,
+              undefined,
+              undefined,
+              undefined,
+              "proposal",
+              cont.replyDigest ? REPLY_ACTION_APPROVAL_UNAVAILABLE : undefined,
+              undefined,
+              // The action stage of the run that releases the approved message.
+              false,
+            ).outcome === "permit";
+    if (!permitted)
+      return {
+        reason: "not-authorised",
+        detail: "the current mandate no longer permits this release",
+      };
+    // With no action stage, the message must not join a run that another evaluation left open.
+    if (heldRelease.undecidedUse || messageOnly) this.outbound.beginMessageRun();
+    return undefined;
   }
 
   // ---------------------------------------------------------------- representation
@@ -18927,7 +18968,7 @@ export class AgentRuntime {
     const blocked = this.messageAgreementRefusal(message);
     if (blocked && !this.stopped) {
       if (blocked.reason === "pending-agreement") {
-        if (!opts.again) {
+        if (!opts.again && !this.state.domain[`_agreementWait:${message.id}`]) {
           this.setDomain(
             `_agreementWait:${message.id}`,
             copyData({
@@ -18937,10 +18978,23 @@ export class AgentRuntime {
               approved: opts.approved,
               compactJws: opts.compactJws,
               replyDigest: opts.replyDigest,
-            }) as unknown as Json,
+              document: opts.resumePacket,
+              force: opts.force,
+              yesNeeded: opts.yesNeeded,
+              ...(opts.held && {
+                held: {
+                  intent: opts.held.intent,
+                  heldByRule: opts.held.heldByRule,
+                  undecidedUse: opts.held.undecidedUse,
+                  rule: opts.held.rule,
+                  ruleText: opts.held.ruleText,
+                  ruleDigest: opts.held.ruleDigest,
+                },
+              }),
+            } satisfies WaitingStep) as unknown as Json,
             conv.id,
           );
-          this.advancePublishedPlan(conv.id);
+          this.finishPublishingStep(conv.id);
         }
         throw new MessageReleaseError(
           this.result("pending-agreement", { conversation: conv.id, outbound: [] }),
@@ -19373,7 +19427,12 @@ export class AgentRuntime {
     let approvalBindingRecord: object | undefined;
     if (opts.authoredText && opts.approved && (!opts.again || opts.held?.rule)) {
       const held = opts.held && this.currentOwnerAnswer(opts.held.intent, this.now(), !!opts.again);
-      if (!held || held.decision !== "approve")
+      if (
+        !held ||
+        held.decision !== "approve" ||
+        (this.commitments02(conv.id) &&
+          opts.held?.intent.parameters.messageDigest !== preparedDigest)
+      )
         this.rejectReplyPlan(conv.id, message.inReplyTo ?? replyTo, "approval-mismatch");
       const request =
         opts.held?.rule && this.replyPurpose02(conv.id) ? message.inReplyTo : undefined;
@@ -19906,6 +19965,8 @@ export class AgentRuntime {
           answered && seen && !seen.responses.includes(message.id)
             ? { [answered]: { ...seen, responses: [...seen.responses, message.id] } }
             : {};
+        if (!opts.provisional && !entry.namedApproval)
+          this.finishPublishingStep(entry.conversation);
         if (opened) {
           // Open access stays under cleanup until the delivery that needs it is saved. The message
           // is saved before anything can see it.
@@ -19921,8 +19982,6 @@ export class AgentRuntime {
           this.state.pendingPodGrants = pendingPodGrants;
         }
         if (!opts.provisional) this.state.outbox[entry.id] = entry;
-        if (!opts.provisional && !entry.namedApproval)
-          this.advancePublishedPlan(entry.conversation);
         Object.assign(this.state.seen, linked);
         if (message.inReplyTo && (message.kind === "receipt" || message.kind === "refuse")) {
           const offer = this.settlement(message.inReplyTo);
@@ -20967,41 +21026,58 @@ export class AgentRuntime {
     const outbound: OutboundMessage[] = [];
     for (const key of Object.keys(this.state.domain)) {
       if (!key.startsWith("_agreementWait:")) continue;
-      const held = this.getDomain(key) as unknown as {
-        message: AnyMessage;
-        intent?: ActionIntent;
-        conditions?: DisclosureCondition[];
-        approved?: boolean;
-        compactJws?: boolean;
-        replyDigest?: string;
-      };
-      const { message, ...options } = held;
-      this.selectConversation(message.conversation);
+      if (this.stopped) break;
+      const step = this.getDomain(key) as unknown as WaitingStep;
+      const { message, held, document, ...options } = step;
+      const { conversation } = message;
+      this.selectConversation(conversation);
       const block = this.messageAgreementRefusal(message);
       if (block?.reason === "pending-agreement") continue;
-      delete this.state.domain[key];
-      if (!instantBefore(this.now(), message.expiresAt)) {
-        this.outbound.refuseQueuedRelease(message, {
-          reason: "expired",
-          detail: "The waiting step expired before settlement.",
-        });
-        continue;
+      this.publishingStep = { key, conversation };
+      try {
+        const refusal = !instantBefore(this.now(), message.expiresAt)
+          ? { reason: "expired", detail: "The waiting step expired before settlement." }
+          : block;
+        if (refusal) {
+          this.outbound.refuseQueuedRelease(message, refusal);
+          this.finishPublishingStep(conversation);
+        } else {
+          const check = async () => {
+            if (held) return this.heldReleaseRefusal(step, message, held);
+            if (options.intent) await this.statusAnswers?.readAction(options.intent, conversation);
+            return this.actionRefusal({ ...options, evidence: message.evidence });
+          };
+          const failure = await check();
+          if (failure) {
+            if (!this.passingPlanFailure(failure.reason)) this.finishPublishingStep(conversation);
+          } else {
+            outbound.push(
+              await this.emit(conversation, message.kind, message.body, {
+                ...options,
+                resume: message,
+                ...(document ? { resumePacket: document } : {}),
+                ...(held ? { held: { ...held, refusal: check } } : {}),
+                ...(options.replyDigest ? { authoredText: true } : {}),
+              }),
+            );
+          }
+        }
+      } catch (error) {
+        if (error === this.lostWrite) throw error;
+        const reason = error instanceof RejectError ? error.reason : this.failureReason(error);
+        if (
+          !(
+            error instanceof MessageReleaseError && error.result.disposition === "pending-agreement"
+          ) &&
+          !this.passingPlanFailure(reason)
+        )
+          this.finishPublishingStep(conversation);
+        if (!(error instanceof MessageReleaseError || error instanceof RejectError))
+          this.recordAcceptanceFailure(message.id, conversation, reason);
+      } finally {
+        this.publishingStep = undefined;
       }
-      if (block) {
-        this.outbound.refuseQueuedRelease(message, block);
-        continue;
-      }
-      if (options.intent) {
-        await this.statusAnswers?.readAction(options.intent, message.conversation);
-        if (this.actionRefusal({ intent: options.intent, evidence: message.evidence })) continue;
-      }
-      outbound.push(
-        await this.emit(message.conversation, message.kind, message.body, {
-          ...options,
-          resume: message,
-          ...(options.replyDigest ? { authoredText: true } : {}),
-        }),
-      );
+      this.persist();
     }
     return outbound;
   }

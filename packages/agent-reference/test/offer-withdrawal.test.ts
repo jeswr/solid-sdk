@@ -24,6 +24,7 @@ import type {
   JsonObject,
   Message,
 } from "../src/core/types.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import type { GateContext } from "../src/gates/common.js";
 import { agreementState } from "../src/mechanisms/agreement-state.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
@@ -4203,4 +4204,141 @@ it("finishes a structured-only reply step and continues with the invocation and 
     ledger.entries().filter((e) => e.record.reason === "structured-form-required"),
   ).toHaveLength(1);
   expect(f.execute).toHaveBeenCalledOnce();
+});
+
+it.each([
+  "lookup",
+  "sealing",
+  "refusal",
+] as const)("settles waiting steps independently after a %s failure", async (mode) => {
+  const f = await pair();
+  const change = await f.change();
+  for (const i of [1, 2]) {
+    expect((await f.step(change.conversation)).disposition).toBe("pending-agreement");
+  }
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const { store, ledger } = required(f.stores.get(offeree.name));
+  const keys = Object.keys(store.load().domain).filter((k) => k.startsWith("_agreementWait:"));
+  expect(keys).toHaveLength(2);
+  const [first, second] = keys.map((k) => k.slice("_agreementWait:".length));
+  const runtime = f.b as unknown as {
+    authorise(intent: ActionIntent): AuthorisationDecision;
+    emit(conversation: string, kind: string): Promise<unknown>;
+  };
+  if (mode === "sealing") {
+    vi.spyOn(runtime, "emit").mockRejectedValueOnce(new Error("sealing failed"));
+  } else {
+    const authorise = runtime.authorise.bind(runtime);
+    vi.spyOn(runtime, "authorise").mockImplementationOnce((intent, ...args) => ({
+      ...authorise(intent, ...args),
+      outcome: mode === "lookup" ? "indeterminate" : "deny",
+      reason: mode === "lookup" ? "lookup-failed" : "not-authorised",
+    }));
+  }
+  const save = vi.spyOn(store, "save");
+  const result = await f.b.receive(receipt.wire);
+  expect(result.outbound.filter((o) => o.kind === "invoke").map((o) => o.id)).toEqual([second]);
+  expect(store.load().domain[required(keys[0])] !== undefined).toBe(mode !== "refusal");
+  expect(store.load().domain[required(keys[1])]).toBeUndefined();
+  for (const [state] of save.mock.calls) {
+    expect(!!state.domain[required(keys[1])]).toBe(!state.outbox[required(second)]);
+  }
+  f.b.close();
+  const reopened = await f.open(offeree);
+  const recovered = await reopened.recover();
+  expect(recovered.outbound.filter((o) => o.kind === "invoke").map((o) => o.id)).toEqual(
+    mode === "refusal" ? [] : [first],
+  );
+  expect((await reopened.recover()).outbound.filter((o) => o.kind === "invoke")).toEqual([]);
+  expect(Object.keys(store.load().domain).filter((k) => k.startsWith("_agreementWait:"))).toEqual(
+    [],
+  );
+  expect(
+    ledger.entries().filter((e) => e.record.type === "message-out" && e.record.kind === "invoke"),
+  ).toHaveLength(mode === "refusal" ? 1 : 2);
+  reopened.close();
+});
+
+it("restarts between two waiting publications without publishing the first again", async () => {
+  const f = await pair();
+  const change = await f.change();
+  await f.step(change.conversation);
+  await f.step(change.conversation);
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const { store, ledger } = required(f.stores.get(offeree.name));
+  const keys = Object.keys(store.load().domain).filter((k) => k.startsWith("_agreementWait:"));
+  const [first, second] = keys.map((key) => key.slice("_agreementWait:".length));
+  const save = store.save.bind(store);
+  const crash = vi.spyOn(store, "save").mockImplementation((state) => {
+    if (store.load().outbox[required(first)]) throw new Error("power loss");
+    save(state);
+    if (state.outbox[required(first)]) throw new Error("power loss");
+  });
+  await expect(f.b.receive(receipt.wire)).rejects.toThrow("power loss");
+  crash.mockRestore();
+  expect(store.load().domain[required(keys[0])]).toBeUndefined();
+  expect(store.load().domain[required(keys[1])]).toBeDefined();
+  f.b.close();
+  const restored = await f.open(offeree);
+  expect(
+    (await restored.recover()).outbound.filter((o) => o.kind === "invoke").map((o) => o.id),
+  ).toEqual([second]);
+  expect(
+    ledger
+      .entries()
+      .filter((e) => e.record.type === "message-out" && e.record.kind === "invoke")
+      .map((e) => e.record.id),
+  ).toEqual([first, second]);
+  restored.close();
+});
+
+it.each([
+  "sender-established",
+  "expired",
+  "stopped-by-principal",
+] as const)("records an unanswered trust question closed by %s", async (reason) => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  Object.assign(f.a["options"].gates!, {
+    trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  const hold = required(Object.values(f.a.pendingTrustRequests())[0]);
+  const ledger = required(f.stores.get(offeror.name)).ledger;
+  const before = ledger.head().seq;
+  if (reason === "sender-established") {
+    vi.spyOn(f.a as unknown as { hasTrustPin(): boolean }, "hasTrustPin").mockReturnValue(true);
+    expect((await f.a.receive(accept.wire)).disposition).toBe("accepted");
+  } else if (reason === "expired") {
+    f.advance(8 * 3600000);
+    await f.a.recover();
+  } else {
+    await f.a.stop(
+      await signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+        type: "PrincipalInstruction",
+        actor: offeror.actor,
+        issuer: offeror.party,
+        action: "stop",
+        sequence: 1,
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+      }),
+    );
+  }
+  const rows = ledger
+    .entries()
+    .map((e) => e.record)
+    .filter((r) => r.actionDigest === hold.digest);
+  expect(rows.filter((r) => r.type === "approval")).toEqual([
+    expect.objectContaining({
+      decision: "timeout",
+      detail: reason === "sender-established" ? "superseded" : reason,
+    }),
+  ]);
+  expect(rows).toContainEqual(expect.objectContaining({ type: "question-dropped", reason }));
+  expect(
+    verifyCoreRecord(ledger.entries(), ledger.head()).findings.filter(
+      (finding) => (finding.seq ?? 0) > before,
+    ),
+  ).toEqual([]);
 });

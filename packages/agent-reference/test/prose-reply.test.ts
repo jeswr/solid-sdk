@@ -3069,6 +3069,10 @@ it.each([
   ["request", "erased"],
   ["agreement plan", "ended"],
   ["agreement plan", "expired"],
+  ["agreement plan", "waited"],
+  ["agreement plan", "waited before approval"],
+  ["agreement plan", "approval expired"],
+  ["agreement plan", "purpose changed"],
 ] as const)("binds the 0.2 %s reply to its release purpose with one yes, even when %s", async (route, after) => {
   const f = await fixture({ note: false });
   f.runtime.close();
@@ -3158,7 +3162,7 @@ it.each([
       version: 2,
     }),
   };
-  const runtime = await f.make(options);
+  let runtime = await f.make(options);
   let wire: WireMessage;
   if (forPlan) {
     const { runtime: peer } = await f.cast.runtime(
@@ -3210,10 +3214,35 @@ it.each([
       ],
     });
   }
+  const delayDelivery = () => {
+    const gate = runtime as unknown as { messageAgreementRefusal(message: AnyMessage): unknown };
+    const check = gate.messageAgreementRefusal.bind(runtime);
+    return vi
+      .spyOn(gate, "messageAgreementRefusal")
+      .mockImplementation((message) =>
+        message.kind === "deliver"
+          ? { reason: "pending-agreement", detail: "change pending" }
+          : check(message),
+      );
+  };
+  const delayed = after === "waited before approval" ? delayDelivery() : undefined;
   const incoming = await runtime.receive(wire);
   const conversation = required(incoming.conversation);
   const proposed = reply(incoming);
   const release = forPlan ? incoming : await runtime.sendMessage(conversation, proposed);
+  if (delayed) {
+    delayed.mockRestore();
+    expect(runtime.pendingApprovals()).toEqual([]);
+    expect(Object.keys(f.store.load().domain).some((k) => k.startsWith("_agreementWait:"))).toBe(
+      true,
+    );
+    await runtime.recover();
+    expect(Object.keys(f.store.load().domain).some((k) => k.startsWith("_agreementWait:"))).toBe(
+      false,
+    );
+    runtime.close();
+    runtime = await f.make(options);
+  }
   expect(
     runtime.pendingApprovals(),
     JSON.stringify([
@@ -3235,9 +3264,47 @@ it.each([
   expect(f.asks()).toHaveLength(1);
   expect(f.asks()[0]?.chat?.text).toContain(releasePurpose);
   expect(f.asks()[0]?.chat?.text).toContain(text);
-  const result = await runtime.submitApproval(
-    await f.cast.approval(principal.name, pending.actionDigest, conversation),
-  );
+  const wait = after === "waited" || after === "approval expired" || after === "purpose changed";
+  const approval =
+    after === "approval expired"
+      ? await signApproval(f.receiver.ownerKey, {
+          type: "OwnerApproval",
+          id: "urn:approval:waiting",
+          issuer: principal.party,
+          actor: principal.actor,
+          conversation,
+          actionDigest: pending.actionDigest,
+          decision: "approve",
+          issuedAt: f.now().toISOString(),
+          validUntil: new Date(f.now().getTime() + 100).toISOString(),
+        })
+      : await f.cast.approval(principal.name, pending.actionDigest, conversation);
+  if (wait) delayDelivery();
+  let result = await runtime.submitApproval(approval);
+  if (wait) {
+    expect(result.outbound).toEqual([]);
+    const waits = () =>
+      Object.keys(f.store.load().domain).filter((k) => k.startsWith("_agreementWait:"));
+    expect(waits()).toHaveLength(1);
+    runtime.close();
+    runtime = await f.make(options);
+    if (after === "approval expired") f.advance(101);
+    if (after === "purpose changed") {
+      vi.spyOn(
+        runtime as unknown as { replyRequestPurpose(): string },
+        "replyRequestPurpose",
+      ).mockReturnValue(actionPurpose);
+    }
+    result = await runtime.recover();
+    expect(waits()).toEqual([]);
+    if (after !== "waited") {
+      expect(result.outbound.filter((o) => o.kind === "deliver")).toEqual([]);
+      expect(runtime.outboxMessages(conversation).filter((o) => o.kind === "deliver")).toEqual([]);
+      runtime.close();
+      return;
+    }
+    result = { ...result, outbound: result.outbound.filter((o) => o.kind === "deliver") };
+  }
   expect(
     result.outbound.map((o) => o.kind),
     JSON.stringify([result.reason, result.detail]),
@@ -3268,6 +3335,10 @@ it.each([
     });
   };
   await inside(runtime);
+  if (after === "waited" || after === "waited before approval") {
+    runtime.close();
+    return;
+  }
   if (after === "expired") f.advance(8 * 86400000);
   if (after === "ended")
     await runtime.recordAgreementEnded(required(runtime.agreements()[0]).id, "completed");
