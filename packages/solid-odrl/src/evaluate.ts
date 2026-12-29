@@ -115,11 +115,17 @@ function evaluateStandard(
 
   // --- resolve the decision -------------------------------------------------
   // An unreadable boundary cannot make a duty optional, even under odrl:perm.
-  const unreadableDuty = (duty: OdrlDuty) => duty.constraints?.some(unreadablePolicyTime);
-  if (
-    policy.obligations?.some(unreadableDuty) ||
-    matchedPermissionRules.some((rule) => rule.duties?.some(unreadableDuty))
-  )
+  const times = classifyPolicyTimes(
+    {
+      permissions: matchedPermissionRules,
+      prohibitions: prohibitionMatches
+        .filter(({ status }) => status !== false)
+        .map(({ rule }) => rule),
+      obligations: policy.obligations,
+    },
+    () => true,
+  );
+  if (times.blockedDuty)
     return result(
       "deny",
       "An active duty has an unreadable time constraint.",
@@ -130,6 +136,7 @@ function evaluateStandard(
     );
 
   if (
+    times.blockedProhibition ||
     statuses.includes(undefined) ||
     (statuses.includes("unsupplied") && !(hasPermit && policy.conflict === "perm"))
   ) {
@@ -618,6 +625,50 @@ function isTemporal(c: TemporalOperand): boolean {
 /** A policy boundary without a readable instant cannot be overridden by a permission. */
 export function unreadablePolicyTime(c: TemporalOperand): boolean {
   return isTemporal(c) && asArray(c.rightOperand).some(missingZone);
+}
+
+/** Sort rules before checking missing context or sending a policy to another evaluator.
+ * The caller supplies its scope and comparison rules. Only a definite non-match
+ * rules out a prohibition or a duty. A dropped permission never activates duties.
+ */
+export function classifyPolicyTimes<
+  R extends {
+    readonly constraints?: readonly TemporalOperand[];
+    readonly duties?: readonly OdrlDuty[];
+  },
+>(
+  policy: {
+    readonly permissions?: readonly R[];
+    readonly prohibitions?: readonly R[];
+    readonly obligations?: readonly OdrlDuty[];
+  },
+  couldApply: (rule: R, side: RuleSide) => boolean,
+) {
+  const unreadable = (rule: { constraints?: readonly TemporalOperand[] }) =>
+    rule.constraints?.some(unreadablePolicyTime);
+  const permissions: R[] = [];
+  const prohibitions: R[] = [];
+  const dropped: R[] = [];
+  let blockedDuty = !!policy.obligations?.some(unreadable);
+  let blockedProhibition = false;
+  for (const rule of policy.permissions ?? []) {
+    if (unreadable(rule)) {
+      dropped.push(rule);
+    } else if (rule.duties?.some(unreadable)) {
+      if (couldApply(rule, "permission")) blockedDuty = true;
+    } else {
+      permissions.push(rule);
+    }
+  }
+  for (const rule of policy.prohibitions ?? []) {
+    if (unreadable(rule)) {
+      const constraints = rule.constraints?.filter((c) => !unreadablePolicyTime(c));
+      if (couldApply({ ...rule, constraints }, "prohibition")) blockedProhibition = true;
+    } else {
+      prohibitions.push(rule);
+    }
+  }
+  return { permissions, prohibitions, dropped, blockedDuty, blockedProhibition };
 }
 
 /** The XSD numeric datatypes. */

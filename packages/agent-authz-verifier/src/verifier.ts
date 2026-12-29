@@ -1353,6 +1353,7 @@ export async function verifyAgentAuthority(
       chainIds,
     );
   }
+  // This closed profile requires every signed rule to be readable, even an unused permission.
   // A signed bound the evaluator would compare as text (an unzoned or unparseable
   // instant, or an ordering over durations or names) cannot be applied as written.
   const lexical = lexicalConstraint(ordered);

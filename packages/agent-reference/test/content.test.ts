@@ -14,10 +14,15 @@ import {
   GateMemory,
   type ItemTerms,
 } from "../src/gates/common.js";
-import { OutboundGate } from "../src/gates/outbound.js";
+import { type OutboundDeps, OutboundGate } from "../src/gates/outbound.js";
 import { evaluateItemTerms } from "../src/gates/quality.js";
-import { evaluateIntent, signApproval } from "../src/mechanisms/mandate.js";
+import {
+  evaluateIntent,
+  type MatchedMandatePermission,
+  signApproval,
+} from "../src/mechanisms/mandate.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
+import { PaymentAgreementNode } from "../src/model/payment.js";
 import { CONFIG_AUTHENTICITY_DI, CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { type ContentProfile, freeStrings } from "../src/profile/content.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
@@ -81,6 +86,7 @@ function fixture(
   recipientPurpose = PURPOSE,
   overrides: Partial<GateContext> = {},
   itemTerms = terms,
+  deps: Partial<OutboundDeps> = {},
 ) {
   const memory = new GateMemory();
   memory.enter("urn:test:conversation", {
@@ -115,6 +121,7 @@ function fixture(
     isReplyTo: () => true,
     offerTerms: () => undefined,
     conversationPurpose: () => recipientPurpose,
+    ...deps,
   });
   return { gate, memory, recorder };
 }
@@ -918,7 +925,16 @@ it.each([
   ])({ owner: SAM.party, actor: SAM.actor, validFrom: AT, validUntil: "2026-12-01T00:00:00Z" });
   const parameters: JsonObject =
     kind === "payment"
-      ? { payee: BANK.party, amount: 10, currency: "GBP", reference: "urn:test:request" }
+      ? {
+          payee: BANK.party,
+          amount: 10,
+          currency: "GBP",
+          reference: "urn:test:request",
+          account: "urn:test:account",
+          agreement: "sha-256:terms",
+          instalment: 1,
+          validUntil: "2026-11-14T09:00:00Z",
+        }
       : { amount: 10 };
   const intent = {
     operation: OP.id,
@@ -929,14 +945,19 @@ it.each([
     conversation: receipt().conversation,
     parameters,
   };
+  let matched: MatchedMandatePermission | undefined;
   const decision = evaluateIntent({
     loaded: { mandate, digest: digestOf(mandate) },
     intent,
     decider: SAM.actor,
     at: AT,
     verifiedPayee: BANK.party,
+    onMatchedPermission: (match) => {
+      matched = match;
+    },
   });
   expect(decision.outcome).toBe("permit");
+  expect(required(matched).rule.action).toBe(action);
   const message = {
     ...receipt(),
     kind: kind === "propose" ? "propose" : "invoke",
@@ -946,7 +967,7 @@ it.each([
         : { operation: OP, input: parameters, purpose: PURPOSE, basis: { kind: "public" } },
   } as AnyMessage;
   const check = (claimType: string, itemTerms: ItemTerms) => {
-    const { gate } = fixture(
+    const { gate, memory } = fixture(
       false,
       PURPOSE,
       {
@@ -956,7 +977,78 @@ it.each([
         },
       },
       itemTerms,
+      {
+        mandate: () => mandate,
+        paymentRecord: () => ({
+          agreement: PaymentAgreementNode.create({
+            digest: "sha-256:terms",
+            service: "Test service",
+            payee: BANK.party,
+            amount: "10",
+            currency: "GBP",
+            validFrom: AT,
+            validUntil: "2026-11-15T09:00:00Z",
+            offerProof: "offer",
+            acceptanceProof: "acceptance",
+          }),
+          offeror: BANK.party,
+          proofsVerified: true,
+          inEffect: true,
+          ordered: () => false,
+        }),
+      },
     );
+    if (kind === "payment") {
+      const binding = {
+        id: "urn:test:binding",
+        label: "Account",
+        claimType: "payee-account",
+        digest: "sha-256:account",
+        kind: "statement",
+        accepted: true,
+        statement: { payee: BANK.party, account: required(parameters.account) },
+        terms: {
+          policy: {
+            id: "urn:test:account-terms",
+            permissions: [permit("distribute", "urn:test:binding", [PURPOSE])],
+          },
+        },
+        ...factProvenance(BANK.party, []),
+      } as const;
+      memory.enter(intent.conversation, binding);
+      memory.facts.set(binding.id, binding);
+    }
+    const release = gate.release(
+      intent,
+      decision,
+      [],
+      false,
+      undefined,
+      true,
+      undefined,
+      required(matched),
+    );
+    expect(release.outcome, JSON.stringify(release.verdicts)).toBe("go");
+    // The amount becomes a balance claim in the built message. The action itself
+    // carries no claim, and payment separately checks the account binding.
+    expect(release.verdicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          check: "disclosure",
+          verdict: "not-applicable",
+          reason: "no-personal-data",
+        }),
+        expect.objectContaining({
+          check: "data-terms",
+          verdict: "not-applicable",
+          reason: "no-personal-data",
+        }),
+      ]),
+    );
+    if (kind === "payment")
+      expect(release.verdicts).toContainEqual(
+        expect.objectContaining({ check: "P4", verdict: "pass" }),
+      );
     return gate.checkMessage(message, { operation: OP.id, intent });
   };
   expect(check("health", terms)).toMatchObject({ outcome: "stop", reason: "excessive-scope" });

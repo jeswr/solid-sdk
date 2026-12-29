@@ -28,6 +28,37 @@ const response = (extra = {}): string =>
 const engine = (stdout: string, extra: Partial<ProcessResult> = {}) =>
   sparqPolicyEngine({ binary: "test-binary", run: () => ({ stdout, status: 0, ...extra }) });
 it.each([
+  {
+    leftOperand: "purpose",
+    operator: "gt",
+    rightOperand: "2026-10-26",
+    datatype: "http://www.w3.org/2001/XMLSchema#date",
+  },
+  { leftOperand: "dateTime", operator: "lt", rightOperand: "2027-01-01T00:00:00" },
+] as const)("drops a permission with an unreadable boundary on $leftOperand before checking its duties", async (constraint) => {
+  const request = intent({ action: "read", attributes: { purpose: "2026-10-27Z" } });
+  const other: Rule = { type: "permission", action: "read", constraints: [constraint] };
+  const duty = { action: "delete", constraints: [constraint] } as const;
+  for (const adapter of [solidOdrlEngine, engine(response())]) {
+    for (const separate of [other, { ...other, duties: [duty] }]) {
+      const autonomous = { ...policy, permissions: [...(policy.permissions ?? []), separate] };
+      expect(await evaluateIntent({ ...mandate(), autonomous }, request, adapter)).toEqual({
+        decision: "permit",
+        reason: "autonomous",
+      });
+    }
+    for (const limits of [
+      { prohibitions: [{ ...other, type: "prohibition" as const }] },
+      { obligations: [duty] },
+      { permissions: [{ type: "permission" as const, action: "read", duties: [duty] }] },
+    ]) {
+      expect(await adapter.evaluate({ ...policy, ...limits }, request)).toEqual({
+        effect: "indeterminate",
+      });
+    }
+  }
+});
+it.each([
   "lt",
   "lteq",
   "gt",

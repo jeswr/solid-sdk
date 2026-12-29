@@ -1,5 +1,10 @@
 // AUTHORED-BY Codex GPT-6
-import { type OdrlPolicy, type OdrlRule, policyInstantMilliseconds } from "@jeswr/solid-odrl";
+import {
+  classifyPolicyTimes,
+  type OdrlPolicy,
+  type OdrlRule,
+  policyInstantMilliseconds,
+} from "@jeswr/solid-odrl";
 import { z } from "zod";
 import { isoDateTime } from "../core/schema.js";
 import type { AccessMode } from "../model/solid-storage.js";
@@ -69,13 +74,18 @@ function governingPermissions(t: TranslationTerms) {
     [t.grant, grantTarget],
   ] as const;
   if (!(policyInstantMilliseconds(t.until) > policyInstantMilliseconds(t.at))) return undefined;
-  if (t.grant.assignee !== t.recipient || !scopeMatches(t.mandate, t, t.mandateTarget))
-    return undefined;
+  if (t.grant.assignee !== t.recipient) return undefined;
+  const mandate = classifyPolicyTimes({ permissions: [t.mandate] }, (rule) =>
+    scopeMatches(rule, t, t.mandateTarget),
+  );
+  if (!mandate.permissions.length || !scopeMatches(t.mandate, t, t.mandateTarget)) return undefined;
   const groups = policies.map(([policy, target]) => {
     const applies = (rule: OdrlRule) =>
       (!rule.assignee || rule.assignee === t.recipient) && scopeMatches(rule, t, target);
-    if ((policy.prohibitions ?? []).some(applies)) return [];
-    return (policy.permissions ?? []).filter(
+    const times = classifyPolicyTimes(policy, applies);
+    if (times.blockedDuty || times.blockedProhibition || times.prohibitions.some(applies))
+      return [];
+    return times.permissions.filter(
       (rule) =>
         rule.id &&
         rule.type === "permission" &&

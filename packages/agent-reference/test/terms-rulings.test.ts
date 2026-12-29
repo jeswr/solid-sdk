@@ -49,7 +49,7 @@ it.each([
   });
 });
 
-it("does not translate a mandate with a local deadline into a read grant", () => {
+function translation() {
   const item = need.target;
   const grant = { id: "urn:test:grant", assignee: need.agent };
   const permission = (target: string) =>
@@ -68,7 +68,12 @@ it("does not translate a mandate with a local deadline into a read grant", () =>
     until: "2026-12-01T00:00:00Z",
   };
   const rule = translateTerms(terms).rule;
-  expect(rule).toBeDefined();
+  if (!rule) throw new Error("Expected a read grant for the unrestricted fixture");
+  return { terms, rule, permission, item };
+}
+
+it("does not translate a mandate with a local deadline into a read grant", () => {
+  const { terms, rule } = translation();
   const local = {
     ...terms,
     mandate: {
@@ -79,7 +84,51 @@ it("does not translate a mandate with a local deadline into a read grant", () =>
     },
   } as const;
   expect(translateTerms(local).rule).toBeUndefined();
-  expect(withinTerms(rule!, local)).toBe(false);
+  expect(withinTerms(rule, local)).toBe(false);
+});
+it("rejects unreadable sharing prohibitions but respects a different purpose", () => {
+  const { terms, rule, item } = translation();
+  const prohibition = {
+    type: "prohibition",
+    action: "distribute",
+    target: item,
+    constraints: [{ leftOperand: "dateTime", operator: "gt", rightOperand: "2026-01-01T00:00:00" }],
+  } as const;
+  const restricted = { ...terms, supplier: { ...terms.supplier, prohibitions: [prohibition] } };
+  expect(translateTerms(restricted).rule).toBeUndefined();
+  expect(withinTerms(rule, restricted)).toBe(false);
+  const unrelated = {
+    ...prohibition,
+    constraints: [
+      ...prohibition.constraints,
+      { leftOperand: "purpose", operator: "eq", rightOperand: "urn:other" },
+    ],
+  } as const;
+  const independent = { ...terms, supplier: { ...terms.supplier, prohibitions: [unrelated] } };
+  expect(translateTerms(independent).rule).toEqual(rule);
+  expect(withinTerms(rule, independent)).toBe(true);
+});
+it("rejects unreadable duties on applicable permissions and policy obligations", () => {
+  const { terms, rule, item, permission } = translation();
+  const duty = {
+    action: "delete",
+    constraints: [{ leftOperand: "dateTime", operator: "lteq", rightOperand: "2027-01-01" }],
+  } as const;
+  const withDuty = { ...permission(item), duties: [duty] };
+  for (const limits of [{ permissions: [withDuty] }, { obligations: [duty] }]) {
+    const restricted = { ...terms, supplier: { ...terms.supplier, ...limits } };
+    expect(translateTerms(restricted).rule).toBeUndefined();
+    expect(withinTerms(rule, restricted)).toBe(false);
+  }
+  const independent = {
+    ...terms,
+    supplier: {
+      ...terms.supplier,
+      permissions: [permission(item), { ...withDuty, constraints: duty.constraints }],
+    },
+  };
+  expect(translateTerms(independent).rule).toEqual(rule);
+  expect(withinTerms(rule, independent)).toBe(true);
 });
 
 it("never turns unknown permissions, prohibitions, constraints or duties into permission, including inherited policies", () => {

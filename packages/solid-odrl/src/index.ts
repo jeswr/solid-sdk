@@ -70,7 +70,9 @@ export {
   evaluateDelegated,
 } from "./delegation.js";
 export {
+  classifyPolicyTimes,
   constraintSatisfied,
+  constraintStatus,
   evaluate,
   matchingPermissions,
   unreadablePolicyTime,

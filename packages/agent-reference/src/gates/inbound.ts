@@ -2022,8 +2022,12 @@ export class InboundGate {
           sender,
         );
         if (answer) {
-          check = await this.readSigned(item.value, "issuer", at, answer.key);
-          registered = answer.resolution;
+          const retry = await this.readSigned(item.value, "issuer", at, answer.key);
+          // A different signer can name the sender's kid. Keep the original refusal.
+          if (retry.error !== "bad-signature") {
+            check = retry;
+            registered = answer.resolution;
+          }
         }
       }
     }

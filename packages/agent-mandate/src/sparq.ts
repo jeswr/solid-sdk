@@ -13,6 +13,7 @@ import {
   candidate,
   knownOperand,
   operandDatatype,
+  policyTimes,
   type RuleKind,
   supportedPolicy,
 } from "./policy.js";
@@ -128,6 +129,10 @@ export function sparqPolicyEngine(
           return { effect: "indeterminate" };
         const deadline = performance.now() + (options.timeoutMs ?? 5000);
         let attempts = 0;
+        const supported = supportedPolicy(policy);
+        const times = policyTimes(policy, request, { ...request.attributes, dateTime: request.at });
+        const dropped = times.dropped.some((r) => candidate(r, policy, request, "permission"));
+        policy = { ...policy, permissions: times.permissions, prohibitions: times.prohibitions };
         const attributes = new Map<string, unknown>();
         for (const [key, value] of Object.entries({
           ...request.attributes,
@@ -158,7 +163,11 @@ export function sparqPolicyEngine(
           );
         const rules = [...(policy.permissions ?? []), ...(policy.prohibitions ?? [])];
         const unresolved =
-          !supportedPolicy(policy) ||
+          !supported ||
+          times.blockedDuty ||
+          times.blockedProhibition ||
+          (dropped &&
+            !policy.permissions?.some((r) => candidate(r, policy, request, "permission"))) ||
           (policy.obligations ?? []).length > 0 ||
           rules.some((r) => (r.duties ?? []).length > 0) ||
           [

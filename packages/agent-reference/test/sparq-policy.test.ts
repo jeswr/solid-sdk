@@ -48,10 +48,16 @@ it.each([
   expect(decide).not.toHaveBeenCalled();
   decide.mockReturnValue([permission.id]);
   const unrelated = { ...permission, id: "urn:other", target: "urn:unrelated", duties: [duty] };
+  const unreadable = { ...unrelated, target: request.target, constraints: duty.constraints };
   for (const engine of [solidOdrlEngine, sparqPolicyEngine({ binary: "/fictional/decide" })]) {
-    expect(
-      engine.evaluate({ ...policy, permissions: [permission, unrelated] }, request).effect,
-    ).toBe("permit");
+    for (const other of [unrelated, unreadable]) {
+      expect(
+        engine.evaluate({ ...policy, permissions: [permission, other] }, request),
+      ).toMatchObject({
+        effect: "permit",
+        matchedPermission: permission,
+      });
+    }
   }
 });
 

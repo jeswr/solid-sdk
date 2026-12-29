@@ -2,12 +2,15 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import {
+  classifyPolicyTimes,
   constraintSatisfied,
+  constraintStatus,
   evaluate,
   LEFT_OPERANDS,
   matchingPermissions,
   ODRL_ACTIONS,
   type OdrlActionName,
+  type OdrlConstraint,
   type OdrlDuty,
   type OdrlPolicy,
   type OdrlRule,
@@ -191,12 +194,34 @@ export function candidate(
   );
 }
 
+/** Check time boundaries before either backend tests for unresolved candidates. */
+export function policyTimes(
+  policy: Policy,
+  request: Intent,
+  attributes: NonNullable<Intent["attributes"]>,
+) {
+  const context = { ...request, action: "use" as const, attributes };
+  const now = new Date(request.at);
+  return classifyPolicyTimes(
+    policy,
+    (rule, side) =>
+      candidate(rule, policy, request, side) &&
+      !rule.constraints?.some(
+        (c) =>
+          knownOperand(c, attributes[c.leftOperand]) &&
+          constraintStatus(c as OdrlConstraint, context, now, {}, side) === false,
+      ),
+  );
+}
+
 /** Shared standard action implications and exact profile actions, then lowered to odrl:use. */
 export const solidOdrlEngine: PolicyEngine = {
   id: "@jeswr/solid-odrl",
   evaluate(p, q) {
     const supported = supportedPolicy(p);
     const attributes: NonNullable<Intent["attributes"]> = { ...q.attributes, dateTime: q.at };
+    const times = policyTimes(p, q, attributes);
+    p = { ...p, permissions: times.permissions, prohibitions: times.prohibitions };
     const permitted = (p.permissions ?? []).filter((r) => candidate(r, p, q, "permission"));
     const prohibited = (p.prohibitions ?? []).filter((r) => candidate(r, p, q, "prohibition"));
     const missing = [...permitted, ...prohibited].some((r) =>
@@ -280,7 +305,17 @@ export const solidOdrlEngine: PolicyEngine = {
         )
       );
     });
-    if (!supported || missing || setValued || unmetDuty) return { effect: "indeterminate" };
+    if (
+      !supported ||
+      missing ||
+      setValued ||
+      unmetDuty ||
+      times.blockedDuty ||
+      times.blockedProhibition
+    )
+      return { effect: "indeterminate" };
+    if (result.decision !== "permit" && times.dropped.some((r) => candidate(r, p, q, "permission")))
+      return { effect: "indeterminate" };
     return { effect: result.decision === "permit" ? "permit" : "not-applicable" };
   },
 };

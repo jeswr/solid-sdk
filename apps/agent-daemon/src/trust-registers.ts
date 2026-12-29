@@ -301,6 +301,7 @@ export interface AdmissionBasis {
   readonly pinnedParty?: string;
   readonly register?: string;
   readonly policy?: string;
+  readonly authorities?: readonly string[];
   readonly backing?: readonly AnswerInUse[];
   readonly expires?: string;
 }
@@ -358,6 +359,7 @@ const admissionRecord = z.object({
   pinnedParty: digestSchema.optional(),
   register: z.string().optional(),
   policy: digestSchema.optional(),
+  authorities: z.array(digestSchema).min(2).max(16).optional(),
   backing: z.array(answerInUse).min(1).max(16).optional(),
   expires: z.iso.datetime().optional(),
 });
@@ -685,6 +687,9 @@ export class RegisterLookups {
     if (!basis.backing || !expires || this.options.now().getTime() >= Date.parse(expires))
       return false;
     if (!this.#signed.left(basis.backing)) return false;
+    // Older receipts lack the full path. With blocks in force, require a fresh lookup.
+    if (this.options.config.blocked.length && !basis.authorities) return false;
+    if (basis.authorities?.some((id) => this.blockForDigest(id))) return false;
     // A register vouched for an unpinned actor. Once the operator pins it (under any key), a
     // fresh delivery would never be looked up, so the saved one is not reused either.
     const { owner, keys } = this.options.trust.data;
@@ -807,6 +812,9 @@ export class RegisterLookups {
           basis: "register",
           register: accepted.scope.id,
           policy: policyFingerprint(accepted.scope, root),
+          authorities: accepted.path
+            .filter(({ kind }) => kind === "root" || kind === "register")
+            .map(({ at }) => digestBytes(at)),
           backing: accepted.backing,
           expires: accepted.expires,
         },
@@ -876,7 +884,7 @@ export class RegisterLookups {
     return {
       ok: false as const,
       reason,
-      ...(block !== undefined && { revoked: true as const }),
+      ...(block !== undefined && decision !== "unknown-key" && { revoked: true as const }),
       ...(news?.length && { answers: news }),
       ...this.forgotten(),
     };
@@ -965,7 +973,10 @@ export class RegisterLookups {
     scope.records.push(recorded);
     if (looked.ending) scope.ending.add(recorded);
     if (looked.outcome !== "accepted" || !("key" in looked))
-      return this.refuse(scope, looked.reason ?? "lookup-failed", { news: looked.news });
+      return this.refuse(scope, looked.reason ?? "lookup-failed", {
+        news: looked.news,
+        block: looked.block,
+      });
     scope.accepted = looked;
     // The engine may reply to this key, so it stops with the answer that vouched for it. That
     // expiry is never later than the key's own.
@@ -1009,6 +1020,11 @@ export class RegisterLookups {
       ...found(),
     });
     for (const register of registers) {
+      const block = this.blockFor(register.root, register.id);
+      if (block) {
+        path.push(step(OWN_LIST, "own-list", "blocked", { checkedAt: at }));
+        return { ...result("blocked", "unknown-key"), block };
+      }
       const root = this.options.config.roots.find(({ id }) => id === register.root);
       if (!root) {
         path.push(step(register.id, "register", "unverifiable", { checkedAt: at }));
@@ -1023,6 +1039,10 @@ export class RegisterLookups {
         // Verify at the time the answer arrived, not when the question was sent.
         at = this.options.now().toISOString();
         checked = await this.check(register, root, party, kid, answered, at);
+        if (checked.kind === "blocked") {
+          path.push(...checked.steps);
+          return { ...result("blocked", "unknown-key"), block: checked.block };
+        }
         news.push(...checked.answers);
         if (!answered.cached) fetched.push(...checked.answers);
         for (const answer of checked.answers) if (this.learn(answer)) ending = true;
@@ -1105,6 +1125,7 @@ export class RegisterLookups {
   ): Promise<
     { steps: LookupStep[]; answers: readonly SignedAnswer[] } & (
       | { kind: "no-entry" }
+      | { kind: "blocked"; block: string }
       | {
           kind: "failed";
           reason: Exclude<LookupReason, "source-unknown">;
@@ -1166,6 +1187,15 @@ export class RegisterLookups {
       at,
     );
     const { answers, reason } = checked;
+    // Check the verified path before learning or caching any answer from it.
+    const block = this.blockFor(...checked.path);
+    if (block)
+      return {
+        kind: "blocked",
+        block,
+        steps: [step(OWN_LIST, "own-list", "blocked", { checkedAt: at })],
+        answers: [],
+      };
     // The register the root delegated to must be the one the operator configured. A verified
     // route through another register fails before its scope is interpreted.
     if (checked.path.length > 1 && checked.path[1] !== register.id) {

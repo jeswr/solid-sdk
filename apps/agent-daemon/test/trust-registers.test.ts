@@ -407,6 +407,36 @@ function fetcher(answers: Record<string, () => Promise<readonly string[] | null>
 }
 
 describe("register-chain lookups in the daemon gate", () => {
+  async function statementInput(
+    o: ReturnType<typeof options>,
+    id: string,
+    changes = {},
+    key = peer.actorKey,
+  ) {
+    const party = peer.identity.actor;
+    const value = await signClaim(key, {
+      id: `urn:test:${id}`,
+      issuer: party,
+      subject: party,
+      claimType: "lender.status",
+      method: "recorded-by-authority",
+      asOf: now().toISOString(),
+      ...changes,
+    });
+    const { jws } = await craftSigned(peer, {
+      ...messageOf(o),
+      evidence: [{ role: "credential", format: "jws-compact", value }],
+    });
+    const direct = createDirectReader(
+      { inboxes: new Map(), accepted: new Map() },
+      new RecordingTokenProvider(),
+    );
+    return {
+      binding: "direct",
+      account: "fixture",
+      message: direct.ingest.parse({ id, raw: encodeEnvelope(jws) }),
+    };
+  }
   it("admits only the registered sender's own statement for the registered kind and purpose", async () => {
     const o = options();
     await configure(o);
@@ -415,47 +445,58 @@ describe("register-chain lookups in the daemon gate", () => {
       registerFetch: fetcher({ [REGISTER]: () => answer() }),
     });
     const party = peer.identity.actor;
-    const check = async (id: string, changes = {}, key = peer.actorKey) => {
-      const value = await signClaim(key, {
-        id: "urn:test:" + id,
-        issuer: party,
-        subject: party,
-        claimType: "lender.status",
-        method: "recorded-by-authority",
-        asOf: now().toISOString(),
-        ...changes,
-      });
-      const { jws } = await craftSigned(peer, {
-        ...messageOf(o),
-        evidence: [{ role: "credential", format: "jws-compact", value }],
-      });
-      const direct = createDirectReader(
-        { inboxes: new Map(), accepted: new Map() },
-        new RecordingTokenProvider(),
-      );
-      await gate.check({
-        binding: "direct",
-        account: "fixture",
-        message: direct.ingest.parse({ id, raw: encodeEnvelope(jws) }),
-      });
-    };
+    const check = async (id: string, changes = {}, key = peer.actorKey) =>
+      gate.check(await statementInput(o, id, changes, key));
     try {
       await check("other-subject", { subject: ownerWebId });
       await check("relayed", { issuer: ownerWebId, subject: ownerWebId });
       await check("other-key", {}, keys.other);
+      await check("other-key-same-kid", {}, { ...keys.other, kid: peer.actorKey.kid });
       await check("other-kind", { claimType: "lender.other" });
       expect(gate.facts()).toEqual([]);
       expect(
         engineRecords(o).filter(
           (r) => r.type === "gate-check" && r.check === "source" && r.reason === "unknown-key",
         ),
-      ).toHaveLength(4);
+      ).toHaveLength(5);
       await check("own");
       expect(gate.facts()).toEqual([
         expect.objectContaining({ id: "urn:test:own", source: party }),
       ]);
     } finally {
       await gate.close();
+    }
+  });
+  it.each([
+    ROOT,
+    REGISTER,
+    SUB_REGISTER,
+  ])("refuses saved and fresh deliveries when %s is blocked", async (party) => {
+    const o = options();
+    await configure(o);
+    const registerFetch = fetcher({
+      [REGISTER]: () => answer({ sub: { id: SUB_REGISTER, key: keys.sub } }),
+    });
+    const { input } = await signedInput(o);
+    const gate = await daemon.openGate({ ...o, registerFetch });
+    try {
+      await expectAdmission(o, () => gate.check(input));
+    } finally {
+      await gate.close();
+    }
+    await daemon.blockParty({ directory: o.directory, party, confirm: approve });
+    const reopened = await daemon.openGate({ ...o, registerFetch });
+    try {
+      const fresh = await statementInput(o, "blocked");
+      for (const delivery of [input, fresh]) {
+        expect(await reopened.check(delivery)).toMatchObject({
+          outcome: "refused",
+          reason: "unknown-key",
+        });
+      }
+      expect(reopened.facts()).toEqual([]);
+    } finally {
+      await reopened.close();
     }
   });
   it("admits a peer known only through a register at the inbound gate and records the path", async () => {
@@ -3355,6 +3396,10 @@ describe("the gate's trust resolver", () => {
         kid: peer.actorKey.kid,
         party: peer.identity.actor,
         scope: registerConfig(),
+        path: [
+          { at: ROOT, kind: "root" },
+          { at: REGISTER, kind: "register" },
+        ],
       }) as never;
 
     it("records a pinned document sender's basis alongside another actor's compact credential", async () => {
@@ -3441,6 +3486,7 @@ describe("the gate's trust resolver", () => {
           basis: "register",
           kid: peer.actorKey.kid,
           actor: digestBytes(peer.identity.actor),
+          authorities: [digestBytes(ROOT), digestBytes(REGISTER)],
         }),
       });
     });

@@ -14,15 +14,14 @@
  * Engines are explicitly selected and never fall back to one another.
  */
 import {
-  constraintSatisfied,
+  classifyPolicyTimes,
+  constraintStatus,
   evaluate,
   matchingPermissions,
-  type OdrlDuty,
   type OdrlPolicy,
   type OdrlRule,
   policyInstantMilliseconds,
   type RequestContext,
-  unreadablePolicyTime,
 } from "@jeswr/solid-odrl";
 import type { Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS } from "./mandate.js";
@@ -144,33 +143,17 @@ function requestContext(r: EngineRequest) {
 /** Keep unreadable boundaries out of both evaluators. A prohibition may still apply. */
 export function readablePolicy(policy: OdrlPolicy, request: EngineRequest): OdrlPolicy | undefined {
   if (!Number.isFinite(policyInstantMilliseconds(request.at))) return undefined;
-  const unreadable = (rule: OdrlRule | OdrlDuty) => rule.constraints?.some(unreadablePolicyTime);
-  const unreadableDuty = (rule: OdrlRule) => rule.duties?.some(unreadable);
   const context = requestContext(request);
   const now = new Date(request.at);
-  const couldApply = (rule: OdrlRule) => {
+  const times = classifyPolicyTimes(policy, (rule, side) => {
     const assignee = rule.assignee ?? policy.assignee;
     if (rule.target && rule.target !== request.target) return false;
     if (assignee && assignee !== request.agent) return false;
     if (rule.action !== request.action && rule.action !== "use") return false;
-    return !rule.constraints?.some(
-      (c) =>
-        c.leftOperand in context.attributes &&
-        !unreadablePolicyTime(c) &&
-        !constraintSatisfied(c, context, now),
-    );
-  };
-  // A duty follows its permission. Policy obligations apply across the policy.
-  if (
-    policy.obligations?.some(unreadable) ||
-    policy.permissions?.some((rule) => unreadableDuty(rule) && couldApply(rule)) ||
-    policy.prohibitions?.some((rule) => unreadable(rule) && couldApply(rule))
-  )
-    return undefined;
-  // SPARQ cannot serialize duties. Omit only rules that cannot grant this request.
-  const excluded = (rule: OdrlRule) => unreadable(rule) || unreadableDuty(rule);
-  if (!policy.permissions?.some(excluded)) return policy;
-  return { ...policy, permissions: policy.permissions.filter((rule) => !excluded(rule)) };
+    return !rule.constraints?.some((c) => constraintStatus(c, context, now, {}, side) === false);
+  });
+  if (times.blockedDuty || times.blockedProhibition) return undefined;
+  return { ...policy, permissions: times.permissions, prohibitions: times.prohibitions };
 }
 
 /** Operands constrained by rules that would otherwise apply, but absent from the request. */
