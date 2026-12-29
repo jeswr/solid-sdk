@@ -343,7 +343,9 @@ tool, changing who can read something, making a payment, accepting an offer.
   be written, the action MUST NOT be taken.
 - **CORE-E-13.** A grant in a mandate covers an action only as far as it names it: the kind
   of action, its object, its counterparty, its amount and the data it carries. Whatever a
-  grant leaves unnamed is not granted by it. A permission for a general action grants the
+  grant leaves unnamed is not granted by it. A grant of one exact action that does not name its
+  data permits that action and lifts no check on the data: CORE-E-4 still limits what is
+  disclosed, and the terms on every item still apply. A permission for a general action grants the
   more specific actions it includes only where they have no effect outside the agent. An
   action that discloses data to another party, moves or pays money, accepts or makes an
   offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a
@@ -907,6 +909,7 @@ The draft number stays at 0.7 until the configurations that name this document
   points to it.
 - Section 9 says that reliance can give `assurance-insufficient` (DER-13a), and that a check
   which fails because of an earlier failure reports the earlier reason.
+- CORE-E-13 says that a grant of one exact action leaves the checks on its data in place.
 - CORE-R-1 says that decisions on limits and approvals are in the same record as everything
   else.
 - CORE-R-2 says which facts each kind of entry states. It asked for a question, a result, a

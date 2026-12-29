@@ -193,6 +193,8 @@ The core never writes the request (CORE-OUT-7).
 
 - A common way to write approval levels that lines up with national schemes (the levels of
   assurance in eIDAS, the UK trust framework's levels of confidence).
+- How a grant of one exact action names the data it covers. Until a version of a profile says
+  how, such a grant names none, and the checks on data apply in full (CORE-E-13).
 - Whether a mandate should be opened as a set of constraints and closed as the final agreed
   terms, as payment protocols for agents now do. This sits between this layer and
   commitments.

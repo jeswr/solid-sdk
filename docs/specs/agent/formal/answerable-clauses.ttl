@@ -307,7 +307,7 @@ c:CORE-E-13 a ans:Clause;
     dcterms:isPartOf <https://answerableagents.org/ns/spec/core/0.7>;
     ans:section "5.2 Before an action is taken";
     ans:level level:MUST;
-    ans:text "A grant in a mandate covers an action only as far as it names it: the kind\n  of action, its object, its counterparty, its amount and the data it carries. Whatever a\n  grant leaves unnamed is not granted by it. A permission for a general action grants the\n  more specific actions it includes only where they have no effect outside the agent. An\n  action that discloses data to another party, moves or pays money, accepts or makes an\n  offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a\n  general action still prohibits every action it includes. The same reading applies to the\n  terms attached to data: terms that permit use do not permit passing the data on.";
+    ans:text "A grant in a mandate covers an action only as far as it names it: the kind\n  of action, its object, its counterparty, its amount and the data it carries. Whatever a\n  grant leaves unnamed is not granted by it. A grant of one exact action that does not name its\n  data permits that action and lifts no check on the data: CORE-E-4 still limits what is\n  disclosed, and the terms on every item still apply. A permission for a general action grants the\n  more specific actions it includes only where they have no effect outside the agent. An\n  action that discloses data to another party, moves or pays money, accepts or makes an\n  offer, deletes, or passes authority on MUST be permitted by name. A prohibition on a\n  general action still prohibits every action it includes. The same reading applies to the\n  terms attached to data: terms that permit use do not permit passing the data on.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:scope;
     ans:proseOnlyBecause "Interpreting the object and action hierarchy requires a domain policy.".
@@ -1191,8 +1191,8 @@ c:CORE-OUT-14 a ans:Clause;
     ans:clauseId "CORE-OUT-14";
     dcterms:isPartOf <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
     ans:section "5.3 Outbound checks";
-    ans:level level:informative;
-    ans:text "A grant in a mandate covers an action only as far as it names it: the\n  kind of action, its object, its counterparty, its amount and the data it carries. Whatever\n  a grant leaves unnamed is not granted by it. \"May delete files\" does not follow from \"may\n  delete this file\", and \"may write to this person\" does not cover everything that could be\n  written.";
+    ans:level level:MUST;
+    ans:text "A grant in a mandate covers an action only as far as it names it: the\n  kind of action, its object, its counterparty, its amount and the data it carries. Whatever\n  a grant leaves unnamed is not granted by it. \"May delete files\" does not follow from \"may\n  delete this file\", and \"may write to this person\" does not cover everything that could be\n  written. Under a grant of one exact action that does not name its data, the disclosure and\n  conditions of use checks MUST run as for any other action.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:scope;
     ans:proseOnlyBecause "Interpreting a grant and the proposed action needs their actual parameters.".

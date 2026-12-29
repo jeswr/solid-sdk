@@ -682,7 +682,8 @@ CORE-OUT-7. A prohibition still stops the action.
   kind of action, its object, its counterparty, its amount and the data it carries. Whatever
   a grant leaves unnamed is not granted by it. "May delete files" does not follow from "may
   delete this file", and "may write to this person" does not cover everything that could be
-  written.
+  written. Under a grant of one exact action that does not name its data, the disclosure and
+  conditions of use checks MUST run as for any other action.
 
 - **CORE-OUT-15. Support, and asking for it.** The mandate check has a support part. It
   asks whether every claim the action depends on is admitted, or is covered for this action
@@ -846,6 +847,7 @@ The draft number stays at 0.1, for the reason given under 14 December.
   replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
+- CORE-OUT-14 says that a grant of one exact action does not switch off the checks on its data.
 - CORE-OUT-7 points to CORE-E-7 for an approval that covers accepting an offer and delivering
   what it needs.
 - CORE-C-7 ends a hold when the principal stops the agent, and when the offer it is about is
