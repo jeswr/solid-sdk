@@ -126,7 +126,7 @@ export type FollowUpPlan = OutboundPlan | ReplyPlan;
 export interface AgreementPlan {
   readonly requiredOutcomes: readonly Side[];
   readonly effects?: readonly EffectPlan[];
-  readonly messages?: readonly OutboundPlan[];
+  readonly messages?: readonly FollowUpPlan[];
 }
 
 export interface VerifiedEvidence {
