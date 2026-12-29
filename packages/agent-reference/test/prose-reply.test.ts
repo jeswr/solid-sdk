@@ -1085,14 +1085,26 @@ it("refuses a state transition over the conversation message limit before holdin
   }
 });
 
-it("leaves the validity check for a held document in force", async () => {
+it.each([
+  undefined,
+  { period: "P30D" },
+])("leaves the validity check for a held document in force with policy %j", async (recordPolicy) => {
   const f = await fixture();
-  const runtime = await f.make({ messageLifetimeMs: 100 });
+  const runtime = await f.make({ messageLifetimeMs: 100, recordPolicy, earlierClaims: [] });
   const incoming = await runtime.receive(await f.signed(1));
   const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   heldPacket(f, held);
   f.advance(101);
   refused(await runtime.submitApproval(await f.approve(held)), "expired");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      type: "approval",
+      decision: "approve",
+      actionDigest: held.pendingApproval?.actionDigest,
+    }),
+  );
+  expect(rows.filter((r) => r.type === "question-dropped")).toHaveLength(recordPolicy ? 1 : 0);
   expect(runtime.undeliveredOutbound()).toEqual([]);
   // Recovery: the same reply is signed and asked about again, under a new validity window.
   const again = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
@@ -1106,9 +1118,12 @@ it("leaves the validity check for a held document in force", async () => {
   );
 });
 
-it("asks again under a new window when a held reply expired before it was answered", async () => {
+it.each([
+  undefined,
+  { period: "P30D" },
+])("asks again under a new window when a held reply expired before it was answered with policy %j", async (recordPolicy) => {
   const f = await fixture();
-  const runtime = await f.make({ messageLifetimeMs: 100 });
+  const runtime = await f.make({ messageLifetimeMs: 100, recordPolicy, earlierClaims: [] });
   const incoming = await runtime.receive(await f.signed(1));
   const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   f.advance(101);

@@ -6,15 +6,33 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { buildRecordPolicy, recordPeriods } from "../src/mechanisms/record-policy.js";
 import type { RecordWork } from "../src/runtime/agent.js";
 import { FileLedger, MemoryLedger } from "../src/store/ledger.js";
 import { statusFixture } from "./helpers/mandate-status.js";
+import { paymentFixture } from "./helpers/payment.js";
 import { controlsFixture, required } from "./helpers/runtime-controls.js";
 
 const day = 86_400_000;
 const recordPolicy = { period: "P30D" };
 const at = (days: number) => new Date(Date.UTC(2026, 10, 13) + days * day).toISOString();
+
+it("bounds a recorded trust deadline even without runtime state", () => {
+  const ledger = new MemoryLedger();
+  ledger.append(
+    {
+      type: "trust-requested",
+      digest: "request",
+      conversation: "urn:conversation:one",
+      expiresAt: at(36500),
+    },
+    at(0),
+  );
+  expect(recordPeriods(ledger.entries(), buildRecordPolicy(recordPolicy))[0]?.ends).toBe(
+    Date.parse(at(60)),
+  );
+});
 
 it.each([
   "message-out",
@@ -144,6 +162,7 @@ it.each([
       outbound: [],
     });
   expect(f.store.load().pending[digest]).toBeUndefined();
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
   expect(ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
       type: "question-dropped",
@@ -152,10 +171,43 @@ it.each([
       reason: "expired",
     }),
   );
+  expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "approval", decision: "timeout", actionDigest: digest }),
+  );
   expect(await runtime.submitApproval(await answer())).toMatchObject({
     disposition: "rejected",
     outbound: [],
   });
+});
+
+it("cannot conclude a parked payment as uncertain before an attempt", async () => {
+  const f = await paymentFixture("pay", true, {}, false, ["urn:payee"], { maxStepsPerTask: 1 });
+  await f.pay(f.rt, "held", 600);
+  const effect = required(f.rt.effectStates().find((e) => e.status === "planned"));
+  const runtime = await f.make({ recordPolicy });
+  await expect(runtime.concludeEffectUncertain(effect.key, "unknown")).rejects.toThrow(
+    "closeConversation",
+  );
+  expect(runtime.effectStates()).toContainEqual(effect);
+  expect(runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.effects()).toBe(0);
+});
+
+it("records one stop and no second answer when a closed hold is swept again", async () => {
+  const { runtime, ledger, conversation, digest } = await question();
+  await runtime.closeConversation(conversation, "withdrawn");
+  await runtime.removeExpiredRecord();
+  const rows = ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter((row) => row.actionDigest === digest);
+  expect(rows.filter((row) => row.type === "approval")).toEqual([
+    expect.objectContaining({ decision: "deny", reason: "approval-denied" }),
+  ]);
+  expect(rows.filter((row) => row.type === "gate-decision" && row.outcome === "stop")).toEqual([
+    expect.objectContaining({ reason: "approval-denied", checks: [] }),
+  ]);
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
 });
 
 it("leaves an undated question answerable without a policy", async () => {
@@ -168,6 +220,7 @@ it.each([false, true])("refuses a late answer after closure with removal %s", as
   const { f, runtime, ledger, conversation, digest, answer } = await question();
   await runtime.closeConversation(conversation, "over");
   expect(f.store.load().pending[digest]).toBeUndefined();
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
   expect(ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
       type: "question-dropped",
@@ -193,6 +246,7 @@ it("starts the period at a stop that cancels the question", async () => {
   );
   f.advance(29 * day);
   await runtime.stop(await f.instruction("stop", 1));
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
   f.advance(day);
   await runtime.resume(await f.instruction("resume", 2));
   f.advance(1.5 * day);

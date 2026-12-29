@@ -18,11 +18,17 @@ import {
   IDP,
   samMainMandate,
 } from "../src/reference/main-fixtures.js";
-import { Cast, newIssuer, signClaim } from "../src/scenarios/common.js";
+import { Cast, craftSigned, newIssuer, signClaim } from "../src/scenarios/common.js";
 import { MemoryStateStore } from "../src/store/state.js";
 import { required } from "./helpers/runtime-controls.js";
 
-async function challenged(stopBeforeChallenge = false) {
+const recordPolicy = { period: "P30D" };
+
+async function challenged(
+  stopBeforeChallenge = false,
+  policy?: typeof recordPolicy,
+  peerEnd?: string,
+) {
   let time = Date.parse("2026-11-29T10:00:00Z");
   const now = () => new Date(time);
   const cast = new Cast(now);
@@ -47,7 +53,10 @@ async function challenged(stopBeforeChallenge = false) {
     },
   };
   const requester = new BalanceRequestHandler();
-  const { runtime, ledger } = await cast.runtime(SAM.name, [requester], [], undefined, { gates });
+  const { runtime, ledger } = await cast.runtime(SAM.name, [requester], [], undefined, {
+    gates,
+    recordPolicy: policy,
+  });
   const { runtime: bank } = await cast.runtime(
     HARBOUR_AGENT.name,
     [
@@ -91,9 +100,21 @@ async function challenged(stopBeforeChallenge = false) {
     discover: false,
   });
   const conversation = required(start.conversation);
-  const bus = new DirectBus().register(bank, runtime).send(runtime, start);
-  await bus.run();
-  expect(bus.trace.map(({ kind }) => kind)).toEqual(["invoke", "challenge"]);
+  if (peerEnd) {
+    const { message } = required(
+      (await bank.receive(required(start.outbound[0]).wire)).outbound[0],
+    );
+    if (message.kind !== "challenge") throw new Error("Expected a challenge");
+    const wire = await craftSigned(cast.get(HARBOUR_AGENT.name), {
+      ...message,
+      body: { ...message.body, needs: { ...message.body.needs, expiresAt: peerEnd } },
+    });
+    expect(await runtime.receive(wire)).toMatchObject({ admitted: true });
+  } else {
+    const bus = new DirectBus().register(bank, runtime).send(runtime, start);
+    await bus.run();
+    expect(bus.trace.map(({ kind }) => kind)).toEqual(["invoke", "challenge"]);
+  }
   const pending = required((await runtime.retryChallenge(conversation)).pendingApproval);
   const challenge = required(runtime.conversation(conversation)?.challenge);
   const expiresAt = challenge.expiresAt;
@@ -154,12 +175,29 @@ async function challenged(stopBeforeChallenge = false) {
   };
 }
 
-it.each([
-  "retry",
-  "approval",
-  "expired approval",
-])("records and persists expiration on %s", async (path) => {
-  const f = await challenged();
+it("limits a century-long challenge to the period since the question was asked", async () => {
+  const f = await challenged(false, recordPolicy, "2126-01-01T00:00:00.000Z");
+  const day = 86_400_000;
+  expect(f.runtime.workHoldingRecord()).toContainEqual(
+    expect.objectContaining({
+      end: new Date(Date.parse(String(f.statement.issuedAt)) + 30 * day).toISOString(),
+    }),
+  );
+  f.advance(30 * day);
+  expect(f.runtime.workHoldingRecord()).toEqual([]);
+  expect(await f.runtime.submitApproval(await f.approval())).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+});
+
+it.each(
+  [undefined, recordPolicy].flatMap((policy) =>
+    ["retry", "approval", "expired approval"].map((path) => ({ path, policy })),
+  ),
+)("records and persists expiration on $path with policy $policy", async ({ path, policy }) => {
+  const f = await challenged(false, policy);
   const evidence = await f.attest();
   const shortApproval = await f.shortApproval();
   const save = vi.spyOn(MemoryStateStore.prototype, "save");
@@ -174,10 +212,13 @@ it.each([
     expect(result).toMatchObject({ disposition: "rejected", reason: "expired", outbound: [] });
     expect(f.runtime.pendingApprovals()).toEqual([]);
     expect(save).toHaveBeenLastCalledWith(expect.objectContaining({ pending: {} }));
-    const refusals = f.ledger
-      .entries()
-      .map(({ record }) => record)
-      .filter(({ type }) => type === "approval-refused");
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(f.runtime.conversation(f.conversation)?.phase).toBe("refused");
+    expect(rows).toContainEqual(
+      expect.objectContaining({ type: "closed-locally", reason: "expired" }),
+    );
+    expect(rows.filter((r) => r.type === "question-dropped")).toHaveLength(policy ? 1 : 0);
+    const refusals = rows.filter(({ type }) => type === "approval-refused");
     expect(refusals).toEqual([
       expect.objectContaining({
         reason: "expired",

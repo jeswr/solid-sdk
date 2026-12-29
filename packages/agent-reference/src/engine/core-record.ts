@@ -236,6 +236,7 @@ const kindOf = new Map<string, EntryKind>([
   ["gate-decision", "outcome"],
   ["approval-requested", "request"],
   ["trust-requested", "request"],
+  ["configuration-approval-requested", "request"],
   ["approval", "reply"],
   ["organisation-approval", "reply"],
   ["message-out", "action"],
@@ -421,6 +422,9 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
   if (record.type === "record-wait") return readWait(entry);
   const kind = kindOf.get(record.type);
   if (!kind || activities.repeated.has(entry)) return undefined;
+  if (record.type === "configuration-approval-requested" && !record.messageDigest) return undefined;
+  // A late signature is evidence of submission, after the timeout already answered the hold.
+  if (record.type === "approval" && record.late === true) return undefined;
   const text = (name: string) => textOf(record, name);
   const neverRan = activities.neverRan.has(entry);
   const basis = text("digestBasis");

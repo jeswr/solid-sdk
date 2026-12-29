@@ -14,6 +14,7 @@ import { join } from "path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -104,7 +105,9 @@ async function fixture(allowDecision = true) {
   const make = async (
     accepted = [entry, CONFIG_ED25519, CONFIG_TRANSPORT_EMAIL],
     store: StateStore = f.store,
-    extra: Partial<Pick<AgentRuntimeOptions, "limits" | "ledger" | "retainApprovalPrompts">> = {},
+    extra: Partial<
+      Pick<AgentRuntimeOptions, "limits" | "ledger" | "retainApprovalPrompts" | "recordPolicy">
+    > = {},
     gates: AgentRuntimeOptions["gates"] = {},
     unboundKid?: string,
   ) => {
@@ -453,6 +456,44 @@ it("holds a quiet party's weaker offer after a trusted-party flood and restart",
   expect(store.load().configurationEvictions?.map(({ party }) => party)).toEqual([
     f.attacker.identity.party,
   ]);
+});
+
+it("bounds a configuration hold by the local record period", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.store.save({
+    ...stateForPrincipal(f.store, principal),
+    configurationEvictions: [
+      { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+    ],
+  });
+  const runtime = await f.make(undefined, f.store, {
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessageLifetimeMs: 40 * day },
+  });
+  const message = {
+    ...f.invoke(1, CONFIG_TRANSPORT_EMAIL),
+    expiresAt: new Date(+f.now() + 40 * day).toISOString(),
+  };
+  const held = await f.send(runtime, message);
+  expect(held.disposition).toBe("pending-approval");
+  expect(runtime.workHoldingRecord()).toContainEqual(
+    expect.objectContaining({
+      end: new Date(+f.now() + 30 * day).toISOString(),
+    }),
+  );
+  f.advance(30 * day);
+  expect(
+    await runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(held.pendingApproval).actionDigest,
+        message.conversation,
+      ),
+    ),
+  ).toMatchObject({ disposition: "rejected" });
+  expect(runtime.pendingApprovals()).toEqual([]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
 it("holds an unordered offer against an evicted floor and signs only floor-compatible alternatives", async () => {

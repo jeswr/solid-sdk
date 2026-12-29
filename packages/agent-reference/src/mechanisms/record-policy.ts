@@ -659,8 +659,9 @@ function keepUnplaced(
 }
 
 /** When an undated question expires, independent of the time for claims. */
-export function questionExpiry(policy: RecordPolicy, since: string): string {
-  return new Date(Date.parse(since) + lengthsOf(policy).period).toISOString();
+export function questionExpiry(policy: RecordPolicy, since: string, peerEnd?: string): string {
+  const end = Date.parse(since) + lengthsOf(policy).period;
+  return peerEnd && Date.parse(peerEnd) < end ? peerEnd : new Date(end).toISOString();
 }
 
 /** The period a policy states, and that or the time for claims, whichever is longer. */
@@ -781,7 +782,10 @@ export function recordPeriods(
         typeof record.digest === "string" &&
         typeof record.expiresAt === "string"
       )
-        trust.set(record.digest, { conversation, expiry: time(Date.parse(record.expiresAt)) });
+        trust.set(record.digest, {
+          conversation,
+          expiry: Math.min(time(Date.parse(record.expiresAt)), own + (period || Infinity)),
+        });
       if (type === "approval" && typeof record.actionDigest === "string")
         trust.delete(record.actionDigest);
       if (type === "message-release-intended" && typeof id === "string")

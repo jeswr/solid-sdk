@@ -182,7 +182,7 @@ const approval: PayloadSpec = {
     decision: enumeration(
       "approvalDecision",
       "approval-decision",
-      ["approve", "deny", "decline"],
+      ["approve", "deny", "decline", "timeout"],
       true,
     ),
     issuer: iri(VC + "issuer", true),

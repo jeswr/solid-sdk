@@ -6923,12 +6923,10 @@ export class AgentRuntime {
     const continuation = pending.continuation as unknown as Continuation;
     const expiry =
       continuation.type === "release-message" ? continuation.message.expiresAt : undefined;
-    if (challenge && expiry && instantBefore(challenge, expiry)) return challenge;
-    return (
-      expiry ??
-      challenge ??
-      (this.recordPolicy && questionExpiry(this.recordPolicy, pending.createdAt))
-    );
+    if (expiry) return challenge && instantBefore(challenge, expiry) ? challenge : expiry;
+    return this.recordPolicy
+      ? questionExpiry(this.recordPolicy, pending.createdAt, challenge)
+      : challenge;
   }
 
   /** One entry per outstanding question. Older snapshots have the time on the request. */
@@ -6953,24 +6951,30 @@ export class AgentRuntime {
             (record.type === "configuration-approval-requested" && record.actionDigest === digest)),
       )?.at;
     for (const [id, hold] of Object.entries(this.state.trustHolds)) {
+      const since = hold.createdAt ?? askedAt(hold.digest) ?? hold.message.createdAt;
       questions.push({
         kind: "trust question",
         conversation: hold.message.conversation,
         actionDigest: hold.digest,
-        since: hold.createdAt ?? askedAt(hold.digest) ?? hold.message.createdAt,
-        end: hold.expiresAt,
+        since,
+        end: this.recordPolicy
+          ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
+          : hold.expiresAt,
         drop: () => {
           delete this.state.trustHolds[id];
         },
       });
     }
     for (const [digest, hold] of Object.entries(this.state.configurationHolds ?? {})) {
+      const since = hold.createdAt ?? askedAt(digest) ?? hold.expiresAt;
       questions.push({
         kind: "question",
         conversation: hold.intent.conversation,
         actionDigest: digest,
-        since: hold.createdAt ?? askedAt(digest) ?? hold.expiresAt,
-        end: hold.expiresAt,
+        since,
+        end: this.recordPolicy
+          ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
+          : hold.expiresAt,
         drop: () => {
           delete this.state.configurationHolds?.[digest];
         },
@@ -6984,7 +6988,9 @@ export class AgentRuntime {
     const at = this.now();
     for (const question of this.questionsForRecord()) {
       if (conversation !== undefined && conversation !== question.conversation) continue;
-      if (expiredOnly && (!question.end || instantBefore(at, question.end))) continue;
+      const expired = !!question.end && !instantBefore(at, question.end);
+      if (expiredOnly && !expired) continue;
+      this.finishHold(question.actionDigest, question.conversation, expired);
       this.recordEnding({
         type: "question-dropped",
         conversation: question.conversation,
@@ -6994,6 +7000,44 @@ export class AgentRuntime {
       });
       question.drop();
     }
+  }
+
+  /** Only an open gate hold needs a reply and a fresh decision (CORE-E-14, CORE-C-7). */
+  private finishHold(actionDigest: string, conversation: Iri, expired: boolean): void {
+    const decision = expired ? "timeout" : "deny";
+    const about = this.answers(actionDigest, decision);
+    const entries = this.ledger.entries();
+    const last = entries.findLastIndex(
+      ({ record }) =>
+        record.type === "gate-decision" &&
+        (about.messageDigest
+          ? record.messageDigest === about.messageDigest
+          : record.actionDigest === actionDigest),
+    );
+    const hold = entries[last]?.record;
+    if (hold?.outcome !== "ask-principal") return;
+    const answered = entries
+      .slice(last + 1)
+      .some(({ record }) => record.type === "approval" && record.actionDigest === actionDigest);
+    if (!answered)
+      this.recordEnding({
+        type: "approval",
+        conversation,
+        actionDigest,
+        ...about,
+        decision,
+        at: this.now(),
+      });
+    const inbound = hold.gate === "inbound-gate";
+    this.options.gates?.sink?.emit({
+      part: inbound ? "inbound-gate" : "outbound-gate",
+      kind: "decision",
+      verdict: "fail",
+      outcome: inbound ? "refuse" : "stop",
+      reason: "approval-denied",
+      actionDigest,
+      caption: expired ? "The question expired without an answer." : "The question was withdrawn.",
+    });
   }
 
   /** The work that still holds the record now. A returned entry is a snapshot. */
@@ -7034,7 +7078,9 @@ export class AgentRuntime {
       this.ensureRecordWritable();
       if (!reason.trim()) throw new Error("Expected the reason the effect cannot be known");
       const effect = this.state.effects[key];
-      if (!effect || effect.status === "concluded" || effect.unrecorded)
+      if (effect?.status === "planned")
+        throw new Error("The effect has not started. Use closeConversation to cancel it.");
+      if (effect?.status !== "attempting" || !effect.attempts || effect.unrecorded)
         throw new Error("No such effect awaiting a conclusion");
       if (this.executingEffects.has(key)) throw new Error("Effect is being executed");
       await this.conclude(
@@ -8445,6 +8491,7 @@ export class AgentRuntime {
   }
 
   private expireChallenge(conv: ConversationState, approval?: OwnerApproval): StepResult {
+    this.dropQuestions("expired", conv.id);
     for (const [digest, pending] of Object.entries(this.state.pending))
       if (pending.conversation === conv.id) delete this.state.pending[digest];
     this.record({
@@ -8594,6 +8641,13 @@ export class AgentRuntime {
     check?: () => IntegrityResult | Promise<IntegrityResult>,
     configurationDecision?: ConfigurationDecision,
   ): Promise<StepResult> {
+    // Finish inbound holds before the next message starts a new gate run.
+    if (
+      this.keepsRecordByPolicy() &&
+      (Object.keys(this.state.trustHolds).length ||
+        Object.keys(this.state.configurationHolds ?? {}).length)
+    )
+      this.dropQuestions("expired", undefined, true);
     this.gateMemory.receivingReceipt = meta.admissionReceipt;
     try {
       return await this.receiveInner(wire, meta, check, configurationDecision);
@@ -9542,6 +9596,7 @@ export class AgentRuntime {
       if (prompt) holds[digest] = { ...hold, prompt };
       this.record({
         type: "configuration-approval-requested",
+        ...(this.keepsRecordByPolicy() ? { ...this.decided?.about, verdict: "ask-principal" } : {}),
         actionDigest: digest,
         conversation: msg.conversation,
         party: identity,
@@ -11060,6 +11115,7 @@ export class AgentRuntime {
       Date.parse(hold.message.expiresAt) > Date.parse(this.now())
     )
       return false;
+    this.dropQuestions("expired", held.conversation, true);
     delete this.state.pending[held.actionDigest];
     this.record({
       type: "plan-message-blocked",
@@ -14921,10 +14977,15 @@ export class AgentRuntime {
   }
 
   /** What the answer to the question about this action is about. */
-  private answers(actionDigest: string, decision: "approve" | "deny"): RowAbout {
+  private answers(actionDigest: string, decision: "approve" | "deny" | "timeout"): RowAbout {
     return {
-      ...this.aboutRow(
-        (row) => row.type === "approval-requested" && row.actionDigest === actionDigest,
+      ...this.aboutRow((row) =>
+        row.type === "approval-requested"
+          ? row.actionDigest === actionDigest
+          : this.keepsRecordByPolicy() &&
+            (row.type === "configuration-approval-requested"
+              ? row.actionDigest === actionDigest
+              : row.type === "trust-requested" && row.digest === actionDigest),
       ),
       reason: decision === "approve" ? "approval-given" : "approval-denied",
     };
@@ -15617,9 +15678,10 @@ export class AgentRuntime {
     extra: { evidence?: readonly EvidenceItem[]; consumeOnly?: boolean } = {},
   ): Promise<StepResult> {
     const verified = await this.verifyOwnerApproval(jws);
+    const check = this.checkApproval(verified, extra);
+    const pending = check.ok ? this.state.pending[check.approval.actionDigest] : undefined;
     this.dropQuestions("expired", undefined, true);
     this.record(verified.verification);
-    const check = this.checkApproval(verified, extra);
     if (!check.ok) {
       const { reason } = check;
       if (reason === "expired") return this.expireChallenge(check.conv, check.approval);
@@ -15652,7 +15714,19 @@ export class AgentRuntime {
       return refused;
     }
     const { approval: a, held, conv } = check;
-    if (held) return this.resumeConfigurationHold(held, a);
+    // A signed answer to an expired document still goes through its original validity check.
+    // A question that ended by the policy alone can no longer be answered.
+    const late = pending && !this.state.pending[a.actionDigest];
+    if (late && pending) {
+      const cont = pending.continuation as unknown as Continuation;
+      if (cont.type !== "release-message" || instantBefore(this.now(), cont.message.expiresAt))
+        return this.refuseSignedApproval(verified, "approval-denied");
+    }
+    if (held) {
+      if (!this.state.configurationHolds?.[a.actionDigest])
+        return this.refuseSignedApproval(verified, "approval-denied");
+      return this.resumeConfigurationHold(held, a);
+    }
     this.state.approvals[a.actionDigest] = {
       id: a.id,
       decision: a.decision,
@@ -15660,9 +15734,7 @@ export class AgentRuntime {
       validUntil: a.validUntil,
       jws,
       ...(a.payment ? { payment: a.payment } : {}),
-      ...(this.state.pending[a.actionDigest]?.releaseBinding
-        ? { releaseBinding: copyData(this.state.pending[a.actionDigest]!.releaseBinding) }
-        : {}),
+      ...(pending?.releaseBinding ? { releaseBinding: copyData(pending.releaseBinding) } : {}),
     };
     const proofDigest = digestOf(jws);
     this.state.auditApprovalProofs[proofDigest] = jws;
@@ -15676,8 +15748,8 @@ export class AgentRuntime {
       proofDigest,
       at: this.now(),
       ...this.answers(a.actionDigest, a.decision),
+      ...(late ? { late: true } : {}),
     });
-    const pending = this.state.pending[a.actionDigest];
     if (extra.consumeOnly) {
       delete this.state.pending[a.actionDigest];
       this.state.usedApprovals[a.id] = true;
