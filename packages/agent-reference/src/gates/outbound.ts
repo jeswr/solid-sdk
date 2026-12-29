@@ -312,10 +312,11 @@ export interface OutboundDeps {
   readonly knownParty?: (iri: string) => boolean;
   /** Whether `party` opened this conversation (a reply to its verified agent). */
   readonly isReplyTo: (conversation: Iri, party: Iri) => boolean;
-  /** The offered terms with this digest, as received in this agent's conversations. */
-  readonly offerTerms: (termsDigest: string) => JsonObject | undefined;
-  /** The terms with this digest in a saved agreement, which outlives the offer's own entry. */
-  readonly agreedTerms?: (termsDigest: string) => JsonObject | undefined;
+  /**
+   * The offered terms with this digest, as received in this agent's conversations. With `agreed`,
+   * a saved agreement is read too, because it outlives the offer's own entry.
+   */
+  readonly offerTerms: (termsDigest: string, agreed?: true) => JsonObject | undefined;
   readonly conversationPurpose?: (conversation: Iri, replyTo?: Iri) => Iri | undefined;
   /** The operation that a conversation is about. An action in it can be another operation. */
   readonly conversationOperation?: (conversation: Iri) => Iri | undefined;
@@ -1459,10 +1460,7 @@ export class OutboundGate {
     for (const { permissions } of mandate ? [mandate.autonomous, mandate.withApproval] : [])
       for (const { termLimits } of permissions ?? []) {
         if (!termLimits || termLimits.operation !== operation) continue;
-        const failure = termLimitFailure(
-          termLimits,
-          this.deps.offerTerms(digest) ?? this.deps.agreedTerms?.(digest),
-        );
+        const failure = termLimitFailure(termLimits, this.deps.offerTerms(digest, true));
         if (failure) return failure;
       }
   }

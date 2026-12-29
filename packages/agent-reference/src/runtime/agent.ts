@@ -1907,18 +1907,18 @@ export class AgentRuntime {
         const days = agreement ? this.state.agreements[agreement]?.terms.retentionDays : undefined;
         return typeof days === "number" ? days : undefined;
       },
-      offerTerms: (termsDigest) => {
+      offerTerms: (termsDigest, agreed) => {
         for (const [key, entry] of Object.entries(this.state.domain)) {
           if (!key.startsWith("_offer:")) continue;
           const terms = domainValue(entry);
           if (terms && typeof terms === "object" && digestOf(terms) === termsDigest)
             return terms as JsonObject;
         }
-        return undefined;
+        if (!agreed) return undefined;
+        return Object.values(this.state.agreements).find(
+          ({ terms }) => digestOf(terms) === termsDigest,
+        )?.terms;
       },
-      agreedTerms: (termsDigest) =>
-        Object.values(this.state.agreements).find(({ terms }) => digestOf(terms) === termsDigest)
-          ?.terms,
       anonymousConversation: (id) => this.state.generatedConversations[id] === true,
       recipientBound: (actor, party, conversation) => {
         const at = this.now();
