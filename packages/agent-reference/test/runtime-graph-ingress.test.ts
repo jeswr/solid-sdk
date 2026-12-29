@@ -65,6 +65,34 @@ async function unsignedRequestFixture() {
   return { gate, request };
 }
 
+// MW-13: a document over a limit is refused for the limit, whatever its bytes say.
+it.each([
+  ["is too large", { text: "x".repeat(70_000) }, "bounds-exceeded", "too-large"],
+  ["holds too long a string", { text: "x".repeat(17_000) }, "bounds-exceeded", "string-too-long"],
+  ["holds too long an array", { list: Array(513).fill(1) }, "bounds-exceeded", "array-too-long"],
+  [
+    "nests too deep",
+    { list: JSON.parse(`${"[".repeat(20)}${"]".repeat(20)}`) },
+    "bounds-exceeded",
+    "too-deep",
+  ],
+  [
+    "holds too many values",
+    { list: Array(20).fill(Array(400).fill(1)) },
+    "bounds-exceeded",
+    "too-many-nodes",
+  ],
+] as const)("refuses a native document that %s", async (_, extra, reason, detail) => {
+  const { gate, request } = await unsignedRequestFixture();
+  const packet = await writeMessagePacket(MessageNode.toNode(request), { unsigned: true });
+  const jsonld = JSON.stringify({ ...JSON.parse(packet.jsonld), ...extra });
+  expect(await gate.verifyIntegrity({ ...packet, jsonld }, {}, () => false)).toMatchObject({
+    ok: false,
+    reason,
+    detail,
+  });
+});
+
 it.each([
   "native",
   "legacy",

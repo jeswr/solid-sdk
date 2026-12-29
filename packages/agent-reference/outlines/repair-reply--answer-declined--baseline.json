@@ -457,8 +457,8 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "data-terms",
-      "verdict": "ask-principal",
-      "reason": "context-not-clear"
+      "verdict": "pass",
+      "reason": "terms-allow"
     },
     {
       "agent": "receiver-agent",

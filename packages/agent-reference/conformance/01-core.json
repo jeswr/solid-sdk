@@ -370,7 +370,7 @@
         "small-business-loan--needed-claim-left-out--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence, but where no replacement could pass the engine asks for more instead of refusing as CORE-E-9 requires (sst-ans.348).",
+      "note": "The engine meets this outcome obligation on every kind of claim an operation needs being covered through CORE-IN-21, whose rows carry the detailed evidence, the gate refuses where the profile accepts no source or no method for a needed kind, but where the profile gives no source list and the trust framework accepts nobody it still asks for more (sst-ans.348).",
       "bead": "sst-ans.348"
     },
     {
@@ -395,7 +395,8 @@
         "src/mechanisms/dataset-query.ts",
         "src/gates/quality.ts",
         "src/store/ledger.ts",
-        "src/runtime/agent.ts"
+        "src/runtime/agent.ts",
+        "src/engine/core-record.ts"
       ],
       "tests": [
         "test/outside-effect-actions.test.ts",
@@ -407,7 +408,8 @@
         "test/terms-rulings.test.ts",
         "test/solid-access-control.test.ts",
         "test/runtime-graph-ingress.test.ts",
-        "test/durable-capabilities.test.ts"
+        "test/durable-capabilities.test.ts",
+        "test/core-record.test.ts"
       ],
       "traces": [
         "mortgage-over-ask--baseline.json",
@@ -419,11 +421,11 @@
         "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain."
+      "note": "The engine meets this outcome obligation on what is established before an action is taken through CORE-OUT-2, CORE-OUT-3, CORE-OUT-4, CORE-OUT-5 and CORE-OUT-9, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-2, CORE-OUT-3, CORE-OUT-4 and CORE-OUT-9 remain; after the decision to send, the record says that the message left for the outbox and is queued, and no entry says whether the carrier delivered it."
     },
     {
       "id": "CORE-E-13",
-      "status": "met",
+      "status": "partly",
       "code": [
         "src/mechanisms/mandate.ts",
         "src/mechanisms/policy-engine.ts",
@@ -432,14 +434,15 @@
       "tests": [
         "test/outside-effect-actions.test.ts",
         "test/settlement/payment-journeys.test.ts",
-        "test/capabilities-b-adversarial.test.ts"
+        "test/capabilities-b-adversarial.test.ts",
+        "test/describe-evidence.test.ts"
       ],
       "traces": [
         "shopping-agent--asked-to-look-not-to-buy--baseline.json",
         "mortgage-main--fee-payee-differs--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence."
+      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence, and the gap noted for CORE-OUT-2a remains: a message can carry a statement that the grant does not name."
     },
     {
       "id": "CORE-E-11",
@@ -571,7 +574,8 @@
         "src/gates/outbound.ts",
         "src/runtime/operations.ts",
         "src/gates/common.ts",
-        "src/core/conversation.ts"
+        "src/core/conversation.ts",
+        "src/engine/core-projection.ts"
       ],
       "tests": [
         "test/traces.test.ts",
@@ -580,7 +584,8 @@
         "test/claim-failures.test.ts",
         "test/challenge-record-key.test.ts",
         "test/branch-comparison.test.ts",
-        "test/inbound-closing.test.ts"
+        "test/inbound-closing.test.ts",
+        "test/core-projection.test.ts"
       ],
       "traces": [
         "mortgage-main--baseline.json",
@@ -591,16 +596,22 @@
         "mortgage-main--did-method-not-listed--identity-did.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on what the other party is told through CORE-M-8, CORE-IN-3, CORE-IN-8, CORE-IN-20 and CORE-X-1, whose rows carry the detailed evidence, and the gaps noted for CORE-X-1 remain."
+      "note": "The engine meets this outcome obligation on what the other party is told through CORE-M-8, CORE-IN-3, CORE-IN-8, CORE-IN-20 and CORE-X-1, whose rows carry the detailed evidence, and the gaps noted for CORE-X-1 remain; the Core projection finds 44 reasons in 38 published traces with no check that shows the question as open: 22 are holds of free text whose checks give another action digest than the decision, two are refusals that no field links to the action they explain, and five are the withdrawal of an offer, which is a notice and not a failed check."
     },
     {
       "id": "CORE-E-14",
       "status": "partly",
-      "code": ["src/runtime/agent.ts", "src/gates/inbound.ts", "src/gates/outbound.ts"],
+      "code": [
+        "src/runtime/agent.ts",
+        "src/gates/inbound.ts",
+        "src/gates/outbound.ts",
+        "src/engine/core-projection.ts"
+      ],
       "tests": [
         "test/capabilities.test.ts",
         "test/no-step-down.test.ts",
-        "test/approval-release.test.ts"
+        "test/approval-release.test.ts",
+        "test/core-projection.test.ts"
       ],
       "traces": ["flat-share--baseline.json", "mortgage-out-of-limit--baseline.json"],
       "reasons": [],
@@ -768,17 +779,19 @@
         "src/runtime/agent.ts",
         "src/mechanisms/record-audit.ts",
         "src/trace/recorder.ts",
-        "src/store/ledger.ts"
+        "src/store/ledger.ts",
+        "src/engine/core-record.ts"
       ],
       "tests": [
         "test/traces.test.ts",
         "test/record-rdf.test.ts",
         "test/record-audit.test.ts",
-        "test/settlement/payment-journeys.test.ts"
+        "test/settlement/payment-journeys.test.ts",
+        "test/core-record.test.ts"
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "The executor folds the limits and approval checks into one permit entry instead of one entry per check, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
+      "note": "On the main path of the ten reviewed recordings (conformance/core-permitted-reasons.json), the record verifier (scripts/check-core.mjs --records) finds that a decision to send names the message while most of its questions, and any hold and answer, name only the action it carries out. No entry says which action a message carries. The executor folds the limits and approval checks into one permit entry, and the daemon gate ledger lacks a per-release link to that decision in agent-audit.",
       "bead": "sst-ans.44"
     },
     {
@@ -789,12 +802,18 @@
         "src/runtime/agent.ts",
         "src/store/ledger.ts",
         "src/model/store/record.ts",
-        "src/trace/recorder.ts"
+        "src/trace/recorder.ts",
+        "src/engine/core-record.ts"
       ],
-      "tests": ["test/record-rdf.test.ts", "test/trace-linked.test.ts"],
+      "tests": [
+        "test/record-rdf.test.ts",
+        "test/trace-linked.test.ts",
+        "test/core-record.test.ts",
+        "test/live-records.test.ts"
+      ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Gate check entries record the agent, gate, check, verdict, reason and time, but not the message or action identifier and digest, the rule applied or the configuration in force."
+      "note": "Entries for questions and outcomes carry the time, the message or action digest, the question, its result, the reason, the rule and the configuration, and the entries for a request, an answer, an action and its result take these from the decision they follow from (test/live-records.test.ts). That test runs six scenarios. The other scenarios are not checked against this clause."
     },
     {
       "id": "CORE-R-3",
@@ -803,20 +822,22 @@
         "src/store/ledger.ts",
         "src/domains/purpose-store.ts",
         "src/domains/purpose-store-core.ts",
-        "src/mechanisms/forum.ts"
+        "src/mechanisms/forum.ts",
+        "src/engine/core-record.ts"
       ],
       "tests": [
         "test/ledger-strict-rows.test.ts",
         "test/ledger-file-format.test.ts",
         "test/record-rdf.test.ts",
-        "test/record-audit.test.ts"
+        "test/record-audit.test.ts",
+        "test/core-record.test.ts"
       ],
       "traces": [
         "mortgage-main--baseline.json",
         "mortgage-main--entry-withheld--accountability-regulator-claim.json"
       ],
       "reasons": ["record-unavailable"],
-      "note": "Brief 60-12 refuses unsealed fields, negative zero and duplicate keys and verifies purpose-store rows at startup, and a published trace shows a sequence gap refused, but disclosed-range verification still accepts unsealed fields and other spellings of one number (sst-ans.75).",
+      "note": "Brief 60-12 refuses unsealed fields, negative zero and duplicate keys and verifies purpose-store rows at startup, and a published trace shows a sequence gap refused, but disclosed-range verification still accepts unsealed fields and other spellings of one number (sst-ans.75); the record verifier, which takes another implementation's own answer on alteration in place of a chain, confirms the chain and its head on the main path of the ten reviewed recordings.",
       "bead": "sst-ans.75"
     },
     {

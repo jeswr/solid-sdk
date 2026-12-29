@@ -743,7 +743,7 @@
     },
     {
      "path": "mirror-unreachable",
-     "label": "The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns. (accountability-pod-mirror)",
+     "label": "The independent record store goes down before application evidence leaves. The action waits for it without a decision. When storage returns, the gate evaluates the whole action again and lets it go. (accountability-pod-mirror)",
      "status": "runs",
      "configuration": "accountability-pod-mirror",
      "scenario": "mortgage-main--mirror-unreachable",

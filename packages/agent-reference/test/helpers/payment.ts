@@ -408,7 +408,7 @@ export async function paymentFixture(
     get ledger() {
       return ledger;
     },
-    replaceLedger: (next: MemoryLedger) => {
+    replaceLedger: (next: typeof ledger) => {
       ledger = next;
     },
     recorder,

@@ -106,7 +106,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:aea755472f58f1b9444233ccd5d8be769b534e86a073b28aad91116959634b8a"
   },
@@ -282,7 +282,7 @@
       "caption": "The clinician's emergency declaration statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:79a2f07dfe324743524a74dd44d7883b8e4b57cee7ddead9b8918629977d1d80"
+        "sha-256:583f607e174d839d3ba2c0ffab035f1ca33cdbe7fd9fb3d2f85bdaef4732406f"
       ]
     },
     {
@@ -472,7 +472,7 @@
       "caption": "The family practice's clinical summary statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0f2f9cf2da335b1bf352d75678248646048dab2d6f1ea7863e2f1e32223c31c9"
+        "sha-256:52b85af4eee25fc7bdebc71f475dc17c43b92e5f52f54b34df61b1da8287e2ca"
       ]
     },
     {
@@ -838,7 +838,7 @@
       "caption": "The invoke message goes to The patient’s record agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:150162c794e2bbf94ae64a4f1b2a825e2c2d592776ee5eadf5474267fcefb68e"
+        "sha-256:45e4f8b6fee3d38eb3143eea14a67de88f569c9fcc2f5f7cbca958dbac1f1ef5"
       ]
     },
     {
@@ -1384,7 +1384,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5dc87892da21a0659e3fb7f8a1bdbaadef466788f255cc4f23689af0d181dd33"
+        "sha-256:3335171175bb267e804f6191f22e2b564377f2b10a9070a247de14bbce6ed441"
       ]
     },
     {
@@ -1493,7 +1493,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3afaa1594e473c7163c8f5f447c9441d598cb49d8d5a4c4f56fe20341c26ec18"
+        "sha-256:f09721009b0686af5b3dee2cbeac8d392d34530e29b1881b5a1c8e78e00f0b21"
       ]
     }
   ],

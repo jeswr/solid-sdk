@@ -87,7 +87,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:5b56879ceaf085d74e844b9a716bb93bf73479c1585f78b9ff22f57d4a6b58d8"
   },
@@ -263,7 +263,7 @@
       "caption": "The hospital's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a6a8dfaa2f501e21c8fe42784c4da98ea49cef9df14b19e2874604c6ddb83f84"
+        "sha-256:cf1d0ee88898055d2ad98fc497b6ca6d9bde9d6a2ec2c78c5b2a3c494fbf7b8f"
       ]
     },
     {
@@ -453,7 +453,7 @@
       "caption": "The hospital's clinical diagnosis statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d200ff0d9d794bb65cd37d09a67ccd42fd5d019d1b290be8f6bd7b4ed5725b88"
+        "sha-256:eb14c822374d7d1e355b219aec7c1867a7160cdf5500b27e4b70ef0eb12cbdfd"
       ]
     },
     {
@@ -882,7 +882,7 @@
       "caption": "The invoke message goes to The family practice’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a1a27c30ddc9687efaeefe9d06fe8c15f4d1157fb851a84d724fc514eca4527d"
+        "sha-256:6d00af2bc60e818795e5e75004b868419831b138bfb5abe87b177075815a386b"
       ]
     },
     {
@@ -1450,7 +1450,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0fea568f34df688eec656b84c265b04c02528247bd081aa3a1331cee05fdaca6"
+        "sha-256:04b362cdf94bcdbfba4970e7439b9b581f05e8d41f12b685d8205eb6f7a68503"
       ]
     },
     {
@@ -1601,7 +1601,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 1,
       "linked": [
-        "sha-256:532a2eab016093446e8ad304c389aff9b250607dc115403c285a5fb4f7d1b7fe"
+        "sha-256:01ff8cce53758034dd3394cd30a27bb2dda15a223a292254df518da3b27f5e29"
       ]
     }
   ],

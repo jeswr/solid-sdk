@@ -111,6 +111,42 @@ describe("bounded content-addressed carriage", () => {
   });
 });
 
+it("refuses an attached value with too many statements as over a limit", async () => {
+  const packet = await writeAttachmentDocument(ActionIntentNode.toNode(intent));
+  const attachment = packet.attachments.find((a) => a.mediaType === "application/n-quads")!;
+  const withStatements = async (count: number) => {
+    const lines = Array.from({ length: count }, (_, i) => `<urn:x:s> <urn:x:p> "${i}" .`);
+    const bytes = Buffer.from(`${lines.join("\n")}\n`);
+    const document = structuredClone(packet.document);
+    const included = document["@included"] as Record<string, unknown>[];
+    const reference = included.find((n) => n.attachmentDigest === attachment.digest)!;
+    reference.attachmentDigest = canonical.digestBytes(bytes);
+    reference.byteLength = bytes.byteLength;
+    return readAttachmentDocument(
+      JSON.stringify(document),
+      packet.attachments.map((a) =>
+        a === attachment
+          ? {
+              ...a,
+              digest: canonical.digestBytes(bytes),
+              byteLength: bytes.byteLength,
+              bytes: bytes.toString("base64"),
+            }
+          : a,
+      ),
+    );
+  };
+  expect(await withStatements(ATTACHMENT_LIMITS.quads)).toMatchObject({
+    ok: false,
+    reason: "malformed",
+    detail: "attachment-invalid-graph",
+  });
+  expect(await withStatements(ATTACHMENT_LIMITS.quads + 1)).toMatchObject({
+    ok: false,
+    reason: "bounds-exceeded",
+  });
+});
+
 it("rejects attachment and packet caps before starting a hash", async () => {
   const packet = await writeAttachmentDocument(
     ActionIntentNode.toNode({ ...intent, parameters: { request: "x".repeat(20_000) } }),

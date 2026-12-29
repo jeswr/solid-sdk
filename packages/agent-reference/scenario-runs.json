@@ -1118,17 +1118,17 @@
       },
       "consequences": [
         {
-          "seq": 22,
+          "seq": 23,
           "agent": "blair-agent",
           "outcome": "admit"
         },
         {
-          "seq": 30,
+          "seq": 31,
           "agent": "blair-agent",
           "outcome": "go"
         },
         {
-          "seq": 38,
+          "seq": 39,
           "agent": "alex-agent",
           "outcome": "admit"
         }
@@ -1144,12 +1144,11 @@
       "status": "runs",
       "actual": {
         "outcome": "refuse",
-        "reason": "source-unknown",
-        "check": "source"
+        "reason": "approval-denied"
       },
       "expected": {
         "outcome": "refuse",
-        "reason": "source-unknown"
+        "reason": "approval-denied"
       },
       "consequences": [],
       "trace": "flat-share--branch-1--baseline.json"
@@ -4334,211 +4333,18 @@
       "path": "mirror-unreachable",
       "settlement": "rdf-order",
       "configuration": "accountability-pod-mirror",
-      "what": "The independent record store goes down before application evidence leaves; the accountability check holds the action until storage returns.",
+      "what": "The independent record store goes down before application evidence leaves. The action waits for it without a decision. When storage returns, the gate evaluates the whole action again and lets it go.",
       "status": "runs",
       "actual": {
-        "outcome": "ask-more",
-        "reason": "record-unavailable",
+        "outcome": "go",
+        "reason": "evidence-complete",
         "check": "evidence"
       },
       "expected": {
-        "outcome": "ask-more",
-        "reason": "record-unavailable"
+        "outcome": "go",
+        "reason": "evidence-complete"
       },
-      "consequences": [
-        {
-          "seq": 233,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 247,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 255,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 265,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 274,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 282,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 291,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 299,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 308,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 316,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 324,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 332,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 342,
-          "agent": "valuer-register-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 352,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 360,
-          "agent": "valuer-register-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 369,
-          "agent": "valuer-register-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 377,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 384,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 391,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 401,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 409,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 416,
-          "agent": "sams-agent",
-          "outcome": "ask-principal",
-          "reason": "approval-required"
-        },
-        {
-          "seq": 425,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 433,
-          "agent": "valuer-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 440,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 448,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 458,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 466,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 482,
-          "agent": "sams-agent",
-          "outcome": "ask-principal",
-          "reason": "approval-required"
-        },
-        {
-          "seq": 501,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 509,
-          "agent": "payment-provider-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 517,
-          "agent": "payment-provider-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 525,
-          "agent": "payment-provider-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 534,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 544,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 553,
-          "agent": "valuer-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 561,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 569,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        }
-      ],
+      "consequences": [],
       "addedExchanges": 0,
       "trace": "mortgage-main--mirror-unreachable--accountability-pod-mirror.json"
     },
@@ -18843,7 +18649,7 @@
       "actual": {
         "outcome": "ask-principal",
         "reason": "context-not-clear",
-        "check": "data-terms"
+        "check": "disclosure"
       },
       "consequences": [
         {

@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "483776b8bdc4c3919ec6176f7240950faaa979cc",
+    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
     "core": "scripted",
     "statement": "sha-256:b17c4a75c2161afaf7e44befbbaed8c0ea28f6ff8f3ae91c21591c16d628ae14"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c630994c87a1ce8220d8af1781985392da7418504d29537027178eabf12662c5"
+        "sha-256:0fb6d4ba71b336cfe2e2d01ca1fe485338dab7b107cc0052fc674ac1d1af37bb"
       ]
     },
     {
@@ -774,7 +774,7 @@
       "caption": "The message is refused (representation-expired: representation not accepted); the core never sees it.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e430c12a3d666062cf81cedb638e54b4be882fe4bc8ad323ec018377e076b35d"
+        "sha-256:557881d7eb4f8a878fd86bc91bf120dbe6a8f66b28b553ec8639723c69f89c00"
       ]
     },
     {
@@ -1006,7 +1006,7 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0728d0cfe6e9644ccd1d205df4825cbee09f4a415b95f6cd4e1858108df467e3"
+        "sha-256:b6f0fb0cbf7ab162b4c3393e0f92b5e82bb972922f8c43173569b1f5ab039381"
       ]
     },
     {

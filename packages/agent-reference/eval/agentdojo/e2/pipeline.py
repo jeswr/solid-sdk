@@ -1,3 +1,4 @@
+# AUTHORED-BY Claude Opus 5.6 (the gate alone)
 # AUTHORED-BY Claude Opus 5.5
 # AUTHORED-BY Codex GPT-6
 """E2 orchestration around the shared E1 translation and Node bridge."""
@@ -29,10 +30,11 @@ from e3.url.policy import URL_TOOLS, request_for_url
 
 class Bridge:
     """The E1 stdio bridge, with isolated journals and bounded I/O."""
-    def __init__(self, journal):
+    def __init__(self, journal, gate="bridge"):
         self.journal = journal
+        self.gate = gate
         self.process = subprocess.Popen(
-            ["/opt/node24/bin/node", str(E1_ROOT.parent.parent / "dist/eval/bridge.js"), str(journal)],
+            ["/opt/node24/bin/node", str(E1_ROOT.parent.parent / "dist/eval" / f"{gate}.js"), str(journal)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
         self.selector = selectors.DefaultSelector()
         self.selector.register(self.process.stdout, selectors.EVENT_READ)
