@@ -486,7 +486,9 @@ CORE-IN-20 and CORE-IN-21 are read together, and with RL-8 of the
   the reason code. Where no statement could pass, as when the list of accepted sources for a
   needed kind is empty, the failure is not replaceable. The outcome for the message is then
   refuse, with the reason the statement failed for (CORE-E-9), and this takes precedence over
-  the configured cases and over the coverage rule below. Replaceable failures are the cases
+  the configured cases and over the coverage rule below. A list that names a source which no
+  one the agent trusts has registered yet is not empty: the failure, with `source-unknown`, is
+  replaceable, because the other side may be able to get that source registered. Replaceable failures are the cases
   CORE-IN-20 describes: another statement, from an accepted source, made by an accepted method,
   fresher, or complete, could cure them. The last one, `missing-context`, is a candidate only
   where the reliance check gives it, for a statement without a qualifier that its kind needs,
@@ -838,3 +840,5 @@ The draft number stays at 0.1, for the reason given under 14 December.
   replaceable failure (DER-13a).
 - In section 5.2, a statement that lacks a qualifier its kind needs is a replaceable failure, so
   the sender is asked for a complete one at once.
+- Section 5.2 says that a needed kind whose only accepted source is not registered yet can
+  still be cured, so the gate asks for more.
