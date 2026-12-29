@@ -9,6 +9,7 @@ import { digestOf } from "../core/canonical.js";
 import type { GateContext, GateMemory, RelianceProfile } from "../gates/common.js";
 import { evaluateItemTerms, fitnessOf } from "../gates/quality.js";
 import { StatementQualityNode } from "../model/quality.js";
+import type { Configuration } from "../suites/registry.js";
 import {
   resultPolicy,
   resultPublicKey,
@@ -89,7 +90,14 @@ export function admittedResultPolicy(
   presentation: unknown,
   publisherPins: readonly ResultStatusPublisher[],
   keys: readonly { issuer: string; key: unknown }[],
-  use: { agent: string; purpose?: string; at: string; reliance?: RelianceProfile },
+  use: {
+    configuration?: Configuration;
+    agent: string;
+    party?: string;
+    purpose?: string;
+    at: string;
+    reliance?: RelianceProfile;
+  },
 ) {
   const parsed = resultPolicy.safeParse(candidate);
   if (!parsed.success)
@@ -124,13 +132,20 @@ export function admittedResultPolicy(
         use.reliance,
         use.at,
       ).verdict === "pass" &&
-      evaluateItemTerms(fact.terms, {
-        agent: use.agent,
-        action: "use",
-        target: fact.id,
-        purpose: use.purpose,
-        at: use.at,
-      }).verdict === "pass",
+      evaluateItemTerms(
+        fact.terms,
+        {
+          admittedAt: fact.admittedAt,
+          agent: use.agent,
+          party: use.party,
+          action: "use",
+          target: fact.id,
+          purpose: use.purpose,
+          at: use.at,
+        },
+        undefined,
+        use.configuration,
+      ).verdict === "pass",
   );
   const bindings = new Map(
     [...new Set(policy.trustedIssuers)].flatMap((publicKey) => {

@@ -1703,7 +1703,11 @@ describe("review round 1: blocks, binding, purpose and budgets", () => {
   });
 
   it("omits the own-list sentinel detail when replaying a refusal saved by round 6", async () => {
-    const runtime = { commitBindingEvent: async () => {}, close: () => {} };
+    const runtime = {
+      assertHostAgreementSupport() {},
+      commitBindingEvent: async () => {},
+      close: () => {},
+    };
     const gate = createGate(
       runtime as never,
       {
@@ -3729,6 +3733,7 @@ describe("the gate's trust resolver", () => {
       },
     ];
     const runtime = {
+      assertHostAgreementSupport() {},
       admittedFacts: ({ isAdmittedReceipt }: { isAdmittedReceipt: (r: string) => boolean }) =>
         isAdmittedReceipt(receipt)
           ? [{ id: "urn:fact:fictional", admittingDelivery: receipt }]

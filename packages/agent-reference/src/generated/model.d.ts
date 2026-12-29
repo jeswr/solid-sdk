@@ -248,6 +248,7 @@ export interface RecordEntryEntity {
 }
 
 export interface SubjectQueryRecordData {
+  "publicReason"?: string;
   "grant": string;
   "reason"?: string;
   "approvalLevel"?: string;
@@ -255,6 +256,7 @@ export interface SubjectQueryRecordData {
 }
 
 export interface SubjectQueryRecordWrapper extends EntityWrapper {
+  "publicReason"?: string;
   "grant"?: string;
   "reason"?: string;
   "approvalLevel"?: string;

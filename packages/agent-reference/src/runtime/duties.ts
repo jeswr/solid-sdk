@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
-import { id, iso } from "../core/schema.js";
+import { id, instantBefore, iso } from "../core/schema.js";
 export const dutyRuleSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("delete"),
@@ -35,6 +35,8 @@ export interface DutyWork {
   referenceCopy?: { operation: import("../core/types.js").OperationRef; grant: string };
   source: string;
   items: string[];
+  /** Usage-control deletion: the duty and the exact versions to erase. */
+  itemDigests?: string[];
   subject?: string;
   event?: string;
   recipient?: { actor: string; party: string };
@@ -75,7 +77,11 @@ export class DutyExecutor {
     const id = digestOf(work);
     if (!this.state.work[id]) {
       this.state.work[id] = { ...structuredClone(work), id, status: "pending" };
-      this.record({ type: "duty-created", ...this.state.work[id] });
+      this.record({
+        type: "duty-created",
+        ...this.state.work[id],
+        ...(work.itemDigests && { at: this.now() }),
+      });
     }
     return this.state.work[id] as DutyWork;
   }
@@ -125,14 +131,20 @@ export class DutyExecutor {
   audit() {
     for (const work of Object.values(this.state.work))
       if (
-        work.kind === "notify" &&
-        work.status !== "acknowledged" &&
+        ((work.kind === "notify" && work.status !== "acknowledged") ||
+          (work.kind === "delete" && work.itemDigests && work.status === "pending")) &&
         !work.missedAt &&
-        deadlineMissed(work.due, this.now())
+        (work.itemDigests
+          ? instantBefore(work.due, this.now())
+          : deadlineMissed(work.due, this.now()))
       ) {
         work.status = "missed";
         work.missedAt = this.now();
-        this.record({ type: "duty-missed", ...work });
+        this.record({
+          type: "duty-missed",
+          ...work,
+          ...(work.itemDigests && { at: work.missedAt }),
+        });
       }
     return structuredClone(Object.values(this.state.work));
   }

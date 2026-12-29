@@ -33,6 +33,8 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import type { WireMessage } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import * as authenticity from "../src/wire/authenticity.js";
 import { carriageBytes } from "../src/wire/carriage.js";
@@ -605,15 +607,19 @@ it("asks about a new document after expiry and refuses the first yes and an acti
 
 // H2-2 point 4: the shown rule and all current authority must still hold.
 it.each([
-  "before question",
-  "after yes",
-  "approval ends during status",
-  "before provider",
-  "in force",
-] as const)("checks mandate status for a combined reply (%s)", async (stage) => {
-  const f = await fixture({ mandateAsk: true, note: false });
+  ["before question", true],
+  ["after yes", true],
+  ["approval ends during status", true],
+  ["before provider", true],
+  ["in force", true],
+  ["in force", false],
+  ["after yes", false],
+  ["distribution ends during release", false],
+  ["distribution ends after record wait", false],
+] as const)("checks 0.2 reply status (%s; combined: %s)", async (stage, combined) => {
+  const f = await fixture({ mandateAsk: combined, note: !combined });
   const mandates = [
-    [f.receiver, await f.signedMandate(true), principal],
+    [f.receiver, await f.signedMandate(combined), principal],
     [f.peer, f.peer.mandateJws, sender],
   ] as const;
   const shown = await Promise.all(
@@ -643,6 +649,12 @@ it.each([
   const peer = required(shown[1]);
   let withdrawn = false;
   let endApproval = false;
+  let expiringDistribution = false;
+  let statusReads = 0;
+  let writing = true;
+  let recovered = false;
+  let expireOnFlush = false;
+  let expiredOnFlush = false;
   const reads: string[] = [];
   const runtime = await f.make({
     mandateJws: own.jws,
@@ -651,6 +663,23 @@ it.each([
     gates: {
       sink: f.trace.sink("receiver"),
       taskId: task,
+      recordMirror: {
+        flush: async () => {
+          if (!writing) return false;
+          if (expireOnFlush) {
+            f.advance(20);
+            expireOnFlush = false;
+            expiredOnFlush = true;
+          }
+          return true;
+        },
+        recover: async () => {
+          f.advance(1);
+          recovered = true;
+          writing = true;
+        },
+        maxWaitMs: 60_000,
+      },
       mandateStatusAnswers: {
         resolver: {
           resolve: async (place) => {
@@ -660,25 +689,26 @@ it.each([
               f.advance(100);
               endApproval = false;
             }
+            const short = expiringDistribution && subject === own && ++statusReads % 2 === 0;
+            if (short) expireOnFlush = stage === "distribution ends during release" || recovered;
             return signMandateStatus(subject.agent.ownerKey, {
               type: "MandateStatusAnswer",
               issuer: subject.identity.party,
               mandate: digestOf(subject.mandate),
               withdrawn: subject === own && withdrawn,
               madeAt: f.now().toISOString(),
-              validUntil: new Date(f.now().getTime() + 60_000).toISOString(),
+              validUntil: new Date(f.now().getTime() + (short ? 10 : 60_000)).toISOString(),
             });
           },
         },
       },
     },
   });
-  const incoming = await runtime.receive(
-    await craftSigned(f.peer, {
-      ...f.message(1, true, "represented"),
-      evidence: [{ role: "representation", format: "jws-compact", value: peer.representation }],
-    }),
-  );
+  const wire = await craftSigned(f.peer, {
+    ...f.message(1, true, "represented"),
+    evidence: [{ role: "representation", format: "jws-compact", value: peer.representation }],
+  });
+  const incoming = await runtime.receive(wire);
   expect(incoming).toMatchObject({ disposition: "accepted", admitted: true, outbound: [] });
   const beforeQuestion = reads.length;
   withdrawn = stage === "before question";
@@ -692,7 +722,12 @@ it.each([
   expect(held.disposition).toBe("pending-approval");
   expect(f.asks()).toHaveLength(1);
   expect(f.asks()[0]?.chat?.text).toContain(text);
-  expect(f.asks()[0]?.chat?.text).toMatch(/mandate.*approval/i);
+  if (combined) expect(f.asks()[0]?.chat?.text).toMatch(/mandate.*approval/i);
+  else {
+    expect(held.pendingApproval?.intent.action).toBe("distribute");
+    const pending = required(f.store.load().pending[required(held.pendingApproval).actionDigest]);
+    expect((pending.continuation as JsonObject).yesNeeded).toBeUndefined();
+  }
   const yes = await signApproval(f.receiver.ownerKey, {
     type: "OwnerApproval",
     id: "urn:approval:combined-status",
@@ -707,14 +742,35 @@ it.each([
   const beforeRelease = reads.length;
   withdrawn = stage === "after yes";
   endApproval = stage === "approval ends during status";
+  expiringDistribution = stage.startsWith("distribution ends");
+  writing = stage !== "distribution ends after record wait";
   const released = await runtime.submitApproval(yes);
   expect(reads.slice(beforeRelease)).toContain(own.mandate.statusPlace);
+  if (expiringDistribution) {
+    expect(released.reason).toBe("lookup-failed");
+    expect(released.disposition).toBe("rejected");
+    expect(released.outbound).toHaveLength(0);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+    expect(expiredOnFlush).toBe(true);
+    expect(recovered).toBe(stage === "distribution ends after record wait");
+    expect(statusReads).toBe(recovered ? 4 : 2);
+    expect(f.trace.events().findLast(({ rule }) => rule?.id === "AU-7a")).toMatchObject({
+      check: "evidence",
+      verdict: "indeterminate",
+      reason: "lookup-failed",
+      rule: { id: "AU-7a" },
+    });
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    return;
+  }
   if (withdrawn || stage === "approval ends during status") {
     refused(released, withdrawn ? "mandate-withdrawn" : "not-authorised");
     expect(released.outbound).toEqual([]);
+    expect(runtime.undeliveredOutbound()).toEqual([]);
     expect(f.asks()).toHaveLength(1);
     return;
   }
+  expect(released).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
   const out = required(released.outbound[0]);
   expect(runtime.disclosureHold(out.id).holds).toBe(true);
   withdrawn = stage === "before provider";
@@ -751,6 +807,11 @@ it.each([
   expect(exchange).toHaveBeenCalledTimes(withdrawn ? 0 : 1);
   expect(runtime.undeliveredOutbound()).toEqual([]);
   if (!withdrawn) expect(await runtime.checkedOutbound()).toEqual([out]);
+  if (stage === "in force")
+    expect(await runtime.receive(wire)).toMatchObject({
+      disposition: "duplicate",
+      outbound: [{ id: out.id }],
+    });
   expect(f.asks()).toHaveLength(1);
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
@@ -3002,4 +3063,284 @@ it.each([
     saving.mockRestore();
     runtime.close();
   }
+});
+
+it.each([
+  ["request", "erased"],
+  ["agreement plan", "ended"],
+  ["agreement plan", "expired"],
+] as const)("binds the 0.2 %s reply to its release purpose with one yes, even when %s", async (route, after) => {
+  const f = await fixture({ note: false });
+  f.runtime.close();
+  const releasePurpose = "https://answerableagents.org/ns/purpose/service-provision";
+  const actionPurpose = "https://answerableagents.org/ns/purpose/marketing";
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2", commitments: "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const forPlan = route === "agreement plan";
+  const credential = {
+    id: "urn:test:request-credential",
+    issuer: sender.party,
+    subject: sender.party,
+    claimType: "report",
+    method: "recorded-by-authority",
+    asOf: f.now().toISOString(),
+    value: "erase me",
+  };
+  if (!forPlan) {
+    f.cast.pinIssuer(principal.name, sender.party, f.peer.ownerKey);
+    f.cast.rule(principal.name, {
+      id: "urn:test:request-credential-source",
+      version: "1",
+      source: sender.party,
+      claimTypes: ["report"],
+      subjects: "any",
+    });
+  }
+  const reply = (step: StepResult) => {
+    const proposed = plan(step);
+    return { ...proposed, intent: { ...proposed.intent, purpose: actionPurpose } };
+  };
+  const handler = {
+    ...f.handler,
+    description: {
+      ...f.handler.description,
+      pattern: forPlan ? ("negotiate" as const) : ("invoke" as const),
+    },
+    contentProfile: {
+      ...f.handler.contentProfile,
+      identifiers: [releasePurpose, actionPurpose],
+      purposes: { [releasePurpose]: ["message:invoke", "message:accept", "message:propose"] },
+    },
+    intentForProposal: (ctx: HandlerContext) => ({
+      ...intentForPeer(ctx),
+      purpose: releasePurpose,
+    }),
+    agreementDelivery: "offeror" as const,
+    ...(after === "expired" ? { agreementEnd: () => "2026-11-20T00:00:00Z" } : {}),
+    onAgreement: (ctx: HandlerContext) => ({
+      requiredOutcomes: [],
+      messages: [
+        reply({
+          disposition: "accepted",
+          conversation: ctx.conversation.id,
+          messageId: required(ctx.message).id,
+          messageDigest: digestOf(required(ctx.message)),
+          outbound: [],
+          decisions: [],
+        }),
+      ],
+    }),
+  };
+  const use = permit("use", operation.id, [actionPurpose], [sender.party]);
+  const distribute = permit("distribute", operation.id, [releasePurpose], [sender.party]);
+  const options: Partial<AgentRuntimeOptions> = {
+    handlers: [handler],
+    gates: { configuration, sink: f.trace.sink("receiver"), taskId: task, name: String },
+    recordPolicy: { period: "P30D" },
+    earlierClaims: [],
+    retention: { maxClosedConversations: 0 },
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...mandateOf(
+        "combined",
+        forPlan ? [permit("use", operation.id, [releasePurpose], [sender.party])] : [],
+        [use, distribute],
+      )({
+        owner: principal.party,
+        actor: principal.actor,
+        validFrom: f.now().toISOString(),
+        validUntil: "2026-12-01T00:00:00Z",
+      }),
+      version: 2,
+    }),
+  };
+  const runtime = await f.make(options);
+  let wire: WireMessage;
+  if (forPlan) {
+    const { runtime: peer } = await f.cast.runtime(
+      sender.name,
+      [
+        {
+          ...handler,
+          onAgreement: undefined,
+          onProposal: (ctx) => ({
+            type: "accept",
+            intent: { ...intentForPeer(ctx), purpose: releasePurpose },
+          }),
+        },
+      ],
+      [],
+      [CONFIG_ED25519],
+      { gates: { configuration } },
+    );
+    const offer = await runtime.startNegotiation({
+      peer: sender,
+      operation,
+      terms: { purpose: releasePurpose },
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+      conversation: "urn:conversation:combined",
+    });
+    expect(
+      offer.outbound,
+      JSON.stringify([offer.reason, offer.detail, offer.decisions]),
+    ).toHaveLength(1);
+    const accepted = await peer.receive(required(offer.outbound[0]).wire);
+    expect(
+      accepted.outbound,
+      JSON.stringify([accepted.reason, accepted.detail, accepted.decisions]),
+    ).toHaveLength(1);
+    wire = required(accepted.outbound[0]).wire;
+  } else {
+    const request = f.message(1);
+    wire = await craftSigned(f.peer, {
+      ...request,
+      body: { ...request.body, purpose: releasePurpose },
+      evidence: [
+        {
+          role: "credential",
+          format: "jws-compact",
+          value: await signClaim(f.peer.ownerKey, credential),
+        },
+      ],
+    });
+  }
+  const incoming = await runtime.receive(wire);
+  const conversation = required(incoming.conversation);
+  const proposed = reply(incoming);
+  const release = forPlan ? incoming : await runtime.sendMessage(conversation, proposed);
+  expect(
+    runtime.pendingApprovals(),
+    JSON.stringify([
+      release.disposition,
+      release.reason,
+      release.detail,
+      release.decisions,
+      f.ledger
+        .entries()
+        .slice(-4)
+        .map((e) => e.record),
+    ]),
+  ).toHaveLength(1);
+  const pending = required(runtime.pendingApprovals()[0]);
+  expect(pending.intent).toMatchObject({
+    purpose: releasePurpose,
+    parameters: { actionDigest: actionDigest(proposed.intent) },
+  });
+  expect(f.asks()).toHaveLength(1);
+  expect(f.asks()[0]?.chat?.text).toContain(releasePurpose);
+  expect(f.asks()[0]?.chat?.text).toContain(text);
+  const result = await runtime.submitApproval(
+    await f.cast.approval(principal.name, pending.actionDigest, conversation),
+  );
+  expect(
+    result.outbound.map((o) => o.kind),
+    JSON.stringify([result.reason, result.detail]),
+  ).toEqual(["deliver"]);
+  const delivered = required(result.outbound[0]);
+  expect(delivered.message.content?.[0]?.bytes).toBe(text);
+  expect(runtime.pendingApprovals()).toEqual([]);
+  expect((await runtime.recover()).outbound.filter((o) => o.kind === "deliver")).toEqual([]);
+  const repeat = await runtime.receive(wire);
+  expect(
+    repeat.outbound.filter((o) => o.kind === "deliver").map((o) => o.wire),
+    JSON.stringify([
+      repeat.reason,
+      repeat.detail,
+      delivered.message.inReplyTo,
+      incoming.messageId,
+      f.store.load().outbox[delivered.id]?.heldRelease,
+      repeat.outbound.map((o) => o.kind),
+    ]),
+  ).toEqual([delivered.wire]);
+  expect(f.asks()).toHaveLength(1);
+  const inside = async (agent: typeof runtime) => {
+    const audit = await agent.auditRecord();
+    expect(audit).toMatchObject({ ok: true, outside: [] });
+    expect(audit.released).toContainEqual({
+      verdict: "inside",
+      actionDigest: actionDigest(proposed.intent),
+    });
+  };
+  await inside(runtime);
+  if (after === "expired") f.advance(8 * 86400000);
+  if (after === "ended")
+    await runtime.recordAgreementEnded(required(runtime.agreements()[0]).id, "completed");
+  if (forPlan) {
+    expect((await runtime.receive(wire)).outbound.some((out) => out.kind === "deliver")).toBe(
+      false,
+    );
+  } else {
+    runtime["erasePayloads"](new Set([credential.id]), conversation);
+    const retained = required(runtime["state"].recordMessages[required(incoming.messageId)]);
+    expect(retained.jws).toBeUndefined();
+    expect(retained.requestPurpose).toBe(releasePurpose);
+    await inside(runtime);
+  }
+  await runtime.markHandedOff(runtime.outboxMessages(conversation).map(({ id }) => id));
+  await runtime.closeConversation(conversation, "finished");
+  const compacted = await runtime.compact();
+  if (forPlan) expect(compacted.removedConversations).toBe(1);
+  await inside(runtime);
+  runtime.close();
+  if (!forPlan) {
+    // Strip all checkpoint evidence of the request before reopening from the record.
+    const saved = f.store.load();
+    delete saved.recordMessages[required(incoming.messageId)];
+    f.store.save(saved);
+  }
+  const restarted = await f.make(options);
+  await inside(restarted);
+  if (after === "ended") {
+    // Retain the approval and release, with a checkpoint through the formation.
+    const formation = required(f.ledger.entries().find((e) => e.record.type === "agreement"));
+    const implementation = required(
+      f.ledger
+        .entries()
+        .find(
+          (e) =>
+            e.record.type === "implementation-statement" && e.statement === formation.statement,
+        ),
+    );
+    f.ledger.append(
+      {
+        type: "ledger-checkpoint",
+        lastPrunedSeq: formation.seq,
+        lastPrunedHash: formation.hash,
+        prunedSegments: ["segment-1"],
+        implementation,
+        statement: implementation.statement,
+      },
+      f.now().toISOString(),
+    );
+    const retained = f.ledger.entries().filter((e) => e.seq > formation.seq);
+    const read = vi
+      .spyOn(restarted as unknown as { auditEntries(): typeof retained }, "auditEntries")
+      .mockReturnValue(retained);
+    try {
+      const audit = await restarted.auditRecord();
+      expect(audit).toMatchObject({ ok: false, outside: [] });
+      expect(
+        audit.released
+          .filter((r) => r.actionDigest === actionDigest(proposed.intent))
+          .map((r) => r.verdict),
+      ).toEqual(["indeterminate", "indeterminate"]);
+      expect(f.trace.events()).toContainEqual(
+        expect.objectContaining({
+          part: "record",
+          kind: "check",
+          verdict: "indeterminate",
+          reason: "record-unavailable",
+        }),
+      );
+    } finally {
+      read.mockRestore();
+    }
+  }
+  restarted.close();
 });
