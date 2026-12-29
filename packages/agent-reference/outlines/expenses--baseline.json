@@ -460,6 +460,14 @@
       "agent": "employee-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "employee-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "recipient",
       "verdict": "pass",
       "reason": "recipient-established"
