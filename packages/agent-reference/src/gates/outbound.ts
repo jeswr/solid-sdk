@@ -817,7 +817,7 @@ export class OutboundGate {
     outcome: OutboundOutcome,
     caption: string,
     reason?: string,
-    release?: Pick<TraceEventInput, "messageId" | "messageDigest" | "effectRelease">,
+    release?: Pick<TraceEventInput, "messageId" | "messageDigest" | "effectRelease" | "question">,
     observation?: TraceObservation,
   ): void {
     this.emit(
@@ -2880,7 +2880,7 @@ export class OutboundGate {
     if (recipientFailure) {
       const path = this.deps.roots?.current();
       if (path?.verdict === "ask-principal") {
-        this.askRecipient(subject, recipientFailure, "action");
+        this.askRecipient(this.deps.roots!.review(intent), recipientFailure, "action");
         return {
           outcome: "ask-principal",
           verdicts,
@@ -3378,12 +3378,12 @@ export class OutboundGate {
       };
   }
 
-  private askRecipient(subject: string, reason: string, what: "action" | "message") {
-    const change = this.deps.roots?.current()?.change;
-    const text = change
-      ? `The key of ${change.identifier} changed and nothing signed explains it. The new fingerprint is ${change.found}. Previously verified: ${change.known.map((k) => `${k.kid} at ${k.lastVerified}`).join(", ")}. May I send this ${what}?`
-      : "No accepted root covers this recipient and purpose.";
-    this.decide("ask-principal", text, reason);
+  private askRecipient(intent: ActionIntent, reason: string, what: "action" | "message") {
+    const subject = actionDigest(intent);
+    this.activeAction = { ...this.activeAction, actionDigest: subject };
+    const change = this.deps.roots!.current()!.change!;
+    const text = `The key of ${change.identifier} changed and nothing signed explains it. The new fingerprint is ${change.found}. Previously verified: ${change.known.map((k) => `${k.kid} at ${k.lastVerified}`).join(", ")}. May I send this ${what}?`;
+    this.decide("ask-principal", text, reason, { question: text });
     this.emit({
       part: "principal",
       kind: "ask-principal",
@@ -4561,7 +4561,7 @@ export class OutboundGate {
       parameters: {
         messageDigest: digest,
         textDigest: digestOf(freeMessageStrings(message, vocabulary, known)),
-        ...(this.deps.roots && { recipientKey: this.deps.roots.binding }),
+        ...(this.deps.roots && { recipientKey: this.deps.roots.binding, messageApproval: true }),
       },
     };
     const verdicts: CheckVerdict[] = [];
@@ -5014,8 +5014,13 @@ export class OutboundGate {
           );
       if (failure) {
         if (this.deps.roots?.current()?.verdict === "ask-principal") {
-          this.askRecipient(actionDigest(intent), failure, "message");
-          return { ...finish("ask-principal", failure), recipientReview: true as const };
+          const review = this.deps.roots.review(intent);
+          this.askRecipient(review, failure, "message");
+          return {
+            ...finish("ask-principal", failure),
+            intent: review,
+            recipientReview: true as const,
+          };
         }
         this.decide("stop", "The recipient is not established; nothing leaves.", failure);
         return finish("stop", failure);

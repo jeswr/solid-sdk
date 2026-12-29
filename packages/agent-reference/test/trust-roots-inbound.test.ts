@@ -2452,7 +2452,7 @@ describe("inbound trust roots", () => {
     ["issuer outage", "lookup-failed"],
     ["sender outage", "lookup-failed"],
     ["bad carriage", "malformed"],
-    ["replay", "unsupported-configuration"],
+    ["replay", undefined],
     ["unsupported sender", "unsupported-configuration"],
     ["reject after integrity", "unsupported-configuration"],
     ["reject after dispatch", "unsupported-configuration"],
@@ -2516,11 +2516,13 @@ describe("inbound trust roots", () => {
     );
     expect(result.reason).toBe(reason);
     expect(result.disposition).toBe(
-      outcome === "admit"
-        ? "accepted"
-        : outcome === "hold" || outcome === "issuer hold"
-          ? "pending-approval"
-          : "rejected",
+      outcome === "replay"
+        ? "duplicate"
+        : outcome === "admit"
+          ? "accepted"
+          : outcome === "hold" || outcome === "issuer hold"
+            ? "pending-approval"
+            : "rejected",
     );
     const saved = f.store.load();
     if (outcome === "issuer refusal" || outcome === "issuer outage" || outcome === "sender outage")

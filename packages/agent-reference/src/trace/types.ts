@@ -176,7 +176,11 @@ export interface TraceEvent {
     Omit<import("../trust/roots/question.js").RootResolution, "identity" | "attempted"> &
       TraceRootPath
   > & {
-    readonly attempted?: TraceRootPath;
+    readonly attempted?: TraceRootPath &
+      Pick<
+        import("../trust/roots/question.js").RootResolution,
+        "expires" | "reuseUntil" | "reused"
+      > & { readonly checkedAt?: string };
     /** Other signers needed by this check, in verification order. */
     readonly support?: readonly TraceEvent["resolution"][];
     readonly question: string;

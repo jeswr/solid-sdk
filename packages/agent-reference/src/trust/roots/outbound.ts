@@ -127,8 +127,22 @@ export class OutboundRoots {
     };
   }
 
-  approveChange() {
-    if (this.path) this.path = this.roots.approveRecipient(this.path);
+  /** The signed question identifies the change and the exact release it was asked for. */
+  review(intent: ActionIntent): ActionIntent {
+    const change = this.current()?.change;
+    if (!change) throw new Error("No recipient change to review");
+    return { ...intent, parameters: { ...intent.parameters, recipientReview: digestOf(change) } };
+  }
+
+  approveChange(intent: ActionIntent) {
+    const change = this.current()?.change;
+    if (
+      this.path &&
+      change &&
+      intent.parameters.recipientReview === digestOf(change) &&
+      this.matches(intent)
+    )
+      this.path = this.roots.approveRecipient(this.path);
   }
 
   current(): RootResolution | undefined {
@@ -198,7 +212,13 @@ export class OutboundRoots {
     if (fact.issuerPathEnded)
       return {
         reason: "lookup-failed",
-        path: { ...path, verdict: "indeterminate", reason: "lookup-failed" },
+        path: {
+          ...path,
+          verdict: "indeterminate",
+          reason: "lookup-failed",
+          ended: fact.issuerPathEnd ?? "route-changed",
+          attempted: path,
+        },
       };
     if (answer.question.purpose !== purpose) return { reason: "purpose-not-permitted", path };
   }

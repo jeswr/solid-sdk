@@ -123,13 +123,18 @@ export async function judged(
 ): Promise<RootResolution> {
   const undecided = principalDecides ? ("ask-principal" as const) : ("fail" as const);
   if (resolution.verdict !== "pass")
-    return resolution.reason === "source-unknown"
+    return !question.discover && resolution.reason === "source-unknown"
       ? { ...resolution, verdict: undecided }
       : resolution;
   for (const { key, explained } of keys) {
     const change =
       !explained && (await unexplainedChange(record, key, question.changes ?? [], context));
     if (change) {
+      if (
+        question.discover &&
+        (change.identifier !== question.identifier || change.role !== question.role)
+      )
+        return { ...resolution, verdict: "fail", reason: "source-unknown" };
       if (forReview && principalDecides)
         return { ...resolution, verdict: undecided, reason: "source-unknown", change };
       // The key is left out, so nobody can act on it by mistake. `change` names its thumbprint.

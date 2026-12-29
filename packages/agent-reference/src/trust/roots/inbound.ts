@@ -191,7 +191,15 @@ export function rootTrace(
       ...rest,
       ...tracePath(result),
       ...(support.length && { support: support.map((path) => rootTrace(path).resolution) }),
-      ...(attempted && { attempted: tracePath(attempted) }),
+      ...(attempted && {
+        attempted: {
+          ...tracePath(attempted),
+          ...(attempted.checkedAt && { checkedAt: attempted.checkedAt }),
+          ...(attempted.expires && { expires: attempted.expires }),
+          ...(attempted.reuseUntil && { reuseUntil: attempted.reuseUntil }),
+          ...(attempted.reused && { reused: attempted.reused }),
+        },
+      }),
       question: "Does the accepted path cover this signer and scope?",
       path: result.authority.path.map(({ at, says, kind }) => ({
         at,
@@ -464,10 +472,14 @@ export class InboundRootResolver {
   }
 
   ended(answer: IssuerAnswer): boolean {
-    return (
-      this.resolver.ended(answer.retained) ||
-      !!answer.support?.some((p) => p.retained && this.resolver.ended(p.retained))
-    );
+    return !!this.endReason(answer);
+  }
+
+  endReason(answer: IssuerAnswer) {
+    for (const path of [answer, ...(answer.support ?? [])]) {
+      const ended = this.resolver.endReason(path.retained);
+      if (ended) return ended;
+    }
   }
 
   matchesFact({ binding, ...answer }: IssuerAnswer, fact: AdmittedFact): boolean {
@@ -492,7 +504,13 @@ export class InboundRootResolver {
     const current = this.resolver.current(question, result, retained);
     if (current.verdict !== "pass") return current;
     if (proofExpired(this.now(), { until, freshThrough }))
-      return { ...current, verdict: "indeterminate", reason: "lookup-failed" };
+      return {
+        ...current,
+        verdict: "indeterminate",
+        reason: "lookup-failed",
+        ended: "expired",
+        attempted: result,
+      };
     for (const extra of support ?? []) {
       const checked = this.current(extra);
       if (checked.verdict !== "pass") return checked;

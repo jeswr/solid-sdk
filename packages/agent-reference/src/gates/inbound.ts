@@ -1705,17 +1705,20 @@ export class InboundGate {
     const roots = this.roots!;
     const memory = staged ?? this.deps.memory;
     const ended = (fact: AdmittedFact) =>
-      !fact.issuerPathEnded && fact.issuerAnswer && roots.ended(fact.issuerAnswer);
+      !fact.issuerPathEnded && fact.issuerAnswer && roots.endReason(fact.issuerAnswer);
+    const mark = <T extends AdmittedFact>(fact: T) => ({
+      ...fact,
+      issuerPathEnded: true as const,
+      issuerPathEnd: ended(fact) || ("route-changed" as const),
+    });
     const facts = [...memory.facts.values()].filter(ended);
     const holds = Object.values(memory.precedenceHolds).filter(ended);
     if (!facts.length && !holds.length) return staged;
     const next = staged ?? memory.copy();
-    for (const fact of facts) next.facts.set(fact.id, { ...fact, issuerPathEnded: true });
-    for (const fact of holds) next.precedenceHolds[fact.id] = { ...fact, issuerPathEnded: true };
+    for (const fact of facts) next.facts.set(fact.id, mark(fact));
+    for (const fact of holds) next.precedenceHolds[fact.id] = mark(fact);
     for (const [task, items] of Object.entries(next.contexts))
-      next.contexts[task] = items.map((item) =>
-        ended(item) ? { ...item, issuerPathEnded: true } : item,
-      );
+      next.contexts[task] = items.map((item) => (ended(item) ? mark(item) : item));
     return next;
   }
 

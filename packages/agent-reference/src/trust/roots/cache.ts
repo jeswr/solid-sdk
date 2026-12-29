@@ -107,7 +107,9 @@ export class RootCache {
     found: Found,
     pending: Pending,
     refused: (answer: RootResolution["authority"]) => boolean,
-    invalidate?: (changed: (result: RootResolution) => boolean) => void,
+    invalidate?: (
+      changed: (result: RootResolution) => "method-changed" | "route-changed" | undefined,
+    ) => void,
   ): void {
     if (pending.stale) return;
     const steps = (answer: RootResolution) =>
@@ -120,15 +122,18 @@ export class RootCache {
     const missing = (issuer: Iri, digest: Digest) => served.get(issuer)?.includes(digest) === false;
     const changed = (result: RootResolution) => {
       const { path, question } = result.authority;
-      return (
-        refused(result.authority) ||
+      if (
         steps(result).some((old) =>
           documents.some(
             (next) =>
               documentAddress(old.at) === documentAddress(next.at) &&
               old.evidence !== next.evidence,
           ),
-        ) ||
+        )
+      )
+        return "method-changed" as const;
+      if (
+        refused(result.authority) ||
         (question?.party === party &&
           path.some(
             ({ says, at, evidence }) =>
@@ -136,7 +141,8 @@ export class RootCache {
               evidence &&
               missing(at, evidence),
           ))
-      );
+      )
+        return "route-changed" as const;
     };
     // Keep each observation only for lookups already in flight.
     for (const other of this.#pending) {
@@ -150,7 +156,7 @@ export class RootCache {
           [...other.using].some(([issuer, digest]) => missing(issuer, digest)))
       )
         other.stale = true;
-      else other.observed.push(changed);
+      else other.observed.push((result) => !!changed(result));
     }
     for (const [name, entry] of this.#entries)
       if (changed(entry.found.resolution)) this.#entries.delete(name);

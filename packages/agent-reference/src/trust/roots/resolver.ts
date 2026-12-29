@@ -49,7 +49,7 @@ export class RootResolver {
   readonly #profile: RootProfile;
   #scope?: string;
   /** Only live facts can hold these references. A lookup can end an old path even after restart. */
-  readonly #ended = new WeakSet<RetainedPath>();
+  readonly #ended = new WeakMap<RetainedPath, "method-changed" | "route-changed">();
   constructor(
     private readonly options: RootResolverOptions,
     private readonly retained?: () => Iterable<{ result: RootResolution; retained: RetainedPath }>,
@@ -133,9 +133,12 @@ export class RootResolver {
         (previous) => this.#refusedEarlier(previous, question, routes, started, at),
         retainedPaths &&
           ((changed) => {
-            for (const { result, retained } of retainedPaths())
-              if (changed(result) || this.#answers.left(retained.backing) !== retained.backing)
-                this.#ended.add(retained);
+            for (const { result, retained } of retainedPaths()) {
+              const ended = changed(result);
+              if (ended) this.#ended.set(retained, ended);
+              else if (this.#answers.left(retained.backing) !== retained.backing)
+                this.#ended.set(retained, "route-changed");
+            }
           }),
       );
       if (refuses(authority.reason)) this.#cache.forget("authority", names);
@@ -252,8 +255,8 @@ export class RootResolver {
     );
   }
 
-  ended(path: RetainedPath): boolean {
-    return this.#ended.has(path);
+  endReason(path: RetainedPath) {
+    return this.#ended.get(path);
   }
 
   #refusedEarlier(
@@ -349,32 +352,45 @@ export class RootResolver {
       settings.policy,
       now,
     );
-    if (veto) return { ...veto, attempted: result };
+    if (veto) return { ...veto, attempted: result, ...(retained && { ended: "blocked" as const }) };
     // The register and every signer on the accepted route can be blocked independently.
     const blocked = result.authority.path.some(
       ({ at, says, about, signedBy }) =>
         (says === "accepted" || says === "delegates" || says === "authorized") &&
         vetoOf(settings.policy, { parties: about ? [at, about] : [at], kid: signedBy }, now),
     );
-    if (blocked) return { ...result, verdict: "fail", reason: "prohibited" };
+    if (blocked)
+      return {
+        ...result,
+        verdict: "fail",
+        reason: "prohibited",
+        ...(retained && { attempted: result, ended: "blocked" as const }),
+      };
     if (result.reused?.lookup === "down" && !settings.domain?.reuseInOutage)
-      return overtaken(result);
+      return overtaken(result, retained && "route-changed");
     if (result.verdict === "ask-principal" && !settings.domain?.principalDecides)
       return { ...result, verdict: "fail" };
     if (retained) {
-      const route = this.#route(question, settings, now, retained.root.root);
+      const root = settings.store.roots.find(({ root }) => root === retained.root.root);
+      if (!root) return overtaken(result, "root-removed");
       if (
-        this.ended(retained) ||
-        route?.scope !== retained.scope ||
-        !instantAtOrBefore(retained.verifiedAt, result.checkedAt) ||
-        !instantAtOrBefore(result.checkedAt, now) ||
+        !instantBefore(now, root.expiresAt) ||
         !result.reuseUntil ||
         !instantBefore(now, result.reuseUntil) ||
         !result.expires ||
-        !instantBefore(now, result.expires) ||
+        !instantBefore(now, result.expires)
+      )
+        return overtaken(result, "expired");
+      const ended = this.endReason(retained);
+      if (ended) return overtaken(result, ended);
+      const route = this.#route(question, settings, now, retained.root.root);
+      if (
+        route?.scope !== retained.scope ||
+        !instantAtOrBefore(retained.verifiedAt, result.checkedAt) ||
+        !instantAtOrBefore(result.checkedAt, now) ||
         this.#answers.left(retained.backing) !== retained.backing
       )
-        return overtaken(result);
+        return overtaken(result, "route-changed");
       return result;
     }
     const names = this.#names(question, settings, now);
@@ -532,9 +548,10 @@ const refuses = (reason: RootResolution["reason"]) =>
   reason === "sender-key-mismatch";
 
 /** Something changed while the lookup ran, so its answer is not one for now. */
-const overtaken = ({ authority, checkedAt }: RootResolution): RootResolution => ({
+const overtaken = (result: RootResolution, ended?: RootResolution["ended"]): RootResolution => ({
   verdict: "indeterminate",
   reason: "lookup-failed",
-  authority,
-  checkedAt,
+  authority: result.authority,
+  checkedAt: result.checkedAt,
+  ...(ended && { ended, attempted: result }),
 });

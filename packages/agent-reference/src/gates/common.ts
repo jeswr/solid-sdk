@@ -275,6 +275,7 @@ export interface AdmittedFact {
   readonly issuerAnswer?: import("../trust/roots/inbound.js").IssuerAnswer;
   /** Later evidence ended the path. Keep the original answer for inspection. */
   readonly issuerPathEnded?: true;
+  readonly issuerPathEnd?: "method-changed" | "route-changed";
   readonly subject?: string;
   readonly method?: string;
   readonly asOf?: string;

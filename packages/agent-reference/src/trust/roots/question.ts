@@ -134,8 +134,11 @@ export interface RootResolution {
   readonly reuseUntil?: string;
   /** The first expiry on either path. */
   readonly expires?: string;
-  /** The refresh before reuse, with its authority path and, if reached, its identity path. */
-  readonly attempted?: Pick<RootResolution, "authority" | "identity">;
+  /** The condition that ended a previously verified path. */
+  readonly ended?: "root-removed" | "method-changed" | "expired" | "blocked" | "route-changed";
+  /** The evidence tried before reuse or before a saved path stopped. */
+  readonly attempted?: Pick<RootResolution, "authority" | "identity"> &
+    Partial<Pick<RootResolution, "checkedAt" | "expires" | "reuseUntil" | "reused">>;
   /** Set when the evidence came from the cache. */
   readonly reused?: { readonly verifiedAt: string; readonly lookup?: "down" | "limited" };
 }

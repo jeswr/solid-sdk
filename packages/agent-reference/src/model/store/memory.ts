@@ -48,6 +48,12 @@ const factFields = {
   compactProofDigest: field("text", "compactProofDigest", true),
   issuerAnswer: field("open", "issuerAnswer", true),
   issuerPathEnded: field("boolean", "issuerPathEnded", true),
+  issuerPathEnd: enumeration(
+    "issuerPathEnd",
+    "issuer-path-end",
+    ["method-changed", "route-changed"],
+    true,
+  ),
   subject: field("value", "subject", true),
   method: field("value", "method", true),
   asOf: instant("asOf", true),

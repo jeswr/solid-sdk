@@ -663,7 +663,7 @@ export interface StepResult {
   readonly decisions: readonly AuthorisationDecision[];
 }
 
-type Continuation =
+type Continuation = { recipientReview?: boolean } & (
   | { type: "reply"; inReplyTo: Iri; reply: HandlerReply; operation?: OperationRef }
   | { type: "propose"; operation: OperationRef; terms: JsonObject }
   | { type: "invoke"; operation: OperationRef; input: JsonObject; basis: JsonObject; purpose?: Iri }
@@ -671,8 +671,6 @@ type Continuation =
   | { type: "effect"; plan: EffectPlan; basis?: Iri }
   | {
       type: "release-message";
-      /** A key change on a protocol message with no action stage. */
-      recipientReview?: boolean;
       /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
       undecidedUse?: boolean;
       heldByRule?: boolean;
@@ -684,7 +682,8 @@ type Continuation =
       replyDigest?: string;
       compactJws?: boolean;
       after?: { plan: AgreementPlan; agreement: Agreement };
-    };
+    }
+);
 
 interface ImplementationStatement {
   readonly id: Iri;
@@ -931,6 +930,7 @@ export class AgentRuntime {
   private settlementIngress: Promise<void> = Promise.resolve();
   private resuming = false;
   private resumingDigest: string | undefined;
+  private recipientApproval?: ActionIntent;
   private reauthorising = false;
   private readonly recentSenders = new Map<string, PinnedKey>();
   /** Discovered sender keys by conversation and actor. Not saved: a restart binds no reply. */
@@ -1419,6 +1419,10 @@ export class AgentRuntime {
               ...(options.gates?.trustRoots &&
                 event.resolution && { resolution: event.resolution }),
               ...(event.question && { question: event.question, principal: this.trust.data.owner }),
+              ...(options.gates?.trustRoots &&
+                event.question &&
+                event.actionDigest &&
+                event.part === "outbound-gate" && { actionDigest: event.actionDigest }),
               checks: checks.map((check) => check.digest),
             };
             entry =
@@ -2272,6 +2276,7 @@ export class AgentRuntime {
         this.carriage = undefined;
         this.outbound.clearRecordSubject();
         this.outboundRoots?.clear();
+        this.recipientApproval = undefined;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
         return fn()
           .finally(() => {
@@ -8425,22 +8430,22 @@ export class AgentRuntime {
     // A redelivery shows its sender's key again, so an answer that never left can go to it.
     if (checked.ok && checked.fetchedKey && !senderBlocked)
       this.rememberDiscoveredSender(msg, checked.fetchedKey, checked.fetchedBacking);
-    if (seen && checked.roots && !seen.responses.length) {
-      admission.failIntegrity(
-        "unsupported-configuration",
-        "Trust roots replay and release are unavailable.",
-      );
-      this.reject("unsupported-configuration", "Trust roots replay and release are unavailable.");
-    }
     if (seen && checked.roots) {
       if (
         checked.roots.result.verdict !== "pass" ||
-        !this.state.rootEvidence?.senders?.[msg.conversation]
+        (seen.responses.length > 0 && !this.state.rootEvidence?.senders?.[msg.conversation])
       )
         this.reject("source-unknown", "The saved reply needs a verified sender.");
       // The verified retry only reopens the outbound checks of the recorded response.
       this.admission = undefined;
       this.commitInbound({ ...this.state });
+      if (!seen.responses.length)
+        return this.result("duplicate", {
+          messageId: msg.id,
+          kind: msg.kind,
+          conversation: msg.conversation,
+          outbound: [],
+        });
     }
     if (seen) {
       const entries = seen.responses
@@ -12799,13 +12804,19 @@ export class AgentRuntime {
     );
   }
 
+  private withoutRecipientReview(intent: ActionIntent): ActionIntent {
+    if (!this.outboundRoots || !intent.parameters.recipientReview) return intent;
+    const { recipientReview: _review, ...parameters } = intent.parameters;
+    return { ...intent, parameters };
+  }
+
   private pendingEffectMatches(pending: PendingAction, plan: EffectPlan): boolean {
     const saved = this.state.effects[plan.key];
     return (
       !!saved &&
       saved.conversation === pending.conversation &&
       plan.intent.effectAdapter !== undefined &&
-      actionDigest(plan.intent) === pending.actionDigest &&
+      actionDigest(plan.intent) === actionDigest(this.withoutRecipientReview(pending.intent)) &&
       this.effectPlanMatches(plan, saved)
     );
   }
@@ -13947,13 +13958,13 @@ export class AgentRuntime {
       const approved = entry.approvedIntent;
       if (
         !entry.approval ||
-        (!entry.intent &&
-          (!approved ||
-            actionDigest(approved) !== entry.approval ||
-            approved.parameters.messageDigest !== entry.approvedMessage ||
-            approved.conversation !== entry.conversation ||
-            approved.recipient !== (message.to?.party ?? message.to?.actor) ||
-            !this.outboundRoots.matches(approved)))
+        !approved ||
+        approved.parameters.messageApproval !== true ||
+        actionDigest(approved) !== entry.approval ||
+        approved.parameters.messageDigest !== entry.approvedMessage ||
+        approved.conversation !== entry.conversation ||
+        approved.recipient !== (message.to?.party ?? message.to?.actor) ||
+        !this.outboundRoots.matches(approved)
       )
         return {
           reason: "approval-mismatch" as const,
@@ -13969,6 +13980,30 @@ export class AgentRuntime {
         };
     }
     if (this.outboundRoots) {
+      const review = entry.recipientApproval;
+      if (review) {
+        if (
+          !review.parameters.recipientReview ||
+          !this.outboundRoots.matches(review) ||
+          review.conversation !== entry.conversation ||
+          (review.parameters.messageApproval
+            ? review.parameters.messageDigest !== entry.approvedMessage
+            : !entry.intent ||
+              actionDigest(this.withoutRecipientReview(review)) !== actionDigest(entry.intent))
+        )
+          return {
+            reason: "approval-mismatch" as const,
+            detail: "The review of the recipient was for another release.",
+            recipient: true,
+            path: this.outboundRoots.current(),
+          };
+        if (this.currentOwnerAnswer(review, this.now(), true)?.decision !== "approve")
+          return {
+            reason: "approval-required" as const,
+            detail: REPLY_APPROVAL_ENDED,
+            check: "limits-approval" as const,
+          };
+      }
       const failure = this.outboundRoots.factFailure(
         message.evidence ?? [],
         entry.intent?.purpose ?? this.purposeOf(entry.conversation),
@@ -14163,7 +14198,10 @@ export class AgentRuntime {
       configuration: message.configuration,
       // Giving an identical saved reply again to the same recipient is the same release under the
       // same approval, while that approval has not ended (CORE-IN-2a, sst-ans.180).
-      ...(entry.approval ? { approved: true } : {}),
+      ...(entry.approval &&
+      (!this.outboundRoots || !entry.approvedIntent?.parameters.recipientReview)
+        ? { approved: true }
+        : {}),
       ...(entry.intent ? { intent: entry.intent } : {}),
       ...(entry.conditions ? { conditions: entry.conditions } : {}),
       ...(authored ? { authoredText: true, replyDigest: digestOf(message) } : {}),
@@ -15015,6 +15053,14 @@ export class AgentRuntime {
     changePhase = false,
     paymentBudget?: PaymentTaskBudget,
   ) {
+    const action = intent;
+    if (
+      continuation.type !== "release-message" &&
+      this.outboundRoots?.current()?.verdict === "ask-principal"
+    ) {
+      intent = this.outboundRoots.review(intent);
+      continuation = { ...continuation, recipientReview: true };
+    }
     const digest = actionDigest(intent);
     const releaseBinding = snapshotApprovalRelease(
       intent,
@@ -15038,12 +15084,13 @@ export class AgentRuntime {
       intent: copyData(intent),
       conversation: ownerId,
       continuation: copyData(continuation) as unknown as Json,
+      ...(this.recipientApproval && { recipientApproval: copyData(this.recipientApproval) }),
       releaseBinding,
       ...(prompt ? { prompt } : {}),
       ...(namedApproval ? { namedApproval } : {}),
       createdAt: this.now(),
     };
-    if (intentKey) this.setDomain(intentKey, intent as unknown as Json, ownerId);
+    if (intentKey) this.setDomain(intentKey, action as unknown as Json, ownerId);
     try {
       if (changePhase && conv) this.apply(conv, { type: "approval-pending", at: this.now() });
       this.recordRequest(digest, ownerId, this.unroutedApprovalRecord(namedApproval));
@@ -15753,7 +15800,35 @@ export class AgentRuntime {
               if (!payload) return this.unsupportedRoots();
               await this.prepareRecipient(conv, pending.intent, evidence, payload);
             }
-            this.outboundRoots!.approveChange();
+            const review = pending.intent.parameters.recipientReview;
+            if (
+              actionDigest(pending.intent) !== pending.actionDigest ||
+              !!review !== !!cont.recipientReview ||
+              (cont.type === "release-message" &&
+                pending.intent.parameters.messageApproval !== true)
+            )
+              return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+            if (review) this.outboundRoots!.approveChange(pending.intent);
+            else if (pending.recipientApproval) {
+              const prior = pending.recipientApproval;
+              const answer = this.currentOwnerAnswer(prior, this.now(), true);
+              const verified = answer && (await this.verifyOwnerApproval(answer.jws));
+              const action = cont.type === "release-message" ? cont.intent : pending.intent;
+              const matches = prior.parameters.messageApproval
+                ? prior.parameters.messageDigest === pending.intent.parameters.messageDigest
+                : action &&
+                  actionDigest(this.withoutRecipientReview(prior)) === actionDigest(action);
+              if (
+                !verified?.ok ||
+                verified.approval.actionDigest !== actionDigest(prior) ||
+                verified.approval.decision !== "approve" ||
+                !this.state.usedApprovals[verified.approval.id] ||
+                prior.conversation !== pending.conversation ||
+                !matches
+              )
+                return this.result("rejected", { reason: "approval-mismatch", outbound: [] });
+              this.outboundRoots!.approveChange(prior);
+            }
             const result = this.outboundRoots!.current();
             if (result?.verdict !== "pass") {
               const reason = result?.reason ?? "lookup-failed";
@@ -16093,17 +16168,25 @@ export class AgentRuntime {
     this.resuming = true;
     this.resumingDigest = a.actionDigest;
     const cont = pending.continuation as unknown as Continuation;
+    const action = this.withoutRecipientReview(pending.intent);
+    if (this.outboundRoots && a.decision === "approve") {
+      this.recipientApproval = cont.recipientReview ? pending.intent : pending.recipientApproval;
+      if (cont.recipientReview) {
+        this.useApproval(pending.intent, true);
+        this.resumingDigest = actionDigest(action);
+      }
+    }
     if (a.decision === "approve" && cont.type !== "release-message") {
       const carriedIntent =
         cont.type === "reply" && "intent" in cont.reply
           ? cont.reply.intent
           : cont.type === "message" || cont.type === "effect"
             ? cont.plan.intent
-            : pending.intent;
+            : action;
       if (
         !carriedIntent ||
         actionDigest(pending.intent) !== a.actionDigest ||
-        actionDigest(carriedIntent) !== a.actionDigest ||
+        actionDigest(carriedIntent) !== actionDigest(action) ||
         (cont.type === "effect" && !this.pendingEffectMatches(pending, cont.plan))
       ) {
         this.persist();
@@ -16256,9 +16339,9 @@ export class AgentRuntime {
                 Date.parse(mandate.mandate.validFrom) <= at &&
                 Date.parse(mandate.mandate.validUntil) > at
               : this.authorise(
-                  pending.intent,
+                  (this.outboundRoots && cont.intent) || pending.intent,
                   true,
-                  undefined,
+                  this.outboundRoots && cont.intent ? message.evidence : undefined,
                   undefined,
                   undefined,
                   "proposal",
@@ -16273,7 +16356,7 @@ export class AgentRuntime {
             detail: "the current mandate no longer permits this release",
           };
         // With no action stage, the message must not join a run that another evaluation left open.
-        if (cont.undecidedUse || messageOnly || recipientReview) this.outbound.beginMessageRun();
+        if (cont.undecidedUse || messageOnly) this.outbound.beginMessageRun();
         return undefined;
       };
       const refused = refusal();
@@ -16285,7 +16368,7 @@ export class AgentRuntime {
       const out = await this.emit(conv.id, message.kind, message.body, {
         resume: message,
         ...(cont.document ? { resumePacket: cont.document } : {}),
-        approved: true,
+        approved: !cont.recipientReview,
         held: { intent: pending.intent, refusal },
         ...(opens ? { opens } : {}),
         ...(cont.intent ? { intent: cont.intent } : {}),
@@ -18003,10 +18086,10 @@ export class AgentRuntime {
           ? {
               approval: actionDigest(opts.held.intent),
               approvedMessage: preparedDigest,
-              ...(this.outboundRoots &&
-                !opts.intent && { approvedIntent: copyData(opts.held.intent) }),
+              ...(this.outboundRoots && { approvedIntent: copyData(opts.held.intent) }),
             }
           : {}),
+        ...(this.recipientApproval && { recipientApproval: copyData(this.recipientApproval) }),
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
       const deliveryRecord = {
