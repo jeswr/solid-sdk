@@ -12,6 +12,7 @@ import type { JsonObject } from "../core/types.js";
 import type { ContextItem, GateMemory } from "../gates/common.js";
 import {
   claimTime,
+  distinctSubjects,
   evaluateDerivationTerms,
   fitnessOf,
   termsForForwarding,
@@ -535,7 +536,9 @@ export function evaluateRule(options: {
           purpose,
           at,
           admittedAt: i.admittedAt,
-          ...(!current && { count: unique.length }),
+          ...(current
+            ? { aggregateCount: distinctSubjects(unique.map((item) => item.subject)) }
+            : { count: unique.length }),
         },
         unique.length,
         options.configuration,

@@ -271,6 +271,8 @@ export interface AdmittedFact {
   readonly digest?: string;
   /** Exact compact statement admitted by the gate, when this fact was admitted directly. */
   readonly compactProofDigest?: string;
+  /** The admitted statement survives removal of its enclosing message. */
+  readonly compactProof?: string;
   readonly subject?: string;
   readonly method?: string;
   readonly asOf?: string;

@@ -3986,7 +3986,17 @@ it("checks the issuer and a holder with and without an elapsed limit", async () 
         },
         evidence,
       }).live;
-      const result = f.outbound.checkMessage(message);
+      const result = f.outbound.checkMessage(message, {
+        intent: {
+          action: "distribute",
+          operation: OP,
+          target: OP,
+          conversation: message.conversation,
+          recipient: "urn:test:peer",
+          purpose: marketing,
+          parameters: {},
+        },
+      });
       expect(result.outcome, JSON.stringify({ own, timed, reason: result.reason })).toBe(
         !own && timed ? "stop" : "go",
       );
@@ -4024,4 +4034,61 @@ it("allows approved unrelated prose but stops repetition of a held value", async
     );
   expect(send("Our office closes on Monday.").outcome).toBe("go");
   expect(send("The result is assessed.").outcome).toBe("stop");
+});
+
+// AUTHORED-BY Codex GPT-6.2 Sol
+it.each([
+  false,
+  true,
+])("checks the purpose and need for an issuer's own inform-duty statement, held=%s", async (held) => {
+  const f = await fixture();
+  Object.assign(f.gate, { configuration: odrl, purposes: { [marketing]: ["assessment"] } });
+  const terms = { policy: { ...base, obligations: [{ action: "inform" }] } };
+  const claim = { ...f.claim, terms };
+  const value = await signClaim(f.key, claim);
+  if (held)
+    expect((await messageAdmission(f, [value], {}, false, marketing, undefined, ISSUER)).ok).toBe(
+      true,
+    );
+  const message = MessageNode.toNode({
+    profile: PILOT_PROFILE,
+    configuration: CONFIG_ED25519,
+    id: "urn:test:forward",
+    conversation: "urn:test:conversation",
+    from: { actor: "urn:test:receiver-agent" },
+    to: { actor: "urn:test:peer" },
+    createdAt: AT,
+    expiresAt: day(1),
+    kind: "deliver",
+    body: {
+      ref: "urn:test:request",
+      operation: { id: OP, version: "1" },
+      basis: { kind: "represented" },
+      output: {},
+    },
+    evidence: [{ role: "credential", format: "jws-compact", value }],
+  }).live;
+  f.memory.rememberIdentifiers(message.conversation, [
+    OP,
+    message.id,
+    "urn:test:request",
+    "urn:test:peer",
+  ]);
+  const send = () => f.outbound.checkMessage(message);
+  if (held) {
+    expect(send()).toMatchObject({ outcome: "stop", reason: "missing-context" });
+    Object.assign(f.outbound["deps"], { conversationPurpose: () => marketing });
+    expect(send()).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
+  }
+  Object.assign(f.outbound["deps"], {
+    identity: { actor: "urn:test:receiver-agent", party: ISSUER },
+    conversationPurpose: () => undefined,
+  });
+  expect(send()).toMatchObject({ outcome: "stop", reason: "missing-context" });
+  Object.assign(f.outbound["deps"], { conversationPurpose: () => marketing });
+  Object.assign(f.gate, { purposes: { [marketing]: ["other"] } });
+  expect(send()).toMatchObject({ outcome: "stop", reason: "excessive-scope" });
+  Object.assign(f.gate, { purposes: { [marketing]: ["assessment"] } });
+  const result = send();
+  expect(result.outcome, result.reason).toBe("go");
 });

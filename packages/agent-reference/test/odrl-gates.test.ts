@@ -1,13 +1,14 @@
 // AUTHORED-BY Codex GPT-6
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
-import { digestOf } from "../src/core/canonical.js";
+import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { validateMessage } from "../src/core/schema.js";
 import { factProvenance, GateMemory, type ItemTerms } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import {
   acceptsOfferedTerms,
+  carriesDeletableItem,
   deletionDuties,
   evaluateDerivationTerms,
   evaluateItemTerms,
@@ -21,6 +22,7 @@ import {
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { recordEntryDataset, recordEntryFrom, recordGraphIri } from "../src/model/store/record.js";
+import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import { craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
@@ -36,7 +38,14 @@ import {
 } from "../src/wire/contexts.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
-import { controlsFixture, operation, principal, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  pausePoint,
+  principal,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 const ns = "https://answerableagents.org/ns/";
 const purpose = `${ns}purpose/marketing`;
@@ -138,6 +147,7 @@ async function release(
     label: "report",
     claimType: "report",
     ...factProvenance(source, []),
+    subject: principal.party,
     terms,
     admittedAt: at,
   });
@@ -210,8 +220,8 @@ async function release(
   });
   if (inputs) {
     const ids = [need.target];
-    if (inputs > 1) {
-      const id = "urn:test:second";
+    for (let i = 1; i < inputs; i++) {
+      const id = `urn:test:input:${i}`;
       ids.push(id);
       memory.facts.set(id, { ...memory.facts.get(need.target)!, id });
     }
@@ -1037,4 +1047,318 @@ it("replaces the deletion schedule only on an unattached source delivery", async
   rt.auditDuties();
   expect(rt["gateMemory"].facts.has(claim.id)).toBe(false);
   rt.close();
+});
+
+// AUTHORED-BY Codex GPT-6.2 Sol
+async function erasureFixture(
+  withApproval = false,
+  effects?: import("../src/runtime/agent.js").AgentRuntimeOptions["effects"],
+) {
+  const f = await controlsFixture(withApproval, !withApproval);
+  const bank = "urn:test:bank";
+  const key = await testKey("usage:bank");
+  f.cast.pinIssuer(principal.name, bank, key);
+  for (const source of [bank, sender.party])
+    f.cast.rule(principal.name, {
+      id: `urn:rule:${source}`,
+      version: "1",
+      source,
+      claimTypes: ["report"],
+      subjects: "any",
+    });
+  const options = {
+    effects,
+    gates: {
+      configuration: current,
+      taskId: "urn:test:shared-task",
+      purposes: { [purpose]: ["report"] },
+      reliance: {
+        id: "urn:reliance",
+        rules: [
+          {
+            id: "urn:rule:report",
+            claimType: "report",
+            methods: ["self-reported" as const],
+            maxAgeDays: 90,
+            text: "Report",
+          },
+        ],
+      },
+    },
+  };
+  const rt = await f.make(options);
+  const claim = (value: string, id = need.target, issuer = bank, days = 1) => ({
+    id,
+    issuer,
+    subject: sender.party,
+    claimType: "report",
+    method: "self-reported",
+    asOf: at,
+    value,
+    terms: {
+      policy: {
+        ...policy,
+        permissions: [use, share],
+        ...(days && {
+          obligations: [
+            { action: "delete", constraints: [{ ...duration, rightOperand: `P${days}D` }] },
+          ],
+        }),
+      },
+    },
+  });
+  const sign = (c: ReturnType<typeof claim>) =>
+    signClaim(c.issuer === bank ? key : f.peer.ownerKey, c);
+  const send = async (n: number, ...claims: ReturnType<typeof claim>[]) => {
+    const message = f.message(n);
+    const evidence = await Promise.all(
+      claims.map(async (c) => ({
+        role: "credential" as const,
+        format: "jws-compact" as const,
+        value: await sign(c),
+      })),
+    );
+    return rt.receive(
+      await craftSigned(f.peer, { ...message, body: { ...message.body, purpose }, evidence }),
+    );
+  };
+  return { f, rt, claim, sign, send, options };
+}
+
+it("erases only the due digest and keeps the other signed statement across restart", async () => {
+  const { f, rt, claim, send, sign, options } = await erasureFixture();
+  const own = required((await f.start(rt)).outbound[0]);
+  const evil = claim("DELETE", principal.actor, sender.party);
+  const survivor = claim("KEEP", "urn:test:other", undefined, 0);
+  survivor.subject = principal.actor;
+  const proof = await sign(survivor);
+  expect((await send(1, evil, survivor)).disposition).toBe("accepted");
+  const id = f.message(1).id;
+  const before = required(f.store.load().recordMessages[id]);
+  f.advance(86400000);
+  rt.auditDuties();
+  const state = f.store.load();
+  expect(state.recordMessages[id]).toMatchObject({
+    digest: before.digest,
+    direction: "in",
+    conversation: before.conversation,
+    kind: "invoke",
+  });
+  expect(state.recordMessages[id]?.jws).toBeUndefined();
+  expect(state.outbox[own.id]?.wire).toEqual(own.wire);
+  expect(state.recordMessages[own.id]).toBeDefined();
+  expect(JSON.stringify(state)).not.toContain("DELETE");
+  expect(JSON.stringify(state)).not.toContain(await sign(evil));
+  expect(rt["gateMemory"].facts.get(survivor.id)?.compactProof).toBe(proof);
+  expect(stateFromRdf(stateDataset(state)).recordMessages).toEqual(state.recordMessages);
+  rt.close();
+  const reopened = await f.make({
+    ...options,
+    handlers: [
+      {
+        ...f.handler,
+        onInvoke: () => ({
+          type: "deliver",
+          output: {},
+          evidence: [{ role: "credential", format: "jws-compact", value: proof }],
+        }),
+      },
+    ],
+  });
+  expect(reopened["gateMemory"].facts.get(survivor.id)).toMatchObject({
+    statement: survivor,
+    compactProof: proof,
+  });
+  const request = f.message(2);
+  const reply = await reopened.receive(
+    await craftSigned(f.peer, { ...request, body: { ...request.body, purpose } }),
+  );
+  expect(reply.outbound[0]?.message.evidence?.[0]?.value, reply.reason).toBe(proof);
+  expect(reopened["inbound"]["credentialBytes"].has(digestBytes(proof))).toBe(true);
+  reopened.close();
+});
+
+it("keeps independent deletion dates for two statements with one id", async () => {
+  const { f, rt, claim, send } = await erasureFixture();
+  const old = claim("FIRST");
+  const next = claim("SECOND", old.id, sender.party, 30);
+  await send(1, old);
+  await send(2, next);
+  expect(Object.values(f.store.load().duties.work).map((w) => w.itemDigests)).toEqual([
+    [digestOf(old)],
+    [digestOf(next)],
+  ]);
+  f.advance(86400000);
+  rt.auditDuties();
+  expect(JSON.stringify(f.store.load())).not.toContain("FIRST");
+  expect(rt["gateMemory"].facts.get(old.id)?.statement).toEqual(next);
+  f.advance(29 * 86400000);
+  rt.auditDuties();
+  expect(rt["gateMemory"].facts.has(next.id)).toBe(false);
+  expect(JSON.stringify(f.store.load())).not.toContain("SECOND");
+});
+
+it("resolves an id to all its held versions and leaves a statement that names it", async () => {
+  const { f, rt, claim, send } = await erasureFixture();
+  const old = claim("FIRST");
+  const next = claim("SECOND", old.id, sender.party);
+  const other = claim("THIRD", "urn:test:other", undefined, 0);
+  other.subject = old.id;
+  await send(1, old, other);
+  await send(2, next);
+  rt["erasePayloads"](new Set([old.id]));
+  rt["persist"]();
+  expect(rt["gateMemory"].facts.get(other.id)?.statement).toEqual(other);
+  expect(JSON.stringify(f.store.load().contextItems)).not.toMatch(/FIRST|SECOND/);
+});
+
+it("drops a question that holds the deleted input", async () => {
+  const { f, rt, claim, send } = await erasureFixture(true);
+  const input = claim("HELD");
+  expect((await send(1, input)).disposition).toBe("pending-approval");
+  expect(rt.pendingApprovals()).toHaveLength(1);
+  f.advance(86400000);
+  rt.auditDuties();
+  expect(rt.pendingApprovals()).toEqual([]);
+  expect(JSON.stringify(f.store.load())).not.toContain("HELD");
+});
+
+it("finishes an effect on its full input before an audit erases it", async () => {
+  const pause = pausePoint();
+  const id = "urn:test:effect";
+  const execute = vi.fn(async () => {
+    await pause.here();
+    expect(rt["gateMemory"].facts.get(input.id)?.statement).toEqual(input);
+    return { conclusion: "completed" as const, observed: {} };
+  });
+  const { f, rt, claim, send } = await erasureFixture(false, [{ id, execute, reconcile: execute }]);
+  const input = claim("IN-FLIGHT");
+  await send(1, input);
+  const action = rt.runTask({
+    taskId: id,
+    kind: "example",
+    plan: {
+      adapter: id,
+      key: id,
+      activityType: "example",
+      params: { input },
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: operation.id,
+        conversation: id,
+        parameters: {},
+      },
+    },
+  });
+  await Promise.race([
+    pause.during(async () => {
+      f.advance(86400000);
+      rt.auditDuties();
+    }),
+    action.then((result) => {
+      if (!execute.mock.calls.length) throw new Error(JSON.stringify(result.decisions));
+    }),
+  ]);
+  expect((await action).effect?.conclusion).toBe("completed");
+  expect(execute).toHaveBeenCalledOnce();
+  expect(rt["gateMemory"].facts.has(input.id)).toBe(false);
+  expect(JSON.stringify(f.store.load())).not.toContain("IN-FLIGHT");
+});
+
+it("counts one subject for ten inputs regardless of a declared group size", async () => {
+  const terms: ItemTerms = {
+    policy: {
+      ...policy,
+      permissions: [
+        share,
+        {
+          type: "permission",
+          action: "aggregate",
+          constraints: [{ leftOperand: "count", operator: "gteq", rightOperand: 2 }],
+        },
+      ],
+    },
+  };
+  expect(await release(current, sender.party, terms, false, 10)).toBe(false);
+});
+
+it("checks attached and inherited deletion duties only for 0.2 agreement proofs", async () => {
+  const { f, message, claim, item } = await evidenceFixture();
+  const value = await signClaim(f.peer.ownerKey, { ...claim, terms: { policy } });
+  for (const terms of [
+    attached,
+    { policy, inherited: [{ target: need.target, terms: limited }] },
+  ]) {
+    const evidence = { ...item, value, terms };
+    for (const kind of ["propose", "accept"] as const) {
+      const proof = {
+        ...message,
+        kind,
+        evidence: [evidence],
+      } as unknown as import("../src/core/types.js").AnyMessage;
+      expect(carriesDeletableItem(proof, current)).toBe(true);
+      expect(carriesDeletableItem(proof, BASELINE)).toBe(false);
+    }
+  }
+  expect(carriesDeletableItem(message, current)).toBe(false);
+});
+
+it("uses the purpose of this request, even with an earlier admission in the same task", async () => {
+  const { f, rt, claim, send, sign, options } = await erasureFixture();
+  const input = claim("REPLY", need.target, undefined, 0);
+  await send(1, input);
+  const value = await sign(input);
+  const handler: import("../src/runtime/operations.js").OperationHandler = {
+    ...f.handler,
+    onInvoke: () => ({
+      type: "deliver",
+      output: {},
+      evidence: [{ role: "credential", format: "jws-compact", value }],
+    }),
+  };
+  rt.close();
+  const receiver = await f.make({
+    gates: { ...options.gates, taskId: "urn:test:shared-task" },
+    handlers: [handler],
+  });
+  const missing = await receiver.receive(await f.signed(2));
+  expect(missing).toMatchObject({ reason: "missing-context", outbound: [] });
+  const declared = f.message(3);
+  const reply = await receiver.receive(
+    await craftSigned(f.peer, { ...declared, body: { ...declared.body, purpose } }),
+  );
+  expect(reply.outbound[0]?.message.evidence?.[0]?.value, reply.reason).toBe(value);
+});
+
+it("keeps the 0.1 id-based deletion of a statement that names the requested item", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make();
+  const held = (id: string, subject: string) => {
+    const statement = { id, subject, issuer: sender.party, claimType: "report", value: 1 };
+    rt["gateMemory"].facts.set(id, {
+      id,
+      subject,
+      source: sender.party,
+      label: "Report",
+      claimType: "report",
+      statement,
+      digest: digestOf(statement),
+    });
+    rt["gateMemory"].enter("urn:task", {
+      id,
+      subject,
+      source: sender.party,
+      label: "Report",
+      claimType: "report",
+      statement,
+      digest: digestOf(statement),
+      kind: "statement",
+      accepted: true,
+    });
+  };
+  held("urn:test:item", sender.party);
+  held("urn:test:names-it", "urn:test:item");
+  rt["erasePayloads"](new Set(["urn:test:item"]));
+  expect(rt["gateMemory"].facts.size).toBe(0);
 });

@@ -31,6 +31,7 @@ import {
 } from "../derive/rules.js";
 import { type ContextItem, GateMemory, type ItemTerms } from "../gates/common.js";
 import { acceptsOfferedTerms, evaluateItemTerms, unsupportedTerms } from "../gates/quality.js";
+import { type NativePolicy, policyDataset, policyFromStore } from "../model/store/policy.js";
 import { randomUUID } from "../platform/index.js";
 import type { RuntimeState, StateStore } from "../store/state.js";
 import { profileVersion } from "../suites/registry.js";
@@ -992,16 +993,6 @@ export class LocalDatasetHolder {
           verdict.reason === "missing-context"
         )
           continue;
-        // The consent authorizes the named rule. A derive-only consent needs no
-        // additional grant, but a restriction on aggregation still applies.
-        if (
-          action === "aggregate" &&
-          verdict.reason === "indeterminate-policy" &&
-          !consent.terms.policy.permissions?.some(
-            (rule) => rule.action === "aggregate" || rule.action === "use",
-          )
-        )
-          continue;
         if (verdict.verdict !== "pass")
           return (verdict.reason ?? "terms-not-acceptable") as ReasonCode;
       }
@@ -1580,7 +1571,10 @@ export class LocalDatasetHolder {
       derivation.queryGrant = digestOf(g);
       derivation.query = count;
       if (g.type === "SubjectQueryGrant") derivation.subjectConsent = digestBytes(g.consent);
-      statement.terms = (consent?.terms ?? inputTerms) as unknown as JsonObject;
+      statement.terms = (consent &&
+      profileVersion(this.options.configuration, "usage-control") === "0.2"
+        ? answerTerms(consent)
+        : (consent?.terms ?? inputTerms)) as unknown as JsonObject;
       release("evidence");
       const answer = await signStatement(this.options.key, TYP.statement, statement);
       // Signing yields to other queries. Recheck and record against one snapshot before replying.
@@ -1612,9 +1606,12 @@ export class LocalDatasetHolder {
           g.type === "SubjectQueryGrant" &&
           profileVersion(this.options.configuration, "usage-control") === "0.2"
         ) {
-          const inputs = new Set(coverage.leaves.flatMap(({ records }) => records.map(atomKey)))
-            .size;
           for (const c of [consent, ...checked.charged.map((entry) => entry.consent)]) {
+            const inputs = new Set(
+              coverage.leaves.flatMap(({ records }) =>
+                records.filter((record) => record.person === c.subject).map(atomKey),
+              ),
+            ).size;
             const failure = this.consentFailure(c, g, inputs);
             if (failure) return required(release("data-terms", failure));
           }
@@ -1695,6 +1692,39 @@ export function presentedSubjectGrant(request: DatasetRequest) {
     grant: digestOf(grant),
     consent: digestBytes(grant.consent),
   };
+}
+
+/** Consent counts constrain the holder's releases, never the reader's use. */
+function answerTerms({ terms, reader, purpose, validUntil, subject }: SubjectQueryConsent) {
+  const { policy } = terms;
+  const withoutCount = <T extends { constraints?: { leftOperand: string }[] }>(rule: T) =>
+    rule.constraints?.some((c) => c.leftOperand === "count")
+      ? { ...rule, constraints: rule.constraints.filter((c) => c.leftOperand !== "count") }
+      : rule;
+  const permissions = policy.permissions ?? [];
+  const output = {
+    ...policy,
+    ...(policy.prohibitions && { prohibitions: policy.prohibitions.map(withoutCount) }),
+    ...(policy.obligations && { obligations: policy.obligations.map(withoutCount) }),
+  };
+  if (permissions.some((rule) => rule.action === "use"))
+    return { policy: { ...output, permissions: permissions.map(withoutCount) } };
+  const grant: NativePolicy = {
+    id: policy.id,
+    assignee: reader.party,
+    assigner: subject,
+    permissions: [
+      {
+        type: "permission",
+        action: "use",
+        constraints: [
+          { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
+          { leftOperand: "dateTime", operator: "lteq", rightOperand: validUntil },
+        ],
+      },
+    ],
+  };
+  return { policy: { ...output, ...policyFromStore(policyDataset(grant), grant.id) } };
 }
 
 function acceptsConsentTerms(

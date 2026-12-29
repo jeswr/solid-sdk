@@ -169,6 +169,8 @@ import {
   verifiedPaymentPayee,
 } from "./payment.js";
 import {
+  carriesDeletableItem,
+  distinctSubjects,
   evaluateDerivationTerms,
   evaluateItemTerms,
   fitnessOf,
@@ -301,7 +303,7 @@ export interface OutboundDeps {
   readonly isReplyTo: (conversation: Iri, party: Iri) => boolean;
   /** The offered terms with this digest, as received in this agent's conversations. */
   readonly offerTerms: (termsDigest: string) => JsonObject | undefined;
-  readonly conversationPurpose?: (conversation: Iri) => Iri | undefined;
+  readonly conversationPurpose?: (conversation: Iri, replyTo?: Iri) => Iri | undefined;
   /** The operation that a conversation is about. An action in it can be another operation. */
   readonly conversationOperation?: (conversation: Iri) => Iri | undefined;
   readonly conversationRetentionDays?: (conversation: Iri) => number | undefined;
@@ -613,7 +615,10 @@ export class OutboundGate {
   checkRecipientBinding(message: AnyMessage, intended: Iri | undefined) {
     const released = releasePurpose(
       intended,
-      this.deps.conversationPurpose?.(message.conversation),
+      this.deps.conversationPurpose?.(
+        message.conversation,
+        message.kind === "deliver" ? message.body.ref : undefined,
+      ),
       declaredPurpose(message.body as unknown as JsonObject),
     );
     return this.recipientKeyMissing(message, released.ok ? released.purpose : undefined)
@@ -1179,6 +1184,9 @@ export class OutboundGate {
         return false;
       }
     }
+    const aggregateCount = distinctSubjects(
+      input.inputs.map((id) => this.deps.memory.facts.get(id)?.subject),
+    );
     for (const id of input.inputs) {
       const item = this.deps.memory.facts.get(id);
       for (const action of ["use", "distribute"] as const) {
@@ -1194,6 +1202,7 @@ export class OutboundGate {
           purpose: input.purpose,
           recipient: input.recipient,
           minimumGroup: input.minimumGroup,
+          aggregateCount,
           at: this.deps.now(),
         };
         const t =
@@ -1723,12 +1732,6 @@ export class OutboundGate {
       }
       const fact =
         typeof payload.id === "string" ? this.deps.memory.facts.get(payload.id) : undefined;
-      if (
-        fact &&
-        profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2" &&
-        this.isIssuer(payload)
-      )
-        continue;
       if (fact) out.push(fact.label);
       else if (party && payload.subject === party) out.push(idWords(String(payload.claimType)));
     }
@@ -4359,36 +4362,40 @@ export class OutboundGate {
     const requests = access ? accessRequests.safeParse(p.access).data : undefined;
     const ruledItems = p.evidence.map((id) => {
       const fact = this.disclosedFact(intent, String(id));
-      const terms: ItemTerms | undefined = fact?.terms;
+      const issuer = current && fact?.statement && this.isIssuer(fact.statement);
+      const terms: ItemTerms | undefined = issuer ? undefined : fact?.terms;
       let recipientBlock: Resolution | undefined;
-      const t = evaluateItemTerms(
-        terms,
-        {
-          admittedAt: fact?.admittedAt,
-          forwarding:
-            !release?.carried?.has(String(id)) && !requests?.some((request) => request.item === id),
-          name: this.deps.gate.name,
-          agent: this.deps.identity.actor,
-          party: this.deps.identity.party,
-          knownParty: this.knownParty,
-          action: "distribute",
-          target: String(id),
-          ...(scope.purpose ? { purpose: scope.purpose } : {}),
-          ...(scope.recipient ? { recipient: scope.recipient } : {}),
-          ...(typeof p.retentionDays === "number" &&
-          !requests?.some((request) => request.item === id)
-            ? { retentionDays: p.retentionDays }
-            : {}),
-          at: this.deps.now(),
-          recipientAllowed: (role) => {
-            const resolution = this.recipientRole(scope.recipient, role);
-            if (resolution?.outcome === "blocked") recipientBlock = resolution;
-            return resolution?.outcome === "accepted";
-          },
-        },
-        undefined,
-        activeConfiguration(this.deps.gate),
-      );
+      const t: TermsVerdict = issuer
+        ? { verdict: "pass", text: "The issuer's terms apply to the recipient." }
+        : evaluateItemTerms(
+            terms,
+            {
+              admittedAt: fact?.admittedAt,
+              forwarding:
+                !release?.carried?.has(String(id)) &&
+                !requests?.some((request) => request.item === id),
+              name: this.deps.gate.name,
+              agent: this.deps.identity.actor,
+              party: this.deps.identity.party,
+              knownParty: this.knownParty,
+              action: "distribute",
+              target: String(id),
+              ...(scope.purpose ? { purpose: scope.purpose } : {}),
+              ...(scope.recipient ? { recipient: scope.recipient } : {}),
+              ...(typeof p.retentionDays === "number" &&
+              !requests?.some((request) => request.item === id)
+                ? { retentionDays: p.retentionDays }
+                : {}),
+              at: this.deps.now(),
+              recipientAllowed: (role) => {
+                const resolution = this.recipientRole(scope.recipient, role);
+                if (resolution?.outcome === "blocked") recipientBlock = resolution;
+                return resolution?.outcome === "accepted";
+              },
+            },
+            undefined,
+            activeConfiguration(this.deps.gate),
+          );
       return { id: String(id), fact, terms, t, recipientBlock };
     });
     const allRulesPermit = ruledItems.every(({ t }) => t.verdict === "pass");
@@ -4674,47 +4681,6 @@ export class OutboundGate {
     );
   }
 
-  /** A reply with no action of its own can use the purpose established by its
-   * task only when all the carried statements have that same admission. */
-  private admittedReplyPurpose(message: AnyMessage, intent?: ActionIntent) {
-    if (
-      intent ||
-      message.kind !== "deliver" ||
-      !message.evidence?.length ||
-      profileVersion(activeConfiguration(this.deps.gate), "usage-control") !== "0.2"
-    )
-      return;
-    const context = this.deps.memory.context(this.deps.gate.taskId ?? message.conversation);
-    let purpose: string | undefined;
-    for (const item of message.evidence) {
-      if (!isClaimEvidence(item)) continue;
-      let claim: JsonObject;
-      try {
-        claim = unverifiedEvidenceClaim(item);
-      } catch {
-        return;
-      }
-      const digest = digestOf(claim);
-      const fact = this.deps.memory.facts.get(String(claim.id ?? digest));
-      if (this.isIssuer(claim)) continue;
-      if (
-        !fact?.admittedPurpose ||
-        fact.digest !== digest ||
-        (purpose && purpose !== fact.admittedPurpose) ||
-        !context.some(
-          (i) =>
-            i.accepted &&
-            i.id === fact.id &&
-            i.digest === digest &&
-            i.admittedPurpose === fact.admittedPurpose,
-        )
-      )
-        return;
-      purpose = fact.admittedPurpose;
-    }
-    return purpose;
-  }
-
   private checkMessageRelease(
     message: AnyMessage,
     opts: {
@@ -4771,12 +4737,13 @@ export class OutboundGate {
     const body = message.body as unknown as JsonObject;
     const released = releasePurpose(
       opts.intent?.purpose,
-      this.deps.conversationPurpose?.(envelope.conversationId),
+      this.deps.conversationPurpose?.(
+        envelope.conversationId,
+        message.kind === "deliver" ? message.body.ref : undefined,
+      ),
       declaredPurpose(body),
     );
-    const purpose = released.ok
-      ? (released.purpose ?? this.admittedReplyPurpose(message, opts.intent))
-      : undefined;
+    const purpose = released.ok ? released.purpose : undefined;
     const retentionDays =
       typeof opts.intent?.parameters.retentionDays === "number"
         ? opts.intent.parameters.retentionDays
@@ -5194,6 +5161,14 @@ export class OutboundGate {
         return finish("stop", "excessive-scope");
       }
     }
+    if (carriesDeletableItem(message, activeConfiguration(this.deps.gate))) {
+      const text = "The proof of an agreement cannot carry a statement due for deletion.";
+      this.verdict(verdicts, digest, "data-terms", "fail", text, {
+        reason: "terms-not-acceptable",
+      });
+      this.decide("stop", text, "terms-not-acceptable");
+      return finish("stop", "terms-not-acceptable");
+    }
     if (
       !opts.intent &&
       !opts.approver &&
@@ -5367,11 +5342,11 @@ export class OutboundGate {
             return finish("stop", "terms-not-acceptable");
           }
         }
-        if (claim.terms) {
+        if (claim.terms && !own) {
           const checked = evaluateItemTerms(
             claim.terms as unknown as ItemTerms,
             {
-              admittedAt: own ? this.deps.now() : fact?.admittedAt,
+              admittedAt: fact?.admittedAt,
               forwarding: !isClaimEvidence(evidence),
               name: this.deps.gate.name,
               agent: this.deps.identity.actor,
@@ -5406,17 +5381,6 @@ export class OutboundGate {
             );
             return finish("stop", "terms-not-acceptable");
           }
-          if (
-            own &&
-            checked.verdict !== "pass" &&
-            !(opts.intent && fact && checked.verdict === "indeterminate")
-          ) {
-            this.verdict(verdicts, digest, "data-terms", checked.verdict, checked.text, {
-              reason: checked.reason,
-            });
-            this.decide("stop", checked.text, checked.reason);
-            return finish("stop", checked.reason);
-          }
           if (checked.verdict === "indeterminate" && !current) {
             this.verdict(verdicts, digest, "data-terms", checked.verdict, checked.text, {
               reason: checked.reason,
@@ -5449,13 +5413,30 @@ export class OutboundGate {
           this.stopEvidence(digest);
           return finish("stop", "evidence-invalid");
         }
-        if (fact && (!own || opts.intent)) {
-          const block = this.relyOnRetainedAuthorities(factAuthorities(fact), this.deps.now());
+        if (fact?.digest && fact.digest !== digestOf(claim)) {
+          this.verdict(
+            verdicts,
+            digest,
+            "evidence",
+            "fail",
+            "The outgoing statement differs from the one admitted under this identifier.",
+            { reason: "evidence-invalid" },
+          );
+          this.decide(
+            "stop",
+            "A fact's identifier cannot substitute for its admitted bytes.",
+            "evidence-invalid",
+          );
+          return finish("stop", "evidence-invalid");
+        }
+        if (fact || own) {
+          const block =
+            fact && this.relyOnRetainedAuthorities(factAuthorities(fact), this.deps.now());
           if (block) return finish("stop", this.refuseRetainedSource(verdicts, digest, block));
           const needed = purpose ? purposes?.[purpose] : undefined;
           const reason = !needed
             ? "missing-context"
-            : !needed.includes(fact.claimType)
+            : !needed.includes(fact?.claimType ?? String(claim.claimType))
               ? "excessive-scope"
               : undefined;
           this.verdict(
@@ -5470,6 +5451,7 @@ export class OutboundGate {
             this.decide("stop", "The credential is not necessary for this purpose.", reason);
             return finish("stop", reason);
           }
+          if (!fact || own) continue;
           const release: { approved: boolean; asked?: boolean; carried: ReadonlySet<string> } = {
             carried: new Set([fact.id]),
             approved:
@@ -5503,22 +5485,6 @@ export class OutboundGate {
             this.decide("stop", "The actual credential's terms prohibit release.", blocked);
             return finish("stop", blocked);
           }
-        }
-        if (fact?.digest && fact.digest !== digestOf(claim)) {
-          this.verdict(
-            verdicts,
-            digest,
-            "evidence",
-            "fail",
-            "The outgoing statement differs from the one admitted under this identifier.",
-            { reason: "evidence-invalid" },
-          );
-          this.decide(
-            "stop",
-            "A fact's identifier cannot substitute for its admitted bytes.",
-            "evidence-invalid",
-          );
-          return finish("stop", "evidence-invalid");
         }
       } catch {
         this.verdict(
@@ -5808,7 +5774,10 @@ export class OutboundGate {
     }
     if (askAboutText) askReason ??= "context-not-clear";
     // Actual relayed statements are checked even when the core supplied no action intent.
-    const carried = this.principalDataIn(message);
+    const carried =
+      profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2"
+        ? []
+        : this.principalDataIn(message);
     const ids = (message.evidence ?? [])
       .filter((e) => e.role === "credential")
       .map((e) => {

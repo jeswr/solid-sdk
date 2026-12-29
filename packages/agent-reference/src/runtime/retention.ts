@@ -71,7 +71,12 @@ function settled(e: RuntimeState["effects"][string]): boolean {
 export function protectedConversations(
   state: RuntimeState,
   now: number,
-  opts: { trackHandOff: boolean; maxClockSkewMs: number; protectedAgreements?: ReadonlySet<Iri> },
+  opts: {
+    trackHandOff: boolean;
+    maxClockSkewMs: number;
+    protectedAgreements?: ReadonlySet<Iri>;
+    acceptedOffers?: ReadonlySet<Iri>;
+  },
 ): Set<Iri> {
   const keep = new Set<Iri>(opts.protectedAgreements);
   for (const c of Object.values(state.conversations)) if (!isTerminal(c.phase)) keep.add(c.id);
@@ -89,7 +94,7 @@ export function protectedConversations(
   for (const p of Object.values(state.pending)) keep.add(p.conversation);
   for (const [id, s] of Object.entries(state.seen)) {
     if (
-      !s.commitmentReply &&
+      !opts.acceptedOffers?.has(id) &&
       !state.recordMessages[id]?.acceptanceReceipt &&
       s.conversation &&
       Date.parse(s.expiresAt) + opts.maxClockSkewMs >= now
@@ -97,7 +102,9 @@ export function protectedConversations(
       keep.add(s.conversation);
   }
   if (opts.trackHandOff) {
-    const answeredOffers = new Set(Object.values(state.seen).map((s) => s.commitmentOffer));
+    const answeredOffers = new Set(
+      Object.keys(state.recordMessages).filter((id) => state.recordMessages[id]?.settledAccept),
+    );
     for (const o of Object.values(state.outbox))
       if (!o.handedOff && !o.namedApproval && !answeredOffers.has(o.id)) keep.add(o.conversation);
   }
@@ -116,7 +123,12 @@ export function compactState(
   state: RuntimeState,
   at: string,
   policy: RetentionPolicy,
-  opts: { trackHandOff: boolean; maxClockSkewMs: number; protectedAgreements?: ReadonlySet<Iri> },
+  opts: {
+    trackHandOff: boolean;
+    maxClockSkewMs: number;
+    protectedAgreements?: ReadonlySet<Iri>;
+    acceptedOffers?: ReadonlySet<Iri>;
+  },
 ): CompactionReport {
   const now = Date.parse(at);
   const keep = protectedConversations(state, now, opts);
@@ -142,7 +154,7 @@ export function compactState(
   for (const id of remove) {
     delete state.conversations[id];
   }
-  const replies = new Set(Object.values(state.seen).map((s) => s.commitmentReply));
+  const replies = new Set(Object.values(state.recordMessages).map((s) => s.answer));
   for (const [id, o] of Object.entries(state.outbox)) {
     const t = state.transmissions[id];
     const expiredApprovalRequest =

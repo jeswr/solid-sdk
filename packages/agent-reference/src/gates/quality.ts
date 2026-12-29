@@ -9,7 +9,7 @@
 import { z } from "zod";
 import { digestOf } from "../core/canonical.js";
 import { instantBefore, instantClockTick, instantNanoseconds } from "../core/schema.js";
-import type { Iri } from "../core/types.js";
+import type { AnyMessage, Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import {
   checkRetention,
@@ -27,6 +27,7 @@ import {
   referenceReadUnrestricted,
   solidOdrlEngine,
 } from "../mechanisms/policy-engine.js";
+import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
 import type { QualityInput, StatementQualityNode } from "../model/quality.js";
 import { type Configuration, profileVersion } from "../suites/registry.js";
 import type { Namer } from "../trace/packet.js";
@@ -432,6 +433,38 @@ export function copyTerms(target: string, signed: ItemTerms, deleteBy: string): 
   });
 }
 
+/** A signed agreement must remain available in full for its entire life. */
+export function carriesDeletableItem(message: AnyMessage, configuration?: Configuration) {
+  if (
+    (message.kind !== "propose" && message.kind !== "accept") ||
+    profileVersion(configuration, "usage-control") !== "0.2"
+  )
+    return false;
+  function deletes(value: unknown, target: string): boolean {
+    if (!termsShape.safeParse(value).success) return false;
+    const terms = value as ItemTerms;
+    const { policy } = terms;
+    return (
+      terms.deleteWithinDays !== undefined ||
+      [
+        ...(policy.obligations ?? []),
+        ...(policy.permissions?.flatMap((rule) => rule.duties ?? []) ?? []),
+      ].some((duty) => duty.action === "delete" && (!duty.target || duty.target === target)) ||
+      !!terms.inherited?.some((input) => input && deletes(input.terms, input.target))
+    );
+  }
+  return message.evidence?.some((item) => {
+    if (!isClaimEvidence(item)) return false;
+    try {
+      const claim = unverifiedEvidenceClaim(item);
+      const target = String(claim.id ?? digestOf(claim));
+      return deletes(claim.terms, target) || deletes(item.terms, target);
+    } catch {
+      return false; // The evidence check handles unreadable statements.
+    }
+  });
+}
+
 /** Inherited terms address their original target but bind the resulting item too. */
 export function* deletionDuties(
   terms: ItemTerms,
@@ -533,9 +566,8 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
     ...need,
     admittedAt: need.admittedAt ?? "",
     count: need.count,
-    ...(need.aggregateCount !== undefined || need.minimumGroup !== undefined
-      ? { aggregateCount: need.aggregateCount ?? need.minimumGroup }
-      : {}),
+    ...(!("aggregateCount" in need) &&
+      need.minimumGroup !== undefined && { aggregateCount: need.minimumGroup }),
   };
   const { policy, inherited } = terms;
   const decision = evaluateTerms(policy, use, vocabulary);
@@ -660,6 +692,12 @@ function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabul
   );
 }
 
+/** A group size or a row count cannot establish how many people contributed. */
+export function distinctSubjects(subjects: readonly (string | undefined)[]) {
+  if (subjects.some((subject) => !subject || subject === "unknown")) return undefined;
+  return new Set(subjects).size;
+}
+
 /** DER-22 checks the actions on each input before checking onward distribution. */
 export function evaluateDerivationTerms(
   terms: ItemTerms | undefined,
@@ -673,7 +711,7 @@ export function evaluateDerivationTerms(
   if (inputs <= 1 || derive.verdict === "fail") return derive;
   const aggregate = evaluateItemTerms(
     terms,
-    { ...need, aggregateCount: need.minimumGroup ?? inputs, action: "aggregate" },
+    { aggregateCount: inputs, ...need, action: "aggregate" },
     undefined,
     configuration,
   );

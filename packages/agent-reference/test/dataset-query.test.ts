@@ -27,6 +27,7 @@ import { loadCase, loadScenario, readCaseGraph } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { GateMemory } from "../src/gates/common.js";
 import { InboundGate } from "../src/gates/inbound.js";
+import { evaluateItemTerms } from "../src/gates/quality.js";
 import {
   DatasetHolderState,
   type DatasetRow,
@@ -3329,7 +3330,22 @@ it.each([
   const consent = await f.consent({
     purpose,
     maxAnswers: 2,
-    terms: { policy: { ...terms.policy, permissions: [permission] } },
+    terms: {
+      policy: {
+        ...terms.policy,
+        permissions:
+          action === "derive"
+            ? [
+                permission,
+                {
+                  type: "permission",
+                  action: "aggregate",
+                  constraints: [permission.constraints[0]],
+                },
+              ]
+            : [permission],
+      },
+    },
   });
   const grant = await service.issueSubjectGrant(
     await f.declaration({ purpose, consent, relatedQueryCap: 2 }),
@@ -3382,4 +3398,70 @@ it.each([
   await expect(
     service.issueSubjectGrant(await f.declaration({ purpose, consent })),
   ).rejects.toThrow("consent is not accepted");
+});
+
+// AUTHORED-BY Codex GPT-6.2 Sol
+it("requires aggregate permission and gives the reader a count-free, purpose-bound answer", async () => {
+  const base = await subjectFixture();
+  const row = required(base.options.rows.find((entry) => entry.person === person(0)));
+  const f = await subjectFixture(
+    undefined,
+    Array.from({ length: 10 }, () => structuredClone(row)),
+  );
+  const purpose = "https://answerableagents.org/ns/purpose/marketing";
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const service = new LocalDatasetHolder({ ...f.options, configuration });
+  const permission = (action: string) => ({
+    type: "permission",
+    action,
+    constraints: [
+      { leftOperand: "purpose", operator: "eq", rightOperand: purpose },
+      { leftOperand: "count", operator: "eq", rightOperand: action === "aggregate" ? 10 : 1 },
+    ],
+  });
+  const issue = async (actions: string[]) =>
+    service.issueSubjectGrant(
+      await f.declaration({
+        purpose,
+        consent: await f.consent({
+          purpose,
+          terms: { policy: { ...terms.policy, permissions: actions.map(permission) } },
+        }),
+      }),
+    );
+  await expect(issue(["derive"])).rejects.toThrow("consent is not accepted");
+  const grant = await issue(["derive", "aggregate"]);
+  const answer = await f.query({ grant, purpose }, service);
+  if (!answer.ok) throw new Error("No answer");
+  const statement = payload(answer.jws);
+  expect(statement.terms.policy.permissions).toMatchObject([
+    {
+      action: "use",
+      constraints: [
+        { leftOperand: "purpose", rightOperand: purpose },
+        { leftOperand: "dateTime", rightOperand: expiry },
+      ],
+    },
+  ]);
+  expect(JSON.stringify(statement.terms)).not.toContain("count");
+  const use = {
+    agent: "urn:reader:actor",
+    party: "urn:reader",
+    action: "use" as const,
+    target: statement.id,
+    purpose,
+    at: f.options.now(),
+  };
+  const check = (need: Parameters<typeof evaluateItemTerms>[1]) =>
+    evaluateItemTerms(statement.terms, need, undefined, configuration).verdict;
+  expect(check(use)).toBe("pass");
+  expect(check({ ...use, party: "urn:other" })).not.toBe("pass");
+  expect(check({ ...use, at: "2027-01-01T00:00:00Z" })).not.toBe("pass");
+  expect(check({ ...use, action: "distribute", recipient: "urn:other" })).not.toBe("pass");
 });

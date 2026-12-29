@@ -45,6 +45,7 @@ const factFields = {
   authorities: field("strings", "supportingAuthorities", true),
   provenanceVersion: field("integer", "provenanceVersion", true),
   digest: field("text", "digest", true),
+  compactProof: exact("compactProof", "compactProofBytesDigest", true),
   compactProofDigest: field("text", "compactProofDigest", true),
   subject: field("value", "subject", true),
   method: field("value", "method", true),

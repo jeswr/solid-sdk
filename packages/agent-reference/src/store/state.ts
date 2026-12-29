@@ -68,11 +68,6 @@ import type { TransmissionRecord } from "../runtime/transmission.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
-  /** The offer whose presence in the record requires this final answer. */
-  readonly commitmentOffer?: Iri;
-  /** Older snapshots used a time window. */
-  readonly commitmentUntil?: number;
-  readonly commitmentReply?: Iri;
   /** The profile selection that governed this delivery, fixed across restarts. */
   readonly usageControl?: {
     readonly configuration: string;
@@ -288,13 +283,25 @@ export interface RuntimeState {
       direction: "in" | "out";
       conversation: string;
       digest: string;
-      jws: string;
+      /** A deletion leaves only the message metadata and proof digest. */
+      jws?: string;
+      proofDigest?: string;
+      kind?: string;
       /** Local recording time and digest of the original envelope bytes. */
       recordedAt?: string;
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
       /** A verified answer to an acceptance, even after the conversation is compacted. */
+      /** The first final decision on this offer, checkpointed before release. */
+      settledAccept?: Iri;
+      settledDigest?: string;
+      settledWire?: string;
+      settledConfiguration?: string;
+      settledUsage?: string;
+      settledUntil?: string;
+      refusalReason?: import("../core/types.js").ReasonCode;
+      answer?: Iri;
       acceptanceReceipt?: boolean;
     }
   >;

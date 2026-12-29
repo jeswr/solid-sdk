@@ -209,6 +209,7 @@ import {
 import { couldPass, type MadeUp, TRIAL_TASK, type Trial } from "./curable.js";
 import {
   acceptsOfferedTerms,
+  carriesDeletableItem,
   copyTerms,
   evaluateItemTerms,
   type Fitness,
@@ -247,7 +248,7 @@ export interface InboundDeps {
     digest: string,
     taskId: string | undefined,
   ) => { issuer: string; subject: string; consent: string; taskMatches: boolean } | undefined;
-  readonly requestPurpose?: (requestId: Iri) => Iri | undefined;
+  readonly requestPurpose?: (requestId: Iri, conversation?: Iri) => Iri | undefined;
   readonly configurationFloor?: (message: AnyMessage) => string | undefined;
   readonly rememberConfiguration?: (party: Iri, configuration: string) => void;
   /** `mandate-signed` 0.2: a fresh, signed status for the mandate the sender showed. */
@@ -416,6 +417,14 @@ export class InboundGate {
       // A locator can identify a verified fetch, but it does not carry the fetched claim.
       ...(item.format === "origin-hosted" ? {} : { wireDigest: digestBytes(item.value) }),
     });
+  }
+
+  restoreCredentials(facts: Iterable<AdmittedFact>) {
+    for (const fact of facts) {
+      const value = fact.compactProof ?? fact.original?.evidence.value;
+      if (value && (fact.original || fact.compactProofDigest === digestOf(value)))
+        this.credentialBytes.set(credentialDigest(value), value);
+    }
   }
 
   forgetCredentials(contains: (value: unknown) => boolean) {
@@ -3267,11 +3276,18 @@ export class InboundGate {
     const configuration = activeConfiguration(this.deps.gate);
     const current = profileVersion(configuration, "usage-control") === "0.2";
     const originalDigest = digestOf(c);
-    const previous =
-      this.deps.memory.facts.get(c.id ?? originalDigest) ??
-      (current
-        ? [...this.deps.memory.facts.values()].find((f) => f.original?.digest === originalDigest)
-        : undefined);
+    const active = this.deps.memory.facts.get(c.id ?? originalDigest);
+    const previous = current
+      ? [
+          active,
+          ...this.deps.memory.facts.values(),
+          ...Object.values(this.deps.memory.contexts).flat(),
+        ].find(
+          (fact) =>
+            fact?.statement &&
+            (fact.digest === originalDigest || fact.original?.digest === originalDigest),
+        )
+      : active;
     const same =
       previous &&
       (current || previous.admittedAt) &&
@@ -3709,7 +3725,7 @@ export class InboundGate {
       id: c.id ?? digest,
       digest,
       ...(item.format === "jws-compact" && !mapped
-        ? { compactProofDigest: digestOf(item.value) }
+        ? { compactProofDigest: digestOf(item.value), ...(current && { compactProof: item.value }) }
         : {}),
       label,
       claimType: c.claimType,
@@ -4477,9 +4493,11 @@ export class Admission {
   private need(conv: ConversationState, msg?: AnyMessage) {
     const t = this.deps.agreementTerms(conv.id);
     const ref = msg?.kind === "deliver" ? msg.body.ref : undefined;
-    const asked = ref ? this.deps.requestPurpose?.(ref) : undefined;
+    const current = profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
+    const asked = ref ? this.deps.requestPurpose?.(ref, current ? conv.id : undefined) : undefined;
     // The agreement's purpose or the agent's own request's, never one the peer states alone.
-    const requestPurpose = typeof t?.purpose === "string" ? t.purpose : asked;
+    const requestPurpose =
+      current && ref ? asked : typeof t?.purpose === "string" ? t.purpose : asked;
     const purpose = requestPurpose ?? (msg?.kind === "invoke" ? msg.body.purpose : undefined);
     return {
       taskId: conv.id,
@@ -5701,6 +5719,11 @@ export class Admission {
     | { verdict: "pass" | "not-applicable" }
     | { verdict: "fail"; reason: ReasonCode; detail?: string } {
     const body = msg.body as unknown as JsonObject;
+    if (carriesDeletableItem(msg, activeConfiguration(this.deps.gate))) {
+      const detail = "The proof of an agreement cannot carry a statement due for deletion.";
+      this.gate.verdictEvent("terms", "fail", detail, { reason: "terms-not-acceptable" });
+      return { verdict: "fail", reason: "terms-not-acceptable", detail };
+    }
     const basis = body.basis as JsonObject | undefined;
     if (
       basis?.kind === "agreement" &&
