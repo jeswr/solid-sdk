@@ -18003,13 +18003,29 @@ export class AgentRuntime {
           },
       },
       {
-        ends: opts.held ? [this.state.approvals[actionDigest(opts.held.intent)]?.validUntil] : [],
-        lapse: () =>
-          opts.held &&
-          this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.decision !== "approve" && {
-            reason: "not-authorised",
-            detail: "The approval of this message ended before it could be released.",
-          },
+        ends: opts.held
+          ? [
+              this.state.approvals[actionDigest(opts.held.intent)]?.validUntil,
+              !opts.again
+                ? this.statusAnswers?.validUntil(actionDigest(opts.held.intent))
+                : undefined,
+            ]
+          : [],
+        lapse: () => {
+          if (!opts.held) return undefined;
+          const unshown =
+            !opts.again && this.statusAnswers?.refusal(actionDigest(opts.held.intent));
+          if (unshown) {
+            const { reason, detail, statusRule } = this.outbound.statusRefusal(unshown);
+            return { reason, detail, statusRule };
+          }
+          return (
+            this.currentOwnerAnswer(opts.held.intent, this.now(), true)?.decision !== "approve" && {
+              reason: "not-authorised",
+              detail: "The approval of this message ended before it could be released.",
+            }
+          );
+        },
       },
       {
         ends: opts.intent ? this.actionEnds(opts.intent, heldAction) : [],
