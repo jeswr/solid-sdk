@@ -17,8 +17,8 @@ exports[`headless shopping > asks about Fleet first and honours a refusal 1`] = 
   "errand | inbound-gate | check | source | ask-principal |  | source-unknown",
   "errand | inbound-gate | decision |  | ask-principal | ask-principal | source-unknown",
   "errand | principal | ask-principal |  |  |  | source-unknown",
-  "errand | inbound-gate | check | source | fail |  | source-unknown",
-  "errand | inbound-gate | decision |  | fail | refuse | source-unknown",
+  "errand | principal | principal-reply |  |  |  | ",
+  "errand | inbound-gate | decision |  | fail | refuse | approval-denied",
 ]
 `;
 
