@@ -504,6 +504,70 @@ it.each([
   expect(f.questions()).toEqual([]);
 });
 
+const elsewhere = [{ leftOperand: "recipient", operator: "eq", rightOperand: practice }];
+const neverAny = { id: "urn:rule:never-pass-on", type: "prohibition", action: "distribute" };
+
+it.each([
+  ["and no rule names the membership", []],
+  ["although a permission names the membership", [passOnMembership]],
+])("sends no membership when a prohibition names no target, %s", async (_, more) => {
+  const f = await fixture(
+    { autonomous: [useOperation, ...more], prohibitions: [neverAny as OdrlRule] },
+    { paper: true },
+  );
+  const step = await f.start([required(f.evidence[2])]);
+  expect(f.carrying(membership)).toEqual([]);
+  expect(f.left.map(({ kind }) => kind)).toEqual(["describe", "description"]);
+  expect(f.phase(step)).toBe("refused");
+  expect(f.questions()).toEqual([]);
+  expect(applied(f, neverAny.id)).toEqual([["mandate", "fail", "prohibited"]]);
+  expect(f.problems()).toEqual([]);
+});
+
+it("applies a prohibition without a target to a chain and to a paper without an identifier", async () => {
+  const f = await fixture(
+    { autonomous: [useOperation], prohibitions: [neverAny as OdrlRule] },
+    { paper: true },
+  );
+  const { value } = required(f.evidence[2]);
+  const unnamed = await signStatement(
+    await testKey("describe-evidence/practice"),
+    "awp-statement+jws",
+    { issuer: practice, subject: alice.party },
+  );
+  for (const item of [
+    { role: "representation", format: "mandate-chain+jws", value: JSON.stringify([value]) },
+    { role: "membership", format: "jws-compact", value: unnamed },
+  ] as EvidenceItem[])
+    await f.start([item]);
+  expect(f.left.map(({ kind }) => kind)).toEqual([
+    "describe",
+    "description",
+    "describe",
+    "description",
+  ]);
+  expect(f.messages.flatMap(({ evidence }) => evidence ?? [])).toEqual([]);
+});
+
+it.each([
+  ["a prohibition on the membership", { prohibitions: [neverMembership] }],
+  ["a prohibition without a target", { prohibitions: [neverAny as OdrlRule] }],
+  ["a permission that names the membership", { withApproval: [passOnMembership] }],
+])("lets a membership go with the action when %s is for another recipient", async (_, rules) => {
+  const forAnother = Object.fromEntries(
+    Object.entries(rules).map(([k, [one]]) => [k, [{ ...one, constraints: elsewhere }]]),
+  );
+  const f = await fixture({ autonomous: [useOperation], ...forAnother }, { paper: true });
+  await f.start([required(f.evidence[2])]);
+  expect(f.carrying(membership)).toEqual(["alice describe", "alice invoke"]);
+  expect(f.questions()).toEqual([]);
+
+  // Where the action itself waits for Alice, the membership still waits with it.
+  const held = await fixture({ withApproval: [useOperation], ...forAnother }, { paper: true });
+  await held.start([required(held.evidence[2])]);
+  expect(held.carrying(membership)).toEqual([]);
+});
+
 it.each([
   "authorisation",
   "approval",
@@ -777,6 +841,38 @@ it.each([
   await reviewerApproves(f);
   expect(f.carrying(record)).toEqual([]);
   expect(f.left.map(({ kind }) => kind)).not.toContain("invoke");
+});
+
+it("records the rule of a second paper and the yes that the same person gave for it", async () => {
+  const forOperation = { ...byReviewer, id: "urn:rule:reviewer-op", target: op.id };
+  const f = await fixture(
+    { autonomous: [byReviewer, forOperation] },
+    { action: "distribute", parameters: { evidence: [record] } },
+  );
+  await f.start(recordOnly(f));
+  expect(f.carrying(record)).toEqual([]);
+  expect(applied(f, "urn:rule:reviewer-approves")).not.toContainEqual([
+    "limits-approval",
+    "pass",
+    "approval-given",
+  ]);
+  await reviewerApproves(f);
+  expect(f.carrying(record)).toEqual(["alice invoke"]);
+  // The run that let it go has one verdict of each check for the operation and for the record.
+  const sent = f.trace
+    .events()
+    .filter(({ agent, part }) => agent === "alice" && part === "outbound-gate");
+  const last = sent.filter(({ gateRun }) => gateRun === sent.at(-1)?.gateRun);
+  const under = (id: string) =>
+    last
+      .filter(({ kind, rule: used }) => kind === "check" && used?.id === id)
+      .map(({ check, verdict, reason }) => [check, verdict, reason]);
+  expect(under("urn:rule:reviewer-approves")).toEqual([
+    ["mandate", "pass", "within-mandate"],
+    ["limits-approval", "pass", "approval-given"],
+  ]);
+  expect(under("urn:rule:reviewer-op")).toContainEqual(["mandate", "pass", "within-mandate"]);
+  expect(f.problems()).toEqual([]);
 });
 
 it("does not take Alice's yes for that of the person whom the rule names", async () => {

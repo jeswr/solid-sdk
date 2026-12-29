@@ -197,6 +197,15 @@ interface Conveyance {
 interface CarriedStatement extends Conveyance {
   readonly id: string | undefined;
   readonly label: string;
+  /** Allowed because the people whom its rule names approved exactly this action. */
+  readonly byApprover?: boolean;
+}
+
+/** To whom, for what and in which conversation a statement would be passed on. */
+interface ConveyanceScope {
+  readonly purpose?: Iri;
+  readonly recipient?: Iri;
+  readonly conversation: Iri;
 }
 
 /** The action that a message stands for, as the message stage knows it. */
@@ -2369,6 +2378,16 @@ export class OutboundGate {
       // The verdict above is about the action's own target.
       if (passesOn && id === scope.target) continue;
       if (answer === "allows") this.conveyanceVerdict(verdicts, subject, item);
+      // The approval that this rule needs is a question for the limits and approval check.
+      if (answer === "approver" && passesOn)
+        this.verdict(
+          verdicts,
+          subject,
+          "mandate",
+          "pass",
+          `${item.label}: ${this.owner}'s mandate lets it go, with approval.`,
+          { reason: "within-mandate", ...this.statementRule(item.rule, false) },
+        );
       // Without a purpose or a recipient, only the built message can answer the rest.
       const known = !!carriedPurpose && !!scope.recipient;
       if (answer === "prohibited" || (answer === "undecided" && known)) {
@@ -3660,10 +3679,10 @@ export class OutboundGate {
    */
   private conveyance(
     item: string | undefined,
-    scope: { purpose?: Iri; recipient?: Iri; conversation: Iri },
+    scope: ConveyanceScope,
     targets: readonly Iri[] = [],
+    m = this.deps.mandate(),
   ): Conveyance {
-    const m = this.deps.mandate();
     const at = this.deps.now();
     if (!m || mandateWindowFailure(m, at)) return { answer: "none" };
     const ask = (target: Iri) => {
@@ -3726,11 +3745,31 @@ export class OutboundGate {
   }
 
   /**
+   * What the mandate says about passing on a paper that supports the action, such as a membership
+   * or an authorization. Such a paper goes with the action, so only a rule about the paper itself
+   * counts, or a prohibition that names no target and so covers every paper (CORE-E-13). With no
+   * such rule for this recipient and purpose the answer is `none`.
+   */
+  private paperConveyance(id: string | undefined, scope: ConveyanceScope): Conveyance {
+    const m = this.deps.mandate();
+    if (!m) return { answer: "none" };
+    const about = (policy: OwnerMandate["autonomous"]): OwnerMandate["autonomous"] => ({
+      ...policy,
+      permissions: (policy.permissions ?? []).filter(({ target }) => !!id && target === id),
+      prohibitions: (policy.prohibitions ?? []).filter(({ target }) => !target || target === id),
+    });
+    return this.conveyance(id ?? "urn:awp:unnamed-paper", scope, [], {
+      ...m,
+      autonomous: about(m.autonomous),
+      withApproval: about(m.withApproval),
+    });
+  }
+
+  /**
    * The evidence of an opening that a `describe` may carry: only what leaves without a question.
    * The rest waits for the action itself, where the principal is asked once.
    * `allowed` is whether the mandate allows that action without a question. It decides for the
-   * papers that support the action, such as a membership or an authorization, where no rule names
-   * the paper itself.
+   * papers that support the action, where no rule applies to the paper itself.
    */
   describable(
     evidence: readonly EvidenceItem[],
@@ -3739,23 +3778,22 @@ export class OutboundGate {
   ): readonly EvidenceItem[] {
     return evidence.filter((item) => {
       const supporting = item.role !== "credential";
-      const ids = this.decidedIds(item);
-      if (ids.length === 0) return supporting && allowed;
+      const ids = this.statementIds(item);
+      if (ids.length === 0 && !supporting) return false;
       const scope = IntentScopeNode.fromIntent(opening);
-      const targets = supporting ? [] : [scope.target, scope.operation];
-      return ids.every((id) => {
-        const own = this.principalUse(this.deps.memory.facts.get(id), scope, false);
-        return (
-          (!own || own.verdict === "pass") &&
-          this.conveyance(id, scope, targets).answer === "allows"
-        );
+      return (ids.length > 0 ? ids : [undefined]).every((id) => {
+        const { answer } = supporting
+          ? this.paperConveyance(id, scope)
+          : this.conveyance(id, scope, [scope.target, scope.operation]);
+        if (supporting && answer === "none") return allowed;
+        const own = id && this.principalUse(this.deps.memory.facts.get(id), scope, false);
+        return (!own || own.verdict === "pass") && answer === "allows";
       });
     });
   }
 
   /**
    * What the mandate says about each statement that a message carries, whatever its kind or role.
-   * A paper that supports the action goes with it, unless a rule names the paper itself.
    */
   private conveyedItems(
     message: AnyMessage,
@@ -3788,25 +3826,29 @@ export class OutboundGate {
         (answer === "approval"
           ? intentApproved === true
           : answer === "approver" && !!rule?.approvals && !!intentApprovedBy?.(rule.approvals));
-      return approved ? { ...item, answer: "allows" as const } : item;
+      return approved
+        ? { ...item, answer: "allows" as const, ...(answer === "approver" && { byApprover: true }) }
+        : item;
     });
   }
 
   /** The statements in these items that the mandate decides about, each with its answer. */
   private carriedStatements(
     evidence: readonly EvidenceItem[],
-    scope: Parameters<OutboundGate["conveyance"]>[1],
+    scope: ConveyanceScope,
     targets: readonly Iri[],
   ): readonly CarriedStatement[] {
     return evidence.flatMap((item) => {
       const supporting = item.role !== "credential";
-      const ids: readonly (string | undefined)[] = this.decidedIds(item);
-      return (ids.length > 0 || supporting ? ids : [undefined]).map((id) => ({
-        ...this.conveyance(id, scope, supporting ? [] : targets),
-        id,
-        label:
-          (id === undefined ? undefined : this.deps.memory.facts.get(id)?.label) ?? "a statement",
-      }));
+      const ids: readonly (string | undefined)[] = this.statementIds(item);
+      return (ids.length > 0 ? ids : [undefined])
+        .map((id) => ({
+          ...(supporting ? this.paperConveyance(id, scope) : this.conveyance(id, scope, targets)),
+          id,
+          label:
+            (id === undefined ? undefined : this.deps.memory.facts.get(id)?.label) ?? "a statement",
+        }))
+        .filter(({ answer }) => !supporting || answer !== "none");
     });
   }
 
@@ -3849,25 +3891,6 @@ export class OutboundGate {
           },
         }
       : {};
-  }
-
-  /**
-   * The identifiers under which the mandate decides about a carried item: those of a statement, or
-   * of a supporting paper that some rule names.
-   */
-  private decidedIds(item: EvidenceItem): readonly string[] {
-    const ids = this.statementIds(item);
-    if (item.role === "credential") return ids;
-    const m = this.deps.mandate();
-    const named = new Set(
-      [m?.autonomous, m?.withApproval]
-        .flatMap((policy) => [
-          ...(policy?.permissions ?? []).filter(({ action }) => action === "distribute"),
-          ...(policy?.prohibitions ?? []),
-        ])
-        .map(({ target }) => target),
-    );
-    return ids.filter((id) => named.has(id));
   }
 
   /** The identifiers of the statements in a carried item, or none when it cannot be read. */
@@ -4883,6 +4906,17 @@ export class OutboundGate {
     if (opts.intent) {
       if (opts.approved) approvalVerdicts("limits-approval", "pass", "approval-given");
       else askByRule();
+      // The action stage recorded the approval for the action's own target.
+      for (const { id, byApprover, label, rule } of conveyed)
+        if (byApprover && id !== opts.intent.target)
+          this.verdict(
+            verdicts,
+            digest,
+            "limits-approval",
+            "pass",
+            `${label}: the people whom the mandate names approved this exact action.`,
+            { reason: "approval-given", ...this.statementRule(rule, false) },
+          );
     }
     for (const evidence of message.evidence ?? []) {
       if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
