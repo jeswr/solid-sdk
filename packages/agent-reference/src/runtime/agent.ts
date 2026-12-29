@@ -1638,6 +1638,10 @@ export class AgentRuntime {
         return conv?.role === "responder" && (conv.peer.party ?? conv.peer.actor) === party;
       },
       conversationPurpose: (id) => this.purposeOf(id),
+      conversationOperation: (id) => {
+        const conv = this.state.conversations[id];
+        return conv && this.operationOf(conv);
+      },
       conversationRetentionDays: (id) => {
         const agreement = this.state.conversations[id]?.agreement;
         const days = agreement ? this.state.agreements[agreement]?.terms.retentionDays : undefined;
@@ -7544,6 +7548,7 @@ export class AgentRuntime {
             configuration: discoveryConfig,
             evidence: opening ? this.describableEvidence(opening, input.plan.evidence) : [],
             ...(opening ? { opening } : {}),
+            opens: true,
           },
         );
         this.persist();
@@ -7559,8 +7564,12 @@ export class AgentRuntime {
     } catch (error) {
       if (error instanceof MessageReleaseError) {
         const reason = error.result.reason;
-        if (reason === "stopped-by-principal" || reason === "unsupported-operation")
-          this.closeLocally(this.mustConversation(id), "refused", reason);
+        const conv = this.mustConversation(id);
+        if (
+          !isTerminal(conv.phase) &&
+          (reason === "stopped-by-principal" || reason === "unsupported-operation")
+        )
+          this.closeLocally(conv, "refused", reason);
       }
       throw error;
     }
@@ -7662,6 +7671,11 @@ export class AgentRuntime {
     const handler = this.handlers.get(operationKey(plan.operation));
     if (!handler) throw new Error(`no local handler for ${operationKey(plan.operation)}`);
     const ctx = this.context(conv);
+    const anonymous =
+      configurationById(conv.configuration ?? "")?.requesterAuthentication === "not-applicable";
+    const evidence = anonymous
+      ? []
+      : [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])];
     if (plan.type === "propose" && plan.terms) {
       const intent = handler.intentForProposal?.(ctx, plan.terms);
       if (!intent) throw new Error("handler provides no proposal intent");
@@ -7669,7 +7683,7 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
-      const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
+      const decision = this.authorise(intent, false, evidence, undefined, conv.id);
       this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         return {
@@ -7700,9 +7714,10 @@ export class AgentRuntime {
       return {
         messages: [
           await this.emit(conversationId, "propose", body, {
-            evidence: [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])],
+            evidence,
             ...(plan.conditions ? { conditions: plan.conditions } : {}),
             intent,
+            opens: true,
           }),
         ],
       };
@@ -7724,7 +7739,7 @@ export class AgentRuntime {
         throw new MessageReleaseError(
           this.result("rejected", { reason: "approval-mismatch", outbound: [] }),
         );
-      const decision = this.authorise(intent, false, plan.evidence, undefined, conv.id);
+      const decision = this.authorise(intent, false, evidence, undefined, conv.id);
       this.refuseControlledAction(decision, conv.id);
       if (decision.outcome === "approval-required") {
         return {
@@ -7760,18 +7775,15 @@ export class AgentRuntime {
       basis: plan.basis ?? { kind: "public" },
       ...(purpose ? { purpose } : {}),
     };
-    const anonymous =
-      configurationById(conv.configuration ?? "")?.requesterAuthentication === "not-applicable";
     return {
       messages: [
         await this.emit(conversationId, "invoke", body, {
           step: !intent,
-          evidence: anonymous
-            ? []
-            : [...this.ownEvidence(plan.operation.id), ...(plan.evidence ?? [])],
+          evidence,
           ...(plan.content ? { content: plan.content } : {}),
           ...(plan.conditions ? { conditions: plan.conditions } : {}),
           ...(intent ? { intent } : {}),
+          opens: true,
         }),
       ],
     };
@@ -10106,7 +10118,10 @@ export class AgentRuntime {
       const decision = this.authorise(
         intent,
         false,
-        "evidence" in reply ? reply.evidence : undefined,
+        [
+          ...(reply.type === "deliver" ? [] : this.ownEvidence(conv.operation?.id)),
+          ...(("evidence" in reply && reply.evidence) || []),
+        ],
         undefined,
         conv.id,
       );
@@ -13179,6 +13194,8 @@ export class AgentRuntime {
       again: entry,
       force: true,
       configuration: message.configuration,
+      // Giving an identical saved reply again to the same recipient is the same release under the
+      // same approval, while that approval has not ended (CORE-IN-2a, sst-ans.180).
       ...(entry.approval ? { approved: true } : {}),
       ...(entry.intent ? { intent: entry.intent } : {}),
       ...(entry.conditions ? { conditions: entry.conditions } : {}),
@@ -14224,6 +14241,12 @@ export class AgentRuntime {
     });
   }
 
+  /** Whether the people that a rule names have approved exactly this action. */
+  private intentApprovedBy(intent: ActionIntent, allowUsed: boolean) {
+    return (rule: ApprovalsRule): boolean =>
+      this.designatedApprovals(intent, rule, this.now(), { allowUsed }).state === "pass";
+  }
+
   private approvalConfiguration(conversation: Iri) {
     return (
       this.state.conversations[conversation]?.configuration ??
@@ -14958,6 +14981,11 @@ export class AgentRuntime {
       });
     }
     if (cont.type === "release-message") {
+      // Without its first action, an opening has nothing more to say.
+      const opens =
+        conv.role === "initiator" &&
+        (conv.phase === "open" || conv.phase === "described") &&
+        (cont.message.kind === "invoke" || cont.message.kind === "propose");
       let prepared: import("../wire/attachments.js").AttachmentDocument;
       try {
         prepared = cont.document
@@ -14966,6 +14994,7 @@ export class AgentRuntime {
               limits: nativeDocumentLimits(this.limits),
             });
       } catch {
+        if (opens) this.closeStoppedOpening(conv.id, "approval-mismatch");
         this.persist();
         return this.result("rejected", {
           reason: cont.replyDigest ? "approval-mismatch" : "approval-denied",
@@ -14988,6 +15017,7 @@ export class AgentRuntime {
         resumedDigest !== pending.intent.parameters.messageDigest ||
         actionDigest(pending.intent) !== a.actionDigest
       ) {
+        if (opens) this.closeStoppedOpening(conv.id, "approval-mismatch");
         this.persist();
         return this.result("rejected", {
           reason: cont.replyDigest ? "approval-mismatch" : "approval-denied",
@@ -14997,14 +15027,7 @@ export class AgentRuntime {
       }
       if (a.decision === "deny") {
         this.state.usedApprovals[a.id] = true;
-        // Without its first action, an opening has nothing more to say.
-        const { phase } = conv;
-        if (
-          conv.role === "initiator" &&
-          (phase === "open" || phase === "described") &&
-          (message.kind === "invoke" || message.kind === "propose")
-        )
-          this.closeLocally(conv, "refused", "owner declined");
+        if (opens) this.closeLocally(conv, "refused", "owner declined");
         this.persist();
         return this.result("local", { reason: "approval-denied", outbound: [] });
       }
@@ -15079,6 +15102,7 @@ export class AgentRuntime {
       };
       const refused = refusal();
       if (refused) {
+        if (opens) this.closeStoppedOpening(conv.id, refused.reason);
         this.persist();
         return this.result("rejected", { ...refused, outbound: [] });
       }
@@ -15087,6 +15111,7 @@ export class AgentRuntime {
         ...(cont.document ? { resumePacket: cont.document } : {}),
         approved: true,
         held: { intent: pending.intent, refusal },
+        ...(opens ? { opens } : {}),
         ...(cont.intent ? { intent: cont.intent } : {}),
         ...(cont.force ? { force: true } : {}),
         ...(cont.conditions ? { conditions: cont.conditions } : {}),
@@ -15259,10 +15284,12 @@ export class AgentRuntime {
             : held
               ? held.refusal()
               : this.actionRefusal(opts);
-        if (refusal)
+        if (refusal) {
+          if (opts.opens) this.closeStoppedOpening(conversationId, refusal.reason);
           throw new MessageReleaseError(
             this.result("rejected", { ...refusal, conversation: conversationId, outbound: [] }),
           );
+        }
       },
     );
   }
@@ -15323,6 +15350,16 @@ export class AgentRuntime {
     }
   }
 
+  /**
+   * An opening whose message the gate stopped has nothing more to say, so its conversation ends, as
+   * it does when the action stage says no. A task budget can be raised, and leaves it open.
+   */
+  private closeStoppedOpening(conversation: Iri, reason = "not-authorised"): void {
+    const conv = this.state.conversations[conversation];
+    if (conv && !isTerminal(conv.phase) && reason !== "budget-exceeded")
+      this.closeLocally(conv, "refused", reason);
+  }
+
   private async releaseMessage<K extends MessageKind>(
     conversationId: Iri,
     kind: K,
@@ -15357,6 +15394,8 @@ export class AgentRuntime {
       };
       /** The saved reply that `resume` gives again. It is checked, and nothing else changes. */
       again?: OutboxEntry;
+      /** This message opens an exchange. If the gate stops it, the conversation ends. */
+      opens?: boolean;
       compactJws?: boolean;
       step?: boolean;
       /** For a `describe`: the action it opens the way for. */
@@ -16153,10 +16192,18 @@ export class AgentRuntime {
       knownTerms: known.terms,
       ...(opts.authoredText ? { proseReply: true } : {}),
       ...(opts.intent ? { intent: opts.intent } : {}),
-      ...(approvals.length > 0 ? { intentApproved: true } : {}),
+      ...(opts.intent
+        ? {
+            intentApproved: !!this.usableOwnerApproval(opts.intent, this.now(), !!opts.again),
+            intentApprovedBy: this.intentApprovedBy(opts.intent, !!opts.again),
+          }
+        : {}),
       ...(opts.opening ? { opening: opts.opening } : {}),
       ...(releaseOperation ? { operation: releaseOperation } : {}),
-      ...(opts.approved ? { approved: true } : {}),
+      // An approval covers the message it was given for, and no other content or recipient.
+      ...(opts.approved && (!opts.again || opts.again.approvedMessage === preparedDigest)
+        ? { approved: true }
+        : {}),
       ...(opts.again ? { again: true } : {}),
       budgetExceeded:
         !opts.again &&
@@ -16195,6 +16242,7 @@ export class AgentRuntime {
         ...("detail" in release && { detail: release.detail }),
         at: this.now(),
       });
+      if (opts.opens && !pending) this.closeStoppedOpening(conv.id, release.reason);
       throw new MessageReleaseError(
         this.result(pending ? "pending-approval" : "rejected", {
           conversation: conv.id,
@@ -16656,7 +16704,9 @@ export class AgentRuntime {
           : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
         ...(this.mandate ? { mandate: mandateIdentity(this.mandate) } : {}),
-        ...(opts.held ? { approval: actionDigest(opts.held.intent) } : {}),
+        ...(opts.held
+          ? { approval: actionDigest(opts.held.intent), approvedMessage: preparedDigest }
+          : {}),
         ...(opts.conditions ? { conditions: opts.conditions } : {}),
       };
       const deliveryRecord = {

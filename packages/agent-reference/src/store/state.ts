@@ -110,6 +110,8 @@ export interface OutboxEntry {
   readonly mandate?: Omit<MandateRevocation, "at"> & { readonly validUntil: string };
   /** The action digest of the approval that let a held message go. */
   readonly approval?: string;
+  /** The digest of the message that this approval let go: its content and its recipient. */
+  readonly approvedMessage?: string;
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;

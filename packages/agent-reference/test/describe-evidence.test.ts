@@ -3,6 +3,7 @@ import type { OdrlRule } from "@jeswr/solid-odrl";
 import { expect, it } from "vitest";
 import type { ActionIntent, AnyMessage, EvidenceItem, MessageKind } from "../src/core/types.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import type { OutboundMessage } from "../src/index.js";
 import type { OwnerMandate } from "../src/mechanisms/mandate.js";
 import { unverifiedEvidenceClaim } from "../src/mechanisms/selective.js";
@@ -13,6 +14,7 @@ import { testKey } from "../src/reference/keys.js";
 import type { AgentRuntime, StepResult } from "../src/runtime/agent.js";
 import type { HandlerContext, HandlerReply, OperationHandler } from "../src/runtime/operations.js";
 import { Cast, permit } from "../src/scenarios/common.js";
+import type { OutboxEntry } from "../src/store/state.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -24,6 +26,7 @@ import { required } from "./helpers/runtime-controls.js";
 const alice = { name: "alice", actor: "urn:agent:alice", party: "urn:party:alice" };
 const clinic = { name: "clinic", actor: "urn:agent:clinic", party: "urn:party:clinic" };
 const practice = "urn:party:practice";
+const reviewer = "urn:party:reviewer";
 const op = { id: "urn:op:book-appointment", version: "0.1" };
 const model = { id: "urn:model:appointment", version: "0.1" };
 const purpose = "urn:purpose:appointment";
@@ -38,7 +41,15 @@ const useOperation = rule("use", op.id);
 const passOnInOperation = rule("distribute", op.id);
 const passOnRecord = rule("distribute", record);
 const passOnCard = rule("distribute", card);
-const never = { type: "prohibition", action: "distribute", target: record } as OdrlRule;
+const never = {
+  id: "urn:rule:never-the-record",
+  type: "prohibition",
+  action: "distribute",
+  target: record,
+} as OdrlRule;
+const membership = "urn:statement:membership";
+const passOnMembership = rule("distribute", membership);
+const neverMembership = { ...never, id: "urn:rule:never-the-membership", target: membership };
 
 type Rules = { autonomous?: OdrlRule[]; withApproval?: OdrlRule[]; prohibitions?: OdrlRule[] };
 
@@ -47,6 +58,7 @@ async function fixture(
   {
     action = "use" as "use" | "distribute",
     kind = "invoke" as "invoke" | "propose",
+    target = op.id,
     parameters = {} as ActionIntent["parameters"],
     reply = undefined as ((ctx: HandlerContext) => HandlerReply) | undefined,
     paper = false,
@@ -93,6 +105,12 @@ async function fixture(
     [op.id],
   );
   cast.introduce(alice.name, clinic.name);
+  const { actorKey: reviewerKey } = await cast.add(
+    { name: "reviewer", actor: "urn:agent:reviewer", party: reviewer },
+    mandate({}),
+    [],
+  );
+  cast.pin(alice.name, "reviewer");
   const practiceKey = await testKey("describe-evidence/practice");
   for (const { name } of [alice, clinic]) {
     cast.pinIssuer(name, practice, practiceKey);
@@ -121,7 +139,7 @@ async function fixture(
   const intent = (ctx: HandlerContext): ActionIntent => ({
     action,
     operation: op.id,
-    target: op.id,
+    target,
     recipient: ctx.peer.party,
     conversation: ctx.conversation.id,
     purpose,
@@ -161,7 +179,7 @@ async function fixture(
       reply?.(ctx) ?? {
         type: "deliver",
         output: {},
-        intent: { ...intent(ctx), action: "use", parameters: {} },
+        intent: { ...intent(ctx), action: "use", target: op.id, parameters: {} },
       },
   });
   const trace = new TraceRecorder();
@@ -208,7 +226,7 @@ async function fixture(
       role: "membership",
       format: "jws-compact",
       value: await signStatement(practiceKey, "awp-statement+jws", {
-        id: "urn:statement:membership",
+        id: membership,
         issuer: practice,
         subject: alice.party,
       }),
@@ -217,9 +235,11 @@ async function fixture(
   /** Every message that left either agent, with the statements it carried. */
   const left: { from: string; kind: MessageKind; carried: string[] }[] = [];
   const messages: AnyMessage[] = [];
+  const wires: OutboundMessage["wire"][] = [];
   const deliver = async (from: AgentRuntime, out: readonly OutboundMessage[]) => {
     for (const message of out) {
       messages.push(message.message);
+      wires.push(message.wire);
       const to = from === patient ? receptionist : patient;
       left.push({
         from: from === patient ? "alice" : "clinic",
@@ -273,6 +293,8 @@ async function fixture(
     trace,
     left,
     messages,
+    wires,
+    reviewerKey,
     deliver,
     statements: new Map(evidence.map((item) => [idOf(item), item])),
     described,
@@ -392,10 +414,7 @@ it.each([
   ],
 ])("sends the record in no message when the mandate %s", async (_, rules) => {
   const f = await fixture(rules);
-  expect(await f.start(recordOnly(f), { discover: false })).toMatchObject({
-    disposition: "rejected",
-    reason: "prohibited",
-  });
+  expect(await f.start(recordOnly(f), { discover: false })).toMatchObject({ outbound: [] });
   expect(f.left).toEqual([]);
   await f.start(recordOnly(f));
   expect(f.carrying(record)).toEqual([]);
@@ -403,26 +422,132 @@ it.each([
   expect(f.problems()).toEqual([]);
 });
 
+/** Each verdict of Alice's outbound gate about the mandate's rule for a carried item. */
+const applied = (f: Awaited<ReturnType<typeof fixture>>, id: string) =>
+  f.trace
+    .events()
+    .filter(
+      ({ agent, kind, rule: used }) => agent === "alice" && kind === "check" && used?.id === id,
+    )
+    .map(({ check, verdict, reason }) => [check, verdict, reason]);
+
+it.each([
+  true,
+  false,
+])("closes an opening that the mandate stops (discovery: %s)", async (discover) => {
+  const f = await fixture({
+    autonomous: [useOperation, passOnInOperation],
+    prohibitions: [never],
+  });
+  await f.start(recordOnly(f), { discover });
+  expect(f.left.map(({ kind }) => kind)).toEqual(discover ? ["describe", "description"] : []);
+  const [conversation, ...more] = Object.values(f.patient["state"].conversations);
+  expect(more).toEqual([]);
+  expect(conversation).toMatchObject({ phase: "refused", closedReason: "own mandate: prohibited" });
+  // The stop names the rule that forbids the record, under the clause on the mandate.
+  expect(applied(f, "urn:rule:never-the-record")).toEqual([["mandate", "fail", "prohibited"]]);
+  expect(gateRows(f, "prohibited")).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ rule: "CORE-OUT-2", appliedRule: "urn:rule:never-the-record" }),
+    ]),
+  );
+});
+
+it("closes an opening that fails its check after the approval", async () => {
+  const f = await fixture(asksAlice);
+  const step = await f.start(recordOnly(f));
+  withoutApprovalRules(f);
+  expect(await f.answer("approve")).toMatchObject({ reason: "not-authorised", outbound: [] });
+  expect(f.carrying(record)).toEqual([]);
+  expect(f.phase(step)).toBe("refused");
+});
+
+it("keeps an opening open while Alice has not answered", async () => {
+  const f = await fixture(asksAlice);
+  expect(f.phase(await f.start(recordOnly(f)))).toBe("described");
+});
+
+it("asks before a membership leaves when a rule about the membership says so", async () => {
+  const f = await fixture(
+    { autonomous: [useOperation], withApproval: [passOnMembership] },
+    { paper: true },
+  );
+  await f.start([required(f.evidence[2])]);
+  expect(f.carrying(membership)).toEqual([]);
+  expect(f.left.map(({ kind }) => kind)).toEqual(["describe", "description"]);
+  expect(f.questions()).toHaveLength(1);
+  await f.answer("approve");
+  expect(f.carrying(membership)).toEqual(["alice invoke"]);
+  expect(f.questions()).toHaveLength(1);
+  expect(f.problems()).toEqual([]);
+});
+
+it("sends a membership in no message when a rule forbids that membership", async () => {
+  const f = await fixture(
+    { autonomous: [useOperation, passOnInOperation], prohibitions: [neverMembership] },
+    { paper: true },
+  );
+  const step = await f.start([required(f.evidence[2])]);
+  expect(f.carrying(membership)).toEqual([]);
+  expect(f.phase(step)).toBe("refused");
+  expect(f.questions()).toEqual([]);
+  expect(applied(f, "urn:rule:never-the-membership")).toHaveLength(1);
+});
+
+it.each([
+  ["a rule for another statement", { withApproval: [passOnRecord], prohibitions: [] }],
+  ["a rule against passing on another statement", { prohibitions: [never] }],
+])("lets a membership go with the action beside %s", async (_, rules) => {
+  const f = await fixture({ autonomous: [useOperation], ...rules }, { paper: true });
+  await f.start([required(f.evidence[2])]);
+  expect(f.carrying(membership)).toEqual(["alice describe", "alice invoke"]);
+  expect(f.questions()).toEqual([]);
+});
+
+it.each([
+  "authorisation",
+  "approval",
+  "representation",
+  "credential",
+])("finds the rule about a paper whatever role it is sent under (%s)", async (role) => {
+  const f = await fixture(
+    { autonomous: [useOperation], prohibitions: [neverMembership] },
+    { paper: true },
+  );
+  await f.start([{ ...required(f.evidence[2]), role: role as EvidenceItem["role"] }]);
+  expect(f.left.map(({ kind }) => kind)).toEqual(["describe", "description"]);
+  expect(f.messages.flatMap(({ evidence }) => evidence ?? [])).toEqual([]);
+});
+
+it("finds the rule about a paper inside a chain of papers", async () => {
+  const f = await fixture(
+    { autonomous: [useOperation], prohibitions: [neverMembership] },
+    { paper: true },
+  );
+  const { value } = required(f.evidence[2]);
+  await f.start([
+    { role: "representation", format: "mandate-chain+jws", value: JSON.stringify([value]) },
+  ]);
+  expect(f.left.map(({ kind }) => kind)).toEqual(["describe", "description"]);
+  expect(f.messages.flatMap(({ evidence }) => evidence ?? [])).toEqual([]);
+});
+
 it("carries a paper that supports the action only when the action needs no question", async () => {
   const held = await fixture({ withApproval: [useOperation] }, { paper: true });
   const paper = (f: typeof held) => [required(f.evidence[2])];
   await held.start(paper(held));
-  expect(held.carrying("urn:statement:membership")).toEqual([]);
+  expect(held.carrying(membership)).toEqual([]);
   await held.answer("approve");
-  expect(held.carrying("urn:statement:membership")).toEqual(["alice invoke"]);
+  expect(held.carrying(membership)).toEqual(["alice invoke"]);
 
   const free = await fixture({ autonomous: [useOperation] }, { paper: true });
   await free.start(paper(free));
-  expect(free.carrying("urn:statement:membership")).toEqual(["alice describe", "alice invoke"]);
+  expect(free.carrying(membership)).toEqual(["alice describe", "alice invoke"]);
 });
 
 const asksAlice = { autonomous: [useOperation], withApproval: [passOnRecord] };
 
-/** The clinic asks Alice, whose agent answers with these items and names no action for it. */
-async function answering(rules: Rules, item = record) {
-  const f = await fixture(rules, {
-    reply: () => ({ type: "deliver", output: {}, evidence: [required(f.statements.get(item))] }),
-  });
+async function askAlice(f: Awaited<ReturnType<typeof fixture>>) {
   const step = await f.receptionist.startInvocation({
     peer: alice,
     operation: op,
@@ -434,6 +559,14 @@ async function answering(rules: Rules, item = record) {
     purpose,
   });
   await f.deliver(f.receptionist, step.outbound);
+}
+
+/** The clinic asks Alice, whose agent answers with these items and names no action for it. */
+async function answering(rules: Rules, item = record) {
+  const f = await fixture(rules, {
+    reply: () => ({ type: "deliver", output: {}, evidence: [required(f.statements.get(item))] }),
+  });
+  await askAlice(f);
   return f;
 }
 
@@ -447,14 +580,18 @@ it("asks once before a reply carries the record", async () => {
   expect(f.problems()).toEqual([]);
 });
 
-it("sends nothing on a yes when the rule that asked has left the mandate", async () => {
-  const f = await answering(asksAlice);
-  const loaded = required(f.patient["mandate"]);
+function withoutApprovalRules({ patient }: Awaited<ReturnType<typeof fixture>>) {
+  const loaded = required(patient["mandate"]);
   const { withApproval } = loaded.mandate;
-  f.patient["mandate"] = {
+  patient["mandate"] = {
     ...loaded,
     mandate: { ...loaded.mandate, withApproval: { ...withApproval, permissions: [] } },
   };
+}
+
+it("sends nothing on a yes when the rule that asked has left the mandate", async () => {
+  const f = await answering(asksAlice);
+  withoutApprovalRules(f);
   expect(await f.answer("approve")).toMatchObject({ reason: "not-authorised", outbound: [] });
   expect(f.carrying(record)).toEqual([]);
 });
@@ -553,4 +690,167 @@ it("fails CORE-E-13 and CORE-OUT-2a: a record that no rule names still goes, exc
 
   const reply = await answering({ autonomous: [useOperation] });
   expect(reply.carrying(record)).toEqual(["alice deliver"]);
+});
+
+/** The rows of Alice's record about her outbound gate with this reason. */
+const gateRows = (f: Awaited<ReturnType<typeof fixture>>, reason: string) =>
+  f.patient["ledger"]
+    .entries()
+    .map(({ record: row }) => row)
+    .filter((row) => row.gate === "outbound-gate" && row.reason === reason);
+
+it("records the rule that lets a reply carry a statement", async () => {
+  const rules = { autonomous: [{ ...passOnCard, id: "urn:rule:card" }] };
+  const f = await answering(rules, card);
+  expect(f.carrying(card)).toEqual(["alice deliver"]);
+  expect(applied(f, "urn:rule:card")).toEqual([["mandate", "pass", "within-mandate"]]);
+  expect(gateRows(f, "within-mandate")).toEqual([
+    expect.objectContaining({
+      check: "mandate",
+      rule: "CORE-OUT-2",
+      appliedRule: "urn:rule:card",
+    }),
+  ]);
+  expect(f.problems()).toEqual([]);
+});
+
+it("records the rule under which Alice was asked, and that her yes was given", async () => {
+  const asking = { ...passOnRecord, id: "urn:rule:ask-for-the-record" };
+  const f = await fixture({ autonomous: [useOperation], withApproval: [asking] });
+  await f.start(recordOnly(f), { discover: false });
+  await f.answer("approve");
+  expect(applied(f, asking.id)).toEqual([
+    ["limits-approval", "ask-principal", "approval-required"],
+    // The release that Alice approved, checked again against the rule that asked.
+    ["mandate", "pass", "within-mandate"],
+    ["limits-approval", "pass", "approval-given"],
+  ]);
+  expect(f.problems()).toEqual([]);
+});
+
+const byReviewer = {
+  ...passOnRecord,
+  id: "urn:rule:reviewer-approves",
+  approvals: { count: 1, people: [reviewer], distinctFromRequester: true },
+} as OdrlRule;
+
+/** The reviewer's signed yes to exactly the action that waits, or to a changed one. */
+async function reviewerApproves(f: Awaited<ReturnType<typeof fixture>>) {
+  const pending = required(f.patient.pendingApprovals()[0]);
+  const step = await f.patient.submitOrganisationApproval(
+    await signStatement(f.reviewerKey, ORGANISATION_APPROVAL_TYP, {
+      type: "OrganisationApproval",
+      id: "urn:approval:reviewer",
+      signer: reviewer,
+      actor: alice.actor,
+      actionDigest: pending.actionDigest,
+      conversation: pending.conversation,
+      issuedAt: "2026-11-13T09:00:00.000Z",
+      validUntil: "2026-11-13T09:30:00.000Z",
+    }),
+  );
+  await f.deliver(f.patient, step.outbound);
+  return step;
+}
+
+it("lets the record go on the yes of the person the rule names, to exactly that action", async () => {
+  const f = await fixture(
+    { autonomous: [byReviewer] },
+    { action: "distribute", target: record, parameters: { evidence: [record] } },
+  );
+  await f.start(recordOnly(f));
+  expect(f.carrying(record)).toEqual([]);
+  await reviewerApproves(f);
+  expect(f.carrying(record)).toEqual(["alice invoke"]);
+  expect(f.problems()).toEqual([]);
+});
+
+it.each([
+  ["does not name the record", {}],
+  ["names another statement", { evidence: [card] }],
+])("keeps the record when the person approved an action that %s", async (_, parameters) => {
+  const f = await fixture(
+    { autonomous: [byReviewer, { ...byReviewer, id: "urn:rule:reviewer-op", target: op.id }] },
+    { action: "distribute", parameters },
+  );
+  await f.start(recordOnly(f));
+  await reviewerApproves(f);
+  expect(f.carrying(record)).toEqual([]);
+  expect(f.left.map(({ kind }) => kind)).not.toContain("invoke");
+});
+
+it("does not take Alice's yes for that of the person whom the rule names", async () => {
+  const f = await fixture(
+    { withApproval: [passOnInOperation], autonomous: [byReviewer] },
+    { action: "distribute", parameters: { evidence: [record] } },
+  );
+  await f.start(recordOnly(f));
+  await f.answer("approve");
+  expect(f.carrying(record)).toEqual([]);
+});
+
+/** The clinic asks again with the same bytes, after Alice approved the reply. */
+async function askedAgain(change?: (entry: OutboxEntry) => OutboxEntry) {
+  const f = await answering(asksAlice);
+  await f.answer("approve");
+  expect(f.carrying(record)).toEqual(["alice deliver"]);
+  const { outbox } = f.patient["state"];
+  const saved = required(Object.values(outbox).find(({ kind }) => kind === "deliver"));
+  if (change) outbox[saved.id] = change(saved);
+  return { f, saved, again: await f.patient.receive(required(f.wires[0])) };
+}
+
+it("gives the same approved reply again to the same recipient, without a question", async () => {
+  const { f, saved, again } = await askedAgain();
+  expect(again.outbound.map(({ wire }) => wire)).toEqual([saved.wire]);
+  expect(f.questions()).toHaveLength(1);
+});
+
+it("does not give a saved reply again when the approval was for another message", async () => {
+  const other = await askedAgain((entry) => ({ ...entry, approvedMessage: "sha-256:other" }));
+  expect(other.again).toMatchObject({ reason: "approval-required", outbound: [] });
+  const unbound = await askedAgain(({ approvedMessage: _, ...entry }) => entry);
+  expect(unbound.again).toMatchObject({ reason: "approval-required", outbound: [] });
+});
+
+it("records the rule for a statement that goes with an action, as the mandate's own verdict", async () => {
+  const f = await fixture({
+    autonomous: [useOperation, { ...passOnCard, id: "urn:rule:card" }],
+  });
+  await f.start([required(f.statements.get(card))], { discover: false });
+  expect(f.carrying(card)).toEqual(["alice invoke"]);
+  expect(applied(f, "urn:rule:card")).toEqual([["mandate", "pass", "within-mandate"]]);
+  expect(f.problems()).toEqual([]);
+});
+
+it("answers a request with a refusal when the mandate forbids the statement that would go", async () => {
+  const f = await fixture(
+    { autonomous: [useOperation, passOnInOperation], prohibitions: [never] },
+    {
+      reply: ({ conversation, peer }) => ({
+        type: "deliver",
+        output: {},
+        evidence: [required(f.statements.get(record))],
+        intent: {
+          action: "use",
+          operation: op.id,
+          target: op.id,
+          recipient: peer.party,
+          conversation: conversation.id,
+          purpose,
+          parameters: {},
+        },
+      }),
+    },
+  );
+  await askAlice(f);
+  expect(f.left.map(({ from, kind }) => `${from} ${kind}`)).toEqual([
+    "clinic invoke",
+    "alice refuse",
+  ]);
+  expect(f.carrying(record)).toEqual([]);
+  expect(applied(f, "urn:rule:never-the-record")).toEqual([["mandate", "fail", "prohibited"]]);
+  // The clinic does not learn which statement or rule it was.
+  expect(JSON.stringify(f.messages.at(-1))).not.toMatch(/record|never/);
+  expect(f.problems()).toEqual([]);
 });

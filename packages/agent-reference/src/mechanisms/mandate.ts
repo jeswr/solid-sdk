@@ -453,6 +453,8 @@ export interface EvaluateInput {
   readonly engine?: PolicyEngine;
   readonly requiresPerson?: boolean;
   readonly onMatchedPermission?: (match: MatchedMandatePermission) => void;
+  /** The prohibition that decided, where one of the mandate's rules alone also decides so. */
+  readonly onMatchedProhibition?: (rule: MandateRule) => void;
 }
 
 /**
@@ -518,6 +520,24 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
   if (auto.effect === "indeterminate" || withApproval.effect === "indeterminate") {
     const reasons = [auto, withApproval].filter((v) => v.effect === "indeterminate");
     return { ...base, outcome: "indeterminate", reason: reasons.map((v) => v.reason).join("; ") };
+  }
+  if (input.onMatchedProhibition) {
+    const policy =
+      auto.effect === "prohibited"
+        ? m.autonomous
+        : withApproval.effect === "prohibited"
+          ? m.withApproval
+          : undefined;
+    const rule = policy?.prohibitions?.find(
+      (one) =>
+        evaluateMandatePolicy(
+          engine,
+          { ...policy, permissions: [], prohibitions: [one] },
+          request,
+          input.verifiedPayee,
+        ).effect === "prohibited",
+    );
+    if (rule) input.onMatchedProhibition(rule);
   }
   if (auto.effect === "prohibited") {
     return { ...base, outcome: "deny", reason: `prohibited (autonomous policy): ${auto.reason}` };
