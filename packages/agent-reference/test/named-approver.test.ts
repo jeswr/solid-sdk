@@ -20,6 +20,7 @@ import {
   SchedulingHandler,
   SyntheticCalendar,
 } from "../src/domains/scheduling.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import {
@@ -92,6 +93,7 @@ async function fixture({
   roleFrom = at,
   roleUntil = end,
   recordMirror,
+  recordPolicy,
   uncertain = false,
   support,
   adapterInput,
@@ -113,6 +115,7 @@ async function fixture({
   roleFrom?: string;
   roleUntil?: string;
   recordMirror?: GateContext["recordMirror"];
+  recordPolicy?: { period: string };
   uncertain?: boolean;
   support?: readonly string[];
   adapterInput?: JsonObject;
@@ -280,6 +283,7 @@ async function fixture({
       handlers,
       effects,
       ledger,
+      recordPolicy,
       store: state,
       now: () => new Date(now),
       gates: {
@@ -474,6 +478,113 @@ async function fixture({
     trace,
   };
 }
+
+it("checks the original designation before a late signature can spend an id", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
+  const id = "urn:approval:next";
+  const before = f.store.load().usedApprovals;
+  const start = f.ledger.entries().length;
+  const foreign = await f.sign({ id }, f.other.actorKey);
+  for (const jws of [
+    foreign,
+    foreign,
+    await f.sign({ id, signer: f.other.identity.party }, f.other.actorKey),
+    await f.sign({ id, signer: roleHolder }, f.roleKey),
+    await f.sign({ id, conversation: "urn:wrong" }),
+    await f.sign({ id, validUntil: at }),
+    await f.sign({ id, issuedAt: end }),
+  ]) {
+    expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
+      disposition: "rejected",
+    });
+  }
+  expect(f.store.load().usedApprovals).toEqual(before);
+  expect(
+    f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record.type),
+  ).toEqual(Array(7).fill("verification"));
+  await f.propose("urn:task:again");
+  const { conversation } = required(f.runtime.pendingApprovals()[0]);
+  expect((await f.submit({ id, conversation })).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("spends a second countersignature once after the question was answered, including after restart", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  expect((await f.submit()).disposition).toBe("accepted");
+  const late = await f.sign({ id: "urn:approval:late" });
+  f.runtime.close();
+  const runtime = await f.open(MemoryStateStore.from(f.store.snapshot()));
+  const start = f.ledger.entries().length;
+  for (let i = 0; i < 2; i++)
+    expect(await runtime.submitOrganisationApproval(late)).toMatchObject({
+      reason: "approval-denied",
+    });
+  expect(
+    f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record),
+  ).toEqual([expect.objectContaining({ type: "approval-refused", id: "urn:approval:late" })]);
+  expect((await f.propose("urn:task:again", runtime)).pendingApproval).toBe(f.pending.actionDigest);
+  const before = f.ledger.head();
+  expect((await runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
+  expect(f.ledger.head()).toEqual(before);
+  expect(f.released()).toBe(1);
+});
+
+it("counts two designated people who independently choose the same approval id", async () => {
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  expect((await f.submit()).disposition).toBe("pending-approval");
+  expect((await f.submit({ signer: "urn:other" }, f.other.actorKey)).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it.each([
+  "close",
+  "expire",
+])("discards a partial quorum on %s and requires a fresh signature", async (how) => {
+  const validUntil = "2027-06-13T10:00:00.000Z";
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    peopleRule: { ...namedRule, roles: ["controller"], count: 2 },
+    role: true,
+    roleUntil: validUntil,
+  });
+  expect((await f.submit({ id: "urn:a:1", validUntil })).disposition).toBe("pending-approval");
+  if (how === "close") await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
+  else {
+    f.advance("2026-12-14T09:00:00.000Z");
+    await f.runtime.removeExpiredRecord();
+  }
+  const late = await f.sign({ id: "urn:a:late", validUntil });
+  const before = f.ledger.entries().length;
+  expect((await f.runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .map((e) => e.record.type),
+  ).toEqual(["approval-refused"]);
+  expect((await f.propose("urn:task:again")).pendingApproval).toBe(f.pending.actionDigest);
+  const { conversation } = required(f.runtime.pendingApprovals()[0]);
+  expect(
+    (await f.submit({ signer: roleHolder, id: "urn:a:2", conversation, validUntil }, f.roleKey))
+      .disposition,
+  ).toBe("pending-approval");
+  expect(f.released()).toBe(0);
+  expect((await f.submit({ id: "urn:a:3", conversation, validUntil })).disposition).toBe(
+    "accepted",
+  );
+  expect(f.released()).toBe(1);
+});
 
 async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest) {
   const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(async () => ({

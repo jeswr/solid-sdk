@@ -6,15 +6,34 @@ import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it, vi } from "vitest";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { buildRecordPolicy, recordPeriods } from "../src/mechanisms/record-policy.js";
 import type { RecordWork } from "../src/runtime/agent.js";
+import { craftSigned } from "../src/scenarios/common.js";
 import { FileLedger, MemoryLedger } from "../src/store/ledger.js";
 import { statusFixture } from "./helpers/mandate-status.js";
-import { controlsFixture, required } from "./helpers/runtime-controls.js";
+import { paymentFixture } from "./helpers/payment.js";
+import { controlsFixture, required, sender } from "./helpers/runtime-controls.js";
 
 const day = 86_400_000;
 const recordPolicy = { period: "P30D" };
 const at = (days: number) => new Date(Date.UTC(2026, 10, 13) + days * day).toISOString();
+
+it("bounds a recorded trust deadline even without runtime state", () => {
+  const ledger = new MemoryLedger();
+  ledger.append(
+    {
+      type: "trust-requested",
+      digest: "request",
+      conversation: "urn:conversation:one",
+      expiresAt: at(36500),
+    },
+    at(0),
+  );
+  expect(recordPeriods(ledger.entries(), buildRecordPolicy(recordPolicy))[0]?.ends).toBe(
+    Date.parse(at(60)),
+  );
+});
 
 it.each([
   "message-out",
@@ -144,6 +163,7 @@ it.each([
       outbound: [],
     });
   expect(f.store.load().pending[digest]).toBeUndefined();
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
   expect(ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
       type: "question-dropped",
@@ -152,10 +172,161 @@ it.each([
       reason: "expired",
     }),
   );
+  expect(ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ type: "approval", decision: "timeout", actionDigest: digest }),
+  );
   expect(await runtime.submitApproval(await answer())).toMatchObject({
     disposition: "rejected",
     outbound: [],
   });
+});
+
+it.each(["close", "expire", "stop"])("ends a named role question on %s", async (how) => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    recordPolicy,
+    gates: {
+      sink: f.trace.sink("receiver"),
+      federation: { policy: { subject: "urn:party:other" }, resolveBlock: () => undefined },
+    } as never,
+  });
+  vi.spyOn(runtime["handlers"], "get").mockImplementation(
+    () =>
+      ({
+        ...f.handler,
+        requiresRepresentation: true,
+        description: { ...f.handler.description, access: "authenticated" },
+      }) as never,
+  );
+  vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValue({
+    type: "representation-assessment",
+    outcome: "refused",
+    reason: "approval-required",
+    deciderRole: "urn:role:registrar",
+    party: sender.party,
+    actor: sender.actor,
+  } as never);
+  const message = f.message(1, true, "represented");
+  expect(await runtime.receive(await craftSigned(f.peer, message))).toMatchObject({
+    disposition: "pending-approval",
+  });
+  expect(runtime.workHoldingRecord()).toEqual([
+    expect.objectContaining({ kind: "question", conversation: message.conversation }),
+  ]);
+  if (how === "close") await runtime.closeConversation(message.conversation, "over");
+  if (how === "stop") {
+    f.advance(1000);
+    await runtime.stop(await f.instruction("stop", 1));
+  }
+  if (how === "expire") {
+    f.advance(30 * day);
+    await runtime.removeExpiredRecord();
+  }
+  await runtime.removeExpiredRecord();
+  expect(runtime.workHoldingRecord()).toEqual([]);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual([
+    how === "expire" ? "timeout" : "deny",
+  ]);
+  expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "refuse")).toHaveLength(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("stops an approved hold after a crash at the expiry boundary", async () => {
+  const { f, runtime, ledger, answer } = await question();
+  const append = ledger.append.bind(ledger);
+  let failed = false;
+  const writes = vi.spyOn(ledger, "append").mockImplementation((row, ...args) => {
+    if (failed) throw new Error("disk");
+    const entry = append(row, ...args);
+    if (row.type === "approval") failed = true;
+    return entry;
+  });
+  const saves = vi.spyOn(f.store, "save").mockImplementation(() => {
+    throw new Error("disk");
+  });
+  try {
+    await expect(runtime.submitApproval(await answer())).rejects.toThrow("disk");
+  } finally {
+    writes.mockRestore();
+    saves.mockRestore();
+  }
+  const next = await f.make({ ledger, recordPolicy });
+  f.advance(31 * day);
+  await next.removeExpiredRecord();
+  const rows = ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual(["approve"]);
+  expect(
+    rows.filter((r) => r.type === "gate-decision" && r.outcome === "stop").map((r) => r.reason),
+  ).toEqual(["expired"]);
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
+});
+
+it("only accepts late evidence after a timeout or withdrawal on the same subject", async () => {
+  const { runtime, ledger, conversation, answer } = await question();
+  await runtime.closeConversation(conversation, "withdrawn");
+  const rows = ledger.entries().map(({ record }) => record);
+  const index = rows.findIndex((r) => r.type === "approval");
+  const reply = required(rows[index]);
+  const late = {
+    ...reply,
+    id: "urn:approval:late",
+    decision: "approve",
+    reason: "approval-given",
+    late: true,
+  };
+  const check = (records: typeof rows) => {
+    const copy = new MemoryLedger();
+    for (const row of records) copy.append(row, at(0));
+    return verifyCoreRecord(copy.entries(), copy.head()).findings.map((finding) => finding.problem);
+  };
+  expect(check([...rows, late])).toEqual([]);
+  const withReply = (decision: string, id?: string) =>
+    rows.map((row) => (row === reply ? { ...row, decision, id } : row));
+  expect(check([...withReply("timeout"), late])).toEqual([]);
+  expect(check([...withReply("deny", "urn:approval:signed"), late])).toContain("reply-unmatched");
+  const approved = withReply("approve", "urn:approval:yes");
+  const hiddenDenial = { ...late, decision: "deny", reason: "approval-denied" };
+  for (const position of [index, index + 1]) {
+    expect(
+      check([...approved.slice(0, position), hiddenDenial, ...approved.slice(position)]),
+    ).toContain("reply-unmatched");
+  }
+  expect(check([...rows, late, late])).toEqual(["approval-used"]);
+  expect(check([...rows, { ...late, actionDigest: "sha-256:other" }])).toContain("reply-unmatched");
+  expect(check([...rows, { ...late, rule: undefined }])).toContain("field-missing");
+  expect(check([...rows.slice(0, index), late, ...rows.slice(index)])).toContain("reply-unmatched");
+  expect(await runtime.submitApproval(await answer())).toMatchObject({ reason: "approval-denied" });
+});
+
+it("cannot conclude a parked payment as uncertain before an attempt", async () => {
+  const f = await paymentFixture("pay", true, {}, false, ["urn:payee"], { maxStepsPerTask: 1 });
+  await f.pay(f.rt, "held", 600);
+  const effect = required(f.rt.effectStates().find((e) => e.status === "planned"));
+  const runtime = await f.make({ recordPolicy });
+  await expect(runtime.concludeEffectUncertain(effect.key, "unknown")).rejects.toThrow(
+    "closeConversation",
+  );
+  expect(runtime.effectStates()).toContainEqual(effect);
+  expect(runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.effects()).toBe(0);
+});
+
+it("records one stop and no second answer when a closed hold is swept again", async () => {
+  const { runtime, ledger, conversation, digest } = await question();
+  await runtime.closeConversation(conversation, "withdrawn");
+  await runtime.removeExpiredRecord();
+  const rows = ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter((row) => row.actionDigest === digest);
+  expect(rows.filter((row) => row.type === "approval")).toEqual([
+    expect.objectContaining({ decision: "deny", reason: "approval-denied" }),
+  ]);
+  expect(rows.filter((row) => row.type === "gate-decision" && row.outcome === "stop")).toEqual([
+    expect.objectContaining({ reason: "approval-denied", checks: [] }),
+  ]);
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
 });
 
 it("leaves an undated question answerable without a policy", async () => {
@@ -168,6 +339,7 @@ it.each([false, true])("refuses a late answer after closure with removal %s", as
   const { f, runtime, ledger, conversation, digest, answer } = await question();
   await runtime.closeConversation(conversation, "over");
   expect(f.store.load().pending[digest]).toBeUndefined();
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
   expect(ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
       type: "question-dropped",
@@ -193,6 +365,7 @@ it("starts the period at a stop that cancels the question", async () => {
   );
   f.advance(29 * day);
   await runtime.stop(await f.instruction("stop", 1));
+  expect(verifyCoreRecord(ledger.entries(), ledger.head()).findings).toEqual([]);
   f.advance(day);
   await runtime.resume(await f.instruction("resume", 2));
   f.advance(1.5 * day);

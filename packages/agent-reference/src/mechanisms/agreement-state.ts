@@ -1,3 +1,4 @@
+// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { instantBefore, instantClockTick } from "../core/schema.js";
 import type { EvidenceLedger, LedgerEntry, LedgerHead } from "../store/ledger.js";
@@ -49,7 +50,7 @@ export class RecordedAgreements {
   readonly #names = new Map<string, FormedAgreement[]>();
   readonly #pending = new Map<
     FormedAgreement,
-    { members: FormedAgreement[]; acceptDigest: string }
+    { members: FormedAgreement[]; named: FormedAgreement[]; acceptDigest: string }
   >();
   readonly #byConversation = new Map<string, Keep>();
   readonly #conversations = new Map<string, FormedAgreement[]>();
@@ -130,7 +131,7 @@ export class RecordedAgreements {
         // since been formed with the same terms or a member's time has passed.
         const named =
           pending && record.type === "agreement-settled"
-            ? pending.members.filter((old) => old !== formed)
+            ? pending.named
             : record.replaces
                 .flatMap((digest) => this.#names.get(String(digest)) ?? [])
                 .filter(
@@ -141,14 +142,16 @@ export class RecordedAgreements {
                 );
         const prior =
           pending && record.type === "agreement-settled"
-            ? named
+            ? pending.members.filter((old) => old !== formed)
             : named.filter((old) => {
                 const status = this.#state(old, effective).status;
                 return status === "in-effect" || status === "pending";
               });
         if (record.type === "agreement-pending") {
           if (typeof record.acceptDigest !== "string") continue;
-          const change = { members: [formed, ...prior], acceptDigest: record.acceptDigest };
+          // Keep previously replaced predecessors for the successor link, without
+          // putting them back into effect if this acceptance is refused.
+          const change = { members: [formed, ...prior], named, acceptDigest: record.acceptDigest };
           for (const member of change.members) this.#pending.set(member, change);
           continue;
         }

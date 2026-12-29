@@ -32628,6 +32628,14 @@
       "agent": "owner-agent",
       "part": "outbound-gate",
       "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
       "check": "recipient",
       "verdict": "pass",
       "reason": "recipient-established"
@@ -33251,6 +33259,14 @@
       "agent": "owner-agent",
       "part": "core",
       "kind": "propose"
+    },
+    {
+      "agent": "owner-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "owner-agent",
@@ -42934,6 +42950,14 @@
       "agent": "employee-agent",
       "part": "core",
       "kind": "propose"
+    },
+    {
+      "agent": "employee-agent",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "employee-agent",
@@ -65984,8 +66008,16 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "index",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "index",
@@ -70149,8 +70181,16 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "index",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "index",
@@ -73589,8 +73629,16 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "index",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "index",
@@ -77032,8 +77080,16 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "within-mandate"
+    },
+    {
+      "agent": "index",
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "index",
@@ -128609,8 +128665,8 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "within-mandate"
     },
     {
       "agent": "receiver-agent",

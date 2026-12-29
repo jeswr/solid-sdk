@@ -1,3 +1,4 @@
+// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
@@ -65,9 +66,11 @@ async function fixture(
   keepRecord = changes,
   options: {
     thirdOfferor?: boolean;
+    legacyInvocation?: boolean;
     maxRetainedConversations?: number;
     vocabularies?: string[];
     mixed?: boolean;
+    segmentMaxEntries?: number;
     renderTerms?: OperationHandler["renderTerms"];
   } = {},
 ) {
@@ -146,6 +149,16 @@ async function fixture(
     },
     requiresRepresentation: false,
     contentProfile: {
+      ...(changes &&
+        terms.purpose && {
+          identifiers: [
+            service,
+            credit,
+            marketing,
+            "urn:purpose:unknown",
+            "https://answerableagents.org/ns/purpose/credit-checking",
+          ],
+        }),
       ...(relay
         ? {
             identifiers: [relayPurpose],
@@ -172,7 +185,7 @@ async function fixture(
           "terms.nothingFurtherDue": { type: "code", values: ["Q-17"] },
         }),
         ...(changes ? { "terms.end": { type: "date" } } : {}),
-        ...(relay ? { "terms.purpose": { type: "identifier" } } : {}),
+        ...(relay || (changes && terms.purpose) ? { "terms.purpose": { type: "identifier" } } : {}),
       },
     },
     ...(changes
@@ -188,6 +201,8 @@ async function fixture(
       ? { intentForInvoke: (ctx: HandlerContext) => ({ ...intent(ctx), target: "urn:step:quote" }) }
       : {}),
     onProposal: (ctx) => ({ type: "accept", intent: intent(ctx) }),
+    ...(options.legacyInvocation && { intentForInvoke: intent }),
+    ...(changes && terms.purpose && { onInvoke: () => ({ type: "none" as const }) }),
   };
   const execute = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
   const stores = new Map<string, { store: MemoryStateStore; ledger: MemoryLedger }>();
@@ -201,7 +216,7 @@ async function fixture(
   const open = async (who: typeof offeror, discoveryKey?: PinnedKey) => {
     const saved = stores.get(who.name) ?? {
       store: new MemoryStateStore(),
-      ledger: new MemoryLedger(),
+      ledger: new MemoryLedger({ segmentMaxEntries: options.segmentMaxEntries }),
     };
     stores.set(who.name, saved);
     const p = cast.get(who.name);
@@ -273,6 +288,7 @@ async function fixture(
     discover: false,
     configuration: CONFIG_ED25519,
   });
+  expect(started.outbound.length, started.reason ?? started.detail).toBe(1);
   const offer = required(started.outbound[0]);
   expect(offer.message.kind).toBe("propose");
   const held = await b.receive(offer.wire);
@@ -308,8 +324,14 @@ async function fixture(
 }
 
 const quote = { price: 450, currency: "GBP" };
-async function pair(mixed = false, maxRetainedConversations?: number, vocabularies: string[] = []) {
-  const f = await fixture(quote, undefined, false, true, true, {
+async function pair(
+  mixed = false,
+  maxRetainedConversations?: number,
+  vocabularies: string[] = [],
+  terms: JsonObject = quote,
+) {
+  const f = await fixture(terms, undefined, false, true, true, {
+    segmentMaxEntries: 1,
     mixed,
     thirdOfferor: mixed,
     maxRetainedConversations,
@@ -345,8 +367,8 @@ async function pair(mixed = false, maxRetainedConversations?: number, vocabulari
     body: { ref: digestOf(accept.message) },
   });
   expect(await f.b.receive(receipt.wire)).toMatchObject({ disposition: "accepted" });
-  const step = (conversation: string) =>
-    f.b.invokeUnderAgreement({ conversation, operation, input: {} });
+  const step = (conversation: string, purpose?: string) =>
+    f.b.invokeUnderAgreement({ conversation, operation, input: {}, purpose });
   return {
     ...f,
     vocabularies,
@@ -663,11 +685,24 @@ it("allows a second change to resolve a pending one only by naming both terms di
   const change = await f.change();
   const digest = (change.message as Message<"accept">).body.termsDigest;
   const lost = required((await f.a.receive(change.wire)).outbound[0]);
-  const resolved = await f.propose({ ...quote, replaces: [f.offerDigest, digest] });
-  const received = await f.a.receive(resolved.wire);
+  // Only the party still waiting for the lost receipt can propose both digests.
+  const start = await f.b.startNegotiation({
+    peer: offeror,
+    operation,
+    terms: { ...quote, replaces: [f.offerDigest, digest] },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const offer = required(
+    (await f.b.submitApproval(await f.approval(start.conversation))).outbound[0],
+  );
+  const resolved = required((await f.a.receive(offer.wire)).outbound[0]);
+  expect(resolved.message.kind).toBe("accept");
+  const received = await f.b.receive(resolved.wire);
   expect(received.reason).toBeUndefined();
   const receipt = required(received.outbound[0]);
-  await f.b.receive(receipt.wire);
+  await f.a.receive(receipt.wire);
   await f.b.receive(lost.wire);
   for (const who of [offeror, offeree]) {
     const by = (resolved.message as Message<"accept">).body.termsDigest;
@@ -677,6 +712,17 @@ it("allows a second change to resolve a pending one only by naming both terms di
   }
   f.a.close();
   f.b.close();
+});
+
+it("allows a proposal naming a pending digest but requires both sides to accept it", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });
+  expect(await f.b.submitApproval(await f.approval(offer.conversation))).toMatchObject({
+    reason: "no-agreement",
+    outbound: [],
+  });
+  expect(f.state(offeree, termsOf(change))).toMatchObject({ status: "pending" });
 });
 
 it("refuses unknown or ended terms and a change that drops a party", async () => {
@@ -694,8 +740,18 @@ it("refuses unknown or ended terms and a change that drops a party", async () =>
       }),
     );
   };
+  expect(
+    await f.a.startNegotiation({
+      peer: offeree,
+      operation,
+      terms: { ...quote, replaces: [f.offerDigest, digestOf("unknown")] },
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+    }),
+  ).toMatchObject({ reason: "protocol-violation", outbound: [] });
   expect(await send("urn:test:unknown", digestOf("unknown"))).toMatchObject({
-    reason: "no-agreement",
+    reason: "protocol-violation",
   });
   expect(await send("urn:test:party", f.offerDigest, "urn:party:other")).toMatchObject({
     reason: "not-authorised",
@@ -704,10 +760,151 @@ it("refuses unknown or ended terms and a change that drops a party", async () =>
     required(f.b.conversation(f.conversation)?.agreement),
     "the service was completed",
   );
-  expect(await send("urn:test:ended", f.offerDigest)).toMatchObject({ reason: "no-agreement" });
+  expect(await send("urn:test:ended", f.offerDigest)).toMatchObject({
+    reason: "protocol-violation",
+  });
   expect(await f.step(f.conversation)).toMatchObject({ reason: "no-agreement", outbound: [] });
   f.a.close();
   f.b.close();
+});
+
+it("does not propose a settled predecessor even alongside its successor", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  await f.b.receive(receipt.wire);
+  expect(
+    await f.a.startNegotiation({
+      peer: offeree,
+      operation,
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+      terms: { ...quote, replaces: [f.offerDigest, termsOf(change)] },
+    }),
+  ).toMatchObject({ reason: "protocol-violation", outbound: [] });
+});
+
+it("stops a queued proposal when its replacement target has ended", async () => {
+  const f = await pair();
+  const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });
+  await f.a.recordAgreementEnded(required(f.a.conversation(f.conversation)?.agreement), "done");
+  expect(f.a.undeliveredOutbound().map(({ id }) => id)).not.toContain(offer.id);
+  expect(
+    await f.a.outboundVerifier().checkTransmission({
+      messageId: offer.id,
+      wireDigest: wireDigest(offer.wire),
+      binding: "test",
+      externalId: offer.id,
+    }),
+  ).toMatchObject({ status: "refused", reason: "protocol-violation" });
+  const accept = await f.approveAccept(offer.conversation);
+  expect(await f.a.receive(accept.wire)).toMatchObject({ reason: "no-agreement" });
+});
+
+it("refuses a change naming only a third party's agreement", async () => {
+  const f = await pair(true);
+  const c = await f.open(f.other);
+  const terms = { ...quote, replaces: [f.offerDigest] };
+  const offer = f.offer.message as Message<"propose">;
+  const wire = await craftSigned(f.cast.get(f.other.name), {
+    ...offer,
+    id: "urn:test:third-party",
+    conversation: "urn:test:third-party:conversation",
+    from: { actor: f.other.actor, onBehalfOf: f.other.party },
+    body: { ...offer.body, terms, termsDigest: digestOf(terms) },
+  });
+  expect(await f.b.receive(wire)).toMatchObject({ reason: "protocol-violation" });
+  expect(
+    await c.startNegotiation({
+      peer: offeree,
+      operation,
+      terms,
+      models: [],
+      discover: false,
+      configuration: CONFIG_ED25519,
+    }),
+  ).toMatchObject({ reason: "protocol-violation", outbound: [] });
+});
+
+const service = "https://answerableagents.org/ns/purpose/service-provision";
+const credit = "https://w3id.org/jeswr/awp#purpose/credit-assessment";
+const marketing = "https://answerableagents.org/ns/purpose/marketing";
+const schemes = ["uses", "purposes", "purposes/mortgage"].map(
+  (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+);
+
+it.each([
+  [service, credit, schemes, true],
+  ["https://answerableagents.org/ns/purpose/credit-checking", credit, schemes, true],
+  [service, credit, schemes.slice(0, 2), false],
+  [credit, service, schemes, false],
+  [service, marketing, schemes, false],
+  [undefined, service, schemes, false],
+  ["urn:purpose:unknown", service, schemes, false],
+  ["urn:purpose:unknown", "urn:purpose:unknown", [], true],
+  [service, service, [], true],
+  [service, undefined, schemes, true],
+] as const)("checks agreement purpose %s against %s in the selected schemes", async (agreed, purpose, versions, allowed) => {
+  const f = await pair(false, undefined, [...versions], {
+    ...quote,
+    ...(agreed && { purpose: agreed }),
+  });
+  const result = await f.step(f.conversation, purpose);
+  if (allowed) {
+    const step = required(result.outbound[0]);
+    expect(await f.a.receive(step.wire)).toMatchObject({ admitted: true });
+  } else {
+    expect(result).toMatchObject({ reason: "purpose-not-permitted", outbound: [] });
+    const step = required((await f.step(f.conversation)).outbound[0]);
+    const wire = await craftSigned(f.cast.get(offeree.name), {
+      ...step.message,
+      body: { ...step.message.body, purpose },
+    });
+    expect(await f.a.receive(wire)).toMatchObject({ reason: "purpose-not-permitted" });
+  }
+  f.a.close();
+  f.b.close();
+});
+
+it("leaves an invocation's purpose alone under commitments 0.1", async () => {
+  const f = await fixture(quote, undefined, false, false, false, { legacyInvocation: true });
+  await f.a.receive((await f.approveAccept()).wire);
+  const result = await f.a.invokeUnderAgreement({
+    conversation: f.conversation,
+    operation,
+    input: {},
+    purpose: operation.id,
+  });
+  expect(result.outbound[0]?.message, JSON.stringify(result)).toMatchObject({
+    kind: "invoke",
+    body: { purpose: operation.id },
+  });
+  expect((await f.b.receive(required(result.outbound[0]).wire)).reason).toBe(
+    "unsupported-operation",
+  );
+});
+
+it("a proposed purpose takes effect only on acceptance", async () => {
+  const f = await pair(false, undefined, schemes, { ...quote, purpose: service });
+  const offer = await f.offerChange({ ...quote, purpose: marketing, replaces: [f.offerDigest] });
+  expect(await f.step(f.conversation, marketing)).toMatchObject({
+    reason: "purpose-not-permitted",
+    outbound: [],
+  });
+  const change = await f.approveAccept(offer.conversation);
+  expect(await f.step(change.conversation, marketing)).toMatchObject({
+    disposition: "pending-agreement",
+  });
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const result = await f.b.receive(receipt.wire);
+  expect(result.outbound[0]?.message).toMatchObject({
+    kind: "invoke",
+    body: { purpose: marketing },
+  });
+  expect(await f.a.receive(required(result.outbound[0]).wire)).toMatchObject({
+    disposition: "accepted",
+  });
 });
 
 it("checks the old agreement again when approval arrives and before dispatch of queued work", async () => {
@@ -2142,6 +2339,35 @@ it("can replace an agreement from the record after both conversations were compa
   await f.b.receive(receipt.wire);
   for (const who of [offeror, offeree])
     expect(f.state(who, f.offerDigest)).toMatchObject({ status: "replaced", by: termsOf(change) });
+});
+
+it("keeps a pending change through compaction and removes expired formations under a policy", async () => {
+  const f = await pair();
+  const old = required(records(f.ledger(offeree), "agreement")[0]);
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  await f.b.markHandedOff([change.id]);
+  await f.b.closeConversation(change.conversation, "settled");
+  f.advance(31 * 86_400_000);
+  await f.b.compact();
+  await f.b.removeExpiredRecord();
+  expect(f.ledger(offeree).entries()).toContainEqual(old);
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "pending" });
+  expect((await f.b.recover()).outbound).toContainEqual(change);
+  expect((await f.b.receive(receipt.wire)).disposition).toBe("accepted");
+  expect(f.state(offeree, termsOf(change))).toMatchObject({ status: "in-effect" });
+  const next = required(records(f.ledger(offeree), "agreement")[1]);
+  await f.b.recordAgreementEnded(String(next.record.id), "done");
+  f.advance(31 * 86_400_000);
+  await f.b.compact();
+  expect((await f.b.removeExpiredRecord()).entries).toBeGreaterThan(0);
+  expect(f.ledger(offeree).entries()).not.toContainEqual(old);
+  expect(f.ledger(offeree).entries()).not.toContainEqual(next);
+  expect(f.state(offeree, f.offerDigest)).toBeUndefined();
+  expect(f.state(offeree, termsOf(change))).toBeUndefined();
+  expect(f.b.agreementsHoldingRecord()).toEqual([]);
+  f.a.close();
+  f.b.close();
 });
 
 it("T10 rejects a vocabulary change inside the ordinary replay window", async () => {

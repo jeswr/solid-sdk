@@ -175,16 +175,16 @@ The policy AC-4a asks for is this, for every agent under `local-ledger`.
   duration from its start, which is why that duration has a least value. An activation
   entry is also held for as long as any entry that names its statement is held.
 - **After deletion.** Deleting data removes application content and nothing else. An
-  entry never held application content: it holds the fields CORE-R-2 requires (the time,
-  the message or action by identifier and digest, the check, the verdict, the reason
-  code, the clause applied and the configuration in force), the references listed
-  above, the digest of the statement in force and the digest of the entry before it.
-  All of these stay. One kind of entry holds a signed document in full: an activation
-  entry holds its signed statement (AC-15), and it keeps it, because the statement is
-  about the agent and not about a subject of data. So an entry is unchanged when the
-  data it concerns is deleted, and the chain still verifies. The deletion is itself an
-  entry (UC-7a). A reference that names a person stays for the period, because without
-  it the entry cannot answer a claim.
+  entry never held application content: it holds the fields CORE-R-2 requires (the time, the
+  message or action by identifier and digest and the configuration in force; for a check, the
+  verdict, the reason code and the clause applied; for another kind of entry, the codes and
+  digests CORE-R-2 names), the references listed above, the digest of the statement in force
+  and the digest of the entry before it. All of these stay. One kind of entry holds a signed
+  document in full: an activation entry holds its signed statement (AC-15), and it keeps it,
+  because the statement is about the agent and not about a subject of data. So an entry is
+  unchanged when the data it concerns is deleted, and the chain still verifies. The deletion is
+  itself an entry (UC-7a). A reference that names a person stays for the period, because
+  without it the entry cannot answer a claim.
 - **End of period.** Entries are removed in whole segments from the oldest end. A
   segment may be removed only when the period of every entry in it has ended and none
   is held. For the oldest entry that remains, the agent keeps what a verifier of a

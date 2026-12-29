@@ -1,3 +1,4 @@
+// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43b)
@@ -567,6 +568,11 @@ export class InboundGate {
     this.repeatedChecks = [];
   }
 
+  /** A no ends the hold with a decision of its own (CORE-C-7). */
+  discardRepeatedChecks(): void {
+    this.repeatedChecks = undefined;
+  }
+
   /** This copy is evaluated like any message, from the checks already made. */
   checkAgain(): void {
     const made = this.repeatedChecks ?? [];
@@ -639,7 +645,7 @@ export class InboundGate {
     wire: unknown,
     binding: string | undefined,
     peek: AnyMessage | undefined,
-    digests: { verified?: string; frame?: string } = {},
+    digests: { verified?: string; frame?: string; messageId?: string } = {},
   ): Admission {
     const replay = digests.verified ? undefined : this.replayDigest(wire);
     const [digest, basis]: [string | undefined, MessageDigestBasis] = digests.verified
@@ -650,7 +656,7 @@ export class InboundGate {
           ? [digests.frame, "frame"]
           : [undefined, "observation"];
     const observed = digest ?? digestOf({ binding, input: wire === null ? "null" : typeof wire });
-    const id = peek?.id;
+    const id = peek?.id ?? digests.messageId;
     // The message's configuration is its unverified claim here. passIntegrity binds it once
     // verification has shown it is the configuration the receiver evaluated under.
     const message = messageSubject(
@@ -4380,6 +4386,14 @@ export class Admission {
     this.done.add("authority");
     this.gate.verdictEvent("authority", "fail", caption, { reason: "not-authorised" });
     this.refuse("not-authorised", caption);
+  }
+
+  failAgreementTerms(reason: ReasonCode, detail: string): void {
+    this.gate.verdictEvent("terms", "fail", detail, { reason });
+  }
+
+  failCapacity(detail: string): void {
+    this.gate.verdictEvent("authority", "fail", detail, { reason: "capacity" });
   }
 
   failIntegrity(reason: string, detail: string): void {

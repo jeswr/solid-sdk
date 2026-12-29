@@ -60,6 +60,7 @@
 import { digestOf } from "../core/canonical.js";
 import { CORE_REASON_CODES, REASON_CODES } from "../core/types.js";
 import { NOT_APPLICABLE, PASS_CODE } from "../gates/common.js";
+import { policyInForce } from "../mechanisms/record-policy.js";
 import { CONFIGURATION_NONE_SELECTED, CONFIGURATIONS } from "../profile/configurations.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 
@@ -173,6 +174,8 @@ export interface CoreRecordEntry {
   /** What other entries name this one by. For a reply, the identifier of the approval:
    * a reply without one cannot be compared with another. */
   readonly id?: string;
+  /** Under a record policy an organisation approval id belongs to its signer. */
+  readonly approvalSigner?: string;
   readonly time?: string;
   /** The message or action the entry is about. An entry that gives two names neither. `of` says
    * what the digest is of, for a writer that takes more than one digest of a thing. */
@@ -205,6 +208,8 @@ export interface CoreRecordEntry {
   readonly run?: Run;
   /** For a result, that a later one about the same attempt says how the action came out. */
   readonly superseded?: boolean;
+  /** A signature submitted after the question had already been answered. */
+  readonly late?: boolean;
   /** For a wait, what CORE-OUT-9a lists: the run that was suspended while the record could not be
    * written, how many attempts failed and how long it took. Its `run` is the one that replaces it.
    * Without all of these it accounts for no run. */
@@ -236,6 +241,7 @@ const kindOf = new Map<string, EntryKind>([
   ["gate-decision", "outcome"],
   ["approval-requested", "request"],
   ["trust-requested", "request"],
+  ["configuration-approval-requested", "request"],
   ["approval", "reply"],
   ["organisation-approval", "reply"],
   ["message-out", "action"],
@@ -416,11 +422,16 @@ const SETTLED = new Map<unknown, string>([
   ["not-applicable", NOT_ARISING],
 ]);
 
-function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry | undefined {
+function readEntry(
+  entry: LedgerEntry,
+  activities: Activities,
+  scoped: boolean,
+): CoreRecordEntry | undefined {
   const { record, seq, at } = entry;
   if (record.type === "record-wait") return readWait(entry);
   const kind = kindOf.get(record.type);
   if (!kind || activities.repeated.has(entry)) return undefined;
+  if (record.type === "configuration-approval-requested" && !record.messageDigest) return undefined;
   const text = (name: string) => textOf(record, name);
   const neverRan = activities.neverRan.has(entry);
   const basis = text("digestBasis");
@@ -432,7 +443,11 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     position: seq,
     kind,
     label: record.type,
+    ...(record.type === "approval" && record.late === true ? { late: true } : {}),
     id: kind === "question" ? digestOf(record) : text("id"),
+    ...(scoped && record.type === "organisation-approval"
+      ? { approvalSigner: text("signer") }
+      : {}),
     time: text("at") ?? text("startedAt") ?? at,
     ...(subjects.length === 1 ? { subject: subjects[0] } : {}),
     ...(basis && PLACEHOLDERS.has(basis) ? { placeholder: basis } : {}),
@@ -481,6 +496,8 @@ const runOf = ({ run }: CoreRecordEntry) => (run ? runKey(run) : "");
 interface About {
   /** A kept outcome supersedes an earlier hold. */
   hasOutcome?: boolean;
+  /** A timeout or withdrawal ended the question most recently put to this subject. */
+  endedWithoutAnswer?: boolean;
   /** Only a non-go outcome cancels unused permissions from the removed prefix. */
   cancelledPermissions?: boolean;
   /** The hold that waits for a person (CORE-E-14). */
@@ -517,8 +534,9 @@ export function readReferenceRecord(
   head: LedgerHead | undefined,
 ): CoreRecord {
   const activities = activitiesOf(entries);
+  const scoped = !!policyInForce(entries);
   return {
-    entries: entries.flatMap((entry) => readEntry(entry, activities) ?? []),
+    entries: entries.flatMap((entry) => readEntry(entry, activities, scoped) ?? []),
     integrity: verifyLedgerAtHead(entries, head),
   };
 }
@@ -779,6 +797,7 @@ export function checkCoreRecord(
     if (hold && !answer) unanswered(hold);
     about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
+    if (about.hold) about.endedWithoutAnswer = false;
     if (result === "go") about.released.push({ go: outcome });
     else {
       about.cancelledPermissions = true;
@@ -882,12 +901,17 @@ export function checkCoreRecord(
         missing("CORE-R-1", "request-unmatched", nameOf(entry), entry);
       }
     } else if (kind === "reply") {
+      if (entry.id !== undefined) {
+        const key = JSON.stringify([entry.approvalSigner, entry.id]);
+        if (approvals.has(key)) find("CORE-R-1", "approval-used", entry.id, entry);
+        approvals.add(key);
+      }
+      if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
       if (hold?.request && !hold.reply && ANSWERS.has(entry.result ?? "")) {
         hold.reply = entry;
+        about.endedWithoutAnswer =
+          entry.result === "timeout" || (entry.result === "deny" && entry.id === undefined);
         about.evaluations.clear();
-        if (entry.id !== undefined && approvals.has(entry.id))
-          find("CORE-R-1", "approval-used", entry.id, entry);
-        if (entry.id !== undefined) approvals.add(entry.id);
       } else {
         const missing = about.hasOutcome || !ANSWERS.has(entry.result ?? "") ? find : predecessor;
         missing("CORE-R-1", "reply-unmatched", nameOf(entry), entry);

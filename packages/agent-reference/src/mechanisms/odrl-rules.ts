@@ -1,3 +1,4 @@
+// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 import {
@@ -137,6 +138,10 @@ function ancestors(scheme: Scheme, name: string) {
     for (const parent of scheme.broader.get(next) ?? []) pending.push(parent);
   }
   return { known, incomplete: known.size !== seen.size };
+}
+
+export function isNarrowerPurpose(vocabulary: TermsVocabulary, purpose: string, agreed: string) {
+  return ancestors(vocabulary.purposes, purpose).known.has(agreed);
 }
 
 function iri(value: unknown): value is string {

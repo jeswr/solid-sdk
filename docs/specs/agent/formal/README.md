@@ -117,16 +117,15 @@ whatever the mandate allows (CORE-OUT-9a). The model applies "curability comes f
 every inbound check, not only to needed kinds of claim; that is its reading. Rows with one
 precedence give one outcome at each gate, so no mixture of verdicts has two.
 
-`ans:curable` asks whether the sender can cure the cause of one verdict. `ans:canApprove`
-asks whether the mandate lets an approver decide one verdict. Both are properties of each
-verdict, not of the evaluation. A trace supplies neither fact. The checker completes them
-for each verdict independently (two verdicts with the same check and verdict may differ) and
-compares against the union of winning outcomes. The nine candidate reasons classify
-**items** under §5.2. A candidate is replaceable only when the rules in force accept some
-statement the sender could supply; neither membership in the list nor its absence decides
-that. The graph records the order of the item cases (curability, configured cases, a needed
-replaceable failure, coverage, a failed precondition, other failures) and of uncovered-kind
-reasons.
+`ans:curable` asks whether the sender can cure the cause of one verdict. `ans:canApprove` asks
+whether the mandate lets an approver decide one verdict. Both are properties of each verdict,
+not of the evaluation. A trace supplies neither fact. The checker completes them for each
+verdict independently (two verdicts with the same check and verdict may differ) and compares
+against the union of winning outcomes. The ten candidate reasons classify **items** under §5.2.
+A candidate is replaceable only when the rules in force accept some statement the sender could
+supply; neither membership in the list nor its absence decides that. The graph records the
+order of the item cases (curability, configured cases, a needed replaceable failure, coverage,
+a failed precondition, other failures) and of uncovered-kind reasons.
 
 Reason applicability inherits through SKOS groups and refinements. These are positive
 associations from the questions, Core §9 and the evidence maps. There is no complete
@@ -177,6 +176,12 @@ the audience and the time window for a public request (CORE-IN-1), and mixed ver
   The registry distinguishes a fourth, `does-not-arise`, for `not-applicable`. The §5.1
   verdict table also omits "or" before the last example for `indeterminate` where the
   registry includes it. The latter difference is editorial.
+- **§5.2 and the check `conversation`.** §5.2 names this inbound check, and the next version of
+  the checks scheme adds it. The published scheme, the registry and this model do not have it
+  yet, so the checker reports a verdict under this id as a `wrong-check`.
+- **CORE-C-7 and a hold that ends without an answer.** CORE-C-7 closes a hold with
+  `stopped-by-principal` or `status-withdrawn` in a run that holds one decision. The checker
+  accepts such a run only with `approval-denied`, and no committed trace shows the other two.
 - **§5.1 and the registry.** The registry definitions of `ask-more` and `ask-principal` now
   say what §5.1 says, without the clause numbers. The graph carries the table's own words
   with `ans:tableMeaning`, so that `--compare` can compare them.

@@ -39,14 +39,14 @@
     },
     {
       "view": "explore",
-      "state": "scenario=mortgage-main&config=baseline&step=11&seq=243&level=checks",
+      "state": "scenario=mortgage-main&config=baseline&step=11&seq=244&level=checks",
       "target": "stage.outbound-gate",
       "title": "Five checks on the way out",
       "text": "Mandate, recipient, disclosure, conditions of use and accountability. The mandate check includes spending and rate limits. Here all five have passed the message that carries two statements to the lender, the bank's on the balance and the payroll provider's on income. The message leaves next."
     },
     {
       "view": "explore",
-      "state": "scenario=mortgage-main&config=baseline&step=11&seq=245&level=checks",
+      "state": "scenario=mortgage-main&config=baseline&step=11&seq=246&level=checks",
       "target": "inspector.layers",
       "title": "The verifiable message",
       "text": "This is the message with the two statements. Every message has the same layers. The carriage is never trusted. Everything inside the sender's signature can be checked. Open any layer to see its raw content and digest."

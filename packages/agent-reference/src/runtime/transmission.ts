@@ -1,3 +1,4 @@
+// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10)
@@ -150,6 +151,8 @@ export type TransmissionRefusal =
   | "wire-mismatch"
   | "expired"
   | "no-agreement"
+  | "protocol-violation"
+  | "purpose-not-permitted"
   | "pending-agreement"
   | "not-authorised"
   | import("../mechanisms/mandate-status.js").MandateStatusFailure

@@ -16,6 +16,10 @@ type Sent = { outbound: readonly { wire: unknown; message: { kind: string } }[] 
 const kinds = (r: Sent) => r.outbound.map((o) => o.message.kind);
 const MINUTE = 60_000;
 
+function approvalKey(bank: AgentRuntime, { id, signer }: { id: string; signer: string }) {
+  return bank.description().recordPolicy ? digestOf({ signer, id }) : id;
+}
+
 /** A record store that is slow, or that is down until it recovers. */
 function store(f: F) {
   const kept = {
@@ -688,7 +692,7 @@ describe("a held action released by someone else's approval", () => {
       await signStatement(f.cast.get("harbour").actorKey, ORGANISATION_APPROVAL_TYP, approval),
     );
     expect(kinds(resumed)).toEqual(sent);
-    expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
+    expect(f.agents.bank.store.load().usedApprovals[approvalKey(bank, approval)]).toBe(
       sent.length ? true : undefined,
     );
     expect(f.asked.bank.length).toBeGreaterThan(asked);
@@ -1085,7 +1089,7 @@ it.each([
     reason: failure,
     outbound: [],
   });
-  expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
+  expect(f.agents.bank.store.load().usedApprovals[approvalKey(bank, approval)]).toBe(
     failure === "lookup-failed" ? undefined : true,
   );
   expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();

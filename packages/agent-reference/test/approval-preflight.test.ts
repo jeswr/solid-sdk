@@ -276,10 +276,20 @@ it.each([
       reason: "approval-denied",
       outbound: [],
     });
-    // The refusal is in the record, and changes nothing else.
+    // An expired question under a record policy ends on submission, as on a sweep.
     expect(f.ledger.entries().at(-1)?.record).toMatchObject({ type: "approval-refused" });
     const ledgerAuditHead = f.ledger.head();
-    expect(f.store.load()).toEqual({ ...before, ledgerAuditHead });
+    if (condition === "expired" && restored.description().recordPolicy) {
+      expect(restored.pendingApprovals()).toEqual([]);
+      expect(f.store.load().usedApprovals[decodeJwt<OwnerApproval>(approval).id]).toBe(true);
+      expect(f.ledger.entries().filter(({ record }) => record.type === "approval")).toEqual([
+        expect.objectContaining({
+          record: expect.objectContaining({ decision: "timeout", actionDigest }),
+        }),
+      ]);
+    } else {
+      expect(f.store.load()).toEqual({ ...before, ledgerAuditHead });
+    }
   }
 });
 

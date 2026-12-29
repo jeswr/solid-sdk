@@ -1,3 +1,4 @@
+// AUTHORED-BY OpenAI Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43c)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
@@ -14,6 +15,7 @@ import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/ma
 import {
   checkRetention,
   evaluateTerms,
+  isNarrowerPurpose,
   loadTermsVocabulary,
   rewriteTimeLimits,
   type TermsDecision,
@@ -322,6 +324,17 @@ function vocabularyFor(configuration: Configuration): TermsVocabulary {
   const vocabulary = loadTermsVocabulary(versions);
   vocabularies.set(key, vocabulary);
   return vocabulary;
+}
+
+export function agreementAllowsPurpose(
+  configuration: Configuration,
+  purpose: string,
+  agreed: unknown,
+) {
+  return (
+    typeof agreed === "string" &&
+    (purpose === agreed || isNarrowerPurpose(vocabularyFor(configuration), purpose, agreed))
+  );
 }
 
 /** The signed bytes stay intact. A missing source policy means the interaction default. */

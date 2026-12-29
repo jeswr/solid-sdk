@@ -85,7 +85,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
     "core": "scripted",
     "profile": {
       "id": "mortgage",
@@ -99,7 +99,7 @@
         }
       ]
     },
-    "statement": "sha-256:57ad688aa0c3f26a29a17b9d86718f7e4190d445b6a5c4933c73b76bfe76d5f6"
+    "statement": "sha-256:6c9566beb6d0c6410dc7a2365a64846b00bacfa4cae816fd766ed99bf18c7b71"
   },
   "standIns": [
     {
@@ -283,7 +283,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f297d34df91da02adfdbdae2c58f4fbb2f092ea048a258a701afe5fbaefb5957"
+        "sha-256:c0717f77b3df06fc012ca76ef83f3c55472ed4e1bf616720aaf2be45a447be85"
       ]
     },
     {
@@ -493,7 +493,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a1b65d5bdb8f5c8247d8c780c24a8aa57906fc1df8e5d22f7ab643f82a16fded"
+        "sha-256:aa8fca1eeec3c5bcc60f94cc33e18b173b250c9ca20308839eb3b0d41667c214"
       ]
     },
     {
@@ -800,7 +800,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2cfb7e550cd95bb069e04d216a8878abca59d71b23387046bbbae541b6ea0ec0"
+        "sha-256:a34cacc5cb6f030329a9decd0f3e49b57569e4e742c20a498af3bd5fe202d4ec"
       ]
     },
     {
@@ -1152,7 +1152,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:645af7acb47606cf21603191b9d4d8f8a4af546b9f61a42e1540bf1a02e344d9"
+        "sha-256:76eb517ce87213607f0fc9ce9e29413e8da6c86814672b1139e2aa4d12dc2e13"
       ]
     },
     {
@@ -1171,7 +1171,7 @@
       "part": "outbound-gate",
       "kind": "check",
       "check": "mandate",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1184,12 +1184,45 @@
           "clause": "CORE-OUT-2"
         }
       ],
-      "reason": "no-action",
-      "caption": "This protocol message proposes no additional action.",
+      "reason": "within-mandate",
+      "caption": "The fictional lender's signed product terms: The mortgage product index's mandate lets it go.",
       "gateRun": 1
     },
     {
       "seq": 33,
+      "step": 3,
+      "agent": "index",
+      "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
+      "actionScope": {
+        "action": "distribute",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-product-search",
+        "conversation": "urn:awp:engine-mortgage-trust-root-main:sam-agent:0001",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/product-search",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "within-mandate",
+      "caption": "Sam’s fictional bank's signed product terms: The mortgage product index's mandate lets it go.",
+      "gateRun": 1
+    },
+    {
+      "seq": 34,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1222,7 +1255,7 @@
       "gateRun": 1
     },
     {
-      "seq": 34,
+      "seq": 35,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1250,7 +1283,7 @@
       "gateRun": 1
     },
     {
-      "seq": 35,
+      "seq": 36,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1285,7 +1318,7 @@
       ]
     },
     {
-      "seq": 36,
+      "seq": 37,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1313,7 +1346,7 @@
       "gateRun": 1
     },
     {
-      "seq": 37,
+      "seq": 38,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1348,7 +1381,7 @@
       ]
     },
     {
-      "seq": 38,
+      "seq": 39,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1376,7 +1409,7 @@
       "gateRun": 1
     },
     {
-      "seq": 39,
+      "seq": 40,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1411,7 +1444,7 @@
       ]
     },
     {
-      "seq": 40,
+      "seq": 41,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1446,7 +1479,7 @@
       ]
     },
     {
-      "seq": 41,
+      "seq": 42,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1474,7 +1507,7 @@
       "gateRun": 1
     },
     {
-      "seq": 42,
+      "seq": 43,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1511,7 +1544,7 @@
       "gateRun": 1
     },
     {
-      "seq": 43,
+      "seq": 44,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1532,11 +1565,11 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3e5cd63c8df8b78935ef3cda2e98fbcf4c4315b2a4582c9afa1a8ec8fd2cb3c3"
+        "sha-256:1ff14eedf8783cd101032f6d81dbcb983350752a4d7ae9ddd5e090858bcfbfe3"
       ]
     },
     {
-      "seq": 44,
+      "seq": 45,
       "step": 3,
       "agent": "index",
       "actionDigest": "sha-256:c9f80311677c64a923fe7606fbb2ae88a22cb54888e860666de111882f0f0eab",
@@ -1801,7 +1834,7 @@
       "gateRun": 1
     },
     {
-      "seq": 45,
+      "seq": 46,
       "step": 3,
       "agent": "sams-agent",
       "part": "transport",
@@ -2095,7 +2128,7 @@
       "gateRun": 1
     },
     {
-      "seq": 46,
+      "seq": 47,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2123,7 +2156,7 @@
       "gateRun": 1
     },
     {
-      "seq": 47,
+      "seq": 48,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2175,7 +2208,7 @@
       ]
     },
     {
-      "seq": 48,
+      "seq": 49,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2227,7 +2260,7 @@
       ]
     },
     {
-      "seq": 49,
+      "seq": 50,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2246,7 +2279,7 @@
       "gateRun": 1
     },
     {
-      "seq": 50,
+      "seq": 51,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2277,7 +2310,7 @@
       ]
     },
     {
-      "seq": 51,
+      "seq": 52,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2308,7 +2341,7 @@
       ]
     },
     {
-      "seq": 52,
+      "seq": 53,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2346,7 +2379,7 @@
       "gateRun": 1
     },
     {
-      "seq": 53,
+      "seq": 54,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2384,7 +2417,7 @@
       "gateRun": 1
     },
     {
-      "seq": 54,
+      "seq": 55,
       "step": 3,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -2396,11 +2429,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:576969751b8591f65b0d3a57ad8229d6e9a474b2fae967e2be3efc15f5ee42e7"
+        "sha-256:e1c58ea7ebe2f8ea2d5ec976eceba0200dec60b8d16854a2f278bd216fda2ac3"
       ]
     },
     {
-      "seq": 55,
+      "seq": 56,
       "step": 3,
       "agent": "sams-agent",
       "part": "memory",
@@ -2432,7 +2465,7 @@
       ]
     },
     {
-      "seq": 56,
+      "seq": 57,
       "step": 3,
       "agent": "sams-agent",
       "part": "memory",
@@ -2464,7 +2497,7 @@
       ]
     },
     {
-      "seq": 57,
+      "seq": 58,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2497,7 +2530,7 @@
       "gateRun": 2
     },
     {
-      "seq": 58,
+      "seq": 59,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2558,7 +2591,7 @@
       ]
     },
     {
-      "seq": 59,
+      "seq": 60,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2586,7 +2619,7 @@
       "gateRun": 2
     },
     {
-      "seq": 60,
+      "seq": 61,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2614,7 +2647,7 @@
       "gateRun": 2
     },
     {
-      "seq": 61,
+      "seq": 62,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2642,7 +2675,7 @@
       "gateRun": 2
     },
     {
-      "seq": 62,
+      "seq": 63,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2679,7 +2712,7 @@
       "gateRun": 2
     },
     {
-      "seq": 63,
+      "seq": 64,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2700,11 +2733,11 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a6442ce46c5e3cf29605e168976b2b57e7af0703159b3c2f3451299ae5691b5e"
+        "sha-256:483837b62ea22104e55a0742068a107e230873066ee5eb418796e958db13c917"
       ]
     },
     {
-      "seq": 64,
+      "seq": 65,
       "step": 4,
       "agent": "sams-agent",
       "actionDigest": "sha-256:13bf05f035bd275585a60368aa4e45ac15e97d98f505215ae554140c1690dde1",
@@ -2806,7 +2839,7 @@
       "gateRun": 2
     },
     {
-      "seq": 65,
+      "seq": 66,
       "step": 5,
       "agent": "lender",
       "part": "transport",
@@ -2899,7 +2932,7 @@
       "gateRun": 1
     },
     {
-      "seq": 66,
+      "seq": 67,
       "step": 5,
       "agent": "lender",
       "part": "inbound-gate",
@@ -2927,7 +2960,7 @@
       "gateRun": 1
     },
     {
-      "seq": 67,
+      "seq": 68,
       "step": 5,
       "agent": "lender",
       "part": "inbound-gate",
@@ -2951,7 +2984,7 @@
       "gateRun": 1
     },
     {
-      "seq": 68,
+      "seq": 69,
       "step": 5,
       "agent": "lender",
       "part": "inbound-gate",
@@ -2970,7 +3003,7 @@
       "gateRun": 1
     },
     {
-      "seq": 69,
+      "seq": 70,
       "step": 5,
       "agent": "lender",
       "part": "inbound-gate",
@@ -2994,7 +3027,7 @@
       "gateRun": 1
     },
     {
-      "seq": 70,
+      "seq": 71,
       "step": 5,
       "agent": "lender",
       "part": "inbound-gate",
@@ -3013,7 +3046,7 @@
       "gateRun": 1
     },
     {
-      "seq": 71,
+      "seq": 72,
       "step": 5,
       "agent": "lender",
       "part": "inbound-gate",
@@ -3025,11 +3058,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b3dac201bb924d7890b1f32190e14167655a7690cd6198d50225e1708947abee"
+        "sha-256:2ae5f0aca8cf9d19602a1f74639f469c80fcb66446b7669b7590e27b2d3b4e2e"
       ]
     },
     {
-      "seq": 72,
+      "seq": 73,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3062,7 +3095,7 @@
       "gateRun": 1
     },
     {
-      "seq": 73,
+      "seq": 74,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3095,7 +3128,7 @@
       "gateRun": 1
     },
     {
-      "seq": 74,
+      "seq": 75,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3123,7 +3156,7 @@
       "gateRun": 1
     },
     {
-      "seq": 75,
+      "seq": 76,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3151,7 +3184,7 @@
       "gateRun": 1
     },
     {
-      "seq": 76,
+      "seq": 77,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3179,7 +3212,7 @@
       "gateRun": 1
     },
     {
-      "seq": 77,
+      "seq": 78,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3216,7 +3249,7 @@
       "gateRun": 1
     },
     {
-      "seq": 78,
+      "seq": 79,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3237,11 +3270,11 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6f032400f363d819ec5447200df0c189f15890879641327a5590b92ac07988e4"
+        "sha-256:1c81642af3628fa2032b4370a5b3aafd4d7e4ffff53af664f917c5f29e9ca94f"
       ]
     },
     {
-      "seq": 79,
+      "seq": 80,
       "step": 5,
       "agent": "lender",
       "actionDigest": "sha-256:d8a7b84aff17ea1692507e241c48ef6159239278e6231330f5a64c5acefab32d",
@@ -3546,7 +3579,7 @@
       "gateRun": 1
     },
     {
-      "seq": 80,
+      "seq": 81,
       "step": 5,
       "agent": "sams-agent",
       "part": "transport",
@@ -4256,7 +4289,7 @@
       "gateRun": 2
     },
     {
-      "seq": 81,
+      "seq": 82,
       "step": 5,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -4284,7 +4317,7 @@
       "gateRun": 2
     },
     {
-      "seq": 82,
+      "seq": 83,
       "step": 5,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -4308,7 +4341,7 @@
       "gateRun": 2
     },
     {
-      "seq": 83,
+      "seq": 84,
       "step": 5,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -4327,7 +4360,7 @@
       "gateRun": 2
     },
     {
-      "seq": 84,
+      "seq": 85,
       "step": 5,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -4351,7 +4384,7 @@
       "gateRun": 2
     },
     {
-      "seq": 85,
+      "seq": 86,
       "step": 5,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -4370,7 +4403,7 @@
       "gateRun": 2
     },
     {
-      "seq": 86,
+      "seq": 87,
       "step": 5,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -4382,11 +4415,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b7bcc5557a8da0f290d5fa14898c74815bcfa91c9bef5bf2002470bd8ee20b35"
+        "sha-256:2fa17f6f9f9c0054d2da11b3f45e4be19fa4661d75aee5da4d4bee0a349b4de3"
       ]
     },
     {
-      "seq": 87,
+      "seq": 88,
       "step": 5,
       "agent": "sams-agent",
       "part": "core",
@@ -4394,7 +4427,7 @@
       "caption": "The core proposes to take the next step in Mortgage decision in principle with The fictional lender."
     },
     {
-      "seq": 88,
+      "seq": 89,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4435,7 +4468,7 @@
       ]
     },
     {
-      "seq": 89,
+      "seq": 90,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4497,7 +4530,7 @@
       ]
     },
     {
-      "seq": 90,
+      "seq": 91,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4526,7 +4559,7 @@
       "gateRun": 3
     },
     {
-      "seq": 91,
+      "seq": 92,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4555,7 +4588,7 @@
       "gateRun": 3
     },
     {
-      "seq": 92,
+      "seq": 93,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4584,7 +4617,7 @@
       "gateRun": 3
     },
     {
-      "seq": 93,
+      "seq": 94,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4613,7 +4646,7 @@
       "gateRun": 3
     },
     {
-      "seq": 94,
+      "seq": 95,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4651,7 +4684,7 @@
       "gateRun": 3
     },
     {
-      "seq": 95,
+      "seq": 96,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4673,11 +4706,11 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:25eb5842cb38dd6353a7f8f13264583bd689141c02e4d01c56e1d48e5a732e92"
+        "sha-256:39ca0e09a32104005e9671e5fd4ad4571615d5f91e84e5eb1160de206a879b6a"
       ]
     },
     {
-      "seq": 96,
+      "seq": 97,
       "step": 5,
       "agent": "sams-agent",
       "actionDigest": "sha-256:697e086b9baab8c73f1900f8d8b00bd521d722025ce88544819485f33faa0a8d",
@@ -4829,7 +4862,7 @@
       "gateRun": 3
     },
     {
-      "seq": 97,
+      "seq": 98,
       "step": 6,
       "agent": "lender",
       "part": "transport",
@@ -4989,7 +5022,7 @@
       "gateRun": 2
     },
     {
-      "seq": 98,
+      "seq": 99,
       "step": 6,
       "agent": "lender",
       "part": "inbound-gate",
@@ -5017,7 +5050,7 @@
       "gateRun": 2
     },
     {
-      "seq": 99,
+      "seq": 100,
       "step": 6,
       "agent": "lender",
       "part": "inbound-gate",
@@ -5041,7 +5074,7 @@
       "gateRun": 2
     },
     {
-      "seq": 100,
+      "seq": 101,
       "step": 6,
       "agent": "lender",
       "part": "inbound-gate",
@@ -5064,7 +5097,7 @@
       "gateRun": 2
     },
     {
-      "seq": 101,
+      "seq": 102,
       "step": 6,
       "agent": "lender",
       "part": "inbound-gate",
@@ -5088,7 +5121,7 @@
       "gateRun": 2
     },
     {
-      "seq": 102,
+      "seq": 103,
       "step": 6,
       "agent": "lender",
       "part": "inbound-gate",
@@ -5107,7 +5140,7 @@
       "gateRun": 2
     },
     {
-      "seq": 103,
+      "seq": 104,
       "step": 6,
       "agent": "lender",
       "part": "inbound-gate",
@@ -5119,11 +5152,11 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3bf6f306f8e37b60107db7e5df993751dded2a6e1ebf28218ac37e6852e2a295"
+        "sha-256:113c052daae39563cb536f0e23684c98904a816bc6cac7dc37efe4e63b8eb309"
       ]
     },
     {
-      "seq": 104,
+      "seq": 105,
       "step": 6,
       "agent": "lender",
       "part": "core",
@@ -5131,7 +5164,7 @@
       "caption": "The core proposes to take the next step in Mortgage decision in principle with Sam, the fictional applicant."
     },
     {
-      "seq": 105,
+      "seq": 106,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5172,7 +5205,7 @@
       ]
     },
     {
-      "seq": 106,
+      "seq": 107,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5226,7 +5259,7 @@
       "gateRun": 2
     },
     {
-      "seq": 107,
+      "seq": 108,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5255,7 +5288,7 @@
       "gateRun": 2
     },
     {
-      "seq": 108,
+      "seq": 109,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5284,7 +5317,7 @@
       "gateRun": 2
     },
     {
-      "seq": 109,
+      "seq": 110,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5313,7 +5346,7 @@
       "gateRun": 2
     },
     {
-      "seq": 110,
+      "seq": 111,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5342,7 +5375,7 @@
       "gateRun": 2
     },
     {
-      "seq": 111,
+      "seq": 112,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5380,7 +5413,7 @@
       "gateRun": 2
     },
     {
-      "seq": 112,
+      "seq": 113,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
@@ -5402,11 +5435,11 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8394ee4a7f45a0c66911ceb999991a8f78110421b03a89dfa2457f4d30d74f88"
+        "sha-256:35c20b33d8be1aa3c2a02a068eb3c147057c5ac7923ad99b40b355fea8522a35"
       ]
     },
     {
-      "seq": 113,
+      "seq": 114,
       "step": 6,
       "agent": "lender",
       "actionDigest": "sha-256:80ecc7ed2dabad8a90246dceeef577ba78337ae2ba8d0707cf8a54ba78086290",
