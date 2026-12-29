@@ -26,6 +26,8 @@ in force until the new configuration versions of TA-15 exist.
 | 9. What a gate may fetch before it has verified anything | TA-19 |
 | 10. What a person accepts at first contact | TA-11, TA-18 |
 | 11. Whether a message refused because a lookup was down can be sent again | TA-20 |
+| 12. Whether a root entry can name the one key that authenticates it | TA-2 |
+| 13. Which names, times and limits the first version has | "The first version", after TA-15 |
 
 Clause ids in this draft start with `TA-` (trust anchor).
 
@@ -85,7 +87,9 @@ Under this draft the same fact is an entry in the continuity record.
   configured HTTPS origin and verify the binding to the expected identifier under the profile's
   retrieval rules. For other explicitly supported DID methods it MUST follow the method's own
   verification rules. A register already authenticated and accepted for that binding MAY bind
-  a party to a verification method or serve that method from an authenticated resource.
+  a party to a verification method or serve that method from an authenticated resource. A root
+  entry MAY also name the exact key that authenticates the root. That is a further restriction:
+  the gate then requires that key as well as everything above.
 - **TA-3. Authenticating each hop.** The gate MUST authenticate every delegation and answer
   under the profile before following it or using it as evidence. Each delegation MUST bind the
   next identifier to its task and keep its scope within the scope it received. A signed register
@@ -270,6 +274,23 @@ reason codes cover these cases.
   recordings. A deployment MUST migrate legacy bindings explicitly, after reviewing the identifier,
   scope, expiry and approval provenance for each direct party it adds.
 
+**The first version.** The first configurations that adopt this draft have these settings.
+
+- *Example runs.* They get runs of their own (TA-17). The published runs of the existing
+  configurations are not made again and stay valid as evidence for those configurations.
+- *Names.* The new baseline names parties by WebID. It selects a new version of `webid`, under
+  which a key can also come from a register's answer. `did:web` follows in a later version.
+- *Times and limits.* The profiles state these values.
+
+  | What | Value | Clause |
+  |---|---|---|
+  | Longest reuse of a key or an answer that was looked up, an outage included. A withdrawn key or acceptance is therefore honoured for at most this long | 1 hour | TA-7, TA-8 |
+  | Longest time for one lookup, all its fetches included | 8 seconds | TA-1 |
+  | Longest time for one fetch | 5 seconds | TA-1 |
+  | Fetches in one minute, in total | 60 | TA-19 |
+  | Fetches in one minute for one sender, and to one host | 6 each | TA-19 |
+  | How long the continuity record keeps a party after its key was last verified | 1 year | TA-18 |
+
 ## 10. What changes in each existing clause
 
 | Clause id(s) | Document | Change when adopted |
@@ -310,7 +331,5 @@ reason codes cover these cases.
 
 ## Open questions
 
-- Whether a root entry may fix how the root is authenticated, for example by naming the one key
-  that may authenticate it.
-- The times a profile states under TA-7 and TA-18, and the bounds under TA-19. Each profile
-  version that adopts this draft has to choose them.
+- Which domains need shorter times than the first version states. A domain profile may set them
+  (TA-7, TA-8).
