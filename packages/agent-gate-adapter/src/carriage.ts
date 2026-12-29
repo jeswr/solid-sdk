@@ -31,6 +31,8 @@ export function directCarriage(peer: AgentRuntime): Carriage {
       replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
       return "drop";
     });
+    // This route sends without `transmit`, so it confirms the hand-off itself.
+    if (runtime.holdsForAgreement) await runtime.markHandedOff([out.id]);
     return replies;
   };
 }
@@ -149,6 +151,7 @@ export function peerCarriage(
         },
       },
     );
+    if (result.status === "waiting") return "waiting";
     if (result.status !== "sent" && result.status !== "duplicate")
       throw new Error("Peer transmission did not complete");
     return replies;

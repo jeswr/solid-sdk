@@ -702,6 +702,21 @@ type DispatchRefusal = {
   readonly decided?: boolean;
 } & Omit<Parameters<OutboundGate["refuseQueuedRelease"]>[1], "detail" | "reason">;
 
+/** One message that waited for its agreement. See {@link AgentRuntime.agreementMessages}. */
+export type AgreementMessage = {
+  readonly id: Iri;
+  readonly conversation: Iri;
+} & (
+  | {
+      /** `waiting`: the agreement is not in effect yet. `retry`: it settled, but the release
+       * failed for a reason that can pass, or the message expired. */
+      readonly state: "waiting" | "retry";
+      /** The digest of the approval that the message was released under. */
+      readonly approval?: string;
+    }
+  | { readonly state: "due"; readonly message: OutboundMessage }
+);
+
 export type Disposition =
   | "pending-agreement"
   | "accepted"
@@ -740,6 +755,7 @@ export interface StepResult {
   readonly admitted?: true;
   readonly reason?: ReasonCode | string;
   readonly detail?: string;
+  /** This inbound message, or with `pending-agreement` the outbound message that waits. */
   readonly messageId?: Iri;
   /** Admission digest of this inbound message, for a subsequent ReplyPlan. */
   readonly messageDigest?: string;
@@ -3271,6 +3287,9 @@ export class AgentRuntime {
       const value = step.agreement && !step.offer ? { agreement: step.agreement, plan } : plan;
       domain[step.key] = { owner: conversation, value: value as unknown as Json };
     } else if (step) delete domain[step.key];
+    // The host learns of this message from the save that released it, also after a crash.
+    if (published && step?.key === `_agreementWait:${published.id}`)
+      domain[`_agreementDue:${published.id}`] = { owner: conversation, value: true };
     const after = published?.after ?? step?.after;
     if (after) {
       const key = published
@@ -4335,13 +4354,19 @@ export class AgentRuntime {
     actionDigest: string;
     intent: ActionIntent;
     conversation: Iri;
+    /** The prepared message that this approval releases, if it exists already. */
+    message?: Iri;
   }> {
     return [
-      ...Object.values(this.state.pending).map((p) => ({
-        actionDigest: p.actionDigest,
-        intent: copyData(p.intent),
-        conversation: p.conversation,
-      })),
+      ...Object.values(this.state.pending).map((p) => {
+        const { type, message } = p.continuation as { type?: string; message?: { id: Iri } };
+        return {
+          actionDigest: p.actionDigest,
+          intent: copyData(p.intent),
+          conversation: p.conversation,
+          ...(type === "release-message" && message && { message: message.id }),
+        };
+      }),
       ...Object.entries(this.state.configurationHolds ?? {})
         .filter(([, hold]) => instantBefore(this.now(), hold.expiresAt))
         .map(([actionDigest, { intent }]) => ({
@@ -16384,6 +16409,47 @@ export class AgentRuntime {
     });
   }
 
+  /** Whether this agent can hold a message until its agreement is in effect. */
+  get holdsForAgreement(): boolean {
+    return this.hasCommitments02();
+  }
+
+  /**
+   * Messages that waited for their agreement and that no binding has taken yet. The engine keeps
+   * them, so a host needs no queue of its own: after each step it transmits the `due` ones, and
+   * calls {@link recover} when one is `retry`. A message leaves the list when it is transmitted,
+   * handed off, refused, or held for an approval.
+   */
+  agreementMessages(): readonly AgreementMessage[] {
+    const messages: AgreementMessage[] = [];
+    // An expired message has nothing to wait for: the next try refuses it.
+    const waits = (message: AnyMessage) =>
+      instantBefore(this.now(), message.expiresAt) &&
+      this.messageAgreementRefusal(message)?.reason === "pending-agreement";
+    for (const [key, value] of Object.entries(this.state.domain)) {
+      if (key.startsWith("_agreementWait:")) {
+        const { message, held } = domainValue(value) as unknown as WaitingStep;
+        messages.push({
+          id: message.id,
+          conversation: message.conversation,
+          state: waits(message) ? "waiting" : "retry",
+          ...(held && { approval: actionDigest(held.intent) }),
+        });
+      } else if (key.startsWith("_agreementDue:")) {
+        const entry = this.state.outbox[key.slice("_agreementDue:".length)];
+        if (!entry) continue;
+        const { id, conversation } = entry;
+        const message = this.outboundFromEntry(entry);
+        messages.push(
+          waits(message.message)
+            ? { id, conversation, state: "waiting" }
+            : { id, conversation, state: "due", message },
+        );
+      }
+    }
+    return messages;
+  }
+
   /** A binding confirms it durably took these outbound messages. */
   markHandedOff(ids: readonly Iri[]): Promise<void> {
     return this.exclusive(async () => {
@@ -16391,6 +16457,7 @@ export class AgentRuntime {
       for (const id of ids) {
         const e = this.state.outbox[id];
         if (e && !e.handedOff) this.state.outbox[id] = { ...e, handedOff: at };
+        delete this.state.domain[`_agreementDue:${id}`];
       }
       this.persist();
     });
@@ -16463,6 +16530,8 @@ export class AgentRuntime {
       updatedAt: at,
     };
     this.state.transmissions[req.messageId] = rec;
+    // An attempt that has an outcome is an ordinary delivery, which the host already follows.
+    if (status !== "attempting") delete this.state.domain[`_agreementDue:${req.messageId}`];
     this.record({
       type: "transmission",
       message: req.messageId,
@@ -16541,7 +16610,14 @@ export class AgentRuntime {
     reason: TransmissionRefusal,
     detail: string,
   ): TransmitResult {
-    if (reason === "pending-agreement") return { status: "waiting", reason, detail };
+    const due = `_agreementDue:${req.messageId}`;
+    if (reason === "pending-agreement") {
+      this.setDomain(due, true, this.state.outbox[req.messageId]?.conversation);
+      return { status: "waiting", reason, detail };
+    }
+    // A stop ends with a resume, and a failed lookup can pass. Any other refusal is final.
+    if (reason !== "stopped-by-principal" && reason !== "lookup-failed")
+      delete this.state.domain[due];
     this.record({
       type: "transmission-refused",
       message: req.messageId,
@@ -16942,7 +17018,10 @@ export class AgentRuntime {
     const prior = this.state.transmissions[req.messageId];
     if (prior?.status !== "attempting" || prior.attempts !== attempt.number) return;
     this.inFlight.delete(req.messageId);
+    const due = this.state.domain[`_agreementDue:${req.messageId}`];
     this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", { detail });
+    // Nothing left this agent. The reason for the refusal decides whether the message stays due.
+    if (due && !attempt.resend) this.state.domain[`_agreementDue:${req.messageId}`] = due;
   }
 
   /** The stop landed between the durable transmission decision and provider I/O. */
@@ -17149,8 +17228,7 @@ export class AgentRuntime {
     }
     for (const [key, value] of Object.entries(this.state.domain)) {
       const owner = domainOwner(value);
-      if (owner && (key.startsWith("_agreementWait:") || key.startsWith("_agreementAfter:")))
-        protectedAgreements.add(owner);
+      if (owner && /^_agreement(?:Wait|After|Due):/.test(key)) protectedAgreements.add(owner);
     }
     for (const { grant } of Object.values(this.state.pendingPodGrants)) {
       const conversation = this.state.agreements[grant.pointer.agreement]?.conversation;
@@ -18710,6 +18788,7 @@ export class AgentRuntime {
           this.persist();
           return this.result(waiting ? "pending-agreement" : "rejected", {
             ...failure,
+            ...(waiting && { conversation: conv.id, messageId: message.id }),
             outbound: [],
           });
         }
@@ -19554,7 +19633,11 @@ export class AgentRuntime {
       if (blocked.reason === "pending-agreement") {
         if (!opts.again) this.waitForAgreement(message, opts);
         throw new MessageReleaseError(
-          this.result("pending-agreement", { conversation: conv.id, outbound: [] }),
+          this.result("pending-agreement", {
+            conversation: conv.id,
+            messageId: message.id,
+            outbound: [],
+          }),
         );
       }
       this.outbound.refuseQueuedRelease(message, blocked);

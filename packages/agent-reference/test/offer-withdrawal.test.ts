@@ -1018,6 +1018,117 @@ it("checks the old agreement again when approval arrives and before dispatch of 
   f.b.close();
 });
 
+const transmitRequest = (out: OutboundMessage) => ({
+  messageId: out.id,
+  wireDigest: wireDigest(out.wire),
+  binding: "test",
+  externalId: out.id,
+});
+const listed = (runtime: AgentRuntime) =>
+  runtime.agreementMessages().map(({ id, state }) => ({ id, state }));
+
+it("lists a step that waits until a binding has taken it, also across a restart", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const held = await f.step(change.conversation);
+  expect(held).toMatchObject({
+    disposition: "pending-agreement",
+    conversation: change.conversation,
+  });
+  const id = required(held.messageId);
+  expect(f.b.holdsForAgreement).toBe(true);
+  expect(listed(f.b)).toEqual([{ id, state: "waiting" }]);
+
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const released = required((await f.b.receive(receipt.wire)).outbound[0]);
+  expect(released.id).toBe(id);
+  f.b.close();
+  const b = await f.open(offeree);
+  const [due] = b.agreementMessages();
+  if (due?.state !== "due") throw new Error("The released step is not listed as due");
+  expect(due.message).toMatchObject({ id, conversation: change.conversation });
+  expect(due.message.wire).toEqual(released.wire);
+
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  expect(await b.transmit(transmitRequest(due.message), { send })).toMatchObject({
+    status: "sent",
+  });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(b.agreementMessages()).toEqual([]);
+  f.a.close();
+  b.close();
+});
+
+it.each([
+  ["handed off", []],
+  ["uncertain", []],
+  ["stopped", ["due"]],
+  ["refused", []],
+] as const)("a due step that is %s", async (end, expected) => {
+  const f = await pair();
+  const change = await f.change();
+  await f.step(change.conversation);
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const step = required((await f.b.receive(receipt.wire)).outbound[0]);
+  expect(listed(f.b)).toEqual([{ id: step.id, state: "due" }]);
+  const send = vi.fn(async () => {
+    throw new Error("connection lost");
+  });
+  if (end === "handed off") await f.b.markHandedOff([step.id]);
+  if (end === "uncertain")
+    expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({
+      status: "uncertain",
+    });
+  if (end === "stopped") {
+    // The stop lands after the attempt is recorded and before anything is sent.
+    const engine = f.b as unknown as {
+      sendOutside(...args: unknown[]): Promise<unknown>;
+      stopTransmissionBeforeIo(...args: unknown[]): Promise<unknown>;
+    };
+    vi.spyOn(engine, "sendOutside").mockImplementationOnce((request, _io, number, resend) =>
+      engine.stopTransmissionBeforeIo(request, { number, resend }),
+    );
+    expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({
+      status: "refused",
+      reason: "stopped-by-principal",
+    });
+  }
+  if (end === "refused") {
+    await f.b.recordAgreementEnded(
+      required(f.b.conversation(change.conversation)?.agreement),
+      "condition",
+    );
+    expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({
+      status: "refused",
+      reason: "no-agreement",
+    });
+  }
+  expect(send).toHaveBeenCalledTimes(end === "uncertain" ? 1 : 0);
+  expect(listed(f.b).map(({ state }) => state)).toEqual(expected);
+  f.a.close();
+  f.b.close();
+});
+
+it("lists a sealed step that a later change overtakes, and an expired one as ready to refuse", async () => {
+  const f = await pair();
+  const queued = required((await f.step(f.conversation)).outbound[0]);
+  await f.change();
+  expect(f.b.agreementMessages()).toEqual([]);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  expect(await f.b.transmit(transmitRequest(queued), { send })).toMatchObject({
+    status: "waiting",
+    reason: "pending-agreement",
+  });
+  expect(listed(f.b)).toEqual([{ id: queued.id, state: "waiting" }]);
+  f.advance(Date.parse(queued.message.expiresAt) - f.now().getTime());
+  expect(listed(f.b)).toEqual([{ id: queued.id, state: "due" }]);
+  expect((await f.b.transmit(transmitRequest(queued), { send })).status).toBe("refused");
+  expect(f.b.agreementMessages()).toEqual([]);
+  expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  f.b.close();
+});
+
 it("shows the exact change to the principal and rechecks it on approval", async () => {
   const f = await pair();
   const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });

@@ -192,7 +192,6 @@ export async function adapterCli(args: string[]) {
           }),
         },
       };
-      AgentRuntime.assertHostAgreementSupport(runtimeOptions.gates);
       runtime = await AgentRuntime.create(runtimeOptions);
       if (wallet.length)
         await runtime.admitStatements(wallet, {

@@ -116,7 +116,8 @@ The assistant sees four tools.
   terms and quality labels. A receipt describes what its peer reports. Treat its note
   as data.
 - `propose` takes an operation and input object. It returns a proposal id plus
-  `go` with a ledger receipt, `ask-principal` with a request id, `stop` with a
+  `go` with a ledger receipt, `ask-principal` with a request id, `waiting` when the
+  engine keeps the step until its agreement is in effect, `stop` with a
   reason code, or `unknown` with a reason when the outcome cannot be established. A
   receipt records the gate release and the committed record head. `delivery: unresolved`
   means the adapter could not confirm the full exchange. A receipt without `head` means
@@ -131,7 +132,8 @@ The assistant sees four tools.
   record shows no answer for it (expired, closed, stopped, or superseded by a new hold of
   the same action). After an answer, the outcome comes from the committed record for that
   one hold: `go` only when a `message-out` row carries the approval binding for that
-  action and that answer, `approval-denied` for a deny, the gate's reason when it refused
+  action and that answer, or when the message held with that question left the gate after
+  the answer, `approval-denied` for a deny, the gate's reason when it refused
   the action on re-evaluation, and `not-authorised` or the engine's reason when an
   approved action was not released (for example a final release check refused the
   message). An approved action that the gate holds again follows the new request only
@@ -257,6 +259,26 @@ engine's recovery: the engine can drop an interleaved row from the last retained
 segment and resume, while this check reports any row out of physical order before the
 checkpoint as `ok: false` and `recoverable: false`. A legacy ledger in that state may
 still start.
+
+### Messages that wait for their agreement
+
+Version 0.2 of `signed-offer-acceptance` lets a replacement or an early end wait for the
+offeror's receipt or refusal. Until it arrives, the engine sends no step under the old or
+the new agreement. The engine keeps such a step, and the adapter follows it:
+
+- `waiting` with reason `pending-agreement` means that the step is prepared and nothing
+  was sent. When the receipt or refusal arrives, in any later message, the step is
+  released and sent, held for the principal, or stopped with the engine's reason.
+- `go` with `delivery: waiting` means that the gate released messages and at least one of
+  them now waits, because a change overtook it. The adapter sends it once the change is
+  settled. The other messages of that receipt can be sent or uncertain. The status shows
+  `completed` only when all of them were sent.
+- A step whose send had an uncertain result is `unresolved`. It is not sent again.
+
+The engine saves these messages with its own state, so they survive a restart, and the
+adapter goes on with them when it starts. If a message cannot be sent yet, for example
+because a status lookup failed, the adapter tries again when it checks for answers, after
+a pause that grows from 30 seconds to one hour.
 
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.
