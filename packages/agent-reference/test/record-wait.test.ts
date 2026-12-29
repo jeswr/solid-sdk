@@ -3,6 +3,7 @@
 import { expect, it, vi } from "vitest";
 import type { JsonObject } from "../src/core/types.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
+import { readExpectedOutline } from "../src/engine/outline.js";
 import { checkOutline } from "../src/formal/check.js";
 import { loadSemantics } from "../src/formal/load.js";
 import type { GateContext } from "../src/gates/common.js";
@@ -180,4 +181,18 @@ it("reads the outline of a release that waited", async () => {
   expect(problems(waited)).toEqual(plain);
   // Without the end of the first evaluation the checks look out of order.
   expect(problems(waited.filter((entry) => !recordWait(entry)))).not.toEqual(plain);
+});
+
+it("reads back the outline of a run that waited, and no other entry of the record", () => {
+  const wait = { agent: "a", part: "record", kind: "record", reason: "record-unavailable" };
+  const read = (entry: object) =>
+    readExpectedOutline("some-case", "main", "baseline", () => JSON.stringify([entry]));
+  expect(read(wait)).toEqual([wait]);
+  for (const entry of [
+    { ...wait, reason: "execution-failed" },
+    { ...wait, reason: undefined },
+    { ...wait, part: "core" },
+    { ...wait, verdict: "fail" },
+  ])
+    expect(() => read(entry)).toThrow();
 });
