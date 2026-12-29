@@ -112,6 +112,8 @@ export interface OutboxEntry {
   readonly approval?: string;
   /** The digest of the message that this approval let go: its content and its recipient. */
   readonly approvedMessage?: string;
+  /** The exact held prose release, with its action rule when that also needed a yes. */
+  readonly heldRelease?: { readonly intent: ActionIntent; readonly rule?: string };
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;

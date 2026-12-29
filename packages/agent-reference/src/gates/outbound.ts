@@ -332,6 +332,11 @@ export interface Release {
   readonly verdicts: readonly CheckVerdict[];
   /** The decision the runtime acts on (limits can turn an autonomous permit into an ask). */
   readonly decision: AuthorisationDecision;
+  /** Only the principal's plain yes is missing; the built message will ask for it. */
+  readonly yesNeeded?: {
+    readonly rule: { readonly id: string; readonly text: string };
+    readonly actionDigest: string;
+  };
   readonly paymentBudget?: PaymentTaskBudget;
   readonly ownerApprovalRequired?: boolean;
   readonly designatedApprovalRequired?: boolean;
@@ -1848,6 +1853,7 @@ export class OutboundGate {
     actionApprovalUnavailable?: string,
     matched?: MatchedMandatePermission,
     recheck = false,
+    proseReply = false,
   ): Release {
     const subject = actionDigest(intent);
     this.pendingGo.delete(subject);
@@ -1882,6 +1888,8 @@ export class OutboundGate {
       mayAskBudget && actionApprovalUnavailable === undefined,
       actionApprovalUnavailable,
       matched,
+      undefined,
+      proseReply,
     );
     this.activeAction = check.activeAction;
     this.recordSubject = check.recordSubject;
@@ -1916,7 +1924,7 @@ export class OutboundGate {
       for (const apply of effects) apply();
     }
     if (!this.deps.stopped?.()) {
-      if (checked.outcome === "go") {
+      if (checked.outcome === "go" || checked.yesNeeded) {
         this.pendingGo.set(subject, { authorities: [...authorities], ends: [...ends] });
       }
       return checked;
@@ -2043,6 +2051,7 @@ export class OutboundGate {
     actionApprovalUnavailable?: string,
     matched?: MatchedMandatePermission,
     releaseId?: string,
+    proseReply = false,
   ): Release {
     this.setAction(intent);
     const selected =
@@ -3136,6 +3145,36 @@ export class OutboundGate {
       (!budgetExceeded || ownerLimitText || demandText)
     ) {
       const reason = ownerLimitText ? "limit-exceeded" : "approval-required";
+      if (
+        proseReply &&
+        scope.action !== "pay" &&
+        actionApprovalUnavailable &&
+        !ownerLimitText &&
+        !demandText &&
+        !budgetExceeded &&
+        matched?.withApproval &&
+        !matched.rule.approvals
+      ) {
+        const rule = {
+          id: matched.rule.id ?? digestOf(matched.rule),
+          text: ruleText(matched.rule, { owner: this.owner, name: this.name, withApproval: true }),
+        };
+        this.verdict(
+          verdicts,
+          subject,
+          "limits-approval",
+          "ask-principal",
+          `The mandate says to ask ${this.owner} first.`,
+          { reason, rule },
+        );
+        // Only the message stage has the document that the principal must see.
+        return {
+          outcome: "ask-principal",
+          verdicts,
+          decision: effective,
+          yesNeeded: { rule, actionDigest: subject },
+        };
+      }
       if (actionApprovalUnavailable)
         return stopForRequiredApproval(
           actionApprovalUnavailable,
@@ -4371,6 +4410,7 @@ export class OutboundGate {
       budgetExceeded?: boolean;
       /** The runtime built this message from a prose answer to one admitted request (UNS-13a). */
       proseReply?: boolean;
+      yesNeeded?: Release["yesNeeded"];
       /** Whether the principal approved exactly `intent`. */
       intentApproved?: boolean;
       /** Whether the people a rule names have approved exactly `intent`. */
@@ -4432,6 +4472,7 @@ export class OutboundGate {
       parameters: {
         messageDigest: digest,
         textDigest: digestOf(freeMessageStrings(message, vocabulary, known)),
+        ...(opts.yesNeeded ? { actionDigest: opts.yesNeeded.actionDigest } : {}),
       },
     };
     const verdicts: CheckVerdict[] = [];
@@ -4462,6 +4503,7 @@ export class OutboundGate {
       text: `No rule in ${this.owner}'s mandate decides this use, so ${this.owner} decides.`,
     };
     const byRule = [...new Set(ruled.map(({ label }) => label))];
+    const hasApprovalRule = ruled.length > 0 || !!opts.yesNeeded;
     const approvalRule = {
       id: "CORE-OUT-7",
       text: `${this.owner}'s mandate lets ${listWords(byRule)} go only with ${this.owner}'s approval.`,
@@ -4470,7 +4512,22 @@ export class OutboundGate {
     const whyAsked = () => {
       const open = [...undecided].filter(([id]) => !ruled.some((r) => r.id === id));
       return [
+        opts.yesNeeded &&
+          `Your mandate asks for your approval of this reply. ${opts.yesNeeded.rule.text}`,
         ruled.length > 0 && `Your mandate asks for your approval of ${listWords(byRule)}.`,
+        opts.yesNeeded &&
+          ruled
+            .map(
+              ({ rule }) =>
+                rule &&
+                ruleText(rule, {
+                  owner: this.owner,
+                  name: this.name,
+                  withApproval: true,
+                }),
+            )
+            .filter(Boolean)
+            .join(" "),
         open.length > 0 &&
           (ruled.length > 0
             ? `No rule in your mandate decides ${listWords(open.map(([, label]) => label))}.`
@@ -4482,6 +4539,11 @@ export class OutboundGate {
     const asked = () => [...new Set([...byRule, ...undecided.values()])];
     /** One verdict for each statement that needs approval, under the rule that says so. */
     const approvalVerdicts = (check: OutboundCheck, verdict: Verdict, reason?: string) => {
+      if (opts.yesNeeded)
+        this.verdict(verdicts, digest, check, verdict, opts.yesNeeded.rule.text, {
+          ...(reason ? { reason } : {}),
+          rule: opts.yesNeeded.rule,
+        });
       for (const { rule } of ruled)
         this.verdict(verdicts, digest, check, verdict, approvalRule.text, {
           ...(reason ? { reason } : {}),
@@ -4499,8 +4561,8 @@ export class OutboundGate {
       if (!opts.intent) askByRule();
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
-      const why = ruled.length > 0 ? "The mandate asks for approval" : "No rule decides this use";
-      const thing = ruled.length > 0 ? "message" : "reply";
+      const why = hasApprovalRule ? "The mandate asks for approval" : "No rule decides this use";
+      const thing = hasApprovalRule ? "message" : "reply";
       if (opts.again) {
         this.decide("stop", `${why}, so the ${thing} is not given again.`, "approval-required");
         return finish("stop", "approval-required");
@@ -4515,11 +4577,11 @@ export class OutboundGate {
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
         reason: "approval-required",
-        rule: ruled.length > 0 ? approvalRule : undecidedUse,
+        rule: opts.yesNeeded?.rule ?? (hasApprovalRule ? approvalRule : undecidedUse),
         chat: {
           who: "agent",
           text: `${
-            message.inReplyTo || ruled.length === 0
+            message.inReplyTo || !hasApprovalRule
               ? `${this.name(intent.recipient)} asks for ${what}`
               : `This would send ${what} to ${this.name(intent.recipient)}`
           } for ${purpose ? idWords(purpose, this.name) : "an undeclared purpose"}. ${whyAsked()} May I send it? Message digest: ${digest}.`,
@@ -4528,7 +4590,7 @@ export class OutboundGate {
       });
       return {
         ...finish("ask-principal", "approval-required"),
-        ...(ruled.length > 0 ? { heldByRule: true as const } : { undecidedUse: true as const }),
+        ...(hasApprovalRule ? { heldByRule: true as const } : { undecidedUse: true as const }),
       };
     };
     // Brief 26e seam: an agent agreement cannot substitute for approval of a novel term.
@@ -5402,41 +5464,46 @@ export class OutboundGate {
     if (this.deps.stopped?.()) return finish("stop", "stopped-by-principal");
     const over = stopOverBudget();
     if (over) return over;
-    const asksByRule = ruled.length > 0 && !opts.approved;
-    if (askAboutText) {
+    const asksByRule = hasApprovalRule && !opts.approved;
+    if (askAboutText || (opts.yesNeeded && asksByRule && free.length > 0)) {
       if (!opts.intent) askByRule();
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
       this.decide(
         "ask-principal",
-        "The task context is not clear for this text, recipient and purpose.",
-        askReason,
+        askAboutText
+          ? "The task context is not clear for this text, recipient and purpose."
+          : "The mandate asks for approval of this exact reply.",
+        askReason ?? "approval-required",
       );
+      const proposedText = free.map((f) => f.text).join("\n");
       this.emit({
         part: "principal",
         kind: "ask-principal",
         actionDigest: actionDigest(intent),
-        reason: askReason,
+        reason: askReason ?? "approval-required",
         rule:
           askReason === "context-not-clear"
             ? {
                 id: "UNS-9",
                 text: "Free text leaves without approval only when every item behind it could be sent too.",
               }
-            : undecidedUse,
+            : (opts.yesNeeded?.rule ?? undecidedUse),
         chat: {
           who: "agent",
-          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?\n${free.map((f) => f.text).join("\n")}${
-            ruled.length > 0
-              ? `\nIt goes with ${listWords(asked())}. ${whyAsked()}`
-              : undecided.size > 0
-                ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.`
-                : ""
+          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?${opts.yesNeeded ? `\n\nProposed text:\n> ${proposedText.replaceAll("\n", "\n> ")}\n` : `\n${proposedText}`}${
+            opts.yesNeeded
+              ? `\n${asked().length > 0 ? `It goes with ${listWords(asked())}. ` : ""}${whyAsked()}${askAboutText ? " The task context is not clear for this text, recipient and purpose." : ""}`
+              : ruled.length > 0
+                ? `\nIt goes with ${listWords(asked())}. ${whyAsked()}`
+                : undecided.size > 0
+                  ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.`
+                  : ""
           }`,
         },
         caption: `The text is held before release; approval binds message digest ${digest}.`,
       });
-      return finish("ask-principal", askReason);
+      return finish("ask-principal", askReason ?? "approval-required");
     }
     if (undecided.size > 0 || asksByRule) return holdForPrincipal(listWords(asked()));
     if (opts.budgetExceeded && !opts.approved)

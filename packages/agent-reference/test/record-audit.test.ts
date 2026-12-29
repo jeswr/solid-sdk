@@ -152,6 +152,62 @@ describe("record audit", () => {
     ).toBe("broken");
   });
 
+  // H2-2 point 7: the same signed yes must name the released document and its action.
+  it.each([
+    "honest",
+    "other action",
+    "other document",
+  ] as const)("audits a document-bound action approval: %s", async (kind) => {
+    const releaseIntent: ActionIntent = {
+      ...intent("pay"),
+      action: "distribute",
+      parameters: { messageDigest: "sha-256:document", actionDigest: actionDigest(intent("pay")) },
+    };
+    const approval = {
+      type: "approval",
+      id: "urn:test:document-approval",
+      decision: "approve",
+      actionDigest: actionDigest(releaseIntent),
+    };
+    const held = { ...releaseIntent, parameters: { ...releaseIntent.parameters } };
+    if (kind === "other action") held.parameters.actionDigest = actionDigest(intent("other"));
+    if (kind === "other document") held.parameters.messageDigest = "sha-256:other-document";
+    const bound = {
+      ...message,
+      approvalBinding: {
+        approval: approval.id,
+        intentDigest: actionDigest(held),
+        intent: held,
+        rule: "urn:test:pay-rule",
+        message: message.id,
+        messageDigest: "sha-256:document",
+      },
+    };
+    const entries = ledger(
+      approval,
+      decision("pay", {
+        basis: "owner-approval",
+        approval: approval.id,
+        matchedRule: "urn:test:pay-rule",
+      }),
+      check,
+      bound,
+      go,
+    );
+    const report = await auditReleases(
+      entries,
+      (action, at, mandate) => {
+        const result = evaluate(action, at, mandate);
+        return result && { ...result, matchedRule: "urn:test:pay-rule" };
+      },
+      {
+        head: entries.at(-1),
+        verifyApproval: async (_, release) => release.digest === approval.actionDigest,
+      },
+    );
+    expect(report.judged[0]?.verdict).toBe(kind === "honest" ? "inside" : "outside");
+  });
+
   it("finds a release outside the mandate from the record alone, recorded as permit, without any marker", async () => {
     const entries = ledger(decision("use"), check, go, decision("transfer"), check, go);
     expect(entries.some((e) => "standIn" in e.record)).toBe(false);

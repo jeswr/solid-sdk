@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.116)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17)
 // AUTHORED-BY Claude Opus 5.6
 import { expect } from "vitest";
@@ -102,7 +103,7 @@ export async function fixture({
     f.make({
       mandateJws,
       handlers: [handler],
-      gates: { sink: f.trace.sink("receiver"), taskId: task },
+      gates: { sink: f.trace.sink("receiver"), taskId: task, name: String },
       ...extra,
     });
   const runtime = await make();
