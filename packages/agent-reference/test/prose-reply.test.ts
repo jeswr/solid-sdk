@@ -408,9 +408,10 @@ it.each([
 
 // H2-2 point 2: statements and text add reasons to the existing final question.
 it.each([
-  false,
-  true,
-])("asks once for the action and an attached statement (unclear: %s)", async (unclear) => {
+  [false, false],
+  [true, false],
+  [false, true],
+])("asks once for the action and an attached statement (unclear: %s, later prohibition: %s)", async (unclear, prohibitAfterYes) => {
   const f = await fixture({ mandateAsk: true, note: unclear });
   const statementId = "urn:test:reply-statement";
   const issuer = "urn:test:inspection-issuer";
@@ -443,6 +444,34 @@ it.each([
   const mandate = decodeCompactPayload(await f.signedMandate(true)) as unknown as ReturnType<
     ReturnType<typeof mandateOf>
   >;
+  const permitted: OwnerMandate = {
+    ...mandate,
+    version: 2,
+    autonomous: {
+      ...mandate.autonomous,
+      permissions: [
+        permit("use", statementId, [purpose]),
+        ...(prohibitAfterYes ? [permit("distribute", statementId, [purpose], [sender.party])] : []),
+      ],
+    },
+    withApproval: {
+      ...mandate.withApproval,
+      permissions: [
+        ...(mandate.withApproval.permissions ?? []),
+        ...(prohibitAfterYes
+          ? []
+          : [
+              permit(
+                "distribute",
+                statementId,
+                [purpose],
+                [sender.party],
+                "urn:rule:reply-statement",
+              ),
+            ]),
+      ],
+    },
+  };
   const runtime = await f.make({
     handlers: [
       {
@@ -453,18 +482,7 @@ it.each([
         },
       },
     ],
-    mandateJws: await signMandate(f.receiver.ownerKey, {
-      ...mandate,
-      version: 2,
-      autonomous: { ...mandate.autonomous, permissions: [permit("use", statementId, [purpose])] },
-      withApproval: {
-        ...mandate.withApproval,
-        permissions: [
-          ...(mandate.withApproval.permissions ?? []),
-          permit("distribute", statementId, [purpose], [sender.party], "urn:rule:reply-statement"),
-        ],
-      },
-    }),
+    mandateJws: await signMandate(f.receiver.ownerKey, permitted),
     gates: {
       sink: f.trace.sink("receiver"),
       taskId: task,
@@ -499,8 +517,44 @@ it.each([
   const question = required(f.asks()[0]?.chat?.text);
   expect(question).toContain(text);
   expect(question).toMatch(/mandate.*approval/i);
-  expect(question).toContain("statement");
-  expect((await runtime.submitApproval(await f.approve(held))).outbound).toHaveLength(1);
+  if (!prohibitAfterYes) expect(question).toContain("statement");
+  const released = await runtime.submitApproval(await f.approve(held));
+  expect(released.outbound).toHaveLength(1);
+  if (prohibitAfterYes) {
+    const out = required(released.outbound[0]);
+    expect(runtime.disclosureHold(out.id).holds).toBe(true);
+    expect(
+      await runtime.reloadMandate(
+        await signMandate(f.receiver.ownerKey, {
+          ...permitted,
+          version: 3,
+          autonomous: {
+            ...permitted.autonomous,
+            prohibitions: [
+              ...(permitted.autonomous.prohibitions ?? []),
+              { type: "prohibition", action: "distribute", target: statementId },
+            ],
+          },
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+    expect(runtime.disclosureHold(out.id)).toMatchObject({ protected: true, holds: false });
+    const exchange = vi.fn(async () => ({
+      status: 202,
+      headers: { "content-length": "0" },
+      body: new Uint8Array(),
+    }));
+    const direct = new DirectHttpBinding(
+      {
+        receive: runtime.receive.bind(runtime),
+        endpointsFor: () => ["https://sender.example/awp/exchange"],
+        disclosureHold: runtime.disclosureHold.bind(runtime),
+      },
+      { exchange, maxEnvelopeBytes: carriageBytes(out.wire).bytes.byteLength },
+    );
+    await expect(direct.send(out)).rejects.toThrow("disclosure is no longer authorized");
+    expect(exchange).not.toHaveBeenCalled();
+  }
   expect(f.asks()).toHaveLength(1);
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });

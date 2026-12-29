@@ -11922,6 +11922,7 @@ export class AgentRuntime {
     evidence?: readonly EvidenceItem[],
     heldRelease?: HeldRelease,
     proseReply = false,
+    withoutMandateStatus = false,
   ): boolean {
     const { decision, matched } = this.actionDecision(
       intent,
@@ -11941,6 +11942,9 @@ export class AgentRuntime {
         undefined,
         true,
         matched,
+        undefined,
+        undefined,
+        withoutMandateStatus,
       );
       return (
         outcome === "go" &&
@@ -14237,16 +14241,13 @@ export class AgentRuntime {
         entry.approvedMessage !== entry.heldRelease.intent.parameters.messageDigest ||
         (entry.heldRelease.rule &&
           (!entry.intent ||
-            (check === "render"
-              ? this.actionDecision(
-                  entry.intent,
-                  this.now(),
-                  undefined,
-                  true,
-                  true,
-                  entry.heldRelease,
-                ).decision.outcome !== "permit"
-              : !this.stillPermitted(entry.intent, message.evidence, entry.heldRelease, true))))
+            !this.stillPermitted(
+              entry.intent,
+              message.evidence,
+              entry.heldRelease,
+              true,
+              check === "render",
+            )))
       )
         return { detail: "The approval no longer covers this document and action." };
       return undefined;

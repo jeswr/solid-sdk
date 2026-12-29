@@ -1988,9 +1988,12 @@ export class OutboundGate {
     now: OutboundDeps["now"],
     sink?: TraceSink,
     requestNamedApproval?: OutboundDeps["requestNamedApproval"],
+    withoutMandateStatus = false,
   ): OutboundGate {
+    const deps = { ...this.deps };
+    if (withoutMandateStatus) delete deps.mandateStatus;
     return new OutboundGate({
-      ...this.deps,
+      ...deps,
       now,
       gate: { ...this.deps.gate, sink },
       requestNamedApproval,
@@ -2008,8 +2011,14 @@ export class OutboundGate {
     matched: MatchedMandatePermission | undefined,
     releaseId?: string,
     emailContext?: { text: string; approved: boolean },
+    withoutMandateStatus = false,
   ): Release {
-    const gate = this.actionEvaluator(() => decision.at);
+    const gate = this.actionEvaluator(
+      () => decision.at,
+      undefined,
+      undefined,
+      withoutMandateStatus,
+    );
     gate.holdEmailContext(emailContext);
     return gate.checkAction(
       intent,
