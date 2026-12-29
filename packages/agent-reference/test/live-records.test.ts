@@ -54,9 +54,7 @@ describe("the records that live runs write", () => {
       expect(report.clauses["CORE-R-2"], key).not.toBe("fails");
       expect(report.clauses["CORE-R-3"], key).not.toBe("fails");
       expect(report.clauses["CORE-E-4"], key).not.toBe("fails");
-      // The statement that a better source replaced passes with a reason that is not one to pass.
-      const open = key.startsWith("credit-file-dispute/") && key.endsWith("/owner-agent");
-      expect(report.clauses["CORE-E-1"] === "fails", key).toBe(open);
+      expect(report.clauses["CORE-E-1"], key).not.toBe("fails");
     }
   });
 
@@ -86,13 +84,24 @@ describe("the records that live runs write", () => {
     expect(kept.get(key)?.report.clauses["CORE-E-9"]).not.toBe("fails");
   });
 
-  it("states the question on a decision about a batch whose statements were checked", () => {
-    const batch = [...kept.keys()]
-      .filter((key) => key.startsWith("credit-file-dispute/"))
-      .flatMap((key) => rows(key, "gate-decision"))
-      .filter(({ digestBasis }) => digestBasis === "statement-batch");
-    expect(batch.length).toBeGreaterThan(0);
-    for (const { check } of batch) expect(check).toBeTruthy();
+  it("records the question about a batch whose statements were checked, for its decision", () => {
+    let decided = 0;
+    for (const key of kept.keys()) {
+      if (!key.startsWith("credit-file-dispute/")) continue;
+      const checks = rows(key, "gate-check");
+      for (const decision of rows(key, "gate-decision")) {
+        if (decision.digestBasis !== "statement-batch") continue;
+        decided++;
+        const own = checks.filter(
+          ({ gate, gateRun, messageId }) =>
+            gate === decision.gate &&
+            gateRun === decision.gateRun &&
+            messageId === decision.messageId,
+        );
+        expect(own.map(({ check }) => check)).toContain("fitness");
+      }
+    }
+    expect(decided).toBeGreaterThan(0);
   });
 
   it("says which statement failed when the message is admitted without it", () => {
