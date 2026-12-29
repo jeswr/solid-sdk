@@ -393,7 +393,7 @@ it.each([
   const wire = await wireFor(1);
   // Make the local receipt distinct from the sender's creation and approval times.
   f.advance(1_000);
-  const receivedAt = f.now().toISOString();
+  let receivedAt = f.now().toISOString();
   const first = await make();
   expect(await first.receive(wire)).toMatchObject({ disposition: "pending-approval" });
   expect(f.onInvoke).not.toHaveBeenCalled();
@@ -406,18 +406,20 @@ it.each([
   f.advance(1_000);
   const expiresAt =
     format === "compact" ? new Date(f.now().getTime() + 5_000).toISOString() : hold.expiresAt;
-  const approval = await signApproval(f.receiver.ownerKey, {
-    type: "OwnerApproval",
-    id: "urn:test:owner-approval",
-    issuer: principal.party,
-    actor: principal.actor,
-    actionDigest: hold.digest,
-    conversation: hold.message.conversation,
-    decision: "approve",
-    issuedAt: f.now().toISOString(),
-    validUntil:
-      format === "compact" ? expiresAt : new Date(Date.parse(expiresAt) + 5_000).toISOString(),
-  });
+  const sign = (id: string) =>
+    signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id,
+      issuer: principal.party,
+      actor: principal.actor,
+      actionDigest: hold.digest,
+      conversation: hold.message.conversation,
+      decision: "approve",
+      issuedAt: f.now().toISOString(),
+      validUntil:
+        format === "compact" ? expiresAt : new Date(Date.parse(expiresAt) + 5_000).toISOString(),
+    });
+  let approval = await sign("urn:test:owner-approval");
   resolve.mockClear();
   resolve.mockResolvedValue({ ok: false, reason: "unknown-key" });
   const saturated = f.store.load();
@@ -434,13 +436,34 @@ it.each([
       disposition: "rejected",
       reason: "capacity",
     });
-    expect(full.pendingTrustRequests()[requestId]).toEqual(hold);
-    expect(f.store.load().usedApprovals).toEqual({});
+    if (full.description().recordPolicy) {
+      expect(full.pendingTrustRequests()).toEqual({});
+      expect(f.store.load().usedApprovals["urn:test:owner-approval"]).toBe(true);
+      expect((await full.submitTrustDecision(requestId, approval)).reason).toBe("approval-denied");
+    } else {
+      expect(full.pendingTrustRequests()[requestId]).toEqual(hold);
+      expect(f.store.load().usedApprovals).toEqual({});
+    }
     expect(f.store.load().trustPins).toEqual([]);
     expect(resolve).not.toHaveBeenCalled();
     expect(f.onInvoke).not.toHaveBeenCalled();
   } finally {
     full.close();
+  }
+
+  if (full.description().recordPolicy) {
+    resolve.mockImplementation(lookup);
+    const next = await make();
+    receivedAt = f.now().toISOString();
+    expect((await next.receive(wire)).disposition).toBe("pending-approval");
+    expect(next.pendingTrustRequests()[requestId]).toEqual({
+      ...hold,
+      verifiedKey: { ...key, validFrom: receivedAt },
+    });
+    approval = await sign("urn:test:fresh-approval");
+    next.close();
+    resolve.mockClear();
+    resolve.mockResolvedValue({ ok: false, reason: "unknown-key" });
   }
 
   // sst-ans.186: the approval cannot admit a key blocked since the hold, or a changed saved key.
@@ -540,7 +563,9 @@ it.each([
       disposition: "rejected",
       reason: "approval-denied",
     });
-    expect(Object.keys(f.store.load().usedApprovals)).toHaveLength(1);
+    expect(Object.keys(f.store.load().usedApprovals)).toHaveLength(
+      third.description().recordPolicy ? 2 : 1,
+    );
     expect(third.pendingTrustRequests()).toEqual({});
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
     expect(await third.receive(await wireFor(2))).toMatchObject({

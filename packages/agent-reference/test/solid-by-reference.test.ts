@@ -773,6 +773,78 @@ it.each([
   );
 }, 300_000);
 
+it.each([
+  "withdrawn",
+  "unreachable",
+] as const)("withdraws a due grant when the signed mandate status is %s", async (kind) => {
+  let fixture: Fixture | undefined;
+  await run(
+    async (input) => {
+      if (input.step.id !== "balance-read") return;
+      fixture = input;
+      const sender = input.runtimes.get("sam-agent")!;
+      if (kind === "withdrawn")
+        expect(await sender.revokeMandate()).toMatchObject({ revoked: true });
+      input.advance(59 * day + 1);
+      await sender.dischargeDuties();
+    },
+    {
+      stopAfter: "balance-read",
+      change: (scenario) => {
+        scenario.mandateStatusAnswers = {
+          withoutPlace: [],
+          statusKeys: [],
+          changes: [{ at: "balance-read", agent: "sam-agent", kind }],
+        };
+      },
+    },
+  );
+  const kept = records(fixture!, "sam-agent");
+  expect(kept).toContainEqual(expect.objectContaining({ type: "mandate-status-answer" }));
+  expect(kept).toContainEqual(
+    expect.objectContaining({ type: "access-withdrawn", reason: "expiry" }),
+  );
+  const reader = fixture!.pod.storage.client(lender, await testKey("engine/north-agent/actor"));
+  expect((await reader(resource)).status).toBe(403);
+}, 300_000);
+
+solidTest("writes no access rule on a mandate status that has expired by then", async () => {
+  const puts = async (expires: boolean) => {
+    let written = 0;
+    let arrived = false;
+    await run(
+      (input) => {
+        if (input.step.id !== "consent") return;
+        const storage = input.pod.storage;
+        const client = storage.client.bind(storage);
+        vi.spyOn(storage, "client").mockImplementation((...args) => {
+          const request = client(...args);
+          return async (url, init) => {
+            const access = args[0] === sam && String(url) === aclUrl;
+            const response = await request(url, init);
+            if (access && init?.method === "PUT") written++;
+            else if (access && expires && !arrived) {
+              // The pod is slow to say what the rules are now.
+              arrived = true;
+              input.advance(3_600_000);
+            }
+            return response;
+          };
+        });
+      },
+      {
+        stopAfter: "consent",
+        change: (scenario) => {
+          scenario.mandateStatusAnswers = { withoutPlace: [], statusKeys: [], changes: [] };
+        },
+      },
+    );
+    return written;
+  };
+  expect(await puts(false)).toBeGreaterThan(0);
+  expect(await puts(true)).toBe(0);
+});
+
 solidTest("retries a due withdrawal that was stopped before execution", async () => {
   const release = OutboundGate.prototype.release;
   let stopped = false;

@@ -22,6 +22,7 @@ export type { MatrixOutgoingRequest, MatrixOutgoingType } from "./keys.js";
 export interface MatrixCrypto {
   /** Apply the complete crypto portion of /sync BEFORE decrypting its timeline. */
   receiveSync(sync: Record<string, unknown>): Promise<void>;
+  /** Return bounded plaintext; ChannelParseError means decrypted content exceeded its bounds. */
   decrypt(event: Record<string, unknown>, roomId: string): Promise<Record<string, unknown>>;
   /**
    * Pending key-upkeep requests: keys upload, query, claim and to-device only. Other

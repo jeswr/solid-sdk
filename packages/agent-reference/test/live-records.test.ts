@@ -2,13 +2,13 @@
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type RecordReport, verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
-import { runScenario } from "../src/engine/run.js";
+import { type AgentRecord, runScenario } from "../src/engine/run.js";
 import { AgentRuntime, type AgentRuntimeOptions } from "../src/runtime/agent.js";
-import type { LedgerEntry } from "../src/store/ledger.js";
+import { checkCleanCuts } from "./helpers/core-record-cuts.js";
 import { required } from "./helpers/runtime-controls.js";
 
 const root = new URL("../", import.meta.url).pathname;
-type Kept = { entries: readonly LedgerEntry[]; report: RecordReport };
+type Kept = AgentRecord & { report: RecordReport };
 const kept = new Map<string, Kept>();
 /** One gate run checks an action and the message that carries it, so it has two subjects, and the
  * decision about the message rests on questions about the action. */
@@ -42,12 +42,19 @@ beforeAll(async () => {
       for (const [agent, { entries, head }] of path.records ?? [])
         kept.set(`${id}/${path.path}/${agent}`, {
           entries,
+          head,
           report: verifyCoreRecord(entries, head),
         });
   }
 }, 240_000);
 
 describe("the records that live runs write", () => {
+  it("introduces no finding when a prefix of a clean record is removed", () => {
+    let cuts = 0;
+    for (const [key, record] of kept) cuts += checkCleanCuts(key, record);
+    expect(cuts).toBeGreaterThan(0);
+  });
+
   it("states what CORE-R-2 asks for, and what came of each decision to act, in every record", () => {
     expect(kept.size).toBeGreaterThan(25);
     for (const [key, { report }] of kept) {

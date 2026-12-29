@@ -11,7 +11,7 @@ import {
 } from "@jeswr/agent-model";
 import type { ChannelBinding } from "../binding.js";
 import { accountId } from "../direct/shared.js";
-import { bodyText } from "../email/bodies.js";
+import { bodyText, proseBodyText } from "../email/bodies.js";
 import { ChannelParseError, ProviderRejectedError } from "../errors.js";
 import type { OriginFetchOptions } from "../origins.js";
 import { AGENT_FOOTER, MASTODON_FOOTER } from "../profiles.js";
@@ -146,6 +146,12 @@ export function createMastodonSend(
     return { wire, proposal, body: canonicalJson(record(plan.request)) };
   }
   return {
+    carriesProse(text) {
+      return (
+        Buffer.byteLength(`${proseBodyText(text, "").replaceAll("@", "＠")}\n${AGENT_FOOTER}`) <=
+        MASTODON_FOOTER.maxBytes
+      );
+    },
     render,
     preview,
     async validate(wire, proposal, context) {

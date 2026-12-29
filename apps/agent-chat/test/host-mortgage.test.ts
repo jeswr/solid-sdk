@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06e-b)
-import { AgentRuntime } from "@jeswr/agent-reference/host";
+// AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
+import { AgentRuntime, MemoryLedger } from "@jeswr/agent-reference/host";
 import { decodeJwt } from "jose";
 import { expect, it, vi } from "vitest";
 import { approval, approveFaceCheck, session, validateTrace } from "./helpers/host.js";
@@ -236,7 +237,7 @@ it("logs a signed answer it refuses, without applying it", async () => {
     // Approving the face check needs the simulated attestation, not a plain answer.
     const plain = await sign(draft, "awp-approval+jws");
     expect(await host.answer(ask, plain)).toMatchObject({ reason: "assurance-insufficient" });
-    expect(refuse.mock.calls).toEqual([[other], [plain]]);
+    expect(refuse.mock.calls).toEqual([[other], [plain, "assurance-insufficient"]]);
     expect(submit).not.toHaveBeenCalled();
     expect(host.pending()).toMatchObject([{ kind: "face-check" }]);
     expect(await approveFaceCheck(host, sign)).toEqual({ status: "approval" });
@@ -245,11 +246,19 @@ it("logs a signed answer it refuses, without applying it", async () => {
     submit.mockClear();
     const share = approval(host);
     const approve = await sign(host.approvalDraft(share, "approve"), "awp-approval+jws");
+    expect(await host.shareLess(share, approve, ["income.gross.monthly-series"])).toEqual({
+      status: "blocked",
+      reason: "invalid-terms",
+    });
     for (const answer of [approve, "not a signed answer"])
       expect(await host.shareLess(share, answer, ["deposit.balance"])).toMatchObject({
         status: "blocked",
       });
-    expect(refuse.mock.calls).toEqual([[approve], ["not a signed answer"]]);
+    expect(refuse.mock.calls).toEqual([
+      [approve, "invalid-terms"],
+      [approve],
+      ["not a signed answer"],
+    ]);
     expect(submit).not.toHaveBeenCalled();
     expect(approval(host).actionDigest).toBe(share.actionDigest);
   } finally {
@@ -257,6 +266,103 @@ it("logs a signed answer it refuses, without applying it", async () => {
     submit.mockRestore();
   }
 }, 60_000);
+
+it.each([
+  ["no application", "approval-mismatch", "missing-context", "approval-mismatch"],
+  ["no face-check question", "approval-mismatch", "missing-context", "approval-mismatch"],
+  ["expired challenge", "expired", "expired", "expired"],
+  ["expired answer", "expired", "expired", "approval-denied"],
+  ["no attestation", "assurance-insufficient", "assurance-insufficient", "assurance-insufficient"],
+  ["invalid attestation", "evidence-invalid", "evidence-invalid", "evidence-invalid"],
+  [
+    "refused attestation",
+    "source-not-authoritative",
+    "source-not-authoritative",
+    "source-not-authoritative",
+  ],
+] as const)(
+  "logs a signed face-check answer it refuses with %s, without applying it",
+  async (problem, reason, returned, recorded) => {
+    const { host, sign, advance } = await session();
+    expect(await host.tools.applyForDecision(lender)).toEqual({ status: "face-check" });
+    const [ask] = host.pending();
+    if (ask?.kind !== "face-check") throw new Error("Expected a face-check question");
+    const draft = host.approvalDraft(ask, "approve");
+    const signed = await sign(
+      {
+        ...draft,
+        validUntil:
+          problem === "expired challenge"
+            ? new Date(Date.parse(ask.expiresAt) + 60_000).toISOString()
+            : draft.validUntil,
+      },
+      "awp-approval+jws",
+    );
+    if (problem === "no application")
+      await host.answer(ask, await sign(host.approvalDraft(ask, "deny"), "awp-approval+jws"));
+    if (problem === "no face-check question") await approveFaceCheck(host, sign);
+    if (problem === "expired challenge" || problem === "expired answer")
+      advance(host.remainingTime(ask));
+    const refuse = vi.spyOn(AgentRuntime.prototype, "refuseApproval");
+    const submit = vi.spyOn(AgentRuntime.prototype, "submitApproval");
+    const records = vi.spyOn(MemoryLedger.prototype, "append");
+    const tasks = vi.spyOn(AgentRuntime.prototype, "runTask");
+    const admission = vi.spyOn(AgentRuntime.prototype, "admitStatements");
+    try {
+      if (problem === "no application" || problem === "no face-check question") {
+        expect(await host.admitFaceCheck("")).toEqual({
+          status: "blocked",
+          reason: "missing-context",
+        });
+        expect(refuse).not.toHaveBeenCalled();
+        expect(records.mock.results.map(({ value }) => value.record.type)).not.toContain(
+          "approval-refused",
+        );
+      }
+      if (problem === "no attestation")
+        tasks.mockImplementationOnce(async ({ taskId, kind, plan }) => ({
+          task: {
+            id: taskId,
+            kind,
+            effectKey: plan.key,
+            status: "denied",
+            createdAt: draft.issuedAt,
+            updatedAt: draft.issuedAt,
+          },
+          decisions: [],
+        }));
+      if (problem === "refused attestation")
+        admission.mockResolvedValueOnce({ admitted: 0, refused: 1, reason });
+      expect(
+        await host.admitFaceCheck(
+          signed,
+          problem === "invalid attestation" || problem === "refused attestation"
+            ? "not a signed attestation"
+            : undefined,
+        ),
+      ).toEqual({ status: "blocked", reason: returned });
+      expect(refuse.mock.calls).toEqual([
+        reason === "approval-mismatch" ? [signed] : [signed, reason],
+      ]);
+      expect(submit).not.toHaveBeenCalled();
+      expect(records.mock.results.map(({ value }) => value.record)).toContainEqual(
+        expect.objectContaining({
+          type: "approval-refused",
+          id: draft.id,
+          actionDigest: ask.actionDigest,
+          reason: recorded,
+        }),
+      );
+    } finally {
+      admission.mockRestore();
+      tasks.mockRestore();
+      records.mockRestore();
+      submit.mockRestore();
+      refuse.mockRestore();
+    }
+  },
+  60_000,
+);
 
 it("records a signed face-check denial without releasing evidence", async () => {
   const { host, sign } = await session();

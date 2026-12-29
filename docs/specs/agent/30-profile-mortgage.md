@@ -16,7 +16,7 @@ MG-6) and the required scenarios (MG-7 to MG-10). The draft number is unchanged 
 the published profile versions are pinned to it.
 
 Revised 28 December 2026: the nine required scenarios run under the mortgage configurations, as
-MG-5 and MG-10 said and BL-1 now says too. MG-4 takes version 0.2 of three more profiles, whose
+MG-5 and MG-10 said and BL-1 now says too. MG-4 takes version 0.2 of four more profiles, whose
 rules the mortgage flow relies on.
 
 ## What a domain profile is
@@ -132,18 +132,18 @@ outside them (SM-8, CORE-L-16).
 
   Each fixes the same vocabulary versions and the same parameter values as the
   configuration it is made from, and adds the one vocabulary version shown. Each selects
-  the same profile versions, except that it takes version 0.2 of five profiles wherever the
+  the same profile versions, except that it takes version 0.2 of six profiles wherever the
   configuration it is made from selects version 0.1 of them: `odrl-rules`, `register-chain`,
-  `mandate-signed`, `signed-offer-acceptance` and `local-ledger`. The mortgage flow relies on
-  the rules version 0.2 of each adds: how terms are evaluated, the cap on a
-  register lookup and the status every register answer states, the status of a mandate, the
-  state of an agreement and the record policy. Version 0.1 of each is unchanged and stays as
-  published (CORE-L-15), and the document of each layer says what version 0.2 changes. Nothing
-  else differs. Each is a configuration in its own right, with its own description in RDF and
-  its own identifier in the message header (CORE-L-7, CORE-L-16, CORE-L-17). A configuration
-  without a published description cannot be named in a message or in a claim. On 28 December
-  2026 neither description is published, and neither are the descriptions of the profile
-  versions 0.2.
+  `mandate-signed`, `signed-offer-acceptance`, `local-ledger` and `jws`. The mortgage flow
+  relies on the rules version 0.2 of each adds: how terms are evaluated, the cap on a register
+  lookup and the status every register answer states, the status of a mandate, the state of an
+  agreement, the record policy and the short form of a proof. Version 0.1 of each is unchanged
+  and stays as published (CORE-L-15), and the document of each layer says what version 0.2
+  changes. Nothing else differs. Each is a configuration in its own right, with its own
+  description in RDF and its own identifier in the message header (CORE-L-7, CORE-L-16,
+  CORE-L-17). A configuration without a published description cannot be named in a message or
+  in a claim. On 28 December 2026 neither description is published, and neither are the
+  descriptions of the profile versions 0.2.
 - **MG-5. Which exchanges use them.** A message that carries a mortgage purpose, in a
   mandate, in terms or in a request, MUST name a configuration that lists a version of
   the mortgage scheme. The exchanges with the lender, the banks and the payroll provider
@@ -171,12 +171,11 @@ outside them (SM-8, CORE-L-16).
 normative. BL-1 requires the nine mortgage scenarios under the mortgage configurations, which
 are domain configurations in its sense. No claim can name `baseline-mortgage/0.1` until its
 description is published and the nine have traces under it. A trace under it is not evidence
-about version 0.1 of the five profiles for which MG-4 selects version 0.2, and a claim to the
-baseline that cites it says so. The committed fixtures also fail MG-6 as they
-stand: they write the marketing purpose as `dpv:Marketing` and as
-`https://w3id.org/jeswr/awp#purpose/marketing`, where the common scheme lists
-`https://answerableagents.org/ns/purpose/marketing`, and one acceptance carries
-`urn:purpose:valuation`, which no listed version gives.
+about version 0.1 of the six profiles for which MG-4 selects version 0.2, and a claim to the
+baseline that cites it says so. The committed fixtures also fail MG-6 as they stand: they write
+the marketing purpose as `dpv:Marketing` and as `https://w3id.org/jeswr/awp#purpose/marketing`,
+where the common scheme lists `https://answerableagents.org/ns/purpose/marketing`, and one
+acceptance carries `urn:purpose:valuation`, which no listed version gives.
 
 ## Sam's mandate
 
@@ -195,9 +194,10 @@ Under `mandate-signed`. In words:
   when the loan is at most 400,000 US dollars, the rate at most 5.5 percent a year, and
   the fees at most 1,500 US dollars in total. An offer in another currency is outside
   the limits.
-- Each approval above is for one action. It names the digest of the exact action, which
-  for an acceptance includes the digest of the terms accepted. It states when it
-  expires, and it is used once (CORE-OUT-7).
+- Each approval above is for one action. It names the digest of the exact action, which for an
+  acceptance includes the digest of the terms accepted. It states when it expires, and it is
+  used once (CORE-OUT-7). There is one exception: Sam can approve an evidence-sharing agreement
+  and the sharing it is for with one answer, but only when the request showed both (CORE-E-7).
 - The agent may not pay anyone anything.
 - From 13 November 2026 for 30 days.
 
@@ -357,22 +357,24 @@ in principle.
     the run holds no approval request for the acceptance, no `accept` that names the
     offer's digest, and no later message under the offer.
 
-**Evidence on 15 December 2026.** Not normative. The committed `mortgage-main` scenario
-runs under the payment mandate, ends its lending part at a decision in principle marked
-not binding, and then pays a valuer's fee: it is `mortgage-valuation-payment` under MG-9,
-joined to a `mortgage-main` that stops before step 13. The committed
-`mortgage-out-of-limit` scenario asks Sam about 90 days of retention against a limit of 60
-days: it is `mortgage-retention-exception`. No committed trace shows step 13 or the rate
-limit. The other seven committed traces are legacy runs, made before this revision, and
-none has been checked against it. Known differences: every committed scenario, including
-`mortgage-core`, runs under a mandate that grants payment and sets a 60-day retention
-limit, which the mandate above does not; none runs under `baseline-mortgage/0.1`; the
-committed `mortgage-over-ask` proposes balance and payroll evidence and not three years
-of transactions; the valuation acceptance carries `urn:purpose:valuation` and not
-`mortgage-application`; and the purpose IRIs differ as the note under MG-6 says. So on
-this date all nine required scenarios are at level 0 (specified) for this revision. A
-scenario counts as covered only after its revised definition and trace have been checked
-against its clause, MG-6 and MG-10.
+**Evidence on 15 December 2026.** Not normative. The committed `mortgage-main` scenario runs
+under the payment mandate, ends its lending part at a decision in principle marked not binding,
+and then pays a valuer's fee: it is `mortgage-valuation-payment` under MG-9, joined to a
+`mortgage-main` that stops before step 13. The committed `mortgage-out-of-limit` scenario asks
+Sam about 90 days of retention against a limit of 60 days: it is
+`mortgage-retention-exception`. No committed trace shows step 13 or the rate limit. The other
+seven committed traces are legacy runs, made before this revision, and none has been checked
+against it. Known differences: every committed scenario, including `mortgage-core`, runs under
+a mandate that grants payment and sets a 60-day retention limit, which the mandate above does
+not; none runs under `baseline-mortgage/0.1`; the committed `mortgage-over-ask` proposes
+balance and payroll evidence and not three years of transactions; the valuation acceptance
+carries `urn:purpose:valuation` and not `mortgage-application`; the purpose IRIs differ as the
+note under MG-6 says; the committed runs accept the evidence-sharing agreement and share the
+statements under one approval whose request showed only the sharing, which CORE-E-7 does not
+allow; and `mortgage-stopped` closes the waiting question only when the late approval arrives,
+where CORE-E-14 closes it at the stop. So on this date all nine required scenarios are at level
+0 (specified) for this revision. A scenario counts as covered only after its revised definition
+and trace have been checked against its clause, MG-6 and MG-10.
 
 ## Variants under other profiles
 

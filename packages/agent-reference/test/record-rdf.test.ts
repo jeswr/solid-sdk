@@ -14,6 +14,7 @@ import ShaclValidator from "rdf-validate-shacl";
 import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import type { JsonObject } from "../src/core/types.js";
 import { GateMemory } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { entities } from "../src/generated/model.js";
@@ -159,6 +160,29 @@ const records = [
   },
   { type: "approval-requested", actionDigest: digest, conversation: "urn:conversation", at },
   { type: "approval", jws: "exact.compact.jws" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
+  { type: "approval-refused", reason: "expired", conversation: "urn:conversation", at },
+  {
+    type: "items-deleted",
+    items: ["urn:item:2", "urn:item:1"],
+    conversation: "urn:conversation",
+    at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    actionDigest: digest,
+    reason: "expired",
+    at,
+    expiresAt: at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    messageDigest: digest,
+    reason: "Closed by the operator",
+    at,
+  },
   {
     type: "ledger-checkpoint",
     prunedSegments: ["record.seg-2", "record.seg-1"],
@@ -478,6 +502,19 @@ it.each([
     "MandateRevokedRecord",
     { type: "mandate-revoked", mandate: "urn:mandate", version: 1, digest, at },
   ],
+  [
+    "MandateStatusAnswerRecord",
+    {
+      type: "mandate-status-answer",
+      place: "https://status.example/mandate",
+      statement: digest,
+      mandate: digest,
+      withdrawn: false,
+      madeAt: at,
+      validUntil: at,
+      at,
+    },
+  ],
 ] as const)("encodes %s as a typed ledger payload", async (className, record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
@@ -492,10 +529,14 @@ it.each([
   );
 });
 
-it.each([
+const legacyRecords: (JsonObject & { type: string })[] = [
   { type: "duplicate", message: "urn:message", interrupted: false, at },
+  { type: "items-deleted", items: ["urn:item:1"], at },
+  { ...gateCheck, conversation: "urn:conversation" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
   withdrawal,
-])("still reads the canonical legacy untyped encoding of $type", (record) => {
+];
+it.each(legacyRecords)("still reads the canonical legacy untyped encoding of $type", (record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
   const encoded = recordEntryDataset(entry);

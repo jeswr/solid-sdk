@@ -237,7 +237,7 @@
     },
     {
       "id": "CORE-M-12",
-      "status": "met",
+      "status": "partly",
       "code": ["src/core/conversation.ts", "src/runtime/agent.ts"],
       "tests": [
         "test/inbound-closing.test.ts",
@@ -251,7 +251,7 @@
         "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"
       ],
       "reasons": ["protocol-violation"],
-      "note": "A refuse, unsupported or indeterminate notice must reference a message the recipient sent in that conversation. CM-7 also allows the offeror to name its own offer with a signed refuse carrying the matching terms digest. The stranger and wrong-message branches, and the published refusal of a closing notice for an unsent message, trace the protocol-violation refusal, which leaves the conversation unchanged."
+      "note": "A refuse, unsupported or indeterminate notice must reference a message the recipient sent in that conversation. CM-7 also allows the offeror to name its own offer with a signed refuse carrying the matching terms digest. The stranger and wrong-message branches, and the published refusal of a closing notice for an unsent message, trace the protocol-violation refusal, which leaves the conversation unchanged. The engine rejects a refuse that answers the recipient's own describe, which the clause accepts since 28 December 2026."
     },
     {
       "id": "CORE-M-13",
@@ -442,7 +442,7 @@
         "mortgage-main--fee-payee-differs--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence, and the gap noted for CORE-OUT-2a remains: a message can carry a statement that the grant does not name."
+      "note": "The engine meets this outcome obligation on how a grant is read through CORE-OUT-2a and CORE-OUT-14, whose rows carry the detailed evidence, and the gap noted for CORE-OUT-2a remains: a message can carry a statement that the grant does not name. The engine does not yet read a grant of one exact action as the clause says since 29 December 2026: such a grant is no authority for data that it does not name."
     },
     {
       "id": "CORE-E-11",
@@ -538,7 +538,7 @@
         "probing-counterparty--round-limit--baseline.json"
       ],
       "reasons": [],
-      "note": "The engine meets this outcome obligation on approval of an exact action through CORE-OUT-7 and CORE-OUT-6, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-7 and CORE-OUT-6 remain."
+      "note": "The engine meets this outcome obligation on approval of an exact action through CORE-OUT-7 and CORE-OUT-6, whose rows carry the detailed evidence, and the gaps noted for CORE-OUT-7 and CORE-OUT-6 remain. One approval can release both an acceptance and the delivery it allows when the request showed only the delivery, as in mortgage-main--baseline.json, events 222 to 245, which the clause does not allow since 29 December 2026."
     },
     {
       "id": "CORE-E-8",
@@ -615,7 +615,7 @@
       ],
       "traces": ["flat-share--baseline.json", "mortgage-out-of-limit--baseline.json"],
       "reasons": [],
-      "note": "The runtime holds messages and actions for the principal or a named approver and re-evaluates after a yes, but no test shows a held message being refused when no answer arrives, and stored records do not yet carry the question and answer as fields; the step-up hold cited in mortgage-out-of-limit--baseline.json is the retention exception of MG-9 (an approval for an offer above the limits, then approval-denied), not the stop that MG-8 now gives that scenario."
+      "note": "The runtime holds messages and actions for the principal or a named approver and re-evaluates after a yes, but no test shows a held message being refused when no answer arrives, and stored records do not yet carry the question and answer as fields; the step-up hold cited in mortgage-out-of-limit--baseline.json is the retention exception of MG-9 (an approval for an offer above the limits, then approval-denied), not the stop that MG-8 now gives that scenario. A stop or a withdrawn offer does not yet close a waiting question in the record, as the clause requires since 29 December 2026."
     },
     {
       "id": "CORE-S-1",
@@ -664,7 +664,7 @@
         "mortgage-main--read-after-withdrawal--data-access-by-reference-solid.json"
       ],
       "reasons": [],
-      "note": "The runtime rechecks selected mutable inputs, but there is no corpus evidence that every cached decision expires with all its dependencies."
+      "note": "The runtime rechecks selected mutable inputs, but there is no corpus evidence that every cached decision expires with all its dependencies. The inbound gate keeps only the id and the party of the mandate accepted earlier in a conversation, so a later message passes with established-earlier without a new check of that mandate's expiry, withdrawal or scope (sst-ans.393)."
     },
     {
       "id": "CORE-S-3",
@@ -813,7 +813,7 @@
       ],
       "traces": ["mortgage-main--baseline.json"],
       "reasons": [],
-      "note": "Entries for questions and outcomes carry the time, the message or action digest, the question, its result, the reason, the rule and the configuration, and the entries for a request, an answer, an action and its result take these from the decision they follow from (test/live-records.test.ts). That test runs six scenarios. The other scenarios are not checked against this clause."
+      "note": "Entries for questions and outcomes carry the time, the message or action digest, the question, its result, the reason, the rule and the configuration, and the entries for a request, an answer, an action and its result take these from the decision they follow from (test/live-records.test.ts). That test runs six scenarios. The other scenarios are not checked against this clause. No entry for a message names the action it carries out, and no entry for a refusal names the stopped action that it explains."
     },
     {
       "id": "CORE-R-3",
@@ -868,11 +868,11 @@
     {
       "id": "CORE-R-6",
       "status": "document-only",
-      "code": ["src/runtime/retention.ts", "src/mechanisms/record-audit.ts"],
-      "tests": ["test/record-audit.test.ts"],
-      "traces": ["mortgage-main--accountability-pod-mirror.json"],
+      "code": ["src/mechanisms/record-policy.ts", "src/store/ledger.ts"],
+      "tests": ["test/record-policy.test.ts", "test/record-policy-scenario.test.ts"],
+      "traces": ["record-policy--baseline.json"],
       "reasons": [],
-      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion."
+      "note": "The accountability profile specifies who can read a record, how long it is held and what survives source deletion. An agent under local-ledger 0.2 publishes that policy and its ledger keeps entries by it (AC-4a), but verifying the record does not show that it did. An agent under version 0.1 publishes none, and pod-mirror 0.2 is not implemented."
     },
     {
       "id": "CORE-L-1",

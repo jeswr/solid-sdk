@@ -1,6 +1,7 @@
 # AUTHORED-BY Claude Fable 5.2
 # AUTHORED-BY Codex GPT-6
 # AUTHORED-BY Claude Opus 5.5 (mortgage list for brief 60-38)
+# AUTHORED-BY Claude Opus 5.6
 # AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-39)
 # Source of data/use-cases.json. Pass --data-only to skip regenerating the catalogue spec.
 # Each use case is written once here, checked against data/model.json, and emitted as JSON.
@@ -777,6 +778,7 @@ for u in U:
 # (copied in by scripts/import-engine-runs.py). A use case counts as run when its main path ran.
 NAMED = {'tenth-request': 0, 'round-limit': 1}
 PATH_LABELS = {'hidden-validity-proof': 'Showing the permit is still valid without showing its date'}
+# Further scenarios of a use case whose own main path is another scenario.
 MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The core flow',
                    'mortgage-over-ask': 'The lender asks for more than the mandate allows',
                    'mortgage-out-of-limit': 'The lender\'s terms are outside the limits',
@@ -784,6 +786,7 @@ MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The 
                    'mortgage-stale-evidence': 'North Bank asks for a fresh balance',
                    'mortgage-forged-source': 'An unregistered key signs the balance',
                    'mortgage-withdrawn-mandate': 'Sam withdraws the mandate in transit',
+                   'mortgage-status-answer': 'Each gate asks if the mandate is still in force',
                    'mortgage-replay': 'North Bank gets a duplicate, then a conflict',
                    'mortgage-stopped': 'Sam stops the agent after the offer arrives',
                    'mortgage-offer-withdrawn': 'The lender withdraws its offer before Sam accepts',
@@ -809,6 +812,7 @@ MORTGAGE_LABELS = {'mortgage-main': 'All fourteen steps', 'mortgage-core': 'The 
 MORE_LABELS = {'change-approval': 'An approval covers one exact change',
                'change-not-carried-out': 'The approved change is not carried out',
                'payment-over-task-budget': 'One payment goes over the task\'s step limit',
+               'record-policy': 'Both agents keep their records for the stated period',
                'repair-reply': 'The landlord\'s agent answers in plain words'}
 RUNS_FILE = os.path.join(HERE, '..', 'data', 'scenario-runs.json')
 if os.path.exists(RUNS_FILE):

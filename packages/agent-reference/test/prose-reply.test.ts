@@ -1,8 +1,10 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-17)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-33b)
+// AUTHORED-BY Codex GPT-6.1 Sol (sst-ans.252)
 import { expect, it, vi } from "vitest";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage, JsonObject, Message } from "../src/core/types.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { ORGANISATION_APPROVAL_TYP } from "../src/gates/approvals.js";
 import { actionDigest, signApproval, signMandate } from "../src/mechanisms/mandate.js";
@@ -292,23 +294,27 @@ it("records an ended approval that the host refuses (CORE-R-1, CORE-R-2)", async
   ]);
 });
 
-it("records an approval the host refuses without applying it to the action it names", async () => {
+it.each([
+  undefined,
+  "assurance-insufficient",
+] as const)("records an approval the host refuses without applying it to the action it names (%s)", async (reason) => {
   const f = await fixture();
   const incoming = await f.receive();
   const held = await f.runtime.sendMessage(required(incoming.conversation), plan(incoming));
   const approval = await f.approve(held);
+  const pending = f.runtime.pendingApprovals();
   const records = () => f.ledger.entries().map(({ record }) => record);
   const before = records().length;
-  refused(await f.runtime.refuseApproval(approval), "approval-mismatch");
+  refused(await f.runtime.refuseApproval(approval, reason), reason ?? "approval-mismatch");
   expect(records().slice(before)).toEqual([
     expect.objectContaining({ type: "verification", outcome: "valid" }),
-    expect.objectContaining({ type: "approval-refused", reason: "approval-mismatch" }),
+    expect.objectContaining({ type: "approval-refused", reason: reason ?? "approval-mismatch" }),
   ]);
-  refused(await f.runtime.refuseApproval(`${approval}x`), "approval-denied");
+  refused(await f.runtime.refuseApproval(`${approval}x`, reason), "approval-denied");
   expect(records().slice(before + 2)).toEqual([
     expect.objectContaining({ type: "verification", outcome: "invalid" }),
   ]);
-  expect(f.runtime.pendingApprovals()).toHaveLength(1);
+  expect(f.runtime.pendingApprovals()).toEqual(pending);
   expect(f.runtime.undeliveredOutbound()).toEqual([]);
   // The approval is not used up: it can still answer its own question.
   expect((await f.runtime.submitApproval(approval)).outbound).toHaveLength(1);
@@ -383,7 +389,7 @@ it("refuses a held prose reply without a second ask when a new mandate requires 
 });
 
 /** A held reply whose release the mandate leaves to two controllers. */
-async function controllersFixture() {
+async function controllersFixture(recordPolicy?: { period: string }) {
   const f = await fixture();
   const directory = "urn:directory";
   const controllers = await Promise.all(
@@ -404,6 +410,9 @@ async function controllersFixture() {
   });
   const until = "2026-11-14T00:00:00Z";
   const runtime = await f.make({
+    recordPolicy,
+    earlierClaims: [],
+    ...(recordPolicy ? { messageLifetimeMs: 100 } : {}),
     trust: await TrustStore.load(f.cast.trust.get(principal.name)),
     mandateJws: await signMandate(f.receiver.ownerKey, {
       ...mandateOf(
@@ -482,6 +491,23 @@ async function controllersFixture() {
   };
   return { ...f, runtime, held, digest, controllers, submit };
 }
+
+it.each([
+  false,
+  true,
+])("refuses a controller's answer to an expired document with sweep %s", async (sweep) => {
+  const f = await controllersFixture({ period: "P30D" });
+  f.advance(101);
+  if (sweep) await f.runtime.removeExpiredRecord();
+  refused(await f.submit(0), "expired");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual(["timeout"]);
+  expect(rows.filter((r) => r.type === "approval-refused")).toEqual([
+    expect.objectContaining({ reason: "expired", actionDigest: f.digest }),
+  ]);
+  expect(f.runtime.pendingApprovals()).toEqual([]);
+  expect(f.runtime.undeliveredOutbound()).toEqual([]);
+});
 
 it("keeps a held prose reply when role approvals are submitted, and releases nothing", async () => {
   const f = await controllersFixture();
@@ -1085,20 +1111,35 @@ it("refuses a state transition over the conversation message limit before holdin
   }
 });
 
-it("leaves the validity check for a held document in force", async () => {
+it.each([
+  undefined,
+  { period: "P30D" },
+])("leaves the validity check for a held document in force with policy %j", async (recordPolicy) => {
   const f = await fixture();
-  const runtime = await f.make({ messageLifetimeMs: 100 });
+  const runtime = await f.make({ messageLifetimeMs: 100, recordPolicy, earlierClaims: [] });
   const incoming = await runtime.receive(await f.signed(1));
   const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   heldPacket(f, held);
   f.advance(101);
   refused(await runtime.submitApproval(await f.approve(held)), "expired");
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      type: "approval",
+      decision: recordPolicy ? "timeout" : "approve",
+      actionDigest: held.pendingApproval?.actionDigest,
+    }),
+  );
+  expect(rows.filter((r) => r.type === "question-dropped")).toHaveLength(recordPolicy ? 1 : 0);
   expect(runtime.undeliveredOutbound()).toEqual([]);
   // Recovery: the same reply is signed and asked about again, under a new validity window.
   const again = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   expect(again).toMatchObject({ disposition: "pending-approval", reason: "context-not-clear" });
   expect(again.pendingApproval?.actionDigest).not.toBe(held.pendingApproval?.actionDigest);
-  refused(await runtime.submitApproval(await f.approve(held)), "approval-denied");
+  refused(
+    await runtime.submitApproval(await f.approve(held)),
+    recordPolicy ? "expired" : "approval-denied",
+  );
   const released = await runtime.submitApproval(await f.approve(again));
   expect(released.outbound).toHaveLength(1);
   expect(Date.parse(required(released.outbound[0]).message.expiresAt)).toBeGreaterThan(
@@ -1106,9 +1147,50 @@ it("leaves the validity check for a held document in force", async () => {
   );
 });
 
-it("asks again under a new window when a held reply expired before it was answered", async () => {
+it.each([
+  "approve",
+  "deny",
+] as const)("refuses a late %s once, with or without a sweep", async (decision) => {
+  for (const sweep of [false, true]) {
+    const f = await fixture();
+    const runtime = await f.make({
+      messageLifetimeMs: 100,
+      recordPolicy: { period: "P30D" },
+      earlierClaims: [],
+    });
+    const incoming = await runtime.receive(await f.signed(1));
+    const conversation = required(incoming.conversation);
+    const held = await runtime.sendMessage(conversation, plan(incoming));
+    const digest = required(held.pendingApproval).actionDigest;
+    const beforeExpiry = verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings;
+    f.advance(101);
+    if (sweep) await runtime.removeExpiredRecord();
+    const before = f.ledger.entries().length;
+    const signed = await f.cast.approval(principal.name, digest, conversation, decision);
+    expect(await runtime.preflightApproval(signed)).toEqual({ ok: false, reason: "expired" });
+    refused(await runtime.submitApproval(signed), "expired");
+    const rows = f.ledger.entries().map(({ record }) => record);
+    if (sweep) expect(rows.slice(before).map((r) => r.type)).toEqual(["approval-refused"]);
+    expect(rows.filter((r) => r.type === "approval")).toEqual([
+      expect.objectContaining({ decision: "timeout" }),
+    ]);
+    expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "stop")).toHaveLength(1);
+    expect(rows.filter((r) => r.type === "approval-refused")).toEqual([
+      expect.objectContaining({ actionDigest: digest, reason: "expired" }),
+    ]);
+    expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual(
+      beforeExpiry.filter((finding) => finding.problem !== "hold-open"),
+    );
+    expect(runtime.undeliveredOutbound()).toEqual([]);
+  }
+});
+
+it.each([
+  undefined,
+  { period: "P30D" },
+])("asks again under a new window when a held reply expired before it was answered with policy %j", async (recordPolicy) => {
   const f = await fixture();
-  const runtime = await f.make({ messageLifetimeMs: 100 });
+  const runtime = await f.make({ messageLifetimeMs: 100, recordPolicy, earlierClaims: [] });
   const incoming = await runtime.receive(await f.signed(1));
   const held = await runtime.sendMessage(required(incoming.conversation), plan(incoming));
   f.advance(101);

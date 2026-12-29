@@ -154,16 +154,19 @@ Some limits remain when a device is lost to an adversary.
 - A receiver can ask for an approval at the level `attested`, where an identity provider vouches
   that this person approved this mandate by a stated method (AU-4, AU-5). A stolen key alone does
   not meet that. A device that shows the person something false while they pass the check does.
-- A withdrawal and a status answer are signed with the principal's key ([14 Delegated
-  authority](14-delegated-authority.md), `mandate-signed`). A principal who has lost the key can
-  neither stop the agent nor withdraw the mandate by signing. What remains is the mandate's end
-  date, the operator's own stop (AC-9), and a receiver that blocks the key (ID-4). Open question 2
-  asks for more.
-- AU-7a asks for a status answer made after the checker began to decide. Where the principal's own
-  key signs status answers, that key has to be able to sign at any time, for every action with
-  lasting effect. Either the principal's device can always be reached or a service holds the key,
-  and a service that holds it can also sign mandates. For a principal who has lost the key no fresh
-  answer can be made, so receivers that follow AU-7a stop accepting such actions.
+- Under version 0.2 of `mandate-signed` a mandate can name a status key, held by someone the
+  principal chooses, that signs status answers and withdrawals and nothing else ([14 Delegated
+  authority](14-delegated-authority.md)). A principal who has lost their own key can then still
+  have the mandate withdrawn. Whoever holds the status key can also hide a withdrawal until the
+  mandate ends, unless the principal hands a withdrawal signed with their own key to the agent and
+  its receivers. The holder can withdraw the mandate unasked, and sees when its status is checked.
+- Where a mandate names no status key, only the principal's key signs status answers. A principal
+  who has lost it can neither stop the agent nor withdraw the mandate by signing. What remains is
+  the mandate's end date, the operator's own stop (AC-9), and a receiver that blocks the key (ID-4).
+- AU-7a asks for a status answer made after the checker began to decide, so whichever key signs
+  status answers has to be able to sign at any time, for every action with lasting effect. Where
+  that is the principal's own key, either the principal's device can always be reached or a service
+  holds the key, and a service that holds it can also sign mandates.
 
 ### 5.3 The operator and the hosts
 
@@ -383,7 +386,7 @@ until that draft is adopted.
 | TH-8 | Two parties, or two parsers, read one message differently | ADV-3 | Prevented | Shared meaning, Transport | MW-6, MW-7, MW-9 to MW-12, MW-19, TR-2, TR-3, SM-3 | Two people who understand the same defined term differently |
 | TH-9 | A party is moved to a weaker configuration, algorithm or lookup route | ADV-2, ADV-3 | Prevented for configurations and algorithms. Open for routes | Trust framework | CORE-M-3, CORE-L-11, BL-9, AY-2 | A weaker lookup route when the preferred one is unreachable ([21 Trust roots](21-trust-roots.md), question 8) |
 | TH-10 | Large, frequent or endless messages exhaust the agent | ADV-2, ADV-3 | Bounded | Deployment | CORE-E-11, CORE-E-12, CORE-IN-18, MW-13 | Many senders at once. A stopped or slow agent is safe and useless |
-| TH-11 | A message makes the gate fetch an address that its sender chose | ADV-2, ADV-3 | Does not arise for keys that are pinned. Open for the rest | Identity, Delegated authority, Trust framework, Data access | TA-1, TF-9 | Requests into the receiver's own network, and a signal to the sender. Before verification: a key or register named in the message ([21 Trust roots](21-trust-roots.md), question 9). After it: the place where a mandate's status is checked, and a pointer to data |
+| TH-11 | A message makes the gate fetch an address that its sender chose | ADV-2, ADV-3 | Does not arise for keys that are pinned. Open for the rest | Identity, Delegated authority, Trust framework, Data access | TA-1, TF-9 | Requests into the receiver's own network, and a signal to the sender. Before verification: a key or register named in the message ([21 Trust roots](21-trust-roots.md), question 9). After it: a pointer to data, and the place where a mandate's status is checked, unless the profile limits which addresses may be fetched, as version 0.2 of `mandate-signed` does |
 | TH-12 | Prose, a picture or a document leads the core to a wrong reading | ADV-1 | Bounded | Shared meaning, Domain profile | UNS-2 to UNS-7, RL-2, CORE-OUT-15 | The influence described in section 8. A wrong reading where a domain profile accepts readings |
 
 ### 10.2 Between the core and the gates (B2)
@@ -540,7 +543,7 @@ from.
 |---|---|---|---|
 | Identity | How a key is found, and so who can pass as someone else and what is fetched before a message is verified | `pinned-key` uses only keys already held. `webid` adds trust in a web server and a domain name. `did` adds trust in each method accepted. `email-endpoint` shows control of a mailbox | TH-4, TH-7, TH-11, TH-21, TH-26, TH-38 |
 | Shared meaning | Whether both sides read a term the same way, and whether prose is read at all | `fixed-vocabulary` agrees terms beforehand. `plain-language-upgrade` lets a model read prose, which cannot be evidence | TH-8, TH-12 |
-| Delegated authority | What a stolen key allows, how a withdrawal is learned, and how much of the mandate, and so of the principal's limits, a receiver sees | `mandate-signed` rests on the principal's own key and shows the whole mandate. `mandate-credential` adds a status list, and can show less with a selective disclosure profile. `authorization-server` moves trust to the server | TH-7, TH-11, TH-26, TH-34, TH-35, TH-38, TH-45 |
+| Delegated authority | What a stolen key allows, how a withdrawal is learned, and how much of the mandate, and so of the principal's limits, a receiver sees | `mandate-signed` rests on the principal's own key and shows the whole mandate; its version 0.2 can name a separate key for status. `mandate-credential` adds a status list, and can show less with a selective disclosure profile. `authorization-server` moves trust to the server | TH-7, TH-11, TH-26, TH-34, TH-35, TH-38, TH-45 |
 | Authenticity | What the proof covers, whether a statement can be shown to someone else later, and what it reveals | `jws` shows a whole statement or none. `origin-hosted` has no signature and rests on the source's web address. `zk-query-proof` shows only an answer and rests on the proof system | TH-2, TH-6, TH-22, TH-26, TH-42, TH-45 |
 | Trust framework | Who may vouch for whom, for how long an answer is reused, and who learns that a question was asked | `pinned-list` trusts nobody else, and knows no strangers. `register-chain` trusts a root and its registers. `trusted-index` trusts an index only to hold and to be current | TH-4, TH-5, TH-6, TH-7, TH-9, TH-11, TH-21, TH-26, TH-31, TH-35 |
 | Reliance | How old a claim may be, and whether one source is enough | `precedence-rules` takes the best accepted source. `corroboration` needs two | TH-6, TH-7 |
@@ -661,8 +664,9 @@ dealing with other principals.
 1. **Two devices.** Whether a mandate, and an approval above some stake, should need a second,
    independent device or an identity provider's attestation in every configuration, instead of
    only where a receiver asks for it.
-2. **Stopping without the key.** Whether a mandate should name a second key, or a person, that can
-   stop the agent and withdraw the mandate and can do nothing else.
+2. **Stopping without the key.** A status key lets someone other than the principal withdraw a
+   mandate (section 5.2). Whether every mandate should have to name one, and whether it should also
+   be able to stop an agent outright (AC-9), is not settled.
 3. **The operator.** Whether to define a configuration for principals who do not trust an
    operator, with the gate under the principal's control or in attested hardware.
 4. **Hosts.** Whether a model host is a recipient whose terms are checked like any other's, a

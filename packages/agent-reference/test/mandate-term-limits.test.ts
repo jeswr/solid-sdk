@@ -12,6 +12,7 @@ import {
   mandateSchema,
   type OwnerMandate,
   signMandate,
+  statusMandateSchema,
   type TermLimits,
 } from "../src/mechanisms/mandate.js";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -474,6 +475,11 @@ describe("a mandate's limits on the terms of an offer", () => {
       validUntil: "2026-12-01T00:00:00Z",
     });
     expect(mandateSchema.safeParse(mandate).success).toBe(true);
+    // `mandate-signed` 0.2 names a status place, and takes the same limits.
+    const withStatus = { ...mandate, statusPlace: "https://sam.example/status" };
+    expect(statusMandateSchema.parse(withStatus).autonomous.permissions?.[0]).toMatchObject({
+      termLimits: LIMITS,
+    });
     const stored = policyFromStore(
       policyDataset(mandate.autonomous as never) as never,
       mandate.autonomous.id,
@@ -493,6 +499,7 @@ describe("a mandate's limits on the terms of an offer", () => {
       { type: "prohibition" },
       { termLimit: 1 },
     ] as unknown as JsonObject[])
-      expect(mandateSchema.safeParse(change(patch)).success).toBe(false);
+      for (const schema of [mandateSchema, statusMandateSchema])
+        expect(schema.safeParse(change(patch)).success).toBe(false);
   });
 });

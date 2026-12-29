@@ -1,55 +1,51 @@
-// AUTHORED-BY Claude Opus 5.6
-import type { JsonLdParser } from "jsonld-streaming-parser";
+// AUTHORED-BY Codex GPT-6.1-Sol
+import type { ContextParser } from "jsonld-context-parser";
 import { DEFAULT_MAX_CONTEXT_TERMS, limit, parseLimit } from "./budgets.js";
 import { checkAbort } from "./operation.js";
 import type { ParseRdfOptions } from "./types.js";
 
-/** The part of jsonld-streaming-parser's context parser used here; it also calls itself by it. */
-interface ContextParser {
-  parse(
-    context: unknown,
-    options?: { parentContext?: object },
-    ...internal: unknown[]
-  ): Promise<unknown>;
+/** One cooperative clock for context processing, expansion and output. */
+export function workClock(signal: AbortSignal): () => Promise<void> | undefined {
+  let until = performance.now() + 12;
+  let steps = 0;
+  return () => {
+    checkAbort(signal);
+    if (++steps % 64 || performance.now() < until) return;
+    return new Promise<void>((resolve) => setTimeout(resolve)).then(() => {
+      checkAbort(signal);
+      until = performance.now() + 12;
+    });
+  };
 }
 
-/** Terms applied between pauses: some tens of milliseconds, so ordinary documents never pause. */
-const TERMS_PER_TURN = 50_000;
-
-const termCount = (context: unknown): number =>
-  context !== null && typeof context === "object" ? Object.keys(context).length : 0;
-
-/**
- * Count the terms of every context the parser applies. Each one starts as a copy of the context
- * around it, so the work grows with inherited terms too, which no limit on input size reflects.
- * Pausing between contexts lets timers and a caller's deadline run.
- */
+/** Count actual copies, including recursive context validation and inherited terms. */
 export function boundContextWork(
-  parser: JsonLdParser,
+  parser: ContextParser,
   options: ParseRdfOptions,
   signal: AbortSignal,
   fail: (error: unknown) => void,
 ): void {
-  const maxTerms = limit(options.maxContextTerms, DEFAULT_MAX_CONTEXT_TERMS, "maxContextTerms");
-  const { contextParser } = (
-    parser as unknown as { parsingContext: { contextParser: ContextParser } }
-  ).parsingContext;
-  const parse = contextParser.parse.bind(contextParser);
+  const max = limit(options.maxContextTerms, DEFAULT_MAX_CONTEXT_TERMS, "maxContextTerms");
+  const parse = parser.parse.bind(parser);
   let terms = 0;
-  let pauseAt = TERMS_PER_TURN;
-  contextParser.parse = async (context, parseOptions, ...internal) => {
-    terms += termCount(context) + termCount(parseOptions?.parentContext);
-    if (terms > maxTerms) {
+  let pauseAt = 10_000;
+  let until = performance.now() + 12;
+  const count = (value: unknown) =>
+    value && typeof value === "object" ? Object.keys(value).length : 0;
+  parser.parse = async (context, opts, ...internal) => {
+    checkAbort(signal);
+    terms += count(context) + count(opts?.parentContext);
+    if (terms > max) {
       const error = parseLimit("maxContextTerms");
-      // The context parser rewraps errors from scoped contexts, which would lose the code.
       fail(error);
       throw error;
     }
-    if (terms >= pauseAt) {
-      pauseAt = terms + TERMS_PER_TURN;
+    if (terms >= pauseAt || performance.now() >= until) {
+      pauseAt = terms + 10_000;
       await new Promise((resolve) => setTimeout(resolve));
       checkAbort(signal);
+      until = performance.now() + 12;
     }
-    return parse(context, parseOptions, ...internal);
+    return parse(context, opts, ...internal);
   };
 }
