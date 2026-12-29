@@ -3173,6 +3173,8 @@ export class AgentRuntime {
         this.publishingPlan = { key, conversation: conv.id, plan: remaining };
         try {
           outbound.push(...(await this.performPlanMessage(conv.id, message)));
+          // A step that nobody took over is still owed, including an undecided action.
+          if (this.publishingPlan) return;
         } catch (error) {
           // The gate may have transferred the step to a held exact document.
           // Only passing failures leave it available for another attempt.
@@ -3184,7 +3186,9 @@ export class AgentRuntime {
             reason === "budget-exceeded" ||
             reason === "execution-failed" ||
             reason === "record-unavailable" ||
-            reason === "lookup-failed"
+            reason === "lookup-failed" ||
+            reason === "missing-context" ||
+            reason === "indeterminate-policy"
           )
             throw error;
           this.advancePublishedPlan(conv.id);
@@ -3255,10 +3259,9 @@ export class AgentRuntime {
       if (!offer.answer) {
         outbound.push(...(await this.releaseAnswer(offer)));
       } else if (offer.performancePending) {
-        // An unrelated receive can continue saved work, but cannot retry a
-        // failed handler or turn a previously published receipt into a resend.
-        if (received !== undefined && !this.getDomain(`_offerPerformance:${offer.settledAccept}`))
-          continue;
+        // Once the receipt went out, only an explicit retry can resume a
+        // failed handler or step. A repeat of its acceptance uses releaseAnswer.
+        if (received !== undefined) continue;
         await this.performAgreement(offer, outbound);
       }
     }
@@ -5587,13 +5590,13 @@ export class AgentRuntime {
         !instantBefore(at, questionExpiry(this.recordPolicy, since, expiresAt)));
     for (const [id, seen] of Object.entries(this.state.seen)) {
       if (
-        seen.disposition !== "pending-approval" ||
+        (seen.disposition !== "pending-approval" && seen.disposition !== "approval-dropped") ||
         !due(seen.expiresAt, this.state.recordMessages[id]?.recordedAt)
       )
         continue;
       const msg = this.retainedMessageViews.get(id);
       if (msg?.kind !== "accept" || !this.ownOffer(msg)) continue;
-      if (this.keepsRecordByPolicy())
+      if (this.keepsRecordByPolicy() && seen.disposition === "pending-approval")
         this.finishHold(
           {
             kind: "question",
@@ -7602,7 +7605,10 @@ export class AgentRuntime {
         )
           continue;
         const msg = this.retainedMessageViews.get(id);
-        if (msg?.kind === "accept" && this.ownOffer(msg)) this.forgetReplay(id);
+        if (msg?.kind === "accept" && this.ownOffer(msg)) {
+          // The question is closed, but the acceptance still needs an answer by its deadline.
+          this.state.seen[id] = { ...seen, disposition: "approval-dropped" };
+        }
       }
     }
     if (!this.keepsRecordByPolicy()) {
@@ -9460,7 +9466,9 @@ export class AgentRuntime {
       this.hasCommitments02() &&
       (Object.keys(this.state.trustHolds).length ||
         Object.keys(this.state.configurationHolds ?? {}).length ||
-        Object.values(this.state.seen).some((s) => s.disposition === "pending-approval"))
+        Object.values(this.state.seen).some(
+          (s) => s.disposition === "pending-approval" || s.disposition === "approval-dropped",
+        ))
     )
       this.expireAcceptQuestions();
     else if (
@@ -9714,7 +9722,9 @@ export class AgentRuntime {
       return this.result("pending-approval", { reason: "missing-context", outbound: [] });
     // A named decision is an external authority check. Recheck it on the
     // verified original, keeping the same hold if the decision is still open.
-    const reconsidering = ownOffer && seen?.disposition === "pending-approval";
+    const reconsidering =
+      ownOffer &&
+      (seen?.disposition === "pending-approval" || seen?.disposition === "approval-dropped");
     if (seen && !reconsidering) {
       const entries = seen.responses
         .map((id) => this.state.outbox[id])
@@ -12716,11 +12726,7 @@ export class AgentRuntime {
           reason: decision.reason,
           at: this.now(),
         });
-        if (this.publishingPlan && decision.outcome === "indeterminate")
-          throw new MessageReleaseError(
-            this.result("rejected", { reason: decision.reason, outbound: [] }),
-          );
-        this.advancePublishedPlan(conversationId);
+        if (decision.outcome === "deny") this.advancePublishedPlan(conversationId);
         return [];
       }
     }
@@ -20491,10 +20497,10 @@ export class AgentRuntime {
   }
 
   private agreementsBetween(digest: string, party: string) {
-    const self = this.identity.party;
-    if (!self) return [];
+    const localParty = this.identity.party;
+    if (!localParty) return [];
     return this.recordedAgreements()
-      .between(digest, self, party)
+      .between(digest, localParty, party)
       .filter(
         (a) =>
           a.version === "0.2" || (a.version === undefined && this.commitments02(a.conversation)),

@@ -4772,7 +4772,9 @@ export class OutboundGate {
     ) {
       opts = {
         ...opts,
-        approved: opts.approved && opts.approvedRelease?.purpose === purpose,
+        // sendAgain has already matched the approved digest against the exact
+        // document. The action's purpose cannot override that approval.
+        approved: opts.approved && (opts.again || opts.approvedRelease?.purpose === purpose),
         intentApproved: false,
         intentApprovedBy: undefined,
       };

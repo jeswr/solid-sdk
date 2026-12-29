@@ -204,14 +204,14 @@ export class RecordedAgreements {
   }
 
   /** The parties and the version come from the formation, even after compaction. */
-  between(digest: string, self: string, peer: string) {
+  between(digest: string, localParty: string, peer: string) {
     return (this.#names.get(digest) ?? [])
       .filter(
         (a) =>
           a.termsDigest === digest &&
           a.conversation &&
-          ((a.offeror === self && a.acceptor === peer) ||
-            (a.offeror === peer && a.acceptor === self)),
+          ((a.offeror === localParty && a.acceptor === peer) ||
+            (a.offeror === peer && a.acceptor === localParty)),
       )
       .map((a) => ({
         conversation: a.conversation!,

@@ -10,14 +10,20 @@
  * in `ref` and its terms digest. The offeree admits the withdrawal only from the offeror, for
  * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 import { expect, it, vi } from "vitest";
 import { derivedUrn, digestContent, digestOf } from "../src/core/canonical.js";
 import { type ConversationState, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import type { ActionIntent, JsonObject, Message } from "../src/core/types.js";
+import type {
+  ActionIntent,
+  AuthorisationDecision,
+  EvidenceItem,
+  JsonObject,
+  Message,
+} from "../src/core/types.js";
 import type { GateContext } from "../src/gates/common.js";
 import { agreementState } from "../src/mechanisms/agreement-state.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
@@ -76,6 +82,7 @@ async function fixture(
     segmentMaxEntries?: number;
     renderTerms?: OperationHandler["renderTerms"];
     onProposal?: OperationHandler["onProposal"];
+    onInvoke?: OperationHandler["onInvoke"];
     allowRelease?: boolean;
     askRelease?: boolean;
     askStep?: boolean;
@@ -257,7 +264,7 @@ async function fixture(
     onProposal: options.onProposal ?? ((ctx) => ({ type: "accept", intent: intent(ctx) })),
     ...(options.legacyInvocation && { intentForInvoke: intent }),
     ...((options.allowRelease || (changes && terms.purpose)) && {
-      onInvoke: () => ({ type: "none" as const }),
+      onInvoke: options.onInvoke ?? (() => ({ type: "none" as const })),
     }),
   };
   const execute = vi.fn(async () => ({ conclusion: "completed" as const, observed: {} }));
@@ -3773,9 +3780,24 @@ it.each([
   undefined,
   marketing,
   service,
-])("approves the exact reply under the agreement purpose when the action names %s", async (purpose) => {
+])("approves and replays the exact reply under the agreement purpose when the action names %s", async (purpose) => {
+  const evidence: EvidenceItem[] = [];
   const f = await fixture(quote, undefined, true, true, true, {
     allowRelease: true,
+    onInvoke: (ctx) => ({
+      type: "deliver",
+      output: {},
+      evidence,
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: "urn:step:quote",
+        recipient: ctx.peer.party,
+        conversation: ctx.conversation.id,
+        parameters: {},
+        ...(purpose && { purpose }),
+      },
+    }),
     askRelease: true,
     vocabularies: ["uses", "purposes"].map(
       (n) => "https://answerableagents.org/ns/vocab/" + n + "/0.1",
@@ -3783,9 +3805,6 @@ it.each([
   });
   const accept = await f.approveAccept();
   await f.b.receive(required((await f.a.receive(accept.wire)).outbound[0]).wire);
-  const agreement = required(
-    f.b["state"].agreements[required(f.b.conversation(f.conversation)?.agreement)],
-  );
   const claim = {
     id: "urn:s:1",
     issuer: offeree.party,
@@ -3796,25 +3815,12 @@ it.each([
     value: "notice",
   };
   const value = await signClaim(f.cast.get(offeree.name).ownerKey, claim);
-  const sent = await f.b.sendMessage(f.conversation, {
-    kind: "deliver",
-    body: {
-      ref: agreement.id,
-      basis: { kind: "agreement", agreement: agreement.termsDigest },
-      operation,
-      output: {},
-    },
-    evidence: [{ role: "credential", format: "jws-compact", value }],
-    intent: {
-      action: "use",
-      operation: operation.id,
-      target: "urn:step:quote",
-      recipient: offeror.party,
-      conversation: f.conversation,
-      parameters: {},
-      ...(purpose && { purpose }),
-    },
-  });
+  evidence.push({ role: "credential", format: "jws-compact", value });
+  const invoke = required(
+    (await f.a.invokeUnderAgreement({ conversation: f.conversation, operation, input: {} }))
+      .outbound[0],
+  );
+  const sent = await f.b.receive(invoke.wire);
   expect(sent.disposition).toBe("pending-approval");
   const pending = required(f.b.pendingApprovals()[0]);
   expect(pending.intent.purpose).toBe(service);
@@ -3824,6 +3830,12 @@ it.each([
   expect(result.outbound.map((o) => o.kind)).toEqual(["deliver"]);
   expect(f.b.pendingApprovals()).toEqual([]);
   expect((await f.a.receive(required(result.outbound[0]).wire)).disposition).toBe("accepted");
+  const repeated = await f.b.receive(invoke.wire);
+  expect(repeated.disposition).toBe("duplicate");
+  expect(repeated.outbound).toHaveLength(1);
+  expect(repeated.outbound[0]?.wire).toEqual(result.outbound[0]?.wire);
+  expect(f.b.pendingApprovals()).toEqual([]);
+  expect((await f.a.receive(required(repeated.outbound[0]).wire)).disposition).toBe("duplicate");
   expect(f.a["gateMemory"].facts.has(claim.id)).toBe(true);
 });
 
@@ -3924,4 +3936,117 @@ it("records an unexpected failure judging an acceptance and handles the next att
   ).toHaveLength(1);
   check.mockRestore();
   expect((await f.a.receive(accept.wire)).outbound.map((o) => o.kind)).toEqual(["receipt"]);
+});
+
+it.each([
+  false,
+  true,
+])("expires a named acceptance after stop and resume without a repeat, policy %s", async (policy) => {
+  const f = await fixture(quote, undefined, false, true, policy);
+  const accept = await f.approveAccept();
+  const check = vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
+    type: "representation-assessment",
+    evaluator: offeror.actor,
+    actor: offeree.actor,
+    party: offeree.party,
+    operation: operation.id,
+    at: f.now().toISOString(),
+    outcome: "unresolved",
+    reason: "approval-required",
+    deciderRole: "urn:test:decider",
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  const instruction = (action: "stop" | "resume", sequence: number) =>
+    signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeror.actor,
+      issuer: offeror.party,
+      action,
+      sequence,
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+    });
+  await f.a.stop(await instruction("stop", 1));
+  expect((await f.a.resume(await instruction("resume", 2))).outbound).toEqual([]);
+  check.mockRestore();
+  f.a.close();
+  const restored = await f.open(offeror);
+  f.advance(40 * 86400000);
+  const answer = required((await restored.recover()).outbound[0]);
+  expect(answer.message).toMatchObject({
+    kind: "refuse",
+    body: { ref: accept.id, reason: "expired" },
+  });
+  expect((await restored.receive(accept.wire)).outbound[0]?.wire).toEqual(answer.wire);
+  expect((await f.b.receive(answer.wire)).disposition).toBe("accepted");
+});
+
+it.each([
+  ["indeterminate", "lookup-failed", "recover"],
+  ["indeterminate", "missing-context", "repeat"],
+  ["indeterminate", "indeterminate-policy", "restart"],
+  ["deny", "stopped-by-principal", "resume"],
+  ["deny", "budget-exceeded", "recover"],
+  ["deny", "not-authorised", "final"],
+  ["deny", "expired", "final"],
+] as const)("retries a plan step after %s %s only on %s", async (outcome, reason, retry) => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    onAgreement: planWithApproval(operation.id),
+  });
+  const accept = await f.approveAccept();
+  const runtime = f.a as unknown as { authorise(intent: ActionIntent): AuthorisationDecision };
+  const real = runtime.authorise.bind(runtime);
+  const blocked = vi.spyOn(runtime, "authorise").mockImplementation((intent, ...args) => {
+    const decision = real(intent, ...args);
+    return intent.target === operation.id ? { ...decision, outcome, reason } : decision;
+  });
+  const result = await f.a.receive(accept.wire);
+  const ledger = required(f.stores.get(offeror.name)).ledger;
+  const rows = () =>
+    ledger
+      .entries()
+      .filter(
+        (e) =>
+          e.record.type === "plan-message-blocked" ||
+          e.record.type === "action-stopped" ||
+          (e.record.type === "gate-decision" && e.record.reason === reason),
+      ).length;
+  const initial = rows();
+  const invokes = () =>
+    Object.values(f.a["state"].outbox).filter((o) => o.kind === "invoke").length;
+  expect(result.outbound.map((o) => o.kind)).toEqual(
+    retry === "final" ? ["receipt", "invoke"] : ["receipt"],
+  );
+  for (let i = 0; i < 3; i++) {
+    const unrelated = await craftSigned(f.cast.get(offeree.name), {
+      ...accept.message,
+      id: "urn:test:other:" + i,
+    });
+    expect((await f.a.receive(unrelated)).outbound.map((o) => o.kind)).toEqual(["refuse"]);
+  }
+  expect(rows()).toBe(initial);
+  expect(invokes()).toBe(retry === "final" ? 1 : 0);
+  expect(f.execute).toHaveBeenCalledTimes(retry === "final" ? 1 : 0);
+  blocked.mockRestore();
+  if (retry === "restart") {
+    f.a.close();
+    f.a = await f.open(offeror);
+  } else if (retry === "repeat") await f.a.receive(accept.wire);
+  else if (retry === "resume") {
+    const instruction = (action: "stop" | "resume", sequence: number) =>
+      signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+        type: "PrincipalInstruction",
+        actor: offeror.actor,
+        issuer: offeror.party,
+        action,
+        sequence,
+        issuedAt: f.now().toISOString(),
+        validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+      });
+    await f.a.stop(await instruction("stop", 1));
+    await f.a.resume(await instruction("resume", 2));
+  }
+  await f.a.recover();
+  expect(invokes()).toBe(retry === "final" ? 1 : 2);
+  expect(f.execute).toHaveBeenCalledOnce();
 });

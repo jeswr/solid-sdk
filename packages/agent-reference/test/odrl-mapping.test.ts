@@ -1,5 +1,5 @@
 // AUTHORED-BY OpenAI Codex GPT-6
-import { join } from "node:path";
+import { join } from "path";
 import { expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
