@@ -83,7 +83,7 @@
     }
   ],
   "generated": {
-    "commit": "40e78714c7c485a42206f584947201b3dd550d08",
+    "commit": "6e9848dab96f6d6792cb27199cca944b56975bfa",
     "core": "scripted",
     "statement": "sha-256:7ee312f65e7ce93082fc17383a871484008d168cb74f14843501de3e6b82b570"
   },
@@ -2025,7 +2025,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e4c9ad02cad08a0ce70154f34a0730b13a6cd2edcb1fbc95cc338c1c3471c4e6"
+        "sha-256:ec243dd55150215980cce1b57243a0a5dd6113789c03a27c44603df999926337"
       ]
     },
     {
@@ -2324,7 +2324,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:45b5fa287ef2a9084f60ab69d8d6a22acf049fa1a48b9b1bdad6e4c576552c3d"
+        "sha-256:48c207bcbb2545f6f136a84625b70127fe5eeba97f9dd7fe6748bce0002b3f7e"
       ]
     },
     {
@@ -2755,7 +2755,7 @@
       "caption": "The message is refused (lookup-failed: representation not accepted); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ad2b3e1cf7c192eecb90fcef6946172e96793e98f1c9a68101ead5629a1a09ce"
+        "sha-256:7fb2510fa95c7162bb9f541efb61d4735dc5c3b244c4b42358918dbb0da9c0a4"
       ]
     },
     {
@@ -2987,7 +2987,7 @@
       "caption": "The indeterminate message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a2ceee1df5fc68c2d583be01264016a08a63eb2d8348746569f9dfb79d3a0431"
+        "sha-256:acb225d47938127aa737bed425813ef42bc4a7051ae434ca2c5743af78423c85"
       ]
     },
     {
