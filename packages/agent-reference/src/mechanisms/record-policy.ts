@@ -658,6 +658,11 @@ function keepUnplaced(
   return result;
 }
 
+/** When an undated question expires, independent of the time for claims. */
+export function questionExpiry(policy: RecordPolicy, since: string): string {
+  return new Date(Date.parse(since) + lengthsOf(policy).period).toISOString();
+}
+
 /** The period a policy states, and that or the time for claims, whichever is longer. */
 function lengthsOf(policy: RecordPolicy | "unreadable"): { period: number; length: number } {
   if (policy === "unreadable") return { period: Infinity, length: Infinity };
@@ -755,7 +760,19 @@ export function recordPeriods(
         span.lastAt = Math.max(span.lastAt, own);
       } else spans.set(conversation, { first: index, last: index, lastAt: own });
     }
-    // A message intended for release still needs its record until delivery or abandonment.
+    // Older ends name only the message. An intention alone is no evidence that
+    // the runtime is still releasing it. Only workEnds can hold it open.
+    if (
+      !fromCore(record) &&
+      (record.type === "message-out" || record.type === "message-release-aborted") &&
+      typeof record.id === "string"
+    ) {
+      const conversation = releases.get(record.id);
+      if (conversation !== undefined) {
+        releases.delete(record.id);
+        extend(conversation, own);
+      }
+    }
     if (!fromCore(record) && typeof record.conversation === "string") {
       const { type, conversation, id } = record;
       // Expired trust questions can leave state before removal is requested.
@@ -769,15 +786,10 @@ export function recordPeriods(
         trust.delete(record.actionDigest);
       if (type === "message-release-intended" && typeof id === "string")
         releases.set(id, conversation);
+      if (type === "question-dropped" && typeof record.actionDigest === "string")
+        trust.delete(record.actionDigest);
       if (
-        (type === "message-out" || type === "message-release-aborted") &&
-        typeof id === "string" &&
-        releases.get(id) === conversation
-      ) {
-        releases.delete(id);
-        extend(conversation, own);
-      }
-      if (
+        type === "question-dropped" ||
         type === "approval" ||
         type === "offer-withdrawn" ||
         (type === "outcome" &&
@@ -792,7 +804,6 @@ export function recordPeriods(
         : undefined;
     if (span) span.closedAt = Math.max(span.closedAt ?? own, own);
   }
-  for (const conversation of releases.values()) ends.set(conversation, Infinity);
   for (const { conversation, expiry } of trust.values()) extend(conversation, expiry);
   const belongsToNone = (index: number) => {
     const kind = recordKind(entries[index]!.record.type);

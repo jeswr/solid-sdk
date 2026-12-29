@@ -1743,12 +1743,17 @@ describe("a record after removal", () => {
     const other = { subject: { id: "C", digest: "c" } };
     const report = checkSuffix([
       ...plain("a", run(20)),
-      decided("go", ["nope"], { ...other, ...run(21) }),
+      decided("go", ["nope"], { ...other, ...run(21), rule: undefined }),
       entry("action", other),
       entry("result", other),
     ]);
     expect(listed(report)).toEqual(["12 R-2 field-missing"]);
-    expect(report.unjudged.map(({ clause }) => clause)).toEqual(["CORE-R-1", "CORE-E-4"]);
+    expect(report.findings[0]?.detail).toBe("rule");
+    expect(report.unjudged.map(({ clause }) => clause)).toEqual([
+      "CORE-R-2",
+      "CORE-R-1",
+      "CORE-E-4",
+    ]);
   });
   it("can only lose a question before the kept point, not between two outcomes", () => {
     const report = checkSuffix([...stop, stopped(["absent"], { question: "May it go ahead?" })]);

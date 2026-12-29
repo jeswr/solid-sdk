@@ -1088,4 +1088,15 @@ it.each([
   expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
     failure === "lookup-failed" ? undefined : true,
   );
+  expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
+  armed = false;
+  expect(await bank.submitOrganisationApproval(signed)).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
+  const reopened = await f.make("bank");
+  expect(await reopened.submitOrganisationApproval(signed)).toMatchObject({
+    disposition: "rejected",
+    outbound: [],
+  });
 });

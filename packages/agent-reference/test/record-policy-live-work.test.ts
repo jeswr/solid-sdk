@@ -20,7 +20,7 @@ it("keeps the request of an answerable action until the period after its answer"
   );
   f.advance(day);
   await runtime.receive(await f.signed(2));
-  f.advance(30 * day);
+  f.advance(28 * day);
   await runtime.removeExpiredRecord();
   expect(ledger.entries()).toContainEqual(request);
   const approval = await f.cast.approval("receiver", digest, f.message(1).conversation);
@@ -80,7 +80,7 @@ it("keeps a release awaiting its record until the release is abandoned", () => {
     { type: "message-in", id: "urn:other", conversation: "urn:conversation:other" },
     at(1),
   );
-  ledger.prepareRemoval(at(31))?.remove();
+  ledger.prepareRemoval(at(31), undefined, new Map([[subject.conversation, Infinity]]))?.remove();
   expect(ledger.entries()).toContainEqual(first);
   ledger.append({ type: "message-release-aborted", ...subject }, at(31));
   ledger.prepareRemoval(at(60))?.remove();
@@ -103,6 +103,12 @@ it("starts the period at the unanswered trust question's expiry", async () => {
   const start = f.now().getTime();
   await runtime.receive(await f.signed(1));
   const hold = required(Object.values(runtime.pendingTrustRequests())[0]);
+  expect(runtime.workHoldingRecord()).toContainEqual({
+    kind: "trust question",
+    conversation: hold.message.conversation,
+    since: new Date(start).toISOString(),
+    end: hold.expiresAt,
+  });
   const request = required(
     ledger.entries().find(({ record }) => record.type === "trust-requested"),
   );
@@ -128,6 +134,7 @@ it("lets an operator's withdrawal end an unanswered action", async () => {
   );
   f.advance(31 * day);
   await runtime.closeConversation(required(held.conversation), "withdrawn");
+  expect(f.store.load().pending).toEqual({});
   f.advance(29 * day);
   await runtime.removeExpiredRecord();
   expect(ledger.entries()).toContainEqual(request);
