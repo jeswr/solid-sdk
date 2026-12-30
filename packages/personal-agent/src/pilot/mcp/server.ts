@@ -235,6 +235,7 @@ async function serveAgent(
 
   let listener: A2aListener | undefined;
   let dispatcher: A2aDispatcher | undefined;
+  let stopPolling = () => {};
   let publicListener: import("../bindings/public-http.js").PublicListener | undefined;
   let publicDispatcher: import("../bindings/public-http.js").PublicDispatcher | undefined;
   const pub = options.public ? await import("../bindings/public-http.js") : undefined;
@@ -501,7 +502,9 @@ async function serveAgent(
       `ready: actor ${a.rt.identity.actor}; role ${a.role}; policy module ${a.policy.module} (${a.rt.policyModule().status}); ` +
         `recovered ${recovered.outbound?.length ?? 0} outbound; pid ${process.pid}`,
     );
+    stopPolling = host.pollAgreements(log);
     await stopped;
+    stopPolling();
     // Stop accepting work first (atomically), stop reading, then drain what was accepted.
     host.stopAccepting();
     stdin.unpipe(bounded);
@@ -516,6 +519,7 @@ async function serveAgent(
     // Let responses for calls refused during shutdown reach the transport.
     await new Promise((r) => setImmediate(r));
   } finally {
+    stopPolling();
     host.stopAccepting();
     stdin.unpipe(bounded);
     await listener?.close().catch(() => undefined);

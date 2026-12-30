@@ -51,6 +51,8 @@ export interface OutboundVerifier {
   ): Promise<{ ok: boolean; audienceActor?: string; messageId?: string; detail: string }>;
   endpointsFor(actor: string): readonly string[];
   emailDescriptionAddress?(): string | undefined;
+  /** Whether the agent uses version 0.2 of the agreement rules, which sends some messages again. */
+  readonly holdsForAgreement?: boolean;
   /** The runtime's transmission gate (authorisation at send time + durable records). */
   transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult>;
   /** Authorisation-only check used by dry runs (records no transmission). */
@@ -176,6 +178,12 @@ export class GmailProviderAdapter {
     if (item.status === "blocked") return { ok: false, reason: "item was blocked at review" };
     if (!this.verifier || !this.sourceAccount)
       return { ok: false, reason: "setup required: verifier and source account" };
+    if (this.verifier.holdsForAgreement)
+      return {
+        ok: false,
+        reason:
+          "this sender never sends a message twice, which version 0.2 of signed-offer-acceptance needs",
+      };
     const encoded = item.email.gmailSend.raw;
     if (typeof encoded !== "string" || !/^[A-Za-z0-9_-]+$/.test(encoded))
       return { ok: false, reason: "provider payload is not base64url" };

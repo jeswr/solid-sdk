@@ -729,6 +729,7 @@ type DispatchRefusal = {
   readonly reason: ReasonCode | "condition-failed" | "pending-agreement";
   readonly detail: string;
   readonly decided?: boolean;
+  readonly gateReason?: string;
 } & Omit<Parameters<OutboundGate["refuseQueuedRelease"]>[1], "detail" | "reason">;
 
 /** One message that waited for its agreement. See {@link AgentRuntime.agreementMessages}. */
@@ -925,6 +926,11 @@ function replyFitsBounds(text: string, maxBytes: number, maxStringLength?: numbe
   );
 }
 
+type SendApprovalCheck = {
+  readonly current: () => boolean;
+  readonly actors: ResolvedApprovalActors | null;
+};
+
 /** Outcome of a serial transmission phase: done, look up first, or send (outside the lock). */
 type TransmitStep =
   | { readonly result: TransmitResult }
@@ -935,7 +941,7 @@ type TransmitStep =
       readonly send: number;
       readonly resend: boolean;
       readonly check?: ReturnType<OutboundRoots["snapshot"]>;
-      readonly approvalCurrent?: () => boolean;
+      readonly approvalCurrent?: SendApprovalCheck;
       readonly status?: ReturnType<MandateStatusGate["beginSending"]>;
     };
 
@@ -947,9 +953,13 @@ type DiscoveredSender = PinnedKey & { readonly backing?: readonly AnswerInUse[] 
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
 /** The offer that a `refuse` withdraws, or undefined for any other message (CM-7). */
-function withdrawnOffer(kind: MessageKind, body: unknown): Iri | undefined {
+function withdrawnOffer(
+  kind: MessageKind,
+  body: unknown,
+): { ref: Iri; termsDigest: string } | undefined {
   const { ref, termsDigest } = body as JsonObject;
-  return kind === "refuse" && termsDigest !== undefined ? String(ref) : undefined;
+  if (kind !== "refuse" || termsDigest === undefined) return undefined;
+  return { ref: String(ref), termsDigest: String(termsDigest) };
 }
 
 /** Whether a message may start a conversation the receiver does not have yet. */
@@ -3482,6 +3492,11 @@ export class AgentRuntime {
     return this.liveReplay(keys.refused, now) ?? this.liveReplay(keys.id, now);
   }
 
+  /** An identifier of ours also names our state, so no message that comes in may have it. */
+  private sentMessageId(id: Iri): boolean {
+    return !!this.state.outbox[id] || this.state.recordMessages[id]?.direction === "out";
+  }
+
   private async admittedDocumentDigest(
     { configuration }: AnyMessage,
     wire: unknown,
@@ -4497,6 +4512,12 @@ export class AgentRuntime {
     const settlementReplay = await this.settlementReplayIdentity(wire, checked);
     const replay = settlementReplay.entry;
     const seen = this.liveMessageReplay(message, !!checked.signedBy, now);
+    const refuseReuse = () => {
+      const detail = "The protocol message identifier was used for different content.";
+      admission.failIntegrity("replay-conflict", detail);
+      admission.refuse("replay-conflict");
+      throw new RejectError("replay-conflict", detail);
+    };
     if (seen) {
       // An identical retry is not evaluated again, so it gets no verdict and no outcome.
       if (sameDelivery(seen, replay)) {
@@ -4516,11 +4537,9 @@ export class AgentRuntime {
           decisions: [],
         };
       }
-      const detail = "The protocol message identifier was used for different content.";
-      admission.failIntegrity("replay-conflict", detail);
-      admission.refuse("replay-conflict");
-      throw new RejectError("replay-conflict", detail);
+      refuseReuse();
     }
+    if (this.sentMessageId(message.id)) refuseReuse();
     if (
       message.kind !== "receipt" ||
       !this.options.accepted.includes(message.configuration) ||
@@ -5154,8 +5173,10 @@ export class AgentRuntime {
       req: TransmitRequest,
       maxAttempts?: number,
     ): Promise<{ ok: true } | TransmitResult>;
+    readonly holdsForAgreement: boolean;
   } {
     return {
+      holdsForAgreement: this.holdsForAgreement,
       verifyOwnEnvelope: async (jws) => {
         if (isMessagePacket(jws)) {
           const { configuration } = documentConfiguration(jws, this.options.gates);
@@ -10732,6 +10753,15 @@ export class AgentRuntime {
     // Check for a live replay entry before refusing the profile or mutating replay state.
     const now = Date.parse(at);
     const seen = this.liveMessageReplay(msg, !!signedBy, now);
+    if (
+      !seen &&
+      (this.sentMessageId(msg.id) ||
+        (msg.kind === "propose" && this.conflictingOffer(msg)) ||
+        this.conflictingSettlement(msg))
+    ) {
+      admission.failIntegrity("replay-conflict", "message id reused with different content");
+      this.reject("replay-conflict", "message id reused with different content");
+    }
     const priorReply = this.replyAdmission(msg.id);
     const replyConversation = priorReply && this.state.conversations[priorReply.conversation];
     if (
@@ -12561,10 +12591,12 @@ export class AgentRuntime {
         ? { offer: retainedAccept.body.proposal, termsDigest: retainedAccept.body.termsDigest }
         : undefined);
     if (
-      withdrawal &&
+      msg.kind === "refuse" &&
+      msg.body.termsDigest !== undefined &&
       this.offerLapsed(
-        msg.body.ref,
-        crossing?.offer === msg.body.ref ? crossing.terms : undefined,
+        crossing?.offer === msg.body.ref && crossing.termsDigest === msg.body.termsDigest
+          ? crossing.terms
+          : this.offeredTerms(msg.body.ref, msg.body.termsDigest),
       ) &&
       (crossing?.crossingEligible !== true ||
         crossing.offer !== msg.body.ref ||
@@ -12663,7 +12695,7 @@ export class AgentRuntime {
     if (
       msg.kind === "accept" &&
       prior?.openProposal?.id === msg.body.proposal &&
-      this.offerLapsed(msg.body.proposal)
+      this.offerLapsed(this.offeredTerms(msg.body.proposal, prior.openProposal.termsDigest))
     )
       return fail("expired", "The offer has expired.");
     const conv =
@@ -13268,6 +13300,33 @@ export class AgentRuntime {
     };
   }
 
+  /** Whether this identifier is of an acceptance that settled our offer in another exchange. */
+  private conflictingSettlement(msg: AnyMessage): boolean {
+    const offer = this.settlement(msg.id);
+    return !!offer && (msg.kind !== "accept" || msg.conversation !== offer.conversation);
+  }
+
+  /** Whether the terms kept under this identifier are of another offer. */
+  private conflictingOffer(msg: Message<"propose">): boolean {
+    const stored = this.state.domain[`_offer:${msg.id}`];
+    if (stored === undefined) return false;
+    if (
+      !this.offeredTerms(msg.id, msg.body.termsDigest) ||
+      digestOf(msg.body.terms) !== msg.body.termsDigest
+    )
+      return true;
+    // Older snapshots kept the offer's conversation outside the terms entry.
+    const owner =
+      domainOwner(stored) ??
+      this.state.recordMessages[msg.id]?.conversation ??
+      this.retainedMessageViews.get(msg.id)?.conversation ??
+      this.state.seen[msg.id]?.conversation;
+    if (owner !== undefined) return owner !== msg.conversation;
+    return !this.state.conversations[msg.conversation]?.history.some(
+      (entry) => entry.id === msg.id && entry.kind === "propose" && entry.direction === "in",
+    );
+  }
+
   private async onPropose(conv: ConversationState, msg: Message<"propose">) {
     const handler = this.handlers.get(operationKey(msg.body.operation));
     // A counteroffer closes only the negotiation that it answers.
@@ -13369,7 +13428,7 @@ export class AgentRuntime {
     if (!operation || !offerMsg) {
       this.reject("protocol-violation", "accepted proposal is not ours");
     }
-    const terms = this.getDomain(`_offer:${msg.body.proposal}`) as JsonObject | undefined;
+    const terms = this.offeredTerms(msg.body.proposal, msg.body.termsDigest);
     const agreementId = this.agreementId(
       msg.body.proposal,
       msg.body.termsDigest,
@@ -13439,7 +13498,7 @@ export class AgentRuntime {
       this.admission?.refuse(credentialFailure, "No two-proof agreement has been established.");
       return this.replyClose(conv, msg, "refuse", credentialFailure as ReasonCode);
     }
-    const problem = this.acceptanceRefusal(conv.id, msg.body.proposal, terms, msg.from.onBehalfOf);
+    const problem = this.acceptanceRefusal(conv.id, terms, msg.from.onBehalfOf);
     if (problem) return this.replyClose(conv, msg, "refuse", problem);
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
@@ -14126,6 +14185,11 @@ export class AgentRuntime {
       this.requireOperation(conv.id, replyOperation);
     if (reply.type === "accept" && conv.openProposal) {
       const { id: offer, termsDigest } = conv.openProposal;
+      const terms = this.offeredTerms(offer, termsDigest);
+      if (!terms)
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "no-agreement", conversation: conv.id, outbound: [] }),
+        );
       const { acceptance: _acceptance, delivery: _delivery, ...rest } = reply.intent.parameters;
       const parameters = this.commitments02(conv.id) ? { ...rest, termsDigest } : rest;
       const acceptance = { offer, termsDigest, selection: reply.selection ?? null };
@@ -14136,14 +14200,13 @@ export class AgentRuntime {
       };
       const delivery = prescribed ? undefined : reply.delivery;
       const output = delivery?.parameters.output;
-      const terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined;
       if (
         !handler.contentProfile?.separateAcceptanceApproval &&
         delivery?.recipient &&
         delivery.recipient === (conv.peer.party ?? conv.peer.actor) &&
         delivery.conversation === conv.id &&
         delivery.purpose &&
-        (terms?.purpose === undefined || terms.purpose === delivery.purpose) &&
+        (terms.purpose === undefined || terms.purpose === delivery.purpose) &&
         (delivery.parameters.termsDigest === undefined ||
           delivery.parameters.termsDigest === termsDigest) &&
         Array.isArray(delivery.parameters.evidence) &&
@@ -14186,7 +14249,13 @@ export class AgentRuntime {
     }
     if (intent) {
       if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
-      this.answeredOffer = this.offerQuestion(conv, intent, reply, conv.openProposal?.id);
+      this.answeredOffer = this.offerQuestion(
+        conv,
+        intent,
+        reply,
+        conv.openProposal?.id,
+        conv.openProposal?.termsDigest,
+      );
       let decision: ReturnType<AgentRuntime["authorise"]>;
       try {
         decision = this.authorise(
@@ -14649,19 +14718,18 @@ export class AgentRuntime {
   private withdrawalRefusal(conv: ConversationState | undefined): ReasonCode | undefined {
     if (conv && isTerminal(conv.phase)) return "conversation-closed";
     const open = conv?.openProposal;
-    return open?.by === "self" && !this.offerLapsed(open.id) ? undefined : "protocol-violation";
+    return open?.by === "self" && !this.offerLapsed(this.offeredTerms(open.id, open.termsDigest))
+      ? undefined
+      : "protocol-violation";
   }
 
-  private offerEnds(offer: Iri): string | undefined {
-    const until = (this.getDomain(`_offer:${offer}`) as JsonObject | undefined)?.validUntil;
+  private offerEnds(terms: { validUntil?: unknown } | undefined): string | undefined {
+    const until = terms?.validUntil;
     return typeof until === "string" ? until : undefined;
   }
 
   /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
-  private offerLapsed(
-    offer: Iri,
-    terms = this.getDomain(`_offer:${offer}`) as { validUntil?: unknown } | undefined,
-  ): boolean {
+  private offerLapsed(terms: { validUntil?: unknown } | undefined): boolean {
     const until = terms?.validUntil;
     return until !== undefined && !instantBefore(this.now(), until);
   }
@@ -16276,6 +16344,7 @@ export class AgentRuntime {
           if (message) {
             if (this.statusAnswers) await this.statusAnswers.readEntries([previous]);
             if (this.outbound.stopBoundary(previous.id, previous.conversation)) continue;
+            this.selectConversation(previous.conversation);
             const refusal =
               this.handOffRefusal(previous, message) ??
               (previous.intent &&
@@ -17127,7 +17196,8 @@ export class AgentRuntime {
     const start = effect?.decision.at ?? this.now();
     const first = read(start, effect ?? decide(start));
     const approval = effect?.owner ? this.usableOwnerApproval(intent, start, true) : undefined;
-    const counted = [...(effect?.counted ?? [])];
+    const used = effect ? effect.counted : this.countedApprovals.get(actionDigest(intent))?.ids;
+    const counted = new Set(used);
     return () => {
       const now = this.now();
       const { rule, outcome, payment } = read(now, decide(now));
@@ -17144,15 +17214,18 @@ export class AgentRuntime {
       if (!rule) return true;
       const replaced = digestOf(rule) !== digestOf(first.rule ?? null);
       if (effect?.withdrawal && replaced) return true;
-      // Another rule can need fewer people, so the answers that this step used only have to satisfy it.
+      // A message goes out while the rule is met. An effect keeps the answers it used, but another
+      // rule can need fewer people, so there they only have to satisfy it.
       const { state, valid } = this.designatedApprovals(intent, rule, now, {
-        allowUsed: true,
+        allowUsed: counted,
         actors,
-        ...(replaced && counted.length > 0 && { only: counted }),
+        ...(effect && replaced && counted.size > 0 && { only: [...counted] }),
       });
       return (
         state === "pass" &&
-        (replaced || counted.every((id) => valid.some((answer) => answer.id === id)))
+        (!effect ||
+          replaced ||
+          [...counted].every((id) => valid.some((answer) => answer.id === id)))
       );
     };
   }
@@ -18262,8 +18335,20 @@ export class AgentRuntime {
     entry: OutboxEntry,
     message: AnyMessage,
     check: "list" | "release" | "send" | "render" | "repeat" = "release",
-  ) {
-    this.selectConversation(entry.conversation);
+    // Only a release or a send looks up the keys of its own approvers.
+    actors = check === "release" || check === "send" ? (this.currentApprovalActors ?? null) : null,
+  ): ReleaseRefusal | undefined {
+    return this.withConversation(entry.conversation, () =>
+      this.readQueuedReleaseRefusal(entry, message, check, actors),
+    );
+  }
+
+  private readQueuedReleaseRefusal(
+    entry: OutboxEntry,
+    message: AnyMessage,
+    check: "list" | "release" | "send" | "render" | "repeat",
+    actors: ResolvedApprovalActors | null,
+  ): ReleaseRefusal | undefined {
     if (message.kind === "deliver") {
       const ended = this.deliveryAgreementRefusal(entry.conversation, message.body, message.id);
       if (ended) return ended;
@@ -18325,6 +18410,10 @@ export class AgentRuntime {
       );
       if (failure) return { ...failure, detail: "A carried statement has no current issuer path." };
     }
+    if (check !== "list" && !this.repeatedCommitment(message)) {
+      const carried = this.queuedCarriedItemRefusal(entry, message, actors);
+      if (carried) return carried;
+    }
     if (check !== "list" && entry.heldRelease) {
       if (
         !this.isAuthored(entry, message) ||
@@ -18376,22 +18465,125 @@ export class AgentRuntime {
       !this.queuedActionPermitted(entry, message, check)
     )
       return { detail: "The action is no longer permitted for this message." };
-    const agreement = this.state.conversations[entry.conversation]?.agreement;
+    const { purpose, retentionDays } = this.queuedConveyance(entry, message);
+    const relayed = this.relayedPartRefusal(message, entry.sources, purpose, retentionDays);
+    if (relayed) return { detail: `A relayed part can no longer be shared: ${relayed}.` };
+  }
+
+  private queuedConveyance(entry: OutboxEntry, message: AnyMessage) {
+    const { intent, conveyance } = entry;
+    if (conveyance) return conveyance;
+    const conversation = this.state.conversations[entry.conversation];
+    const agreement = conversation?.agreement;
     const released = releasePurpose(
-      entry.intent?.purpose,
+      intent?.purpose,
       this.purposeOf(entry.conversation, message.kind === "deliver" ? message.body.ref : undefined),
       declaredPurpose(message.body),
       message.kind === "deliver" && this.replyPurpose02(entry.conversation),
     );
-    const failed = this.relayedPartRefusal(
+    const retention =
+      intent?.parameters.retentionDays ??
+      (agreement && this.state.agreements[agreement]?.terms.retentionDays);
+    return {
+      purpose: released.ok ? released.purpose : undefined,
+      retentionDays: typeof retention === "number" ? retention : undefined,
+      operation: conversation && this.operationOf(conversation),
+    };
+  }
+
+  private queuedCarriedItemRefusal(
+    entry: OutboxEntry,
+    message: AnyMessage,
+    actors: ResolvedApprovalActors | null,
+  ): ReleaseRefusal | undefined {
+    const { intent, conveyance } = entry;
+    if (
+      !message.evidence?.length ||
+      intent?.operation === WITHDRAW_ACCESS ||
+      intent?.target === WITHDRAW_ACCESS
+    )
+      return;
+    // An older entry does not say which action it opened with, and that action can name the target.
+    if (!conveyance && !intent && opensConversation(message)) return;
+    const { purpose, retentionDays, operation } = this.queuedConveyance(entry, message);
+    const at = this.now();
+    const samePurpose =
+      message.kind !== "deliver" ||
+      !this.replyPurpose02(entry.conversation) ||
+      purpose === intent?.purpose;
+    const actionApproval =
+      intent &&
+      samePurpose &&
+      this.usableOwnerApproval(this.queuedDeliveryApproval(entry, message) ?? intent, at, true);
+    const approval = entry.approval && this.ownerAnswer(entry.approval, at, true);
+    const approved = entry.approvedIntent;
+    const approvedMessage =
+      !!entry.approvedMessage &&
+      !!approval &&
+      approval.decision === "approve" &&
+      (!approved ||
+        (actionDigest(approved) === entry.approval &&
+          approved.parameters.messageDigest === entry.approvedMessage &&
+          approved.purpose === purpose &&
+          approved.recipient === (message.to?.party ?? message.to?.actor)));
+    const used = !conveyance && intent ? this.queuedApprovalIds(entry) : [];
+    const named = conveyance?.namedApprovals ?? used;
+    const approvedBy = new Set(named);
+    const { kept, ruled, reason } = this.outbound.carriedItemDecision(
       message,
-      entry.sources,
-      released.ok ? released.purpose : undefined,
-      entry.intent?.parameters.retentionDays ??
-        (agreement && this.state.agreements[agreement]?.terms.retentionDays),
+      {
+        intent,
+        operation,
+        opening: conveyance?.opening,
+        approved: approvedMessage,
+        intentApproved:
+          !!actionApproval &&
+          (conveyance
+            ? conveyance.ownerApproval === actionApproval.id
+            : used.includes(actionApproval.id)),
+        intentApprovedBy:
+          intent && samePurpose && named.length
+            ? (rule) =>
+                this.designatedApprovals(intent, rule, at, {
+                  allowUsed: approvedBy,
+                  actors,
+                  only: named,
+                  deferPersonKeys: actors === null,
+                }).state === "pass"
+            : undefined,
+      },
+      purpose,
+      { retentionDays, relayed: !entry.heldRelease && !this.isAuthored(entry, message) },
     );
-    if (!failed) return undefined;
-    return { detail: `A relayed part can no longer be shared: ${failed}.` };
+    if (reason)
+      return {
+        reason,
+        carriedItem: true,
+        ...(reason === "approval-required"
+          ? { check: "limits-approval" }
+          : (kept || ruled.length > 0) && { check: "mandate" }),
+        detail: `A carried item can no longer be shared: ${reason}.`,
+      };
+  }
+
+  /** Older entries recorded their approval binding only in the ledger. */
+  private queuedApprovalIds(entry: OutboxEntry): readonly Iri[] {
+    const row = this.ledger
+      .entries()
+      .findLast(
+        ({ record }) =>
+          record.id === entry.id &&
+          ((record.type === "message-out" && !!record.approvalBinding) ||
+            record.type === "approval-message-binding"),
+      )?.record;
+    const binding = row?.approvalBinding ?? row;
+    const approvals =
+      binding && typeof binding === "object" && "approvals" in binding
+        ? binding.approvals
+        : undefined;
+    return Array.isArray(approvals)
+      ? approvals.filter((id): id is Iri => typeof id === "string")
+      : [];
   }
 
   /** Whether the one part of a reply is the text its own approved action describes. */
@@ -18475,8 +18667,12 @@ export class AgentRuntime {
     if (refusal)
       return {
         ...refusal,
+        ...(refusal.carriedItem && { gateReason: refusal.reason }),
         reason:
-          (this.outboundRoots && (refusal.reason as DispatchRefusal["reason"])) || "not-authorised",
+          refusal.reason === "approval-required" && refusal.carriedItem
+            ? "approval-required"
+            : (this.outboundRoots && (refusal.reason as DispatchRefusal["reason"])) ||
+              "not-authorised",
       };
     const condition = this.conditionFailure(entry);
     if (condition) return { reason: "condition-failed", detail: condition };
@@ -18556,7 +18752,10 @@ export class AgentRuntime {
           ? "approval-mismatch"
           : refusal.reason;
     if (!decided && reason !== "pending-agreement")
-      this.outbound.refuseQueuedRelease(message, { ...refusal, reason });
+      this.outbound.refuseQueuedRelease(message, {
+        ...refusal,
+        reason: refusal.gateReason ?? reason,
+      });
     return { reason, detail };
   }
 
@@ -18911,7 +19110,7 @@ export class AgentRuntime {
   ): Promise<TransmitResult> {
     const provisional = this.provisionalAnswers.has(req.messageId);
     const { message } = this.outboundFromEntry(entry);
-    let approvalCurrent: (() => boolean) | undefined;
+    let approvalCurrent: SendApprovalCheck | undefined;
     let status: ReturnType<MandateStatusGate["beginSending"]> | undefined;
     let rootCheck: ReturnType<OutboundRoots["snapshot"]> | undefined;
     const ended = await this.exclusive(async (): Promise<TransmitResult | undefined> => {
@@ -19019,8 +19218,12 @@ export class AgentRuntime {
   }
 
   /** What tells, right before the send, whether the rule in force has the approvals it names. */
-  private approvalAtSend({ id, intent }: OutboxEntry): (() => boolean) | undefined {
-    return intent && this.approvalCurrent(intent, id);
+  private approvalAtSend({ id, intent, conversation }: OutboxEntry): SendApprovalCheck | undefined {
+    if (!intent) return;
+    return {
+      current: this.withConversation(conversation, () => this.approvalCurrent(intent, id)),
+      actors: this.currentApprovalActors ?? null,
+    };
   }
 
   /** The last check of a release, right before its send. Nothing may run between the two. */
@@ -19028,7 +19231,7 @@ export class AgentRuntime {
     entry: OutboxEntry,
     message: AnyMessage,
     at: string,
-    approvalCurrent?: () => boolean,
+    approvalCurrent?: SendApprovalCheck,
     status?: ReturnType<MandateStatusGate["beginSending"]>,
     rootCheck?: ReturnType<OutboundRoots["snapshot"]>,
   ): {
@@ -19045,9 +19248,10 @@ export class AgentRuntime {
         ? this.outbound.statusRefusal(unshown)
         : agreement
           ? undefined
-          : approvalCurrent && !approvalCurrent()
+          : approvalCurrent && !this.withConversation(entry.conversation, approvalCurrent.current)
             ? { detail: REPLY_APPROVAL_ENDED }
-            : (rootCheck?.() ?? this.queuedReleaseRefusal(entry, message, "send"));
+            : (rootCheck?.() ??
+              this.queuedReleaseRefusal(entry, message, "send", approvalCurrent?.actors));
       return { unshown, agreement, refusal };
     };
     const { unshown, agreement, refusal } = status ? status.check(checkRelease) : checkRelease();
@@ -19061,8 +19265,13 @@ export class AgentRuntime {
         reason === "no-agreement";
       return { sendRefusal: [known ? reason : "not-authorised", detail], agreement };
     }
-    if (refusal)
-      return { sendRefusal: [unshown?.reason ?? "not-authorised", refusal.detail], refusal };
+    if (refusal) {
+      const reason =
+        refusal.carriedItem && refusal.reason === "approval-required"
+          ? "approval-required"
+          : "not-authorised";
+      return { sendRefusal: [unshown?.reason ?? reason, refusal.detail], refusal };
+    }
     const condition = this.conditionFailure(entry, false);
     return condition ? { sendRefusal: ["condition-failed", condition] } : {};
   }
@@ -19451,7 +19660,7 @@ export class AgentRuntime {
     io: TransmissionIo,
     attempt: number,
     resend: boolean,
-    approvalCurrent?: () => boolean,
+    approvalCurrent?: SendApprovalCheck,
     status?: ReturnType<MandateStatusGate["beginSending"]>,
     provisional?: ProvisionalReply,
     rootCheck?: ReturnType<OutboundRoots["snapshot"]>,
@@ -19485,7 +19694,7 @@ export class AgentRuntime {
     attempt: number,
     resend: boolean,
     sending: { pending: boolean },
-    approvalCurrent?: () => boolean,
+    approvalCurrent?: SendApprovalCheck,
     status?: ReturnType<MandateStatusGate["beginSending"]>,
     provisional?: ProvisionalReply,
     rootCheck?: ReturnType<OutboundRoots["snapshot"]>,
@@ -19862,12 +20071,16 @@ export class AgentRuntime {
       if (
         (this.outboundRoots ||
           refusal.reason === "not-authorised" ||
+          refusal.carriedItem ||
           refusal.reason === "no-agreement" ||
           (this.commitments02(entry.conversation) && refusal.reason === "expired") ||
           refusal.statusRule) &&
         !refusal.decided
       ) {
-        this.outbound.refuseQueuedRelease(message, { ...refusal, reason: refusal.reason });
+        this.outbound.refuseQueuedRelease(message, {
+          ...refusal,
+          reason: refusal.gateReason ?? refusal.reason,
+        });
         if (entry.namedApproval && message.to?.party)
           this.recordNamedApprovalHold(
             entry.namedApproval.actionDigest,
@@ -19959,17 +20172,18 @@ export class AgentRuntime {
       (!commitment && this.endedBasis(entry))
     )
       return false;
-    const { carriage, countedApprovals } = this;
+    const { countedApprovals } = this;
     this.countedApprovals = new Map(countedApprovals);
     try {
       // The receive turn checked the signed status and named approvers with fresh lookups.
-      return (
-        (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
-        this.disclosureHold(messageId).holds
+      return this.withConversation(
+        entry.conversation,
+        () =>
+          (commitment || !this.queuedReleaseRefusal(entry, message, "repeat")) &&
+          this.disclosureHold(messageId).holds,
       );
     } finally {
       this.countedApprovals = countedApprovals;
-      this.carriage = carriage;
     }
   }
 
@@ -20180,12 +20394,13 @@ export class AgentRuntime {
     intent: ActionIntent,
     { type, selection }: { readonly type: string; readonly selection?: object | null },
     offer: unknown,
+    termsDigest: unknown,
   ): string | undefined {
     if (type !== "accept") return undefined;
     if (intent.parameters.acceptance && !this.commitments02(conv.id)) return undefined;
-    if (typeof offer !== "string") return undefined;
-    const terms = this.getDomain(`_offer:${offer}`);
-    if (!terms || typeof terms !== "object" || Array.isArray(terms)) return undefined;
+    if (typeof offer !== "string" || typeof termsDigest !== "string") return undefined;
+    const terms = this.offeredTerms(offer, termsDigest);
+    if (!terms) return undefined;
     const handler = conv.operation && this.handlers.get(operationKey(conv.operation));
     const lines = (values: object) =>
       Object.entries(values)
@@ -20215,19 +20430,18 @@ export class AgentRuntime {
       if (this.publishingStep?.run) this.publishingStep.run.pending ??= pending;
       return pending;
     }
+    const conv = this.state.conversations[ownerId];
+    const offer = conv?.openProposal;
     const releaseBinding = snapshotApprovalRelease(
       intent,
       continuation,
-      this.state.conversations[ownerId]?.openProposal,
-      this.state.conversations[ownerId]?.openProposal
-        ? this.getDomain(`_offer:${this.state.conversations[ownerId]!.openProposal!.id}`)
-        : undefined,
+      offer,
+      offer ? this.offeredTerms(offer.id, offer.termsDigest) : undefined,
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
     const prompt = this.approvalQuestions.get(digest);
     this.approvalQuestions.delete(digest);
     const namedApproval = this.takeNamedApprovalQuestion(digest);
-    const conv = this.state.conversations[ownerId];
     const step = this.publishingStep?.conversation === ownerId ? this.publishingStep : undefined;
     if (step && (continuation.type === "release-message" || continuation.type === "message")) {
       const after =
@@ -20463,14 +20677,17 @@ export class AgentRuntime {
       actors = this.currentApprovalActors,
       recorded,
       only,
+      deferPersonKeys = false,
     }: {
-      allowUsed?: boolean;
+      allowUsed?: boolean | ReadonlySet<Iri>;
       submitted?: OrganisationApproval;
       actors?: ResolvedApprovalActors | null;
       /** Judge these answers of an earlier release. Later stops and blocks don't change them. */
       recorded?: readonly OrganisationApproval[];
       /** Look at these answers alone. */
       only?: readonly Iri[];
+      /** Leave the lookup for counted answers to the send check. */
+      deferPersonKeys?: boolean;
     } = {},
   ) {
     const { conversation } = scope;
@@ -20487,6 +20704,8 @@ export class AgentRuntime {
       : undefined;
     const keyFor = (approval: OrganisationApproval) =>
       this.namedApprovalKey(approval.kid, conversation, at, actors);
+    const deferKey =
+      deferPersonKeys && this.approvalUsesCurrentIdentity(this.approvalConfiguration(conversation));
     return assessApprovalsForDigest(digest, {
       rule,
       approvals,
@@ -20497,6 +20716,7 @@ export class AgentRuntime {
       requester,
       at,
       personKeyBound: (approval) => {
+        if (deferKey && !issuer(approval.kid)) return true;
         const key = keyFor(approval);
         return !!key && (key.party ?? key.subject) === approval.signer;
       },
@@ -20507,11 +20727,12 @@ export class AgentRuntime {
       },
       blocked: (approval) => {
         if (recorded) return !this.trust.allowsKeyAt(approval.kid, at);
+        const mayUse = typeof allowUsed === "boolean" ? allowUsed : allowUsed.has(approval.id);
         if (
           approval.actor !== this.identity.actor ||
           this.approvalBeforeStop(approval.issuedAt) ||
           // A late answer is only checked for who gave it. A refused one never counts.
-          (!("answer" in scope) && this.approvalClosed(approval.id, allowUsed)) ||
+          (!("answer" in scope) && this.approvalClosed(approval.id, mayUse)) ||
           !this.trust.allowsKeyAt(approval.kid, at)
         )
           return true;
@@ -20955,6 +21176,7 @@ export class AgentRuntime {
               continuation.reply,
               // The approval binds the offer that was held, also when another one is open now.
               waiting.releaseBinding?.fields.proposal,
+              waiting.releaseBinding?.fields.termsDigest,
             );
           const plan = this.getDomain(`_start:${waiting.conversation}`) as unknown as
             | StartPlan
@@ -21799,6 +22021,31 @@ export class AgentRuntime {
         );
         this.persist();
         return this.result("rejected", { reason: "conversation-closed", outbound: [] });
+      }
+      const effect = cont.type === "effect" ? this.state.effects[cont.plan.key] : undefined;
+      if (
+        conv &&
+        cont.type === "effect" &&
+        effect?.status === "planned" &&
+        this.commitments02(conv.id) &&
+        this.closedByPlan(conv, effect.closedBy)
+      ) {
+        // The plan's own last message closed the exchange. The rest of the plan still runs, so
+        // the answer counts now and not only at the next recovery.
+        const outbound =
+          a.decision === "deny"
+            ? await this.conclude(
+                effect,
+                { conclusion: "not-executed", reason: "owner declined" },
+                "direct-response",
+              )
+            : await this.runEffect(conv.id, cont.plan, cont.basis ?? effect.basis);
+        this.persist();
+        return this.result("accepted", {
+          conversation: conv.id,
+          phase: conv.phase,
+          outbound,
+        });
       }
       if (cont.type === "release-message" && cont.replyDigest)
         this.rejectReplyPlan(
@@ -22704,7 +22951,6 @@ export class AgentRuntime {
       const reason = terms
         ? this.acceptanceRefusal(
             conversationId,
-            acceptance.proposal,
             terms,
             this.state.conversations[conversationId]?.peer.party,
           )
@@ -23798,7 +24044,9 @@ export class AgentRuntime {
       throw new MessageReleaseError(
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
-    const withdrawn = withdrawnOffer(kind, body);
+    const withdrawn = withdrawnOffer(message.kind, message.body);
+    const withdrawalTerms = () =>
+      withdrawn && this.offeredTerms(withdrawn.ref, withdrawn.termsDigest);
     // The staged message may have moved the conversation on. Its own action is judged in the
     // conversation as it was before: an acceptance has no saved agreement yet.
     const heldAction = opts.authoredText ? opts.held : undefined;
@@ -23864,11 +24112,11 @@ export class AgentRuntime {
         },
       },
       {
-        ends: withdrawn ? [this.offerEnds(withdrawn)] : [],
+        ends: withdrawn ? [this.offerEnds(withdrawalTerms())] : [],
         lapse: () =>
           withdrawn !== undefined &&
           !opts.again &&
-          this.offerLapsed(withdrawn) && {
+          this.offerLapsed(withdrawalTerms()) && {
             reason: "protocol-violation",
             detail: "The offer ended before its withdrawal could be released.",
           },
@@ -24005,10 +24253,13 @@ export class AgentRuntime {
         refusal && {
           failure: { reason: "not-authorised", ...refusal },
           statusRule: "statusRule" in refusal ? refusal.statusRule : undefined,
-          // The run is past its recipient phase, and phases never go back (CORE-C-1c). So the
-          // accountability check says that what an earlier check relied on has ended.
           record: () =>
-            this.outbound.refuseQueuedRelease(message, { ...refusal, recipient: false }),
+            this.outbound.refuseQueuedRelease(message, {
+              ...refusal,
+              recipient: false,
+              // A carried item that fails here ends the publication check.
+              ...("carriedItem" in refusal && refusal.carriedItem && { check: undefined }),
+            }),
         }
       );
     };
@@ -24416,8 +24667,9 @@ export class AgentRuntime {
         await rememberMessagePacket(wire, new MessageNode(read.root, read.dataset));
       }
       const rememberOffer = () => {
-        if (kind === "propose")
-          this.setDomain(offerKey, (body as JsonObject).terms as Json, conversationId);
+        // From the message, because the caller can still change its own object.
+        if (message.kind === "propose")
+          this.setDomain(offerKey, copyData(message.body.terms) as Json, conversationId);
       };
       if (!relayed) rememberOffer();
       const entry: OutboxEntry = {
@@ -24433,13 +24685,33 @@ export class AgentRuntime {
           ? { sources: bindings.flatMap(({ sources }) => sources.map(({ at, ...asked }) => asked)) }
           : {}),
         ...(opts.intent ? { intent: opts.intent } : {}),
+        ...(message.evidence?.length && {
+          conveyance: {
+            purpose: release.intent.purpose,
+            retentionDays,
+            operation: releaseOperation,
+            ...(opts.opening && {
+              opening: {
+                operation: opts.opening.operation,
+                target: opts.opening.target,
+                purpose: opts.opening.purpose,
+              },
+            }),
+            ownerApproval: ownerApproval?.id,
+            namedApprovals: opts.intent
+              ? [...(this.countedApprovals.get(actionDigest(opts.intent))?.ids ?? [])]
+              : undefined,
+          },
+        }),
         ...(this.mandate ? { mandate: mandateIdentity(this.mandate) } : {}),
         ...(opts.approvalIntent ? { approval: actionDigest(opts.approvalIntent) } : {}),
         ...(opts.held
           ? {
               approval: actionDigest(opts.held.intent),
               approvedMessage: preparedDigest,
-              ...(this.outboundRoots && { approvedIntent: copyData(opts.held.intent) }),
+              ...((this.outboundRoots || message.evidence?.length) && {
+                approvedIntent: copyData(opts.held.intent),
+              }),
               ...(opts.authoredText
                 ? {
                     heldRelease: {
@@ -25446,12 +25718,7 @@ export class AgentRuntime {
       }
       const terms = this.acceptanceTerms(message.body, message.id);
       if (!terms) return { reason: "no-agreement", detail: "The offer can no longer be accepted." };
-      const reason = this.acceptanceRefusal(
-        message.conversation,
-        message.body.proposal,
-        terms,
-        conv?.peer.party,
-      );
+      const reason = this.acceptanceRefusal(message.conversation, terms, conv?.peer.party);
       return reason ? { reason, detail: "The offer can no longer be accepted." } : undefined;
     }
     if (message.kind === "receipt" && this.acceptanceAnswer(message)) return;
@@ -25698,13 +25965,25 @@ export class AgentRuntime {
     }
   }
 
+  /** The terms of an offer, but only those that its digest names. */
+  private offeredTerms(offer: Iri, termsDigest: string) {
+    const terms = this.getDomain(`_offer:${offer}`);
+    if (
+      terms &&
+      typeof terms === "object" &&
+      !Array.isArray(terms) &&
+      digestOf(terms) === termsDigest
+    )
+      return terms;
+  }
+
   /** The named agreement can supply the signed terms after deletion of the offer entry. */
   private acceptanceTerms(
     { proposal, agreement, termsDigest }: Message<"accept">["body"],
     acceptance?: Iri,
   ) {
-    const offered = this.getDomain(`_offer:${proposal}`) as JsonObject | undefined;
-    if (offered !== undefined) return digestOf(offered) === termsDigest ? offered : undefined;
+    const offered = this.offeredTerms(proposal, termsDigest);
+    if (offered || this.state.domain[`_offer:${proposal}`] !== undefined) return offered;
     const formed = this.state.agreements[agreement];
     if (
       acceptance &&
@@ -25719,12 +25998,11 @@ export class AgentRuntime {
 
   private acceptanceRefusal(
     conversation: string,
-    offer: string,
     terms: { validUntil?: unknown; replaces?: unknown; nothingFurtherDue?: unknown },
     party?: string,
   ) {
     if (!this.commitments02(conversation)) return;
-    return this.offerLapsed(offer, terms)
+    return this.offerLapsed(terms)
       ? "expired"
       : this.changeRefusal(conversation, terms, party, "accept");
   }
@@ -25961,6 +26239,16 @@ export class AgentRuntime {
     const conversation = this.state.conversations[id];
     if (conversation) this.carriage = conversation.configuration;
     return conversation;
+  }
+
+  private withConversation<T>(id: Iri, check: () => T): T {
+    const previous = this.carriage;
+    try {
+      this.selectConversation(id);
+      return check();
+    } finally {
+      this.carriage = previous;
+    }
   }
 
   private mustConversation(id: Iri): ConversationState {
@@ -26381,9 +26669,7 @@ export class AgentRuntime {
   /** Why a release that failed ends. A row that cannot be written is no verdict (CORE-OUT-9a). */
   private failureReason(cause: unknown): string {
     if (cause instanceof MessageReleaseError && cause.result.reason) return cause.result.reason;
-    return this.isLostWrite(cause)
-      ? "record-unavailable"
-      : "execution-failed";
+    return this.isLostWrite(cause) ? "record-unavailable" : "execution-failed";
   }
 
   /**

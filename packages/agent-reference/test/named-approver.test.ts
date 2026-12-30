@@ -14,7 +14,7 @@ import {
   DirectHttpTransportError,
   directHttpRequest,
 } from "../src/bindings/direct-http.js";
-import { digestOf } from "../src/core/canonical.js";
+import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
@@ -119,6 +119,7 @@ async function fixture({
   webId = false,
   invoke = false,
   reply = false,
+  carriedReply = false,
   usage,
   trackHandOff = false,
   organization = false,
@@ -147,6 +148,7 @@ async function fixture({
   webId?: boolean;
   invoke?: boolean;
   reply?: boolean;
+  carriedReply?: boolean;
   usage?: { current: boolean; timed?: boolean };
   trackHandOff?: boolean;
   organization?: boolean;
@@ -289,7 +291,7 @@ async function fixture({
     { conversation, peer },
     input,
   ) => ({
-    action: usage ? "distribute" : "use",
+    action: usage || carriedReply ? "distribute" : "use",
     operation,
     target: operation,
     conversation: conversation.id,
@@ -298,6 +300,19 @@ async function fixture({
     ...(usage && { purpose }),
   });
   const handlesInvocation = invoke || reply;
+  const carried = carriedReply
+    ? [
+        {
+          role: "membership" as const,
+          format: "jws-compact",
+          value: await signStatement(publisher.ownerKey, "awp-statement+jws", {
+            id: operation,
+            issuer: org,
+            subject: org,
+          }),
+        },
+      ]
+    : undefined;
   const handlers: OperationHandler[] = handlesInvocation
     ? [
         {
@@ -318,6 +333,7 @@ async function fixture({
               type: "deliver" as const,
               output: {},
               intent: noteIntent(ctx, {}),
+              evidence: carried,
             }),
           }),
           intentForInvoke: noteIntent,
@@ -1525,6 +1541,61 @@ it.each([
   }
 });
 
+it("counts only this attempt's used answers when a named rule takes over during a retry save", async () => {
+  const autonomousAt = "2026-11-13T09:00:00.001Z";
+  const reviewedAt = "2026-11-13T09:00:00.002Z";
+  const f = await fixture({
+    uncertain: true,
+    autonomousRules: [
+      {
+        ...permission,
+        constraints: [
+          { leftOperand: "dateTime", operator: "gteq", rightOperand: autonomousAt },
+          { leftOperand: "dateTime", operator: "lt", rightOperand: reviewedAt },
+        ],
+      },
+    ],
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: autonomousAt }],
+      },
+      {
+        ...permission,
+        id: "urn:rule:review-retry",
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: reviewedAt }],
+      },
+    ],
+  });
+  try {
+    await f.submit();
+    expect(f.released()).toBe(1);
+    expect(f.store.load().usedApprovals).toMatchObject({ "urn:approval:note": true });
+    f.advance(autonomousAt);
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      const effect = state.effects[`${conversation}:effect`];
+      if (!crossed && effect?.status === "attempting" && effect.attempts === 2) {
+        crossed = true;
+        f.advance(reviewedAt);
+      }
+    });
+    await f.runtime.recover();
+    expect(crossed).toBe(true);
+    expect(f.released()).toBe(1);
+    expect(f.runtime.effectStates()).toMatchObject([{ attempts: 2, conclusion: "not-executed" }]);
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+    );
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it("stops an effect when the principal's approval becomes required during the attempt save", async () => {
   const changeAt = "2026-11-13T09:00:00.001Z";
   const f = await fixture({
@@ -2305,6 +2376,58 @@ it.each([
     expect(repeat.status).toBe(200);
     expect(repeat.body).toEqual(first.body);
     expect(f.runtime.transmissions()).toMatchObject([{ status: "sent", attempts: 1 }]);
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("keeps a carried item's counted WebID approval between turns", async () => {
+  const validUntil = "2026-11-13T09:30:00.000Z";
+  const f = await fixture({
+    webId: true,
+    reply: true,
+    carriedReply: true,
+    trackHandOff: true,
+    rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+  });
+  try {
+    const out = required((await f.submit({ validUntil })).outbound[0]);
+    expect(out.message.evidence).toMatchObject([{ role: "membership" }]);
+    expect(f.store.load().outbox[out.id]?.conveyance?.namedApprovals).toEqual([
+      "urn:approval:note",
+    ]);
+    const send = {
+      messageId: out.id,
+      binding: "test",
+      externalId: out.id,
+      wireDigest: wireDigest(out.wire),
+    };
+    expect(await f.runtime.checkTransmission(send)).toEqual({ ok: true });
+    await f.profiles!.swapProfile(
+      f.reviewer.identity.actor,
+      await testKey("changed-before-carried-send"),
+    );
+    expect(await f.runtime.checkTransmission(send)).toMatchObject({ status: "refused" });
+    await f.profiles!.swapProfile(f.reviewer.identity.actor, f.reviewer.actorKey);
+    const request = directHttpRequest(carriageBytes(required(f.incoming)));
+    const binding = new DirectHttpBinding(f.runtime);
+    const first = await binding.handle(request);
+    expect(first.status).toBe(200);
+    await vi.waitFor(() => expect(f.runtime.transmissions()).toMatchObject([{ status: "sent" }]));
+    expect.soft(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    expect.soft(f.runtime.mayRepeatReply(out.id)).toBe(true);
+    expect.soft(digestBytes((await binding.handle(request)).body)).toEqual(digestBytes(first.body));
+    // A turn for another message has looked up other approvers.
+    const turn = f.runtime as unknown as { currentApprovalActors?: object };
+    turn.currentApprovalActors = {
+      configuration: out.message.configuration,
+      keys: new Map(),
+    };
+    expect.soft(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    expect.soft(f.runtime.mayRepeatReply(out.id)).toBe(true);
+    turn.currentApprovalActors = undefined;
+    f.advance(validUntil);
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(false);
   } finally {
     f.runtime.close();
   }

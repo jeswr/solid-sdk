@@ -24,6 +24,7 @@ import {
 import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { AgreementRetries, afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
 import type { JWK } from "jose";
 import { AVAILABILITY_FILE, readAvailabilityOverlay } from "./availability.js";
 import { rawFromGmailMessage } from "./bindings/email.js";
@@ -63,7 +64,7 @@ import {
 } from "./policy-config.js";
 import { CONFIG_ED25519, CONFIG_P256 } from "./profile/configurations.js";
 import { type RoleInstance, roleById } from "./roles/index.js";
-import { AgentRuntime, type AgentRuntimeOptions } from "./runtime/agent.js";
+import { AgentRuntime, type AgentRuntimeOptions, type OutboundMessage } from "./runtime/agent.js";
 import type { EffectAdapter } from "./runtime/operations.js";
 import {
   type InputFormat,
@@ -209,6 +210,8 @@ function defaultCalendar(timeZone: string): CalendarData {
 
 export interface OpenAgent {
   rt: AgentRuntime;
+  /** The pauses of the messages that wait for an agreement or for its final answer. */
+  retries: AgreementRetries;
   calendar: SyntheticCalendar;
   threads: ThreadStore;
   email?: string;
@@ -293,7 +296,11 @@ export async function openAgent(
   root: string,
   name: string,
   now: () => Date,
-  options: { extraBindings?: readonly { id: string; endpoint?: string }[] } = {},
+  options: {
+    extraBindings?: readonly { id: string; endpoint?: string }[];
+    /** The gate configurations of this agent, in place of the profile's default. */
+    gates?: Pick<NonNullable<AgentRuntimeOptions["gates"]>, "configuration" | "configurations">;
+  } = {},
 ): Promise<OpenAgent> {
   const stored = await readAgent(root, name);
   const identity = stored.identity as typeof stored.identity & {
@@ -380,6 +387,7 @@ export async function openAgent(
       actorKeys: [stored.actorKey],
       trust,
       gates: {
+        ...options.gates,
         resolver: pilotTrustResolver(
           trust,
           identity.name,
@@ -411,7 +419,6 @@ export async function openAgent(
         ...(options.extraBindings ?? []),
       ],
     };
-    AgentRuntime.assertHostAgreementSupport(runtimeOptions.gates);
     const rt = await AgentRuntime.create(runtimeOptions);
     created = rt;
     const mandate = rt.mandateStatus();
@@ -439,6 +446,7 @@ export async function openAgent(
     });
     return {
       rt,
+      retries: new AgreementRetries(rt, now),
       calendar,
       threads: new ThreadStore(join(stored.dir, "threads.json")),
       ...(identity.email ? { email: identity.email } : {}),
@@ -533,13 +541,39 @@ async function writeAndHandOff(
   const files = writeOutbound(outDir, items);
   if (items.length === 0) return files;
   await a.rt.markHandedOff(items.filter((i) => i.status !== "blocked").map((i) => i.id));
+  // An acceptance stays open until its final answer comes, and is written again after a pause.
+  for (const { id } of items) a.retries.attempted(id);
+  a.retries.prune();
   return files;
+}
+
+/**
+ * Under version 0.2 of the agreement rules: write the messages whose agreement took effect since,
+ * the answers that waited, and each acceptance whose final answer is still missing.
+ */
+export async function writeReleased(
+  a: OpenAgent,
+  outDir: string,
+  now: () => Date,
+): Promise<string[]> {
+  if (!a.rt.holdsForAgreement) return [];
+  await a.retries.release();
+  const ready = afterReceipts(a.rt, a.retries.sendable(a.rt.undeliveredOutbound()));
+  return writePending(a, outDir, ready, now);
 }
 
 /** Finish interrupted work and re-emit anything never handed off (crash recovery). */
 async function flushPending(a: OpenAgent, outDir: string, now: () => Date): Promise<string[]> {
   await a.rt.recover();
-  const pending = a.rt.undeliveredOutbound();
+  return writePending(a, outDir, a.rt.undeliveredOutbound(), now);
+}
+
+async function writePending(
+  a: OpenAgent,
+  outDir: string,
+  pending: readonly OutboundMessage[],
+  now: () => Date,
+): Promise<string[]> {
   if (pending.length === 0) return [];
   const items = await prepareOutbound(
     a.rt,
@@ -548,7 +582,8 @@ async function flushPending(a: OpenAgent, outDir: string, now: () => Date): Prom
     a.threads,
     now(),
   );
-  return writeAndHandOff(a, outDir, items);
+  // Work that waits for its receipt is left out, so nothing may be left to write.
+  return items.length === 0 ? [] : writeAndHandOff(a, outDir, items);
 }
 
 function reportWithoutRaw(report: ProcessReport) {
@@ -1321,10 +1356,12 @@ async function runCommand(
           now(),
         );
         const files = await writeAndHandOff(a, need(o, "out"), report.outbound);
+        const released = await writeReleased(a, join(need(o, "out"), "released"), now);
         print({
           ...reportWithoutRaw(report),
           files,
           ...(recovered.length > 0 ? { recovered } : {}),
+          ...(released.length > 0 ? { released } : {}),
         });
         return report.step?.disposition === "rejected" ||
           (report.input && report.input.bindingOutcome !== "ok")
@@ -1369,9 +1406,12 @@ async function runCommand(
           a.threads,
           now(),
         );
+        const files = await writeAndHandOff(a, need(o, "out"), items);
+        const released = await writeReleased(a, join(need(o, "out"), "released"), now);
         print({
           step: summariseStep(step),
-          files: await writeAndHandOff(a, need(o, "out"), items),
+          files,
+          ...(released.length > 0 ? { released } : {}),
           intent: pending.intent,
           intentDigest: digestOf(pending.intent),
         });
@@ -1385,8 +1425,10 @@ async function runCommand(
       const a = await openAgent(root, need(o, "name"), now);
       try {
         const files = await flushPending(a, need(o, "out"), now);
+        const released = await writeReleased(a, join(need(o, "out"), "released"), now);
         print({
           recovered: files,
+          ...(released.length > 0 ? { released } : {}),
           effects: a.rt
             .effectStates()
             .map((e) => ({ key: e.key, status: e.status, conclusion: e.conclusion })),
@@ -1634,10 +1676,20 @@ async function serve(
         );
         if (stopping) break;
       }
+      try {
+        const released = await writeReleased(a, join(spool, "out", `released-${Date.now()}`), now);
+        if (released.length > 0) io.stdout(`${JSON.stringify({ released: released.length })}\n`);
+      } catch (error) {
+        // The engine keeps the messages, so the next round tries them again.
+        io.stdout(`${JSON.stringify({ error: (error as Error).message })}\n`);
+      }
       if (!once && !stopping) {
         await new Promise<void>((r) => {
-          wake = r;
-          setTimeout(r, Math.max(100, intervalMs));
+          const timer = setTimeout(r, Math.max(100, intervalMs));
+          wake = () => {
+            clearTimeout(timer);
+            r();
+          };
         });
       }
     } while (!once && !stopping);
