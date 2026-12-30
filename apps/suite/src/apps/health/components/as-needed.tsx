@@ -4,9 +4,8 @@
 import { Button } from "@jeswr/suite-ui";
 import { Pill } from "lucide-react";
 import { useRef, useState } from "react";
-import { DOSE_DAYS, type DoseRecord, isCurrent } from "../lib/data/doses";
+import { DOSE_DAYS, type DoseRecord, isCurrent, scheduleDay } from "../lib/data/doses";
 import type { ClinicalRecord } from "../lib/data/records";
-import { diaryDay } from "../lib/diary-time";
 import { momentLabel } from "../lib/format";
 import type { useDoses } from "../state/doses";
 import { usePress } from "./dose-row";
@@ -14,7 +13,7 @@ import { usePress } from "./dose-row";
 export const asNeeded = (record: ClinicalRecord) =>
   record.frequency === "none" && (record.date !== "" || !record.reminders.length);
 export const active = (record: ClinicalRecord, clock: Date) =>
-  isCurrent(record, clock) && record.date <= diaryDay(clock);
+  isCurrent(record, clock) && record.date <= scheduleDay(record, clock);
 
 /** A skip is never a dose taken. A dose taken before the medicine was edited still counts. */
 export function lastTaken(record: ClinicalRecord, logged: readonly DoseRecord[]) {

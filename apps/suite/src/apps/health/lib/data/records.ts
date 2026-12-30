@@ -270,22 +270,19 @@ function previousTimes(iri: string, document: HealthDocument) {
       !slot.id.startsWith(`${iri}-past-`) ||
       !slot.supersededAt ||
       !slot.firstDay ||
-      !slot.time ||
       !slot.timeZone
     )
       continue;
     const until = slot.supersededAt;
     const version = groups.get(+until) ?? {
-      ...(slot.doseRule
-        ? readRule(slot.doseRule)
-        : { frequency: frequencyOf(slot.repeat as string) }),
+      ...(slot.doseRule ? readRule(slot.doseRule) : { frequency: frequencyOf(slot.repeat ?? "") }),
       date: slot.firstDay.toISOString().slice(0, 10),
       endDate: slot.lastDay?.toISOString().slice(0, 10),
       times: [] as string[],
       timeZone: slot.timeZone,
       until,
     };
-    version.times.push(slot.time);
+    if (slot.time) version.times.push(slot.time);
     groups.set(+until, version);
   }
   return [...groups.values()].sort((a, b) => +a.until - +b.until);
@@ -484,7 +481,7 @@ export async function saveRecord(
           const part = DataFactory.namedNode(`${iri}-past-${+until}-${index}`);
           const model = new HealthSchedule(part, document, DataFactory).mark();
           Object.assign(model, {
-            time,
+            time: prior.frequency === "none" ? undefined : time,
             timeZone: prior.timeZone,
             repeat: legacyRepeat(prior),
             doseRule: ruleText(prior) || undefined,

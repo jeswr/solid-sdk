@@ -185,3 +185,28 @@ shown; each symptom URL counts only once per food/tag, even across overlapping m
 At the fixed demo clock 2026-11-01T12:00Z, the oats/bloating row is 3 meals followed, 2 without,
 2 distinct symptoms; porridge/headache is 2, 3, 1. Ingredients are searchable text,
 not automatically inferred food names. The existing FHIR R4 exporter does not include diary data.
+
+<!-- AUTHORED-BY GPT-6.3 Astra -->
+## Medicine calendars and allergy records
+
+The optional fields in the Health readings 1.4.0 profile are bound in
+`@jeswr/solid-health`. The existing daily and weekly repeats still use `P1D` and
+`P1W`. Health keeps one linked Schedule per time for calendar rules. Its
+`doseRule` holds an iCalendar rule value. The statement repeats that value with
+an `RRULE:` prefix so a reader that knows only the old repeats sees an unfamiliar
+schedule. The start and end days are inclusive. A monthly rule skips a month
+without the requested date.
+
+Edits to a calendar keep earlier versions in the medicine document as linked
+`-past-` schedules. Each version ends at `supersededAt`, midnight in the previous
+schedule's zone. A period without a time or repeat between schedules is as needed.
+The dose month still holds the logged instant and regimen. Changing an amount
+leaves the answer to that instant in place. A dose recorded on a day off has no
+scheduled instant and goes through the same queue and Undo as an as-needed dose.
+
+Each allergy or dated statement lives at `health/records/allergy-<id>.ttl#it`.
+The name and note use the existing details fields. An empty folder makes no
+statement about allergies. Edits and deletion require the original ETag.
+Undo creates the original document only if the name is still available.
+The appointment sheet has a separate choice for allergy notes. Health's FHIR
+download includes those notes and the current medicine rules.

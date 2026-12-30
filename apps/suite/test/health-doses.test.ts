@@ -828,6 +828,18 @@ describe("several reminder times a day", () => {
   /** What the model declared in Concord makes of the document. */
   const modelled = async (pod: ReturnType<typeof setup>["pod"]) =>
     parseSchedules(new Store(new Parser({ baseIRI: url }).parse(await text(pod))));
+  it("archives matched times whose schedule fragments came from another writer", async () => {
+    const { pod, store } = setup();
+    await save(store, { ...draft, times: ["08:00", "20:00"] });
+    const body = (await text(pod)).replaceAll("it-schedule", "external");
+    await pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body });
+    const before = await load(store);
+    expect(before.times).toEqual(["08:00", "20:00"]);
+    await save(store, { ...before, frequency: "weekdays", weekdays: [3] }, before);
+    const after = await load(store);
+    expect(after.past?.[0]?.times.sort()).toEqual(["08:00", "20:00"]);
+    expect(after.weekdays).toEqual([3]);
+  });
   it("stores schedules that the shared health model reads", async () => {
     const { pod, store } = setup();
     await save(store, { ...draft, times: ["20:00", "08:00"] });
@@ -1243,6 +1255,8 @@ it("retains past versions, even with several edits per day, and finds long inter
   expect(readRule("FREQ=WEEKLY;BYDAY=MO,MO").frequency).toBe("other");
   expect(readRule("FREQ=WEEKLY;BYDAY=BAD").frequency).toBe("other");
   expect(readRule("FREQ=WEEKLY;COUNT=1").frequency).toBe("other");
+  expect(ruleLabel({ frequency: "monthly", date: "2024-01-31" })).toBe("Monthly on day 31");
+  expect(ruleLabel({ frequency: "monthly" })).toBe("Monthly by date");
   expect(ruleLabel({ frequency: "days", interval: 1 })).toBe("Every 1 day");
   expect(() => scheduleFor("a", { ...draft, frequency: "days", interval: 1.5 })).toThrow();
   expect(() => scheduleFor("a", { ...draft, frequency: "weeks", interval: 100000 })).toThrow();
@@ -1327,4 +1341,39 @@ it("cuts over at the prescription's midnight and preserves a break without sched
       row.scheduledAt.toISOString(),
     ),
   ).toEqual(["2026-11-02T04:00:00.000Z", "2026-11-08T04:00:00.000Z"]);
+});
+
+it("keeps the first morning of an edited rule in later history and uses the medicine's start day", async () => {
+  const { active } = await import("../src/apps/health/components/as-needed");
+  const { store } = setup();
+  const read = async () => (await loadRecords(store, "medications"))[0] as ClinicalRecord;
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    draft,
+    { create: true },
+    new Date(draft.date),
+  );
+  const before = await read();
+  const date = "2026-11-10";
+  expect(
+    active({ ...before, date, timeZone: "America/New_York" }, new Date("2026-11-10T01:00Z")),
+  ).toBe(false);
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    { ...draft, date, frequency: "days", interval: 2 },
+    { etag: before.etag as string },
+    new Date("2026-11-10T14:00Z"),
+  );
+  const changed = await read();
+  expect(
+    scheduledDoses(changed, [], new Date(date), new Date("2026-11-12"), new Date("2026-11-13")).map(
+      (r) => r.state,
+    ),
+  ).toEqual(["missed"]);
 });

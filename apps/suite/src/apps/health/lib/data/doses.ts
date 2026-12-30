@@ -203,8 +203,9 @@ function dueTimes(
  * The doses due in [start, end) and what became of each. A dose logged before its time of day was
  * moved still counts for that day, for whichever unanswered time is closest. Once the schedule
  * itself changed, a dose logged before that answers only a time close to its own that had passed by
- * then: with the morning dose taken and its time removed, the evening one is still to come. The days before followed a schedule
- * that is no longer known, so only a dose logged then is listed: nothing there is "missed".
+ * then. With the morning dose taken and its time removed, the evening one is still to come.
+ * An archived version supplies earlier slots. For a legacy change without one, only the logged
+ * doses are known for those days.
  */
 export function scheduledDoses(
   record: ClinicalRecord,
@@ -212,6 +213,7 @@ export function scheduledDoses(
   start: Date,
   end: Date,
   now: Date,
+  bounded = false,
 ): ScheduledDose[] {
   if (record.past?.length) {
     let from = start;
@@ -226,7 +228,11 @@ export function scheduledDoses(
       }
       if (from >= end) return result;
     }
-    return result.concat(scheduledDoses({ ...record, past: undefined }, logged, from, end, now));
+    // The archived version ends at midnight. A midday edit must not hide that morning
+    // when we look back tomorrow. Keep the edit instant for matching moved answers.
+    return result.concat(
+      scheduledDoses({ ...record, past: undefined }, logged, from, end, now, true),
+    );
   }
   const own = answersFor(record, logged);
   const exact = new Map(own.map((dose) => [dose.scheduledAt?.getTime(), dose]));
@@ -235,7 +241,7 @@ export function scheduledDoses(
   // A reader's midnight can split a day of the prescription. Match every slot on
   // that day first, or a morning log outside the window can answer the evening too.
   const due = dueTimes(record, start, end, "schedule-days").filter(
-    (at) => !since || at >= since || at >= today || exact.has(at.getTime()),
+    (at) => bounded || !since || at >= since || at >= today || exact.has(at.getTime()),
   );
   const times = new Set(due.map((at) => at.getTime()));
   const moved = record.date
@@ -350,8 +356,7 @@ export interface Adherence {
 }
 /**
  * How many of the last `days` days' doses were taken. Counting starts on the first day a dose was
- * logged, so days before somebody began keeping track are never shown as missed, and begins again
- * when the schedule changes, because the earlier days can't be judged by the new one.
+ * logged. A legacy schedule change with no earlier version starts a new count.
  */
 export function adherence(
   record: ClinicalRecord,
@@ -386,7 +391,7 @@ export function asNeededDoses(record: ClinicalRecord, logged: readonly DoseRecor
     .sort((a, b) => b.at.getTime() - a.at.getTime());
 }
 /** The day `at` falls on in a medication's schedule, which counts days in its own time zone. */
-function scheduleDay(record: ClinicalRecord, at: Date): string {
+export function scheduleDay(record: ClinicalRecord, at: Date): string {
   if (record.frequency === "none" || record.frequency === "other") return diaryDay(at);
   try {
     return instantToWallClock(second(at), record.timeZone).wallTime.slice(0, 10);
