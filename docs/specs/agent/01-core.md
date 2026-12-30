@@ -147,9 +147,9 @@ gives the mapping.
 - **CORE-M-1.** The proof MUST cover the header and every other signed part that is present,
   so that no part can be swapped for another or removed without detection.
 - **CORE-M-2.** The header MUST carry a message identifier that is unique for the sender, the
-  time the message was made, the time after which it MUST NOT be accepted, and the intended
-  recipient. A message meant for anyone, such as a public product record, states that it has
-  no intended recipient.
+  time the message was made, its expiry time, after which it MUST NOT be accepted except as
+  CORE-E-1 permits, and the intended recipient. A message meant for anyone, such as a public
+  product record, states that it has no intended recipient.
 - **CORE-M-3.** The header MUST name the configuration the message was made under. A receiver
   MUST check that the mechanisms actually used are the ones that configuration names.
 - **CORE-M-4.** A part that is not needed MAY be absent. A receiver MUST treat an absent part
@@ -221,10 +221,11 @@ treats them.
   `ref` and match its recorded operation and basis under the applicable profile. A delivery due
   without a request MUST name the agreement in `ref` and identify the duty as the terms or
   profile requires. Unless it is a correction, `inReplyTo` MUST name the request or the offer
-  that made the delivery due. A correction MUST keep the same `ref`, operation and basis, and
-  name in `inReplyTo` the peer's outstanding challenge to the declined or reopened delivery. The
-  correction uses that challenge's nonce for CORE-IN-2a. Each message reference MUST name the
-  intended message in the same conversation.
+  that made the delivery due. A structured correction MUST identify the same request or duty and
+  match its recorded operation and basis. Its `inReplyTo` MUST name the peer's outstanding
+  challenge that declined the delivery or reopened the answered request. The correction uses
+  that challenge's nonce for CORE-IN-2a. Each message reference MUST name the intended message
+  in the same conversation.
 - **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the
   recipient sent in the same conversation. That message can be the recipient's own `describe`: a
   `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
@@ -233,7 +234,9 @@ treats them.
   notice as `protocol-violation` and leave the conversation unchanged. An admitted notice closes
   the conversation unless the commitments profile gives it another effect. A notice naming a
   `describe` already answered has no effect. A notice answering a later `describe` ends only
-  that question. A notice refusing an answer to a challenge ends only that attempt.
+  that question. A notice refusing an answer to a challenge ends only that attempt unless the
+  commitments profile gives the notice another effect. A party MUST NOT send both a
+  `description` and a notice in answer to the same `describe`.
 - **CORE-M-13. A public request.** A configuration MAY name kinds of request that may be
   sent without a proof. A message of such a kind, sent without a proof under such a
   configuration, is a **public request**. It MUST carry the header fields of CORE-M-2 and
@@ -244,11 +247,12 @@ treats them.
 - **CORE-M-14. Opening a conversation.** A `describe`, a `propose` or an `invoke` under a new
   conversation identifier opens a conversation, subject to the inbound checks. Either party MAY
   send a `describe` for as long as the conversation is open. A `description` MUST name the
-  `describe` that it answers in `inReplyTo`. If both parties make a first terms offer in the
-  same negotiation, the opener's offer stands if both offers link through signed `inReplyTo`
-  fields to the same opening message. Otherwise neither offer can be accepted, and either party
-  MAY make a new offer in a new conversation. An offer that does not stand has no effect and
-  needs no reply. Its sender MAY counter the one that stands.
+  `describe` that it answers in `inReplyTo`. If first terms offers cross in the same
+  negotiation, the opener's offer stands only if the sender of the same opening message is
+  verified and each offer either is that message or links to it through signed `inReplyTo`
+  fields. Otherwise neither offer can be accepted, and either party MAY make a new offer in a
+  new conversation. An offer that does not stand has no effect and needs no reply. Its sender
+  MAY counter the one that stands.
 - **CORE-M-15. Answering a challenge.** An `invoke` answering a challenge MUST copy `needs.id`
   and `needs.nonce` into `body.challenge` from the receiver's outstanding challenge to that
   invocation in the same conversation. Apart from these, its operation, purpose, basis and input
@@ -988,7 +992,8 @@ These changes apply to configurations that identify this revision.
   change in it, and until when it counts.
 - CORE-M-16 is new. It says that a receipt reports on one thing, and when it acknowledges an
   `accept`.
-- CORE-M-11 says what a structured `deliver` names.
+- CORE-M-2 points to CORE-E-1 for a message that still counts after its time. CORE-M-11 says
+  what a structured `deliver` names.
 - CORE-M-12 says which notices do not close the conversation. CORE-E-1 points to it, and says
   when a final answer to an `accept` still counts after its time window.
 - CORE-S-4 is new. It says what an agent keeps of a conversation that has gone quiet.
