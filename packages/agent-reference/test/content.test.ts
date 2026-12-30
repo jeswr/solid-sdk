@@ -7,7 +7,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { digestOf } from "../src/core/canonical.js";
-import type { AnyMessage, JsonObject } from "../src/core/types.js";
+import type { ActionIntent, AnyMessage, EvidenceItem, JsonObject } from "../src/core/types.js";
 import {
   factProvenance,
   type GateContext,
@@ -21,6 +21,7 @@ import {
   type MatchedMandatePermission,
   signApproval,
 } from "../src/mechanisms/mandate.js";
+import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { PaymentAgreementNode } from "../src/model/payment.js";
 import { CONFIG_AUTHENTICITY_DI, CONFIG_ED25519 } from "../src/profile/configurations.js";
@@ -1601,6 +1602,76 @@ it.each([
   });
 });
 
+describe("a claim inside another carried item", () => {
+  const intent = (parameters: JsonObject = {}): ActionIntent => ({
+    action: "use",
+    operation: OP.id,
+    target: OP.id,
+    recipient: BANK.party,
+    conversation: receipt().conversation,
+    purpose: PURPOSE,
+    parameters,
+  });
+  const claim = async (id?: string) =>
+    signStatement(await testKey("content/claims"), TYP.statement, {
+      ...(id && { id }),
+      issuer: BANK.party,
+      subject: SAM.party,
+      claimType: "balance",
+    });
+  const verdicts = (item: EvidenceItem, action: ActionIntent) => {
+    const rules = [
+      permit("use", OP.id, [PURPOSE], [BANK.party]),
+      permit("distribute", OP.id, [PURPOSE], [BANK.party]),
+    ].filter((rule) => rule.action === "use" || item.format === "mandate-chain+jws");
+    const { gate, recorder } = fixture(false, PURPOSE, {}, terms, {
+      mandate: () =>
+        mandateOf(
+          "carried",
+          rules,
+        )({
+          owner: SAM.party,
+          actor: SAM.actor,
+          validFrom: AT,
+          validUntil: "2026-12-01T00:00:00Z",
+        }),
+    });
+    const message = { ...receipt(), body: { ...(receipt().body as object), observed: {} } };
+    const result = gate.checkMessage({ ...message, evidence: [item] } as AnyMessage, {
+      operation: OP.id,
+      intent: action,
+    });
+    const failed = recorder.events().filter((e) => e.check === "mandate" && e.verdict === "fail");
+    return { result, failed };
+  };
+
+  it("needs a rule for a claim in the copy of the action, as it does elsewhere", async () => {
+    const copy = (action: ActionIntent): EvidenceItem => ({
+      role: "authorisation",
+      format: "awp-action-intent/0.1",
+      value: JSON.stringify(action),
+    });
+    const plain = intent({ amount: 10 });
+    expect(verdicts(copy(plain), plain).failed).toEqual([]);
+    const holding = intent({ note: await claim("urn:test:hidden") });
+    const { result, failed } = verdicts(copy(holding), holding);
+    expect(result).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+    expect(failed).toHaveLength(1);
+  });
+
+  it("takes no rule about the operation for a claim in a chain that has no name", async () => {
+    const chain = async (...ids: (string | undefined)[]): Promise<EvidenceItem> => ({
+      role: "representation",
+      format: "mandate-chain+jws",
+      value: JSON.stringify(await Promise.all(ids.map(claim))),
+    });
+    expect(verdicts(await chain("urn:test:a", "urn:test:b"), intent()).failed).toEqual([]);
+    const { result, failed } = verdicts(await chain("urn:test:a", undefined), intent());
+    expect(result).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+    expect(failed).toHaveLength(1);
+  });
+});
+
 // CORE-C-3a: only Sam can decide the use of his own statement, and he is asked only once nothing
 // else in the message stops it.
 describe("a statement only the principal can decide on", () => {
@@ -1616,7 +1687,7 @@ describe("a statement only the principal can decide on", () => {
   const check = (
     claims: readonly Claim[],
     change: (memory: GateMemory) => void = () => undefined,
-    { note = {}, budgetExceeded = false }: { note?: object; budgetExceeded?: boolean } = {},
+    { note = {}, ...opts }: { note?: object; budgetExceeded?: boolean; approved?: true } = {},
   ) => {
     const { gate, memory, recorder } = fixture(true, PURPOSE, {
       configuration: {
@@ -1643,7 +1714,7 @@ describe("a statement only the principal can decide on", () => {
         value: `header.${Buffer.from(JSON.stringify(claim)).toString("base64url")}.signature`,
       })),
     } as unknown as AnyMessage;
-    const result = gate.checkMessage(message, { operation: OP.id, budgetExceeded });
+    const result = gate.checkMessage(message, { operation: OP.id, ...opts });
     const asked = recorder.events().filter((e) => e.kind === "ask-principal");
     return { result, asked, events: recorder.events() };
   };
@@ -1676,6 +1747,15 @@ describe("a statement only the principal can decide on", () => {
     expect(result).toMatchObject({ outcome: "ask-principal", reason: "approval-required" });
     expect(asked).toHaveLength(1);
     expect(asked[0]?.chat?.text).toContain(own(1).id);
+  });
+
+  it.each([false, true])("lets one go in a reply after a yes (admitted: %s)", (admitted) => {
+    const change = (memory: GateMemory) => {
+      if (!admitted) memory.facts.delete(own(1).id);
+    };
+    const { result, asked } = check([own(1)], change, { approved: true });
+    expect(result).toMatchObject({ outcome: "go" });
+    expect(asked).toEqual([]);
   });
 
   it("asks one question that also covers a text", () => {

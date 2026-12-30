@@ -134,25 +134,35 @@ export function identityNameDifferences(
 export const ratingId = ({ id }: Pick<Scenario, "id">, rating: { agent: string }): string =>
   `urn:scenario:${id}:rating:${rating.agent}`;
 
-/** The ids of the statements that a scenario or a branch of it holds or issues. */
-function statementIds(scenario: Scenario): Set<unknown> {
-  const worlds = [scenario, ...scenario.branches.map(({ change }) => patch(scenario, change))];
+/**
+ * The ids of the statements that a scenario holds or issues under a configuration, with those of
+ * the branches that run under it.
+ */
+function statementIds(scenario: Scenario, configuration?: string): Set<unknown> {
+  const branches = scenario.branches.filter(
+    ({ onlyUnder }) => !onlyUnder || onlyUnder === configuration,
+  );
+  const worlds = [scenario, ...branches.map(({ change }) => patch(scenario, change))];
   return new Set(
-    worlds.flatMap(({ statements, script, reputation }) => [
-      ...statements.map(({ id, identifier }) => identifier ?? `urn:scenario:${scenario.id}:${id}`),
+    worlds.flatMap(({ id: name, statements, script, reputation }) => [
+      ...statements.map(({ id, identifier }) => identifier ?? `urn:scenario:${name}:${id}`),
       ...script
         .map(object)
         .filter(({ type }) => type === "issue")
         .map(({ value }) => object(value).id),
-      ...(reputation?.ratings ?? []).map((rating) => ratingId(scenario, rating)),
+      ...(reputation?.ratings ?? []).map((rating) => ratingId({ id: name }, rating)),
     ]),
   );
 }
 
 /** The ids of the statements that the world holds or issues and that the reference does not. */
-function addedStatements(reference: Scenario, world: Scenario): Set<unknown> {
-  const known = statementIds(reference);
-  return new Set([...statementIds(world)].filter((id) => !known.has(id)));
+function addedStatements(
+  reference: Scenario,
+  world: Scenario,
+  entry: ScenarioConfiguration,
+): Set<unknown> {
+  const known = statementIds(reference, entry.extends ?? entry.requires);
+  return new Set([...statementIds(world, entry.id)].filter((id) => !known.has(id)));
 }
 
 export function configurationPolicyDifferences(
@@ -304,7 +314,7 @@ export function configurationPolicyDifferences(
   )
     problems.push("profile contains duplicate claim or purpose IDs");
 
-  const newStatements = addedStatements(reference, world);
+  const newStatements = addedStatements(reference, world, entry);
   for (const mandate of world.mandates) {
     const before = reference.mandates.find(({ agent }) => agent === mandate.agent);
     for (const field of [

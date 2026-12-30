@@ -4486,9 +4486,13 @@ export class OutboundGate {
       const supporting = this.isPaper(item, release);
       const ids = this.statementIds(item);
       for (const id of ids.length > 0 ? ids : [undefined]) {
-        let result = supporting
+        // No rule can name a claim in a chain that has no name, also not one about the operation.
+        const unnamed = id === undefined && ids.length > 0;
+        let result: Conveyance = supporting
           ? this.paperConveyance(id, scope)
-          : this.conveyance(id, scope, targets);
+          : unnamed
+            ? { answer: "none" }
+            : this.conveyance(id, scope, targets);
         if (result.answer === "none") {
           if (supporting || (id && this.leftToPrincipal(id, item))) continue;
           const covered = action && this.actionCovers(action, item, id, scope);
@@ -4548,7 +4552,16 @@ export class OutboundGate {
   private isPaper(item: EvidenceItem, action: ActionIntent | undefined): boolean {
     if (item.format !== "awp-action-intent/0.1" || item.role === "credential")
       return isProtocolPaper(item);
-    return !!action && intentEvidenceMatches(item.value, actionDigest(action));
+    try {
+      // A signed claim in a parameter of the action is still a statement in the copy.
+      return (
+        !!action &&
+        intentEvidenceMatches(item.value, actionDigest(action)) &&
+        inspectEvidenceEnvelope(item.value, item.format).credentials.every(isPaperJws)
+      );
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -5369,6 +5382,8 @@ export class OutboundGate {
     // Statements whose use only the principal can decide. The question waits until every part of
     // the message was checked, because one that may not go stops it (CORE-C-3a).
     const undecided = new Map<string, string>();
+    /** The principal's own statements that are not in memory, and that may go. */
+    const cleared = new Set<string>();
     let askReason: "approval-required" | "context-not-clear" | undefined;
     // Checked before every question: no approval can raise this budget (CORE-C-3a).
     const stopOverBudget = () =>
@@ -6210,7 +6225,7 @@ export class OutboundGate {
               release.prohibited ? prohibitionPriority : termsPriority(blocked),
             );
             if (release.prohibited) break;
-          }
+          } else if (!fact) cleared.add(carried.id);
         }
         if (!current && stopForAttachedProhibition()) break;
       } catch {
@@ -6568,16 +6583,18 @@ export class OutboundGate {
       .filter((e) => e.role === "credential")
       .map((e) => {
         try {
-          return e.format === "origin-hosted"
-            ? (this.deps.gate.originHosted?.claim(e.value)?.string("id") ?? "unknown")
-            : String(unverifiedEvidenceClaim(e).id);
+          if (e.format === "origin-hosted")
+            return this.deps.gate.originHosted?.claim(e.value)?.string("id") ?? "unknown";
+          const claim = unverifiedEvidenceClaim(e);
+          return String(claim.id ?? digestOf(claim));
         } catch {
           return "unknown";
         }
       })
-      // What the principal has to decide was found necessary above, and has its verdict.
-      .filter((id) => !undecided.has(id));
-    if (!opts.intent && carried.length > 0 && (ids.length > 0 || undecided.size === 0)) {
+      // What the principal has to decide, or may go, was found necessary above, with its verdict.
+      .filter((id) => !undecided.has(id) && !cleared.has(id));
+    const settled = undecided.size + cleared.size > 0;
+    if (!opts.intent && carried.length > 0 && (ids.length > 0 || !settled)) {
       const items = ids.map((id) => this.deps.memory.facts.get(id));
       const reason = !needed
         ? "missing-context"
@@ -6610,8 +6627,8 @@ export class OutboundGate {
         );
         return finish("stop", termsReason);
       }
-    } else if (undecided.size > 0) {
-      // The question about these statements is all that is left to decide.
+    } else if (settled) {
+      // At most the question about these statements is left to decide.
     } else if (askAboutText) {
       // The question about the text is all that is left to decide.
     } else if (!opts.intent && bodyHasPersonalData) {

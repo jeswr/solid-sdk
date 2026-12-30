@@ -249,6 +249,14 @@ it("lets a configuration permit passing on only the statements that it adds", ()
   expect(share({ target })).toContain(outside);
 });
 
+it("counts a branch only under the configuration that runs it", () => {
+  const { profile, scenario } = loadCase(root, "mortgage-main");
+  const find = (id: string) => scenario.configurations.find((one) => one.id === id)!;
+  // The ratings are new with this configuration, although a branch of the scenario names them.
+  expect(scenario.branches.some((one) => one.onlyUnder === "trust-reputation")).toBe(true);
+  expect(patchDifferences(scenario, find("trust-reputation"), profile)).toEqual([]);
+});
+
 it("lets a configuration caption the steps it adds and keep every baseline caption", () => {
   const { profile, scenario } = loadCase(root, "mortgage-trust-root");
   const id = "trust-federation";

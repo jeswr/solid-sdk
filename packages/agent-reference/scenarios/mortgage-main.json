@@ -16204,6 +16204,22 @@
           ]
         },
         "mandates": {
+          "index-agent": {
+            "autonomous": {
+              "urn:rule:share:agent-rating-willow": {
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:rating:stranger-agent",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/product-search"
+                  }
+                ]
+              }
+            }
+          },
           "stranger-agent": {
             "agent": "stranger-agent",
             "autonomous": [
