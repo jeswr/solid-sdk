@@ -1,6 +1,16 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { fingerprint } from "../browser/chunks";
 import { type AllergyInput, type AllergyResource, CLINICAL, VERIFICATION } from "../fhir/allergy";
 import { type AllergyDraft, blankAllergy, noneName, statementName } from "./allergies";
+
+/** The export ID is opaque and stable across changes to clinical fields and
+ * notes. Neither the pod address nor its private document name goes into the file. */
+export const allergySource = (id: string) => (/^health-a-[a-f0-9]{48}$/.test(id) ? id : undefined);
+export async function allergyExportId(base: string, id: string) {
+  return (
+    allergySource(id) ?? `health-a-${(await fingerprint(JSON.stringify([base, id]))).slice(0, 48)}`
+  );
+}
 
 const coding = (system: string, code: string) => ({
   coding: [{ system, code }] as [{ system: string; code: string }],

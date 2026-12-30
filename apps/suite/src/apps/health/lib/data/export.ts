@@ -1,5 +1,6 @@
+import { mapConcurrent } from "@/lib/parallel";
 import { type AllergyDraft, currentAllergies, loadAllergies } from "./allergies";
-import { allergyFile } from "./allergy-file";
+import { allergyExportId, allergyFile } from "./allergy-file";
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
@@ -388,6 +389,11 @@ export async function exportHealth(
       ? allergies.map((item) => ({ ...item, note: "" }))
       : allergies,
   );
+  const current = currentAllergies(allergies);
+  const ids = await mapConcurrent(current, ({ id }) => allergyExportId(store.base, id));
+  records.allergies?.forEach((resource, index) => {
+    resource.id = ids[index] as string;
+  });
   const leftOut: ExportLeftOut = { ...skipped, otherUnit: otherUnit.size };
   return {
     json: serialiseFhirBundle(records, { clock: options.clock, uuid: options.uuid }),

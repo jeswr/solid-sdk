@@ -89,6 +89,7 @@ const Preview = memo(function Preview({ file }: { file: HealthFile }) {
       {file.allergies && (
         <details open>
           <summary>Allergies and intolerances ({file.allergies.length})</summary>
+          <p>Existing reactions keep your latest edits, including status and notes.</p>
           {file.allergies.map((item) => (
             <p key={allergySummary(item, true)}>{allergySummary(item, true)}</p>
           ))}

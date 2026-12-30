@@ -585,3 +585,84 @@ describe("allergy writes whose replies are lost", () => {
     expect(await loadAllergies(store)).toMatchObject([sample]);
   });
 });
+
+describe("restoring an older allergy list", () => {
+  const range = { start: new Date("2026-01-01"), end: new Date("2026-02-01") };
+  const options = { clock: () => range.end, uuid: () => crypto.randomUUID(), unsaved: [] };
+  it("never reactivates a resolved allergy or retrieves a note that was cleared", async () => {
+    const { exportHealth } = await import("../src/apps/health/lib/data/export");
+    const { previewHealthFile, saveHealthFile } = await import(
+      "../src/apps/health/lib/data/fhir-import"
+    );
+    const store = setup();
+    await saveAllergy(store, "original", sample);
+    const { json } = await exportHealth(store, range, options);
+    const file = previewHealthFile(json);
+    const restore = () => saveHealthFile(store, root, file, () => {}, new AbortController().signal);
+    const old = (await loadAllergies(store))[0] as Allergy;
+    await saveAllergy(store, "original", { ...sample, status: "resolved", note: "" }, old);
+    expect.soft(await restore()).toMatchObject({ kept: 1, added: 0 });
+    expect
+      .soft(await loadAllergies(store))
+      .toMatchObject([{ ...sample, status: "resolved", note: "" }]);
+    const resolved = (await loadAllergies(store)).find((item) => item.id === "original") as Allergy;
+    await saveAllergy(
+      store,
+      "original",
+      { ...resolved, reaction: "Corrected description", date: "2023-05-03" },
+      resolved,
+    );
+    expect((await restore()).added).toEqual(0);
+    expect(await loadAllergies(store)).toMatchObject([
+      { name: sample.name, reaction: "Corrected description", status: "resolved", note: "" },
+    ]);
+    const second = setup();
+    await saveHealthFile(second, root, file, () => {}, new AbortController().signal);
+    const saved = (await loadAllergies(second))[0] as Allergy;
+    await saveAllergy(second, saved.id, { ...saved, name: "Edited" }, saved);
+    const after = await exportHealth(second, range, options);
+    expect(JSON.parse(after.json).entry[0].resource.id).toEqual(
+      JSON.parse(json).entry[0].resource.id,
+    );
+    expect(
+      (await saveHealthFile(second, root, file, () => {}, new AbortController().signal)).kept,
+    ).toBe(1);
+  });
+  it("recognises a legacy file without relying on mutable severity, note and verification", async () => {
+    const { serialiseFhirBundle } = await import("../src/apps/health/lib/fhir");
+    const { allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+    const { previewHealthFile, saveHealthFile } = await import(
+      "../src/apps/health/lib/data/fhir-import"
+    );
+    const store = setup();
+    await saveAllergy(store, "original", {
+      ...sample,
+      note: "",
+      status: "resolved",
+      severity: "",
+      verification: "unconfirmed",
+    });
+    const json = serialiseFhirBundle(
+      {
+        observations: [],
+        medications: [],
+        conditions: [],
+        allergies: [
+          allergyFile(sample, 0),
+          allergyFile({ ...sample, reaction: "A second reaction" }, 1),
+        ],
+      },
+      { clock: options.clock, uuid: options.uuid },
+    );
+    expect(
+      await saveHealthFile(
+        store,
+        root,
+        previewHealthFile(json),
+        () => {},
+        new AbortController().signal,
+      ),
+    ).toMatchObject({ kept: 1, added: 1 });
+    expect(await loadAllergies(store)).toHaveLength(2);
+  });
+});

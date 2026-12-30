@@ -23,7 +23,7 @@ import {
 } from "../model";
 import { pause } from "../pause";
 import { type AllergyDraft, currentAllergies, loadAllergies, saveAllergy } from "./allergies";
-import { allergyDraft } from "./allergy-file";
+import { allergyDraft, allergyExportId, allergySource } from "./allergy-file";
 import { SIMPLE, schedule, toFhirRecords } from "./export";
 import { byKnownMonth, MOST_IN_A_MONTH } from "./import";
 import { changeShard, type HealthStore } from "./metrics";
@@ -49,7 +49,7 @@ interface Item {
   draft: RecordDraft;
 }
 export interface HealthFile {
-  allergies?: AllergyDraft[];
+  allergies?: (AllergyDraft & { sourceId?: string })[];
   readings: Reading[];
   records: (Item & { id: string })[];
   conflictingMedicines: (Item & { id: string })[];
@@ -336,7 +336,8 @@ export function previewHealthFile(json: string): HealthFile {
       const entry = allergyDraft(resource);
       if (entry) {
         plan.allergies ??= [];
-        plan.allergies.push(entry);
+        const sourceId = allergySource(resource.id);
+        plan.allergies.push(sourceId ? { ...entry, sourceId } : entry);
       } else plan.unsupported++;
     } else if (resource.resourceType === "MedicationAdministration") plan.doses++;
     else if (resource.resourceType === "Observation") {
@@ -462,7 +463,9 @@ export async function saveHealthFile(
   if (plan.allergies) {
     // A second reaction need not have a different onset date. Re-import must also
     // recognise a previously restored record that the person subsequently edited.
-    const allergyKey = (item: AllergyDraft) =>
+    // The earlier importer used every field for the document ID. Recognise
+    // those IDs even if the stored record was later edited.
+    const legacyKey = (item: AllergyDraft) =>
       JSON.stringify([
         recordKey(item),
         item.kind,
@@ -475,16 +478,34 @@ export async function saveHealthFile(
       ]);
     const existing = await loadAllergies(store);
     const ids = new Set(existing.map((item) => item.id));
+    const sources = new Set(
+      await mapConcurrent(existing, (item) => allergyExportId(store.base, item.id)),
+    );
+    const allergyKey = (item: AllergyDraft) =>
+      JSON.stringify([
+        recordKey(item),
+        item.kind,
+        item.reaction.trim().normalize("NFC").toLowerCase(),
+      ]);
     const keys = new Set(existing.map(allergyKey));
     const current = currentAllergies([...existing, ...plan.allergies]);
     for (const item of plan.allergies) {
       signal.throwIfAborted();
       const key = allergyKey(item);
-      const id = `fhir-${await fingerprint(key)}`;
+      const legacyId = `fhir-${await fingerprint(legacyKey(item))}`;
+      const id = allergySource(item.sourceId ?? "") ?? `fhir-${await fingerprint(key)}`;
       signal.throwIfAborted();
-      if (!current.includes(item) || ids.has(id) || keys.has(key)) total.kept++;
+      if (
+        !current.includes(item) ||
+        ids.has(legacyId) ||
+        ids.has(id) ||
+        sources.has(id) ||
+        keys.has(key)
+      )
+        total.kept++;
       else {
         await saveAllergy(store, id, item);
+        ids.add(id);
         keys.add(key);
         total.added++;
       }
