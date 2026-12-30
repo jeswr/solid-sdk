@@ -453,6 +453,108 @@ describe.each([
     expect(at(await stored(home), 0, 1)).toBe(777);
   });
 
+  it("follows the shared layout while a refused edit stays queued for its author", async () => {
+    const { home, alice, bob } = await both();
+    home.setRole("viewer");
+    bob.type("B1", 777);
+    await bob.save();
+    bob.engine.setReadOnly(true);
+    const refused = bob.entry.workbook.snapshot;
+    const edit = bob.entry.edit;
+    home.asBob.mockClear();
+    const follow = async (next: Snapshot) => {
+      alice.entry.schedule(() => next);
+      await alice.save();
+      expect(alice.entry.status).toBe("saved");
+      await bob.log.sync().catch(() => {});
+      await vi.waitFor(() => expect(bob.entry.behind).toBe(true));
+      bob.catchUp();
+      expect(bob.entry.dirty).toBe(true);
+      expect(bob.entry.edit).toBe(edit);
+      expect(bob.entry.workbook.readOnly).toBe(true);
+      return bob.engine.snapshot();
+    };
+    const first = alice.engine.snapshot();
+    const table = (first.sheets as Record<string, Snapshot>).data as Snapshot;
+    const plans = { ...table, id: "plans", name: "Plans", cellData: {} };
+    const chart = {
+      id: "cost",
+      legend: true,
+      type: "column",
+      sheetId: "data",
+      title: "Costs",
+      range: "A1:B2",
+      series: "columns",
+    };
+    const added = {
+      ...first,
+      sheetOrder: ["data", "plans"],
+      sheets: { data: table, plans },
+      charts: { version: 1, entries: [chart] },
+    };
+    expect(await follow(added)).toMatchObject({
+      sheetOrder: added.sheetOrder,
+      charts: added.charts,
+    });
+    bob.facade().setActiveSheet("plans");
+    const freeze = { xSplit: 1, ySplit: 1, startRow: 1, startColumn: 1 };
+    const ranges = [{ startRow: 0, endRow: 1, startColumn: 0, endColumn: 0 }];
+    const validation = { uid: "values", type: "list", formula1: "Rent,Food", ranges };
+    const formatting = {
+      cfId: "highlight",
+      ranges,
+      stopIfTrue: true,
+      rule: {
+        type: "highlightCell",
+        subType: "number",
+        operator: "greaterThan",
+        value: 5,
+        style: { bl: 1 },
+      },
+    };
+    const renamed = {
+      ...added,
+      sheetOrder: ["plans", "data"],
+      sheets: {
+        data: { ...table, columnData: { 1: { w: 164 } }, rowData: { 1: { h: 44 } }, freeze },
+        plans: { ...plans, name: "New plans" },
+      },
+      charts: { version: 1, entries: [{ ...chart, title: "Updated", future: { scale: "auto" } }] },
+      commentAnchors: { version: 1, anchors: { note: { sheetId: "data", cell: "B2" } } },
+      resources: [
+        { name: "SHEET_FILTER_PLUGIN", data: '{"data":{"ref":"A1:B2"}}' },
+        { name: "SHEET_DATA_VALIDATION_PLUGIN", data: JSON.stringify({ data: [validation] }) },
+        {
+          name: "SHEET_CONDITIONAL_FORMATTING_PLUGIN",
+          data: JSON.stringify({ data: [formatting] }),
+        },
+        { name: "FUTURE_PLUGIN", data: '{"version":2,"settings":false}' },
+      ],
+    };
+    expect(await follow(renamed)).toMatchObject({
+      sheetOrder: renamed.sheetOrder,
+      charts: renamed.charts,
+      commentAnchors: renamed.commentAnchors,
+      sheets: { data: { columnData: { 1: { w: 164 } }, rowData: { 1: { h: 44 } }, freeze } },
+      resources: expect.arrayContaining(renamed.resources),
+    });
+    expect(bob.engine.activeSheet().name).toBe("New plans");
+    home.setRole("editor");
+    home.setSilent();
+    expect(await follow({ ...first, charts: { version: 2, future: true } })).toMatchObject({
+      sheetOrder: ["data"],
+      charts: { version: 2, future: true },
+    });
+    expect(bob.engine.activeSheet().name).toBe("Data");
+    bob.entry.setOnline(true);
+    await bob.entry.retry();
+    expect(
+      home.asBob.mock.calls.every(([, init]) => ["GET", "HEAD"].includes(init?.method ?? "GET")),
+    ).toBe(true);
+    expect(at(refused as unknown as IWorkbookData, 0, 1)).toBe(777);
+    expect(at(await stored(home), 0, 1)).toBe(900);
+  });
+
   it("notices a changed role from the owner's next save", async () => {
     const { home, alice, bob } = await both();
     home.setRole("viewer");

@@ -180,6 +180,8 @@ export interface WorkbookService {
     container: string,
     snapshot: Snapshot,
     readOnly: boolean,
+    /** Keep this account's refused cells separate from the shared grid. */
+    separate?: boolean,
   ): Promise<WorkbookCollaboration | undefined>;
   /** Only the edits present at the start of a successful copy. False if edits had to stay here. */
   dropUnsent?(container: string, copied?: Promise<OpenedWorkbook>): Promise<boolean | undefined>;
@@ -222,7 +224,7 @@ export interface WorkbookService {
    * What the pod holds now, read as the workbook was last opened, once this browser's cell log
    * has caught up with it.
    */
-  latest?(container: string): Promise<OpenedWorkbook>;
+  latest?(container: string, viewing?: boolean): Promise<OpenedWorkbook>;
   /**
    * Merge another save of a workbook open here into this screen's snapshot. Undefined when the
    * two can't be merged without losing something.

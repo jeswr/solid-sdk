@@ -835,6 +835,25 @@ it("says what stayed on the device when the grid could only copy some sheets", a
   }
 });
 
+it("keeps a refused cell out of the shared grid and available in a copy", async () => {
+  const here = await shared();
+  await strand(here);
+  const editor = await openEditor(here);
+  try {
+    const viewer = mocks.mount.mock.calls[0]?.[1].collaboration as WorkbookCollaboration;
+    expect(shown(viewer)).not.toContain("Bob's last words");
+    expect(JSON.stringify(viewer.snapshotForCopy((await grid(0)).snapshot()))).toContain(
+      "Bob's last words",
+    );
+    here.access.writes = true;
+    const saved = await mocks.service?.latest?.(here.book.container);
+    expect(saved?.readOnly).toBe(true);
+    expect(viewer.readOnly).toBe(true);
+  } finally {
+    await editor.unmount();
+  }
+});
+
 it("offers edits that were never sent as a copy when the spreadsheet reopens view only", async () => {
   const here = await shared();
   await strand(here);

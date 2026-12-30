@@ -675,3 +675,38 @@ it("asks its writer to take someone else's save, and to show it", async () => {
   expect(service).toBe(context.service);
   await editor.unmount();
 });
+
+it("follows the public file without attaching this account's waiting edits", async () => {
+  const { book, options } = await setup();
+  const reader = createWorkbookService({
+    ...options,
+    publicFetch: options.fetch,
+    podRoot: "https://pod.example/reader/",
+  });
+  context.service = reader;
+  const held = pendingSaves.acquire(reader, { ...book, account: true });
+  held.setOnline(false);
+  held.schedule(() => snapshot("Held"));
+  held.setReadOnly(true);
+  const latest = { ...book.snapshot, name: "Changed" };
+  const read = vi.spyOn(reader, "latest").mockResolvedValue({
+    ...book,
+    readOnly: true,
+    version: { ...book.version, snapshotEtag: '"2"' },
+    snapshot: latest,
+  });
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    expect(state.workbook?.account).toBeUndefined();
+    await act(async () => state.refresh('"2"'));
+    expect(read).toHaveBeenCalledOnce();
+    expect(state.behind).toBe(true);
+    await act(() => state.catchUp((next) => next));
+    expect(state.workbook?.snapshot).toEqual(latest);
+    expect(state.isUnsaved()).toBe(false);
+    expect(held.workbook.snapshot).toEqual(snapshot("Held"));
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(book.container, reader.webId);
+  }
+});

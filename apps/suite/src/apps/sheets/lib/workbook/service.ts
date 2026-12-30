@@ -94,14 +94,15 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
    * Someone else's workbook: every request stays inside its folder, follows no redirect and
    * reads at most MAX_SHARED_BYTES, whether or not it carries the account.
    */
-  function shared(container: string) {
+  function shared(container: string, probe = true) {
     const url = sharedLink(container);
     const access = accountAccess.get(url);
     const transport = createPodScopedFetch(url, {
       // With the account, a server that doesn't say so is asked whether it may edit.
-      fetch: access
-        ? withWriteAccess(refuseRedirects(options.fetch))
-        : refuseRedirects(anonymously),
+      fetch:
+        access && probe
+          ? withWriteAccess(refuseRedirects(options.fetch))
+          : refuseRedirects(access ? options.fetch : anonymously),
     });
     return {
       url,
@@ -357,7 +358,15 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     return { ...opened, account: true };
   }
 
-  async function latest(container: string): Promise<OpenedWorkbook> {
+  async function latest(container: string, viewing = false): Promise<OpenedWorkbook> {
+    const log = collaborations.get(container);
+    if (viewing || log?.unsent) {
+      // A poll may read a newer file. Only a fresh open can authorise sending held edits.
+      const source = isOwn(container) ? storage : shared(container, false).storage;
+      const opened = await read(container, source, true);
+      await log?.sync(true);
+      return opened;
+    }
     const opened = await (isOwn(container) ? read(checked(container)) : readShared(container));
     // The file first, then the log: every cell the file counts is then in the log read here.
     await collaborations.get(opened.container)?.sync();
@@ -619,7 +628,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
     root,
     webId: options.webId,
     versions,
-    async collaborate(container, snapshot, readOnly) {
+    async collaborate(container, snapshot, readOnly, separate = false) {
       const own = isOwn(container);
       container = own ? checked(container) : sharedLink(container);
       const theirs = own ? undefined : shared(container);
@@ -650,15 +659,21 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         transport,
         viewer,
         undefined,
-        options.webId,
+        own || theirs?.access ? options.webId : undefined,
         {
           workbook: container,
           foreign: !own,
+          separate,
           async currency() {
             try {
               if (currentEtag !== null) {
                 const etag = await currencyStorage.headEtag(snapshotUrl);
-                if (etag === currentEtag) return "current";
+                if (etag === currentEtag) {
+                  // The first notice can race a failed save or an interrupted read.
+                  // The viewer ignores revisions it already applied.
+                  if (collaboration.readOnly) collaboration.stored(currentEtag);
+                  return "current";
+                }
               }
               const loaded = await currencyStorage.loadSnapshot(container);
               const current = loaded.value.id === instanceId;
@@ -682,7 +697,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         if (!theirs || viewer || (status !== 401 && status !== 403)) throw error;
         // Its server never said this account may only read, and then refused the first write.
         accountAccess.set(container, "read");
-        return service.collaborate?.(container, snapshot, true);
+        return service.collaborate?.(container, snapshot, true, separate);
       }
       collaborations.set(container, collaboration);
       merging.set(container, collaboration);

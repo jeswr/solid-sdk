@@ -288,11 +288,15 @@ export const mountUniver: MountEngine = async (container, options) => {
       }),
     ],
   });
-  let workbook = univerAPI.createWorkbook(
-    forgetSpillResults(
-      withoutProtection(sanitizeWorkbookLinks(options.snapshot)) as Partial<IWorkbookData>,
-    ),
-  );
+  // Univer serialises the resources of installed plugins only. Carry other
+  // resources through unchanged, starting from the sanitised input on every load.
+  let originalResources: IWorkbookData["resources"];
+  const createGrid = (data: Snapshot) => {
+    const clean = withoutProtection(sanitizeWorkbookLinks(data)) as Partial<IWorkbookData>;
+    originalResources = clean.resources;
+    return univerAPI.createWorkbook(forgetSpillResults(clean));
+  };
+  let workbook = createGrid(options.snapshot);
   // A workbook that names no language would write its months and weekdays in Chinese. Engines
   // without number formats have no such setting.
   workbook.setNumfmtLocal?.("en");
@@ -1099,7 +1103,17 @@ export const mountUniver: MountEngine = async (container, options) => {
     const resources = injector
       .get(IResourceManagerService)
       .getResources(workbook.getId(), UniverInstanceType.UNIVER_SHEET);
-    const data: Snapshot = JSON.parse(JSON.stringify({ ...live(), resources }));
+    const kept = originalResources?.filter(
+      (item) =>
+        item.name !== SHEET_FILTER_SNAPSHOT_ID &&
+        !resources?.some(({ name }) => name === item.name),
+    );
+    const data: Snapshot = JSON.parse(
+      JSON.stringify({
+        ...live(),
+        resources: kept?.length ? [...(resources ?? []), ...kept] : resources,
+      }),
+    );
     if (readOnly && (data.resources !== undefined || filterBaseline !== undefined)) {
       const resources = Array.isArray(data.resources) ? data.resources : [];
       const baseline = Array.isArray(filterBaseline) ? filterBaseline : [];
@@ -1154,11 +1168,7 @@ export const mountUniver: MountEngine = async (container, options) => {
     try {
       univerAPI.disposeUnit(workbook.getId());
       pivots.clear();
-      workbook = univerAPI.createWorkbook(
-        forgetSpillResults(
-          withoutProtection(sanitizeWorkbookLinks(data)) as Partial<IWorkbookData>,
-        ),
-      );
+      workbook = createGrid(data);
       setEditable();
       anchors.load(data);
       if (newerSnapshot) {
@@ -1516,10 +1526,15 @@ export const mountUniver: MountEngine = async (container, options) => {
             ((resource as { name?: unknown } | null)?.name === SHEET_FILTER_SNAPSHOT_ID) === own,
         );
       load(
-        {
-          ...data,
-          resources: [...filters(data.resources, false), ...filters(snapshot().resources, true)],
-        },
+        readOnly
+          ? data
+          : {
+              ...data,
+              resources: [
+                ...filters(data.resources, false),
+                ...filters(snapshot().resources, true),
+              ],
+            },
         false,
       );
       collaboration?.reset(data);

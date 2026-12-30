@@ -173,3 +173,107 @@ it("starts the next merge from as much of the log as the last save counted", asy
     collaboration: { sheets: {}, stateVector: "after" },
   });
 });
+
+it("keeps a refused save and its validator separate from each newer readable revision", async () => {
+  const f = setup();
+  const mine = snap("mine");
+  let shown = mine;
+  f.entry.schedule(() => shown);
+  f.entry.setReadOnly(true);
+  const retained = f.entry.edit;
+  const show = vi.fn((data: Snapshot) => {
+    shown = data;
+    return shown;
+  });
+  f.latest.mockRejectedValueOnce(new TypeError("offline"));
+  await f.entry.refresh('"7"');
+  expect(f.entry.behind).toBe(false);
+  expect(f.entry.sharedView?.snapshot).toEqual(snap("first"));
+  await f.entry.refresh('"7"');
+  f.entry.catchUp(show);
+  await f.entry.refresh('"7"');
+  expect(f.latest).toHaveBeenCalledTimes(2);
+  expect(show).toHaveBeenCalledWith(snap("theirs"), '"7"');
+  f.latest.mockResolvedValueOnce(book("again", '"8"', { readOnly: true }));
+  await f.entry.refresh('"8"');
+  f.entry.catchUp(show);
+  expect(f.entry.sharedView?.snapshot).toEqual(snap("again"));
+  expect(f.entry.workbook.snapshot).toEqual(mine);
+  expect(f.entry.workbook.version.snapshotEtag).toBe('"1"');
+  expect(f.entry.edit).toBe(retained);
+  f.detach();
+  expect(f.entry.workbook.snapshot).toEqual(mine);
+  await f.entry.retry();
+  expect(f.save).not.toHaveBeenCalled();
+  expect(f.merge).not.toHaveBeenCalled();
+});
+
+it("lets a newer revision overtake a delayed read and ignores the old response", async () => {
+  const f = setup();
+  f.entry.schedule(() => snap("kept"));
+  f.entry.setReadOnly();
+  const late = Promise.withResolvers<OpenedWorkbook>();
+  f.latest.mockReturnValueOnce(late.promise).mockResolvedValueOnce(book("new", '"3"'));
+  const first = f.entry.refresh('"2"');
+  await f.entry.refresh('"2"');
+  await f.entry.refresh('"3"');
+  late.resolve(book("old", '"2"'));
+  await first;
+  expect(f.latest).toHaveBeenCalledTimes(2);
+  const show = vi.fn((data: Snapshot) => data);
+  f.entry.catchUp(show);
+  expect(show).toHaveBeenCalledExactlyOnceWith(snap("new"), '"3"');
+  f.entry.discard();
+  f.detach();
+});
+
+it("leaves a replacement and a changed access decision to the next open", async () => {
+  const f = setup();
+  f.entry.schedule(() => snap("kept"));
+  f.entry.setReadOnly();
+  f.latest.mockResolvedValueOnce(book("", '"2"', { snapshot: { id: "different" } }));
+  await f.entry.refresh('"2"');
+  expect(f.entry.behind).toBe(false);
+  f.latest.mockImplementationOnce(async () => {
+    f.entry.reset(book("replacement", '"8"'));
+    return book("old", '"3"');
+  });
+  await f.entry.refresh('"3"');
+  expect(f.entry.workbook.snapshot).toEqual(snap("replacement"));
+  expect(f.entry.behind).toBe(false);
+});
+
+it("applies an unedited reader's saved layout as it stands, then hands back a clean grid", async () => {
+  const f = setup();
+  f.latest.mockResolvedValueOnce(book("reader", '"2"', { readOnly: true }));
+  await f.entry.refresh('"2"');
+  f.entry.catchUp((data) => data);
+  expect(f.entry.workbook.snapshot).toEqual(snap("reader"));
+  expect(f.entry.dirty).toBe(false);
+  expect(f.merge).not.toHaveBeenCalled();
+  await f.entry.refresh('"7"');
+  expect(f.entry.workbook.readOnly).toBeUndefined();
+  expect(f.entry.status).toBe("saved");
+});
+
+it("keeps the last edit typed while a save was waiting for a refusal", async () => {
+  const f = setup();
+  const pending = Promise.withResolvers<never>();
+  f.save.mockReturnValueOnce(pending.promise);
+  f.entry.schedule(() => snap("first edit"));
+  const saving = f.entry.flush();
+  await Promise.resolve();
+  const last = snap("last edit");
+  f.entry.schedule(() => last);
+  pending.reject(Object.assign(new Error("View only"), { status: 403 }));
+  await saving;
+  expect(f.entry.workbook.readOnly).toBe(true);
+  expect(f.entry.workbook.snapshot).toEqual(last);
+  const screen = vi.fn(() => snap("now on screen"));
+  f.entry.follow(screen);
+  await f.entry.refresh('"7"');
+  f.entry.catchUp(screen);
+  expect(f.entry.workbook.snapshot).toEqual(last);
+  f.entry.discard();
+  f.detach();
+});

@@ -339,7 +339,7 @@ function Grid({
       const viewer = access.current;
       collaboration =
         collaborative && !stored.current
-          ? await service.collaborate?.(container, latestSnapshot.current.snapshot, viewer)
+          ? await service.collaborate?.(container, latestSnapshot.current.snapshot, viewer, true)
           : undefined;
       // A superseded mount that resolves late must not overwrite the live mount's value.
       const unlogged = collaborative && !viewer && !stored.current && !collaboration;
@@ -719,19 +719,18 @@ export function SheetEditor({ container }: { container: string }) {
   // Show someone else's sizes, sheets and formats once nothing here is half done.
   const { behind, catchUp } = state;
   useEffect(() => {
-    if (!behind || state.status !== "saved" || !chartEngine?.adopt) return;
+    if (!behind || (!state.readOnly && state.status !== "saved") || !chartEngine?.adopt) return;
     const show = () => {
       if (chartEngine.isEditing?.()) return;
       catchUpRef.current((snapshot, revision) => {
         chartEngine.adopt?.(snapshot, revision);
         return chartEngine.snapshot();
       });
-      setChartRevision((value) => value + 1);
     };
     show();
     const timer = setInterval(show, 1000);
     return () => clearInterval(timer);
-  }, [behind, state.status, chartEngine]);
+  }, [behind, state.status, state.readOnly, chartEngine]);
   // The first save here gave it a log. Open the grid on that log before anything more is typed:
   // someone else's grid would take the log's cells over a later save that is not in it.
   useEffect(() => {
@@ -1382,9 +1381,9 @@ export function SheetEditor({ container }: { container: string }) {
             <>
               <Grid
                 container={container}
-                key={grid?.revision ?? 0}
-                snapshot={state.workbook.snapshot}
-                revision={state.workbook.version.snapshotEtag}
+                key={`${grid?.revision ?? 0}:${!!state.sharedView}`}
+                snapshot={(state.sharedView ?? state.workbook).snapshot}
+                revision={(state.sharedView ?? state.workbook).version.snapshotEtag}
                 onChange={state.scheduleSave}
                 onFollow={state.follow}
                 onSaved={state.onSaved}

@@ -312,6 +312,7 @@ export class WorkbookCollaboration {
       currency(): Promise<WorkbookCurrency>;
       /** The workbook belongs to someone else: its own folder is never this client's to remove. */
       foreign?: boolean;
+      separate?: boolean;
     },
   ) {
     this.container = store.container;
@@ -816,7 +817,7 @@ export class WorkbookCollaboration {
       snapshot.id,
       // An owner's view-only read must show the pod log. Keep their pending
       // cells separate for the explicit copy, even when access has changed.
-      this.instance.foreign ? this.doc : undefined,
+      this.instance.foreign && !this.instance.separate ? this.doc : undefined,
       // As if read from the log, so nothing tries to send them.
       this.provider,
       this.skippedUpdates ? undefined : confirmed,
@@ -826,6 +827,17 @@ export class WorkbookCollaboration {
     this.unsent = true;
     this.device = { id: crypto.randomUUID(), state: local.state, layout: snapshot };
     if (!local.missing?.size) return;
+    // A sheet with no place in the file still needs its own cells for recovery.
+    if (this.instance.separate && this.instance.foreign) {
+      const localDoc = new Y.Doc();
+      Y.applyUpdate(localDoc, local.state);
+      for (const id of local.missing) {
+        const state = sheetStates(localDoc).get(id);
+        if (state && !sheetStates(this.doc).has(id))
+          this.doc.transact(() => sheetStates(this.doc).set(id, state.clone()), this.provider);
+      }
+      localDoc.destroy();
+    }
     // Only offer tabs present on this device and absent from the saved layout.
     const book = snapshot as unknown as IWorkbookData;
     const sheets = { ...book.sheets };
@@ -1024,7 +1036,8 @@ export class WorkbookCollaboration {
     return this.provider.persistFullState();
   }
 
-  sync() {
+  /** A refresh of the view needs only the read half of sync, even after an append failed. */
+  sync(viewing = false) {
     this.syncing = this.syncing
       .catch(() => {})
       .then(async () => {
@@ -1039,6 +1052,7 @@ export class WorkbookCollaboration {
         // A prior native replay may have failed after Yjs accepted its update.
         // Reconcile that live state again even when the log has no new members.
         this.doc.transact(() => {}, this.provider);
+        if (viewing) return;
         if (this.writeRefusal) throw this.writeRefusal;
         if (this.readOnly) return;
         await this.flush();

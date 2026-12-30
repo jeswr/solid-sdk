@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { loadOfflineCopy, saveOfflineCopy } from "../lib/collaboration/offline-copy";
 import type { OpenedWorkbook, Snapshot, SnapshotSaved } from "../lib/contract";
 import { PrivateWorkbookError, WorkbookLinkError, WorkbookNotFoundError } from "../lib/contract";
-import { pendingSaves } from "../lib/pending-saves";
+import { createPendingSaves, pendingSaves } from "../lib/pending-saves";
 import { directChild } from "../lib/workbook/layout";
 import { useWorkbookService } from "../state/service";
 
@@ -60,11 +60,10 @@ export function useWorkbook(container: string) {
     void open().then(
       (opened) => {
         if (!live) return;
-        // Without the account a shared workbook has no writer, and never consumes the edits
-        // waiting for one that has.
+        // Follow public revisions in isolation, without touching any account's
+        // writer or the edits it holds for the same workbook.
         if (!own && !opened.account) {
-          setWorkbook(opened);
-          setStatus("saved");
+          attach(createPendingSaves().acquire(service, opened));
           return;
         }
         const pending = pendingSaves.get(container, webId);
@@ -82,7 +81,7 @@ export function useWorkbook(container: string) {
         }
         // Edits held from an earlier visit had write access, whatever the workbook says now.
         if (pending) editable.current = true;
-        setStranded(pending?.dirty === true && opened.readOnly === true);
+        setStranded(own && pending?.dirty === true && opened.readOnly === true);
         attach(entry);
       },
       async (failure: unknown) => {
@@ -219,6 +218,7 @@ export function useWorkbook(container: string) {
     isUnsaved: () => writer.current?.dirty === true,
     /** The edits on screen can't be saved here any more, and the edit log would undo them. */
     stranded,
+    sharedView: !own && !stranded ? writer.current?.sharedView : undefined,
     /** The owner's pod refused this account's first write: the workbook is view only. */
     refuse: () => writer.current?.setReadOnly(true),
     /** Someone else's save is on the pod but not on screen: call `catchUp` when it suits. */

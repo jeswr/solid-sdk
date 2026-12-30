@@ -49,6 +49,10 @@ export function createPendingSaves() {
     // last agreed: they differ once a save has merged somebody else's changes.
     let seen = initial.snapshot;
     let behind = false;
+    // A refused save keeps its original file, validator and edit together. A later
+    // read must never advance that validator or replace the value waiting for retry.
+    let viewing: OpenedWorkbook | undefined;
+    let refreshing: { revision: string | undefined } | undefined;
     let local = initial.snapshot;
     let read = () => local;
     const capture = () => {
@@ -58,6 +62,12 @@ export function createPendingSaves() {
         // The grid closed meanwhile: the last snapshot it gave stands.
       }
       return local;
+    };
+    // A second edit may have been made while its predecessor was in flight.
+    // Freeze both the value and the getter before this grid starts following the pod.
+    const keepLocal = () => {
+      capture();
+      read = () => local;
     };
     const savedListeners = new Set<SnapshotSaved>();
     const acknowledge = (snapshot: Snapshot, revision: string) => {
@@ -194,7 +204,10 @@ export function createPendingSaves() {
       } catch (error) {
         if (dropped) return;
         for (let cause = error; cause instanceof Error; cause = cause.cause) {
-          if ("status" in cause && cause.status === 403) opened = { ...opened, readOnly: true };
+          if ("status" in cause && cause.status === 403 && !opened.readOnly) {
+            keepLocal();
+            opened = { ...opened, readOnly: true };
+          }
         }
         if (error instanceof WorkbookPartialSaveError) {
           if (restoring) restorePublished = true;
@@ -240,6 +253,10 @@ export function createPendingSaves() {
       get workbook(): OpenedWorkbook {
         return { ...opened, snapshot: local, metadata: { ...opened.metadata, title } };
       },
+      /** The shared grid can advance while the original edit stays in the queue. */
+      get sharedView() {
+        return opened.readOnly && queue.dirty ? (viewing ?? opened) : undefined;
+      },
       get status() {
         return queue.status;
       },
@@ -249,7 +266,18 @@ export function createPendingSaves() {
       },
       /** Show them: `show` puts the merged workbook on screen and returns what it then reads. */
       catchUp(show: (snapshot: Snapshot, revision: string) => Snapshot) {
-        if (!behind || queue.dirty) return;
+        if (!behind) return;
+        if (viewing) {
+          const shown = show(viewing.snapshot, viewing.version.snapshotEtag);
+          if (!queue.dirty) {
+            local = shown;
+            seen = local;
+          }
+          behind = false;
+          publish();
+          return;
+        }
+        if (queue.dirty) return;
         behind = false;
         const merged = service.merge?.(initial.container, seen, capture(), opened.snapshot);
         if (merged?.adopted) {
@@ -263,27 +291,62 @@ export function createPendingSaves() {
        * access. With edits waiting here, the next save does this instead.
        */
       async refresh(revision?: string) {
-        if (revision === opened.version.snapshotEtag || queue.dirty || !service.latest) return;
+        const held = opened.readOnly && queue.dirty;
+        if (
+          (refreshing && (refreshing.revision === undefined || revision === refreshing.revision)) ||
+          revision === (viewing ?? opened).version.snapshotEtag ||
+          (queue.dirty && !held) ||
+          !service.latest
+        )
+          return;
+        // The currency check inside latest can announce this revision again.
+        // A different revision overtakes the read, even if its reply arrives first.
+        const request = { revision };
+        refreshing = request;
         const before = opened;
         let theirs: OpenedWorkbook;
         try {
-          theirs = await service.latest(initial.container);
+          theirs = await service.latest(initial.container, held);
+          if (refreshing !== request) return;
         } catch (error) {
-          if (error instanceof WorkbookNotFoundError && !queue.dirty) {
+          if (
+            refreshing === request &&
+            opened === before &&
+            !dropped &&
+            error instanceof WorkbookNotFoundError &&
+            !queue.dirty
+          ) {
             opened = { ...opened, readOnly: true };
             publish();
           }
           return;
+        } finally {
+          if (refreshing === request) refreshing = undefined;
         }
-        if (dropped || queue.dirty || opened !== before) return;
+        if (dropped || opened !== before || theirs.snapshot.id !== opened.snapshot.id) return;
+        if (held && queue.dirty) {
+          viewing = theirs;
+          behind = true;
+          publish();
+          return;
+        }
+        if (queue.dirty) return;
+        if (theirs.readOnly) {
+          adopt(theirs);
+          viewing = theirs;
+          behind = true;
+          queue.setOnline(false);
+          publish();
+          return;
+        }
+        viewing = undefined;
         const merged = service.merge?.(initial.container, seen, capture(), theirs.snapshot);
         // Restored elsewhere, or not mergeable: the log's own notice or the next save decides.
         if (!merged) return;
         const wasReadOnly = opened.readOnly === true;
         adopt(theirs);
         behind = merged.adopted;
-        if (wasReadOnly !== (opened.readOnly === true))
-          queue.setOnline(opened.readOnly ? false : online);
+        if (wasReadOnly) queue.setOnline(online);
         publish();
       },
       get edit() {
@@ -302,7 +365,7 @@ export function createPendingSaves() {
         return () => {
           // Capture now, while the engine still exists. The writer outlives its subscriber.
           listeners.delete(listener);
-          capture();
+          if (!opened.readOnly || !queue.dirty) capture();
           void flush().then(tell);
           read = () => local;
         };
@@ -341,9 +404,11 @@ export function createPendingSaves() {
       },
       setReadOnly(readOnly = true) {
         if (!readOnly && !opened.readOnly) return;
+        if (readOnly && !opened.readOnly && queue.dirty) keepLocal();
         opened = { ...opened, readOnly };
         if (!readOnly) {
           edit = Symbol();
+          viewing = undefined;
           service.resumeWriting?.(initial.container);
         }
         // Stop timers and capture the engine getter without discarding its pending edit.
@@ -363,6 +428,7 @@ export function createPendingSaves() {
       reset(next: OpenedWorkbook) {
         edit = Symbol();
         snapshotCurrent = false;
+        viewing = undefined;
         opened = next;
         seen = next.snapshot;
         behind = false;
