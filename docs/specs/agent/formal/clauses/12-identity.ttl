@@ -1,0 +1,97 @@
+# AUTHORED-BY Claude Opus 5.6
+# Generated from ../../12-identity.md:
+# pnpm --filter @jeswr/answerable-spec write
+# Only the formalisation status, its links and its reason are kept by hand.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:ID-1 a ans:Clause;
+    ans:clauseId "ID-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:informative;
+    ans:text "Names. The form of identifier for agents, principals and operators. A message that\n  names a party in a form the configuration does not accept is refused with\n  `unsupported-configuration`. `sender-key-mismatch` is for a name in an accepted form whose\n  key is another party's.";
+    dcterms:references reason:sender-key-mismatch, reason:unsupported-configuration;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:name-form-unaccepted, rule:name-of-other-key;
+    ans:proseOnlyBecause "The rules have the two reasons. The forms of name that a configuration accepts are in the text of its identity profile.".
+
+c:ID-2 a ans:Clause;
+    ans:clauseId "ID-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:informative;
+    ans:text "Key discovery. How a verifier gets the key for a name, from where, and what it\n  trusts in doing so.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "How a key is found is in the profile's text.".
+
+c:ID-3 a ans:Clause;
+    ans:clauseId "ID-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:informative;
+    ans:text "Control. What shows that a party controls a name, and what control does not show.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What shows control of a name is in the profile's text.".
+
+c:ID-4 a ans:Clause;
+    ans:clauseId "ID-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:MUST;
+    ans:text "Change. How keys are rotated, how long a key may live, and how a lost or stolen\n  key is replaced. Keys MUST have a stated lifetime. A blocked key MUST fail verification.\n  A profile MUST say who may add, replace or end a key of a name, and what shows a verifier that\n  they did. A signature with one of an agent's own signing keys MUST NOT be enough to add or\n  replace a key of that agent. A thief could otherwise bring in another key and outlast the end of\n  the stolen one. A profile MUST also state the longest time for which a verifier that has not\n  learned that a key has ended can go on using it, on every route by which the profile accepts a\n  key. A verifier that has learned of the end uses it from that moment, also when an older answer\n  that says otherwise has not expired (CORE-S-2).";
+    dcterms:references c:CORE-S-2;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:OwnListEntryShape, awp:RegisterEntryShape;
+    ans:proseOnlyBecause "The shapes have places for the end of an entry under pinned-key, which they don't require. That every key has a lifetime, how a key is replaced, and that a blocked key fails are only in the text.".
+
+c:ID-5 a ans:Clause;
+    ans:clauseId "ID-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:informative;
+    ans:text "Past signatures. Which key was valid when the verifier first received or recorded\n  the exact item. The verifier uses its own record of that instant and uses the current time\n  for a new item.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Which key was valid at an instant needs the verifier's own record.".
+
+c:ID-6 a ans:Clause;
+    ans:clauseId "ID-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:informative;
+    ans:text "Linkability. Whether the same name is seen by every party the holder deals with,\n  and whether per-relationship names are possible.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who can link two names is in the profile's text.".
+
+c:ID-7 a ans:Clause;
+    ans:clauseId "ID-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:informative;
+    ans:text "Who must be named. Whether a requester must be named at all.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a requester is named is in the profile's text.".
+
+c:ID-8 a ans:Clause;
+    ans:clauseId "ID-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:section "What an identity profile must define";
+    ans:level level:MUST;
+    ans:text "A requester with no name. A profile under which a requester is not named MUST\n  say what such a request may carry and what the receiver may conclude from it. A request\n  with no name has no key. The receiver MUST NOT take a name for the requester from the\n  carriage, such as a network address, for any decision except the rate limit of\n  CORE-E-12.";
+    dcterms:references c:CORE-E-12;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:public-request;
+    ans:proseOnlyBecause "The rule has the verdicts on a request that names no one. That the carriage never gives the requester a name, except for the rate limit, is only in the text.".

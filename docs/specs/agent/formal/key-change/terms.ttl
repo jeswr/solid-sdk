@@ -1,0 +1,71 @@
+# AUTHORED-BY Claude Opus 5.6
+# Terms for the case of an agent that changes its key. DRAFT, NOT PUBLISHED (MW-1).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:BindingRule a owl:Class ; vs:term_status "unstable" ; rdfs:label "Binding rule" ;
+    rdfs:comment "How a mandate is tied to its agent, so that a copy is useless to another agent (AU-3)." .
+ans:proposed a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Proposed" ;
+    rdfs:comment "True for the rule of version 0.2 of the profiles, which the registry does not describe yet. False for the rule of version 0.1." ;
+    rdfs:range xsd:boolean .
+
+ans:KeyEntry a owl:Class ; vs:term_status "unstable" ; rdfs:label "Key entry" ;
+    rdfs:comment "What an identity profile says: this identifier has this key in this period (ID-4). The start belongs to the period and the end does not." .
+ans:KeyView a owl:Class ; vs:term_status "unstable" ; rdfs:label "Key view" ;
+    rdfs:comment "What the evidence that a receiver uses for one decision says about keys: key entries and blocked keys." .
+ans:CaseMandate a owl:Class ; vs:term_status "unstable" ; rdfs:label "Mandate of a case" ;
+    rdfs:comment "The parts of a mandate that the case needs. It states both the agent's identifier and a key, so that both rules can read it." .
+ans:CaseStatus a owl:Class ; vs:term_status "unstable" ; rdfs:label "Status of a case" ;
+    rdfs:comment "What the authenticated status answer that a receiver uses for one decision says about the mandate." .
+ans:KeyCase a owl:Class ; vs:term_status "unstable" ; rdfs:label "Key case" ;
+    rdfs:comment "One message that rests on a mandate, what its receiver knows, and the result under each binding rule." .
+
+ans:keyName a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Key name" ;
+    rdfs:comment "A short name that stands for a key's thumbprint in a case." ; rdfs:range xsd:string .
+ans:keyOf a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Key of" ;
+    rdfs:comment "The identifier that the entry gives the key to." .
+ans:validFrom a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Valid from" ; rdfs:range xsd:dateTime .
+ans:validUntil a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Valid until" ; rdfs:range xsd:dateTime .
+ans:holdsEntry a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Holds entry" ; rdfs:range ans:KeyEntry .
+ans:blocksKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Blocks key" ;
+    rdfs:comment "The name of a key that verifies nothing for this receiver." ; rdfs:range xsd:string .
+
+ans:namesAgent a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names agent" ;
+    rdfs:comment "The identifier that a mandate names as its agent." .
+ans:namesKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names key" ;
+    rdfs:comment "The key that a mandate names for its agent. Only the published binding rule reads it." ; rdfs:range xsd:string .
+ans:isWithdrawn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Is withdrawn" ; rdfs:range xsd:boolean .
+
+ans:caseNumber a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Case number" ; rdfs:range xsd:integer .
+ans:sentAs a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Sent as" ;
+    rdfs:comment "The identifier that the message states as its sender." .
+ans:reallyFrom a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Really from" ;
+    rdfs:comment "Who made the signature. No receiver can read this." .
+ans:signedWithKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Signed with key" ; rdfs:range xsd:string .
+ans:sentAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Sent at" ; rdfs:range xsd:dateTime .
+ans:receivedAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Received at" ;
+    rdfs:comment "When the receiver first received it. The key is judged at this time (ID-5)." ; rdfs:range xsd:dateTime .
+ans:resumedAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Resumed at" ;
+    rdfs:comment "When a held message was taken up again. Every check then runs again." ; rdfs:range xsd:dateTime .
+ans:decidedAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Decided at" ; rdfs:range xsd:dateTime .
+ans:showsMandate a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Shows mandate" ; rdfs:range ans:CaseMandate .
+ans:underView a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Under view" ; rdfs:range ans:KeyView .
+ans:keysAskedAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Keys asked at" ;
+    rdfs:comment "When the receiver got the answer about keys that it uses." ; rdfs:range xsd:dateTime .
+ans:keysUsableUntil a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Keys usable until" ;
+    rdfs:comment "The end of the time for which that answer may be used. The end is not included." ; rdfs:range xsd:dateTime .
+ans:replacedAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Replaced at" ;
+    rdfs:comment "From this time on, the identity source gives another answer." ; rdfs:range xsd:dateTime .
+ans:statusMadeAt a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Status made at" ;
+    rdfs:comment "When the status answer in use was made (AU-7a)." ; rdfs:range xsd:dateTime .
+ans:underStatus a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Under status" ; rdfs:range ans:CaseStatus .
+ans:publishedResult a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Published result" ;
+    rdfs:comment "The reason code of the first check that fails under the published rule, or authority-valid.".
+ans:proposedResult a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Proposed result" ;
+    rdfs:comment "The same under the proposed rule.".
+ans:relatedTheorem a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Related theorem" ;
+    rdfs:comment "The name of a theorem in lean/Answerable/KeyChange.lean about the same situation. It does not take its values from the case." ; rdfs:range xsd:string .

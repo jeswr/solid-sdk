@@ -1,0 +1,47 @@
+# AUTHORED-BY Claude Opus 5.6
+# The figure of the mortgage application, for the article.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix m: <https://answerableagents.org/ns/flow/mortgage/> .
+
+<https://answerableagents.org/ns/figure/mortgage-application> a ans:Figure ;
+    rdfs:label "How one signed mortgage application fits together" ;
+    ans:caption "Sam's agent puts documents from Sam and from Sam's bank into one message and signs it. The lender can check each document against the key of whoever signed it. Each fact has its own source, and this message needs one from the bank. Hiding the limits is a proposal: it needs a mandate credential with selective disclosure, which the specification only sketches." ;
+    ans:drawsFlow <https://answerableagents.org/ns/flow/mortgage> ; ans:drawsMessage m:apply ;
+    ans:demonstrates c:CORE-M-1, c:CORE-M-5, c:CORE-M-6, c:AU-1, c:AU-2, c:TF-4, c:TF-5 ;
+    ans:height 628 ;
+    ans:depicts (
+        [ a ans:Depiction ; ans:depictionOf m:sam ; ans:atX 84 ; ans:atY 30 ; ans:icon "user-round" ; ans:color "blue" ; ans:identifierText "did:web:sam.example" ]
+        [ a ans:Depiction ; ans:depictionOf m:sams-key ; ans:atX 298 ; ans:atY 30 ]
+        [ a ans:Depiction ; ans:depictionOf m:mandate ; ans:atX 223 ; ans:atY 176 ; ans:boxWidth 184 ; rdfs:label "Mandate" ; ans:words "Borrow up to $400,000,\nat no more than 5.5%.\nShare the balance, for\nthis mortgage only." ]
+        [ a ans:Depiction ; ans:depictionOf m:identity-provider ; ans:atX 54 ; ans:atY 192 ; ans:icon "shield-user" ; ans:color "magenta" ; ans:note "identity check" ]
+        [ a ans:Depiction ; ans:depictionOf m:sams-agent ; ans:atX 92 ; ans:atY 410 ; ans:color "purple" ; ans:identifierText "did:web:agent.example" ]
+        [ a ans:Depiction ; ans:depictionOf m:agents-key ; ans:atX 226 ; ans:atY 410 ; rdfs:label "Its key" ]
+        [ a ans:Depiction ; ans:depictionOf m:fibo ; ans:atX 387 ; ans:atY 30 ; rdfs:label "Domain ontology" ; ans:note "such as FIBO" ; ans:nameBeside true ]
+        [ a ans:Depiction ; ans:depictionOf m:apply ; ans:atX 438 ; ans:atY 270 ; ans:boxWidth 206 ; rdfs:label "Application" ;
+            ans:partText [ ans:messagePart part:header ; ans:words "From Sam's agent, for Sam" ],
+                [ ans:messagePart part:authority ; ans:words "Mandate, limits hidden" ],
+                [ ans:messagePart part:content ; ans:words "Apply to borrow $380,000" ],
+                [ ans:messagePart part:evidence ; ans:words "Chase's signed statement" ],
+                [ ans:messagePart part:terms ; ans:words "For this mortgage only" ],
+                [ ans:messagePart part:provenance ; ans:words "Chase, as of Oct 31, 2026" ] ]
+        [ a ans:Depiction ; ans:depictionOf m:lender ; ans:atX 438 ; ans:atY 540 ; ans:icon "building-2" ; ans:color "teal" ; ans:identifierText "NMLS ID 3030" ]
+        [ a ans:Depiction ; ans:depictionOf m:lender-register ; ans:atX 240 ; ans:atY 540 ; ans:icon "clipboard-list" ; ans:note "US mortgage register" ]
+        [ a ans:Depiction ; ans:depictionOf m:lei-root ; ans:atX 734 ; ans:atY 30 ; ans:icon "globe" ; ans:color "green" ; ans:note "keeps the LEI list" ]
+        [ a ans:Depiction ; ans:depictionOf m:lei-issuer ; ans:atX 622 ; ans:atY 30 ; ans:icon "badge-check" ; ans:color "green" ; ans:note "vLEI issuer" ]
+        [ a ans:Depiction ; ans:depictionOf m:credential ; ans:atX 674 ; ans:atY 154 ; ans:boxWidth 184 ; ans:words "Chase has this LEI\nand controls this key" ]
+        [ a ans:Depiction ; ans:depictionOf m:bank ; ans:atX 674 ; ans:atY 240 ; ans:color "orange" ; ans:identifierText "LEI 7H6GLXDRUGQFU57RNE97" ]
+        [ a ans:Depiction ; ans:depictionOf m:banks-key ; ans:atX 674 ; ans:atY 350 ]
+        [ a ans:Depiction ; ans:depictionOf m:balance ; ans:atX 674 ; ans:atY 438 ; ans:boxWidth 190 ; ans:words "Chase attests that Sam\nhad $90,000 on\nOct 31, 2026" ]
+        [ a ans:Depiction ; ans:depictionOf m:bank-register ; ans:atX 674 ; ans:atY 540 ; ans:icon "library-big" ; ans:note "US register of insured banks" ]
+    ) ;
+    ans:wording [ a ans:Wording ; ans:ofFact ans:canBeIssuedBy ; ans:arrowFrom m:sam ; ans:arrowTo m:identity-provider ; ans:words "or passes\na face\ncheck" ],
+        [ a ans:Wording ; ans:ofFact ans:citesNumberIn ; ans:arrowFrom m:lei-root ; ans:arrowTo m:bank-register ; ans:words "LEI record\ncites FDIC\nnumber 628" ],
+        [ a ans:Wording ; ans:ofFact ans:key ; ans:arrowFrom m:sam ; ans:arrowTo m:sams-key ; ans:words "PIN or fingerprint\nunlocks" ],
+        [ a ans:Wording ; ans:ofFact ans:answerLists ; ans:arrowFrom m:lender-register ; ans:arrowTo m:lender ; ans:words "lists as a lender" ],
+        [ a ans:Wording ; ans:ofFact ans:identifies ; ans:arrowFrom m:credential ; ans:arrowTo m:bank ; ans:words "" ] ;
+    ans:leavesOut [ a ans:Omission ; ans:ofFact ans:givesKey ; ans:arrowFrom m:credential ; ans:arrowTo m:banks-key ],
+        [ a ans:Omission ; ans:ofFact ans:refersTo ; ans:arrowFrom m:balance ; ans:arrowTo m:sam ],
+        [ a ans:Omission ; ans:ofFact ans:register ; ans:arrowFrom m:lenders-agent ; ans:arrowTo m:lei-root ] .

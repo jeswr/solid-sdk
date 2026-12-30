@@ -1,0 +1,26 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../15-authenticity.md state. DRAFT, NOT PUBLISHED: the terms are
+# those of ../answerable-decision-semantics.ttl. Conditions that need facts a trace does
+# not carry are stated in rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+under:unsigned-kinds a ans:Applicability; rdfs:label "Kinds that may travel without a proof";
+    ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
+    rdfs:comment "Every configuration, with the kinds it lists as able to travel without a proof. The basis is the current text: CORE-E-1a applies to every version, and BL-14 says that public-read/0.1 lists describe and invoke and that baseline/0.1 lists none. entry-email/0.1 states no list, so it lists none. The texts pinned for the three do not have the rule. The registry version that public-read/0.1 pins has no code unsigned-public-request, so the recording rule of CORE-E-1a cannot be met under it.".
+
+rule:unlisted-unsigned a ans:CheckRule; ans:appliesUnder under:unsigned-kinds; vs:term_status "unstable";
+    ans:atCheck check:integrity;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:unsigned-not-allowed;
+    rdfs:comment "A readable message whose header is complete and that carries no proof, where either its kind is unlisted or it names or carries what CORE-M-13 forbids (AY-8). A message that cannot be read, or whose header lacks a field of CORE-M-2 or CORE-M-3, fails before this with the code for that failure. This comes before the audience, the time window and a changed replay (CORE-E-1a, rule:public-request-integrity).".
