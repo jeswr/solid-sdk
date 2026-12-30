@@ -2053,28 +2053,20 @@ describe("outbound trust roots", () => {
       expect(await f.agent.submitTrustDecision(id, yes)).toMatchObject({ admitted: true });
     });
 
-    it("binds the signed document of a question that an earlier version saved", async () => {
+    it("does not open a state with a question from an earlier version", async () => {
       const f = await held();
-      await f.agent.receive(await f.document(f.world.key("new"), { number: 2 }));
       const state = f.store.load();
       const earlier = Object.fromEntries(
         Object.entries(state.trustHolds).map(([id, { about: _, ...hold }]) => [id, hold]),
       );
-      f.store.save({ ...state, trustHolds: earlier, seen: {} });
-      const agent = await f.make();
-      expect(Object.values(state.seen).filter((entry) => entry.documentDigest)).toHaveLength(1);
-      expect(agent["state"].seen).toEqual(state.seen);
-      f.world.pass(1);
-      await agent.stop(await instruct(f, "stop", 1));
-      const asked = f.rows("trust-requested")[0];
-      expect(f.rows("question-dropped")).toMatchObject([
-        { rule: asked?.rule, configuration: CONFIG_ED25519 },
-        { rule: asked?.rule, configuration: CONFIG_ED25519 },
-      ]);
-      expect(Object.values(f.store.load().seen)).toMatchObject([
-        { disposition: "approval-dropped" },
-        { disposition: "approval-dropped" },
-      ]);
+      f.store.save({ ...state, trustHolds: earlier });
+      const before = f.store.load();
+      const rows = f.ledger.entries().length;
+      const save = vi.spyOn(f.store, "save");
+      await expect(f.make()).rejects.toThrow("Stop the agent with that version first");
+      expect(save).not.toHaveBeenCalled();
+      expect(f.store.load()).toEqual(before);
+      expect(f.ledger.entries()).toHaveLength(rows);
     });
 
     it.each([
@@ -2123,31 +2115,206 @@ describe("outbound trust roots", () => {
         back.mockRestore();
         const closing = () =>
           rowsOf(open(), "gate-decision").filter(
-            ({ actionDigest }) => actionDigest === f.hold.digest,
+            ({ messageId, outcome }) => messageId === f.hold.message.id && outcome === "refuse",
           );
         expect(closing()).toHaveLength(1);
         expect(rowsOf(open(), "question-dropped")).toEqual([]);
         expect(Object.keys(f.store.load().trustHolds)).toEqual([f.id]);
         let next = agent;
         if (process === "restarted") {
-          // An earlier version could save the head with the decision and keep the question. Its end is
-          // then written again as a whole, and nothing in the record decides what is left out.
-          f.store.save({ ...f.store.load(), ledgerAuditHead: ledger.head() });
           next = await f.make({ ledger: open() });
         } else vi.mocked(ledger.append).mockImplementation(append);
         f.world.pass(1);
         await next.stop(stop);
-        const tries = process === "restarted" ? 2 : 1;
         const reason = seconds === 1 ? "stopped-by-principal" : "approval-denied";
-        expect(closing().map((row) => [row.outcome, row.reason])).toEqual(
-          Array(tries).fill(["refuse", reason]),
-        );
+        expect(closing().map((row) => [row.outcome, row.reason])).toEqual([["refuse", reason]]);
         expect(rowsOf(open(), "question-dropped")).toMatchObject([
           { reason: seconds === 1 ? "stopped-by-principal" : "expired" },
         ]);
-        expect(rowsOf(open(), "approval")).toHaveLength(seconds === 1 ? 0 : tries);
+        expect(rowsOf(open(), "approval")).toHaveLength(seconds === 1 ? 0 : 1);
         expect(f.store.load().trustHolds).toEqual({});
       });
+    });
+
+    it.each([
+      ["a stop", 1],
+      ["the end of their time", 3601],
+    ])("ends every question once when the write breaks after the first (%s)", async (_, seconds) => {
+      const f = await held();
+      for (const number of [2, 3])
+        await f.agent.receive(await f.sign([], f.world.key("new"), robin, { number }));
+      const ids = Object.keys(f.store.load().trustHolds);
+      expect(ids).toHaveLength(3);
+      await onFile(f, async (open) => {
+        const ledger = open();
+        const agent = await f.make({ ledger });
+        const append = ledger.append.bind(ledger);
+        let closed = 0;
+        vi.spyOn(ledger, "append").mockImplementation((record, ...rest) => {
+          if (closed) throw new Error("disk full");
+          const entry = append(record, ...rest);
+          if (record.type === "question-dropped") closed++;
+          return entry;
+        });
+        vi.spyOn(ledger, "takeBack").mockImplementation(() => {});
+        f.world.pass(seconds);
+        const stop = await instruct(f, "stop", 1);
+        await agent.stop(stop).catch(() => {});
+        expect(closed).toBe(1);
+        expect(Object.keys(f.store.load().trustHolds)).toEqual(ids);
+        const next = await f.make({ ledger: open() });
+        await next.stop(stop);
+        const reason = seconds === 1 ? "stopped-by-principal" : "expired";
+        expect(rowsOf(open(), "question-dropped").map((row) => row.reason)).toEqual(
+          ids.map(() => reason),
+        );
+        const refused = rowsOf(open(), "gate-decision").filter((row) => row.outcome === "refuse");
+        expect(new Set(refused.map(({ messageId }) => messageId)).size).toBe(3);
+        expect(refused).toHaveLength(3);
+        expect(f.store.load().trustHolds).toEqual({});
+      });
+    });
+
+    it("says that a stop was applied when the first write of that row did not reach the disk", async () => {
+      const f = await held();
+      await onFile(f, async (open) => {
+        const ledger = open();
+        const agent = await f.make({ ledger });
+        const append = ledger.append.bind(ledger);
+        let failed = false;
+        vi.spyOn(ledger, "append").mockImplementation((record, ...rest) => {
+          if (failed || record.type !== "principal-instruction") return append(record, ...rest);
+          failed = true;
+          const sync = vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
+            throw new Error("disk error");
+          });
+          syncBuiltinESMExports();
+          try {
+            return append(record, ...rest);
+          } finally {
+            sync.mockRestore();
+            syncBuiltinESMExports();
+          }
+        });
+        f.world.pass(1);
+        const stop = await instruct(f, "stop", 1);
+        await agent.stop(stop).catch(() => {});
+        expect(failed).toBe(true);
+        await agent.stop(stop);
+        expect(rowsOf(open(), "principal-instruction")).toMatchObject([
+          { action: "stop", outcome: "applied" },
+        ]);
+        expect(rowsOf(open(), "question-dropped")).toHaveLength(1);
+      });
+    });
+
+    it("ends the question when its answer comes late as an approval of an action", async () => {
+      const f = await held();
+      const yes = await f.answer("approve");
+      f.world.pass(3601);
+      expect((await f.agent.submitApproval(yes)).disposition).toBe("rejected");
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "expired" }]);
+      expect(f.store.load().trustHolds).toEqual({});
+      expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
+    });
+
+    it.each([
+      ["is still unknown", false],
+      ["is established by then", true],
+    ])("judges no message while the agent is stopped when its sender %s", async (_, established) => {
+      const f = await held();
+      f.world.pass(1);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      const { seen } = f.store.load();
+      if (established) f.world.set({ continuity: [] });
+      const other = await f.sign([], f.world.key("new"), robin, { number: 2 });
+      const agent = await f.make();
+      for (const wire of [f.wire, other])
+        expect(await agent.receive(wire)).toMatchObject({
+          disposition: "rejected",
+          reason: "stopped-by-principal",
+        });
+      expect(agent.pendingTrustRequests()).toEqual({});
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      expect(f.store.load().seen).toEqual(seen);
+      await agent.resume(await instruct(f, "resume", 2));
+      for (const wire of [f.wire, other])
+        expect(await agent.receive(wire)).toMatchObject(
+          established ? { admitted: true } : { disposition: "pending-approval" },
+        );
+    });
+
+    it("ends a question at the time of the stop when a resume comes first", async () => {
+      const f = await held();
+      const resume = await instruct(f, "resume", 2);
+      const stop = await instruct(f, "stop", 1);
+      const agent = await f.make();
+      const lookup = pausedLookup(f);
+      const copy = agent.receive(f.wire);
+      const both = await lookup.during(async () => {
+        f.world.pass(1);
+        const results = [agent.resume(resume), agent.stop(stop)];
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        f.world.pass(3601);
+        return results;
+      });
+      await copy;
+      await Promise.all(await both());
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "stopped-by-principal" }]);
+      expect(f.rows("approval")).toEqual([]);
+      expect(agent.principalControl()).toMatchObject({ stopped: false });
+    });
+
+    it.each([
+      "deny",
+      "approve",
+    ] as const)("takes what a question was about from the question after a %s", async (decision) => {
+      const f = await held();
+      const entries = f.ledger.entries.bind(f.ledger);
+      const [last] = entries().slice(-1);
+      const row = {
+        type: "trust-requested",
+        producer: "core",
+        digest: f.hold.digest,
+        requestId: f.id,
+        actionDigest: f.hold.digest,
+        messageId: "urn:msg:unrelated",
+        messageDigest: digestOf(f.hold.message),
+        digestBasis: "message-object",
+        rule: "urn:rule:unrelated",
+        configuration: "urn:configuration:unrelated",
+      };
+      vi.spyOn(f.ledger, "entries").mockImplementation(() =>
+        entries().flatMap((entry) =>
+          entry.seq === last?.seq ? [entry, { ...entry, record: row }] : [entry],
+        ),
+      );
+      // The key that the yes names isn't the sender's any more.
+      if (decision === "approve")
+        await f.world.web.publish(WEB.robin, [
+          { key: f.world.key("robin"), for: "assertionMethod" },
+          { key: f.world.key("other"), for: "authentication" },
+        ]);
+      const result = await f.agent.submitTrustDecision(f.id, await f.answer(decision));
+      vi.mocked(f.ledger.entries).mockRestore();
+      const [question] = f.rows("trust-requested");
+      const about = {
+        messageId: f.hold.message.id,
+        messageDigest: digestOf(f.hold.message),
+        configuration: CONFIG_ED25519,
+      };
+      if (decision === "deny")
+        expect(f.rows("gate-decision").at(-1)).toMatchObject({ ...about, outcome: "refuse" });
+      const type = decision === "deny" ? "approval" : "approval-refused";
+      expect(question?.rule).toBeDefined();
+      expect(f.rows(type)).toMatchObject([
+        {
+          ...about,
+          actionDigest: f.hold.digest,
+          rule: question?.rule,
+          reason: decision === "deny" ? "approval-denied" : result.reason,
+        },
+      ]);
     });
 
     it.each([

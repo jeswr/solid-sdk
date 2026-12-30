@@ -808,8 +808,7 @@ describe("retained issuer answers", () => {
     else {
       expect(result).toMatchObject({ disposition: "rejected", reason: "evidence-missing" });
       expect(f.onInvoke).toHaveBeenCalledTimes(1);
-      if (status === "expired")
-        expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+      expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
     }
   });
 
@@ -3261,6 +3260,9 @@ describe("inbound trust roots", () => {
     expect(known).toContainEqual(["issuer", world.key("bank").kid]);
     expect(known.filter(([role]) => role === "actor")).toEqual([["actor", old.kid]]);
     expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+    const rows = f.ledger.entries().map(({ record }) => record);
+    const reason = rows.findLast(({ type }) => type === "gate-decision")?.reason;
+    expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject([{ reason }]);
     expect(gateRunProblems(f.events())).toEqual([]);
   });
 
