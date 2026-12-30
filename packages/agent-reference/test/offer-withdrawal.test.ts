@@ -1634,11 +1634,11 @@ it.each([
   await f.b.transmit(transmitRequest(change), io);
   expect(send).toHaveBeenCalledTimes(1);
   const engine = f.b as unknown as {
-    approvalAtSend(...args: unknown[]): (() => boolean) | undefined;
+    approvalAtSend(...args: unknown[]): { current: () => boolean; actors: null } | undefined;
     state: { conversations: Record<string, { peerAcknowledgedAgreement?: string }> };
   };
   vi.spyOn(engine, "approvalAtSend").mockImplementation(() => {
-    if (event === "approval") return () => false;
+    if (event === "approval") return { current: () => false, actors: null };
     const conversation = required(engine.state.conversations[change.conversation]);
     const agreement = (change.message as Message<"accept">).body.agreement;
     engine.state.conversations[change.conversation] = {
