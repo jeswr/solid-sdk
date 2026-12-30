@@ -304,6 +304,10 @@ An acceptance without its final answer, and a final answer that was not delivere
 again when the adapter checks for answers, with the same growing pause as below, until the
 engine no longer lists them.
 
+The adapter's own answer to an acceptance can wait as well, because its recipient is blocked or
+because sealing it failed. The same check makes and sends it when that has passed, and refuses an
+acceptance whose question to the principal has expired.
+
 One case is not covered: when the process stops after an offer is saved and before it is sent,
 the offer is not sent after the restart. No agreement depends on it yet, so make it again.
 
