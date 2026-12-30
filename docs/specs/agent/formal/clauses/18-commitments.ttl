@@ -1,0 +1,170 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:CM-1 a ans:Clause;
+    ans:clauseId "CM-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:MUST;
+    ans:text "What is not a commitment. Which message kinds never bind. A description, a\n  product record and an indicative quote MUST be marked as not binding, and a receiver MUST\n  NOT treat them as offers.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The mark on a description, a product record or a quote is a term in its content that no published shape names.".
+
+c:CM-2 a ans:Clause;
+    ans:clauseId "CM-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "The offer. What an offer contains: the terms in full, who makes it, to whom, and\n  until when it can be accepted.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MessageShape, awp:ProposeBodyShape;
+    ans:proseOnlyBecause "The shapes require the terms, their digest, the sender, the audience and an expiry. That the terms are complete is a judgement.".
+
+c:CM-3 a ans:Clause;
+    ans:clauseId "CM-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "The terms digest. How the exact terms are identified, so that both sides can be\n  shown to have agreed to the same thing (CORE-M-7).";
+    dcterms:references c:CORE-M-7;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptBodyShape, awp:ProposeBodyShape;
+    ans:proseOnlyBecause "The shapes require a digest in the offer and in the acceptance. That both are the digest of the same exact terms has to be computed.".
+
+c:CM-4 a ans:Clause;
+    ans:clauseId "CM-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "The acceptance. How acceptance refers to the offer, who can accept, and what\n  authority the acceptance carries with it. Acceptance of terms that differ from the offer\n  in any way is a new offer.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptBodyShape;
+    ans:proseOnlyBecause "The shape requires the offer and the digest of its terms. Who may accept, and with what authority, depends on the mandate.".
+
+c:CM-5 a ans:Clause;
+    ans:clauseId "CM-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "Approval. Which commitments need approval and which need the principal's own\n  approval. How approval is bound to the terms digest (CORE-OUT-7). The mandate identifies\n  the authorized approver.";
+    dcterms:references c:CORE-OUT-7;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:approval, rule:limits;
+    ans:proseOnlyBecause "The rule binds an approval to the exact action by digest. Which commitments need one, and whose, is in the mandate and the profile.".
+
+c:CM-6 a ans:Clause;
+    ans:clauseId "CM-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "When it takes effect. The moment from which both are bound, and what each side\n  must hold at that moment.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The moment both sides are bound depends on what each holds, which no single trace shows.".
+
+c:CM-7 a ans:Clause;
+    ans:clauseId "CM-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "Change and withdrawal. How an offer is withdrawn before acceptance, how an\n  agreement is changed or ended afterwards, and how that is recorded. Any cooling-off right\n  the law gives is stated in the terms.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy ans:AgreementEndedShape, awp:AgreementChangeShape, awp:OfferWithdrawnRecordShape;
+    ans:proseOnlyBecause "The shapes give the records of a withdrawal, a change and an end. When each takes effect is defined by the profile, and a cooling-off right is part of the terms.".
+
+c:CM-8 a ans:Clause;
+    ans:clauseId "CM-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "Performance. How steps taken under the agreement refer to it, and how completion\n  is acknowledged.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:ReceiptBodyShape;
+    ans:proseOnlyBecause "The shape gives the form of an acknowledgement. The reference from a step to its agreement is defined by the profile.".
+
+c:CM-9 a ans:Clause;
+    ans:clauseId "CM-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "What a commitments profile must define";
+    ans:level level:informative;
+    ans:text "Who is bound. That the agent binds its principal within its mandate and only\n  within it. An acceptance outside the mandate does not bind the principal, and the\n  accountability layer says who answers for it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether an acceptance binds the principal depends on the mandate and on who answers for an act outside it.".
+
+c:CM-10 a ans:Clause;
+    ans:clauseId "CM-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "Payment";
+    ans:level level:informative;
+    ans:text "Nothing is paid without an agreement. The order to pay names an agreement the\n  agent holds, with both proofs verified, in effect and not past its time\n  (`no-agreement`, `expired`). A sentence in a message is not an agreement, however it is\n  worded.";
+    dcterms:references reason:expired, reason:no-agreement;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:payment-agreement, awp:PayActionShape;
+    ans:proseOnlyBecause "The rule gives the reasons and the shape requires an agreement in the order. That both proofs are verified and the agreement is in effect needs the agreement.".
+
+c:CM-11 a ans:Clause;
+    ans:clauseId "CM-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "Payment";
+    ans:level level:informative;
+    ans:text "The amount and the payee are the agreement's. The amount and currency equal\n  what the agreement says is due (`amount-differs`). The payee is the party the agreement\n  names (`payee-differs`), and the account or address paid is bound to that party by a\n  source the agent accepts for that (`source-not-authoritative`). An account taken from an\n  invoice, an email or a web page is never enough.";
+    dcterms:references reason:amount-differs, reason:payee-differs, reason:source-not-authoritative;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:payment-account, rule:payment-amount, rule:payment-payee, awp:PayActionShape;
+    ans:proseOnlyBecause "The amounts, the parties and the source of the account have to be compared with the agreement, which a trace does not carry.".
+
+c:CM-12 a ans:Clause;
+    ans:clauseId "CM-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "Payment";
+    ans:level level:informative;
+    ans:text "Within the mandate, and approved where it says so. The mandate permits paying\n  for this purpose, within its limit for one payment and its limit for a period\n  (`not-authorised`, `limit-exceeded`). Where it requires approval, the person approves\n  these terms: the request is built by the gate from the agreement and names the service,\n  the payee as established by lookup, the amount and the limit that applies. The approval\n  is bound to the terms digest and to the order.";
+    dcterms:references reason:limit-exceeded, reason:not-authorised;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:approval, rule:payment-limit, rule:payment-mandate;
+    ans:proseOnlyBecause "The limits and the earlier payments of a period are in the mandate and the agent's state. How the request for approval is built is not in a trace.".
+
+c:CM-13 a ans:Clause;
+    ans:clauseId "CM-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "Payment";
+    ans:level level:informative;
+    ans:text "Once. An amount due is ordered once. The order carries a key derived from\n  the terms digest and the instalment, and a second order with the same key is refused\n  (`replay-conflict`).";
+    dcterms:references reason:replay-conflict;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:payment-once, awp:PayActionShape;
+    ans:proseOnlyBecause "The rule gives the reason and the shape requires the key. That the key is derived from the terms digest and the instalment has to be computed.".
+
+c:CM-14 a ans:Clause;
+    ans:clauseId "CM-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "Payment";
+    ans:level level:informative;
+    ans:text "What leaves can pay this and nothing else. The instruction that leaves the\n  gate is usable for this payee, this amount and this currency, until a stated time. The\n  part of the agent that thinks never holds anything that can pay.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:PayActionShape;
+    ans:proseOnlyBecause "The shape requires a payee, an amount and an expiry. That nothing else can be paid with the instruction, and that the core never holds one that can pay, are properties of the implementation.".
+
+c:CM-15 a ans:Clause;
+    ans:clauseId "CM-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/commitments/0.6>;
+    ans:section "Payment";
+    ans:level level:MUST;
+    ans:text "The receipt is evidence. The payment provider's confirmation is a statement\n  admitted through the inbound checks, with the provider as its source. It must name the\n  same agreement, payee, amount and currency as the order (`receipt-mismatch`), and it is\n  recorded beside the agreement.\n  Where no provider signs a confirmation, a settlement profile MAY define a receipt in two\n  parts, and its text MUST then say what each part contains, how the two are matched with the\n  order and when the second part is final enough to accept. The parts are:\n  1. *Which agreement was settled.* A statement signed by the payee, or by an agent with\n     authority to act for the payee, admitted through the inbound checks. It names the\n     agreement, the order, the payee, the amount, the currency and the one transfer it is about.\n  2. *That the transfer happened.* Evidence of that transfer from the system that carried it\n     out, such as the record of a chain. The payer's agent obtains it itself, from a source it\n     accepts for that system (`source-not-authoritative` otherwise), and never from the payee's\n     statement.\n  Neither part is a receipt alone. The payee's word does not show that money moved, and the\n  system's record does not say what a transfer was for. Until both are held and both agree with\n  the order and with each other, the payment is not complete, and the agent MUST NOT treat it\n  as complete or order it again (CM-13). It may order it again only when the profile says what\n  evidence shows that the transfer can no longer happen, and the agent holds that evidence.\n  Parts that disagree give `receipt-mismatch`. Both parts are recorded beside the agreement.";
+    dcterms:references c:CM-13, reason:receipt-mismatch, reason:source-not-authoritative;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:payment-receipt, rule:payment-transfer-source, awp:PaymentReceiptShape;
+    ans:proseOnlyBecause "The shape covers a confirmation signed by a provider. The two parts of a receipt are defined by each settlement profile, and when the second is final is not in the graph.".
