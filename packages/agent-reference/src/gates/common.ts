@@ -581,12 +581,6 @@ export class GateMemory {
 }
 
 export interface GateContext {
-  /**
-   * Runs the `conversation` check under every configuration. Without it, the check runs only
-   * under a configuration that fixes version 0.2 of the list of checks.
-   */
-  readonly conversationCheck?: boolean;
-
   /** Opt in to check-time trust roots for this gate. */
   readonly trustRoots?: import("../trust/roots/inbound.js").InboundRoots;
   /** Current verified mandate for a peer, supplied by its authority resolver. */
@@ -1021,11 +1015,7 @@ export function hasConversationCheck(ctx: GateContext | undefined, wireId: strin
   const own = ctx?.configuration;
   const configuration =
     ctx?.configurations?.[wireId] ?? (own?.pilotConfiguration === wireId ? own : undefined);
-  return (
-    ctx?.conversationCheck ||
-    configuration?.vocabularies?.includes(CHECKS_WITH_CONVERSATION) ||
-    false
-  );
+  return configuration?.vocabularies?.includes(CHECKS_WITH_CONVERSATION) ?? false;
 }
 
 export function refsFor(

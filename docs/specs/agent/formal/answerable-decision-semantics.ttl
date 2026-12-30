@@ -493,6 +493,7 @@ r:protocol-violation ans:appliesToCheck check:conversation .
 r:conversation-closed ans:appliesToCheck check:conversation .
 r:unsupported-operation ans:appliesToCheck check:conversation .
 r:terms-digest-mismatch ans:appliesToCheck check:conversation .
+r:no-agreement ans:appliesToCheck check:conversation .
 # The commitments profile gives this code to an acceptance after the offer's time (section 5.2).
 r:expired ans:appliesToCheck check:conversation .
 r:unsupported-term ans:appliesToCheck check:terms, check:fitness .

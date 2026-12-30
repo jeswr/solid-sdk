@@ -55,6 +55,7 @@ import { LookupNotMade } from "../src/trust/roots/dereference.js";
 import { InboundRootResolver } from "../src/trust/roots/inbound.js";
 import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { RecordedMessageRestore } from "../src/wire/recorded-message.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 import { deferred } from "./helpers/deferred.js";
 import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
@@ -3829,6 +3830,7 @@ describe("inbound trust roots", () => {
     ["mandate status answers", "another form of authority"],
     ["signed-offer-acceptance 0.2", "signed-offer-acceptance 0.2"],
     ["usage-control 0.2", "usage-control 0.2"],
+    ["checks 0.2", "version 0.2 of the list of checks"],
   ])("creates no agent with trust roots and %s, and writes nothing", async (which, message) => {
     const layer = which === "usage-control 0.2" ? "usage-control" : "commitments";
     const world = await TrustWorld.create();
@@ -3838,7 +3840,14 @@ describe("inbound trust roots", () => {
       gates,
       which === "mandate status answers"
         ? { mandateStatusAnswers: { resolver: new LocalDocumentResolver({}) } }
-        : { configurations: { [CONFIG_ED25519]: { ...BASELINE, versions: { [layer]: "0.2" } } } },
+        : {
+            configurations: {
+              [CONFIG_ED25519]:
+                which === "checks 0.2"
+                  ? fixingChecks("0.2")
+                  : { ...BASELINE, versions: { [layer]: "0.2" } },
+            },
+          },
     );
     const store = new MemoryStateStore();
     const ledger = new MemoryLedger();

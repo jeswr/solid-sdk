@@ -12,6 +12,7 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import type { EffectAdapter, HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { craftSigned, mandateOf, newIssuer, signClaim } from "../src/scenarios/common.js";
 import { BASELINE } from "../src/suites/baseline.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 import {
   controlsFixture,
   operation,
@@ -193,9 +194,13 @@ it.each(
   const acceptance = kind.startsWith("acceptance receipt");
   const wrongPrincipal = kind === "acceptance receipt from another principal";
   const gates = {
-    ...(acceptance && { configuration: { ...BASELINE, versions: { commitments: "0.2" } } }),
-    // Decision Semantics 5.2: with this check the replies stay the same.
-    ...(early && { conversationCheck: true }),
+    ...((acceptance || early) && {
+      configuration: fixingChecks(early ? "0.2" : "0.1", {
+        ...BASELINE,
+        ...(acceptance && { versions: { commitments: "0.2" } }),
+      }),
+    }),
+    // Decision Semantics 5.2: with the conversation check the replies stay the same.
   };
   const {
     f,

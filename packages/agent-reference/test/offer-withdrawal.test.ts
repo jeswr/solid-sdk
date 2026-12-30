@@ -68,6 +68,7 @@ import {
 import { readDocument } from "../src/wire/document.js";
 import { withPaymentOffer } from "../src/wire/payment.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
 const offeror = { name: "offeror", actor: "urn:agent:offeror", party: "urn:party:offeror" };
@@ -4043,6 +4044,12 @@ it("T12 early steps consume the verified sender's rate budget", async () => {
   expect(required(f.stores.get(offeree.name)).store.load().seen[step.id]).toBeUndefined();
 });
 
+/** From here on this runtime fixes version 0.2 of the list of checks. */
+const useConversationCheck = (runtime: AgentRuntime) => {
+  const gates = required(runtime["options"].gates);
+  Object.assign(gates, { configuration: fixingChecks("0.2", gates.configuration) });
+};
+
 it("does not take an exchange that waits for its receipt as ended, however long it takes", async () => {
   const f = await pair();
   const change = await f.change();
@@ -4051,7 +4058,7 @@ it("does not take an exchange that waits for its receipt as ended, however long 
     (await f.a.invokeUnderAgreement({ conversation: change.conversation, operation, input: {} }))
       .outbound[0],
   );
-  Object.assign(f.b["options"].gates!, { conversationCheck: true });
+  useConversationCheck(f.b);
   for (const handler of f.b["handlers"].values())
     Object.assign(handler, { onInvoke: () => ({ type: "none" }) });
   Object.defineProperty(f.b, "limits", { value: { ...DEFAULT_LIMITS, conversationTtlMs: 1 } });
@@ -4075,7 +4082,7 @@ it.each([
   const { conversation } = change;
   const receipt = required((await f.a.receive(change.wire)).outbound[0]);
   expect((await f.step(conversation)).disposition).toBe("pending-agreement");
-  Object.assign(f.b["options"].gates!, { conversationCheck });
+  if (conversationCheck) useConversationCheck(f.b);
   Object.defineProperty(f.b, "limits", { value: { ...DEFAULT_LIMITS, conversationTtlMs: 1 } });
   f.advance(1000);
   const {
@@ -4592,7 +4599,10 @@ it("converges across loss, replay, late and reordered delivery and restart for a
   b.close();
 });
 
-it("answers an acceptance first received after the closed offer was compacted", async () => {
+it.each([
+  "without",
+  "with",
+])("answers an acceptance first received after the closed offer was compacted, %s the conversation check", async (check) => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
   await f.a.markHandedOff([f.offer.id]);
@@ -4601,6 +4611,7 @@ it("answers an acceptance first received after the closed offer was compacted", 
   expect(f.a.conversation(f.conversation)).toBeUndefined();
   f.a.close();
   const a = await f.open(offeror);
+  if (check === "with") useConversationCheck(a);
   const result = await a.receive(accept.wire);
   expect(result.outbound[0]?.message).toMatchObject({
     kind: "refuse",
@@ -4630,7 +4641,7 @@ it("records whether another acceptance fits the conversation (CORE-C-4)", async 
           : [],
       );
   const settled = await pair(true);
-  Object.assign(settled.a["options"].gates!, { conversationCheck: true });
+  useConversationCheck(settled.a);
   const again = { ...settled.accept.message, id: "urn:test:other-accept" };
   const wire = await craftSigned(settled.cast.get(offeree.name), again);
   expect((await settled.a.receive(wire)).outbound[0]?.message).toMatchObject({
@@ -4641,7 +4652,7 @@ it("records whether another acceptance fits the conversation (CORE-C-4)", async 
 
   // The first acceptance waits for a decision, so the second one is not wrong.
   const f = await fixture(quote, undefined, false, true);
-  Object.assign(f.a["options"].gates!, { conversationCheck: true });
+  useConversationCheck(f.a);
   const accept = await f.approveAccept();
   vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
     type: "representation-assessment",
@@ -4677,6 +4688,48 @@ it("records whether another acceptance fits the conversation (CORE-C-4)", async 
     body: { reason: "terms-digest-mismatch" },
   });
   expect(verdicts(f).slice(before + 1)).toEqual([["fail", "terms-digest-mismatch"]]);
+  // So is one that answers a message that isn't there.
+  const stray = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    id: "urn:test:stray-accept",
+    inReplyTo: "urn:test:absent",
+  });
+  expect((await f.a.receive(stray)).outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { reason: "protocol-violation" },
+  });
+  expect(verdicts(f).slice(before + 2)).toEqual([["fail", "protocol-violation"]]);
+});
+
+it("gives a refused second acceptance the same answer again (CORE-IN-2a)", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  useConversationCheck(f.a);
+  const accept = await f.approveAccept();
+  const waiting = vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
+    type: "representation-assessment",
+    evaluator: offeror.actor,
+    actor: offeree.actor,
+    party: offeree.party,
+    operation: operation.id,
+    at: f.now().toISOString(),
+    outcome: "unresolved",
+    reason: "approval-required",
+    deciderRole: "urn:test:decider",
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  const wrong = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    id: "urn:test:wrong-accept",
+    body: { ...accept.message.body, termsDigest: digestOf({ other: true }) },
+  } as typeof accept.message);
+  const first = required((await f.a.receive(wrong)).outbound[0]);
+  expect(first.message).toMatchObject({ body: { reason: "terms-digest-mismatch" } });
+  const again = async () => (await f.a.receive(wrong)).outbound.map(({ wire }) => wire);
+  expect(await again()).toEqual([first.wire]);
+  // The first acceptance is settled now, and the refusal stays what it was.
+  waiting.mockRestore();
+  expect((await f.a.receive(accept.wire)).outbound[0]?.message.kind).toBe("receipt");
+  expect(await again()).toEqual([first.wire]);
 });
 
 // AUTHORED-BY Codex GPT-6.2 Sol

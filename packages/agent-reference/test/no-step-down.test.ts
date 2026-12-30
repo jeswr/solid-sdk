@@ -42,6 +42,7 @@ import {
   verifyMessagePacket,
   writeMessagePacket,
 } from "../src/wire/message-packet.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 import { stateForPrincipal } from "./helpers/principal-state.js";
 import {
   controlsFixture,
@@ -269,6 +270,31 @@ it.each(
     ),
   ).toMatchObject({ admitted: true });
   expect(f.store.load().strongestConfigurations).toEqual(before.strongestConfigurations);
+});
+
+it.each([
+  undefined,
+  { period: "P30D" },
+])("leaves no configuration question for a message that no longer fits (policy: %o)", async (recordPolicy) => {
+  const f = await fixture();
+  const configuration = fixingChecks("0.2", { ...BASELINE, pilotConfiguration: entry });
+  const runtime = await f.make(
+    undefined,
+    f.store,
+    { recordPolicy },
+    { configurations: { [entry]: configuration } },
+  );
+  expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
+  const held = f.invoke(2, entry);
+  const { pendingApproval } = await f.send(runtime, held);
+  const { actionDigest } = required(pendingApproval);
+  expect(f.store.load().configurationHolds?.[actionDigest]).toBeDefined();
+  runtime["handlers"].clear();
+  const yes = await f.cast.approval(principal.name, actionDigest, held.conversation);
+  expect(await runtime.submitApproval(yes)).toMatchObject({ reason: "unsupported-operation" });
+  expect(f.store.load().configurationHolds).toEqual({});
+  expect(runtime.pendingApprovals()).toEqual([]);
+  expect(f.onInvoke).toHaveBeenCalledTimes(1);
 });
 
 it("applies the established floor to another verified signer before recording replay", async () => {

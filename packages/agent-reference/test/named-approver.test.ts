@@ -75,6 +75,7 @@ import { carriageBytes } from "../src/wire/carriage.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 import { meetingQuestion } from "./helpers/meeting.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -803,7 +804,7 @@ async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest)
 it("checks that a request for a named approval fits its conversation (CORE-C-4)", async () => {
   const f = await fixture();
   const { runtime: reviewer, ledger } = await f.cast.runtime("reviewer", [], [], undefined, {
-    gates: { conversationCheck: true },
+    gates: { configuration: fixingChecks("0.2") },
   });
   const [request] = await f.runtime.pendingNamedApprovalRequests();
   // The approver may hold the conversation of the waiting action with another peer, or closed.
@@ -825,6 +826,28 @@ it("checks that a request for a named approval fits its conversation (CORE-C-4)"
       reason: "fits-conversation",
     }),
   );
+  expect(reviewer.pendingIncomingNamedApprovals()).toHaveLength(1);
+});
+
+it("takes a request for a named approval while an agreement with its sender is pending", async () => {
+  const f = await fixture();
+  const { runtime: reviewer } = await f.cast.runtime("reviewer", [], []);
+  const [request] = await f.runtime.pendingNamedApprovalRequests();
+  const { wire, message } = f.store.load().outbox[request!.messageId]!;
+  const { conversation, from, configuration } = required(message);
+  const conv = openConversation({
+    id: conversation,
+    role: "responder",
+    peer: { actor: required(from.actor), party: from.onBehalfOf },
+    at: new Date(0).toISOString(),
+  });
+  reviewer["state"].conversations[conversation] = { ...conv, configuration };
+  Object.assign(reviewer, {
+    commitments02: () => true,
+    messageAgreementRefusal: () => ({ reason: "pending-agreement" }),
+    pastIdleLimit: () => false,
+  });
+  expect(await reviewer.receive(wire)).toMatchObject({ disposition: "accepted", admitted: true });
   expect(reviewer.pendingIncomingNamedApprovals()).toHaveLength(1);
 });
 

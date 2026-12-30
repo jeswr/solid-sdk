@@ -317,7 +317,8 @@ check id `conversation`.
   that applies: `protocol-violation` when the sender is not a party to the conversation or it
   does not exist, `conversation-closed` when it has ended, `unsupported-operation` when the
   receiver does not offer the operation, `terms-digest-mismatch` when the digest is not that of
-  the terms, and `protocol-violation` for any other misfit. The commitments profile in force
+  the terms, `no-agreement` when it is a request under an agreement that this conversation does
+  not have, and `protocol-violation` for any other misfit. The commitments profile in force
   can name another code for a case of its own, such as `expired` for an acceptance that comes
   after the offer's time, and it says when a withdrawal still fits. A stranger gets the
   same code for a conversation of others as for one that does not exist. Only a message that
@@ -325,14 +326,15 @@ check id `conversation`.
   identifier should be one that nobody can guess.
 - *Not part of it.* A kind or a configuration that the receiver does not support, a step down
   (BL-9) and the limit on rounds keep the codes and the checks they had.
-- *Replies.* They do not change. The check gives the refusal a finding to rest on (CORE-E-9):
+- *Replies.* They do not change, except when a message has more than one fault. The reply then
+  gives the code of the finding. The check gives the refusal a finding to rest on (CORE-E-9):
   before, the record gave one of these reasons and no named check supported it.
 - *From when.* Version 0.2 of the list of checks (`https://answerableagents.org/ns/checks`) adds
   `conversation`, and version 0.2 of the reason codes adds its pass code, `fits-conversation`. A
   configuration that fixes version 0.2 of the list of checks therefore also fixes version 0.2 of
-  the reason codes, or a later one that has the code. Under a configuration that fixes version
-  0.1 of the list of checks, or none, a gate run has no verdict of this check. That is not a
-  skipped check (CORE-C-4), and such a configuration has ten checks.
+  the reason codes. Under a configuration that fixes version 0.1 of the list of checks, or none,
+  a gate run has no verdict of this check. That is not a skipped check (CORE-C-4), and such a
+  configuration has ten checks.
 
 **Integrity.**
 
@@ -917,3 +919,5 @@ configuration published after them (CORE-L-15).
   of checks and version 0.2 of the reason codes, which are published with this revision. The
   published configurations fix version 0.1 of both, so nothing changes for them. The reference
   engine runs the check under a configuration that fixes version 0.2 of the list of checks.
+- Section 5.2 also gives `no-agreement` as a code of this check, and says that a message with
+  more than one fault gets the code of the finding in the reply.

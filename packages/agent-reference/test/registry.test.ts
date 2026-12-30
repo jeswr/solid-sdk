@@ -88,6 +88,14 @@ describe("suite registry", () => {
     expect(
       r.check({ ...next, vocabularies: [...next.vocabularies, `${vocab}/checks/0.1`] }),
     ).toHaveLength(1);
+    // The reason codes come in exactly one version too.
+    for (const other of ["0.1", "0.3"])
+      expect(
+        r.check({
+          ...next,
+          vocabularies: [...next.vocabularies, `${vocab}/reason-codes/${other}`],
+        }),
+      ).toHaveLength(1);
     // Another vocabulary may have the same last name.
     const audit = "https://example.org/audit/checks/1.0";
     expect(r.check({ ...next, vocabularies: [...next.vocabularies, audit] })).toEqual([]);

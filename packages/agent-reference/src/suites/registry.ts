@@ -132,8 +132,28 @@ const CHECKS_VERSIONS: readonly string[] = [
   "https://answerableagents.org/ns/vocab/checks/0.1",
   CHECKS_WITH_CONVERSATION,
 ];
-/** Any way of naming a version of our list of checks, also a short or an unknown one. */
-const CHECKS_LIST = /^(https?:\/\/answerableagents\.org\/ns\/(vocab\/)?)?checks([/@#:]|$)/;
+/** Any way of naming a version of one of our lists, also a short or an unknown one. */
+const listNames = (list: string) =>
+  new RegExp(`^(https?://answerableagents\\.org/ns/(vocab/)?)?${list}([/@#:]|$)`);
+const CHECKS_LIST = listNames("checks");
+const REASONS_LIST = listNames("reason-codes");
+
+/** Decision Semantics 5.2: why these versions of the checks and the reason codes can't be fixed. */
+export function checksProblem({
+  vocabularies = [],
+}: Pick<Configuration, "vocabularies">): string | undefined {
+  const lists = vocabularies.filter((id) => CHECKS_LIST.test(id));
+  if (lists.length > 1 || lists.some((id) => !CHECKS_VERSIONS.includes(id)))
+    return `this engine runs one list of checks: ${CHECKS_VERSIONS.join(" or ")}`;
+  // The check and its pass code come together.
+  const reasons = vocabularies.filter((id) => REASONS_LIST.test(id));
+  if (
+    lists.includes(CHECKS_WITH_CONVERSATION) &&
+    !(reasons.length === 1 && reasons[0] === REASONS_WITH_CONVERSATION)
+  )
+    return `${CHECKS_WITH_CONVERSATION} needs ${REASONS_WITH_CONVERSATION} and no other version`;
+  return undefined;
+}
 
 export function profileVersion(
   configuration: Pick<Configuration, "versions"> | undefined,
@@ -226,23 +246,8 @@ export class SuiteRegistry {
       const elsewhere = [...this.suites.values()].some((s) => s.id === id);
       problems.push({ layer, problem: elsewhere ? "wrong-layer" : "unknown-suite", suite: id });
     }
-    const lists = config.vocabularies?.filter((id) => CHECKS_LIST.test(id)) ?? [];
-    if (lists.length > 1 || lists.some((id) => !CHECKS_VERSIONS.includes(id)))
-      problems.push({
-        layer: "vocabularies",
-        problem: "constraint",
-        detail: `this engine runs one list of checks: ${CHECKS_VERSIONS.join(" or ")}`,
-      });
-    // Decision Semantics 5.2: the check and its pass code come together.
-    else if (
-      lists.includes(CHECKS_WITH_CONVERSATION) &&
-      !config.vocabularies?.includes(REASONS_WITH_CONVERSATION)
-    )
-      problems.push({
-        layer: "vocabularies",
-        problem: "constraint",
-        detail: `${CHECKS_WITH_CONVERSATION} needs ${REASONS_WITH_CONVERSATION}`,
-      });
+    const lists = checksProblem(config);
+    if (lists) problems.push({ layer: "vocabularies", problem: "constraint", detail: lists });
     if (problems.length === 0) {
       const layers = config.layers as Readonly<Record<LayerId, SuiteId>>;
       for (const c of this.constraints) {

@@ -9,7 +9,7 @@ import { CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js"
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
-import { BASELINE } from "../src/suites/baseline.js";
+import { fixingChecks } from "./helpers/checks-version.js";
 import {
   controlsFixture,
   operation,
@@ -368,31 +368,30 @@ it("refuses a signed closing notice without changing the conversation", async ()
   }
 });
 
-const fixing = (version: string) => ({
-  ...BASELINE,
-  vocabularies: ["checks", "reason-codes"].map(
-    (list) => `https://answerableagents.org/ns/vocab/${list}/${version}`,
-  ),
-});
 it.each([
   ["nothing", false, {}],
-  ["the option", true, { conversationCheck: true }],
-  ["version 0.1 of the list of checks", false, { configuration: fixing("0.1") }],
-  ["version 0.2 of the list of checks", true, { configuration: fixing("0.2") }],
+  ["version 0.1 of the list of checks", false, { configuration: fixingChecks("0.1") }],
+  ["version 0.2 of the list of checks", true, { configuration: fixingChecks("0.2") }],
   [
     "version 0.2 under another configuration",
     false,
-    { configuration: fixing("0.1"), configurations: { [CONFIG_PUBLIC]: fixing("0.2") } },
+    {
+      configuration: fixingChecks("0.1"),
+      configurations: { [CONFIG_PUBLIC]: fixingChecks("0.2") },
+    },
   ],
   [
     "version 0.2 under the message's configuration",
     true,
-    { configuration: fixing("0.1"), configurations: { [CONFIG_ED25519]: fixing("0.2") } },
+    {
+      configuration: fixingChecks("0.1"),
+      configurations: { [CONFIG_ED25519]: fixingChecks("0.2") },
+    },
   ],
   [
     "version 0.2 under a default that the message does not name",
     false,
-    { configuration: { ...fixing("0.2"), pilotConfiguration: CONFIG_PUBLIC } },
+    { configuration: { ...fixingChecks("0.2"), pilotConfiguration: CONFIG_PUBLIC } },
   ],
 ])("uses the conversation check only when selected (%s)", async (_, conversationCheck, gates) => {
   const f = await controlsFixture();
@@ -410,6 +409,19 @@ it.each([
   runtime.close();
 });
 
+it("refuses a configuration whose lists don't belong together, however the host passes it", async () => {
+  const f = await controlsFixture();
+  const good = fixingChecks("0.2");
+  const reasons = "https://answerableagents.org/ns/vocab/reason-codes/0.1";
+  const bad = { ...good, vocabularies: [...required(good.vocabularies), reasons] };
+  for (const gates of [
+    { configuration: bad },
+    { configuration: good, configurations: { [CONFIG_PUBLIC]: bad } },
+  ])
+    await expect(f.make({ gates })).rejects.toThrow(/reason-codes\/0\.2 and no other version/);
+  (await f.make({ gates: { configuration: good } })).close();
+});
+
 /** What a receiver does with one message that opens nothing it can use, by check list. */
 type Controls = Awaited<ReturnType<typeof controlsFixture>>;
 async function misfits(
@@ -418,10 +430,10 @@ async function misfits(
   prepare?: (runtime: Awaited<ReturnType<Controls["make"]>>) => void,
 ) {
   const results = [];
-  for (const version of ["0.1", "0.2"]) {
+  for (const version of ["0.1", "0.2"] as const) {
     const f = await controlsFixture();
     const runtime = await f.make({
-      gates: { configuration: fixing(version), sink: f.trace.sink("receiver") },
+      gates: { configuration: fixingChecks(version), sink: f.trace.sink("receiver") },
       handlers: [
         {
           ...f.handler,
@@ -498,21 +510,69 @@ it("refuses an opening invocation that answers an absent challenge, as before", 
 });
 
 it.each([
+  ["nothing wrong", () => ({})],
   ["an earlier offer", () => proposal(1, {}, { counters: "urn:absent" })],
   ["another digest", () => proposal(1, {}, { termsDigest: digestOf({ other: 1 }) })],
-])("gives one verdict for a misfit when no conversation is free (%s)", async (_, message) => {
+])("gives one verdict for an opening with %s when no conversation is free", async (_, message) => {
   const { result, replies, verdicts } = await misfits(message, () => ({}));
   expect(result).toMatchObject({ reason: "capacity" });
   expect(replies).toEqual([]);
   expect(verdicts).toEqual([["fail", "capacity"]]);
 });
 
-it("leaves an invocation under an unknown agreement to the exchange", async () => {
+it("gives one verdict at the message limit of a conversation", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({
+    gates: { configuration: fixingChecks("0.2"), sink: f.trace.sink("receiver") },
+  });
+  const conv = openConversation({ role: "responder", at: f.now().toISOString(), ...ongoing(f) });
+  const messageCount = DEFAULT_LIMITS.maxMessagesPerConversation;
+  runtime["state"].conversations[conv.id] = {
+    ...conv,
+    configuration: CONFIG_ED25519,
+    messageCount,
+  };
+  const result = await runtime.receive(await craftSigned(f.peer, f.message(1)));
+  expect(result).toMatchObject({ disposition: "rejected", outbound: [] });
+  expect(
+    f.trace.events().flatMap((e) => (e.check === "conversation" ? [[e.verdict, e.reason]] : [])),
+  ).toEqual([["fail", "protocol-violation"]]);
+  runtime.close();
+});
+
+it("gives the code of the finding in the reply when an opening has two faults", async () => {
+  const replies = [];
+  for (const version of ["0.1", "0.2"] as const) {
+    const f = await controlsFixture();
+    const runtime = await f.make({
+      gates: { configuration: fixingChecks(version), sink: f.trace.sink("receiver") },
+    });
+    const message = proposal(1, {}, { counters: "urn:absent" });
+    const absent = { id: "urn:test:absent", version: "0.1" };
+    const { outbound } = await runtime.receive(
+      await craftSigned(f.peer, {
+        ...f.message(1),
+        ...message,
+        body: { ...message.body, operation: absent },
+      }),
+    );
+    const verdict = f.trace.events().find(({ check }) => check === "conversation")?.reason;
+    replies.push([verdict, (required(outbound[0]).message.body as { reason?: string }).reason]);
+    runtime.close();
+  }
+  // Decision Semantics 5.2: the order of the check decides which fault the reply names.
+  expect(replies).toEqual([
+    [undefined, "protocol-violation"],
+    ["unsupported-operation", "unsupported-operation"],
+  ]);
+});
+
+it("refuses an invocation under an unknown agreement, as before", async () => {
   const { replies, verdicts } = await misfits((f) => ({
     body: { ...f.message(1).body, basis: { kind: "agreement", agreement: "urn:absent" } },
   }));
   expect(replies).toMatchObject([["refuse", { reason: "no-agreement" }]]);
-  expect(verdicts).toEqual([["pass", "fits-conversation"]]);
+  expect(verdicts).toEqual([["fail", "no-agreement"]]);
 });
 
 const ongoing = (f: Controls) => ({
@@ -524,7 +584,7 @@ it("answers no misfit as if its agreement were pending", async () => {
   // Without the check the message is only told to wait, so the two lists differ here.
   const f = await controlsFixture();
   const runtime = await f.make({
-    gates: { configuration: fixing("0.2"), sink: f.trace.sink("receiver") },
+    gates: { configuration: fixingChecks("0.2"), sink: f.trace.sink("receiver") },
   });
   const conv = openConversation({ role: "responder", at: f.now().toISOString(), ...ongoing(f) });
   runtime["state"].conversations[conv.id] = { ...conv, configuration: CONFIG_ED25519 };
@@ -573,7 +633,10 @@ it.each([
 ] as const)("lets a counterproposal with %s close only what it answers (%s, check %s)", async (fault, _, conversationCheck, inReplyTo, kinds, phase) => {
   const f = await controlsFixture();
   const runtime = await f.make({
-    gates: { conversationCheck, sink: f.trace.sink("receiver") },
+    gates: {
+      configuration: fixingChecks(conversationCheck ? "0.2" : "0.1"),
+      sink: f.trace.sink("receiver"),
+    },
     handlers: [
       {
         ...f.handler,
@@ -615,7 +678,7 @@ it.each([
 it("keeps an active conversation open past its original idle deadline", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({
-    gates: { conversationCheck: true },
+    gates: { configuration: fixingChecks("0.2") },
     limits: { conversationTtlMs: 100 },
   });
   try {
@@ -637,7 +700,7 @@ it("keeps an active conversation open past its original idle deadline", async ()
     f.store.save(saved);
     f.advance(80);
     const reopened = await f.make({
-      gates: { conversationCheck: true },
+      gates: { configuration: fixingChecks("0.2") },
       limits: { conversationTtlMs: 100 },
     });
     try {
@@ -663,7 +726,7 @@ it("keeps an active conversation open past its original idle deadline", async ()
 it("refuses an unknown operation at conversation, before source, with the usual reply", async () => {
   const f = await controlsFixture();
   const runtime = await f.make({
-    gates: { conversationCheck: true, sink: f.trace.sink("receiver") },
+    gates: { configuration: fixingChecks("0.2"), sink: f.trace.sink("receiver") },
   });
   const msg = f.message(1);
   const result = await runtime.receive(
@@ -743,7 +806,7 @@ it.each([
           }
         : f.handler,
     ],
-    gates: { conversationCheck: true, sink: f.trace.sink("receiver") },
+    gates: { configuration: fixingChecks("0.2"), sink: f.trace.sink("receiver") },
   });
   await runtime.receive(await craftSigned(f.peer, msg));
   expect(f.trace.events().find((e) => e.check === "conversation")).toMatchObject({

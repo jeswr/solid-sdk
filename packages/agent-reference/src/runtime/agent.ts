@@ -416,7 +416,7 @@ import type {
   WireMessage,
 } from "../store/state.js";
 import { domainOwner, domainValue, emptyState, SnapshotNotSyncedError } from "../store/state.js";
-import { type Configuration, profileVersion } from "../suites/registry.js";
+import { type Configuration, checksProblem, profileVersion } from "../suites/registry.js";
 import {
   actionSubject,
   attemptSubject,
@@ -1115,7 +1115,12 @@ const basisOf = ({ policy, matchedRule }: AuthorisationDecision): string =>
 /** What this version cannot run together. Each of these would otherwise fail in the middle of work. */
 function checkCombination({ accepted, gates }: AgentRuntimeOptions): void {
   if (!gates) return;
-  const { trustRoots } = gates;
+  const { trustRoots, configuration, configurations = {} } = gates;
+  // A host can pass a configuration that no registry has checked.
+  for (const fixed of [configuration, ...Object.values(configurations)]) {
+    const problem = fixed && checksProblem(fixed);
+    if (problem) throw new Error(`Configuration ${fixed.id}: ${problem}`);
+  }
   if (
     gates.mandateStatusAnswers &&
     (trustRoots ||
@@ -1133,6 +1138,9 @@ function checkCombination({ accepted, gates }: AgentRuntimeOptions): void {
       throw new Error("Trust roots cannot be combined with signed-offer-acceptance 0.2");
     if (profileVersion(configuration, "usage-control") !== "0.1")
       throw new Error("Trust roots cannot be combined with usage-control 0.2");
+    // A message under trust roots is not looked at by the check `conversation` yet.
+    if (hasConversationCheck(gates, id))
+      throw new Error("Trust roots cannot be combined with version 0.2 of the list of checks");
   }
 }
 
@@ -10990,34 +10998,60 @@ export class AgentRuntime {
         conversationCheck &&
         offered?.kind === "propose" &&
         offered.body.termsDigest !== msg.body.termsDigest;
-      const reason = offer.settledAccept
-        ? offer.refusalReason
-          ? "conversation-closed"
-          : "protocol-violation"
-        : this.acceptanceWaiting(msg)
-          ? otherTerms
-            ? "terms-digest-mismatch"
-            : "missing-context"
-          : undefined;
+      const open = this.state.conversations[msg.conversation];
+      // The offer is known also when its conversation is no longer kept.
+      const unknownReference =
+        conversationCheck &&
+        !!msg.inReplyTo &&
+        msg.inReplyTo !== msg.body.proposal &&
+        !(open && this.answersKnown(open, msg));
+      const [reason, detail] = offer.settledAccept
+        ? ([
+            offer.refusalReason ? "conversation-closed" : "protocol-violation",
+            "The offer already has an acceptance.",
+          ] as const)
+        : !this.acceptanceWaiting(msg)
+          ? []
+          : otherTerms
+            ? ([
+                "terms-digest-mismatch",
+                "The terms digest differs from that of the offer.",
+              ] as const)
+            : unknownReference
+              ? (["protocol-violation", "The referenced message is absent."] as const)
+              : (["missing-context", "The offer already has an acceptance."] as const);
       if (reason) {
-        const detail =
-          reason === "terms-digest-mismatch"
-            ? "The terms digest differs from that of the offer."
-            : "The offer already has an acceptance.";
+        // CORE-IN-2a: while the first acceptance waits, the reason of a refusal can still change,
+        // so the refusal is kept and given again. A settled offer always gives the same reason.
+        const waits = reason === "missing-context";
+        const kept = !waits && !offer.settledAccept;
+        if (kept && this.replaySetFull()) {
+          const full = "replay set is full; refusing new input";
+          admission.failIntegrity("capacity", full);
+          this.reject("capacity", full);
+        }
         admission.passIntegrity(checked);
         // The message fits while the first acceptance of the same terms still waits.
         if (conversationCheck)
           this.conversationVerdict(reason === "missing-context" ? undefined : { reason, detail });
         admission.refuse(reason, detail);
-        const temporary = !this.state.conversations[msg.conversation];
+        const temporary = !open;
         if (temporary) this.restoreClosedOffer(msg);
         try {
           const answer = await this.emit(
             msg.conversation,
-            reason === "missing-context" ? "indeterminate" : "refuse",
+            waits ? "indeterminate" : "refuse",
             { ref: msg.id, reason },
-            { inReplyTo: msg.id, force: true, provisional: true },
+            { inReplyTo: msg.id, force: true, provisional: !kept },
           );
+          if (kept) {
+            this.state.seen[msg.id] = {
+              ...replayIdentity,
+              disposition: "rejected",
+              responses: [answer.id],
+            };
+            this.persist();
+          }
           return this.result("accepted", { reason, outbound: [answer] });
         } finally {
           if (temporary) delete this.state.conversations[msg.conversation];
@@ -11249,6 +11283,13 @@ export class AgentRuntime {
         this.dropQuestions("sender-established", msg.conversation, false, hold.digest);
         delete trustHolds[id];
       }
+    // A message that does not fit leaves no question about its configuration open.
+    if (conversationFailure && configurationHolds)
+      for (const id of heldAs) {
+        if (!configurationHolds[id]) continue;
+        this.dropQuestions("not-authorised", msg.conversation, false, id);
+        delete configurationHolds[id];
+      }
     if (blocked) {
       // The sender decision stands while the message waits for the configuration decision.
       // Without its pin, that second approval would meet the sender hold again.
@@ -11267,6 +11308,8 @@ export class AgentRuntime {
       existing.peer.party === msg.from.onBehalfOf &&
       existing.configuration === msg.configuration &&
       ["invoke", "deliver", "challenge", "receipt"].includes(msg.kind) &&
+      // It asks the approver, and no answer to it waits for the agreement.
+      !(msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id) &&
       (!this.pastIdleLimit(existing) || this.earlyRequest(msg)) &&
       this.messageAgreementRefusal(msg)?.reason === "pending-agreement"
     ) {
@@ -11308,9 +11351,9 @@ export class AgentRuntime {
     if (!reconsidering) this.rememberInbound(msg, wire, checked.verification.at);
     let outbound: Awaited<ReturnType<AgentRuntime["dispatch"]>>;
     try {
+      if (ownOffer && !this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
       if (conversationFailure) outbound = await this.refuseConversation(msg, conversationFailure);
       else {
-        if (ownOffer && !this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
         if (ownOffer && Date.parse(msg.expiresAt) <= now - this.limits.maxClockSkewMs)
           this.reject("expired", "message expired");
         outbound = await this.dispatch(msg, checked.signedBy, !!earlierAcceptance);
@@ -12640,6 +12683,9 @@ export class AgentRuntime {
     const prior = this.state.conversations[msg.conversation];
     const opening = opensConversation(msg);
     const fail = (reason: ReasonCode, detail: string) => ({ reason, detail });
+    // Our signed offer can outlive the exchange in which we made it.
+    if (!prior && msg.kind === "accept" && this.ownOffer(msg))
+      return fail("conversation-closed", "The conversation has ended.");
     const withdrawn =
       msg.kind === "refuse" && msg.body.termsDigest !== undefined ? msg.body.ref : undefined;
     // Under an agreement the authority check judges the principal of these, and it answers them.
@@ -12707,14 +12753,11 @@ export class AgentRuntime {
         at: this.now(),
       });
     const next = this.inboundTransition(conv, msg, fit?.ok ? fit.withdrawalAgreement : undefined);
-    if (
-      !next.ok &&
-      next.reason !== "configuration-mismatch" &&
-      next.reason !== "round-limit" &&
-      next.reason !== "no-agreement" &&
-      next.detail !== CONVERSATION_MESSAGE_LIMIT
-    )
-      return fail("protocol-violation", next.detail);
+    if (!next.ok && next.reason !== "configuration-mismatch" && next.reason !== "round-limit")
+      return fail(
+        next.reason === "no-agreement" ? "no-agreement" : "protocol-violation",
+        next.detail,
+      );
     if (!this.answersKnown(conv, msg))
       return fail("protocol-violation", "The referenced message is absent.");
   }
@@ -12744,13 +12787,15 @@ export class AgentRuntime {
     )
       return;
     let failure = this.checkConversation(msg);
-    // The reply to an opening needs room for its conversation. A full agent refuses for that
+    // An opening and the reply to it need room for a conversation. A full agent refuses for that
     // reason alone, so that the check gives one verdict.
     if (
-      failure &&
       answers &&
       !this.state.conversations[msg.conversation] &&
-      this.answersMisfit(msg, failure.reason)
+      (failure
+        ? this.answersMisfit(msg, failure.reason)
+        : opensConversation(msg) &&
+          !(msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id))
     ) {
       const problem = this.capacityProblem();
       if (problem) failure = { reason: "capacity", detail: problem.detail };
@@ -12773,7 +12818,7 @@ export class AgentRuntime {
     return (
       reason === "unsupported-operation" ||
       (reason === "terms-digest-mismatch" && msg.kind === "propose") ||
-      (reason === "protocol-violation" && this.signedOpening(msg))
+      ((reason === "protocol-violation" || reason === "no-agreement") && this.signedOpening(msg))
     );
   }
 
