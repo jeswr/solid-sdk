@@ -237,7 +237,7 @@ export function ContactDetail({
           const textable = text ?? call;
           const company =
             person.data.organization === person.data.name ? undefined : person.data.organization;
-          const position = [person.data.jobTitle, company].filter(Boolean).join(", ");
+          const position = [contact.jobTitle, company].filter(Boolean).join(", ");
           const birthday = birthdayText(person.data);
           const used = () => {
             record(id);

@@ -281,7 +281,7 @@ export function projectContact(person: Snapshot<ContactData>): ListContact {
   });
   const name = singleLine(data.name);
   const organization = singleLine(data.organization ?? "");
-  const jobTitle = singleLine(data.jobTitle ?? "");
+  const jobTitle = singleLine(data.jobTitle ?? data.role ?? "");
   const websites = (data.websites ?? []).map(singleLine).filter(Boolean);
   return {
     id: `${person.url}#this`,

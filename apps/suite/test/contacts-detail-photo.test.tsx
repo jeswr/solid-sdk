@@ -6,6 +6,7 @@ const env = vi.hoisted(() => ({
   photo: undefined as string | undefined,
   photos: undefined as object | undefined,
   gone: false,
+  role: undefined as string | undefined,
 }));
 vi.mock("next/link", () => ({ default: "a" }));
 vi.mock("../src/apps/contacts/state/contacts-context", () => ({
@@ -16,7 +17,7 @@ vi.mock("../src/apps/contacts/state/contacts-context", () => ({
       ? undefined
       : {
           url: "https://pod.example/contacts/people/mira.ttl",
-          data: { name: "Mira", ...(env.photo ? { photo: env.photo } : {}) },
+          data: { name: "Mira", role: env.role, ...(env.photo ? { photo: env.photo } : {}) },
         },
   }),
   useContactMutations: () => ({ photos: env.photos, delete: async () => {} }),
@@ -42,6 +43,7 @@ beforeEach(() => {
   env.photo = undefined;
   env.photos = undefined;
   env.gone = false;
+  env.role = undefined;
   requested.length = 0;
   images.length = 0;
   // Record every image address the page asks the browser to load.
@@ -135,4 +137,10 @@ describe("a contact that goes away", () => {
     expect(view.host.textContent).toContain("Contact not found");
     await view.unmount();
   });
+});
+
+it("shows a role entered in SolidOS when there is no job title", async () => {
+  env.role = "Director";
+  const { host } = await mount(detail());
+  expect(host.querySelector(".con-detail-header")?.textContent).toContain("Director");
 });

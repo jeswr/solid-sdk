@@ -89,7 +89,9 @@ export class ContactsModel {
     const doc = this.transport.url(id);
     return this.transport.read(doc, (dataset) => {
       const contact = new Contact(`${doc}#this`, dataset, DataFactory);
-      return requireData(contact.isIndividual ? contactData(contact) : undefined);
+      return requireData(
+        contact.isIndividual || contact.isOrganization ? contactData(contact) : undefined,
+      );
     });
   }
 
@@ -191,7 +193,11 @@ export class ContactsModel {
   personDocument(book: Snapshot<AddressBookData>, data: ContactData, url: string) {
     validateContact(data);
     const doc = this.transport.url(url);
-    const dataset = buildPerson(doc, { ...data, inAddressBook: `${book.url}#this` });
+    const dataset = buildPerson(
+      doc,
+      { ...data, inAddressBook: `${book.url}#this` },
+      { solidOS: true },
+    );
     applyContact(new Contact(`${doc}#this`, dataset, DataFactory), data);
     return { url: doc, dataset, etag: null };
   }

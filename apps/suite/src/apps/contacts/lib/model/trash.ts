@@ -49,7 +49,7 @@ export function trashDocument(
   return dataset;
 }
 
-/** Read a trash document; anything that is not a trashed individual is rejected. */
+/** Read a trash document; anything other than a trashed contact is rejected. */
 export function parseTrash(url: string, dataset: DatasetCore): TrashData {
   const record = new TrashRecord(url, dataset, DataFactory);
   const original = record.originalDocument;
@@ -62,7 +62,8 @@ export function parseTrash(url: string, dataset: DatasetCore): TrashData {
   )
     throw new TypeError("The document is not a trashed contact.");
   const contact = new Contact(`${original}#this`, dataset, DataFactory);
-  if (!contact.isIndividual) throw new TypeError("The document is not a trashed contact.");
+  if (!contact.isIndividual && !contact.isOrganization)
+    throw new TypeError("The document is not a trashed contact.");
   const deletedBy = record.deletedBy;
   return {
     original,

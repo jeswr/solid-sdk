@@ -76,6 +76,7 @@ export function* iterateFlatContacts(dataset: DatasetCore) {
 /** Keep all migration fields, including multiple direct or structured contact points and ORG. */
 export function contactData(contact: Contact): ContactData {
   const data: ContactData = { name: contact.name ?? "" };
+  if (contact.isOrganization) data.isOrganization = true;
   const emails = contact.emails;
   const phones = contact.phones;
   if (emails.length) data.emails = emails;
@@ -89,6 +90,7 @@ export function contactData(contact: Contact): ContactData {
   if (contact.note !== undefined) data.note = contact.note;
   if (contact.organization !== undefined) data.organization = contact.organization;
   if (contact.jobTitle !== undefined) data.jobTitle = contact.jobTitle;
+  if (contact.role !== undefined) data.role = contact.role;
   const websites = contact.websites;
   if (websites.length) data.websites = websites;
   if (contact.birthday !== undefined) data.birthday = contact.birthday;
@@ -258,7 +260,7 @@ export function applyContact(contact: Contact, data: ContactData): void {
   const webId = safeHttpIri(data.webId);
   const websites = data.websites ?? [];
   if (webId !== contact.webId || websites.join(" ") !== contact.websites.join(" ")) {
-    writer.setWebId(webId);
+    writer.setWebId(webId, { solidOS: true });
     writer.setWebsites(websites);
   }
   reconcileAddresses(contact, data.addresses ?? []);
@@ -267,6 +269,7 @@ export function applyContact(contact: Contact, data: ContactData): void {
   if (contact.note !== data.note) contact.note = data.note;
   if (contact.organization !== data.organization) contact.organization = data.organization;
   if (contact.jobTitle !== data.jobTitle) contact.jobTitle = data.jobTitle;
+  if (data.role !== undefined && contact.role !== data.role) contact.role = data.role;
   // Write a birthday or photo only when it changed from the value the model can read: an
   // unchanged save then leaves values the reader cannot show (a partial or zoned date, a
   // literal or data: photo, extra values) and never narrows a date-time to a date (review M1).
