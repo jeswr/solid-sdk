@@ -93,8 +93,8 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
   let body =
     text(20, 26, "What happens", TITLE) +
     text((SENDER + RECEIVER) / 2, 26, "What is sent", { ...TITLE, anchor: "middle" }) +
-    text(PUBLISHED, 26, "Published rule", { ...TITLE, anchor: "middle" }) +
-    text(PROPOSED, 26, "Proposed rule", { ...TITLE, anchor: "middle" }) +
+    text(PUBLISHED, 26, "Version 0.1", { ...TITLE, anchor: "middle" }) +
+    text(PROPOSED, 26, "Version 0.2", { ...TITLE, anchor: "middle" }) +
     text(PUBLISHED, 44, "names the key", { ...SMALL, anchor: "middle", color: "grey" }) +
     text(PROPOSED, 44, "names the agent", { ...SMALL, anchor: "middle", color: "grey" });
   const said: string[] = [];
@@ -148,7 +148,7 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
     const outcome = (rule: Rule) =>
       one.stated(rule) === ACCEPTED ? "accepted" : `refused with ${one.stated(rule)}`;
     said.push(
-      `${one.label}: ${one.comment} It is signed with the ${key}. Published rule: ${outcome("published")}. Proposed rule: ${outcome("proposed")}.`,
+      `${one.label}: ${one.comment} It is signed with the ${key}. Version 0.1: ${outcome("published")}. Version 0.2: ${outcome("proposed")}.`,
     );
     const height = Math.max(under - y + lines.length * LEADING, 74);
     y += height + 12;
@@ -169,7 +169,7 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
   );
   const caption = [
     figure.caption,
-    "The proposed rule waits for a decision and is not published.",
+    "Version 0.2 of the rule was accepted on 30 December 2026, and the registry does not describe it yet.",
     others && "Magenta marks a message that is accepted and does not come from the agent.",
   ]
     .filter(Boolean)

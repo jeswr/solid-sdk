@@ -151,8 +151,8 @@ export interface Flow extends Named {
   readonly invented?: string;
   /** Profiles that this flow uses together, where no published configuration does. */
   readonly profiles: readonly string[];
-  /** Proposals that this flow follows in place of the published rule. */
-  readonly proposals: readonly string[];
+  /** Accepted rules of a later version, which this flow follows in place of the registered ones. */
+  readonly laterRules: readonly string[];
   readonly entities: readonly Entity[];
   readonly keys: ReadonlyMap<string, string>;
   readonly documents: readonly Document[];
@@ -333,7 +333,7 @@ export function readFlows(data: Store): Map<string, Flow> {
       label: flow.label,
       ...optional("configuration", flow.id("configuration")),
       ...optional("invented", flow.text("invented")),
-      proposals: flow.ids("assumesProposal"),
+      laterRules: flow.ids("followsLaterRule"),
       profiles: flow.ids("assumesProfile"),
       entities: entities.map((entity) => ({
         id: entity.value,
