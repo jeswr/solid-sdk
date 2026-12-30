@@ -7616,7 +7616,7 @@
    "addedExchanges": 0,
    "trace": "mortgage-main--reliance-corroboration.json",
    "sourceSha256": "3ceaced5e625c0c18a096cad7a2ec215b73aa35551461d7218ebc0c78b2da14b",
-   "linkedSha256": "a6e0fcaaa53f550e18bd893c690666e9f2850dbf25ad67280d6d4b08f985e913"
+   "linkedSha256": "0b4cc8f4d0697db6651f66d65672d04f70f40ba7e77b631b1d671499f2344a31"
   },
   {
    "scenario": "mortgage-main",
@@ -7641,12 +7641,17 @@
      "agent": "lender",
      "outcome": "stop",
      "reason": "context-not-clear"
+    },
+    {
+     "seq": 278,
+     "agent": "lender",
+     "outcome": "go"
     }
    ],
    "addedExchanges": 0,
    "trace": "mortgage-main--one-source-twice--reliance-corroboration.json",
-   "sourceSha256": "ec4fa6619180a62165202daf430e8a5888ae8068a9fb73af6815fb005246522a",
-   "linkedSha256": "a6e0fcaaa53f550e18bd893c690666e9f2850dbf25ad67280d6d4b08f985e913"
+   "sourceSha256": "3a86bbd2ad78d63fdca6c93cde2dd3470b473bef5592b4888cda925652d034d7",
+   "linkedSha256": "0b4cc8f4d0697db6651f66d65672d04f70f40ba7e77b631b1d671499f2344a31"
   },
   {
    "scenario": "mortgage-main",
