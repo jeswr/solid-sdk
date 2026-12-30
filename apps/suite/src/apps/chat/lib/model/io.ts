@@ -68,6 +68,7 @@ import {
 } from "./room-access";
 import {
   buildRoomAcl,
+  buildSolidOsRoom,
   type ChatRoom,
   joinRoom,
   leaveRoom,
@@ -973,11 +974,12 @@ export async function createRoom(
   storage: string,
   slug: string,
   input: RoomInput,
-  { resume = false }: { resume?: boolean } = {},
+  { resume = false, solidOs = false }: { resume?: boolean; solidOs?: boolean } = {},
 ): Promise<ChatDocument> {
+  if (solidOs && resume) throw new ChatModelError("invalid-input");
   const base = roomContainer(storage);
   const room = `${base}chat/rooms/${segment(slug)}/`;
-  const dataset = await buildRoomV2(room, input);
+  const dataset = solidOs ? buildSolidOsRoom(room, input) : await buildRoomV2(room, input);
   await ensureContainer(fetch, base, `${base}chat/`);
   await ensureContainer(fetch, base, `${base}chat/rooms/`);
   // `resume` finishes a room in the caller's own storage whose creation was interrupted after
@@ -1040,6 +1042,13 @@ export async function createRoom(
         .then(checked)
         .catch(() => undefined);
     throw error;
+  }
+  if (solidOs) {
+    // One shared document per day. Only the people chosen can read and append.
+    assertWithinPodScope(room, aclUrl);
+    const rules = buildRoomAcl(room, aclUrl, input.creator, input.members, "v1");
+    await create(aclUrl, rulesFor(model, room, aclUrl, rules));
+    return { url, dataset, etag: await create(url, dataset) };
   }
   const rootAcl = await create(
     aclUrl,

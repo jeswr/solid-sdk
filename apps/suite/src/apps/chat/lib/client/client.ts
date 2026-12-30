@@ -70,6 +70,7 @@ import {
   repairRoomAccess as repairModelRoomAccess,
   reviseSolidOsMessage,
   roomContainer,
+  roomIndex,
   type StarChange,
   type StarredMessage,
   saveBlocked,
@@ -1541,32 +1542,47 @@ export class ChatClient {
   async createRoom({
     name,
     members,
+    solidOs = false,
     signal,
   }: {
     name: string;
     members: readonly string[];
+    solidOs?: boolean;
     signal?: AbortSignal;
   }): Promise<CreatedRoom> {
     signal?.throwIfAborted();
     const base = slug(name);
     // Deterministic DM addresses are reserved: a named room never occupies one.
-    return this.invited(
-      await this.create(/^dm-[a-f\d]{16}$/.test(base) ? `${base}-room` : base, name, members),
-      signal,
-    );
+    const baseSlug = /^dm-[a-f\d]{16}$/.test(base) ? `${base}-room` : base;
+    const room = await this.create(baseSlug, name, members, solidOs);
+    if (!solidOs) return this.invited(room, signal);
+    this.ownRooms.set(room.url, room);
+    // Give the creator the address to share. The SolidOS pane opens the room subject.
+    return { ...room, members: [...new Set([this.webId, ...members])], invitations: [] };
   }
-  private async create(baseSlug: string, name: string, members: readonly string[]): Promise<Room> {
+  private async create(
+    baseSlug: string,
+    name: string,
+    members: readonly string[],
+    solidOs: boolean,
+  ): Promise<Room> {
     for (let suffix = 1; ; suffix++) {
       const extension = suffix === 1 ? "" : `-${suffix}`;
       const candidate = `${baseSlug.slice(0, 48 - extension.length).replace(/-$/, "")}${extension}`;
       let document: Awaited<ReturnType<typeof createModelRoom>>;
       try {
-        document = await createModelRoom(this.fetch, this.storageUrl, candidate, {
-          name,
-          members,
-          creator: this.webId,
-          created: new Date(),
-        });
+        document = await createModelRoom(
+          this.fetch,
+          this.storageUrl,
+          candidate,
+          {
+            name,
+            members,
+            creator: this.webId,
+            created: new Date(),
+          },
+          { solidOs },
+        );
       } catch (error) {
         if (error instanceof ChatIoError && error.status === 412) continue;
         throw error;
@@ -1801,6 +1817,7 @@ export class ChatClient {
     return displayMessage(message);
   }
   inviteLink(room: string, origin: string): string {
+    if (this.knownRoom(room)?.solidOs) return `${roomIndex(room)}#this`;
     return `${new URL(origin).origin}/chat/r/${encodeRef(roomContainer(room))}`;
   }
   /**

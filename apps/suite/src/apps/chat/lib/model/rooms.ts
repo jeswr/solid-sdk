@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // Ported from apps/pod-chat/src/room.ts; suite layout and membership follow 07 §Chat.
 import type { DatasetCore } from "@rdfjs/types";
 import { Authorization } from "@solid/object";
@@ -27,8 +28,8 @@ export interface ChatRoom {
    */
   formerContainers?: MemberContainer[];
   /**
-   * A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in `yyyy/mm/dd/chat.ttl`): read
-   * only. Its access lives in its ACL, so the only member it names is its author.
+   * A SolidOS chat (`index.ttl#this a meeting:LongChat`, days in `yyyy/mm/dd/chat.ttl`).
+   * Its access lives in its ACL. Participation alone grants nothing.
    */
   solidOs?: true;
   id: string;
@@ -57,6 +58,27 @@ export function buildRoom(room: string, input: RoomInput): Store {
   doc.setIri(`${NS.DCT}creator`, input.creator);
   doc.setDate(`${NS.DCT}created`, input.created);
   for (const member of members) doc.refs(`${NS.VCARD}hasMember`).add(member);
+  return dataset;
+}
+/** chat-pane 4.1.0 longChatPane.ts:86–96. Invitations belong in the ACL, not the index. */
+export function buildSolidOsRoom(room: string, input: RoomInput): Store {
+  for (const member of input.members) {
+    if (
+      httpIri(member).startsWith(NS.ACP) ||
+      member === `${NS.FOAF}Agent` ||
+      member === `${NS.ACL}AuthenticatedAgent`
+    )
+      throw new ChatModelError("invalid-input");
+  }
+  isoDate(input.created);
+  const index = roomIndex(room);
+  const dataset = new Store();
+  const channel = new ChatNode(`${index}#this`, dataset, DataFactory);
+  channel.types.add(`${NS.MEETING}LongChat`);
+  channel.setText(`${NS.DC}title`, text(input.name));
+  channel.setIri(`${NS.DC}author`, httpIri(input.creator));
+  channel.setDate(`${NS.DC}created`, input.created);
+  channel.setIri("http://www.w3.org/ns/ui#sharedPreferences", `${index}#SharedPreferences`);
   return dataset;
 }
 export function readRoom(room: string, dataset: DatasetCore): ChatRoom | undefined {
