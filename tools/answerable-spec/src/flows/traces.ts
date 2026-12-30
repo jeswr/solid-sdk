@@ -95,42 +95,50 @@ export function recordedMessage(event: TraceEvent): Omit<MessageEvent, "directio
 }
 
 /**
- * The acceptance that a recorded receipt acknowledges. Two forms count: the receipt names the
- * acceptance and reports on the agreement, or it names the agreement, reports on that agreement or
- * the acceptance, and answers the acceptance. A report on anything else is no acknowledgement,
- * also when its header points back to the acceptance.
+ * The acceptance that a recorded receipt acknowledges. It names the acceptance, reports on the
+ * agreement and says that this was completed. Anything else is a report and no acknowledgement:
+ * one that names the agreement, one about a delivery, and one with another outcome, also when its
+ * header points back to the acceptance.
  */
 export function acknowledgement(
-  { ref, activity }: Fields,
+  { ref, activity, outcome }: Fields,
   inReplyTo: string | undefined,
 ): MessageEvent["acknowledges"] {
-  if (typeof ref !== "string" || typeof activity !== "string") return undefined;
-  if (inReplyTo === undefined)
-    return ref === activity ? undefined : { agreement: activity, acceptance: ref };
-  return activity === ref || activity === inReplyTo
-    ? { agreement: ref, acceptance: inReplyTo }
-    : undefined;
+  if (typeof ref !== "string" || typeof activity !== "string" || ref === activity) return undefined;
+  if (outcome !== "completed" || (inReplyTo !== undefined && inReplyTo !== ref)) return undefined;
+  return { agreement: activity, acceptance: ref };
 }
 
 /**
- * What a challenge asks for: the inbound run of its sender that judged the message says so. The
- * check of the authority asks for more when the approval of the mandate is too weak.
+ * What a sent challenge asks for: the inbound run of its sender that judged the message says so.
+ * The check of the authority asks for more when the approval of the mandate is too weak. Where
+ * that run can't be found, nothing is known.
  */
 export function challengePurpose(
   trace: Trace,
-  agent: string,
-  ref: unknown,
+  challenge: TraceEvent,
 ): MessageEvent["challengeFor"] {
-  const arrival = trace.events.findLast(
-    (event) => event.kind === "message-in" && event.agent === agent && event.messageId === ref,
-  );
-  if (arrival?.gateRun === undefined) return undefined;
-  const asks = trace.events.find(
+  const sent = recordedMessage(challenge);
+  const { agent } = challenge;
+  const arrivals = trace.events.filter((event) => {
+    if (event.kind !== "message-in" || event.agent !== agent || event.seq >= challenge.seq)
+      return false;
+    const message = recordedMessage(event);
+    return (
+      message !== undefined &&
+      message.id === sent?.body.ref &&
+      message.conversation === sent.conversation &&
+      message.peer === sent.peer
+    );
+  });
+  const asks = trace.events.findLast(
     (event) =>
       event.kind === "check" &&
       event.part === "inbound-gate" &&
       event.agent === agent &&
-      event.gateRun === arrival.gateRun &&
+      event.seq < challenge.seq &&
+      event.gateRun !== undefined &&
+      arrivals.some(({ gateRun }) => gateRun === event.gateRun) &&
       event.verdict === "ask-more",
   );
   if (!asks) return undefined;
@@ -162,6 +170,10 @@ interface Arrival {
   admitted: boolean;
 }
 
+/** One sender never gives two messages of a conversation one identifier. */
+const identity = (event: TraceEvent, { conversation, id }: { conversation: string; id: string }) =>
+  [fields(fields(event.packet?.layers.header?.raw).from).actor, conversation, id].join(" ");
+
 export function observations(trace: Trace): Observations {
   const events = new Map<string, Observed[]>();
   const arrivals: Arrival[] = [];
@@ -184,7 +196,7 @@ export function observations(trace: Trace): Observations {
         before.runs.push(event.gateRun);
         continue;
       }
-      const challengeFor = purposes.get(recorded.id);
+      const challengeFor = purposes.get(identity(event, recorded));
       const message = {
         ...recorded,
         direction: "received" as const,
@@ -212,10 +224,8 @@ export function observations(trace: Trace): Observations {
       const [only] = about;
       const { id, kind, body } = only?.message ?? {};
       const challengeFor =
-        recorded.kind === "challenge"
-          ? challengePurpose(trace, agent, recorded.body.ref)
-          : undefined;
-      if (challengeFor) purposes.set(recorded.id, challengeFor);
+        recorded.kind === "challenge" ? challengePurpose(trace, event) : undefined;
+      if (challengeFor) purposes.set(identity(event, recorded), challengeFor);
       add(agent, seq, {
         ...recorded,
         direction: "sent",
@@ -235,7 +245,8 @@ export function observations(trace: Trace): Observations {
       const inRun = own.filter(
         ({ runs }) => event.gateRun !== undefined && runs.includes(event.gateRun),
       );
-      const [about, ...others] = inRun.length > 0 || !event.messageId ? inRun : own;
+      // A known run decides alone. Without one, only a single arrival is clear enough.
+      const [about, ...others] = event.gateRun !== undefined || !event.messageId ? inRun : own;
       if (about && others.length === 0) about.decided = true;
       // A document that no message brought is admitted without a message identifier.
       if (event.outcome !== "admit" || !event.messageId) continue;

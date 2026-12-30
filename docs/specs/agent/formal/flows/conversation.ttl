@@ -170,8 +170,8 @@ g:prose-reply-binding a ans:Guard ; rdfs:label "prose-reply-binding" ;
     rdfs:comment "For a prose delivery the operation permits prose. The body identifies the outstanding request and basis in this conversation. The header names the admitted peer request for a first answer and the exact peer challenge for a replacement. A structured delivery is not judged by this guard." ;
     ans:statedBy c:CORE-M-11, c:UNS-13a .
 g:receipt-reference a ans:Guard ; rdfs:label "receipt-reference" ;
-    rdfs:comment "The applicable receipt rule resolves the single subject named by ref, the reported activity where applicable, and the established reporter for that subject." ;
-    ans:statedIn "01-core.md: 4.2 Kinds of message" .
+    rdfs:comment "The receipt names one subject that is known in this conversation: an agreement or a message. Core section 4.2 says what a receipt is for, and leaves the lookup of its subject and of who may report on it to the rule that applies." ;
+    rdfs:seeAlso kind:receipt .
 g:acknowledges-sent-acceptance a ans:Guard ; rdfs:label "acknowledges-sent-acceptance" ;
     rdfs:comment "In acceptance-sent this received receipt is from the established offeror and the applicable profile binds it as acknowledgement of this exact acceptance and agreement. A report about something else is none, also when its header answers the acceptance." ;
     ans:statedIn "18-commitments.md: signed-offer-acceptance" .

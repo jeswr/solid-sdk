@@ -7,6 +7,7 @@ import { checkOrder, compareWithTrace } from "../src/flows/flow.ts";
 import { checkFields, checkParts, checkRecorded, checkSources } from "../src/flows/messages.ts";
 import {
   acknowledgement,
+  challengePurpose,
   observations,
   readTraces,
   replayTrace,
@@ -156,6 +157,20 @@ describe("the order of a flow", () => {
       "cannot have sent this deliver",
     ],
     [
+      "a stronger approval of a mandate that the request did not carry",
+      "asking-for-more",
+      "ans:asksToApprove :sams-mandate ;",
+      'ans:asksToApprove :other .\n:other a ans:Document ; rdfs:label "Another mandate" ; ans:documentType ans:Mandate .\n:challenge',
+      "which the request did not carry",
+    ],
+    [
+      "a receipt with two references",
+      "offer-and-acceptance",
+      "ans:kind kind:receipt ;",
+      "ans:kind kind:receipt ; ans:names :accept ;",
+      "the body has one reference",
+    ],
+    [
       "a withdrawal of the other side's offer",
       "withdrawal",
       ':withdraw a ans:MessageStep ; rdfs:label "I withdraw my offer" ;\n    ans:sender :lenders-agent ; ans:recipient :sams-agent',
@@ -282,6 +297,14 @@ describe("the trace of a flow", () => {
       ],
     ),
     [
+      "a release in another run than the dispatch",
+      "offer-and-acceptance",
+      "mortgage-core--baseline",
+      ({ kind, part, outcome }) =>
+        kind === "decision" && part === "outbound-gate" && outcome === "go" ? { gateRun: 999 } : {},
+      "no such action that went ahead",
+    ],
+    [
       "a question that another gate closed",
       "withdrawal",
       "mortgage-offer-withdrawn--baseline",
@@ -398,6 +421,27 @@ describe("the recorded messages of one side", () => {
     expect(seen(arrival, other(77, from("urn:other")), withoutRun).unjoined).toHaveLength(1);
     expect(seen(arrival, withoutRun).unjoined).toEqual([]);
     expect(seen(admission).unjoined).toHaveLength(1);
+    // An arrival in another run than that of the admission does not count.
+    expect(seen(other(77, {}), admission).unjoined).toHaveLength(1);
+  });
+  it("takes the purpose of a challenge from the run that judged the request before it", () => {
+    const main = traceOf("mortgage-main--baseline");
+    const challenge = main.events.find(
+      ({ kind, packet }) => kind === "message-out" && packet?.kind === "challenge",
+    ) as TraceEvent;
+    expect(challengePurpose(main, challenge)).toBe("mandate-approval");
+    const { ref } = (challenge as TraceEvent & { packet: Packet }).packet.layers.content.raw;
+    const elsewhere = main.events.map((event) => {
+      if (event.kind !== "message-in" || event.messageId !== ref) return event;
+      const copy = structuredClone(event) as TraceEvent & { packet: Packet };
+      copy.packet.layers.header.raw.conversation = "urn:another";
+      return copy;
+    });
+    expect(challengePurpose({ ...main, events: elsewhere }, challenge)).toBeUndefined();
+    const later = main.events.map((event) =>
+      event.messageId === ref ? { ...event, seq: event.seq + 1000 } : event,
+    );
+    expect(challengePurpose({ ...main, events: later }, challenge)).toBeUndefined();
   });
   it("takes a reply for one about an unadmitted message only in the same conversation", () => {
     const refused = { ...admission, outcome: "refuse" };
@@ -417,11 +461,14 @@ describe("the recorded messages of one side", () => {
   });
 
   it.each([
-    ["names the acceptance", { ref: "a", activity: "g" }, undefined, true],
-    ["names the agreement and answers the acceptance", { ref: "g", activity: "g" }, "a", true],
-    ["reports on the acceptance", { ref: "g", activity: "a" }, "a", true],
-    ["reports on something else", { ref: "g", activity: "d" }, "a", false],
-    ["names no activity", { ref: "a" }, undefined, false],
+    ["names the acceptance", { ref: "a", activity: "g", outcome: "completed" }, undefined, true],
+    ["also answers it", { ref: "a", activity: "g", outcome: "completed" }, "a", true],
+    ["answers something else", { ref: "a", activity: "g", outcome: "completed" }, "d", false],
+    ["says it was not done", { ref: "a", activity: "g", outcome: "not-executed" }, "a", false],
+    ["is uncertain", { ref: "a", activity: "g", outcome: "uncertain" }, undefined, false],
+    ["names the agreement", { ref: "g", activity: "g", outcome: "completed" }, "a", false],
+    ["reports on a delivery", { ref: "g", activity: "d", outcome: "completed" }, "a", false],
+    ["names no activity", { ref: "a", outcome: "completed" }, undefined, false],
   ])("a receipt that %s", (_, body, inReplyTo, yes) => {
     expect(acknowledgement(body, inReplyTo)).toEqual(
       yes ? { agreement: "g", acceptance: "a" } : undefined,

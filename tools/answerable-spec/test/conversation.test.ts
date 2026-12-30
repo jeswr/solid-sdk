@@ -952,25 +952,14 @@ function nextMessage(random: Random, memory: Memory, turn: number): MessageEvent
         basis: answered ?? { kind: "invocation", invocation: open?.id },
       });
     }
-    default: {
+    default:
       if (!agreement) return undefined;
-      const { acceptance } = memory;
-      return of(
-        "receipt",
-        {
-          ref: agreement.id,
-          activity: "activity:1",
-          outcome: random.pick(["completed", "completed", "not-executed", "uncertain"]),
-          final: random.chance(0.3),
-        },
-        acceptance && random.chance(0.3)
-          ? {
-              inReplyTo: acceptance.message,
-              acknowledges: { agreement: acceptance.id, acceptance: acceptance.message },
-            }
-          : {},
-      );
-    }
+      return of("receipt", {
+        ref: agreement.id,
+        activity: "activity:1",
+        outcome: random.pick(["completed", "completed", "not-executed", "uncertain"]),
+        final: random.chance(0.3),
+      });
   }
 }
 
@@ -1134,6 +1123,7 @@ describe("the conversation and the reference engine", () => {
       "invoke-again-under-agreement from acceptance-sent",
       "invoke-again-under-agreement from agreed",
       "receipt from invoked",
+      "receipt-acknowledges-acceptance from acceptance-sent",
     ]);
     expect(missing(used)).toEqual([]);
   });

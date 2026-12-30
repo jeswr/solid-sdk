@@ -228,6 +228,14 @@ function run(
       continue;
     }
     const pair = [sender.value, recipient.value].sort().join(" ");
+    if (node.node("names") && node.node("namesAgreementFrom"))
+      fail("names a message and an agreement, and the body has one reference");
+    const shown = (node.node("names")?.nodes("part") ?? [])
+      .filter((part) => part.optional("messagePart") === "authority")
+      .flatMap((part) => part.nodes("carries"));
+    for (const wanted of node.nodes("asksToApprove"))
+      if (!shown.some((one) => one.value === wanted.value))
+        fail(`asks to approve "${wanted.label}", which the request did not carry`);
     const body = bodyOf(node, sent.get(pair) ?? []);
     const sides = [
       [sender, recipient, "sent"],
@@ -275,7 +283,11 @@ const text = (value: unknown) => (typeof value === "string" ? value : undefined)
 const record = (value: unknown): Fields =>
   typeof value === "object" && value !== null ? (value as Fields) : {};
 
-type Recorded = Omit<MessageEvent, "direction">;
+type Recorded = Omit<MessageEvent, "direction"> & {
+  /** The run of the gate that released it, and the digest of the action, where recorded. */
+  readonly gateRun?: number;
+  readonly actionDigest?: string;
+};
 /** The recorded messages that the steps of a flow were found in. */
 type Matched = ReadonlyMap<string, Recorded>;
 
@@ -405,7 +417,7 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
           .map(({ message }) => message.kind),
       );
       if (kind === "challenge") {
-        const purpose = challengePurpose(trace, found.event.agent, found.message.body.ref);
+        const purpose = challengePurpose(trace, found.event);
         if (asksForMandate(item) !== (purpose === "mandate-approval"))
           findings.push({
             where: item.value,
@@ -418,7 +430,12 @@ export function compareWithTrace(data: Store, flow: string, trace: Trace): Compa
           what,
         })),
       );
-      matched.set(item.value, found.message);
+      const { gateRun, actionDigest } = found.event;
+      matched.set(item.value, {
+        ...found.message,
+        ...(gateRun !== undefined && { gateRun }),
+        ...(actionDigest !== undefined && { actionDigest }),
+      });
     }
     omitted.push(...rest.map(({ message }) => message.kind));
     return { findings, omitted, matched };
@@ -513,7 +530,11 @@ function compareApprovals(data: Store, flow: Node, trace: Trace, matched: Matche
           event.part === "outbound-gate" &&
           event.outcome === "go" &&
           event.actionDigest !== undefined &&
-          (message ? event.messageId === message.id : event.actionDigest === question.digest),
+          (message
+            ? event.messageId === message.id &&
+              (message.gateRun === undefined || event.gateRun === message.gateRun) &&
+              (message.actionDigest === undefined || event.actionDigest === message.actionDigest)
+            : event.actionDigest === question.digest),
       );
       if (!gone) continue;
       const digest = gone.actionDigest;
