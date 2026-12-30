@@ -807,7 +807,9 @@ describe("retained issuer answers", () => {
       expect(result).toMatchObject({ disposition: "rejected", reason: "evidence-missing" });
       expect(f.onInvoke).toHaveBeenCalledTimes(1);
       if (status === "expired")
-        expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+        expect(f.events().findLast((e) => e.part === "inbound-gate" && e.outcome)?.outcome).toBe(
+          "ask-more",
+        );
     }
   });
 
@@ -2910,7 +2912,7 @@ describe("inbound trust roots", () => {
     expect(result.disposition).toBe(
       outcome === "replay"
         ? "duplicate"
-        : outcome === "admit"
+        : outcome === "admit" || outcome === "ask-more"
           ? "accepted"
           : outcome === "hold" || outcome === "issuer hold"
             ? "pending-approval"
@@ -3183,7 +3185,9 @@ describe("inbound trust roots", () => {
       disposition: "rejected",
       reason: "stale-data",
     });
-    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+    expect(f.events().findLast((e) => e.part === "inbound-gate" && e.outcome)?.outcome).toBe(
+      "ask-more",
+    );
     expect([...f.runtime["gateMemory"].facts.keys()]).toEqual(["urn:claim:registration"]);
     expect([...f.runtime["inbound"]["credentialBytes"].keys()]).toEqual([digestBytes(fit.value)]);
     const state = f.store.load();
@@ -3197,7 +3201,8 @@ describe("inbound trust roots", () => {
     expect(state.knownIdentifiers[f.message().conversation] ?? []).not.toContain(f.message().id);
     expect(f.onInvoke).not.toHaveBeenCalled();
     expect(state.rootEvidence?.credentials).toEqual({ [digestBytes(fit.value)]: fit.value });
-    expect(state.rootEvidence?.pendingContinuity).toEqual(world.settings.continuity);
+    expect(state.rootEvidence?.pendingContinuity).toBeUndefined();
+    expect(world.settings.continuity).toHaveLength(3);
     const admitted = f.runtime.admittedStatements();
     expect(admitted).toMatchObject([{ id: "urn:claim:registration", issuer: WEB.bank }]);
     const restarted = await f.make();
@@ -3495,7 +3500,9 @@ describe("inbound trust roots", () => {
     expect(f.events().findLast((e) => e.check === "fitness")?.verdict).toBe(
       rule === "open" || rule === "named" ? "ask-more" : "fail",
     );
-    expect(f.store.load().conversations).toEqual({});
+    expect(Object.values(f.store.load().conversations)).toMatchObject(
+      rule === "open" || rule === "named" ? [{ phase: "challenged" }] : [],
+    );
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 
@@ -3522,9 +3529,8 @@ describe("inbound trust roots", () => {
       verdict,
       reason: "evidence-missing",
     });
-    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe(
-      verdict === "fail" ? "refuse" : "ask-more",
-    );
+    const decisions = f.events().filter((e) => e.part === "inbound-gate" && e.outcome);
+    expect(decisions.at(-1)?.outcome).toBe(verdict === "fail" ? "refuse" : "ask-more");
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 

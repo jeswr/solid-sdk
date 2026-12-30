@@ -11450,7 +11450,7 @@ export class AgentRuntime {
       !this.options.accepted.includes(msg.configuration) ||
       !handler ||
       !handler.onInvoke ||
-      msg.body.challenge ||
+      (msg.body.challenge && previous?.phase !== "challenged") ||
       msg.body.input.payment ||
       msg.body.input.agreement ||
       handler.description.id === "urn:op:erasure-request"
@@ -11465,6 +11465,13 @@ export class AgentRuntime {
       meta,
       replay,
     });
+    // Only the sender whose request we challenged may answer in its exchange.
+    const asked = this.state.rootEvidence?.senders?.[msg.conversation];
+    if (
+      previous &&
+      (asked?.actor !== sender.question.identifier || asked.party !== sender.question.party)
+    )
+      this.reject("sender-key-mismatch", "Another party opened this conversation.");
     if (sender.result.verdict === "ask-principal")
       return this.holdRootReview(sender, msg, wire, meta);
     const trustHolds = { ...this.state.trustHolds };
@@ -11513,7 +11520,7 @@ export class AgentRuntime {
     if (msg.body.basis.kind === "public") {
       if (handler.description.access !== "public" || handler.requiresRepresentation)
         this.reject("credentials-required", "operation is not public");
-      if (previous)
+      if (previous && previous.phase !== "challenged")
         this.reject("unsupported-configuration", "A public invocation must open a conversation.");
     } else {
       if (!handler.requiresRepresentation || handler.description.access !== "represented")
@@ -11529,10 +11536,11 @@ export class AgentRuntime {
     const conversations = { ...this.state.conversations };
     for (const conv of Object.values(conversations)) this.expireIfIdle(conv, conversations);
     if (
-      Object.values(conversations).filter((c) => !isTerminal(c.phase)).length >=
+      !conversations[msg.conversation] &&
+      (Object.values(conversations).filter((c) => !isTerminal(c.phase)).length >=
         this.limits.maxOpenConversations ||
-      Object.keys(conversations).length + Object.keys(this.state.tasks).length >=
-        this.retention.maxRetainedConversations
+        Object.keys(conversations).length + Object.keys(this.state.tasks).length >=
+          this.retention.maxRetainedConversations)
     )
       this.reject("capacity", "No room for another conversation.");
     const at = this.now();
@@ -11548,6 +11556,24 @@ export class AgentRuntime {
     );
     if (!next.ok) this.reject(next.reason, next.detail);
     const conv = next.state;
+    const opener = {
+      message: msg.id,
+      actor: sender.question.identifier,
+      party: sender.question.party,
+      kid: sender.question.kid,
+    };
+    const purposeOf = { ["_purpose:" + conv.id]: { owner: conv.id, value: msg.body.purpose! } };
+    const arrival: LedgerEntry["record"] = {
+      type: "message-in",
+      id: msg.id,
+      kind: msg.kind,
+      conversation: conv.id,
+      digest: replay.digest,
+      from: msg.from.actor,
+      ...(msg.from.onBehalfOf && { onBehalfOfClaim: msg.from.onBehalfOf }),
+      binding: meta.binding ?? "direct",
+      at,
+    };
     const result = await admission.complete(conv, msg, undefined, {
       receipt: meta.admissionReceipt,
       stage: (memory, credentials, askMore) => {
@@ -11569,36 +11595,17 @@ export class AgentRuntime {
         }
         const publish = this.inbound.stageCredentials(msg, credentials);
         if (askMore) {
-          const state = { ...refused(), rootEvidence };
+          // The message itself is saved with its answer (`askSender`).
+          const state = { ...this.state, trustHolds, seen, rootEvidence };
           return (decide, pendingContinuity) => {
             rootEvidence.pendingContinuity = pendingContinuity;
             this.commitInbound(state, decide, publish, memory);
           };
         }
-        rootEvidence.senders = {
-          ...rootEvidence.senders,
-          [conv.id]: {
-            message: msg.id,
-            actor: sender.question.identifier,
-            party: sender.question.party,
-            kid: sender.question.kid,
-          },
-        };
+        rootEvidence.senders = { ...rootEvidence.senders, [conv.id]: opener };
         if (admission.mandate)
           rootEvidence.mandates = { ...rootEvidence.mandates, [conv.id]: admission.mandate };
-        const records: LedgerEntry["record"][] = [
-          {
-            type: "message-in",
-            id: msg.id,
-            kind: msg.kind,
-            conversation: conv.id,
-            digest: replay.digest,
-            from: msg.from.actor,
-            ...(msg.from.onBehalfOf && { onBehalfOfClaim: msg.from.onBehalfOf }),
-            binding: meta.binding ?? "direct",
-            at,
-          },
-        ];
+        const records: LedgerEntry["record"][] = [arrival];
         const state = {
           ...this.state,
           rootEvidence,
@@ -11609,7 +11616,7 @@ export class AgentRuntime {
           duties: structuredClone(this.state.duties),
           domain: {
             ...this.state.domain,
-            ["_purpose:" + conv.id]: { owner: conv.id, value: msg.body.purpose! },
+            ...purposeOf,
             ["_standing-request:" + conv.id]: {
               owner: conv.id,
               value: {
@@ -11679,6 +11686,69 @@ export class AgentRuntime {
         };
       },
     });
+    if (!result.ok && result.askMore) {
+      if (this.inboundWindows) this.commitInbound({ ...this.state, trustHolds, seen });
+      const before = this.state;
+      // The exchange, this message and the challenge are saved together, when the challenge leaves.
+      this.state = {
+        ...before,
+        rootEvidence: {
+          ...before.rootEvidence,
+          senders: { ...before.rootEvidence?.senders, [conv.id]: opener },
+        },
+        seen: { ...before.seen, [msg.id]: { ...replay, disposition: "accepted", responses: [] } },
+        conversations: { ...conversations, [conv.id]: conv },
+        domain: { ...before.domain, ...purposeOf },
+        recordMessages: { ...before.recordMessages },
+      };
+      this.rememberInbound(msg, wire, checked.verification.at);
+      try {
+        this.record(arrival);
+        const { outbound } = await this.replyChallenge(conv, msg, result);
+        return this.result("accepted", {
+          messageId: msg.id,
+          kind: msg.kind,
+          conversation: conv.id,
+          phase: this.mustConversation(conv.id).phase,
+          messageDigest: replay.digest,
+          reason: result.reason,
+          detail: result.detail,
+          outbound,
+        });
+      } catch (error) {
+        const { reason, pendingApproval } =
+          error instanceof MessageReleaseError ? error.result : { reason: undefined };
+        if (pendingApproval)
+          return this.result("pending-approval", {
+            messageId: msg.id,
+            kind: msg.kind,
+            conversation: conv.id,
+            messageDigest: replay.digest,
+            reason,
+            pendingApproval,
+            outbound: [],
+          });
+        // Nothing left, so nothing of the exchange stays. The message can be judged again when the
+        // cause can pass.
+        this.state = {
+          ...this.state,
+          conversations: before.conversations,
+          rootEvidence: before.rootEvidence,
+          seen: before.seen,
+          domain: before.domain,
+          recordMessages: before.recordMessages,
+        };
+        this.retainedMessageViews.delete(msg.id);
+        if (!(error instanceof MessageReleaseError)) throw error;
+        const state = this.passingPlanFailure(reason) ? { ...this.state } : refused();
+        this.commitInbound(state);
+        return this.result("rejected", {
+          reason: result.reason,
+          detail: result.detail,
+          outbound: [],
+        });
+      }
+    }
     if (!result.ok) return refuse(result);
     const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
       (error) => {

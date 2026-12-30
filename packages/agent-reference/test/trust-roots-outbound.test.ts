@@ -37,6 +37,13 @@ const direct = robinRoot({ actions: [operation.id] });
 const bank = { actor: WEB.bankAgent, party: WEB.bank };
 const robin = { actor: WEB.robin, party: WEB.robin };
 
+type Followup = {
+  number?: number;
+  conversation?: string;
+  challenge?: { id: string; nonce: string };
+  input?: object;
+};
+
 async function fixture(
   hold = false,
   maxEvidenceItems = 16,
@@ -122,6 +129,7 @@ async function fixture(
           dereferencer: world.web,
           saveContinuity: (continuity) => world.set({ continuity }),
         },
+        ...extra.gates,
       },
     });
   const runtime = await make();
@@ -139,14 +147,17 @@ async function fixture(
   const wire = async (
     evidence: { role: string; format: string; value: string }[] = [],
     signer = world.key("robinAgent"),
+    from: { actor: string; onBehalfOf?: string } = { actor: WEB.robin, onBehalfOf: WEB.robin },
+    { number = 1, conversation, ...body }: Followup = {},
   ) => ({
     format: "awp-jws-compact/0.1",
     jws: await signCompact(signer, TYP.message, {
-      ...f.message(1),
-      from: { actor: WEB.robin, onBehalfOf: WEB.robin },
+      ...f.message(number),
+      ...(conversation && { conversation }),
+      from,
       createdAt: START,
       expiresAt: later(START, 3600),
-      body: { ...f.message(1).body, purpose: PURPOSE },
+      body: { ...f.message(number).body, purpose: PURPOSE, ...body },
       evidence,
     }),
   });
@@ -491,14 +502,14 @@ describe("outbound trust roots", () => {
     expect((await f.approve()).outbound).toHaveLength(1);
   });
 
-  const statement = async (w: TrustWorld) => ({
+  const statement = async (w: TrustWorld, subject: string = WEB.bank) => ({
     role: "credential" as const,
     format: "jws-compact",
     value: await signCompact(w.key("bank"), TYP.statement, {
       id: "urn:claim:registration",
       issuer: WEB.bank,
       claimType: CLAIM,
-      subject: WEB.bank,
+      subject,
       method: "observed",
       asOf: START,
       terms: {
@@ -511,6 +522,105 @@ describe("outbound trust roots", () => {
         },
       },
     }),
+  });
+
+  describe("a request that lacks a statement", () => {
+    type Fixture = Awaited<ReturnType<typeof fixture>>;
+    type Agent = Fixture["runtime"];
+    const make = (f: Fixture) =>
+      f.make({ gates: { actionClaims: [{ action: operation.id, claims: [CLAIM] }] } });
+    const asked = async (f: Fixture, agent: Agent, wire: Parameters<Agent["receive"]>[0]) => {
+      const result = await agent.receive(wire);
+      expect(result).toMatchObject({ disposition: "accepted", reason: "evidence-missing" });
+      expect(result.admitted).toBeFalsy();
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      const message = required(f.store.load().outbox[required(result.outbound[0]).id]).message;
+      if (message?.kind !== "challenge") throw new Error("Expected a challenge");
+      const { id, nonce } = message.body.needs;
+      return { result, message, conversation: message.conversation, challenge: { id, nonce } };
+    };
+
+    it("gets a challenge, again on each delivery, and is taken in with the answer", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      const wire = await f.wire();
+      const { result, conversation, challenge } = await asked(f, agent, wire);
+      expect(agent.conversation(conversation)?.phase).toBe("challenged");
+      expect(await agent.receive(wire)).toMatchObject({
+        disposition: "duplicate",
+        outbound: result.outbound,
+      });
+      const reopened = await make(f);
+      f.onInvoke.mockReturnValue({ type: "none" });
+      const item = await statement(f.world, WEB.robin);
+      const answer = (number: number, body: Followup) =>
+        f.wire([item], undefined, undefined, { number, conversation, challenge, ...body });
+      for (const [number, body] of [
+        [2, { challenge: { ...challenge, nonce: "urn:nonce:other" } }],
+        [3, { input: { other: true } }],
+      ] as const)
+        expect((await reopened.receive(await answer(number, body))).admitted).toBeFalsy();
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      const taken = await reopened.receive(await answer(4, {}));
+      expect(taken).toMatchObject({ disposition: "accepted", admitted: true });
+      expect(f.onInvoke).toHaveBeenCalledTimes(1);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("takes the answer only from the sender that was asked", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      const { conversation, challenge } = await asked(f, agent, await f.wire());
+      await f.world.web.publish(WEB.bank, [
+        { key: f.world.key("bank"), for: "assertionMethod" },
+        { key: f.world.key("bankAgent"), for: "authentication" },
+      ]);
+      const other = await f.wire(
+        [await statement(f.world, WEB.robin)],
+        f.world.key("bankAgent"),
+        { actor: WEB.bank, onBehalfOf: WEB.bank },
+        { number: 2, conversation, challenge },
+      );
+      expect(await agent.receive(other)).toMatchObject({
+        disposition: "rejected",
+        reason: "sender-key-mismatch",
+      });
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      expect(agent.conversation(conversation)?.phase).toBe("challenged");
+    });
+
+    it("refuses an answer after the challenge has expired", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      const { message, conversation, challenge } = await asked(f, agent, await f.wire());
+      f.world.at = later(message.body.needs.expiresAt, 1);
+      const late = await f.wire([await statement(f.world, WEB.robin)], undefined, undefined, {
+        number: 2,
+        conversation,
+        challenge,
+      });
+      expect((await agent.receive(late)).admitted).toBeFalsy();
+      expect(f.onInvoke).not.toHaveBeenCalled();
+    });
+
+    it("keeps nothing of the exchange when the challenge can't be sent, and asks later", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      const roots = required(agent["outboundRoots"]);
+      vi.spyOn(roots, "prepare").mockResolvedValue("lookup-failed");
+      const wire = await f.wire();
+      expect(await agent.receive(wire)).toMatchObject({
+        disposition: "rejected",
+        reason: "evidence-missing",
+        outbound: [],
+      });
+      const state = f.store.load();
+      expect(state).toMatchObject({ conversations: {}, seen: {}, outbox: {} });
+      expect(state.rootEvidence?.senders ?? {}).toEqual({});
+      vi.restoreAllMocks();
+      await asked(f, agent, wire);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
   });
 
   it("redelivers a saved reply under its narrower recipient scope", async () => {
