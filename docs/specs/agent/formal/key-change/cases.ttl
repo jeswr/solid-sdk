@@ -43,6 +43,10 @@ k:outdated a ans:KeyView ; rdfs:label "An answer from before the change" ;
     ans:holdsEntry k:old-key-before-the-change, k:other-key .
 k:blocked a ans:KeyView ; rdfs:label "The old key is blocked" ;
     ans:holdsEntry k:old-key, k:new-key, k:other-key ; ans:blocksKey "agent-1" .
+k:key-after-theft a ans:KeyEntry ; ans:keyName "agent-3" ; ans:keyOf <https://agents.hostco.example/sam-2#agent> ;
+    ans:validFrom "2027-06-01T12:20:00Z"^^xsd:dateTime ; ans:validUntil "2028-01-01T00:00:00Z"^^xsd:dateTime .
+k:renamed a ans:KeyView ; rdfs:label "What an answer says about the new identifier" ;
+    ans:holdsEntry k:key-after-theft .
 k:misled a ans:KeyView ; rdfs:label "Somebody else's key is given for the agent" ;
     ans:holdsEntry k:old-key, k:new-key, k:other-key, k:false-key .
 
@@ -52,8 +56,8 @@ k:mandate a ans:CaseMandate ; ans:namesAgent <https://agents.hostco.example/sam#
     ans:validFrom "2027-03-01T00:00:00Z"^^xsd:dateTime ; ans:validUntil "2027-09-01T00:00:00Z"^^xsd:dateTime .
 k:second-mandate a ans:CaseMandate ; ans:namesAgent <https://agents.hostco.example/sam#agent> ; ans:namesKey "agent-2" ;
     ans:validFrom "2027-06-01T12:30:00Z"^^xsd:dateTime ; ans:validUntil "2027-09-01T00:00:00Z"^^xsd:dateTime .
-k:later-mandate a ans:CaseMandate ; ans:namesAgent <https://agents.hostco.example/sam#agent> ; ans:namesKey "agent-2" ;
-    ans:validFrom "2027-06-02T12:00:00Z"^^xsd:dateTime ; ans:validUntil "2027-09-01T00:00:00Z"^^xsd:dateTime .
+k:renamed-mandate a ans:CaseMandate ; ans:namesAgent <https://agents.hostco.example/sam-2#agent> ; ans:namesKey "agent-3" ;
+    ans:validFrom "2027-06-01T12:30:00Z"^^xsd:dateTime ; ans:validUntil "2027-09-01T00:00:00Z"^^xsd:dateTime .
 
 k:in-force a ans:CaseStatus ; rdfs:label "In force" ; ans:isWithdrawn false .
 k:withdrawn a ans:CaseStatus ; rdfs:label "Withdrawn" ; ans:isWithdrawn true .
@@ -98,7 +102,7 @@ k:case-3 a ans:KeyCase ; ans:caseNumber 3 ;
 
 k:case-4 a ans:KeyCase ; ans:caseNumber 4 ;
     rdfs:label "Sent again" ;
-    rdfs:comment "The agent sends a new message with the same request, signed with its new key." ;
+    rdfs:comment "The agent asks for the same thing in a new message, with a new message identifier, signed with its new key. Any approval that this message needs is there." ;
     ans:sentAs <https://agents.hostco.example/sam#agent> ; ans:reallyFrom <https://agents.hostco.example/sam#agent> ; ans:signedWithKey "agent-2" ;
     ans:sentAt "2027-06-01T12:05:00Z"^^xsd:dateTime ; ans:receivedAt "2027-06-01T12:05:00Z"^^xsd:dateTime ;
     ans:decidedAt "2027-06-01T12:06:00Z"^^xsd:dateTime ;
@@ -204,7 +208,7 @@ k:case-12 a ans:KeyCase ; ans:caseNumber 12 ;
     ans:keysUsableUntil "2027-06-01T08:00:00Z"^^xsd:dateTime ;
     ans:showsMandate k:mandate ; ans:underStatus k:withdrawn ; ans:statusMadeAt "2027-05-31T10:00:00Z"^^xsd:dateTime ;
     ans:publishedResult r:mandate-withdrawn ; ans:proposedResult r:mandate-withdrawn ;
-    ans:relatedTheorem "new_mandate_too_early" .
+    ans:relatedTheorem "new_mandate_for_old_name" .
 
 k:case-13 a ans:KeyCase ; ans:caseNumber 13 ;
     rdfs:label "Stolen, key blocked" ;
@@ -233,7 +237,7 @@ k:case-14 a ans:KeyCase ; ans:caseNumber 14 ;
 
 k:case-15 a ans:KeyCase ; ans:caseNumber 15 ;
     rdfs:label "Stolen, key ended, change learned" ;
-    rdfs:comment "The same, at a receiver that has asked again since." ;
+    rdfs:comment "The same, at a receiver that has got a newer answer since." ;
     ans:sentAs <https://agents.hostco.example/sam#agent> ; ans:reallyFrom k:thief ; ans:signedWithKey "agent-1" ;
     ans:sentAt "2027-06-01T13:00:00Z"^^xsd:dateTime ; ans:receivedAt "2027-06-01T13:00:00Z"^^xsd:dateTime ;
     ans:decidedAt "2027-06-01T13:01:00Z"^^xsd:dateTime ;
@@ -244,8 +248,8 @@ k:case-15 a ans:KeyCase ; ans:caseNumber 15 ;
     ans:relatedTheorem "how_soon_example" .
 
 k:case-16 a ans:KeyCase ; ans:caseNumber 16 ;
-    rdfs:label "Stolen, new mandate too early" ;
-    rdfs:comment "The first mandate was withdrawn, and a second one was signed at once. The thief shows it to a receiver that may still use an answer from before." ;
+    rdfs:label "Stolen, new mandate for the old name" ;
+    rdfs:comment "The first mandate was withdrawn, and a second one names the same identifier. The thief shows it to a receiver that may still use an answer from before." ;
     ans:sentAs <https://agents.hostco.example/sam#agent> ; ans:reallyFrom k:thief ; ans:signedWithKey "agent-1" ;
     ans:sentAt "2027-06-01T13:00:00Z"^^xsd:dateTime ; ans:receivedAt "2027-06-01T13:00:00Z"^^xsd:dateTime ;
     ans:decidedAt "2027-06-01T13:01:00Z"^^xsd:dateTime ;
@@ -253,31 +257,31 @@ k:case-16 a ans:KeyCase ; ans:caseNumber 16 ;
     ans:keysUsableUntil "2027-06-02T11:00:00Z"^^xsd:dateTime ;
     ans:showsMandate k:second-mandate ; ans:underStatus k:in-force ; ans:statusMadeAt "2027-06-01T13:00:00Z"^^xsd:dateTime ;
     ans:publishedResult r:representation-invalid ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;
-    ans:relatedTheorem "new_mandate_too_early" .
+    ans:relatedTheorem "new_mandate_for_old_name" .
 
 k:case-17 a ans:KeyCase ; ans:caseNumber 17 ;
-    rdfs:label "Stolen, new mandate after the wait" ;
-    rdfs:comment "The second mandate is made available only after the time of reuse has passed. No receiver may use an answer from before any more." ;
+    rdfs:label "Stolen, new mandate for a new name" ;
+    rdfs:comment "The second mandate names a new identifier. The thief shows it to the same receiver, under the old identifier." ;
     ans:sentAs <https://agents.hostco.example/sam#agent> ; ans:reallyFrom k:thief ; ans:signedWithKey "agent-1" ;
-    ans:sentAt "2027-06-02T13:00:00Z"^^xsd:dateTime ; ans:receivedAt "2027-06-02T13:00:00Z"^^xsd:dateTime ;
-    ans:decidedAt "2027-06-02T13:01:00Z"^^xsd:dateTime ;
-    ans:underView k:current ; ans:keysAskedAt "2027-06-02T12:30:00Z"^^xsd:dateTime ;
-    ans:keysUsableUntil "2027-06-03T12:30:00Z"^^xsd:dateTime ;
-    ans:showsMandate k:later-mandate ; ans:underStatus k:in-force ; ans:statusMadeAt "2027-06-02T13:00:00Z"^^xsd:dateTime ;
-    ans:publishedResult r:unknown-key ; ans:proposedResult r:unknown-key ;
-    ans:relatedTheorem "after_wait_witness" .
+    ans:sentAt "2027-06-01T13:00:00Z"^^xsd:dateTime ; ans:receivedAt "2027-06-01T13:00:00Z"^^xsd:dateTime ;
+    ans:decidedAt "2027-06-01T13:01:00Z"^^xsd:dateTime ;
+    ans:underView k:outdated ; ans:keysAskedAt "2027-06-01T11:00:00Z"^^xsd:dateTime ;
+    ans:keysUsableUntil "2027-06-02T11:00:00Z"^^xsd:dateTime ;
+    ans:showsMandate k:renamed-mandate ; ans:underStatus k:in-force ; ans:statusMadeAt "2027-06-01T13:00:00Z"^^xsd:dateTime ;
+    ans:publishedResult r:representation-invalid ; ans:proposedResult r:representation-invalid ;
+    ans:relatedTheorem "new_name_witness" .
 
 k:case-18 a ans:KeyCase ; ans:caseNumber 18 ;
     rdfs:label "After a theft, the agent goes on" ;
-    rdfs:comment "The agent uses its new key under the mandate that was signed after the wait." ;
-    ans:sentAs <https://agents.hostco.example/sam#agent> ; ans:reallyFrom <https://agents.hostco.example/sam#agent> ; ans:signedWithKey "agent-2" ;
-    ans:sentAt "2027-06-02T13:00:00Z"^^xsd:dateTime ; ans:receivedAt "2027-06-02T13:00:00Z"^^xsd:dateTime ;
-    ans:decidedAt "2027-06-02T13:01:00Z"^^xsd:dateTime ;
-    ans:underView k:current ; ans:keysAskedAt "2027-06-02T12:30:00Z"^^xsd:dateTime ;
-    ans:keysUsableUntil "2027-06-03T12:30:00Z"^^xsd:dateTime ;
-    ans:showsMandate k:later-mandate ; ans:underStatus k:in-force ; ans:statusMadeAt "2027-06-02T13:00:00Z"^^xsd:dateTime ;
+    rdfs:comment "The agent sends a message under its new identifier, with the mandate that names it." ;
+    ans:sentAs <https://agents.hostco.example/sam-2#agent> ; ans:reallyFrom <https://agents.hostco.example/sam-2#agent> ; ans:signedWithKey "agent-3" ;
+    ans:sentAt "2027-06-01T13:00:00Z"^^xsd:dateTime ; ans:receivedAt "2027-06-01T13:00:00Z"^^xsd:dateTime ;
+    ans:decidedAt "2027-06-01T13:01:00Z"^^xsd:dateTime ;
+    ans:underView k:renamed ; ans:keysAskedAt "2027-06-01T12:40:00Z"^^xsd:dateTime ;
+    ans:keysUsableUntil "2027-06-02T12:40:00Z"^^xsd:dateTime ;
+    ans:showsMandate k:renamed-mandate ; ans:underStatus k:in-force ; ans:statusMadeAt "2027-06-01T13:00:00Z"^^xsd:dateTime ;
     ans:publishedResult <https://w3id.org/jeswr/awp#result/authority-valid> ; ans:proposedResult <https://w3id.org/jeswr/awp#result/authority-valid> ;
-    ans:relatedTheorem "after_wait_witness" .
+    ans:relatedTheorem "new_name_witness" .
 
 # Who made a signature, where that is nobody with an identifier of its own.
 k:thief rdfs:label "A thief who can use the agent's old key" .

@@ -42,6 +42,7 @@ describe("the cases of a change of key", () => {
     [12, "k:withdrawn", "k:in-force", "published"],
     [13, "k:blocked", "k:current", "proposed"],
     [16, "k:second-mandate", "k:mandate", "published"],
+    [17, "k:renamed-mandate", "k:second-mandate", "proposed"],
   ])("case %i notices %s changed to %s", async (number, before, instead, rule) => {
     const findings = await withChange(number, before, instead);
     expect(findings.join("\n")).toContain(`case-${number}: the ${rule} rule gives`);
