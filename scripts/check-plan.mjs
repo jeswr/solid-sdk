@@ -144,6 +144,34 @@ function withinBudget({ tests, steps }, seconds) {
   });
 }
 
+/**
+ * The manifests of the projects whose own dependencies are all that differs between two lock
+ * files, or undefined when anything that projects share differs: a package's version or
+ * contents, an override, a setting, or the tools of the root.
+ */
+export function manifestsLockedAnew(before, after) {
+  const parts = (text) => {
+    // Top-level keys start a line; under `importers:` each project is indented by two spaces.
+    const [head, rest] = text.split(/^importers:\n/m);
+    const end = rest?.search(/^\S/m) ?? -1;
+    if (end < 0) return undefined;
+    const projects = new Map();
+    for (const block of rest.slice(0, end).split(/^(?= {2}\S)/m)) {
+      const name = /^ {2}(\S.*?):(?: \{\})?\n/.exec(block)?.[1];
+      if (name) projects.set(name, block.trimEnd());
+      else if (block.trim()) return undefined;
+    }
+    return { shared: head + rest.slice(end), projects };
+  };
+  const [old, now] = [parts(before), parts(after)];
+  if (!old || !now || old.shared !== now.shared) return undefined;
+  const changed = [...new Set([...old.projects.keys(), ...now.projects.keys()])].filter(
+    (name) => old.projects.get(name) !== now.projects.get(name),
+  );
+  if (changed.length === 0 || changed.includes(".")) return undefined;
+  return changed.map((folder) => `${folder}/package.json`);
+}
+
 export function plan(files, root = process.cwd()) {
   const packages = workspace(root);
   const checked = files.filter((file) => !UNCHECKED.test(file));
@@ -299,12 +327,15 @@ export function plan(files, root = process.cwd()) {
 function main() {
   const base = process.env.TURBO_SCM_BASE;
   if (!base) throw new Error("TURBO_SCM_BASE names the commit to compare with");
-  const files = execFileSync("git", ["diff", "--name-only", "--no-renames", base, "HEAD"], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  })
-    .split("\n")
-    .filter(Boolean);
+  const git = (...args) =>
+    execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  let files = git("diff", "--name-only", "--no-renames", base, "HEAD").split("\n").filter(Boolean);
+  // A lock file that only gives one project its dependencies can break only what uses the project.
+  const lock = "pnpm-lock.yaml";
+  const manifests =
+    files.includes(lock) &&
+    manifestsLockedAnew(git("show", `${base}:${lock}`), git("show", `HEAD:${lock}`));
+  if (manifests) files = [...new Set([...files.filter((file) => file !== lock), ...manifests])];
   const { unit, covered, packages, browser, suite, parts, left, counts } = plan(files);
   const outputs = [
     `unit=${JSON.stringify(unit)}`,

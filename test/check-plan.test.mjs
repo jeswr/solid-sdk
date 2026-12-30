@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { load } from "js-yaml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { plan, share, touchedPackages } from "../scripts/check-plan.mjs";
+import { manifestsLockedAnew, plan, share, touchedPackages } from "../scripts/check-plan.mjs";
 import { suiteTests } from "../scripts/suite-tests.mjs";
 
 const repository = new URL("..", import.meta.url).pathname;
@@ -155,6 +155,40 @@ describe("the plan of a pull request", () => {
       expect(packages, file).toHaveLength(6);
       expect(left.join(), file).toContain("packages and apps that use the change through others");
     }
+  });
+
+  it("knows whose dependencies a lock file changed, when nothing shared did", () => {
+    const project = (version) => `    dependencies:\n      n3:\n        version: ${version}\n`;
+    const lock = (projects, { shared = "n3@2.1.1: {}", setting = "true" } = {}) =>
+      `lockfileVersion: '9.0'\n\nsettings:\n  peers: ${setting}\n\nimporters:\n\n${Object.entries(
+        projects,
+      )
+        .map(([folder, body]) => `  ${folder}:${body ? `\n${body}` : " {}\n"}`)
+        .join("\n")}\npackages:\n\n  ${shared}\n`;
+    const before = { ".": project("2.1.1"), "apps/suite": project("2.1.1"), "packages/a": "" };
+    const from = lock(before);
+    const added = { ...before, "tools/new": project("2.1.1") };
+    expect(manifestsLockedAnew(from, lock(added))).toEqual(["tools/new/package.json"]);
+    expect(manifestsLockedAnew(lock(added), from)).toEqual(["tools/new/package.json"]);
+    expect(manifestsLockedAnew(from, lock({ ...before, "packages/a": project("2.1.1") }))).toEqual([
+      "packages/a/package.json",
+    ]);
+    // Anything that more than one project is installed with reaches them all.
+    expect(manifestsLockedAnew(from, lock(added, { shared: "n3@2.1.2: {}" }))).toBeUndefined();
+    expect(manifestsLockedAnew(from, lock(added, { setting: "false" }))).toBeUndefined();
+    expect(manifestsLockedAnew(from, lock({ ...before, ".": project("2.1.0") }))).toBeUndefined();
+    expect(manifestsLockedAnew(from, "not a lock file")).toBeUndefined();
+    expect(manifestsLockedAnew(from, from)).toBeUndefined();
+  });
+
+  it("reads the projects of the real lock file", () => {
+    const now = read("pnpm-lock.yaml");
+    for (const folder of ["apps/suite", "packages/fetch-rdf"]) {
+      const other = now.replace(`\n  ${folder}:\n`, `\n  ${folder}:\n    extra: 1\n`);
+      expect(manifestsLockedAnew(now, other)).toEqual([`${folder}/package.json`]);
+    }
+    // A change to the Suite's own dependencies still runs the Suite.
+    expect(plan(["apps/suite/package.json"], repository).suite).toBe(true);
   });
 
   it("looks at the coverage of a new file that no test reaches", () => {
