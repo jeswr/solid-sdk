@@ -408,8 +408,8 @@ def proposed (M : Run D) (r : Nat) (a : Action) : Bool :=
     | .propose r' a' => decide (r' = r) && decide (a' = a)
     | _ => false
 
-/-- A status answer that has not expired, and was made between the last start of this decision and
-now. -/
+/-- An unexpired in-force answer whose stated time is no earlier than any proposal with this gate-run
+identifier, and no later than now. -/
 def freshStatus (M : Run D) (m : Mandate) (r : Nat) (a : Action) (now : Time) : Bool :=
   proposed M r a && M.any fun e => match e.ev with
     | .status m' _ (.inForce i made exp) =>

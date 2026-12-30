@@ -24,6 +24,10 @@ export class ProofResult extends TermWrapper {
       .slice(NS.length)
       .replace(/^[^/]*\//, "");
   }
+  /** The sentence that the result bears on, where it is not about all of it. */
+  get statement() {
+    return this.text("ofStatement");
+  }
   get status() {
     return this.one("proofStatus").slice(`${NS}proof-status/`.length);
   }

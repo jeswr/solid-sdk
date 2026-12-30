@@ -20,9 +20,9 @@ approval. It breaks G-1, and the row of G-4 in `07-threat-model.md` leaves out A
 namespace Answerable
 variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
 
-/-- Approval `ap` answers request `r`: the gate asked for these digests, then the device of the approver
-showed them `r`, and then they signed. All three belong to one question: the approval names the
-identifier of `r`, and the gate used it for no other request. -/
+/-- Approval `ap` answers request `r`: the trace has an ask with these digests, then a display of `r` to
+the approver, and then the signature. The approval names the identifier of `r`, and no ask in `h` has it
+with another request value. It says nothing about who wrote `r`. -/
 def Answers (env : Env D) (h : Run D) (ap : Approval D) (r : Request) : Prop :=
   (∃ t₁ t₂ t₃ k g g', Occurs h g ⟨t₃, .sign ap.approver k (.approval ap)⟩
     ∧ Occurs g g' ⟨t₂, .display ap.approver r⟩
@@ -36,7 +36,8 @@ structure ExactlyApproved (env : Env D) (h : Run D) (t : Time) (m : Mandate) (ap
     (a : Action) : Prop where
   /-- The mandate lets this approver approve this action. -/
   mayApprove : ∃ g ∈ m.grants, covers {} g a = true ∧ ap.approver ∈ g.approvers
-  /-- The approver was shown the action itself, in the request that this approval answers. -/
+  /-- An ask, a display and the signature, in this order, have the same request value, which lists the
+  action and matches the signed digests. -/
   shown : ∃ r, Answers env h ap r ∧ a ∈ r.actions ∧ oneOrPair r.actions = true
   /-- It has not expired. -/
   live : t < ap.expires

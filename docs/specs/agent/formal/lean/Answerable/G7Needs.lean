@@ -126,8 +126,8 @@ theorem answer_serves_one_decision :
       ∧ follows world {} (runOf (before ++ [.propose 1 finalPay] ++ goes (final 1))) = false := by
   decide
 
-/-- An answer from before the decision is used again. `Configurations.baseline_withdrawal_refuted` has the
-same run under `baseline/0.1`, without a status key. -/
+/-- An answer from before the decision is used again. `Configurations.baseline_withdrawal_refuted` gives a
+separate baseline example without a designated status key. -/
 theorem withdrawal_needs_statusFresh : Breaks G7Withdrawn { statusFresh := false } [] :=
   breaks_withdrawal world 7 4 (final 1) true
     (runOf (given outright ++ answer 2 50 ++ [withdraws, .propose 1 finalPay, .decide (final 1)]))

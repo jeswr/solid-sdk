@@ -4,10 +4,10 @@ import Answerable.Basic
 /-!
 # Runs written out, and a way to check what they assume
 
-A guarantee whose hypotheses nobody can meet says nothing, and neither does a rule that makes no
-difference. So each guarantee comes with a run that meets every rule and assumption and in which
-something happens, and with one run for each rule and each assumption it uses, in which only that
-one fails and the guarantee is false. The kernel evaluates these runs (`decide`).
+The examples give satisfying runs and counterexamples for selected model switches and premises. G-4
+counterexamples illustrate checks also used by the approval branches of G-2 and G-3. They establish
+failure of G-4. There is no separate counterexample for dropping `Ordered`. The kernel evaluates these
+runs (`decide`).
 -/
 
 namespace Answerable

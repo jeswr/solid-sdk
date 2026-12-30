@@ -149,7 +149,7 @@ theorem text_needs_derive : Breaks G2Text { derive_ := false } [] :=
       (mem_hist.2 (by decide))
       (List.mem_singleton.2 rfl) (.own (s := 2) (ins := []) (by decide)))
     (by decide)
-/-- An address that the core wrote, in a "public read". -/
+/-- A public-read-tagged release with a populated text field. -/
 theorem text_needs_bareRead : Breaks G2Text { bareRead := false } [] :=
   let x := read_ writing
   breaks_text world 3 x true (runOf [.label 2 closed [], .give (.item 2) true, .decide x]) 1 2 true

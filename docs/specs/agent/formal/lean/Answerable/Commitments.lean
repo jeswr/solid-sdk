@@ -2,10 +2,8 @@
 /-!
 # TH-46: an acknowledgement that is withheld or lost
 
-One offer under `signed-offer-acceptance`, in version 0.1 and 0.2 alike. The offeror may be dishonest
-and the network may lose anything, so nothing here says that a message arrives or that an answer is
-given. What the offeror can't do is break a rule and hide it: an admission and a withdrawal are signed,
-so a run in which both stand is evidence against it. The runs below break no such rule.
+One offer under `signed-offer-acceptance`, in version 0.1 and 0.2 alike. The results use one-offer
+histories allowed by the modelled rules. Delivery of a receipt or withdrawal may be absent.
 
 Not modelled: signatures and the links between the messages, the time until which the offer stands,
 replacements, more than one acceptance, a final refusal, and the end of an agreement.

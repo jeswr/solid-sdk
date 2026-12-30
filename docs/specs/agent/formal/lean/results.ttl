@@ -20,18 +20,18 @@
 proof:G-1 a ans:ProofResult ;
     ans:resultFor guarantee:G-1 ;
     ans:proofStatus status:proved ;
-    ans:shows "Each action that goes out is one of four things. A mandate that the principal signed for this agent, and that is in time and not known to be withdrawn, has a grant for exactly its kind, party, object, amount and purpose, and its amount stays within the total. Or an approval covers it, as proof:G-4 says. Or it is marked as a public read, with no items, no text and no amount, and the environment says that its object, the address included, tells nothing of the principal's. Or it ends access that the agent gave, at the same place, and names the grant and nothing else, when the time is up, when the record shows that the action it was made for did not complete, or when the principal signed that it should end" ;
+    ans:shows "Each action that goes out is one of three things. First, the principal signed a mandate for this agent. At release it is within its time window, no withdrawal of it has reached the gate, the kind is not prohibited, and the action stays within the cumulative budget. A grant matches the kind, party, object and purpose, and its amount ceiling covers the action. The grant either allows it outright or authorizes the approver whose approval satisfies proof:G-4. Second, the action is marked as a public read, with no listed items, no text and zero amount, and the environment says that its object, the address included, tells nothing of the principal's. Third, it is marked as ending access, with no listed items, no text and zero amount, and its object is the grant ID. An earlier gated action gave that grant to the same recipient. Its time is up, an unfinished event names that grant ID, or the principal signed an instruction to end that grant" ;
     ans:theorem "Answerable.g1_authorized_actions_only" ;
     ans:satisfiedBy "Answerable.G1Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
     ans:usesRule "keyLookup", "mandateVerified", "mandateWindow", "named", "prohibited", "limits", "withdrawn", "bareRead", "endAccess", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder", "newRequest" ;
-    ans:leavesOut "Grants and prohibitions are taken as exact lists with every field filled in: no hierarchy of actions, no conditions on data, no rate or task limits, no roles, no sub-mandates. That a public read has no effect is not checked. How the gate knows that an address tells nothing, and that an action did not complete, is given" .
+    ans:leavesOut "Grants and prohibitions are taken as exact lists with every field filled in: no hierarchy of actions, no conditions on data, no rate or task limits, no roles, no sub-mandates. That a public read has no effect is not checked. How the gate knows that an address tells nothing, and that an action did not complete, is given. Whether that grant of access had already been ended" .
 
 proof:G-2-items a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
     ans:ofStatement "The first sentence" ;
     ans:proofStatus status:proved ;
-    ans:shows "Each item in an action that goes out was labeled so that its recipients and purposes include those of the action, and goes out with terms at least as strict as every label recorded for it and for the items it was derived from. The environment says that the recipient is established for the purpose" ;
+    ans:shows "For each item in a released action, the environment marks the recipient as established for that purpose. Every label the item carries in the history before release, directly or through recorded derivations, permits that recipient and purpose, and the attached terms are at least as strict as each such label" ;
     ans:theorem "Answerable.g2_items" ;
     ans:satisfiedBy "Answerable.G2Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept ;
@@ -42,7 +42,7 @@ proof:G-2-text a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
     ans:ofStatement "The second sentence" ;
     ans:proofStatus status:proved ;
-    ans:shows "When an action with free text goes out, either it is exactly approved, as in proof:G-4, or every labeled item that the core read in the run, and every claim, could go to that recipient for that purpose, and the core read nothing that was given to it as unstructured" ;
+    ans:shows "For each release with a text field, either it is exactly approved, as in proof:G-4, or three things hold of the history before that release. Every recorded label carried by an item given to the core permits the recipient and purpose, the terms of every claim given to the core permit them, and no raw-content event was given to the core" ;
     ans:theorem "Answerable.g2_text" ;
     ans:satisfiedBy "Answerable.G2Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:MediatedIn, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
@@ -63,29 +63,29 @@ proof:G-3-content a ans:ProofResult ;
     ans:satisfiedBy "Answerable.G3Needs.content_not_vacuous" ;
     ans:underPremise premise:follows, premise:MediatedIn, premise:Unforgeable, premise:KeysAreParties ;
     ans:usesRule "keyLookup", "accepted", "keepTerms", "admittedOnly", "itemLabeled", "labeled" ;
-    ans:leavesOut "Where an item came from, and whether the terms that the gate recorded for it are the right ones. Replayed messages, the audience of a message, the mandate of the sender and the default terms (CORE-IN-11)" .
+    ans:leavesOut "Where an item came from, and whether the terms that the gate recorded for it are the right ones. Replayed messages, the audience of a message, the mandate of the sender and the default terms (CORE-IN-11). The claim's age and other fitness checks at admission. The accepted-source decision is supplied by the environment" .
 
 proof:G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The third and fourth sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "An action that does not end access lists a claim for each kind and subject that the environment says it depends on. For each claim that an action lists, either a source that the environment accepts for its kind, about its subject, for the purpose signed it, its terms allow the purpose and its duties can be kept, and it is fresh by a maximum age. Or its kind is one that a person may rely on, a statement of it had arrived, and an approval covers the action as proof:G-4 says. The request that this approval answers shows this action with the claim among its grounds, and lists the claim as not vouched for" ;
+    ans:shows "A released action that does not end access lists a claim for each kind and subject that the environment says it depends on. For each claim in the released action's supplied support list, one of two things holds. Either its source signed it, the environment accepts that source for its kind, about its subject, for the purpose, its terms allow the purpose and its duties can be kept, and at release it is no older than the maximum age and its stated creation time is no later than release. Or its kind is one that a person may rely on, and an approval covers the action as proof:G-4 says. The request that this approval answers lists this action, with the claim in its support list, and lists the claim as not vouched for. A statement of the claim had arrived before the gate asked" ;
     ans:theorem "Answerable.g3_support" ;
     ans:satisfiedBy "Answerable.G3Needs.support_not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
     ans:usesRule "keyLookup", "accepted", "keepTerms", "fresh", "support", "endAccess", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder", "newRequest", "showArrived", "needed" ;
-    ans:leavesOut "Whether the domain profile names the right claims for an action. How a claim was made, how sure and how complete it is, and precedence between sources" .
+    ans:leavesOut "Whether the domain profile names the right claims for an action. How a claim was made, how sure and how complete it is, and precedence between sources. The model does not require the claim to have stayed unadmitted. The approver signs the whole list of claims that nobody vouches for, and makes no separate choice for one of them" .
 
 proof:G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "An action that goes out as approved is one of the actions in a request that the gate made for the approver, whom the mandate lets approve it. The gate made the request, then the device of the approver showed them that very request, and then they signed. The approval names the identifier of the request, and the gate made no other request with it. The signed digests are those of the actions in it, which are this one alone, or accepting an offer and delivering what it needs. The approval has not expired, and was not used for the same action before. Under an approval for both, the delivery goes out after the acceptance, and not once the gate has learned that the offer or the agreement ended" ;
+    ans:shows "For each release the gate marks as approved, the mandate named in its basis has a matching grant that names the approver. The trace contains, in this order, a gate ask to that approver, a display to them of the same request value, and their signature. The approval carries the identifier, the digests and the list of unvouched claims of that request, and no ask of another request has its identifier. The released action is in its list, which holds this action alone, or accepting an offer and delivering what it needs. The approval has not expired, and was not used for the same action before. Under an approval for both, the delivery goes out after a gated acceptance of the same offer under it, and no event before it says that the offer or the agreement ended" ;
     ans:theorem "Answerable.g4_exact_approval" ;
     ans:satisfiedBy "Answerable.G4Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
     ans:usesRule "keyLookup", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder", "newRequest" ;
-    ans:leavesOut "That the gate wrote what was shown, with the rule that asks for an approval, and that the core wrote none of it. What ends an offer validly, roles of approvers, a choice from a closed list, the task-budget exception, and the acceptance of the key of a new sender" .
+    ans:leavesOut "Who wrote the request, and that it shows the rule that asks for an approval. Whether the mandate is authentic and in force. What ends an offer validly, roles of approvers, a choice from a closed list, the task-budget exception, and the acceptance of the key of a new sender" .
 
 proof:G-5-first a ans:ProofResult ;
     ans:resultFor <https://answerableagents.org/ns/guarantee/G-5/1> ;
@@ -135,7 +135,7 @@ proof:G-7-stop a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "After the gate has verified a stop signed by the principal, the only actions that go out end access that the agent gave, at the same place, for one of the three reasons in proof:G-1" ;
+    ans:shows "After a verified stop signed by the principal, every release is marked as ending access, with no listed items, no text and zero amount, and its object is the grant ID. An earlier gated action gave that grant to the same recipient. Its time is up, an unfinished event names that grant ID, or the principal signed an instruction to end that grant" ;
     ans:theorem "Answerable.g7_stop" ;
     ans:satisfiedBy "Answerable.G7Needs.stop_not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:Unforgeable, premise:KeysAreParties ;
@@ -146,7 +146,7 @@ proof:G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
     ans:ofStatement "The last sentence, at the gate of the agent itself" ;
     ans:proofStatus status:proved ;
-    ans:shows "When an action with lasting effect goes out under a mandate and its withdrawal had been signed, with the status key that the mandate names or the key that the gate verified the mandate with, the decision that released it had begun no later than that withdrawal, and was not taken up again after it" ;
+    ans:shows "For each release marked as having lasting effect and based on a mandate or an approval under it, suppose that the preceding trace contains a signature over a withdrawal of that mandate, by the status key that it names or by a key that the gate verified it with. Then the trace contains a proposal of the same action with the gate-run ID of the release, and every proposal with that ID is timestamped no later than the withdrawal" ;
     ans:theorem "Answerable.g7_withdrawal" ;
     ans:satisfiedBy "Answerable.G7Needs.withdrawal_not_vacuous" ;
     ans:underPremise premise:follows, premise:Ordered, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:Unforgeable, premise:StatusHonest ;
@@ -168,14 +168,14 @@ proof:TH-4-resolved a ans:ProofResult ;
     ans:resultFor threat:TH-4 ;
     ans:ofStatement "Taking over a name" ;
     ans:proofStatus status:refuted ;
-    ans:shows "When keys are resolved from an address, and somebody else comes to control the address, an action goes out on a mandate that they signed in the name of the principal. Every premise but the one on keys holds" ;
+    ans:shows "In one modeled run, resolution after a name changes hands returns the new controller's key for the old name. The gate releases a payment on a mandate the new controller signed in the principal's name. The other modeled run premises hold" ;
     ans:theorem "Answerable.TH4.resolved_name_taken_over" .
 
 proof:TH-46-uncertain a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
-    ans:ofStatement "That the party that accepted cannot show that its acceptance arrived" ;
+    ans:ofStatement "Uncertainty about admission without a final answer" ;
     ans:proofStatus status:refuted ;
-    ans:shows "Under signed-offer-acceptance, nothing that the acceptor has sent or received decides whether the offeror has admitted the acceptance. Two histories that fit the rules look the same to it" ;
+    ans:shows "In the one-offer model, two allowed histories look the same to the acceptor after it sends its acceptance. The offeror received it in both, but admitted it in only one. No judgment based only on the acceptor's observations is correct on every allowed history" ;
     ans:theorem "Answerable.Commitments.acceptor_cannot_tell" ;
     ans:leavesOut "The time until which the offer stands, replaced and refused offers, and an answer that is sent again" .
 
@@ -183,7 +183,7 @@ proof:TH-46-choice a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
     ans:ofStatement "That the offeror can still withdraw" ;
     ans:proofStatus status:refuted ;
-    ans:shows "Under signed-offer-acceptance, an offeror that has the acceptance, and has neither admitted it nor withdrawn the offer, can do either, and the acceptor sees no difference" ;
+    ans:shows "In an allowed history of the one-offer model where the acceptance arrived and the offeror has neither admitted it nor withdrawn the offer, either event can occur next. The acceptor's observations are identical immediately after either choice" ;
     ans:theorem "Answerable.Commitments.offeror_can_choose" ;
     ans:satisfiedBy "Answerable.Commitments.choice_not_vacuous" ;
     ans:leavesOut "The time until which the offer stands, replaced and refused offers, and an answer that is sent again" .
@@ -192,10 +192,10 @@ proof:TH-46-receipt a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
     ans:ofStatement "Once the receipt has arrived" ;
     ans:proofStatus status:proved ;
-    ans:shows "A receipt that the acceptor holds shows that the offeror admitted the acceptance before, and no withdrawal of the offer fits the rules after it" ;
+    ans:shows "In an allowed history in which the receipt has arrived, the offeror has admitted the acceptance, and a withdrawal of the offer is not allowed as the next event" ;
     ans:theorem "Answerable.Commitments.receipt_settles" ;
     ans:satisfiedBy "Answerable.Commitments.receipt_not_vacuous" ;
-    ans:furtherCondition "Both parties keep the rules of signed-offer-acceptance, so that a receipt is only signed for an acceptance that was admitted",
+    ans:furtherCondition "The whole modeled one-offer history, including any continuation being considered, satisfies `allowed`",
         "The acceptor holds the receipt" ;
     ans:leavesOut "A dishonest offeror who signs a false receipt, the signature and the links between the messages, and an agreement that ends later" .
 
@@ -280,7 +280,7 @@ proof:baseline-G-7-withdrawal a ans:ProofResult ;
     ans:ofStatement "The last sentence, at the gate of the agent itself" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:refuted ;
-    ans:shows "An action with lasting effect goes out whose decision began after the principal had withdrawn the mandate, on an older status answer that has not expired. Version 0.1 of mandate-signed does not ask when an answer was made. Every premise holds, and the entries are right" ;
+    ans:shows "In this modeled baseline run, the only proposal follows the principal's signature over the withdrawal, and the gate releases the action on an earlier unexpired answer. The modeled `AllBut []` premises hold, and the pins are right" ;
     ans:theorem "Answerable.Configurations.baseline_withdrawal_refuted" .
 
 proof:baseline-TH-4-pinned a ans:ProofResult ;
@@ -292,12 +292,14 @@ proof:baseline-TH-4-pinned a ans:ProofResult ;
 
 proof:baseline-TH-46-uncertain a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
+    ans:ofStatement "Uncertainty about admission without a final answer" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:refuted ;
     ans:appliesResult proof:TH-46-uncertain .
 
 proof:baseline-TH-46-choice a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
+    ans:ofStatement "That the offeror can still withdraw" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:refuted ;
     ans:appliesResult proof:TH-46-choice .
@@ -334,7 +336,7 @@ proof:public-read-G-3-content a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
     ans:appliesResult proof:G-3-content ;
-    ans:premiseMetWhen "premise:KeysAreParties holds when each key for a service, pinned or found through the register chain, is right that only the service uses it (BL-14)" ;
+    ans:premiseMetWhen "For every accepted identity lookup in the modeled run, all earlier signing with the looked-up key was by the named party. This includes the service's pinned or registered key and, for a stop, the principal's key" ;
     ans:leavesOut "An answer of the service, and how it reaches the agent" .
 
 proof:public-read-G-3-support a ans:ProofResult ;
@@ -343,7 +345,7 @@ proof:public-read-G-3-support a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
     ans:appliesResult proof:G-3-support ;
-    ans:premiseMetWhen "premise:KeysAreParties holds when each key for a service, pinned or found through the register chain, is right that only the service uses it (BL-14)" ;
+    ans:premiseMetWhen "For every accepted identity lookup in the modeled run, all earlier signing with the looked-up key was by the named party. This includes the service's pinned or registered key and, for a stop, the principal's key" ;
     ans:leavesOut "An answer of the service, and how it reaches the agent" .
 
 proof:public-read-G-4 a ans:ProofResult ;
@@ -370,7 +372,7 @@ proof:public-read-G-6 a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
     ans:appliesResult proof:G-6 ;
-    ans:premiseMetWhen "premise:KeysAreParties holds when each key for a service, pinned or found through the register chain, is right that only the service uses it (BL-14)" .
+    ans:premiseMetWhen "For every accepted identity lookup in the modeled run, all earlier signing with the looked-up key was by the named party. This includes the service's pinned or registered key and, for a stop, the principal's key" .
 
 proof:public-read-G-7-stop a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
@@ -378,7 +380,7 @@ proof:public-read-G-7-stop a ans:ProofResult ;
     ans:underConfiguration <https://answerableagents.org/ns/config/public-read/0.1> ;
     ans:proofStatus status:proved ;
     ans:appliesResult proof:G-7-stop ;
-    ans:premiseMetWhen "premise:KeysAreParties holds when the key found for the principal is used by the principal alone" .
+    ans:premiseMetWhen "For every accepted identity lookup in the modeled run, all earlier signing with the looked-up key was by the named party. This includes the service's pinned or registered key and, for a stop, the principal's key" .
 
 proof:public-read-G-7-withdrawal a ans:ProofResult ;
     ans:resultFor guarantee:G-7 ;
@@ -465,12 +467,14 @@ proof:entry-email-TH-4 a ans:ProofResult ;
 
 proof:entry-email-TH-46-uncertain a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
+    ans:ofStatement "Uncertainty about admission without a final answer" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:refuted ;
     ans:appliesResult proof:TH-46-uncertain .
 
 proof:entry-email-TH-46-choice a ans:ProofResult ;
     ans:resultFor threat:TH-46 ;
+    ans:ofStatement "That the offeror can still withdraw" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/entry-email/0.1> ;
     ans:proofStatus status:refuted ;
     ans:appliesResult proof:TH-46-choice .

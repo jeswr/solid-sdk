@@ -19,8 +19,7 @@ later".
 namespace Answerable
 variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
 
-/-- The first half of G-7, for a whole run. `EndsOwnAccess` says why the access ends, and none of its
-three reasons is a message from another party. -/
+/-- The first half of G-7, for a whole run. After a verified stop, every release meets `EndsOwnAccess`. -/
 def G7Stop (env : Env D) (run : Run D) : Prop :=
   ∀ h t x b, Occurs run h ⟨t, .act x b⟩ →
     (∃ t' k, (⟨t', .verify env.principal k .stop⟩ : Entry D) ∈ h) → EndsOwnAccess env h t x.action
@@ -68,9 +67,11 @@ theorem fresh_answer_sees_withdrawal (ord : Ordered run) (a14 : Unforgeable run)
   · exact absurd hw (nw tw qw kw skw)
   · exact Nat.le_trans fresh (Nat.le_trans hm hw)
 
-/-- The second half of G-7 at the agent's own gate, for a whole run: when an action with lasting
-effect goes out under a mandate whose withdrawal was signed, with either key that may sign it, the very
-decision that released it began no later than the withdrawal, and wasn't taken up again after it. -/
+/-- The second half of G-7 at the agent's own gate, for a whole run. Take a release marked as having
+lasting effect, based on a mandate or an approval under it, with a signature over a withdrawal of that
+mandate before it, by a key that may. Then there is a proposal of the same action with the gate-run
+identifier of the release, and every proposal with that identifier has a time no later than the
+withdrawal. -/
 def G7Withdrawn (_ : Env D) (run : Run D) : Prop :=
   ∀ h t x b m tw qw kw, Occurs run h ⟨t, .act x b⟩ → x.basis.under = some m →
     x.action.lasting = true → StatusKeyOf h m kw → (⟨tw, .sign qw kw (.withdraw m)⟩ : Entry D) ∈ h →

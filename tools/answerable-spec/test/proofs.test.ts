@@ -74,6 +74,16 @@ describe("the proof results", () => {
     ]);
   });
 
+  it("refuse to apply a result about another sentence", async () => {
+    const context = changed(
+      "status:proved ;\n    ans:appliesResult proof:G-2-items",
+      "status:proved ;\n    ans:appliesResult proof:G-2-text",
+    );
+    expect(await faults(context)).toEqual([
+      "https://answerableagents.org/ns/proof/baseline-G-2-items https://answerableagents.org/ns/proof/G-2-text is about another statement",
+    ]);
+  });
+
   it("refuse a proved result without a theorem", async () => {
     const context = changed('    ans:theorem "Answerable.g4_exact_approval" ;\n', "");
     const { findings = [] } = await terms.run(context);

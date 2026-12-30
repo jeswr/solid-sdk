@@ -56,6 +56,11 @@ const part: Part = {
           where: result.value,
           what: `is ${result.status} for ${result.address}, and ${result.applies} is ${general.status} for ${general.address}`,
         });
+      else if (general.statement !== result.statement)
+        findings.push({
+          where: result.value,
+          what: `${result.applies} is about another statement`,
+        });
       else if (result.configuration !== undefined)
         for (const rule of general.rules)
           checks.add(
