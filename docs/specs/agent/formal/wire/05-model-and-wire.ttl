@@ -1,0 +1,48 @@
+# AUTHORED-BY Claude Opus 5.6
+# The tables of MW-13a and MW-25 in ../../05-model-and-wire.md. DRAFT, NOT PUBLISHED. The part
+# "wire" of tools/answerable-spec checks that the document prints them row for row.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix limit: <https://answerableagents.org/ns/limit/>.
+@prefix typ: <https://answerableagents.org/ns/signature-type/>.
+@prefix table: <https://answerableagents.org/ns/table/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+@prefix skos: <http://www.w3.org/2004/02/skos/core#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+table:limits a ans:SpecTable; rdfs:label "Limits where a configuration states none (MW-13a)"; ans:appliesUnder under:wire-limits;
+    rdfs:comment "A configuration that states a limit replaces the entry. A receiver may set a lower limit on messages from one key without that, and should not lower another. No row applies to a message of a joint computation: its limits are an open question. The obligation of CORE-E-12 and the limits on attachments of MW-26 are separate from this table.";
+    ans:rows ( limit:octets limit:depth limit:values limit:string-length limit:array-length limit:evidence-items
+        limit:unnamed-nodes limit:lifetime limit:clock-allowance limit:messages-per-key ).
+limit:octets a ans:Limit; ans:atMost 65536; ans:refusedWith ( r:bounds-exceeded );
+    ans:limitsWhat "Octets of the signed document as received, attachments not counted (MW-26)".
+limit:depth a ans:Limit; ans:atMost 16; ans:refusedWith ( r:bounds-exceeded );
+    ans:limitsWhat "Depth. The document is level 1, and each value inside an object or an array is one level deeper, plain values included".
+limit:values a ans:Limit; ans:atMost 5000; ans:refusedWith ( r:bounds-exceeded );
+    ans:limitsWhat "Values in one document: every object, array and plain value".
+limit:string-length a ans:Limit; ans:atMost 16384; ans:refusedWith ( r:bounds-exceeded );
+    ans:limitsWhat "Length of one string or one name, in UTF-16 code units".
+limit:array-length a ans:Limit; ans:atMost 512; ans:refusedWith ( r:bounds-exceeded );
+    ans:limitsWhat "Length of one array".
+limit:evidence-items a ans:Limit; ans:atMost 16; ans:refusedWith ( r:bounds-exceeded );
+    ans:limitsWhat "Items of evidence in one message".
+limit:unnamed-nodes a ans:Limit; ans:atMost 64; ans:refusedWith ( r:malformed );
+    ans:limitsWhat "Unnamed nodes in the graph (MW-13)".
+limit:lifetime a ans:Limit; ans:atMost "PT24H"^^xsd:duration; ans:refusedWith ( r:lifetime-too-long );
+    ans:limitsWhat "Time from `createdAt` to `expiresAt`, which is more than zero".
+limit:clock-allowance a ans:Limit; ans:atMost "PT5M"^^xsd:duration; ans:refusedWith ( r:not-yet-valid r:expired );
+    ans:limitsWhat "Allowance for a difference between clocks, on both ends of the time window".
+limit:messages-per-key a ans:Limit; ans:atMost 64; ans:refusedWith ( r:bounds-exceeded );
+    ans:limitsWhat "Messages from one key in any 60 seconds (CORE-E-12)".
+
+table:signature-types a ans:SpecTable; rdfs:label "Signature types under version 0.2 of jws (MW-25)"; ans:appliesUnder under:jws-0.2;
+    rdfs:comment "A profile that adds a signed statement of its own names its typ. A statement in a format defined elsewhere keeps the header of that format.";
+    ans:rows ( typ:message typ:statement typ:mandate typ:approval typ:representation typ:principal-instruction ).
+typ:message a ans:SignatureType; rdfs:label "A message"; skos:notation "awp-jsonld+jws".
+typ:statement a ans:SignatureType; rdfs:label "A statement by a third party"; skos:notation "awp-statement+jws".
+typ:mandate a ans:SignatureType; rdfs:label "A mandate"; skos:notation "awp-mandate+jws".
+typ:approval a ans:SignatureType; rdfs:label "An approval statement"; skos:notation "awp-approval+jws".
+typ:representation a ans:SignatureType; rdfs:label "A representation statement"; skos:notation "awp-representation+jws".
+typ:principal-instruction a ans:SignatureType; rdfs:label "A principal's instruction to their own agent";
+    skos:notation "awp-principal-instruction+jws".
