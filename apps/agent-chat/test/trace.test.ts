@@ -314,8 +314,8 @@ it("exports all five flows within budget and displays the engine's payment gate 
     expect(sharing.outbound).toContainEqual(
       expect.objectContaining({
         check: "disclosure",
-        verdict: "not-applicable",
-        reason: "no-personal-data",
+        verdict: "pass",
+        reason: "minimal-disclosure",
       }),
     );
     expect([...new Set(sharing.inbound.map(({ check }) => check))]).toEqual([

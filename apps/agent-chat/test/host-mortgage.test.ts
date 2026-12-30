@@ -52,7 +52,8 @@ it("compares signed products and releases only the approved evidence for a signe
       agent === "errand" && kind === "message-out" && packet?.kind === "deliver",
   );
   expect(sent).toHaveLength(1);
-  expect(sent[0]?.actionDigest).toBe(ask.actionDigest);
+  // One question covers the acceptance and the delivery, and names the digest of each.
+  expect(ask.intent.parameters.delivery).toMatchObject({ actionDigest: sent[0]?.actionDigest });
   const evidence = sent[0]?.packet?.layers.evidence.raw as { id: string; claimType: string }[];
   expect(evidence.map(({ id }) => id).sort()).toEqual(ask.intent.parameters.evidence);
   expect(evidence.map(({ claimType }) => claimType).sort()).toEqual(
@@ -174,7 +175,7 @@ it("denies the first exact action and asks again before sharing less", async () 
           agent === "errand" && kind === "message-out" && packet?.kind === "deliver",
       )
       .map(({ actionDigest }) => actionDigest),
-  ).toEqual([second.actionDigest]);
+  ).toEqual([(second.intent.parameters.delivery as { actionDigest: string }).actionDigest]);
 }, 60_000);
 
 it("waits for the face check and refuses a challenge outside its window", async () => {
