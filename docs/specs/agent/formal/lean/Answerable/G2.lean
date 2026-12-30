@@ -1,5 +1,5 @@
 -- AUTHORED-BY Claude Opus 5.6
-import Answerable.Basic
+import Answerable.G4
 
 /-!
 # G-2. Release under terms, for labeled items
@@ -12,7 +12,7 @@ import Answerable.Basic
 An item that was derived from others counts with the terms of all of them (DER-22). Not modelled:
 inputs whose terms grant lighter ones for a derivation, whether the purpose needs the item
 (CORE-OUT-4), the one item that a prose answer replies to (UNS-9), and separate contexts for separate
-tasks: the whole run counts as one task, which is stricter.
+tasks: the whole run counts as one task, which is stricter. Every claim that the core has read counts.
 -/
 
 namespace Answerable
@@ -82,13 +82,16 @@ def G2Items (env : Env D) (run : Run D) : Prop :=
       ∀ t₀, Carries h c.item t₀ →
         t₀.allows x.action.to_ x.action.purpose = true ∧ c.terms.atLeast t₀ = true
 
-/-- The second sentence of G-2, for a whole run: free text that nobody approved. It also covers UNS-9a,
-which the text of G-2 doesn't mention: the core has read nothing that no accepted source vouches for. -/
-def G2Text (_ : Env D) (run : Run D) : Prop :=
+/-- The second sentence of G-2, for a whole run: free text that no approver approved exactly as it goes
+out. It also covers UNS-9a, which the text of G-2 doesn't mention: the core has read nothing that no
+accepted source vouches for. -/
+def G2Text (env : Env D) (run : Run D) : Prop :=
   ∀ h t x b, Occurs run h ⟨t, .act x b⟩ → x.action.text ≠ none →
-    (∀ m ap, x.basis ≠ .approved m ap) →
+    (¬ ∃ m ap, ExactlyApproved env h t m ap x.action) →
       (∀ s i g t₀, (⟨s, .give (.item i) g⟩ : Entry D) ∈ h → Carries h i t₀ →
         t₀.allows x.action.to_ x.action.purpose = true)
+      ∧ (∀ s c g, (⟨s, .give (.claim c) g⟩ : Entry D) ∈ h →
+        c.terms.allows x.action.to_ x.action.purpose = true)
       ∧ ∀ s n l g, (⟨s, .give (.raw n l) g⟩ : Entry D) ∉ h
 
 theorem g2_items
@@ -135,7 +138,14 @@ theorem g2_items
 theorem g2_text
     (f : follows env R run = true) (rx : R.context = true) (rd : R.derive_ = true)
     (rr : R.bareRead = true) (rs : R.endAccess = true)
-    (a1 : Mediated run) (a1' : MediatedIn run) (a8 : StateKept run) : G2Text env run := by
+    -- what makes an approval count (G-4)
+    (rk : R.keyLookup = true) (rn : R.named = true)
+    (ra : R.approver = true) (re : R.exact = true) (rv : R.approvalExpiry = true)
+    (ro : R.once = true) (rb : R.builtFromAction = true) (rp : R.oneOrPair = true)
+    (rq : R.pairOrder = true)
+    (a1 : Mediated run) (a1' : MediatedIn run) (a8 : StateKept run) (a9 : ClockTrue env)
+    (a10 : DevicesHonest run) (a14 : Unforgeable run) (a14' : DigestExact env)
+    (a15 : KeysAreParties env run) : G2Text env run := by
   intro h t x b o ht na
   obtain rfl := a1 t x b o.mem
   have ck := act_checked f o
@@ -154,13 +164,15 @@ theorem g2_text
       intro s c g hm
       obtain rfl := a1' s c g (o.sub hm)
       exact (mem_mem_iff (a8.sub o.suffix)).2 ⟨hm, rfl⟩
-    refine ⟨fun s i g t₀ hm ca => ?_, fun s n l g hm => ?_⟩
+    refine ⟨fun s i g t₀ hm ca => ?_, fun s c g hm => by simpa using cl _ (inMem hm),
+      fun s n l g hm => ?_⟩
     · obtain ⟨s', tl, ins, hl, le⟩ := carried_label f rd a8 ca o.suffix
       have := labels_iff.1 (cl _ (inMem hm)) s' tl ins
         ((mem_mem_iff (a8.sub o.suffix)).2 ⟨hl, rfl⟩)
       exact Terms.allows_of_atLeast le this
     · exact absurd (cl _ (inMem hm)) (by simp)
-  | approved m ap => exact absurd hb (na m ap)
+  | approved m ap => exact (na ⟨m, ap, g4_exact_approval f rk rn ra re rv ro rb rp rq a8 a9 a10 a14 a14' a15 h t x
+      m ap o hb⟩).elim
   | publicRead =>
     simp only [hb, rr, req_true, Bool.and_eq_true] at ck
     exact (bare ck.1.2.2).elim

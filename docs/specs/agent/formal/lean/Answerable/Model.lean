@@ -52,14 +52,14 @@ structure Carried where
   terms : Terms
 deriving DecidableEq, Repr
 
-/-- A claim: who states it, what kind it is, what it says, when it was made and which duties
-come with it. -/
+/-- A claim: who states it, what kind it is, what it says, when it was made and the terms that come with
+it. -/
 structure Claim where
   source : Party
   kind : Nat
   value : Nat
   madeAt : Time
-  duties : List Nat
+  terms : Terms
 deriving DecidableEq, Repr
 
 inductive Kind where
@@ -344,7 +344,7 @@ structure Rules where
   attach : Bool := true
   /-- UC-3, DER-22: a derived item carries the terms of its inputs. -/
   derive_ : Bool := true
-  /-- UNS-8, UNS-9a: the context rule for free text, for labeled items and unaccepted content. -/
+  /-- UNS-8, UNS-9a: the context rule for free text. -/
   context : Bool := true
 deriving DecidableEq, Repr
 
@@ -452,10 +452,11 @@ def labels (M : Run D) (i : Nat) (test : Terms → Bool) : Bool :=
     | .label i' t _ => !decide (i' = i) || test t
     | _ => true
 
-/-- Every item in the core's context could itself be sent, and nothing in it is unaccepted. -/
+/-- Every item and claim in the core's context could itself be sent, and nothing in it is unaccepted. -/
 def contextClear (M : Run D) (to_ : Party) (p : Purpose) : Bool :=
   M.all fun e => match e.ev with
     | .give (.item i) _ => labels M i fun t => t.allows to_ p
+    | .give (.claim c) _ => c.terms.allows to_ p
     | .give (.raw ..) _ => false
     | _ => true
 
@@ -558,7 +559,7 @@ def stepOk (h : Run D) (e : Entry D) : Bool :=
       req R.keyLookup (decide (m.statusKey = some k) || env.gives m.principal k now)
   | .admit c p =>
       req R.accepted (verified M c.source (.claim c) && env.accepts c.source c.kind p)
-        && req R.fresh (freshAt env now c) && req R.keepTerms (env.canKeep c.duties)
+        && req R.fresh (freshAt env now c) && req R.keepTerms (env.canKeep c.terms.duties)
   | .label _ t inputs => req R.derive_ (inputs.all fun j => labels M j t.atLeast)
   | .give c true => match c with
       | .claim c => req R.admittedOnly (admittedAny M c)

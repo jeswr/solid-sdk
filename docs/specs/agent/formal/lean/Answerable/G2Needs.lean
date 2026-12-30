@@ -8,7 +8,7 @@ Item 1 may go to party 5 for purpose 1, with duty 3. Item 2 may go to nobody but
 
 namespace Answerable.G2Needs
 open G4Needs (goes paid approval request asked)
-open G1Needs (outright byMandate read_ unshare)
+open G1Needs (outright byMandate read_ unshare approvedB approvedB_complete)
 
 def open_ : Terms := { recipients := [4, 5], purposes := [1], duties := [3] }
 def closed : Terms := { recipients := [4], purposes := [1], duties := [3] }
@@ -102,28 +102,46 @@ theorem items_need_stateKept : Breaks G2Items {} [.stateKept] :=
 
 /-! ## Free text -/
 
+theorem not_approved {env : Env Action} {h : Run Action} {t : Time} {a : Action}
+    (n : ∀ m, approvedB env h t a m = false) : ¬ ∃ m ap, ExactlyApproved env h t m ap a := by
+  rintro ⟨m, ap, x⟩
+  simpa [n m] using approvedB_complete env h t a x
+
 theorem breaks_text {R : Rules} {but : List Asm} (env : Env Action) (t : Time) (x : Act Action)
     (b : Bool) (h : Run Action) (s : Time) (i : Nat) (g : Bool) (t₀ : Terms)
-    (ht : x.action.text ≠ none) (na : ∀ m ap, x.basis ≠ .approved m ap)
+    (ht : x.action.text ≠ none) (na : ∀ m, approvedB env h t x.action m = false)
     (f : follows env R (⟨t, .act x b⟩ :: h) = true) (a : AllBut but env (⟨t, .act x b⟩ :: h))
     (hg : (⟨s, .give (.item i) g⟩ : Entry Action) ∈ h) (ca : Carries h i t₀)
     (n : t₀.allows x.action.to_ x.action.purpose = false) : Breaks G2Text R but :=
   ⟨env, _, f, a, fun w => by
-    simp [(w h t x b (List.suffix_refl _) ht na).1 s i g t₀ hg ca] at n⟩
+    simp [(w h t x b (List.suffix_refl _) ht (not_approved na)).1 s i g t₀ hg ca] at n⟩
 
 /-- The core has read item 2, and writes to party 5. -/
 theorem text_needs_context : Breaks G2Text { context := false } [] :=
   let x := byMandate 1 writing
   breaks_text world 5 x true
     (runOf (given outright ++ [.label 2 closed [], .give (.item 2) true, .decide x])) 3 2 true closed
-    (by decide) (fun _ _ h => by cases h) (by decide)
+    (by decide) (fun _ => rfl) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (by decide) (.own (s := 2) (ins := []) (by decide)) (by decide)
+/-- The core has read an admitted claim whose terms don't let it go to party 5. The gate refuses the text,
+and lets it go once the principal has approved it. -/
+theorem claims_count :
+    let c : Claim := { source := 5, kind := 1, value := 42, madeAt := 0, terms := closed }
+    let x := byMandate 1 writing
+    let before := given outright ++ [.sign 5 5 (.claim c), .verify 5 5 (.claim c), .admit c 1,
+      .give (.claim c) true]
+    let ap := { approval with covers := [writing] }
+    follows world {} (runOf (before ++ goes x)) = false
+      ∧ follows world {} (runOf (before ++ given { mandate with id := 2 }
+        ++ asked ap { request with actions := [writing] }
+        ++ goes (paid 2 { mandate with id := 2 } ap writing))) = true := by decide
+
 theorem text_needs_derive : Breaks G2Text { derive_ := false } [] :=
   let x := byMandate 1 writing
   breaks_text world 6 x true
     (runOf (given outright ++ [.label 2 closed [], .label 3 open_ [2], .give (.item 3) true,
-      .decide x])) 4 3 true closed (by decide) (fun _ _ h => by cases h) (by decide)
+      .decide x])) 4 3 true closed (by decide) (fun _ => rfl) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (by decide)
     (.derived (s := 3) (t := open_) (ins := [2])
@@ -135,19 +153,19 @@ theorem text_needs_derive : Breaks G2Text { derive_ := false } [] :=
 theorem text_needs_bareRead : Breaks G2Text { bareRead := false } [] :=
   let x := read_ writing
   breaks_text world 3 x true (runOf [.label 2 closed [], .give (.item 2) true, .decide x]) 1 2 true
-    closed (by decide) (fun _ _ h => by cases h) (by decide)
+    closed (by decide) (fun _ => rfl) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (by decide) (.own (s := 0) (ins := []) (by decide)) (by decide)
 theorem text_needs_endAccess : Breaks G2Text { endAccess := false } [] :=
   let x := { unshare with action := writing }
   breaks_text world 3 x true (runOf [.label 2 closed [], .give (.item 2) true, .decide x]) 1 2 true
-    closed (by decide) (fun _ _ h => by cases h) (by decide)
+    closed (by decide) (fun _ => rfl) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (by decide) (.own (s := 0) (ins := []) (by decide)) (by decide)
 theorem text_needs_mediated : Breaks G2Text {} [.mediated] :=
   breaks_text world 2 (byMandate 1 writing) false
     (runOf [.label 2 closed [], .give (.item 2) true]) 1 2 true closed
-    (by decide) (fun _ _ h => by cases h) (by decide)
+    (by decide) (fun _ => rfl) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (by decide) (.own (s := 0) (ins := []) (by decide)) (by decide)
 /-- ASM-1. The core reads the item without the gate, so the gate doesn't know. -/
@@ -155,14 +173,14 @@ theorem text_needs_mediatedIn : Breaks G2Text {} [.mediatedIn] :=
   let x := byMandate 1 writing
   breaks_text world 5 x true
     (runOf (given outright ++ [.label 2 closed [], .give (.item 2) false, .decide x])) 3 2 false
-    closed (by decide) (fun _ _ h => by cases h) (by decide)
+    closed (by decide) (fun _ => rfl) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (by decide) (.own (s := 2) (ins := []) (by decide)) (by decide)
 theorem text_needs_stateKept : Breaks G2Text {} [.stateKept] :=
   let x := byMandate 1 writing
   breaks_text world 6 x true
     (runOf (given outright ++ [.label 2 closed [], .give (.item 2) true, .restore 1, .decide x])) 3 2
-    true closed (by decide) (fun _ _ h => by cases h) (by decide)
+    true closed (by decide) (fun _ => rfl) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (by decide) (.own (s := 2) (ins := []) (by decide)) (by decide)
 

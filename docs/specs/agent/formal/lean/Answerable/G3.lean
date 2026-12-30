@@ -22,7 +22,7 @@ variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
 kept. -/
 def Vouched (env : Env D) (h : Run D) (c : Claim) (p : Purpose) : Prop :=
   (∃ t k, (⟨t, .sign c.source k (.claim c)⟩ : Entry D) ∈ h) ∧ env.accepts c.source c.kind p = true
-    ∧ env.canKeep c.duties = true
+    ∧ env.canKeep c.terms.duties = true
 
 def FreshAt (env : Env D) (t : Time) (c : Claim) : Prop :=
   c.madeAt ≤ t ∧ t ≤ c.madeAt + env.maxAge c.kind

@@ -51,7 +51,7 @@ The core can propose anything. Only the gates of the agent are bound, by one swi
   These are witnesses for the switches of the model. They don't show that a clause of the text is
   needed, since one switch can stand for a part of a clause or for several. `KeysAreParties` and
   `DevicesHonest` each stand for more than one assumption and are dropped as a whole. The rules on
-  approvals in the exception of G-3 have their runs with G-4, and the order of time has none.
+  approvals in the exceptions of G-2 and G-3 have their runs with G-4, and the order of time has none.
 - **No `sorry`, and no axioms beyond Lean's own.** [check.sh](check.sh) prints the axioms of every
   theorem and fails on any other. The counterexamples are evaluated by Lean's kernel.
 - **The results in RDF name what the theorems have.** CI checks that the named declarations are

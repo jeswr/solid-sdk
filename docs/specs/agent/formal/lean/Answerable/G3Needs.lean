@@ -11,7 +11,9 @@ namespace Answerable.G3Needs
 open G4Needs (goes asked)
 open G1Needs (outright byMandate approvedB approvedB_complete)
 
-def claim : Claim := { source := 5, kind := 1, value := 42, madeAt := 0, duties := [] }
+def claim : Claim :=
+  { source := 5, kind := 1, value := 42, madeAt := 0,
+    terms := { recipients := [2, 5], purposes := [1], duties := [] } }
 def says (c : Claim) (p : Party := 5) (k : Key := 5) : List (Event Action) :=
   [.sign p k (.claim c), .verify c.source k (.claim c)]
 /-- A payment that rests on the claim. -/
@@ -30,7 +32,7 @@ theorem content_not_vacuous :
 theorem not_vouched {env : Env Action} {h : Run Action} {c : Claim} {p : Purpose}
     (n : (!(h.any fun e => match e.ev with
         | .sign q _ s => decide (q = c.source) && decide (s = .claim c) | _ => false)
-      || !env.accepts c.source c.kind p || !env.canKeep c.duties) = true) : ¬ Vouched env h c p := by
+      || !env.accepts c.source c.kind p || !env.canKeep c.terms.duties) = true) : ¬ Vouched env h c p := by
   rintro ⟨⟨t, k, m⟩, a, d⟩
   simp only [a, d, Bool.not_true, Bool.or_false, Bool.not_eq_true', List.any_eq_false] at n
   simpa using n _ m
@@ -58,7 +60,7 @@ theorem content_needs_accepted : Breaks G3Content { accepted := false } [] :=
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide)) rfl
     (fun _ => not_vouched rfl)
 theorem content_needs_keepTerms : Breaks G3Content { keepTerms := false } [] :=
-  let c := { claim with duties := [99] }
+  let c := { claim with terms := { claim.terms with duties := [99] } }
   breaks_claim world (says c ++ [.admit c 1]) c (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide)) rfl
     (fun _ => not_vouched rfl)
@@ -138,7 +140,7 @@ theorem support_needs_accepted : Breaks G3Support { accepted := false } [] :=
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (fun v => not_vouched (by decide) v.1) (no_choice rfl)
 theorem support_needs_keepTerms : Breaks G3Support { keepTerms := false } [] :=
-  let c := { claim with duties := [99] }
+  let c := { claim with terms := { claim.terms with duties := [99] } }
   breaks_support world 5 (resting c) true
     (runOf (given outright ++ says c ++ [.admit c 1, .decide (resting c)])) c (by decide)
     (by decide)

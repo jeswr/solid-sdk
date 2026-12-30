@@ -42,12 +42,12 @@ proof:G-2-text a ans:ProofResult ;
     ans:resultFor guarantee:G-2 ;
     ans:ofStatement "The second sentence" ;
     ans:proofStatus status:proved ;
-    ans:shows "When an action with free text goes out and the gate did not take it as approved, every labeled item that the core read in the run could go to that recipient for that purpose, and the core read nothing that was given to it as unstructured" ;
+    ans:shows "When an action with free text goes out, either it is exactly approved, as in proof:G-4, or every labeled item that the core read in the run, and every claim, could go to that recipient for that purpose, and the core read nothing that was given to it as unstructured" ;
     ans:theorem "Answerable.g2_text" ;
     ans:satisfiedBy "Answerable.G2Needs.not_vacuous" ;
-    ans:underPremise premise:follows, premise:Mediated, premise:MediatedIn, premise:StateKept ;
-    ans:usesRule "context", "derive_", "bareRead", "endAccess" ;
-    ans:leavesOut "The terms on claims that the core read. That the approval of the other actions was valid, which proof:G-4 is about. The one item that a prose answer replies to (UNS-9), and separate contexts for separate tasks: the whole run counts as one task" .
+    ans:underPremise premise:follows, premise:Mediated, premise:MediatedIn, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
+    ans:usesRule "context", "derive_", "bareRead", "endAccess", "keyLookup", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder" ;
+    ans:leavesOut "Whether the purpose needs what the core read (CORE-OUT-4). The one item that a prose answer replies to (UNS-9), and separate contexts for separate tasks: the whole run counts as one task" .
 
 proof:G-2-indirect a ans:ProofResult ;
     ans:resultFor threat:TH-24 ;
@@ -220,7 +220,8 @@ proof:baseline-G-2-text a ans:ProofResult ;
     ans:ofStatement "The second sentence" ;
     ans:underConfiguration <https://answerableagents.org/ns/config/baseline/0.1> ;
     ans:proofStatus status:proved ;
-    ans:appliesResult proof:G-2-text .
+    ans:appliesResult proof:G-2-text ;
+    ans:premiseMetWhen "premise:KeysAreParties holds when each entry of the list of the principal, and of the registers, is right that only the named party uses the key (Answerable.pinned_gives_keys)" .
 
 proof:baseline-G-3-content a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
