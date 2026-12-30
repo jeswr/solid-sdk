@@ -228,3 +228,13 @@ table:profiles-15 a ans:SpecTable; rdfs:label "Profiles of 15-authenticity";
         <https://answerableagents.org/ns/profile/authenticity/selective-disclosure>
         <https://answerableagents.org/ns/profile/authenticity/zk-query-proof>
     ).
+
+table:profiles-16 a ans:SpecTable; rdfs:label "Profiles of 16-trust-framework";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/trust/register-chain>
+        <https://answerableagents.org/ns/profile/trust/pinned-list>
+        <https://answerableagents.org/ns/profile/trust/federation>
+        <https://answerableagents.org/ns/profile/trust/trusted-index>
+        <https://answerableagents.org/ns/profile/trust/reputation>
+    ).
