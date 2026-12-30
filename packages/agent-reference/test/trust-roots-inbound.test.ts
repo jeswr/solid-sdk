@@ -415,10 +415,37 @@ describe("retained issuer answers", () => {
     const store = new MemoryStateStore();
     const runtime = await f.make({ store, ledger });
     expect(await runtime.receive(await f.signed())).toMatchObject({ admitted: true });
-    const rows = inner.entries();
+    const rows = [...inner.entries()];
     expect(rows.length).toBeGreaterThan(0);
     runtime.close();
     expect(inner.entries()).toEqual(rows);
+  });
+
+  it.each([
+    ["does not say how it reopens", false],
+    ["can recover, but does not say that it needs a checkpoint", true],
+  ])("takes back the rows after the last save when the ledger %s", async (_, recovers) => {
+    const f = await setup();
+    const ledger: EvidenceLedger = new MemoryLedger();
+    if (recovers) ledger.recoverUncommittedSuffix = (head) => ledger.takeBack(head);
+    const store = new MemoryStateStore();
+    const running = deferred();
+    const resume = deferred();
+    f.onInvoke.mockImplementationOnce(async (ctx) => {
+      ctx.record({ type: "duplicate", message: "urn:late", interrupted: false, at: START });
+      running.resolve();
+      await resume.promise;
+      return { type: "none" };
+    });
+    const runtime = await f.make({ store, ledger });
+    const pending = runtime.receive(await f.signed());
+    await running.promise;
+    const saved = required(store.load().ledgerAuditHead);
+    expect(ledger.head().seq).toBeGreaterThan(saved.seq);
+    runtime.close();
+    expect(ledger.head()).toMatchObject({ seq: saved.seq, hash: saved.hash });
+    resume.resolve();
+    await expect(pending).rejects.toThrow("runtime is closed");
   });
 
   it("takes a ledger file back to its saved head after a handler wrote more", async () => {

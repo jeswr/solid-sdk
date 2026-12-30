@@ -2008,6 +2008,69 @@ describe("what one lookup does to the answers before it", () => {
     expect(await still()).toEqual(gone);
   });
 
+  it("uses an answer again once the earlier route was asked and has no entry, though its own is down", async () => {
+    const w = await world(sector(), acceptedRoot());
+    w.set({ domain: { reuseInOutage: true } });
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    w.web.outage(WEB.body, "down");
+    const again = { ...question, askAgain: true };
+    expect(brief(await resolver.resolve(again))).toBe("indeterminate lookup-failed");
+    w.web.outage(WEB.body, undefined);
+    w.web.outage(WEB.root, "down");
+    const reused = await resolver.resolve(question);
+    expect(reused).toMatchObject({ verdict: "pass", reused: { lookup: "down" } });
+    expect(brief(resolver.current(question, reused))).toBe("pass");
+    expect(await still()).toEqual(both);
+  });
+
+  it.each([
+    // Only the second route covers the purpose of the earlier answer.
+    ["limited", "down", asks],
+    ["down", "limited", both],
+  ] as const)("judges an answer by its own earlier route when the first is %s and the second %s", async (first, second, expected) => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(
+      sector({ purposes: [savings] }),
+      acceptedRoot({
+        root: WEB.fourth,
+        kind: "register",
+        approval: "urn:approval:third",
+        purposes,
+      }),
+      acceptedRoot({ purposes }),
+    );
+    const { resolver, still } = await warm(w, w.ask("bank"));
+    w.web.outage(WEB.body, first);
+    w.web.outage(WEB.fourth, second);
+    expect(brief(await resolver.resolve(w.ask("bank", { purpose: savings })))).toBe(
+      "indeterminate lookup-failed",
+    );
+    expect(await still()).toEqual(expected);
+  });
+
+  it("keeps an agent's answer when a fetch limit keeps its document from being read", async () => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(sector({ purposes }), acceptedRoot({ purposes }));
+    const { resolver, still } = await warm(w, w.ask("bankAgent"));
+    await w.says("body", "bank", { purposes });
+    w.web.outage(WEB.bankAgent, "limited");
+    expect(brief(await resolver.resolve(w.ask("bankAgent", { purpose: savings })))).toBe(
+      "indeterminate lookup-failed",
+    );
+    expect(await still()).toEqual(both);
+  });
+
+  it("keeps an answer when an earlier route without an entry takes a delegation back", async () => {
+    const w = await world(sector(), acceptedRoot());
+    await w.says("body", "fourth");
+    w.web.present(WEB.fourth, WEB.bank, []);
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    w.web.present(WEB.body, WEB.bank, []);
+    expect(brief(await resolver.resolve(w.ask("bank", { subject: WEB.robin })))).toBe("pass");
+    expect(await still()).toEqual(both);
+  });
+
   it("keeps an answer in a plain outage of any route", async () => {
     for (const [down, why] of [
       [WEB.body, "down"],

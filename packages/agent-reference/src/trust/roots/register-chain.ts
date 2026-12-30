@@ -214,8 +214,15 @@ export interface Observation {
     readonly at: Iri;
     readonly why: "blocked" | "bad-evidence" | "down";
     readonly under?: Digest;
+    /** The lookup reached a limit of its own there, which says nothing about them (TA-19). */
+    readonly limited?: true;
   };
 }
+
+const endedBy = ({ why, limited }: NonNullable<Observation["stopped"]>) => ({
+  found: why,
+  ...(limited && { limited }),
+});
 
 /** Follow only the delegations this question would take. A missing register is a request
  * to fetch it on a fresh walk, and no decision about an older path on replay. */
@@ -224,11 +231,11 @@ export function decideRoute(
   question: Question,
 ) {
   // Without the root, the route says the same about every question.
-  if (!authenticated) return { found: stopped?.why ?? "down" } as const;
+  if (!authenticated) return stopped ? endedBy(stopped) : ({ found: "down" } as const);
   if (root.kind === "direct-party") return { found: "accepted", reply: undefined } as const;
   const stopAt = (party: Iri, under?: Digest) =>
     stopped?.at === party && (stopped.under === undefined || stopped.under === under)
-      ? stopped.why
+      ? endedBy(stopped)
       : undefined;
   const visited = new Set<Iri>();
   let issuer = root.root;
@@ -237,8 +244,8 @@ export function decideRoute(
     visited.add(issuer);
     const batch = registers.get(delegation?.evidence);
     if (!batch) {
-      const why = stopAt(issuer, delegation?.evidence);
-      return why ? ({ found: why } as const) : ({ found: "missing", delegation } as const);
+      const end = stopAt(issuer, delegation?.evidence);
+      return end ?? ({ found: "missing", delegation } as const);
     }
     const { replies, received, incomplete } = batch;
     if (!covers(received, question)) return { found: "absent" } as const;
@@ -290,8 +297,8 @@ export function decideRoute(
     )
       return { found: "invalid", reply, reason: "invalid" } as const;
     if (reply.about === question.party) {
-      const why = stopAt(reply.about, reply.evidence);
-      return why ? ({ found: why } as const) : ({ found: "accepted", reply } as const);
+      const end = stopAt(reply.about, reply.evidence);
+      return end ?? ({ found: "accepted", reply } as const);
     }
     delegation = reply;
     issuer = reply.about;
@@ -555,7 +562,8 @@ export async function verifyRegisterChain(
     }
   } catch (error) {
     if (!(error instanceof LookupNotMade)) throw error;
-    observation.stopped = { at: asked, why: "down" };
+    const limited = error.why === "limited" && { limited: true as const };
+    observation.stopped = { at: asked, why: "down", ...limited };
     step(asked, asking, "unreachable");
     return failed(error.why);
   }

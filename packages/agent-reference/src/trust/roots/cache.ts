@@ -82,7 +82,8 @@ export interface Usable extends Pick<Entry, "found" | "verifiedAt" | "until" | "
 /** What one lookup learned, including evidence outside its final path. */
 export interface Observations {
   readonly party: Iri;
-  /** The addresses asked for, also those that gave no answer. */
+  /** The addresses asked for, also those that gave no answer. One that a fetch limit kept from
+   * being read is not among them. */
   readonly asked: Set<string>;
   readonly documents: Map<string, { document: FetchedDocument; digest: Digest } | null>;
   readonly replies: Map<Iri, readonly Digest[]>;
@@ -166,7 +167,7 @@ export class RootCache {
     // Serving an unexpired reply again at the issuer's authenticated HTTPS address reaffirms it.
     const { replies, party } = pending;
     const changed = (result: RootResolution, entry?: AcceptedRoot) => {
-      const { path, question } = result.authority;
+      const { path, question, verdict } = result.authority;
       const edited = steps(result).some(({ at, evidence }) => {
         const next = documents.get(documentAddress(at));
         return next === null || (next && next.digest !== evidence);
@@ -189,7 +190,7 @@ export class RootCache {
       if (
         now === "ended" ||
         (question?.party === party &&
-          path.some(
+          (verdict === "pass" ? accepted(path) : path).some(
             ({ says, at, evidence }) =>
               (says === "authorized" || says === "delegates" || says === "contradictory") &&
               evidence &&
@@ -230,6 +231,14 @@ export class RootCache {
     const { found, verifiedAt, until, askAgainAt, suspended } = entry;
     const fresh = !suspended && instantBefore(at, askAgainAt);
     return { found, verifiedAt, until, fresh, ...(suspended && { suspended }) };
+  }
+
+  /** Every route before the one that answered was asked again, so the answer waits for none. */
+  resume(names: EntryNames): void {
+    const entry = this.#entries.get(names.entry);
+    if (!entry?.suspended) return;
+    const { suspended: _, ...rest } = entry;
+    this.#entries.set(names.entry, rest);
   }
 
   /** Keep what a lookup established. Nothing is kept that expires before it could be used. */

@@ -9505,7 +9505,7 @@ export class AgentRuntime {
   private leaveAsSaved(): void {
     if (this.inbound.roots?.hasUnsavedEnds) this.saveRootPathEnds();
     // A ledger file is taken back to its saved head when it is opened again.
-    if (this.ledger.recoverUncommittedSuffix) return;
+    if (this.ledger.requiresTrustedCheckpoint && this.ledger.recoverUncommittedSuffix) return;
     const head = this.committedHead;
     if (head && this.ledger.head().seq !== head.seq) this.ledger.takeBack(head);
   }

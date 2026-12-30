@@ -19,7 +19,7 @@ import {
   type VerifiedChange,
   withVerified,
 } from "./continuity.js";
-import type { Dereferencer } from "./dereference.js";
+import { type Dereferencer, LookupNotMade } from "./dereference.js";
 import type { AcceptedRoot, RootStoreData } from "./entry.js";
 import { type Found, judged, lookUp } from "./lookup.js";
 import type { AuthorityAnswer, RootQuestion, RootResolution } from "./question.js";
@@ -154,8 +154,13 @@ export class RootResolver {
         requiresRegister: started.domain?.requiresRegister === true,
         dereference: {
           document: async (address) => {
+            const document = await lookup.document(address).catch((error) => {
+              // A fetch limit is no answer, and no news about a key that is held (TA-19).
+              if (!(error instanceof LookupNotMade && error.why === "limited"))
+                pending.asked.add(address);
+              throw error;
+            });
             pending.asked.add(address);
-            const document = await lookup.document(address);
             pending.documents.set(
               address,
               document ? { document, digest: documentDigest(document) } : null,
@@ -193,11 +198,7 @@ export class RootResolver {
     const limited = found.notMade === "limited";
     this.#cache.observe(
       pending,
-      (previous, entry) => {
-        const change = this.#displaced(previous, entry, authority, pending, settings, now);
-        // TA-19: reaching a fetch limit does not stop the use of a method already held.
-        return change === "suspended" && limited ? undefined : change;
-      },
+      (previous, entry) => this.#displaced(previous, entry, authority, pending, settings, now),
       retainedPaths &&
         ((changed) => {
           for (const { result, retained } of retainedPaths()) {
@@ -233,8 +234,10 @@ export class RootResolver {
       // or a fetch limit (TA-19), and no other route may stand in for the one down.
       const root = kept.found.entry;
       const reached = found.entry ? digestOf(found.entry) : found.downRoot;
-      if (!root || (reached === digestOf(root) && (limited || settings.domain?.reuseInOutage)))
+      if (!root || (reached === digestOf(root) && (limited || settings.domain?.reuseInOutage))) {
+        this.#cache.resume(names);
         return this.#again(kept, question, now, review, found);
+      }
     }
     if (kept?.found === found) return this.#judge(kept, question, now, settings, review);
     return structuredClone(await this.#decide(found, question, now, settings, review));
@@ -364,7 +367,8 @@ export class RootResolver {
    * Whether an earlier answer would not pass now, by the walk of a live lookup over what this one
    * saw of the routes to the same party (TA-7, TA-8, TA-10). A route it did not see is taken to
    * say what it said when the answer was made: nothing before the answer's own route, and yes there.
-   * It is suspended while an earlier route is known to be down.
+   * It is suspended while an earlier route is known to be down. A fetch limit on that route
+   * does not stop the use of a method already held (TA-19).
    */
   #displaced(
     { authority: { question }, identity }: RootResolution,
@@ -385,10 +389,9 @@ export class RootResolver {
       const decision = route && decideRoute(route, question);
       const word = wordOf(decision?.found, index === own);
       const next = afterRoute(word, waiting !== undefined);
-      if (next === "waits") {
-        earlier ||= index < own;
-        waiting = word;
-      }
+      if (word === "down" && index < own)
+        earlier ||= !(decision && "limited" in decision && decision.limited);
+      if (next === "waits") waiting = word;
       if (next !== "decides") continue;
       if (word !== "accepted") return "ended";
       const reply = decision?.found === "accepted" ? decision.reply : undefined;
