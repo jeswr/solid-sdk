@@ -410,7 +410,7 @@ export class AgentHost {
     for (const { id } of report.outbound) this.agent.retries.forget(id);
     if (report.outbound.length > 0) this.#notify();
     await this.#advanceAfterStep();
-    return report;
+    return { ...report, outbound: this.#offerable(report.outbound) };
   }
 
   /**
@@ -424,7 +424,11 @@ export class AgentHost {
     const step = await this.agent.rt.submitApproval(approval.trim());
     const items = await this.prepare(step.outbound);
     await this.#advanceAfterStep();
-    return { step: summariseStep(step), outbound: showOutbound(items), notice: NOT_SENT_NOTICE };
+    return {
+      step: summariseStep(step),
+      outbound: showOutbound(this.#offerable(items)),
+      notice: NOT_SENT_NOTICE,
+    };
   }
 
   async runOperation(name: string, args: Record<string, unknown>): Promise<Json> {
@@ -433,11 +437,24 @@ export class AgentHost {
     return op.run(args);
   }
 
+  /** Whether a reply that was given before, or for now, can still go. */
+  #mayOfferReply(id: string): boolean {
+    const { rt } = this.agent;
+    return rt.mayRepeatReply(id) || rt.mayOfferProvisionalReply(id);
+  }
+
+  /** What a report shows: no challenge that is over by now. */
+  #offerable<T extends { readonly kind: string; readonly id: string }>(items: readonly T[]): T[] {
+    return items.filter(({ kind, id }) => kind !== "challenge" || this.#mayOfferReply(id));
+  }
+
   /** Undelivered outbound messages (optionally only those addressed to one actor). */
   undelivered(toActor?: string): OutboundMessage[] {
     const { rt } = this.agent;
-    const waiting = rt.undeliveredOutbound();
-    const all = rt.principalControl().stopped ? waiting : [...waiting, ...this.#repeats.values()];
+    const all = [
+      ...rt.undeliveredOutbound(),
+      ...[...this.#repeats.values()].filter(({ id }) => this.#mayOfferReply(id)),
+    ];
     return toActor ? all.filter((m) => m.toActor === toActor) : all;
   }
 
@@ -469,12 +486,20 @@ export class AgentHost {
       for (const i of items) byId.set(i.id, i);
       this.#remember(items);
     }
+    // A challenge or a repeated reply can end while the items were prepared.
+    const visible = new Set(
+      all
+        .filter(({ id, kind }) =>
+          kind === "challenge" || this.#repeats.has(id) ? this.#mayOfferReply(id) : true,
+        )
+        .map(({ id }) => id),
+    );
     // Stop before the result bound; always return at least one item (its email payload is
     // dropped if needed — the signed envelope is what peers verify).
     const page: Json[] = [];
     let used = 1024;
     for (const m of window) {
-      let prepared = byId.get(m.id);
+      let prepared = visible.has(m.id) ? byId.get(m.id) : undefined;
       if (!prepared) continue; // could not be prepared (never expected): not shown, stays pending
       // Cached renderings may predate a revocation: re-check a protected disclosure NOW.
       const hold = this.agent.rt.disclosureHold(m.id);
@@ -492,10 +517,12 @@ export class AgentHost {
       used += size;
     }
     const last = page.at(-1)?.id as string | undefined;
-    const more = start + page.length < all.length;
+    const after = last ? all.findIndex(({ id }) => id === last) + 1 : start + window.length;
+    const more = all.slice(after).some(({ id }) => visible.has(id));
+    if (more && !last) throw new Error("outbound page changed; list again");
     return {
       outbound: page,
-      total: all.length,
+      total: visible.size,
       ...(more && last ? { nextCursor: last } : {}),
       notice: NOT_SENT_NOTICE,
     };

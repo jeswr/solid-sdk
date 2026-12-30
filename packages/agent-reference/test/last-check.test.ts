@@ -5,7 +5,13 @@ import { Admission } from "../src/gates/inbound.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { TransmissionLastCheckError, wireDigest } from "../src/runtime/transmission.js";
 import type { RuntimeState } from "../src/store/state.js";
-import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
+import {
+  controlsFixture,
+  operation,
+  pausePoint,
+  required,
+  sender,
+} from "./helpers/runtime-controls.js";
 
 it.each([
   "throw",
@@ -396,10 +402,118 @@ it.each([
     expect(result).toMatchObject({ status: "refused", reason });
     expect(dispatched).not.toHaveBeenCalled();
     expect(rt.transmissions()).toMatchObject([{ status: "not-sent" }]);
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(
+      rows.filter((row) => row.type === "gate-decision" && row.outcome === "stop"),
+    ).toMatchObject([{ reason }]);
+    expect(rows.filter(({ type }) => type === "transmission-refused")).toHaveLength(1);
     expect(rt.undeliveredOutbound()).toEqual([]);
     expect(rt.mayRepeatReply(out.id)).toBe(false);
   } finally {
     complete.mockRestore();
+    rt.close();
+  }
+});
+
+it.each([
+  "nothing",
+  "its request is still remembered",
+  "a try has no known outcome",
+] as const)("makes room after an unsent challenge has ended, unless %s", async (kept) => {
+  const f = await controlsFixture();
+  const rt = await f.make({
+    retention: {
+      maxClosedConversations: 0,
+      closedRetentionMs: 0,
+      maxRetainedConversations: 1,
+    },
+  });
+  using _incomplete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  try {
+    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
+    if (out.message.kind !== "challenge") throw new Error("Expected challenge");
+    const end = Date.parse(out.message.body.needs.expiresAt);
+    const uncertain = kept === "a try has no known outcome";
+    await rt.transmit(
+      { messageId: out.id, binding: "test", externalId: "test", wireDigest: wireDigest(out.wire) },
+      {
+        send: async (_, lastCheck) => {
+          if (!uncertain) f.advance(end - f.now().getTime());
+          lastCheck();
+          throw new Error("no answer");
+        },
+      },
+    );
+    expect(rt.transmissions()).toMatchObject([{ status: uncertain ? "uncertain" : "not-sent" }]);
+    rt["closeLocally"](out.conversation, "refused", "closed for the test");
+    if (kept !== "its request is still remembered") f.advance(3 * 3600_000);
+    const next = await rt.receive(await f.signed(2));
+    if (kept === "nothing") expect(next.reason).not.toBe("capacity");
+    else expect(next).toMatchObject({ disposition: "rejected", reason: "capacity" });
+    expect(!!rt.conversation(out.conversation)).toBe(kept !== "nothing");
+  } finally {
+    rt.close();
+  }
+});
+
+it("records one refusal when a resend answers after its timeout, and stays unresolved", async () => {
+  const f = await controlsFixture();
+  const rt = await f.make({ effectTimeoutMs: 50 });
+  using _incomplete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  try {
+    const out = required((await rt.receive(await f.signed(1))).outbound[0]);
+    const { message } = out;
+    if (message.kind !== "challenge") throw new Error("Expected challenge");
+    const request = {
+      messageId: out.id,
+      binding: "test",
+      externalId: "test",
+      wireDigest: wireDigest(out.wire),
+    };
+    const failed = async () => {
+      throw new Error("no answer");
+    };
+    expect(await rt.transmit(request, { send: failed })).toMatchObject({ status: "uncertain" });
+    const start = f.ledger.entries().length;
+    let endTurn = () => {};
+    const turn = new Promise<void>((resolve) => {
+      endTurn = resolve;
+    });
+    let other: Promise<void> | undefined;
+    const resend = rt.transmit(request, {
+      idempotentResend: true,
+      send: async (_, lastCheck) => {
+        other = rt["exclusive"](() => turn);
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        f.advance(Date.parse(message.body.needs.expiresAt) - f.now().getTime());
+        setTimeout(endTurn, 20);
+        lastCheck();
+        return { outcome: "accepted", providerRef: "test" };
+      },
+    });
+    expect(await resend).toMatchObject({ status: "refused", reason: "expired" });
+    await other;
+    await rt.checkpoint();
+    const rows = f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record);
+    expect(
+      rows.filter((row) => row.type === "gate-decision" && row.outcome === "stop"),
+    ).toMatchObject([{ reason: "expired" }]);
+    expect(rows.filter(({ type }) => type === "transmission-refused")).toHaveLength(1);
+    expect(rt.transmissions()).toMatchObject([{ status: "uncertain" }]);
+  } finally {
     rt.close();
   }
 });

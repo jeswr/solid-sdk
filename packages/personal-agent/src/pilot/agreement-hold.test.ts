@@ -7,6 +7,7 @@
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Admission } from "@jeswr/agent-reference/gates/inbound";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
 import type { AgentRuntime, OutboundMessage } from "@jeswr/agent-reference/runtime/agent";
 import { AgreementRetries } from "@jeswr/agent-reference/runtime/agreement-retries";
@@ -137,6 +138,7 @@ async function fixture() {
   return {
     agent,
     host,
+    peer,
     rt,
     root,
     now,
@@ -409,4 +411,65 @@ it("keeps the pause of a failed message that needs no agreement", async () => {
   f.host.sendFailed(id);
   expect(await poll(59_000)).toBe(0);
   expect(await poll(1_000)).toBe(1);
+});
+
+/** The host asks for more evidence, and the peer has asked for that answer twice. */
+async function repeatedChallenge() {
+  const f = await fixture();
+  using _incomplete = vi.spyOn(Admission.prototype, "complete").mockResolvedValueOnce({
+    ok: false,
+    reason: "missing-context",
+    detail: "Evidence is incomplete.",
+    askMore: true,
+  });
+  const started = await f.peer.startInvocation({
+    peer: buyer,
+    operation,
+    input: {},
+    basis: { kind: "public" },
+    models: [],
+    discover: false,
+    configuration: CONFIG_ED25519,
+  });
+  const { wire } = required(started.outbound[0]);
+  await f.deliver(wire);
+  const challenge = required(f.host.undelivered().find(({ kind }) => kind === "challenge"));
+  if (challenge.message.kind !== "challenge") throw new Error("Expected challenge");
+  const end = Date.parse(challenge.message.body.needs.expiresAt);
+  await f.host.call(() => f.host.ack([challenge.id]));
+  expect(kinds(f.host)).toEqual([]);
+  const repeat = await f.deliver(wire);
+  return {
+    ...f,
+    challenge,
+    repeat,
+    again: () => f.deliver(wire),
+    list: (limit?: number) => f.host.call(() => f.host.listOutbound({ limit })),
+    end: () => f.advance(end - f.now().getTime()),
+  };
+}
+
+it("shows a challenge again while it is open, and not afterwards", async () => {
+  const f = await repeatedChallenge();
+  const { id } = f.challenge;
+  expect(f.repeat.outbound).toMatchObject([{ id }]);
+  expect(await f.list()).toMatchObject({ outbound: [{ id }], total: 1 });
+  f.end();
+  expect(f.now().getTime()).toBeLessThan(Date.parse(f.challenge.message.expiresAt));
+  expect(f.host.undelivered()).toEqual([]);
+  expect(await f.list()).toMatchObject({ outbound: [], total: 0 });
+  expect((await f.again()).outbound).toEqual([]);
+});
+
+it("leaves out a challenge that ends while the list is prepared", async () => {
+  const f = await repeatedChallenge();
+  const mayRepeat = f.rt.mayRepeatReply.bind(f.rt);
+  using _ends = vi.spyOn(f.rt, "mayRepeatReply").mockImplementationOnce((id) => {
+    const open = mayRepeat(id);
+    f.end();
+    return open;
+  });
+  const listed = await f.list();
+  expect(listed).toMatchObject({ outbound: [], total: 0 });
+  expect(JSON.stringify(listed)).not.toContain(f.challenge.id);
 });

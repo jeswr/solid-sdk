@@ -738,6 +738,7 @@ type DispatchRefusal = {
   readonly detail: string;
   readonly decided?: boolean;
   readonly gateReason?: string;
+  readonly closedChallenge?: true;
 } & Omit<Parameters<OutboundGate["refuseQueuedRelease"]>[1], "detail" | "reason">;
 
 /** One message that waited for its agreement. See {@link AgentRuntime.agreementMessages}. */
@@ -18762,10 +18763,10 @@ export class AgentRuntime {
     /** Why the principal cannot be asked now, for a reply that is only given again. */
     approvalUnavailable?: string,
   ): DispatchRefusal | undefined {
+    const closed = this.challengeRefusal(message);
+    if (closed) return { ...closed, closedChallenge: true };
     if (!instantBefore(this.now(), message.expiresAt) && !this.repeatedCommitment(message))
       return { reason: "expired", detail: `message expired at ${message.expiresAt}` };
-    const closed = this.challengeRefusal(message);
-    if (closed) return closed;
     const refusal = this.handOffRefusal(entry, message);
     if (refusal?.statusRule) return refusal;
     if (
@@ -18822,24 +18823,55 @@ export class AgentRuntime {
   private challengeRefusal(
     message: AnyMessage,
     provisional = !this.state.outbox[message.id],
+    at = this.now(),
   ): { reason: "expired" | "protocol-violation"; detail: string } | undefined {
     if (message.kind !== "challenge") return undefined;
     const deadline = messageDeadline(message);
-    if (!instantBefore(this.now(), deadline))
+    if (!instantBefore(at, deadline))
       return { reason: "expired", detail: `message expired at ${deadline}` };
+    // A provisional answer changes no exchange.
+    if (provisional) return undefined;
     const conv = this.state.conversations[message.conversation];
-    // A provisional answer changes no exchange, and a delivery keeps its own window.
-    const open =
-      provisional ||
-      (conv?.phase === "challenged"
-        ? conv.challenge?.by === "self" && conv.challenge.id === message.body.needs.id
-        : Object.values(conv?.requests ?? {}).some(
-            ({ replacementChallenge, replacementUntil }) =>
-              replacementChallenge === message.id && !!replacementUntil,
-          ));
-    return open
-      ? undefined
-      : { reason: "protocol-violation", detail: "The challenge is no longer open." };
+    if (conv && !isTerminal(conv.phase) && !this.conversationIdle(conv, at)) {
+      if (conv.phase === "challenged") {
+        if (conv.challenge?.by === "self" && conv.challenge.id === message.body.needs.id)
+          return undefined;
+      } else if (conv.phase === "agreed" || conv.phase === "uncertain") {
+        // A delivery keeps its own window, for the request of the current agreement.
+        const request = conv.agreement ? conv.requests?.[conv.agreement] : undefined;
+        if (
+          request?.replacementChallenge === message.id &&
+          !request.delivered &&
+          request.replacementUntil &&
+          instantBefore(at, request.replacementUntil)
+        )
+          return undefined;
+      }
+    }
+    return { reason: "protocol-violation", detail: "The challenge is no longer open." };
+  }
+
+  /** Why a message that is due can't go any more, so that the next try only ends it. */
+  private agreementDueRefusal(message: AnyMessage) {
+    const at = this.now();
+    const closed = this.challengeRefusal(message, false, at);
+    if (closed) return closed;
+    if (!instantBefore(at, message.expiresAt))
+      return { reason: "expired" as const, detail: `message expired at ${message.expiresAt}` };
+    if (message.kind === "challenge") {
+      const agreement = this.messageAgreementRefusal(message);
+      if (agreement?.reason === "expired" || agreement?.reason === "no-agreement") return agreement;
+    }
+    return undefined;
+  }
+
+  /** Whether a provisional answer can still be shown to the host. */
+  mayOfferProvisionalReply(id: Iri): boolean {
+    if (this.closed || this.stopped || this.snapshotNotSynced) return false;
+    const entry = this.provisionalAnswers.get(id);
+    return (
+      !!entry && instantBefore(this.now(), messageDeadline(this.outboundFromEntry(entry).message))
+    );
   }
 
   /** The principal's answer that a saved message rests on, for the evidence it was given for. */
@@ -19052,7 +19084,7 @@ export class AgentRuntime {
         const { id, conversation } = entry;
         const message = this.outboundFromEntry(entry);
         const approval = entry.approval ? { approval: entry.approval } : approvalOf(entry.intent);
-        if (expired(message.message)) {
+        if (this.agreementDueRefusal(message.message)) {
           messages.push({ id, conversation, state: "retry", expired: true, ...approval });
           continue;
         }
@@ -19405,11 +19437,11 @@ export class AgentRuntime {
     agreement?: ReturnType<AgentRuntime["messageAgreementRefusal"]>;
     refusal?: ReleaseRefusal;
   } {
+    const closed = this.challengeRefusal(message, undefined, at);
+    if (closed) return { sendRefusal: [closed.reason, closed.detail], refusal: closed };
     const deadline = messageDeadline(message);
     if (!instantBefore(at, deadline) && !this.repeatedCommitment(message))
       return { sendRefusal: ["expired", `message expired at ${deadline}`] };
-    const closed = this.challengeRefusal(message);
-    if (closed) return { sendRefusal: [closed.reason, closed.detail], refusal: closed };
     const checkRelease = (unshown?: import("../gates/outbound.js").MandateStatusRefusal) => {
       const agreement = unshown ? undefined : this.messageAgreementRefusal(message);
       const refusal: ReleaseRefusal | undefined = unshown
@@ -19641,11 +19673,17 @@ export class AgentRuntime {
       // Nothing brings back a message that expired while it was due, so this comes before the
       // stop, the binding and an earlier attempt. What that attempt left uncertain stays on
       // its record.
-      const expiresAt = messageDeadline(this.outboundFromEntry(queued).message);
-      if (!instantBefore(this.now(), expiresAt))
+      const at = this.now();
+      const { message } = this.outboundFromEntry(queued);
+      const expiresAt = messageDeadline(message);
+      if (!instantBefore(at, expiresAt)) {
+        const closed = this.challengeRefusal(message, false, at);
+        if (closed && wireDigest(queued.wire) === req.wireDigest)
+          this.outbound.refuseQueuedRelease(message, closed);
         return {
           result: this.refuseTransmission(req, "expired", `message expired at ${expiresAt}`),
         };
+      }
     }
     const stopped = this.stoppedTransmission(req);
     if (stopped) return { result: this.refuseTransmission(req, ...stopped) };
@@ -20263,6 +20301,7 @@ export class AgentRuntime {
     if (refusal) {
       if (
         (this.outboundRoots ||
+          refusal.closedChallenge ||
           refusal.reason === "not-authorised" ||
           refusal.carriedItem ||
           refusal.reason === "no-agreement" ||
@@ -20282,7 +20321,9 @@ export class AgentRuntime {
           );
       }
       return [
-        (this.outboundRoots?.current()?.reason ?? refusal.reason) as TransmissionRefusal,
+        (refusal.closedChallenge
+          ? refusal.reason
+          : (this.outboundRoots?.current()?.reason ?? refusal.reason)) as TransmissionRefusal,
         refusal.statusRule ? `${refusal.reason}: ${refusal.detail}` : refusal.detail,
       ];
     }
@@ -26299,11 +26340,9 @@ export class AgentRuntime {
       const entry = this.state.outbox[id];
       if (!entry || this.inFlight.has(id) || (only && !only.has(id))) continue;
       const { message } = this.outboundFromEntry(entry);
-      if (instantBefore(this.now(), message.expiresAt)) continue;
-      this.outbound.refuseQueuedRelease(message, {
-        reason: "expired",
-        detail: `message expired at ${message.expiresAt}`,
-      });
+      const refusal = this.agreementDueRefusal(message);
+      if (!refusal) continue;
+      this.outbound.refuseQueuedRelease(message, refusal);
       delete this.state.domain[key];
       this.persist();
     }

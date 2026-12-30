@@ -7456,6 +7456,127 @@ it("cleans up a saved challenge when its own deadline expires while waiting for 
   }
 });
 
+async function dueChallenge() {
+  const f = await pair();
+  const conv = required(f.a.conversation(f.conversation));
+  const agreement = required(conv.agreement);
+  const id = "urn:test:due-challenge";
+  // Work waits for its own receipt.
+  await f.a.markHandedOff([f.receipt.id]);
+  const ref = "urn:test:incomplete-delivery";
+  const message: Message<"challenge"> = {
+    ...f.offer.message,
+    id,
+    createdAt: f.now().toISOString(),
+    expiresAt: new Date(f.now().getTime() + 3_600_000).toISOString(),
+    inReplyTo: ref,
+    kind: "challenge",
+    body: {
+      ref,
+      reason: "missing-context",
+      needs: {
+        id: "urn:test:challenge",
+        nonce: "urn:test:nonce",
+        claim: "required evidence",
+        expiresAt: new Date(f.now().getTime() + 1000).toISOString(),
+      },
+    },
+  };
+  f.a["setDomain"](
+    `_agreementWait:${id}`,
+    {
+      message,
+      challengedRequest: {
+        kind: "deliver",
+        ref,
+        agreement,
+        requestDigest: digestOf(message),
+        operation,
+        expected: challengeState(conv),
+      },
+      approved: true,
+    } as unknown as JsonObject,
+    conv.id,
+  );
+  expect((await f.a.recover()).outbound.map((out) => out.id)).toContain(id);
+  return { ...f, id, message, due: () => f.a["state"].domain[`_agreementDue:${id}`] };
+}
+
+const dueEnds = ["closed", "expired"] as const;
+
+it.each(
+  dueEnds.flatMap((end) => [[end, "live"] as const, [end, "restarted"] as const]),
+)("settles a due challenge once when it is %s (%s)", async (end, mode) => {
+  const f = await dueChallenge();
+  let runtime = f.a;
+  let retries = new AgreementRetries(runtime, f.now);
+  expect(runtime.agreementMessages()).toMatchObject([{ id: f.id, state: "due" }]);
+  expect(retries.nextDue()).toMatchObject({ id: f.id });
+  if (end === "closed") runtime["closeLocally"](f.conversation, "refused", "closed for the test");
+  else f.advance(1000);
+  expect(f.now().getTime()).toBeLessThan(Date.parse(f.message.expiresAt));
+  const open = async () => {
+    runtime["persist"]();
+    runtime.close();
+    runtime = await f.open(offeror);
+    retries = new AgreementRetries(runtime, f.now);
+  };
+  if (mode === "restarted") await open();
+  const listed = runtime.agreementMessages();
+  expect(listed).toMatchObject([{ id: f.id, state: "retry", expired: true }]);
+  expect(listed[0]).not.toHaveProperty("message");
+  expect(retries.nextDue()).toBeUndefined();
+  const { ledger } = required(f.stores.get(offeror.name));
+  const start = ledger.entries().length;
+  const stops = () =>
+    ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "gate-decision");
+  await retries.release();
+  expect(stops()).toMatchObject([
+    { outcome: "stop", reason: end === "closed" ? "protocol-violation" : "expired" },
+  ]);
+  expect(runtime.agreementMessages()).toEqual([]);
+  await retries.release();
+  await open();
+  await retries.release();
+  expect(stops()).toHaveLength(1);
+  runtime.close();
+  f.b.close();
+});
+
+it.each(dueEnds)("refuses a due challenge that is %s when it is handed over", async (end) => {
+  const f = await dueChallenge();
+  const wire = required(f.a["state"].outbox[f.id]).wire;
+  if (end === "closed") f.a["closeLocally"](f.conversation, "refused", "closed for the test");
+  else f.advance(1000);
+  const { ledger } = required(f.stores.get(offeror.name));
+  const start = ledger.entries().length;
+  const send = vi.fn();
+  const reason = end === "closed" ? "protocol-violation" : "expired";
+  expect(
+    await f.a.transmit(
+      { messageId: f.id, binding: "test", externalId: "test", wireDigest: wireDigest(wire) },
+      { send },
+    ),
+  ).toMatchObject({ status: "refused", reason });
+  expect(send).not.toHaveBeenCalled();
+  expect(f.due()).toBeUndefined();
+  await f.a.recover();
+  const rows = ledger
+    .entries()
+    .slice(start)
+    .map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "gate-decision")).toMatchObject([
+    { outcome: "stop", reason },
+  ]);
+  expect(rows.filter(({ type }) => type === "transmission-refused")).toHaveLength(1);
+  f.a.close();
+  f.b.close();
+});
+
 it.each([
   "release",
   "refuse",
