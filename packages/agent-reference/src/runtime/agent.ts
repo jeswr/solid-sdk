@@ -866,8 +866,8 @@ interface ReleaseStep {
   conditions?: readonly DisclosureCondition[];
   replyDigest?: string;
   compactJws?: boolean;
-  /** The task whose items the gate read for the claims in the body. */
-  bodyTask?: string;
+  /** The task that the message was made for. */
+  task?: string;
 }
 
 type Continuation =
@@ -4992,7 +4992,7 @@ export class AgentRuntime {
         ...(checked.bodyClaims && {
           conveyance: {
             bodyClaims: [...checked.bodyClaims],
-            task: checked.bodyTask,
+            task: checked.task,
             contentOperation: { ...NAMED_APPROVAL_OPERATION },
             purpose: checked.intent.purpose,
             operation: NAMED_APPROVAL_OPERATION.id,
@@ -22374,7 +22374,7 @@ export class AgentRuntime {
           ...(cont.conditions ? { conditions: cont.conditions } : {}),
           ...(cont.replyDigest ? { authoredText: true, replyDigest: cont.replyDigest } : {}),
           ...(cont.compactJws ? { compactJws: true } : {}),
-          ...(cont.bodyTask ? { bodyTask: cont.bodyTask } : {}),
+          ...(cont.task ? { task: cont.task } : {}),
         };
         if (durable) {
           this.waitForAgreement(message, opts);
@@ -23176,8 +23176,8 @@ export class AgentRuntime {
       };
       /** The saved reply that `resume` gives again. It is checked, and nothing else changes. */
       again?: OutboxEntry;
-      /** The task whose items the gate read for the body before the message was held. */
-      bodyTask?: string;
+      /** The task that a message was made for that was held or that waited. */
+      task?: string;
       /** This message opens an exchange. If the gate stops it, the conversation ends. */
       opens?: boolean;
       compactJws?: boolean;
@@ -24262,7 +24262,7 @@ export class AgentRuntime {
         ? { approved: true, ...(opts.held && { approvedRelease: opts.held.intent }) }
         : {}),
       ...(opts.again ? { again: true } : {}),
-      bodyTask: opts.again?.conveyance?.task ?? opts.bodyTask,
+      task: opts.again?.conveyance?.task ?? opts.task,
       budgetExceeded:
         !opts.again &&
         !opts.intent &&
@@ -24277,7 +24277,7 @@ export class AgentRuntime {
               release.intent,
               {
                 type: "release-message",
-                bodyTask: release.bodyTask,
+                task: release.task,
                 ...(release.undecidedUse ? { undecidedUse: true } : {}),
                 ...(release.heldByRule ? { heldByRule: true } : {}),
                 ...(opts.yesNeeded ? { yesNeeded: opts.yesNeeded } : {}),
@@ -25001,7 +25001,7 @@ export class AgentRuntime {
           conveyance: {
             ...(release.bodyClaims && {
               bodyClaims: [...release.bodyClaims],
-              task: release.bodyTask,
+              task: release.task,
               ...(operation && { contentOperation: copyData(operation) }),
             }),
             purpose: release.intent.purpose,
@@ -26091,7 +26091,7 @@ export class AgentRuntime {
         conditions: opts.conditions,
         approved: opts.approved,
         compactJws: opts.compactJws,
-        bodyTask: opts.bodyTask,
+        task: opts.task ?? this.options.gates?.taskId ?? message.conversation,
         replyDigest: opts.replyDigest,
         document: opts.resumePacket,
         after: opts.after,

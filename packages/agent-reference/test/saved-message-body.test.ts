@@ -261,10 +261,10 @@ const invocation = (f: Fixture) => {
   return craftSigned(f.peer, { ...message, body: { ...message.body, purpose } } as never);
 };
 
-const heldForYes = async (f: Fixture) => {
+const heldForYes = async (f: Fixture, input: object = { score: 7 }) => {
   // Nobody has said that the purpose needs the note, so the free text waits for a yes.
   f.enter(allowed, "*", "note");
-  const held = await f.start({ score: 7, note: "Fictional words" });
+  const held = await f.start({ ...input, note: "Fictional words" });
   const conversation = required(held.conversation);
   const { actionDigest } = required(held.pendingApproval);
   const approval = await f.cast.approval(principal.name, actionDigest, conversation);
@@ -293,6 +293,32 @@ const ways = {
     const { conversation, approve } = await heldForYes(f);
     await change(conversation);
     const out = (await approve()).outbound[0];
+    return !!out && (await transmit(f.runtime, out)).result.status === "sent";
+  },
+  "a held message with an identifier of its task": async (
+    f: Fixture,
+    change: (conversation: string) => Promise<void>,
+    task = "*",
+  ) => {
+    const reference = "urn:test:known-reference";
+    f.runtime["gateMemory"].identifiers[task] = [reference];
+    const { conversation, approve } = await heldForYes(f, { reference });
+    await change(conversation);
+    const out = (await approve()).outbound[0];
+    return !!out && (await transmit(f.runtime, out)).result.status === "sent";
+  },
+  "a message that waits before its first check": async (
+    f: Fixture,
+    change: (conversation: string) => Promise<void>,
+  ) => {
+    vi.spyOn(
+      f.runtime as unknown as { messageAgreementRefusal: () => unknown },
+      "messageAgreementRefusal",
+    ).mockReturnValueOnce({ reason: "pending-agreement" });
+    const waiting = await f.start();
+    expect(waiting).toMatchObject({ disposition: "pending-agreement", outbound: [] });
+    await change(required(waiting.conversation));
+    const out = (await f.runtime.recover()).outbound[0];
     return !!out && (await transmit(f.runtime, out)).result.status === "sent";
   },
   "an approved message that has to wait": async (
@@ -326,13 +352,19 @@ it.each(
     const configuration = { ...BASELINE, versions: { commitments: "0.2" } };
     const gates = way === "an approved message that has to wait" ? { configuration } : {};
     const f = await fixture({ gates: { ...gates, taskId: made } });
-    const left = await ways[way](f, async (conversation) => {
-      f.enter(leaves ? allowed : prohibited, made ?? conversation);
-      f.enter(leaves ? prohibited : allowed, now ?? conversation);
-      await f.restart(undefined, { ...gates, taskId: now });
-    });
+    let before = 0;
+    const left = await ways[way](
+      f,
+      async (conversation) => {
+        before = f.stops().length;
+        f.enter(leaves ? allowed : prohibited, made ?? conversation);
+        f.enter(leaves ? prohibited : allowed, now ?? conversation);
+        await f.restart(undefined, { ...gates, taskId: now });
+      },
+      made,
+    );
     expect(left).toBe(leaves);
-    expect(f.stops()).toEqual(
+    expect(f.stops().slice(before)).toEqual(
       leaves ? [] : [{ check: "data-terms", verdict: "fail", reason: "prohibited" }],
     );
   }

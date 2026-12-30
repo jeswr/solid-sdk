@@ -5448,8 +5448,8 @@ export class OutboundGate {
       intentApprovedBy?: (rule: ApprovalsRule) => boolean;
       /** For a `describe`: the action it opens the way for. */
       opening?: ActionIntent;
-      /** The task whose items decide about the claims in the body, when it was saved before. */
-      bodyTask?: string;
+      /** The task that a saved message was made for. Its items decide about the message. */
+      task?: string;
     },
   ): {
     outcome: OutboundOutcome;
@@ -5458,8 +5458,8 @@ export class OutboundGate {
     digest: string;
     intent: ActionIntent;
     bodyClaims?: readonly string[];
-    /** The task whose items decide about these claims. */
-    bodyTask: string;
+    /** The task whose items decide about this message. */
+    task: string;
     /** Brief 31 §2.1: held because no mandate rule decides a use of the principal's own data. */
     undecidedUse?: true;
     /** Held because a mandate rule lets a statement that the message carries go only on a yes. */
@@ -5474,12 +5474,12 @@ export class OutboundGate {
       message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
     const vocabulary = { ...this.deps.gate.vocabulary, ...opts.content?.vocabulary };
     const purposes = { ...opts.content?.purposes, ...this.deps.gate.purposes };
+    const task = opts.task ?? this.deps.gate.taskId ?? envelope.conversationId;
     const known = {
-      identifiers: this.deps.memory.knownIdentifiers(
-        this.deps.gate.taskId ?? envelope.conversationId,
-        envelope.conversationId,
-        { ...this.deps.gate, content: opts.content },
-      ),
+      identifiers: this.deps.memory.knownIdentifiers(task, envelope.conversationId, {
+        ...this.deps.gate,
+        content: opts.content,
+      }),
       terms: opts.knownTerms,
     };
     const digest = opts.documentDigest ?? digestOf(message);
@@ -5541,21 +5541,19 @@ export class OutboundGate {
     this.bindMessage(message, digest, digestBasis);
     /** The claim types that the vocabulary finds in the body. */
     let bodyClaims: readonly string[] | undefined;
-    const bodyTask = opts.bodyTask ?? this.deps.gate.taskId ?? envelope.conversationId;
     const finish = (outcome: OutboundOutcome, reason?: string) => ({
       outcome,
       reason,
       digest,
       intent,
-      bodyTask,
+      task,
       ...(bodyClaims && { bodyClaims }),
     });
     if (!released.ok) {
       this.stopPurposeConflict(digest, verdicts);
       return finish("stop", "purpose-not-permitted");
     }
-    const context = this.deps.memory.context(this.deps.gate.taskId ?? envelope.conversationId);
-    const bodyContext = this.deps.memory.context(bodyTask);
+    const context = this.deps.memory.context(task);
     const engine = this.deps.policyEngine ?? solidOdrlEngine;
     const request = {
       agent: this.deps.identity.actor,
@@ -6455,7 +6453,7 @@ export class OutboundGate {
         return finish("stop", "missing-context");
       }
       let blocked: TermsVerdict | undefined;
-      for (const item of bodyContext) {
+      for (const item of context) {
         if (!payload.claims.includes(item.claimType)) continue;
         const { terms, recipientBlock } = this.distributionTermsWithRecipient(item.terms, {
           target: item.id,
