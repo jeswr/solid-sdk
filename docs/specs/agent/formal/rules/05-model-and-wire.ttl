@@ -45,7 +45,7 @@ rule:attachment-mismatch a ans:CheckRule; vs:term_status "unstable"; ans:applies
     rdfs:comment "The length or the digest of an attachment is not the one its node states (MW-26).".
 rule:attachment-limits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:wire-limits; ans:noOrderWith rule:attachment-mismatch; ans:outcome o:refuse; ans:replyReason r:bounds-exceeded;
     rdfs:comment "A message is over a limit that needs no reading of the attached values: 2 MiB for one attachment, 32 in a message, or 8 MiB together with the document (MW-26). The text gives no order against a mismatch.".
-rule:attached-value-limits a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:wire-limits; ans:outcome o:refuse; ans:replyReason r:bounds-exceeded;
+rule:attached-value-limits a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:wire-limits; ans:outcome o:refuse; ans:replyReason r:bounds-exceeded;
     rdfs:comment "An attached value that holds statements has more than 32,768 quads, or values inside it nest more than 32 deep (MW-26). The receiver finds this only by using the octets, and it checks the length and the digest of that attachment first. A mismatch of another attachment has no stated order against it.".
 rule:payload-differs a ans:CheckRule; vs:term_status "unstable"; ans:appliesUnder under:jws-0.2; ans:noOrderWith rule:reading-jws-proof; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:bad-signature;
     rdfs:comment "Within stage 5. The proof carries its payload, and the payload is not the canonical form of the document without its proof, octet for octet (MW-15a). The text gives no order against another failure of the same proof, such as an unknown key.".
