@@ -85,7 +85,7 @@ export function captureHarness(
     postMessage: vi.fn((input: VaultRequest & { id: number }) => {
       void native(input).then(
         (result) => nativePort.onMessage.emit({ id: input.id, ok: true, result }),
-        () => nativePort.onMessage.emit({ id: input.id, ok: false }),
+        () => nativePort.onMessage.emit({ id: input.id, ok: false, error: 'denied' }),
       );
     }),
   };

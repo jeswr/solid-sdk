@@ -327,6 +327,11 @@ copy a device-bound session, or satisfy a fresh passkey/2FA challenge. When the 
 the session stale, the person signs in on that site and explicitly shares again. A successful
 capture acknowledges storage, not a successful site authentication probe.
 
+A review stands for the cookies that were read and for the page that was open. A changed cookie, a
+reload, another address or two minutes end it. Cancel works until the sign-in leaves for the vault.
+If the vault then gives no clear answer, the popup says that the sign-in may have been shared. A
+restarted worker that finds a cookie prompt from before waits a minute before anyone can share.
+
 The protocol uses UTF-8 JSON preceded by a native-endian unsigned 32-bit byte length, with
 a stricter **1 MiB per message in both directions**. Requests and responses are strict schemas
 from `@jeswr/agent-vault/browser`; errors contain fixed codes and responses never contain

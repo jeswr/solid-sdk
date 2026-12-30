@@ -298,14 +298,16 @@ it('cancel during cleanup stays terminal when permission removal completes', asy
   f.h.browser.permissions.remove.mockImplementationOnce(() => cleanup.promise);
   f.button('confirm').click();
   await phase(f.p, 'cleaning');
+  // The sign-in has been shared by now.
+  expect(f.button('cancel').disabled).toBe(true);
   f.button('cancel').click();
-  expect(f.text()).toBe('Sharing cancelled.');
+  expect(f.text()).toBe('Sign-in shared.');
   f.h.state.cookies = false;
   cleanup.resolve(true);
   await vi.waitFor(() =>
     expect(f.h.browser.permissions.contains).toHaveBeenLastCalledWith({ permissions: ['cookies'] }),
   );
-  expect(f.text()).toBe('Sharing cancelled.');
+  expect(f.text()).toBe('Sign-in shared.');
   expect(f.button('confirm').disabled).toBe(true);
   expect(f.root.querySelector<HTMLElement>('#agent-preview')!.hidden).toBe(true);
   expect(f.h.state).toEqual(f.h.before);
@@ -329,14 +331,16 @@ it.each([
     await phase(f.p, 'sending');
   } else await vi.waitFor(() => expect(nativeTypes(f)).toContain('beginLogin'), { timeout: 2500 });
   f.button('cancel').click();
-  expect(f.text()).toBe('Sharing cancelled.');
+  const sent = stage === 'sending';
+  expect(f.text()).toBe(sent ? 'Sent. Waiting for your vault…' : 'Sharing cancelled.');
   reply.resolve(
     stage === 'beginLogin'
       ? { type: 'beginLogin', token: '00000000-0000-4000-8000-000000000001' }
       : { type: 'capture' },
   );
   await vi.waitFor(() => expect(f.h.state.cookies).toBe(false));
-  expect(f.text()).toBe('Sharing cancelled.');
+  if (sent) await phase(f.p, 'shared');
+  expect(f.text()).toBe(sent ? 'Sign-in shared.' : 'Sharing cancelled.');
   expect(f.button('confirm').disabled).toBe(true);
 });
 it('renders a second popup rejection without requesting permission or contacting the native host', async () => {

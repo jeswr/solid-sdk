@@ -6,6 +6,8 @@ import {
 } from '../shared/agent-capture';
 import { CAPTURE_PERMISSION_PORT, capturePermissions } from '../shared/agent-capture-permissions';
 
+const expired = 'Sharing expired. Review sign-in sharing again.';
+
 /** A port-backed view. The only local capability is the gesture-bound cookie request. */
 export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
   const element = <T extends HTMLElement>(id: string) => root.querySelector<T>(`#${id}`)!;
@@ -86,7 +88,7 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
           render({
             ...view,
             phase: 'failed',
-            message: 'Sharing expired. Review sign-in sharing again.',
+            message: expired,
           });
           if (lease !== undefined) send({ type: 'cancel', lease });
         },
@@ -119,7 +121,8 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
     remove.disabled =
       !view.warning ||
       (!view.cleanupFailed && !['ready', 'failed', 'cancelled', 'shared'].includes(view.phase));
-    cancel.disabled = view.lease === undefined || terminalCapturePhase(view.phase);
+    cancel.disabled =
+      view.lease === undefined || view.sent === true || terminalCapturePhase(view.phase);
   };
   port.onMessage.addListener((next: CaptureView) => {
     if (['reviewing', 'permission'].includes(next.phase)) {
@@ -129,7 +132,7 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
         render({
           ...next,
           phase: 'failed',
-          message: 'Sharing expired. Review sign-in sharing again.',
+          message: expired,
         });
         if (next.lease !== undefined) send({ type: 'cancel', lease: next.lease });
         return;
@@ -165,7 +168,9 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
   cancel.addEventListener('click', () => {
     if (view.lease === undefined || terminalCapturePhase(view.phase)) return;
     send({ type: 'cancel', lease: view.lease });
-    render({ ...view, phase: 'cancelled', message: 'Sharing cancelled.', preview: undefined });
+    // Only the worker knows whether the sign-in has left for the vault already.
+    if (view.phase !== 'sending')
+      render({ ...view, phase: 'cancelled', message: 'Sharing cancelled.', preview: undefined });
   });
   review.addEventListener('click', () => {
     if (view.phase === 'ready' && !view.warning && persona.value) {
@@ -201,8 +206,14 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
     }
   });
   confirm.addEventListener('click', () => {
-    if (view.phase === 'confirming' && view.lease !== undefined && !view.warning)
-      send({ type: 'confirm', lease: view.lease });
+    if (view.phase !== 'confirming' || view.lease === undefined || view.warning) return;
+    if (view.expiresAt === undefined || Date.now() >= view.expiresAt) {
+      send({ type: 'cancel', lease: view.lease });
+      render({ ...view, phase: 'failed', message: expired, preview: undefined });
+      return;
+    }
+    send({ type: 'confirm', lease: view.lease });
+    render({ ...view, phase: 'sending', message: 'Sharing sign-in…' });
   });
   remove.addEventListener('click', () => {
     if (!remove.disabled) send({ type: 'removeCookieAccess' });

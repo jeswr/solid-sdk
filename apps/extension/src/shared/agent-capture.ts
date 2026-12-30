@@ -26,6 +26,8 @@ export interface CaptureView {
   warning: boolean;
   cleanupFailed: boolean;
   lease?: number;
+  /** The sign-in is on its way to the vault, so that nothing can cancel it any more. */
+  sent?: boolean;
   armedLease?: number;
   expiresAt?: number;
   site?: string;
@@ -37,6 +39,9 @@ export type CaptureIntent =
   | { type: 'start'; profile: string; persona: string }
   | { type: 'requesting' | 'confirm' | 'cancel'; lease: number }
   | { type: 'permission'; lease: number; granted: boolean };
+
+/** The vault did not take a request. After any other failure nobody knows whether it did. */
+export class VaultRefusal extends Error {}
 
 export const terminalCapturePhase = (phase: CapturePhase) =>
   phase === 'cancelled' || phase === 'shared' || phase === 'failed';
