@@ -1235,6 +1235,43 @@ describe("retained issuer answers", () => {
     expect(() => f.store.load()).toThrow("Invalid saved issuer answer");
   });
 
+  it.each([
+    false,
+    0,
+    "",
+    null,
+  ])("refuses %j as the saved list of paths that wait", async (waiting) => {
+    const f = await setup();
+    expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
+    const state = f.store.load();
+    Reflect.set(state, "rootEvidence", { ...state.rootEvidence, waiting });
+    f.store.save(state);
+    expect(() => f.store.load()).toThrow();
+  });
+
+  it("drops a waiting path from the saved list when it has ended or expired", async () => {
+    const { world, ask, question, f, restarted, roots, saved } = await laterPath();
+    world.web.outage(WEB.body, "down");
+    expect((await ask({ ...question, askAgain: true })).reason).toBe("lookup-failed");
+    await restarted.receive(await f.signed(f.message(2)));
+    expect(f.store.load().rootEvidence?.waiting).toHaveLength(1);
+    world.web.outage(WEB.body, undefined);
+    world.pass(1);
+    await world.says("root", "bank", { status: "withdrawn", claimTypes: [CLAIM, "balance"] });
+    expect((await ask({ ...question, askAgain: true })).verdict).toBe("fail");
+    await restarted.receive(await f.signed(f.message(3)));
+    const { contextItems, rootEvidence } = f.store.load();
+    const fact = Object.values(contextItems)
+      .flat()
+      .find(({ id }) => id === "urn:claim:one");
+    expect(fact?.issuerPathEnded).toBe(true);
+    expect(rootEvidence?.waiting).toBeUndefined();
+    const paths = [saved] as Parameters<typeof roots.waiting>[0];
+    expect(roots.waiting(paths)).toHaveLength(1);
+    world.pass(86_400);
+    expect(roots.waiting(paths)).toEqual([]);
+  });
+
   it("bounds the saved path on load", async () => {
     const f = await setup();
     expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
@@ -2098,6 +2135,33 @@ describe("trust roots for mandates", () => {
     const state = f.store.load().rootEvidence;
     expect(state?.waiting).toBeUndefined();
     expect(state?.mandates?.[conversation]?.ended).toBeUndefined();
+  });
+
+  it("lets a message go on when the earlier register accepts, and gives its denial otherwise", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    const scope = { actions: [operation.id], claimTypes: [CLAIM, "balance"] };
+    world.accept(bankRoot, acceptedRoot({ ...scope, root: WEB.body }), acceptedRoot(scope));
+    await world.web.reply(WEB.robin, world.reply("root", "robin"));
+    expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    const { conversation } = f.invocation([]);
+    const roots = required(f.runtime["inbound"].roots);
+    const saved = required(f.runtime["state"].rootEvidence?.mandates?.[conversation]);
+    const path = required(saved.support.find(({ question }) => question.party === WEB.robin));
+    world.web.outage(WEB.body, "down");
+    await roots.issuer({ ...path.question, askAgain: true }, WEB.robin);
+    world.web.outage(WEB.body, undefined);
+    const send = async (sequence: number) =>
+      f.runtime.receive(await f.signed({ ...f.invocation([], sequence), conversation }));
+    const reply = (more = {}) =>
+      world.web.reply(WEB.robin, world.reply("body", "robin", more));
+    await reply();
+    // Only the conversation has no place for a second request.
+    expect(await send(2)).toMatchObject({ reason: "protocol-violation" });
+    expect(roots.current(path)).toMatchObject({ reason: "lookup-failed" });
+    expect(f.store.load().rootEvidence?.waiting).toBeDefined();
+    await reply({ status: "suspended" });
+    expect(await send(3)).toMatchObject({ reason: "source-not-authoritative" });
   });
 
   it("refuses another message after a saved mandate signer is blocked", async () => {

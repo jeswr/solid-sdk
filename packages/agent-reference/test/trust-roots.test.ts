@@ -2062,7 +2062,7 @@ describe("what one lookup does to the answers before it", () => {
     expect(await still()).toEqual(gone);
   });
 
-  it("uses an answer again once the earlier route was asked and has no entry, though its own is down", async () => {
+  it("uses an answer again when only its own route is down, while the kept path waits for that route", async () => {
     const w = await world(sector(), acceptedRoot());
     w.set({ domain: { reuseInOutage: true } });
     const question = w.ask("bank");
@@ -2075,8 +2075,8 @@ describe("what one lookup does to the answers before it", () => {
     const reused = await resolver.resolve(question);
     expect(reused).toMatchObject({ verdict: "pass", reused: { lookup: "down" } });
     expect(brief(resolver.current(question, reused))).toBe("pass");
-    // Its own route is down, so it isn't used again without asking.
-    expect(await still()).toEqual(asks);
+    // The lookup never saw its own route, so it isn't used without asking.
+    expect(await still()).toEqual(waits);
   });
 
   it("asks again each time after such a use, and sees that a later route withdrew the answer", async () => {
@@ -2217,6 +2217,111 @@ describe("what one lookup does to the answers before it", () => {
     });
     await resolver.resolve(w.ask("bank", { subject: WEB.robin }));
     expect(w.at).toBe(later(START, 60));
+    expect(await still()).toEqual(waits);
+  });
+
+  /** Moves the clock when one address has been read, once. */
+  const passWhile = (w: TrustWorld, kind: "document" | "replies", of: string, seconds: number) => {
+    const begin = w.web.begin.bind(w.web);
+    vi.spyOn(w.web, "begin").mockImplementationOnce((sender) => {
+      const lookup = begin(sender);
+      let done = false;
+      const read = <T>(what: string, asked: string, answer: T) => {
+        if (!done && what === kind && asked.startsWith(of)) {
+          done = true;
+          w.pass(seconds);
+        }
+        return answer;
+      };
+      return {
+        ...lookup,
+        document: async (address) => read("document", address, await lookup.document(address)),
+        replies: async (issuer, party) =>
+          read("replies", issuer, await lookup.replies(issuer, party)),
+      };
+    });
+  };
+
+  it("keeps a path waiting when an earlier route accepts and a later one is never asked", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    const again = { ...question, askAgain: true };
+    w.web.outage(WEB.body, "down");
+    await resolver.resolve(again);
+    w.web.outage(WEB.body, undefined);
+    await w.says("body", "bank", { expiresAt: later(START, 30) });
+    const answer = await resolver.resolve(again);
+    expect(brief(answer)).toBe("pass");
+    expect(answer.authority.root?.id).toBe(WEB.body);
+    expect((await still()).saved).toBe(false);
+    w.pass(60);
+    expect((await still()).saved).toBe(false);
+  });
+
+  it("uses a cached answer again once a lookup for another subject read its route", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    const other = w.ask("bank", { subject: WEB.robin, askAgain: true });
+    w.web.outage(WEB.body, "down");
+    await resolver.resolve(other);
+    expect(await still()).toEqual(waits);
+    w.web.outage(WEB.body, undefined);
+    expect(brief(await resolver.resolve(other))).toBe("pass");
+    w.web.outage(WEB.body, "limited");
+    expect(await still()).toEqual(both);
+  });
+
+  it("does not end a kept path on a word that had expired when it was read", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    await w.says("body", "bank", { status: "withdrawn", expiresAt: later(START, 30) });
+    passWhile(w, "replies", WEB.body, 60);
+    expect(brief(await resolver.resolve(w.ask("bank", { subject: WEB.robin })))).toBe(
+      "indeterminate lookup-failed",
+    );
+    expect(await still()).toEqual(waits);
+    w.web.present(WEB.body, WEB.bank, []);
+    await resolver.resolve(w.ask("bank", { subject: WEB.robin, askAgain: true }));
+    expect(await still()).toEqual(both);
+  });
+
+  it("does not count an earlier route when its document key ends during the lookup", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    await w.web.publish(WEB.body, [
+      { key: w.key("body"), for: "assertionMethod", expiresAt: later(START, 30) },
+    ]);
+    passWhile(w, "replies", WEB.register, 60);
+    await resolver.resolve(w.ask("bank", { subject: WEB.robin }));
+    expect(w.at).toBe(later(START, 60));
+    expect(await still()).toEqual(waits);
+  });
+
+  it("does not count an earlier route when the key that signed its reply ends during the lookup", async () => {
+    const w = await world(sector(), acceptedRoot());
+    // The register names nobody, and the root names the bank itself.
+    w.web.present(WEB.register, WEB.bank, []);
+    await w.says("body", "register", { keysUntil: later(START, 30) });
+    await w.says("root", "bank");
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    passWhile(w, "replies", WEB.root, 60);
+    await resolver.resolve(w.ask("bank", { subject: WEB.robin }));
+    expect(await still()).toEqual(waits);
+  });
+
+  it("does not take an expired reply about another purpose for an outage", async () => {
+    const w = await world(sector({ purposes: [PURPOSE, savings] }), acceptedRoot());
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    await w.says("body", "bank", {
+      purposes: [savings],
+      signedAt: later(START, -90),
+      expiresAt: START,
+    });
+    expect(brief(await resolver.resolve(w.ask("bank", { subject: WEB.robin })))).toBe("pass");
+    expect(await still()).toEqual(both);
+    await w.says("body", "bank", { signedAt: later(START, -90), expiresAt: START });
+    await resolver.resolve(w.ask("bank", { subject: WEB.robin, askAgain: true }));
     expect(await still()).toEqual(waits);
   });
 });

@@ -206,7 +206,11 @@ export class RootCache {
     for (const [name, entry] of this.#entries) {
       const change = changed(entry.found.resolution, entry.found.entry);
       if (change === "suspended") this.#entries.set(name, { ...entry, suspended: true });
-      else if (change && change !== "stands") this.#entries.delete(name);
+      else if (change === "stands") {
+        // It waits for nothing now, and keeps the times that it had.
+        const { suspended: _, ...rest } = entry;
+        if (entry.suspended) this.#entries.set(name, rest);
+      } else if (change) this.#entries.delete(name);
     }
     invalidate?.(changed);
   }

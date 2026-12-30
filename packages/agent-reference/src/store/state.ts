@@ -523,7 +523,10 @@ export function normaliseState(value: unknown): RuntimeState {
     }
     if (migrated) state.rootEvidence = { ...state.rootEvidence, mandates: migrated };
     const { senders, waiting } = state.rootEvidence;
-    if (waiting && !(Array.isArray(waiting) && waiting.every((name) => typeof name === "string")))
+    if (
+      waiting !== undefined &&
+      !(Array.isArray(waiting) && waiting.every((name) => typeof name === "string"))
+    )
       throw new TypeError("Invalid saved paths that wait");
     if (senders) {
       const valid = Object.entries(senders).filter(([id, sender]) => {

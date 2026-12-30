@@ -107,7 +107,12 @@ async function admitStatement(
   schema: typeof registerStatementSchema | typeof entityStatementSchema,
 ): Promise<
   | { node: SuiteValuesNode; keys: readonly FederationKey[]; kid: string }
-  | { refused: EntityStatementRefusal }
+  | { refused: "invalid"; late?: undefined }
+  /** `late`: it verifies, and is not current. */
+  | {
+      refused: "unavailable";
+      late?: { node: SuiteValuesNode; keys: readonly FederationKey[]; kid: string };
+    }
 > {
   const invalid = { refused: "invalid" } as const;
   // TA-4: a key must be current before anything it signed is judged.
@@ -142,7 +147,8 @@ async function admitStatement(
       ...(key.exp === undefined || key.exp > LAST_EXPIRY_SECONDS ? {} : { exp: key.exp }),
     });
   }
+  const node = SuiteValuesNode.fromSignedPayload(value);
+  const read = { node, keys: admitted, kid: verified.kid };
   // One that ends before it starts is never current either.
-  if (value.iat > now || value.exp <= now) return { refused: "unavailable" };
-  return { node: SuiteValuesNode.fromSignedPayload(value), keys: admitted, kid: verified.kid };
+  return value.iat > now || value.exp <= now ? { refused: "unavailable", late: read } : read;
 }

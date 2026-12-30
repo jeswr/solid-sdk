@@ -6,12 +6,20 @@ import { isClaimEvidence, unverifiedEvidenceClaim } from "../../mechanisms/selec
 import { type ContentVocabulary, type KnownContent, releaseClaims } from "../../profile/content.js";
 import { isRootIdentifier } from "./entry.js";
 import type { Answer, InboundRootResolver } from "./inbound.js";
-import { EvidenceLookups } from "./proofs.js";
+import { AskedAgain, EvidenceLookups } from "./proofs.js";
 import type { RootResolution } from "./question.js";
 
 export interface FactRefusal {
   readonly reason: ReasonCode;
   readonly path?: RootResolution;
+}
+
+/** The saved facts that a release rests on, besides those that it carries. */
+export interface RestsOn {
+  /** It names each of these. */
+  readonly named: readonly AdmittedFact[];
+  /** One fact of each group is enough. */
+  readonly groups: readonly (readonly AdmittedFact[])[];
 }
 
 /** One answer for the action, the built message and its final publication. */
@@ -20,12 +28,16 @@ export class OutboundRoots {
   private scope?: string;
   private budget: EvidenceLookups;
   private refreshed = false;
+  private asked: AskedAgain;
+  /** The facts of the last release that was prepared. */
+  private rests: RestsOn = { named: [], groups: [] };
   constructor(
     private readonly roots: InboundRootResolver,
     private readonly limit: number,
     private readonly facts: ReadonlyMap<Iri, AdmittedFact>,
   ) {
     this.budget = new EvidenceLookups(limit);
+    this.asked = new AskedAgain(roots, this.budget);
   }
 
   clear() {
@@ -33,6 +45,8 @@ export class OutboundRoots {
     this.scope = undefined;
     this.refreshed = false;
     this.budget = new EvidenceLookups(this.limit);
+    this.asked = new AskedAgain(this.roots, this.budget);
+    this.rests = { named: [], groups: [] };
   }
 
   async prepare(
@@ -49,6 +63,7 @@ export class OutboundRoots {
       vocabulary: ContentVocabulary;
       known: KnownContent;
     },
+    restsOn: RestsOn = { named: [], groups: [] },
   ): Promise<ReasonCode | undefined> {
     const identifier = role === "actor" ? peer.actor : peer.party;
     const party = peer.party ?? identifier;
@@ -82,18 +97,46 @@ export class OutboundRoots {
       claimTypes,
     };
     const scope = digestOf([conversation, question]);
-    if (scope === this.scope && this.path) return;
-    if (this.path) return "approval-mismatch";
-    if (!this.budget.take()) return "bounds-exceeded";
-    const waiting = [...this.facts.values()].flatMap(({ issuerAnswer, issuerPathEnded }) =>
-      issuerAnswer && !issuerPathEnded && issuerAnswer.question.purpose === purpose
-        ? [issuerAnswer]
-        : [],
-    );
-    await this.roots.askWaiting(waiting, identifier, this.budget);
+    if (this.path && scope !== this.scope) return "approval-mismatch";
+    if (!this.path && !this.budget.take()) return "bounds-exceeded";
+    this.rests = {
+      groups: restsOn.groups,
+      named: [...restsOn.named, ...evidence.flatMap((item) => this.carried(item)?.fact ?? [])],
+    };
+    await this.askAgain(identifier, purpose);
+    if (this.path) return;
     this.path = await this.roots.recipient(question);
     this.scope = scope;
     return;
+  }
+
+  /** Ask again about the facts of this release whose path waits, and about no other (TA-10). */
+  private async askAgain(sender: Iri, purpose: Iri) {
+    const ask = async ({ issuerAnswer }: AdmittedFact) => {
+      if (issuerAnswer?.question.purpose === purpose) await this.asked.ask([issuerAnswer], sender);
+    };
+    for (const fact of this.rests.named) await ask(fact);
+    for (const group of this.rests.groups) {
+      const enough = () => group.some((fact) => !this.factRefusal(fact, purpose));
+      for (const fact of group) if (!enough()) await ask(fact);
+    }
+  }
+
+  /** Whether the release rests on a fact whose path still waits. A later try can go on. */
+  waits(purpose: Iri | undefined): FactRefusal | undefined {
+    const waiting = (fact: AdmittedFact) => {
+      const failure = this.factRefusal(fact, purpose);
+      return failure?.reason === "lookup-failed" && !failure.path?.ended ? failure : undefined;
+    };
+    for (const fact of this.rests.named) {
+      const failure = waiting(fact);
+      if (failure) return failure;
+    }
+    for (const group of this.rests.groups) {
+      if (group.some((fact) => !this.factRefusal(fact, purpose))) continue;
+      const failure = group.map(waiting).find((found) => found);
+      if (failure) return failure;
+    }
   }
 
   /** If the path ended during a wait, ask once more for the very same release. */
@@ -183,7 +226,7 @@ export class OutboundRoots {
       fact.disputedWith?.length
     )
       return { reason: "evidence-invalid" };
-    const path = this.roots.current(answer);
+    const path = this.asked.current(answer);
     if (path.verdict !== "pass") return { reason: path.reason ?? "lookup-failed", path };
     if (fact.issuerPathEnded)
       return {
@@ -199,19 +242,30 @@ export class OutboundRoots {
     if (answer.question.purpose !== purpose) return { reason: "purpose-not-permitted", path };
   }
 
+  /** Until when a saved fact counts for this release. */
+  factUntil({ issuerAnswer }: AdmittedFact): string | undefined {
+    return issuerAnswer && this.asked.standIn(issuerAnswer).result.reuseUntil;
+  }
+
+  private carried(item: EvidenceItem) {
+    if (!isClaimEvidence(item)) return;
+    const claim = unverifiedEvidenceClaim(item);
+    const digest = digestOf(claim);
+    const fact = this.facts.get(String(claim.id ?? digest));
+    const same = fact?.digest === digest && fact.compactProofDigest === digestOf(item.value);
+    return { fact: same ? fact : undefined };
+  }
+
   /** A saved fact can only travel on the authority under which it was admitted. */
   factFailure(
     evidence: readonly EvidenceItem[],
     purpose: Iri | undefined,
   ): FactRefusal | undefined {
     for (const item of evidence) {
-      if (!isClaimEvidence(item)) continue;
-      const claim = unverifiedEvidenceClaim(item);
-      const digest = digestOf(claim);
-      const fact = this.facts.get(String(claim.id ?? digest));
-      if (!fact || fact.digest !== digest || fact.compactProofDigest !== digestOf(item.value))
-        return { reason: "evidence-invalid" };
-      const failure = this.factRefusal(fact, purpose);
+      const carried = this.carried(item);
+      if (!carried) continue;
+      if (!carried.fact) return { reason: "evidence-invalid" };
+      const failure = this.factRefusal(carried.fact, purpose);
       if (failure) return failure;
     }
     return;

@@ -43,6 +43,8 @@ export interface LookupContext {
   readonly profile: RootProfile;
   readonly dereference: Dereference;
   readonly at: string;
+  /** The time now. A lookup takes a while, and a reply is judged when it is read. */
+  readonly now: () => string;
   /** The replies already known. Read only: a lookup reports its own as news. */
   readonly answers: Pick<SignedAnswers, "ends">;
   /** Replies served by the issuer for this party, after verification. */
@@ -86,6 +88,9 @@ export const earliest = (...ends: readonly (string | undefined)[]): string | und
     undefined,
   );
 
+const latest = (ends: readonly (string | undefined)[]): string | undefined =>
+  ends.reduce((last, end) => (last && end && instantBefore(end, last) ? last : end), undefined);
+
 export const covers = (
   { purposes, claimTypes }: ReplyScope,
   question: Pick<RootQuestion, "purpose" | "claimTypes">,
@@ -124,16 +129,21 @@ export const within = (inner: ReplyScope, outer: ReplyScope): boolean =>
 const instant = (seconds: number) =>
   new Date(Math.min(seconds, LAST_EXPIRY_SECONDS) * 1000).toISOString();
 
-/** `invalid`: it does not verify or is not this issuer's. `not-current`: it or its key is not. */
+/**
+ * `invalid`: it does not verify or is not this issuer's. `late`: it verifies, and is not current.
+ * `unreadable`: its key is not current, so nothing is known of what it says.
+ */
 async function readReply(
   { jwt, evidence }: { jwt: string; evidence: Digest },
   issuer: Iri,
   keys: readonly FederationKey[],
   at: string,
-): Promise<Reply | "invalid" | "not-current"> {
+): Promise<"invalid" | "unreadable" | { readonly reply: Reply; readonly late: boolean }> {
   try {
-    const admitted = await admitRegisterReply(jwt, keys, at);
-    if ("refused" in admitted) return admitted.refused === "invalid" ? "invalid" : "not-current";
+    const read = await admitRegisterReply(jwt, keys, at);
+    const late = "refused" in read;
+    if (late && !read.late) return read.refused === "invalid" ? "invalid" : "unreadable";
+    const admitted = late ? read.late! : read;
     const { node, kid } = admitted;
     const about = node.string("sub") as Iri;
     // An issuer's word about itself is no answer and no delegation.
@@ -155,7 +165,7 @@ async function readReply(
     const status =
       value === "authorized" || value === "suspended" || value === "withdrawn" ? value : undefined;
     const signer = keys.find((key) => key.kid === kid);
-    return {
+    const reply: Reply = {
       issuer,
       about,
       ...(status === undefined ? {} : { status }),
@@ -167,6 +177,7 @@ async function readReply(
       issuedAt: instant(node.number("iat") as number),
       expiresAt: instant(Math.min(node.number("exp") as number, signer?.exp ?? Infinity)),
     };
+    return { reply, late };
   } catch {
     return "invalid";
   }
@@ -198,7 +209,10 @@ type Question = NonNullable<AuthorityAnswer["question"]>;
 interface Verified {
   received: ReplyScope;
   replies: readonly Reply[];
-  incomplete: boolean;
+  /** What it served that was not current any more. */
+  late: readonly Reply[];
+  /** It served something that could not be read. */
+  unreadable: boolean;
 }
 /** What one lookup saw of a route, whether or not the route decided. */
 export interface Observation {
@@ -208,6 +222,8 @@ export interface Observation {
   readonly registers: Map<Digest | undefined, Verified>;
   /** Whether the root's own document authenticated it. */
   authenticated?: true;
+  /** When the last key of that document ends. */
+  authenticatedUntil?: string;
   /** Who the lookup could not follow. A block or an outage holds for every delegation to them.
    * With `under`, it holds only for that signed reply. */
   stopped?: {
@@ -227,13 +243,16 @@ const endedBy = ({ why, limited }: NonNullable<Observation["stopped"]>) => ({
 /** Follow only the delegations this question would take. A missing register is a request
  * to fetch it on a fresh walk, and no decision about an older path on replay. */
 export function decideRoute(
-  { root, registers, authenticated, stopped }: Observation,
+  { root, registers, authenticated, authenticatedUntil, stopped }: Observation,
   question: Question,
   /** Judge what the lookup saw at this later time: a reply that ended since is not current. */
   at?: string,
 ) {
   // Without the root, the route says the same about every question.
   if (!authenticated) return stopped ? endedBy(stopped) : ({ found: "down" } as const);
+  // A key that ended since authenticates nothing now.
+  if (at && authenticatedUntil && !instantBefore(at, authenticatedUntil))
+    return { found: "down" } as const;
   if (root.kind === "direct-party") return { found: "accepted", reply: undefined } as const;
   const stopAt = (party: Iri, under?: Digest) =>
     stopped?.at === party && (stopped.under === undefined || stopped.under === under)
@@ -249,11 +268,15 @@ export function decideRoute(
       const end = stopAt(issuer, delegation?.evidence);
       return end ?? ({ found: "missing", delegation } as const);
     }
+    if (at && delegation?.keys.length && !currentKeys(delegation, at).length)
+      return { found: "down" } as const;
     const { received } = batch;
-    const replies = at
-      ? batch.replies.filter(({ expiresAt }) => instantBefore(at, expiresAt))
-      : batch.replies;
-    const incomplete = batch.incomplete || replies.length < batch.replies.length;
+    const ended = ({ expiresAt }: Reply) => !!at && !instantBefore(at, expiresAt);
+    const replies = batch.replies.filter((reply) => !ended(reply));
+    // One that is not current leaves the route undecided only when it is about this question.
+    const incomplete =
+      batch.unreadable ||
+      [...batch.late, ...batch.replies.filter(ended)].some((reply) => bears(reply, question));
     if (!covers(received, question)) return { found: "absent" } as const;
     // A word about the party itself goes before a word about who else to ask.
     const relevant = replies.filter((reply) => bears(reply, question));
@@ -353,7 +376,7 @@ function subjectAnswers(reply: Reply, received: ReplyScope, at: string): SignedA
 export async function verifyRegisterChain(
   root: AcceptedRoot,
   question: RootQuestion,
-  { policy, profile, dereference, at, answers, served, heard, routes, methods }: LookupContext,
+  { policy, profile, dereference, at, now, answers, served, heard, routes, methods }: LookupContext,
   { path, news }: Walk,
 ): Promise<Route> {
   const backing: AnswerInUse[] = [];
@@ -411,6 +434,8 @@ export async function verifyRegisterChain(
     const usable = accepted.filter(({ kid }) => !vetoed(root.root, kid));
     if (!usable.length) return blocked(root.root);
     observation.authenticated = true;
+    const ends = usable.map(({ validUntil }) => validUntil);
+    if (!ends.includes(undefined)) observation.authenticatedUntil = latest(ends);
     step(root.root, "document", "key", { evidence: own.digest });
     const { kind } = root;
     if (kind === "direct-party")
@@ -454,25 +479,38 @@ export async function verifyRegisterChain(
       }
       remaining -= statements.length;
       const signed = statements.map((jwt) => ({ jwt, evidence: digestBytes(jwt) }));
+      const readAt = now();
       const read = await Promise.all(
-        signed.map((statement) => readReply(statement, asked, keys, at)),
+        signed.map((statement) => readReply(statement, asked, keys, readAt)),
       );
       if (read.includes("invalid")) {
         observation.stopped = { at: asked, why: "bad-evidence", ...(under && { under }) };
         step(asked, "reply", "invalid");
         return invalid();
       }
-      const replies = read.filter((reply): reply is Reply => typeof reply !== "string");
+      const pick = (late: boolean) =>
+        read.flatMap((item) =>
+          typeof item !== "string" && item.late === late ? [item.reply] : [],
+        );
+      const replies = pick(false);
       served(
         asked,
         signed.map(({ evidence }) => evidence),
       );
       const exact = replies.flatMap((reply) => partyAnswers(reply, question.party, received));
-      const words = [...exact, ...replies.flatMap((reply) => subjectAnswers(reply, received, at))];
+      const words = [
+        ...exact,
+        ...replies.flatMap((reply) => subjectAnswers(reply, received, readAt)),
+      ];
       news.push(...words);
       heard?.(words);
 
-      registers.set(under, { received, replies, incomplete: replies.length < read.length });
+      registers.set(under, {
+        received,
+        replies,
+        late: pick(true),
+        unreadable: read.includes("unreadable"),
+      });
       const decision = decideRoute(observation, question);
       if (decision.found === "absent") {
         if (!replies.length) step(asked, "reply", "no-entry");
@@ -523,7 +561,7 @@ export async function verifyRegisterChain(
         key: STANDING,
       };
       backing.push(delegation);
-      const current = currentKeys(reply, at);
+      const current = currentKeys(reply, readAt);
       const listed = current.filter(({ kid }) => !vetoed(about, kid));
       if (answer && question.role !== "actor") {
         const selected = question.kid || listed[0]?.kid;

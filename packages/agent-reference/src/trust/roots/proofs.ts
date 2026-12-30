@@ -23,7 +23,7 @@ import {
   proofExpired,
   validIssuerAnswer,
 } from "./inbound.js";
-import type { RootQuestion } from "./question.js";
+import type { RootQuestion, RootResolution } from "./question.js";
 
 export class EvidenceLookups {
   constructor(private remaining: number) {}
@@ -32,6 +32,47 @@ export class EvidenceLookups {
     if (this.remaining <= 0) return false;
     this.remaining--;
     return true;
+  }
+}
+
+/**
+ * What one message learned about saved paths that wait for an earlier route (TA-10). Each is asked
+ * about once more. A pass lets this message go on, from whichever route it came, while the saved
+ * path can still wait. Any other answer counts with its own verdict and reason.
+ */
+export class AskedAgain {
+  readonly #answers = new Map<string, Answer>();
+  constructor(
+    private readonly roots: InboundRootResolver,
+    private readonly lookups: EvidenceLookups,
+  ) {}
+
+  async ask(saved: Iterable<Answer>, sender: Iri): Promise<void> {
+    for (const answer of saved)
+      for (const path of [answer, ...(answer.support ?? [])]) {
+        const name = digestOf(path.question);
+        if (this.#answers.has(name) || !this.roots.waits(path)) continue;
+        if (!this.lookups.take()) return;
+        const asked = await this.roots.issuer({ ...path.question, askAgain: true }, sender);
+        this.#answers.set(name, asked);
+      }
+  }
+
+  /** The answer that counts for this message in place of a saved one. */
+  standIn(path: Answer): Answer {
+    const { retained, ...rest } = path;
+    const support = path.support?.map((extra) => this.standIn(extra));
+    const asked = this.#answers.get(digestOf(path.question));
+    const used = asked && (asked.result.verdict !== "pass" || this.roots.waits(path));
+    return {
+      ...rest,
+      ...(used ? { question: asked.question, result: asked.result } : retained && { retained }),
+      ...(support && { support }),
+    };
+  }
+
+  current(path: Answer): RootResolution {
+    return this.roots.current(this.standIn(path));
   }
 }
 
@@ -51,6 +92,8 @@ export interface ScopedVerifier {
 export class RootProofs implements ScopedVerifier {
   readonly paths: Answer[] = [];
   failure?: ReasonCode;
+  /** What this message learned about the saved paths. */
+  asked?: AskedAgain;
   private readonly local: string[] = [];
   private readonly proofs = new Map<Answer, string>();
   private chain?: SavedChain;
@@ -132,7 +175,7 @@ export class RootProofs implements ScopedVerifier {
             (p.question.role === role || p.question.role === alternateRole),
         );
         if (!path) return invalid("representation-invalid");
-        answer = path;
+        answer = this.asked?.standIn(path) ?? path;
         signerRole = path.question.role;
       } else {
         if (!this.lookups.take()) return invalid("bounds-exceeded");

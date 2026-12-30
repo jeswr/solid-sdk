@@ -198,6 +198,7 @@ import {
   rootTrace,
 } from "../trust/roots/inbound.js";
 import {
+  AskedAgain,
   EvidenceLookups,
   mandatePaths,
   matchesMandate,
@@ -4999,6 +5000,9 @@ export class Admission {
   private readonly paths: Answer[] = [];
   private readonly lookups?: EvidenceLookups;
   private readonly reliedOn = new Set<Answer>();
+  /** What this message learned about saved paths that wait. */
+  private asked?: AskedAgain;
+  private readonly standIn = (path: Answer): Answer => this.asked?.standIn(path) ?? path;
   private mandateProofs?: RootProofs;
   private savedMandate?: SavedMandate;
   representation?: RepresentationAssessment;
@@ -5753,9 +5757,11 @@ export class Admission {
       if (roots.blockedOwner(kid, now)) return "prohibited";
       if (!this.deps.trust.resolver("party", undefined, now)(kid)) return "unknown-key";
     }
-    await roots.askWaiting(mandatePaths(saved), sender.identifier, this.lookups!);
+    this.asked = new AskedAgain(roots, this.lookups!);
+    proofs.asked = this.asked;
+    await this.asked.ask(mandatePaths(saved), sender.identifier);
     for (const path of mandatePaths(saved)) {
-      const result = roots.current(path);
+      const result = this.asked.current(path);
       if (result.verdict !== "pass") return result.reason ?? "lookup-failed";
     }
     if (saved.chain) {
@@ -5850,7 +5856,7 @@ export class Admission {
     )
       reason = "assurance-insufficient";
     this.done.add("authority");
-    const paths = saved && !items.length ? mandatePaths(saved) : proofs.paths;
+    const paths = saved && !items.length ? mandatePaths(saved).map(this.standIn) : proofs.paths;
     const checked = paths.map((p) => roots.current(p));
     const failed =
       checked.find((p) => p.reason === "prohibited") ?? checked.find((p) => p.verdict !== "pass");
@@ -6967,7 +6973,7 @@ export class Admission {
         )
       : this.paths;
     const admission = this.gate.roots!.admission(
-      askMore ? paths : [...paths, ...this.reliedOn],
+      askMore ? paths : [...paths, ...[...this.reliedOn].map(this.standIn)],
       !askMore,
     );
     const unanswered = this.answerEnded();

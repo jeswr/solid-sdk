@@ -920,6 +920,54 @@ describe("outbound trust roots", () => {
     expect(f.store.load().rootEvidence?.waiting).toBeUndefined();
   });
 
+  it("asks only about the waiting facts that a message rests on", async () => {
+    const f = await fixture();
+    const w = f.world;
+    w.accept(direct, { ...root, root: WEB.body, approval: "urn:approval:sector-body" }, root);
+    const item = await statement(w);
+    expect((await f.runtime.receive(await f.wire([item]))).outbound).toHaveLength(1);
+    w.web.outage(WEB.body, "down");
+    const roots = required(f.runtime["inbound"].roots);
+    await roots.issuer(w.ask("bank", { role: "issuer", askAgain: true }), WEB.bank);
+    const issuer = vi.spyOn(roots, "issuer");
+    const send = async (number: number) =>
+      f.runtime.receive(await f.wire([], undefined, undefined, { number }));
+    // This reply carries nothing and rests on nothing, so nobody is asked about the statement.
+    expect((await send(2)).outbound).toHaveLength(1);
+    expect(issuer).not.toHaveBeenCalled();
+    f.onInvoke.mockImplementation((ctx) => ({
+      type: "deliver",
+      output: {},
+      evidence: [item],
+      intent: f.handler.intentForInvoke!(ctx, {}),
+    }));
+    expect(await send(3)).toMatchObject({ outbound: [], reason: "lookup-failed" });
+    expect(issuer).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the question open while a statement of the approved message waits", async () => {
+    const f = await fixture(true);
+    const w = f.world;
+    w.accept(direct, { ...root, root: WEB.body, approval: "urn:approval:sector-body" }, root);
+    const item = await statement(w);
+    f.onInvoke.mockImplementation((ctx) => ({
+      type: "deliver",
+      output: {},
+      evidence: [item],
+      intent: f.handler.intentForInvoke!(ctx, {}),
+    }));
+    expect((await f.runtime.receive(await f.wire([item]))).pendingApproval).toBeDefined();
+    w.web.outage(WEB.body, "down");
+    const roots = required(f.runtime["inbound"].roots);
+    await roots.issuer(w.ask("bank", { role: "issuer", askAgain: true }), WEB.bank);
+    expect(await f.approve()).toMatchObject({ reason: "lookup-failed", outbound: [] });
+    expect(f.runtime.pendingApprovals()).toHaveLength(1);
+    expect(gateRunProblems(f.trace.events())).toEqual([]);
+    w.web.outage(WEB.body, undefined);
+    expect((await f.approve()).outbound).toHaveLength(1);
+    expect(f.runtime.pendingApprovals()).toEqual([]);
+  });
+
   it.each([
     "sent",
     "refused",

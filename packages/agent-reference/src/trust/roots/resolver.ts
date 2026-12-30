@@ -204,6 +204,7 @@ export class RootResolver {
           replies: (issuer, party) => lookup.replies(issuer, party),
         },
         at,
+        now: this.options.now,
         answers: this.#answers,
         served: (issuer, digests) => pending.replies.set(issuer, digests),
         // What these words end is known now, whatever becomes of the rest of the lookup.
@@ -406,13 +407,20 @@ export class RootResolver {
     return this.#waiting.size > 0 && this.#waiting.has(digestOf([result, path]));
   }
 
-  /** The saved paths that wait. They wait after a restart too. */
-  waiting(): Digest[] {
+  /** Which of these saved paths wait. They wait after a restart too. */
+  waiting(paths: Iterable<{ result: RootResolution; retained: RetainedPath }>): Digest[] {
     if (!this.#waiting.size) return [];
+    const at = this.options.now();
     const names = new Set<Digest>();
-    for (const { result, retained } of this.retained?.() ?? [])
-      names.add(digestOf([result, retained]));
-    return [...this.#waiting].filter((name) => names.has(name));
+    for (const { result, retained } of paths)
+      if (
+        this.waits(result, retained) &&
+        [result.reuseUntil, result.expires, retained.root.expiresAt].every(
+          (end) => !!end && instantBefore(at, end),
+        )
+      )
+        names.add(digestOf([result, retained]));
+    return [...names];
   }
 
   restoreWaiting(names: readonly string[]) {
@@ -440,9 +448,9 @@ export class RootResolver {
    * Whether an earlier answer would not pass now, by the walk of a live lookup over what this one
    * saw of the routes to the same party (TA-7, TA-8, TA-10). A route it did not see is taken to
    * say what it said when the answer was made: nothing before the answer's own route, and yes there.
-   * It is suspended while an earlier route is known to be down, and stands again when a lookup
-   * asked every route before the answer's own. A fetch limit on that route
-   * does not stop the use of a method already held (TA-19).
+   * It is suspended while an earlier route is known to be down. It stands again only when a lookup
+   * came to the answer's own route, which accepted, and no route before it had an entry. A fetch
+   * limit does not stop the use of a method already held (TA-19).
    */
   #displaced(
     { authority: { question }, identity }: RootResolution,
@@ -458,29 +466,27 @@ export class RootResolver {
     if (own < 0) return;
     let waiting: RouteWord | undefined;
     let earlier = false;
-    let complete = true;
-    // A fetch limit is no answer of that route, so it changes nothing (TA-19).
-    const stands = () => (complete ? "stands" : undefined);
+    // Whether every route before the answer's own was asked and has no entry.
+    let unopposed = true;
     for (const [index, { root }] of routes.entries()) {
       const route = seen.routes.find((route) => digestOf(route.root) === digestOf(root));
       const decision = route && decideRoute(route, question, at);
-      if (index < own && (!route || decision?.found === "missing")) complete = false;
+      if (index < own && decision?.found !== "absent") unopposed = false;
       const word = wordOf(decision?.found, index === own);
       const next = afterRoute(word, waiting !== undefined);
       if (word === "down" && index < own)
-        if (decision && "limited" in decision && decision.limited) complete = false;
-        else earlier = true;
+        earlier ||= !(decision && "limited" in decision && decision.limited);
       if (next === "waits") waiting = word;
       if (next !== "decides") continue;
       if (word !== "accepted") return "ended";
       const reply = decision?.found === "accepted" ? decision.reply : undefined;
       if (!this.#givesKey(identity, index === own, root, reply, seen, at)) return "ended";
-      return stands();
+      return unopposed && index === own && decision?.found === "accepted" ? "stands" : undefined;
     }
     // An outage alone is no news. No route at all, or a conflict during the outage, is.
     if (waiting !== "down") return "ended";
     // TA-10: while a route is down, no answer of a route after it may be used.
-    return earlier ? "suspended" : stands();
+    return earlier ? "suspended" : undefined;
   }
 
   /** Whether the route that decides now still gives the key of the earlier answer. A document that

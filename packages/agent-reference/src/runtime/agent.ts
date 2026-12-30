@@ -12216,14 +12216,25 @@ export class AgentRuntime {
       for (const [id, mandate] of Object.entries(mandates))
         if (!mandate.ended && mandatePaths(mandate).some((path) => roots.endReason(path, true)))
           mandates[id] = { ...mandate, ended: true };
-    this.keepWaitingPaths(saved);
+    this.keepWaitingPaths(saved, [
+      ...Object.values(saved.contextItems).flat(),
+      ...Object.values(saved.precedenceHolds),
+    ]);
     this.saveSnapshot(saved);
     if (this.hasRecordMirror) this.savedState = saved;
     roots.savedEnds();
   }
 
-  private keepWaitingPaths(state: RuntimeState): void {
-    const names = this.inbound.roots!.waiting();
+  /** The paths that wait, of the mandates and facts that this state keeps. */
+  private keepWaitingPaths(state: RuntimeState, facts: readonly AdmittedFact[]): void {
+    const names = this.inbound.roots!.waiting([
+      ...Object.values(state.rootEvidence?.mandates ?? {}).flatMap((mandate) =>
+        mandate.ended ? [] : mandatePaths(mandate),
+      ),
+      ...facts.flatMap(({ issuerAnswer, issuerPathEnded }) =>
+        issuerAnswer && !issuerPathEnded ? [issuerAnswer, ...(issuerAnswer.support ?? [])] : [],
+      ),
+    ]);
     if (!names.length && !state.rootEvidence?.waiting) return;
     const { waiting: _, ...evidence } = state.rootEvidence ?? {};
     state.rootEvidence = { ...evidence, ...(names.length && { waiting: names }) };
@@ -12246,7 +12257,8 @@ export class AgentRuntime {
       }
       state.rootEvidence = { ...state.rootEvidence, mandates: saved };
     }
-    this.keepWaitingPaths(state);
+    const kept = memory ?? this.gateMemory;
+    this.keepWaitingPaths(state, [...kept.facts.values(), ...Object.values(kept.precedenceHolds)]);
     return memory;
   }
 
@@ -17767,6 +17779,8 @@ export class AgentRuntime {
       this.releaseEvidence(),
       intent.recipient,
       "party",
+      undefined,
+      this.outbound.restsOn(intent),
     );
     if (
       reason ||
@@ -22054,6 +22068,12 @@ export class AgentRuntime {
               this.outbound.refuseRecipient(pending.intent, reason);
               return this.result("rejected", { reason, outbound: [] });
             }
+            // The question stays open, so the same yes can be tried again.
+            const waits = this.outboundRoots!.waits(pending.intent.purpose);
+            if (waits) {
+              this.outbound.refuseUnansweredFact(pending.intent, waits);
+              return this.result("rejected", { reason: waits.reason, outbound: [] });
+            }
           }
         }
         return await this.submitApprovalInner(jws, extra);
@@ -23210,6 +23230,7 @@ export class AgentRuntime {
           intent?.recipient,
           "actor",
           { ...payload, ...this.releaseContent(conv, payload.body, payload.kind) },
+          intent && this.outbound.restsOn(intent),
         );
     if (reason) throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     if (intent?.recipientKey && !roots.matches(intent)) {

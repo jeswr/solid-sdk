@@ -153,7 +153,7 @@ import type { TraceObservation, TraceSink } from "../trace/recorder.js";
 import type { OutboundCheck, OutboundOutcome, TraceEventInput, Verdict } from "../trace/types.js";
 import { isAuthorityIri, type Resolution } from "../trust/resolver.js";
 import { rootTrace } from "../trust/roots/inbound.js";
-import type { FactRefusal, OutboundRoots } from "../trust/roots/outbound.js";
+import type { FactRefusal, OutboundRoots, RestsOn } from "../trust/roots/outbound.js";
 import {
   type AdmittedFact,
   type AuthorityRefusal,
@@ -685,7 +685,7 @@ export class OutboundGate {
     const failure = this.deps.roots.factRefusal(fact, purpose);
     if (failure)
       return { ...failure, detail: "The issuer path for this statement is no longer current." };
-    this.relyUntil(fact.issuerAnswer?.result.reuseUntil);
+    this.relyUntil(this.deps.roots.factUntil(fact));
     return;
   }
 
@@ -807,6 +807,18 @@ export class OutboundGate {
     this.verdict([], actionDigest(intent), "recipient", verdict, text, {
       reason,
       ...(result && rootTrace(result)),
+    });
+    this.decide("stop", text, reason);
+  }
+
+  /** The approved release rests on a statement whose issuer can't be looked up now. */
+  refuseUnansweredFact(intent: ActionIntent, { reason, path }: FactRefusal) {
+    this.deps.gate.sink?.beginRun?.("outbound-gate");
+    this.setAction(intent);
+    const text = "A statement that the release rests on waits for its issuer's path.";
+    this.verdict([], actionDigest(intent), "evidence", "indeterminate", text, {
+      reason,
+      ...(path && rootTrace(path)),
     });
     this.decide("stop", text, reason);
   }
@@ -1504,6 +1516,19 @@ export class OutboundGate {
         ?.filter((rule) => rule.action === scope.action || rule.action === scope.operation)
         .flatMap((rule) => rule.claims) ?? [];
     return { supportIds, requiredClaims };
+  }
+
+  /** The saved facts that this action names or needs. Its check looks at the same ones. */
+  restsOn(intent: ActionIntent): RestsOn {
+    const { supportIds, requiredClaims } = this.actionSupport(intent);
+    const task = this.deps.memory.context(this.deps.gate.taskId ?? intent.conversation);
+    const facts = [...this.deps.memory.facts.values()].filter(({ id, digest }) =>
+      task.some((item) => item.id === id && item.accepted && item.digest === digest),
+    );
+    return {
+      named: supportIds.flatMap((id) => this.disclosedFact(intent, id) ?? []),
+      groups: requiredClaims.map((type) => facts.filter(({ claimType }) => claimType === type)),
+    };
   }
 
   private personalReliance(
