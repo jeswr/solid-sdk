@@ -195,6 +195,14 @@ export async function hostingPod(model: Model, options: Partial<EventsRepository
     guard,
     hooks,
     files,
+    restore(snapshot: ReadonlyMap<string, File>) {
+      files.clear();
+      for (const [url, value] of snapshot) files.set(url, { ...value });
+      seq = Math.max(
+        seq,
+        ...[...snapshot.values()].map((value) => Number(value.etag.slice(2, -1))),
+      );
+    },
     get,
     put,
     touch,

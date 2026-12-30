@@ -497,3 +497,335 @@ describe.each(models)("%s interrupted setup", (model) => {
     expect(pod.get(foreign).body).toBe("Keep");
   });
 });
+
+// Replay a fresh private starting state with the same validators for every race.
+const prepared = new Map<(typeof models)[number], HostingPod["files"]>();
+async function draft(model: (typeof models)[number]) {
+  const pod = await hostingPod(model);
+  if (!prepared.has(model)) {
+    await pod.access.prepareEvent(pod.guard);
+    prepared.set(model, structuredClone(pod.files));
+  } else pod.restore(prepared.get(model) as HostingPod["files"]);
+  pod.reset();
+  return pod;
+}
+
+async function offer(model: (typeof models)[number]) {
+  const pod = await draft(model);
+  const empty = await pod.access.prepareAssignment(idA, pod.guard);
+  pod.reset();
+  return {
+    ...pod,
+    empty,
+    assignment: pod.paths.assignment(idA),
+    grant: () => pod.access.grantAssignment(idA, helperOne, empty, pod.guard),
+  };
+}
+
+function pause() {
+  let resolve: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve: () => resolve() };
+}
+
+const roleRow = (id: string, ...modes: string[]) => ({ agent: { type: "webid", id }, modes });
+const ended = async (pod: HostingPod, id: string) => {
+  const { brief, request } = pod.paths.assignment(id);
+  await pod.access.checkRetired(id, pod.steps);
+  for (const url of [brief, request]) {
+    if (!pod.files.has(url)) {
+      expect(pod.files.has(url + pod.suffix)).toBe(false);
+      continue;
+    }
+    expect(await observed(pod, url)).toMatchObject({
+      resource: [manager],
+      sealed: true,
+      securing: false,
+    });
+    expect(pod.get(url).body).toBe("");
+  }
+};
+
+describe.each(models)("%s helper rights", (model) => {
+  it("confines each helper to Read on one briefing and Read and Write on their own request with no Control", async () => {
+    const pod = await offer(model);
+    const { access, empty, paths, guard, assignment, suffix } = pod;
+    const granted = await pod.grant();
+    expect(pod.steps).toEqual([
+      {
+        method: "PUT",
+        target: assignment.request,
+        url: assignment.request + suffix,
+        grant: "editor",
+        ifMatch: empty.request.policyEtag,
+      },
+      {
+        method: "PUT",
+        target: assignment.brief,
+        url: assignment.brief + suffix,
+        grant: "viewer",
+        ifMatch: empty.brief.policyEtag,
+      },
+    ]);
+    expect(granted.brief.etag).toBe(empty.brief.etag);
+    expect(granted.request.etag).toBe(empty.request.etag);
+    expect(granted.brief.policyEtag).not.toBe(empty.brief.policyEtag);
+    const next = await access.prepareAssignment(idB, guard);
+    await access.grantAssignment(idB, helperTwo, structuredClone(next), guard);
+    for (const [id, webId] of [
+      [idA, helperOne],
+      [idB, helperTwo],
+    ] as const) {
+      const { brief, request, folder } = paths.assignment(id);
+      expect((await observed(pod, brief)).resource).toEqual([manager, roleRow(webId, "read")]);
+      expect((await observed(pod, request)).resource).toEqual([
+        manager,
+        roleRow(webId, "append", "read", "write"),
+      ]);
+      expect((await observed(pod, folder)).members).toEqual([manager]);
+      await expect(access.assignmentRights(id, stranger)).rejects.toThrow();
+    }
+    expect(await access.assignmentRights(idA, helperOne)).toEqual(granted);
+    for (const url of [paths.eventUrl, paths.log, paths.invitees, paths.replies, paths.hosting])
+      expect((await observed(pod, url)).resource).toEqual([manager]);
+    assertSteps(pod);
+    await expect(pod.grant()).rejects.toThrow();
+  }, 30000);
+
+  it("never starts a grant with a substituted file, stale validator, self, public class or another instance's receipt", async () => {
+    const pod = await offer(model);
+    const { access, empty, guard, paths } = pod;
+    for (const who of [
+      host,
+      "http://bad.example/",
+      "https://www.w3.org/ns/solid/acp#PublicAgent",
+      "https://xmlns.com/foaf/0.1/Agent",
+    ])
+      await expect(access.grantAssignment(idA, who, empty, guard)).rejects.toThrow();
+    await expect(
+      createHostingAccess(pod.config, paths.eventUrl).grantAssignment(idA, helperOne, empty, guard),
+    ).rejects.toThrow();
+    await expect(
+      access.grantAssignment(idA, helperOne, { ...empty, brief: empty.request }, guard),
+    ).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    for (const change of [
+      "request",
+      "brief",
+      "policy",
+      "missing",
+      "content",
+      "unreadable",
+      "owner-log",
+      "member",
+      "guest",
+    ]) {
+      const other = await offer(model);
+      const { brief, request } = other.assignment;
+      if (change === "request") other.touch(request);
+      if (change === "brief") other.touch(brief);
+      if (change === "missing") other.remove(request);
+      if (change === "policy") other.touch(brief + other.suffix);
+      if (change === "content") other.get(brief).body = "# Private content";
+      if (change === "unreadable")
+        other.hooks.before = ({ method, url }) =>
+          method === "GET" && url === request ? new Response(null, { status: 403 }) : undefined;
+      if (change === "owner-log") await other.policy(paths.log, rights(guest, ["read"]));
+      if (change === "member")
+        await other.policy(other.assignment.folder, rights(helperTwo, ["read"], "members"));
+      if (change === "guest") await other.policy(paths.eventUrl, rights(helperOne, ["read"]));
+      await expect(other.grant(), change).rejects.toThrow();
+      expect(other.writes, change).toEqual([]);
+    }
+  }, 30000);
+
+  it("refuses to accept a request with an extra writer, a copied grant, missing Control evidence or a replaced parent", async () => {
+    const pod = await offer(model);
+    await pod.grant();
+    const pristine = structuredClone(pod.files);
+    pod.reset();
+    const { brief, request, folder } = pod.assignment;
+    for (const target of [brief, request, folder, pod.paths.hosting, pod.paths.folder]) {
+      pod.restore(pristine);
+      await pod.policy(target, rights(helperOne, ["read", "write"]), rights(stranger, ["append"]));
+      await expect(pod.access.assignmentRights(idA, helperOne)).rejects.toThrow();
+    }
+    pod.restore(pristine);
+    pod.get(request + pod.suffix).etag = 'W/"weak"';
+    await expect(pod.access.assignmentRights(idA, helperOne)).rejects.toThrow();
+    pod.restore(pristine);
+    await pod.policy(brief, rights(helperOne, ["read", "write"]));
+    await expect(pod.access.assignmentRights(idA, helperOne)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  });
+
+  it("withdraws briefing then request, clears without parsing the helper's body and seals both before success", async () => {
+    const pod = await offer(model);
+    const {
+      access,
+      assignment: { brief, request },
+      guard,
+      suffix,
+    } = pod;
+    await pod.grant();
+    const pending = pod.steps.slice();
+    pod.put(brief, "Private briefing");
+    pod.put(request, "x".repeat(2 * 1024 * 1024), "application/octet-stream");
+    await expect(access.checkRetired(idA)).rejects.toThrow();
+    pod.reset();
+    pod.hooks.before = ({ url, method }) => {
+      if (url === request && method === "GET" && pod.get(request).body)
+        throw new Error("Read untrusted request");
+    };
+    await access.retireAssignment(idA, guard, pending);
+    expect(pod.steps.slice(0, 2).map(({ url }) => url)).toEqual([brief + suffix, request + suffix]);
+    expect(pod.steps.map(({ url }) => url)).toEqual([
+      brief + suffix,
+      request + suffix,
+      brief,
+      brief + suffix,
+      request,
+      request + suffix,
+    ]);
+    expect(pod.steps.every((w) => !w.grant)).toBe(true);
+    assertSteps(pod);
+    await ended(pod, idA);
+    await expect(access.assignmentRights(idA, helperOne)).rejects.toThrow();
+    pod.reset();
+    await access.retireAssignment(idA, guard, pending);
+    expect(pod.writes).toEqual([]);
+  });
+
+  it("does not recreate a deleted request, accept an orphaned policy or mistake a missing briefing for retirement", async () => {
+    const pod = await offer(model);
+    const {
+      access,
+      assignment: { brief, request },
+      guard,
+      suffix,
+    } = pod;
+    await pod.grant();
+    pod.reset();
+    pod.files.delete(request);
+    await expect(access.retireAssignment(idA, guard)).rejects.toThrow();
+    await expect(access.checkRetired(idA)).rejects.toThrow();
+    expect((await observed(pod, brief)).resource).toEqual([manager]);
+    pod.files.delete(request + suffix);
+    await access.retireAssignment(idA, guard);
+    expect(
+      pod.writes.some((write) => write.url === request || write.url === request + suffix),
+    ).toBe(false);
+    await ended(pod, idA);
+    const next = await offer(model);
+    await next.grant();
+    next.remove(brief);
+    await expect(next.access.checkRetired(idA)).rejects.toThrow();
+    await next.access.retireAssignment(idA, next.guard);
+    expect(next.files.has(brief)).toBe(false);
+    await ended(next, idA);
+  });
+
+  it("revokes even an unexpected writer, and never claims success under unsafe inherited defaults", async () => {
+    const pod = await offer(model);
+    await pod.grant();
+    await pod.policy(pod.assignment.request, rights(guest, ["read", "write"]));
+    await pod.access.retireAssignment(idA, pod.guard);
+    await ended(pod, idA);
+    await pod.policy(pod.assignment.folder, rights(guest, ["read"], "members"));
+    await expect(pod.access.checkRetired(idA)).rejects.toThrow();
+  });
+
+  it("rejects an old grant landing after removal at either policy, including before any helper was visible", async () => {
+    for (const which of ["request", "brief"] as const) {
+      const pod = await offer(model);
+      const target = pod.assignment[which];
+      const original = pod.empty[which].policyEtag;
+      const paused = pause();
+      const release = pause();
+      let status: number | undefined;
+      pod.hooks.before = async ({ url, method, headers }) => {
+        if (
+          url === target + pod.suffix &&
+          method === "PUT" &&
+          headers.get("if-match") === original
+        ) {
+          pod.hooks.before = undefined;
+          paused.resolve();
+          await release.promise;
+        }
+        return undefined;
+      };
+      const work = pod.grant().then(
+        () => {
+          throw new Error("Late grant succeeded");
+        },
+        () => undefined,
+      );
+      await Promise.race([
+        paused.promise,
+        work.then(() => {
+          throw new Error("Grant never reached the server");
+        }),
+      ]);
+      const pending = pod.steps.slice();
+      try {
+        await pod.access.retireAssignment(idA, pod.guard, pending);
+        await pod.access.checkRetired(idA, pending);
+        expect(pod.get(target + pod.suffix).etag).not.toBe(original);
+        pod.hooks.after = ({ url, method }, response) => {
+          if (url === target + pod.suffix && method === "PUT") status = response?.status;
+        };
+      } finally {
+        release.resolve();
+        await work;
+      }
+      expect(status).toBe(412);
+      await ended(pod, idA);
+      await expect(pod.access.prepareAssignment(idA, pod.guard)).rejects.toThrow();
+      const returning = await pod.access.prepareAssignment(idB, pod.guard);
+      await pod.access.grantAssignment(idB, helperOne, returning, pod.guard);
+      await ended(pod, idA);
+    }
+  }, 30000);
+
+  it("closes a partial assignment after a lost response at either widening, without retrying the grant", async () => {
+    for (const lost of [1, 2]) {
+      const pod = await offer(model);
+      pod.hooks.after = ({ method }) => {
+        if (method === "PUT" && pod.writes.length === lost) throw new Error("Lost");
+      };
+      await expect(pod.grant()).rejects.toThrow();
+      pod.hooks.after = undefined;
+      await expect(pod.grant()).rejects.toThrow();
+      expect(pod.writes.length).toBe(lost);
+      await pod.access.retireAssignment(idA, pod.guard, pod.steps);
+      await ended(pod, idA);
+    }
+  }, 30000);
+
+  it("resumes retirement after a lost response at every revoke, clear and seal without any widening", async () => {
+    const pod = await offer(model);
+    await pod.grant();
+    pod.put(pod.assignment.brief, "Details");
+    pod.put(pod.assignment.request, "untrusted");
+    const start = structuredClone(pod.files);
+    for (let lost = 1; lost <= 6; lost++) {
+      pod.restore(start);
+      pod.reset();
+      pod.hooks.after = ({ method }) => {
+        if (method === "PUT" && pod.writes.length === lost) throw new Error("Lost");
+      };
+      await expect(pod.access.retireAssignment(idA, pod.guard), `write ${lost}`).rejects.toThrow();
+      pod.hooks.after = undefined;
+      expect(pod.steps.every((write) => !write.grant)).toBe(true);
+      await createHostingAccess(pod.config, pod.paths.eventUrl).retireAssignment(
+        idA,
+        pod.guard,
+        pod.steps,
+      );
+      await ended(pod, idA);
+    }
+  }, 60000);
+});
