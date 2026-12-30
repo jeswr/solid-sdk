@@ -1,0 +1,44 @@
+# AUTHORED-BY Claude Opus 5.6
+# Flow: an agent may restart a worker only after its principal approves that exact change.
+# The trace change-approval--baseline recorded it. DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix : <https://answerableagents.org/ns/flow/approval-of-one-action/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://answerableagents.org/ns/flow/approval-of-one-action> a ans:Flow ;
+    rdfs:label "An approval covers one exact action" ;
+    rdfs:comment "The operations agent wants to restart a worker. Its mandate asks for an approval first, so its gate holds the action and asks the operations team, which approves this change and no other." ;
+    ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:recordedIn "change-approval--baseline" ;
+    ans:shows c:CORE-E-7, c:CORE-E-14, c:CORE-OUT-7 ;
+    ans:entity :team, :agent ;
+    ans:steps ( :ask :approve :restart ) .
+
+:team a ans:Entity ; rdfs:label "The operations team" ;
+    ans:role ans:Principal, ans:Approver ;
+    ans:identifier <urn:fictional:production-change:receiver> ;
+    ans:key :team-key .
+:agent a ans:Entity ; rdfs:label "The operations team's agent" ;
+    ans:role ans:Agent ; ans:traceAgent "receiver-agent" ;
+    ans:identifier <urn:fictional:production-change:receiver-agent> ;
+    ans:key :agent-key ; ans:actsFor :team .
+:team-key a ans:Key ; rdfs:label "Key of the operations team" .
+:agent-key a ans:Key ; rdfs:label "Key of the agent" .
+
+:mandate a ans:Document ; rdfs:label "Mandate" ;
+    rdfs:comment "The agent may change production after the operations team approves the change." ;
+    ans:documentType ans:Mandate ; ans:issuer :team ; ans:signingKey :team-key ;
+    ans:namesAgent :agent ; ans:namesKey :agent-key .
+:approval a ans:Document ; rdfs:label "Approval" ;
+    rdfs:comment "Yes to restarting this worker, bound to the digest of the action." ;
+    ans:documentType ans:Approval ; ans:issuer :team ; ans:signingKey :team-key ;
+    ans:namesAction :restart ; ans:limitedBy :mandate .
+
+:ask a ans:ApprovalRequestStep ; rdfs:label "May I restart this worker?" ;
+    ans:agent :agent ; ans:approver :team ; ans:forAction :restart .
+:approve a ans:ApprovalStep ; rdfs:label "Yes, restart this worker." ;
+    ans:agent :agent ; ans:approver :team ; ans:forAction :restart ;
+    ans:approved true ; ans:produces :approval .
+:restart a ans:ActionStep ; rdfs:label "Restart the worker" ;
+    ans:agent :agent ; ans:reliesOn :mandate, :approval .
