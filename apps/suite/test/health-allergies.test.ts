@@ -155,3 +155,55 @@ it("keeps dates, unknowns and partial allergy details distinct in exchange files
     }),
   ).toMatchObject({ verification: "unconfirmed", status: "unknown" });
 });
+
+it("restores two different reactions to the same substance on the same day without overwriting edits", async () => {
+  const { saveHealthFile } = await import("../src/apps/health/lib/data/fhir-import");
+  const store = setup();
+  await store.initialize();
+  const save = () =>
+    saveHealthFile(
+      store,
+      root,
+      {
+        allergies: [sample, { ...sample, reaction: "Different reaction" }],
+        records: [],
+        readings: [],
+        conflictingMedicines: [],
+        workouts: 0,
+        doses: 0,
+        unsupported: 0,
+      },
+      () => {},
+      new AbortController().signal,
+    );
+  expect((await save()).added).toBe(2);
+  const first = (await loadAllergies(store))[0] as Allergy;
+  await saveAllergy(store, first.id, { ...first, note: "Updated" }, first);
+  expect((await save()).kept).toBe(2);
+  expect((await loadAllergies(store)).map((item) => item.note)).toContain("Updated");
+});
+
+it("orders allergy exports with a first date, a statement date or neither, and handles missing verification", async () => {
+  const { allergyResource } = await import("../src/apps/health/lib/fhir/allergy");
+  const { allergyDraft, allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+  const { blankAllergy, noneName } = await import("../src/apps/health/lib/data/allergies");
+  const { serialiseFhirBundle } = await import("../src/apps/health/lib/fhir");
+  const missing = allergyFile({ ...blankAllergy, name: "Food" }, 0);
+  delete missing.verificationStatus;
+  const person = { display: "Patient not supplied" as const };
+  expect(allergyDraft(allergyResource(missing, person))?.verification).toBe("unconfirmed");
+  const json = serialiseFhirBundle(
+    {
+      observations: [],
+      conditions: [],
+      medications: [],
+      allergies: [
+        allergyFile(sample, 1),
+        missing,
+        allergyFile({ ...blankAllergy, name: noneName, kind: "none", date: "2020-01-01" }, 2),
+      ],
+    },
+    { clock: () => new Date(), uuid: () => crypto.randomUUID() },
+  );
+  expect(JSON.parse(json).entry).toHaveLength(3);
+});

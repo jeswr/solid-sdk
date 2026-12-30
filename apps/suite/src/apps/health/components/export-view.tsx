@@ -109,8 +109,9 @@ export function ExportView() {
         <h2 id="hlt-fhir">File for another health app</h2>
         <p className="hlt-muted">
           A FHIR R4 file, made for software and not for reading. It has your readings, sleep,
-          workouts and logged doses from the dates you choose, with every medicine, condition and
-          immunisation. Workout routes, notes, goals and your diary aren't included.
+          workouts and logged doses from the dates you choose, with every medicine, condition,
+          immunisation and allergy record. It includes allergy notes. Other notes, workout routes,
+          goals and your diary aren't included.
         </p>
         <div className="hlt-export-dates">
           <div>

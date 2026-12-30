@@ -460,14 +460,31 @@ export async function saveHealthFile(
     }
   }
   if (plan.allergies) {
-    const names = new Set((await loadAllergies(store)).map(recordKey));
+    // A second reaction need not have a different onset date. Re-import must also
+    // recognise a previously restored record that the person subsequently edited.
+    const allergyKey = (item: AllergyDraft) =>
+      JSON.stringify([
+        recordKey(item),
+        item.kind,
+        item.status,
+        item.verification,
+        item.confirmedBy,
+        item.reaction,
+        item.severity,
+        item.note,
+      ]);
+    const existing = await loadAllergies(store);
+    const ids = new Set(existing.map((item) => item.id));
+    const keys = new Set(existing.map(allergyKey));
     for (const item of plan.allergies) {
       signal.throwIfAborted();
-      const key = recordKey(item);
-      if (names.has(key)) total.kept++;
+      const key = allergyKey(item);
+      const id = `fhir-${await fingerprint(key)}`;
+      signal.throwIfAborted();
+      if (ids.has(id) || keys.has(key)) total.kept++;
       else {
-        await saveAllergy(store, `fhir-${await fingerprint(key)}`, item);
-        names.add(key);
+        await saveAllergy(store, id, item);
+        keys.add(key);
         total.added++;
       }
       progress({ ...total });

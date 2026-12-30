@@ -198,8 +198,8 @@ export function FhirImport() {
       </div>
       <h2 id="hlt-fhir-title">Health FHIR file</h2>
       <p className="hlt-muted">
-        Restore readings, medicines, conditions and immunisations from your own Health export. Check
-        that the file is yours.
+        Restore readings, medicines, conditions, immunisations and allergies from your own Health
+        export. Check that the file is yours.
       </p>
       <label htmlFor="hlt-fhir-file" className="hlt-file-label">
         Choose a Health FHIR file

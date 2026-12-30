@@ -158,7 +158,10 @@ export function AppointmentSummary() {
   const [own, setOwn] = useState<Dates>({ from: "", to: "" });
   const [include, setInclude] = useState<ReadonlySet<Part>>(
     // Notes were written for the reader alone, so they are only printed when asked for.
-    () => new Set(PARTS.map(([part]) => part).filter((part) => part !== "notes")),
+    () =>
+      new Set(
+        PARTS.map(([part]) => part).filter((part) => part !== "notes" && part !== "allergyNotes"),
+      ),
   );
   const [questions, setQuestions] = useState("");
   useHealthDraft(questions.length > 0);
@@ -228,10 +231,14 @@ export function AppointmentSummary() {
               <input
                 type="checkbox"
                 checked={include.has(part)}
+                disabled={part === "allergyNotes" && !include.has("allergies")}
                 onChange={(event) => {
                   const next = new Set(include);
                   if (event.target.checked) next.add(part);
-                  else next.delete(part);
+                  else {
+                    next.delete(part);
+                    if (part === "allergies") next.delete("allergyNotes");
+                  }
                   setInclude(next);
                 }}
               />

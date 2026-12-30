@@ -26,6 +26,7 @@ import { scheduleText } from "./medication-detail";
 
 export const PARTS = [
   ["allergies", "Allergies and intolerances"],
+  ["allergyNotes", "My allergy notes"],
   ["medicines", "Medicines"],
   ["conditions", "Conditions"],
   ["immunisations", "Immunisations"],
@@ -266,6 +267,7 @@ export function emptyParts(
 ): string[] {
   const filled: Record<Part, boolean> = {
     allergies: true,
+    allergyNotes: true,
     medicines: data.medicines.length > 0 || data.stopped.length > 0,
     conditions: data.conditions.length > 0,
     immunisations: data.immunisations.length > 0,
@@ -357,7 +359,7 @@ export function AppointmentSheet({
       {include.has("allergies") && data.allergies?.length && (
         <Block title="Allergies and intolerances">
           {data.allergies.map((item) => (
-            <p key={item.id}>{allergyText(item, notes)}</p>
+            <p key={item.id}>{allergyText(item, include.has("allergyNotes"))}</p>
           ))}
         </Block>
       )}
