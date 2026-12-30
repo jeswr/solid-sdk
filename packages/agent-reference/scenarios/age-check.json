@@ -294,6 +294,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:age-check:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:age-check-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:age-check:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:age-check"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:age-check:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

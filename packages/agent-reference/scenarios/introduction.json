@@ -313,6 +313,24 @@
               "rightOperand": "urn:fictional:introduction:receiver"
             }
           ]
+        },
+        {
+          "id": "urn:rule:share:introduction-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:introduction:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:introduction"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:introduction:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -334,6 +352,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:introduction:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:introduction-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:introduction:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:introduction"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:introduction:owner"
+            }
+          ]
         }
       ],
       "withApproval": [

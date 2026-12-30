@@ -374,6 +374,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:visa-application:supporting-statements"
+        },
+        {
+          "id": "urn:rule:share:employment-letter",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:visa-application:employment-letter",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:visa-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:visa-application:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:itinerary",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:visa-application:itinerary",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:visa-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:visa-application:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -395,6 +431,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:visa-application:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:visa-application-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:visa-application:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:visa-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:visa-application:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

@@ -3661,6 +3661,49 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:computer",
+                "urn:fictional:salary-benchmark:contributor-2",
+                "urn:fictional:salary-benchmark:contributor-3",
+                "urn:fictional:salary-benchmark:contributor-4",
+                "urn:fictional:salary-benchmark:contributor-5",
+                "urn:fictional:salary-benchmark:contributor-6"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-benchmark:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -3687,6 +3730,49 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:computer",
+                "urn:fictional:salary-benchmark:contributor-1",
+                "urn:fictional:salary-benchmark:contributor-3",
+                "urn:fictional:salary-benchmark:contributor-4",
+                "urn:fictional:salary-benchmark:contributor-5",
+                "urn:fictional:salary-benchmark:contributor-6"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-benchmark:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -3713,6 +3799,49 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:computer",
+                "urn:fictional:salary-benchmark:contributor-1",
+                "urn:fictional:salary-benchmark:contributor-2",
+                "urn:fictional:salary-benchmark:contributor-4",
+                "urn:fictional:salary-benchmark:contributor-5",
+                "urn:fictional:salary-benchmark:contributor-6"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-benchmark:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -3739,6 +3868,49 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:computer",
+                "urn:fictional:salary-benchmark:contributor-1",
+                "urn:fictional:salary-benchmark:contributor-2",
+                "urn:fictional:salary-benchmark:contributor-3",
+                "urn:fictional:salary-benchmark:contributor-5",
+                "urn:fictional:salary-benchmark:contributor-6"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-benchmark:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -3765,6 +3937,49 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:computer",
+                "urn:fictional:salary-benchmark:contributor-1",
+                "urn:fictional:salary-benchmark:contributor-2",
+                "urn:fictional:salary-benchmark:contributor-3",
+                "urn:fictional:salary-benchmark:contributor-4",
+                "urn:fictional:salary-benchmark:contributor-6"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-benchmark:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -3791,6 +4006,49 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:computer",
+                "urn:fictional:salary-benchmark:contributor-1",
+                "urn:fictional:salary-benchmark:contributor-2",
+                "urn:fictional:salary-benchmark:contributor-3",
+                "urn:fictional:salary-benchmark:contributor-4",
+                "urn:fictional:salary-benchmark:contributor-5"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-benchmark:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -3817,6 +4075,49 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:contributor-1",
+                "urn:fictional:salary-benchmark:contributor-2",
+                "urn:fictional:salary-benchmark:contributor-3",
+                "urn:fictional:salary-benchmark:contributor-4",
+                "urn:fictional:salary-benchmark:contributor-5",
+                "urn:fictional:salary-benchmark:contributor-6"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-outcome",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:outcome",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:salary-benchmark:requester"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -3843,6 +4144,32 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-open",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:open",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:salary-benchmark"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:salary-benchmark:computer",
+                "urn:fictional:salary-benchmark:contributor-1",
+                "urn:fictional:salary-benchmark:contributor-2",
+                "urn:fictional:salary-benchmark:contributor-3",
+                "urn:fictional:salary-benchmark:contributor-4",
+                "urn:fictional:salary-benchmark:contributor-5",
+                "urn:fictional:salary-benchmark:contributor-6"
+              ]
+            }
+          ]
         }
       ],
       "withApproval": []

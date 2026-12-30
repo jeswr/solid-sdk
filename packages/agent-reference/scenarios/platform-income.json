@@ -2043,6 +2043,47 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:platform-income:computer",
+                "urn:fictional:platform-income:contributor-2",
+                "urn:fictional:platform-income:contributor-3",
+                "urn:fictional:platform-income:contributor-4"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:platform-income:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2069,6 +2110,47 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:platform-income:computer",
+                "urn:fictional:platform-income:contributor-1",
+                "urn:fictional:platform-income:contributor-3",
+                "urn:fictional:platform-income:contributor-4"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:platform-income:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2095,6 +2177,47 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:platform-income:computer",
+                "urn:fictional:platform-income:contributor-1",
+                "urn:fictional:platform-income:contributor-2",
+                "urn:fictional:platform-income:contributor-4"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:platform-income:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2121,6 +2244,47 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:platform-income:computer",
+                "urn:fictional:platform-income:contributor-1",
+                "urn:fictional:platform-income:contributor-2",
+                "urn:fictional:platform-income:contributor-3"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:platform-income:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2147,6 +2311,47 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:platform-income:contributor-1",
+                "urn:fictional:platform-income:contributor-2",
+                "urn:fictional:platform-income:contributor-3",
+                "urn:fictional:platform-income:contributor-4"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-outcome",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:outcome",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:platform-income:requester"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2173,6 +2378,30 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-open",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:open",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:platform-income"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:platform-income:computer",
+                "urn:fictional:platform-income:contributor-1",
+                "urn:fictional:platform-income:contributor-2",
+                "urn:fictional:platform-income:contributor-3",
+                "urn:fictional:platform-income:contributor-4"
+              ]
+            }
+          ]
         }
       ],
       "withApproval": []

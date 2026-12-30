@@ -432,6 +432,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:right-to-work:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:right-to-work-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:right-to-work:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:right-to-work"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:candidate"
+            }
+          ]
         }
       ],
       "withApproval": []

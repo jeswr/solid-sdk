@@ -2796,6 +2796,48 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:cohort-count:computer",
+                "urn:fictional:cohort-count:contributor-2",
+                "urn:fictional:cohort-count:contributor-3",
+                "urn:fictional:cohort-count:contributor-4",
+                "urn:fictional:cohort-count:contributor-5"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cohort-count:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2822,6 +2864,48 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:cohort-count:computer",
+                "urn:fictional:cohort-count:contributor-1",
+                "urn:fictional:cohort-count:contributor-3",
+                "urn:fictional:cohort-count:contributor-4",
+                "urn:fictional:cohort-count:contributor-5"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cohort-count:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2848,6 +2932,48 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:cohort-count:computer",
+                "urn:fictional:cohort-count:contributor-1",
+                "urn:fictional:cohort-count:contributor-2",
+                "urn:fictional:cohort-count:contributor-4",
+                "urn:fictional:cohort-count:contributor-5"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cohort-count:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2874,6 +3000,48 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:cohort-count:computer",
+                "urn:fictional:cohort-count:contributor-1",
+                "urn:fictional:cohort-count:contributor-2",
+                "urn:fictional:cohort-count:contributor-3",
+                "urn:fictional:cohort-count:contributor-5"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cohort-count:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2900,6 +3068,48 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:cohort-count:computer",
+                "urn:fictional:cohort-count:contributor-1",
+                "urn:fictional:cohort-count:contributor-2",
+                "urn:fictional:cohort-count:contributor-3",
+                "urn:fictional:cohort-count:contributor-4"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cohort-count:computer"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2926,6 +3136,48 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:cohort-count:contributor-1",
+                "urn:fictional:cohort-count:contributor-2",
+                "urn:fictional:cohort-count:contributor-3",
+                "urn:fictional:cohort-count:contributor-4",
+                "urn:fictional:cohort-count:contributor-5"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-outcome",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:outcome",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:cohort-count:requester"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -2952,6 +3204,31 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-open",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:open",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:cohort-count"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "urn:fictional:cohort-count:computer",
+                "urn:fictional:cohort-count:contributor-1",
+                "urn:fictional:cohort-count:contributor-2",
+                "urn:fictional:cohort-count:contributor-3",
+                "urn:fictional:cohort-count:contributor-4",
+                "urn:fictional:cohort-count:contributor-5"
+              ]
+            }
+          ]
         }
       ],
       "withApproval": []

@@ -4420,19 +4420,35 @@ export class OutboundGate {
   /**
    * Whether the rule that let an action pass data on also covers this statement: the action names
    * the statement as its evidence, and the rule names what is passed on, such as the evidence for
-   * an application, and not another statement (CORE-E-13).
+   * an application, and not another statement (CORE-E-13). A proof that the agent made to answer
+   * this very request needs no such name: its record binds it to the request.
    */
-  private actionCovers(action: ActionIntent, id: string | undefined, scope: ConveyanceScope) {
+  private actionCovers(
+    action: ActionIntent,
+    item: EvidenceItem,
+    id: string | undefined,
+    scope: ConveyanceScope,
+  ) {
     const named = [action.parameters.evidence].flat();
     return (
       id !== undefined &&
-      named.includes(id) &&
+      (named.includes(id) || this.isOwnProof(action, item)) &&
       [action.target, action.operation].some((target) => {
         if (named.includes(target) || this.deps.memory.facts.has(target)) return false;
         const { answer } = this.conveyance(target, scope);
         return answer !== "none" && answer !== "prohibited";
       })
     );
+  }
+
+  /** Whether the agent made this proof itself, for the request that the action answers. */
+  private isOwnProof(action: ActionIntent, item: EvidenceItem): boolean {
+    if (item.format !== "derivation+jws") return false;
+    const { claimType } = unverifiedEvidenceClaim(item);
+    const proof =
+      typeof claimType === "string" && this.deps.authoredProofSupports?.(action, item, claimType);
+    if (proof) this.relyUntil(proof.until);
+    return !!proof;
   }
 
   /**
@@ -4456,7 +4472,7 @@ export class OutboundGate {
         if (result.answer === "none") {
           if (supporting || (id && this.principalDecidesUse(this.deps.memory.facts.get(id))))
             continue;
-          if (action && this.actionCovers(action, id, scope)) continue;
+          if (action && this.actionCovers(action, item, id, scope)) continue;
         }
         yield {
           ...result,

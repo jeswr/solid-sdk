@@ -547,6 +547,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:trial-eligibility:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:trial-eligibility-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:trial-eligibility:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:trial-eligibility"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:trial-eligibility:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

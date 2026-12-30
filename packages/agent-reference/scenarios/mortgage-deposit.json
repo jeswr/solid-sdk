@@ -1122,6 +1122,45 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:partial"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:mortgage:deposit"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://lanternbank.example/#org",
+                "https://northbank.example/#deposit-computation"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:mortgage:deposit"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://northbank.example/#deposit-computation"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -1143,6 +1182,45 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:partial"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:mortgage:deposit"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://harbourbank.example/#org",
+                "https://northbank.example/#deposit-computation"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-partial",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:partial",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:mortgage:deposit"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://northbank.example/#deposit-computation"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -1164,6 +1242,28 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:partial"
+        },
+        {
+          "id": "urn:rule:share:joint-open",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:open",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:mortgage:deposit"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://harbourbank.example/#org",
+                "https://lanternbank.example/#org",
+                "https://northbank.example/#deposit-computation"
+              ]
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -1190,6 +1290,45 @@
           "type": "permission",
           "action": "use",
           "target": "urn:op:joint:outcome"
+        },
+        {
+          "id": "urn:rule:share:joint-contribute",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:contribute",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:mortgage:deposit"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "isAnyOf",
+              "rightOperand": [
+                "https://harbourbank.example/#org",
+                "https://lanternbank.example/#org"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:joint-outcome",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:joint:outcome",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:mortgage:deposit"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "https://northbank.example/#org"
+            }
+          ]
         }
       ],
       "withApproval": []

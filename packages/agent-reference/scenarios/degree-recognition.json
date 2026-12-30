@@ -282,6 +282,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:degree-recognition:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:degree-recognition-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:degree-recognition:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:degree-recognition"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:degree-recognition:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

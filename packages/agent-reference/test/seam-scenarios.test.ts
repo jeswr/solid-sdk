@@ -360,7 +360,7 @@ it("requires runtime-authored proof bytes for the current task and admitted requ
   expect(authorise(result.jws).outcome).toBe("permit");
   expect.soft(authorise(result.jws, "urn:test:other-task")).toMatchObject({
     outcome: "deny",
-    reason: "evidence-missing",
+    reason: "not-authorised",
   });
 
   const statement: JsonObject = { ...result.statement, id: "urn:test:unverified-proof" };
@@ -374,14 +374,20 @@ it("requires runtime-authored proof bytes for the current task and admitted requ
     recipient: receiver.identity.party,
     purpose,
   });
-  expect.soft(authorise(jws)).toMatchObject({ outcome: "deny", reason: "evidence-missing" });
+  expect.soft(authorise(jws)).toMatchObject({ outcome: "deny", reason: "not-authorised" });
   await admitRequest({ ...request, nonce: "urn:test:proof-request:2" }, task);
-  expect(authorise(result.jws)).toMatchObject({ outcome: "deny", reason: "evidence-missing" });
+  expect(authorise(result.jws)).toMatchObject({ outcome: "deny", reason: "not-authorised" });
 });
 it("holds raw inputs when the actual received request and installed profile allow a narrower proof", async () => {
   const { profile, scenario } = loadCase(root, "visa-application");
   scenario.branches = [];
   scenario.expect = [];
+  // The mandate lets the figure itself go, so the choice between the figure and a proof decides.
+  required(scenario.mandates.find(({ agent }) => agent === "owner-agent")).autonomous.push({
+    type: "permission",
+    action: "distribute",
+    target: "urn:scenario:visa-application:proof-funds",
+  });
   const end = scenario.script.findIndex((s) => s.id === "receive-request");
   scenario.script = scenario.script.slice(0, end + 1);
   scenario.script.push({

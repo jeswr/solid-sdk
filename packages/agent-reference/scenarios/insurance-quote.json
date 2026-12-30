@@ -633,6 +633,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:insurance-quote:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:insurance-quote-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:insurance-quote:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:insurance-quote"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:insurance-quote:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

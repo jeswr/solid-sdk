@@ -392,6 +392,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:recycled-content:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:recycled-content-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:recycled-content:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:recycled-content"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:recycled-content:owner"
+            }
+          ]
         }
       ],
       "withApproval": []

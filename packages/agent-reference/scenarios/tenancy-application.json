@@ -399,6 +399,42 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:tenancy-application:supporting-statements"
+        },
+        {
+          "id": "urn:rule:share:rental-entitlement",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:tenancy-application:rental-entitlement",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:tenancy-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:tenancy-application:receiver"
+            }
+          ]
+        },
+        {
+          "id": "urn:rule:share:landlord-reference",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:scenario:tenancy-application:landlord-reference",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:tenancy-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:tenancy-application:receiver"
+            }
+          ]
         }
       ],
       "withApproval": []
@@ -425,6 +461,24 @@
           "type": "permission",
           "action": "distribute",
           "target": "urn:op:tenancy-application:proof-answer"
+        },
+        {
+          "id": "urn:rule:share:tenancy-application-proof-request",
+          "type": "permission",
+          "action": "distribute",
+          "target": "urn:op:tenancy-application:proof-request",
+          "constraints": [
+            {
+              "leftOperand": "purpose",
+              "operator": "eq",
+              "rightOperand": "urn:purpose:tenancy-application"
+            },
+            {
+              "leftOperand": "recipient",
+              "operator": "eq",
+              "rightOperand": "urn:fictional:tenancy-application:owner"
+            }
+          ]
         }
       ],
       "withApproval": []
