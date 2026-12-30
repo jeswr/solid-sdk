@@ -947,9 +947,13 @@ type DiscoveredSender = PinnedKey & { readonly backing?: readonly AnswerInUse[] 
 
 /** Thrown by `exclusive` when a handler/adapter calls back into its own runtime. */
 /** The offer that a `refuse` withdraws, or undefined for any other message (CM-7). */
-function withdrawnOffer(kind: MessageKind, body: unknown): Iri | undefined {
+function withdrawnOffer(
+  kind: MessageKind,
+  body: unknown,
+): { ref: Iri; termsDigest: string } | undefined {
   const { ref, termsDigest } = body as JsonObject;
-  return kind === "refuse" && termsDigest !== undefined ? String(ref) : undefined;
+  if (kind !== "refuse" || termsDigest === undefined) return undefined;
+  return { ref: String(ref), termsDigest: String(termsDigest) };
 }
 
 /** Whether a message may start a conversation the receiver does not have yet. */
@@ -3481,6 +3485,11 @@ export class AgentRuntime {
     return this.liveReplay(keys.refused, now) ?? this.liveReplay(keys.id, now);
   }
 
+  /** An identifier of ours also names our state, so no message that comes in may have it. */
+  private sentMessageId(id: Iri): boolean {
+    return !!this.state.outbox[id] || this.state.recordMessages[id]?.direction === "out";
+  }
+
   private async admittedDocumentDigest(
     { configuration }: AnyMessage,
     wire: unknown,
@@ -4526,6 +4535,12 @@ export class AgentRuntime {
     const settlementReplay = await this.settlementReplayIdentity(wire, checked);
     const replay = settlementReplay.entry;
     const seen = this.liveMessageReplay(message, !!checked.signedBy, now);
+    const refuseReuse = () => {
+      const detail = "The protocol message identifier was used for different content.";
+      admission.failIntegrity("replay-conflict", detail);
+      admission.refuse("replay-conflict");
+      throw new RejectError("replay-conflict", detail);
+    };
     if (seen) {
       // An identical retry is not evaluated again, so it gets no verdict and no outcome.
       if (sameDelivery(seen, replay)) {
@@ -4545,11 +4560,9 @@ export class AgentRuntime {
           decisions: [],
         };
       }
-      const detail = "The protocol message identifier was used for different content.";
-      admission.failIntegrity("replay-conflict", detail);
-      admission.refuse("replay-conflict");
-      throw new RejectError("replay-conflict", detail);
+      refuseReuse();
     }
+    if (this.sentMessageId(message.id)) refuseReuse();
     if (
       message.kind !== "receipt" ||
       !this.options.accepted.includes(message.configuration) ||
@@ -10766,6 +10779,13 @@ export class AgentRuntime {
     // Check for a live replay entry before refusing the profile or mutating replay state.
     const now = Date.parse(at);
     const seen = this.liveMessageReplay(msg, !!signedBy, now);
+    if (
+      !seen &&
+      (this.sentMessageId(msg.id) || (msg.kind === "propose" && this.conflictingOffer(msg)))
+    ) {
+      admission.failIntegrity("replay-conflict", "message id reused with different content");
+      this.reject("replay-conflict", "message id reused with different content");
+    }
     const priorReply = this.replyAdmission(msg.id);
     const replyConversation = priorReply && this.state.conversations[priorReply.conversation];
     if (
@@ -12653,10 +12673,12 @@ export class AgentRuntime {
         ? { offer: retainedAccept.body.proposal, termsDigest: retainedAccept.body.termsDigest }
         : undefined);
     if (
-      withdrawal &&
+      msg.kind === "refuse" &&
+      msg.body.termsDigest !== undefined &&
       this.offerLapsed(
-        msg.body.ref,
-        crossing?.offer === msg.body.ref ? crossing.terms : undefined,
+        crossing?.offer === msg.body.ref && crossing.termsDigest === msg.body.termsDigest
+          ? crossing.terms
+          : this.offeredTerms(msg.body.ref, msg.body.termsDigest),
       ) &&
       (crossing?.crossingEligible !== true ||
         crossing.offer !== msg.body.ref ||
@@ -12745,7 +12767,7 @@ export class AgentRuntime {
     if (
       msg.kind === "accept" &&
       prior?.openProposal?.id === msg.body.proposal &&
-      this.offerLapsed(msg.body.proposal)
+      this.offerLapsed(this.offeredTerms(msg.body.proposal, prior.openProposal.termsDigest))
     )
       return fail("expired", "The offer has expired.");
     const conv =
@@ -13298,6 +13320,27 @@ export class AgentRuntime {
     };
   }
 
+  /** Whether the terms kept under this identifier are of another offer. */
+  private conflictingOffer(msg: Message<"propose">): boolean {
+    const stored = this.state.domain[`_offer:${msg.id}`];
+    if (stored === undefined) return false;
+    if (
+      !this.offeredTerms(msg.id, msg.body.termsDigest) ||
+      digestOf(msg.body.terms) !== msg.body.termsDigest
+    )
+      return true;
+    // Older snapshots kept the offer's conversation outside the terms entry.
+    const owner =
+      domainOwner(stored) ??
+      this.state.recordMessages[msg.id]?.conversation ??
+      this.retainedMessageViews.get(msg.id)?.conversation ??
+      this.state.seen[msg.id]?.conversation;
+    if (owner !== undefined) return owner !== msg.conversation;
+    return !this.state.conversations[msg.conversation]?.history.some(
+      (entry) => entry.id === msg.id && entry.kind === "propose" && entry.direction === "in",
+    );
+  }
+
   private async onPropose(conv: ConversationState, msg: Message<"propose">) {
     const handler = this.handlers.get(operationKey(msg.body.operation));
     if (!handler?.onProposal || handler.description.pattern !== "negotiate") {
@@ -13394,7 +13437,7 @@ export class AgentRuntime {
     if (!operation || !offerMsg) {
       this.reject("protocol-violation", "accepted proposal is not ours");
     }
-    const terms = this.getDomain(`_offer:${msg.body.proposal}`) as JsonObject | undefined;
+    const terms = this.offeredTerms(msg.body.proposal, msg.body.termsDigest);
     const agreementId = this.agreementId(
       msg.body.proposal,
       msg.body.termsDigest,
@@ -13464,7 +13507,7 @@ export class AgentRuntime {
       this.admission?.refuse(credentialFailure, "No two-proof agreement has been established.");
       return this.replyClose(conv, msg, "refuse", credentialFailure as ReasonCode);
     }
-    const problem = this.acceptanceRefusal(conv.id, msg.body.proposal, terms, msg.from.onBehalfOf);
+    const problem = this.acceptanceRefusal(conv.id, terms, msg.from.onBehalfOf);
     if (problem) return this.replyClose(conv, msg, "refuse", problem);
     const refused = await this.admitToCore(conv, msg);
     if (refused) return refused;
@@ -14151,6 +14194,11 @@ export class AgentRuntime {
       this.requireOperation(conv.id, replyOperation);
     if (reply.type === "accept" && conv.openProposal) {
       const { id: offer, termsDigest } = conv.openProposal;
+      const terms = this.offeredTerms(offer, termsDigest);
+      if (!terms)
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "no-agreement", conversation: conv.id, outbound: [] }),
+        );
       const { acceptance: _acceptance, delivery: _delivery, ...rest } = reply.intent.parameters;
       const parameters = this.commitments02(conv.id) ? { ...rest, termsDigest } : rest;
       const acceptance = { offer, termsDigest, selection: reply.selection ?? null };
@@ -14161,14 +14209,13 @@ export class AgentRuntime {
       };
       const delivery = prescribed ? undefined : reply.delivery;
       const output = delivery?.parameters.output;
-      const terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined;
       if (
         !handler.contentProfile?.separateAcceptanceApproval &&
         delivery?.recipient &&
         delivery.recipient === (conv.peer.party ?? conv.peer.actor) &&
         delivery.conversation === conv.id &&
         delivery.purpose &&
-        (terms?.purpose === undefined || terms.purpose === delivery.purpose) &&
+        (terms.purpose === undefined || terms.purpose === delivery.purpose) &&
         (delivery.parameters.termsDigest === undefined ||
           delivery.parameters.termsDigest === termsDigest) &&
         Array.isArray(delivery.parameters.evidence) &&
@@ -14211,7 +14258,13 @@ export class AgentRuntime {
     }
     if (intent) {
       if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
-      this.answeredOffer = this.offerQuestion(conv, intent, reply, conv.openProposal?.id);
+      this.answeredOffer = this.offerQuestion(
+        conv,
+        intent,
+        reply,
+        conv.openProposal?.id,
+        conv.openProposal?.termsDigest,
+      );
       let decision: ReturnType<AgentRuntime["authorise"]>;
       try {
         decision = this.authorise(
@@ -14674,19 +14727,18 @@ export class AgentRuntime {
   private withdrawalRefusal(conv: ConversationState | undefined): ReasonCode | undefined {
     if (conv && isTerminal(conv.phase)) return "conversation-closed";
     const open = conv?.openProposal;
-    return open?.by === "self" && !this.offerLapsed(open.id) ? undefined : "protocol-violation";
+    return open?.by === "self" && !this.offerLapsed(this.offeredTerms(open.id, open.termsDigest))
+      ? undefined
+      : "protocol-violation";
   }
 
-  private offerEnds(offer: Iri): string | undefined {
-    const until = (this.getDomain(`_offer:${offer}`) as JsonObject | undefined)?.validUntil;
+  private offerEnds(terms: { validUntil?: unknown } | undefined): string | undefined {
+    const until = terms?.validUntil;
     return typeof until === "string" ? until : undefined;
   }
 
   /** Whether an offer's own terms say it can no longer be accepted (CM-2, CM-7). */
-  private offerLapsed(
-    offer: Iri,
-    terms = this.getDomain(`_offer:${offer}`) as { validUntil?: unknown } | undefined,
-  ): boolean {
+  private offerLapsed(terms: { validUntil?: unknown } | undefined): boolean {
     const until = terms?.validUntil;
     return until !== undefined && !instantBefore(this.now(), until);
   }
@@ -20205,12 +20257,13 @@ export class AgentRuntime {
     intent: ActionIntent,
     { type, selection }: { readonly type: string; readonly selection?: object | null },
     offer: unknown,
+    termsDigest: unknown,
   ): string | undefined {
     if (type !== "accept") return undefined;
     if (intent.parameters.acceptance && !this.commitments02(conv.id)) return undefined;
-    if (typeof offer !== "string") return undefined;
-    const terms = this.getDomain(`_offer:${offer}`);
-    if (!terms || typeof terms !== "object" || Array.isArray(terms)) return undefined;
+    if (typeof offer !== "string" || typeof termsDigest !== "string") return undefined;
+    const terms = this.offeredTerms(offer, termsDigest);
+    if (!terms) return undefined;
     const handler = conv.operation && this.handlers.get(operationKey(conv.operation));
     const lines = (values: object) =>
       Object.entries(values)
@@ -20240,19 +20293,18 @@ export class AgentRuntime {
       if (this.publishingStep?.run) this.publishingStep.run.pending ??= pending;
       return pending;
     }
+    const conv = this.state.conversations[ownerId];
+    const offer = conv?.openProposal;
     const releaseBinding = snapshotApprovalRelease(
       intent,
       continuation,
-      this.state.conversations[ownerId]?.openProposal,
-      this.state.conversations[ownerId]?.openProposal
-        ? this.getDomain(`_offer:${this.state.conversations[ownerId]!.openProposal!.id}`)
-        : undefined,
+      offer,
+      offer ? this.offeredTerms(offer.id, offer.termsDigest) : undefined,
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
     const prompt = this.approvalQuestions.get(digest);
     this.approvalQuestions.delete(digest);
     const namedApproval = this.takeNamedApprovalQuestion(digest);
-    const conv = this.state.conversations[ownerId];
     const step = this.publishingStep?.conversation === ownerId ? this.publishingStep : undefined;
     if (step && (continuation.type === "release-message" || continuation.type === "message")) {
       const after =
@@ -20980,6 +21032,7 @@ export class AgentRuntime {
               continuation.reply,
               // The approval binds the offer that was held, also when another one is open now.
               waiting.releaseBinding?.fields.proposal,
+              waiting.releaseBinding?.fields.termsDigest,
             );
           const plan = this.getDomain(`_start:${waiting.conversation}`) as unknown as
             | StartPlan
@@ -22754,7 +22807,6 @@ export class AgentRuntime {
       const reason = terms
         ? this.acceptanceRefusal(
             conversationId,
-            acceptance.proposal,
             terms,
             this.state.conversations[conversationId]?.peer.party,
           )
@@ -23848,7 +23900,8 @@ export class AgentRuntime {
       throw new MessageReleaseError(
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
-    const withdrawn = withdrawnOffer(kind, body);
+    const withdrawn = withdrawnOffer(message.kind, message.body);
+    const withdrawalTerms = () => withdrawn && this.offeredTerms(withdrawn.ref, withdrawn.termsDigest);
     // The staged message may have moved the conversation on. Its own action is judged in the
     // conversation as it was before: an acceptance has no saved agreement yet.
     const heldAction = opts.authoredText ? opts.held : undefined;
@@ -23914,11 +23967,11 @@ export class AgentRuntime {
         },
       },
       {
-        ends: withdrawn ? [this.offerEnds(withdrawn)] : [],
+        ends: withdrawn ? [this.offerEnds(withdrawalTerms())] : [],
         lapse: () =>
           withdrawn !== undefined &&
           !opts.again &&
-          this.offerLapsed(withdrawn) && {
+          this.offerLapsed(withdrawalTerms()) && {
             reason: "protocol-violation",
             detail: "The offer ended before its withdrawal could be released.",
           },
@@ -24466,8 +24519,9 @@ export class AgentRuntime {
         await rememberMessagePacket(wire, new MessageNode(read.root, read.dataset));
       }
       const rememberOffer = () => {
-        if (kind === "propose")
-          this.setDomain(offerKey, (body as JsonObject).terms as Json, conversationId);
+        // From the message, because the caller can still change its own object.
+        if (message.kind === "propose")
+          this.setDomain(offerKey, copyData(message.body.terms) as Json, conversationId);
       };
       if (!relayed) rememberOffer();
       const entry: OutboxEntry = {
@@ -25498,7 +25552,6 @@ export class AgentRuntime {
       if (!terms) return { reason: "no-agreement", detail: "The offer can no longer be accepted." };
       const reason = this.acceptanceRefusal(
         message.conversation,
-        message.body.proposal,
         terms,
         conv?.peer.party,
       );
@@ -25748,13 +25801,20 @@ export class AgentRuntime {
     }
   }
 
+  /** The terms of an offer, but only those that its digest names. */
+  private offeredTerms(offer: Iri, termsDigest: string) {
+    const terms = this.getDomain(`_offer:${offer}`);
+    if (terms && typeof terms === "object" && !Array.isArray(terms) && digestOf(terms) === termsDigest)
+      return terms;
+  }
+
   /** The named agreement can supply the signed terms after deletion of the offer entry. */
   private acceptanceTerms(
     { proposal, agreement, termsDigest }: Message<"accept">["body"],
     acceptance?: Iri,
   ) {
-    const offered = this.getDomain(`_offer:${proposal}`) as JsonObject | undefined;
-    if (offered !== undefined) return digestOf(offered) === termsDigest ? offered : undefined;
+    const offered = this.offeredTerms(proposal, termsDigest);
+    if (offered || this.state.domain[`_offer:${proposal}`] !== undefined) return offered;
     const formed = this.state.agreements[agreement];
     if (
       acceptance &&
@@ -25769,12 +25829,11 @@ export class AgentRuntime {
 
   private acceptanceRefusal(
     conversation: string,
-    offer: string,
     terms: { validUntil?: unknown; replaces?: unknown; nothingFurtherDue?: unknown },
     party?: string,
   ) {
     if (!this.commitments02(conversation)) return;
-    return this.offerLapsed(offer, terms)
+    return this.offerLapsed(terms)
       ? "expired"
       : this.changeRefusal(conversation, terms, party, "accept");
   }

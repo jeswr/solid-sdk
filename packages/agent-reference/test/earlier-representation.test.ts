@@ -410,6 +410,7 @@ it.each([
     const { conversation } = offer;
     const form = first === "us" ? acceptOpening : counterOpening;
     const agreement = await form(f, runtime, offer, { party: made });
+    const offered = f.store.load().agreements[agreement]?.terms;
     const invoked = await runtime.invokeUnderAgreement({ conversation, operation, input: {} });
     expect(invoked.outbound.length, invoked.reason ?? invoked.detail).toBe(1);
     const ref = required(invoked.outbound[0]).id;
@@ -450,6 +451,12 @@ it.each([
       }),
     };
     const proposed = await runtime.receive(await craftSigned(f.peer, proposal));
+    if (sameId) {
+      // The identifier belongs to our first offer.
+      expect(proposed).toMatchObject({ disposition: "rejected", reason: "replay-conflict" });
+      expect(f.store.load().agreements[agreement]?.terms).toEqual(offered);
+      return;
+    }
     expect(proposed, `${proposed.reason} ${proposed.detail}`).toMatchObject({ admitted: true });
     const withdrawal: Message<"refuse"> = {
       ...f.message(4),
