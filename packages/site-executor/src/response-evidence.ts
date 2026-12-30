@@ -21,6 +21,14 @@ const authenticationMarker = (value: string) =>
     value.toLowerCase().replace(/[^a-z0-9]/g, ""),
   );
 /**
+ * The same tokens in a title or heading. The short ones count only as whole words there, because
+ * "Authors", "Blog in brief" and "Design ideas" hold them too.
+ */
+const HEADING_WORDS =
+  /\b(?:o?auth2?|\w*authentica\w*|\w*authori[sz]\w*|log[\s_-]*in|sign[\s_-]*in|token|credentials?|forbidden|permissions?|denied|restricted|not[\s_-]*provided)\b/i;
+const authenticationHeading = (text: string): boolean =>
+  HEADING_WORDS.test(text.replace(/([a-z\d])([A-Z])/g, "$1 $2").replaceAll("_", " "));
+/**
  * The same tokens for prose (message-like values, element-less documents, main document text):
  * whole words, so "No such blog in this forum" is not "login". Round 19 adds "logged in/out",
  * "session expired/ended/timed out", "members only", "private", "sign up" and "register"
@@ -396,7 +404,7 @@ export function responsePageError(
   }
   if (
     renderedElements("title, h1, h2, h3, h4, h5, h6, [role=heading]", doc).some((el) =>
-      authenticationMarker(renderedText(el)),
+      authenticationHeading(renderedText(el)),
     ) ||
     passwordControls(doc).length > 0 ||
     renderedElements("form", doc).some((el) =>

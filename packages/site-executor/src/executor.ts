@@ -672,7 +672,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
   /** What a request to `url` carries now, or carried when it was sent with `cookies`. */
   function sessionContext(ctx: RunContext, url: URL, cookies?: readonly Cookie[]): SessionContext {
     const counts = (cookie: Cookie) => !requestTokenCookie(ctx, cookie.name);
-    const carried = inSendOrder(cookies ?? cookiesFor(ctx.jar, url, now())).filter(counts);
+    // One look at the clock: a cookie can't be there for one answer and gone for the other.
+    const at = now();
+    const carried = inSendOrder(cookies ?? cookiesFor(ctx.jar, url, at)).filter(counts);
     // A server may take the first or the last copy. Only a repeat without a rival says nothing.
     const sent = carried.filter(
       (c, i) =>
@@ -681,12 +683,12 @@ export function createExecutor(options: ExecutorOptions): Executor {
     );
     const headers = [...sessionHeaders(ctx)];
     const live = (c: Cookie) =>
-      c.expires === undefined || c.expires < 0 || c.expires > now().getTime() / 1000;
+      c.expires === undefined || c.expires < 0 || c.expires > at.getTime() / 1000;
     return {
       url: url.href,
       sent: sent.map(({ name, value }) => ({ name, value })),
       headers: JSON.stringify(headers),
-      visitor: !headers.length && !ctx.jar.some((c) => live(c) && counts(c)),
+      visitor: !headers.length && !sent.length && !ctx.jar.some((c) => live(c) && counts(c)),
     };
   }
 
@@ -846,13 +848,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
       }
       // The anonymous control never changes the session, whatever its answer sets.
       if (!anonymous)
-        await storeCookies(
-          ctx,
-          res,
-          url,
-          // Also what the page after the sign-in sets.
-          loginResponse && method !== "GET" && method !== "HEAD",
-        );
+        // Also what the page after a sign-in sets, and what a sign-in by GET sets.
+        await storeCookies(ctx, res, url, loginResponse);
       const challenge =
         res.headers.has("www-authenticate") || res.headers.has("proxy-authenticate");
       if (verification && challenge && !anonymous) {
@@ -2254,6 +2251,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         }
         const page = Object.keys(next).find((name) => next[name] !== values[name]) ?? "";
         const turn = {
+          name: page,
           from: values[page] ?? read.inputs.find((p) => p.name === page)?.default,
           to: next[page],
         };
@@ -2401,14 +2399,15 @@ export function createExecutor(options: ExecutorOptions): Executor {
             outdated = undefined;
           }
           // A site may start a session with the first page, so that the next page carries it.
-          const moved = flow
-            ? selectionSources(flow, i, steps)
-                .map(({ step }) => step)
-                .filter((step) => progress.observations[step]?.nextPageMoved)
-            : [];
-          if (moved.length && !pending && !haveReadAgain) {
+          const selected = flow ? selectionSources(flow, i, steps).map(({ step }) => step) : [];
+          if (
+            selected.some((step) => progress.observations[step]?.nextPageMoved) &&
+            !pending &&
+            !haveReadAgain
+          ) {
             haveReadAgain = true;
-            throw new ReadsOutdated(moved);
+            // All of them, because the write goes out in one session.
+            throw new ReadsOutdated(selected);
           }
           const selection = flow
             ? resolveSelection(
@@ -2513,6 +2512,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
             }
             await prepareCsrf(ctx, compiled, resolved, payment);
           }
+          // The one session that this write is compared, approved and sent in.
+          const approved = sessionContext(ctx, compiled.url);
           if (flow && normaliseEffect(op.effect) !== "read") {
             const lastWrite = steps
               .slice(0, i)
@@ -2568,7 +2569,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
                   // The next reading must send every hop in the one session.
                   !record.mixedSessions &&
                   stillReadAs(record) &&
-                  sameSession(record.session, sessionContext(ctx, compiled.url))
+                  sameSession(record.session, approved)
                 );
               })
             ) {
@@ -2619,7 +2620,6 @@ export function createExecutor(options: ExecutorOptions): Executor {
                     ?.flatMap((item) => item.values.get(source.property) ?? [])
                     .sort()[0] ?? "";
             });
-          const approved = sessionContext(ctx, compiled.url);
           // The write changes what the shown selection names, so it goes out in the same session.
           if (
             selection?.revalidate.some((n) => {
@@ -2632,6 +2632,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
             haveReadAgain = true;
             throw new ReadsOutdated(selection.revalidate);
           }
+          if (pending && selection && !sameSession(pending.session.context, approved))
+            throw new SelectionRefusal("the session changed after the approval");
           if (prepared && pending && !sameSession(pending.session.context, approved)) {
             if (changed) throw new SessionError("the session keeps changing before the write");
             changed = true;
