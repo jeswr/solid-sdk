@@ -1733,3 +1733,34 @@ it("offers a reload on a live reader when the right to read the log changes", as
     await editor.unmount();
   }
 });
+
+it("saves the only in-memory layout and the refused words together before leaving the reader", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  await strand(here);
+  const writer = pendingSaves.acquire(service, opened);
+  const local = { ...opened.snapshot, charts: { version: 2, entries: [{ title: "Local chart" }] } };
+  writer.schedule(() => local);
+  const storage = indexedDB;
+  vi.stubGlobal("indexedDB", undefined);
+  writer.setReadOnly(true);
+  expect(await writer.keptVersion?.saved).toBe(false);
+  vi.stubGlobal("indexedDB", storage);
+  const editor = await openEditor(here);
+  try {
+    await vi.waitFor(() => expect(editor.host.textContent).toContain("Only this tab"));
+    await vi.waitFor(() => expect(labelled("Keep my changes as a copy")?.disabled).toBe(false));
+    await click(labelled("Keep my changes as a copy") as HTMLButtonElement);
+    await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce()));
+    const address = decodeURIComponent(
+      String(mocks.push.mock.calls[0]?.[0]).slice("/sheets/".length),
+    );
+    const copy = await service.open(address);
+    expect(copy.snapshot.charts).toEqual(local.charts);
+    expect(JSON.stringify(copy.snapshot)).toContain("Bob's last words");
+    expect((await here.visit()).opened.snapshot.charts).toBeUndefined();
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(opened.container, service.webId);
+  }
+});

@@ -353,6 +353,7 @@ test.describe("in one spreadsheet", () => {
       expect(await cells(theirs)).toEqual(["Sheet,Cell,On this device", "Sheet1,A8,Too late"]);
       await reviewReader(theirs, "copy");
       await theirs.goto(original);
+      await theirs.getByRole("button", { name: "Open with your account", exact: true }).click();
       await editable(theirs);
       expect(await cells(theirs)).toEqual(await cells(page));
       await type(theirs, 1, "Fresh compost");

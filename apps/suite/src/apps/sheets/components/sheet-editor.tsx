@@ -817,15 +817,15 @@ export function SheetEditor({ container }: { container: string }) {
       await saveFile(`${title}.zip`, [new Uint8Array(data)], "application/zip");
     });
   const versions = state.privateVersions ?? [];
-  const privateVersion = state.readOnly && !unsent ? versions[0] : undefined;
-  const otherVersions = privateVersion ? versions.slice(1) : versions;
-  const [onlyHere, setOnlyHere] = useState(false);
+  const [volatile, setVolatile] = useState<PrivateVersion>();
   const last = versions[0];
+  const onlyHere = !!last && volatile === last;
+  const privateVersion = state.readOnly && (!unsent || onlyHere) ? last : undefined;
+  const otherVersions = privateVersion ? versions.slice(1) : versions;
   useEffect(() => {
     let live = true;
-    setOnlyHere(false);
     void last?.saved.then((saved) => {
-      if (live) setOnlyHere(!saved);
+      if (live) setVolatile(saved ? undefined : last);
     });
     return () => {
       live = false;
@@ -949,8 +949,14 @@ export function SheetEditor({ container }: { container: string }) {
     action(async () => {
       if (!engine.current) return;
       const current = engine.current;
-      const held = version ?? (leaving ? privateVersion : undefined);
-      const snapshot = held?.snapshot ?? forCopy(current.snapshot());
+      // If the layout could not be kept on this device, taking the words alone
+      // would leave the only copy of a chart or tab in the departing editor.
+      // This also covers clicks while the device write is still in progress.
+      let held = version ?? (leaving ? privateVersion : undefined);
+      if (!held && leaving && last && !(await last.saved)) held = last;
+      if (engine.current !== current) return;
+      const snapshot =
+        held && !leaving ? held.snapshot : forCopy(held?.snapshot ?? current.snapshot());
       const finish = leaving ? state.discardAfterCopy() : undefined;
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.
@@ -1396,7 +1402,7 @@ export function SheetEditor({ container }: { container: string }) {
                 onClick={() =>
                   privateVersion
                     ? void action(() =>
-                        downloadAsExcel(privateVersion.title, privateVersion.snapshot),
+                        downloadAsExcel(privateVersion.title, forCopy(privateVersion.snapshot)),
                       )
                     : void downloadExcel()
                 }
