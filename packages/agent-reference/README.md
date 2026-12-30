@@ -271,26 +271,32 @@ Payments use action `pay` with structured payee, amount, currency, reference and
 account. Account instructions need an admitted `payee-account` binding and sharing terms.
 The actual instruction and adapter parameters must equal the authorized payment. The
 runtime reserves integer minor-unit totals in its atomic state snapshot before release.
-A mandate permission may also set `termLimits`: the highest value of each named term in an
-offer that the agent accepts. This is an opt-in extension of this engine, not part of a published
-mandate profile, and an engine without it refuses such a mandate. The terms are read from the
-admitted offer that the `accept` names, never from the action's parameters. An offer over a limit
-is refused with `limit-exceeded` and nobody is asked; a term that is missing or in another unit
-never passes. The limits are checked again when a waiting or queued `accept` is released. A queued
-`accept` over a new limit stays in `undeliveredOutbound()`: each attempt to `transmit` it is refused
-and recorded. Under commitments 0.2, `recover()` leaves it out of what it returns and records the
-stop each time. Under 0.1, `recover()` never returns a queued `accept`, so only the attempt to send
-it records the stop. If a later mandate allows the terms and the offer is still valid, the `accept`
-can leave. If the mandate that was in force is not loaded, no queued `accept` leaves.
+A mandate permission may also set `termLimits`: the highest value of each named term in an offer
+that the agent accepts. This is an opt-in extension of this engine, not part of a published mandate
+profile, and an engine without it refuses such a mandate. The terms are read from the admitted offer
+that the `accept` names, never from the action's parameters. An offer over a limit is refused with
+`limit-exceeded` and nobody is asked; a term that is missing or in another unit never passes. The
+limits are checked again when a waiting or queued `accept` is released. A queued `accept` over a new
+limit stays in `undeliveredOutbound()`, where hand-off is tracked: each attempt to `transmit` it is
+refused and recorded. Under commitments 0.2, `recover()` leaves it out of what it returns and
+records the stop each time, unless an earlier check, such as a missing status answer, already holds
+it back. Under 0.1, `recover()` never returns a queued `accept`, so only the attempt to send it
+records the stop. If a later mandate allows the terms and the offer is still valid, the `accept` can
+leave. If the mandate that was in force is not loaded, no queued `accept` leaves.
 
-A question about an `accept` that is over a limit ends without an answer: in `recover()`, or when
-somebody signs for it. The stop is recorded and the peer is refused.
+A question that was open when a limit became tighter stays open until its own deadline, but nobody
+else is asked. The first valid answer from somebody the current mandate still names is recorded, the
+step stops with `limit-exceeded` and the question closes. If a wider mandate comes first, the answer
+can release the `accept`.
 
-The peer is told only `not-authorised`. `StepResult.peerReason` carries that code beside the owner's
-own `reason`, and a host must give a peer no other. There is one exception: under commitments 0.2,
-or for an offer that can be compensated, a successful `accept` carries the signed mandate as evidence
-of authority, so that peer can read the limits in it. Don't set a limit there that the peer may not
-learn.
+A peer that is refused is told only `not-authorised`. `StepResult.peerReason` carries that code
+beside the owner's own `reason`, and a host must give a peer no other. There is one exception: under
+commitments 0.2, or for an offer that can be compensated, a successful `accept` carries the signed
+mandate as evidence of authority, so that peer can read the limits in it. Don't set a limit there
+that the peer may not learn.
+
+If the exact `accept` was already sealed and held for approval, for instance of the papers it
+carries, a stop sends nothing: the peer gets no notice, and its offer lapses at its own deadline.
 
 The payment, corroboration and pinned-list cases use distinct, signed local configuration
 identifiers. Their filename suffix `--baseline.json` is retained for artifact compatibility;
