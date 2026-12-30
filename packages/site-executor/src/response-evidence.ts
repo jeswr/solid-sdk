@@ -25,7 +25,7 @@ const authenticationMarker = (value: string) =>
  * "Authors", "Blog in brief" and "Design ideas" hold them too. "Permissions updated" is no refusal.
  */
 const HEADING_WORDS =
-  /\b(?:o?auth2?|\w*authentica\w*|\w*authori[sz]\w*|log[\s_-]*in|sign[\s_-]*in|tokens?|credentials?|forbidden|(?:not?|don['’]?t|insufficient|missing|without|lack|need)\s+(?:\w+\s+){0,3}permissions?|permissions?\s+(?:(?:is|are|was)\s+)?(?:not|required|needed|missing|error)|denied|restricted|not[\s_-]*provided)\b/i;
+  /\b(?:o?auth2?|\w*authentica\w*|\w*authori[sz]\w*|log[\s_-]*in|sign[\s_-]*in|tokens?|credentials?|forbidden|(?:not?|don['’]?t|insufficient|missing|without|lack|needs?|requires?|request|invalid)\s+(?:\w+\s+){0,3}permissions?|permissions?\s+(?:\w+\s+){0,6}(?:not|required|needed|missing|error)|denied|restricted|not[\s_-]*provided)\b/i;
 const authenticationHeading = (text: string): boolean =>
   HEADING_WORDS.test(
     text

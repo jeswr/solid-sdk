@@ -79,15 +79,36 @@ function isDisabled(el: Element): boolean {
   return false;
 }
 
+/** The elements that are part of the page. What a template holds is not, until a script copies it. */
+function present(node: Document | Element): Element[] {
+  const inert = new Set(
+    descendants(node).flatMap((el) => (el.name === "template" ? descendants(el) : [])),
+  );
+  return descendants(node).filter((el) => !inert.has(el));
+}
+
 /** A form's controls in page order: those in it, and those elsewhere that name it with `form`. */
 function controlsOf(doc: Document, form: Element): Element[] {
-  const inside = new Set(descendants(form));
+  const inside = new Set(present(form));
   const id = attr(form, "id");
-  const named = id && descendants(doc).find((el) => attr(el, "id") === id) === form;
-  return (named ? descendants(doc) : [...inside]).filter((el) => {
+  const page = present(doc);
+  const named = id && page.find((el) => attr(el, "id") === id) === form;
+  return (named ? page : [...inside]).filter((el) => {
     const owner = attr(el, "form");
     return owner === undefined ? inside.has(el) : named && owner === id;
   });
+}
+
+/** The one control outside the form with this name. Nothing tells two apart later. */
+function outsideSelector(doc: Document, el: Element, name: string): string | undefined {
+  const owner = attr(el, "form") ?? "";
+  // A number in the id may be that of the item shown, and so another one on the next page.
+  if (/\d/.test(owner)) return undefined;
+  const same = descendants(doc).filter(
+    (other) =>
+      other.name === "input" && attr(other, "form") === owner && attr(other, "name") === name,
+  );
+  return same.length === 1 ? `input[form=${attrValue(owner)}][name=${attrValue(name)}]` : undefined;
 }
 
 function fieldsOf(doc: Document, form: Element): FormField[] {
@@ -118,7 +139,7 @@ function fieldsOf(doc: Document, form: Element): FormField[] {
         type,
         required: attr(el, "required") !== undefined,
         hidden: type === "hidden",
-        ...(inside.has(el) ? {} : { owner: attr(el, "form") }),
+        ...(inside.has(el) ? {} : { outside: { selector: outsideSelector(doc, el, name) } }),
       };
       const value = attr(el, "value");
       if (value !== undefined) field.value = value;
@@ -196,22 +217,21 @@ export function parseForms(html: string, pageUrl: string): FormInfo[] {
 
 /**
  * CSRF rules for a form: each hidden anti-forgery field is read from the form's page (given as a
- * URL template) and written back into the same form field.
+ * URL template) and written back into the same form field. One outside its form that its page
+ * doesn't tell apart has no source.
  */
 export function formCsrfRules(form: FormInfo, pageUrlTemplate: string): CsrfRule[] {
-  return form.fields
-    .filter((f) => f.hidden && isCsrfFieldName(f.name))
-    .map((f) => ({
-      source: {
-        kind: "html" as const,
-        urlTemplate: pageUrlTemplate,
-        selector: `${
-          f.owner === undefined ? `${form.selector} input` : `input[form=${attrValue(f.owner)}]`
-        }[name=${attrValue(f.name)}]`,
-        attribute: "value",
-      },
-      target: { kind: "form" as const, name: f.name },
-    }));
+  return form.fields.flatMap((f) => {
+    if (!f.hidden || !isCsrfFieldName(f.name)) return [];
+    const selector = f.outside
+      ? f.outside.selector
+      : `${form.selector} input[name=${attrValue(f.name)}]`;
+    if (!selector) return [];
+    return {
+      source: { kind: "html", urlTemplate: pageUrlTemplate, selector, attribute: "value" },
+      target: { kind: "form", name: f.name },
+    } satisfies CsrfRule;
+  });
 }
 
 /** `<meta name="csrf-token" content="...">` style tokens; the header name is the common default. */
