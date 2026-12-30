@@ -8778,14 +8778,25 @@ export class AgentRuntime {
     const dropped = since.some(
       ({ record }) => record.type === "question-dropped" && matches(record),
     );
-    const answer = since.find(
-      ({ record }) => record.type === "approval" && matches(record),
-    )?.record;
+    const answered = since.findIndex(({ record }) => record.type === "approval" && matches(record));
+    const answer = since[answered]?.record;
     const asked = entries[request]?.record;
     // With trust roots, a retry has a decision of its own and can leave the question open.
     const open = !!this.inbound.roots && asked?.type === "trust-requested";
+    // Only the decision that closes the question follows an answer or names this rule. When its
+    // `question-dropped` could not be written, that row is all that is missing.
+    const closed =
+      open &&
+      since.some(
+        ({ record }, index) =>
+          record.type === "gate-decision" &&
+          record.outcome !== "ask-principal" &&
+          record.messageDigest === about.messageDigest &&
+          (record.rule === "CORE-C-7" || (answered >= 0 && index > answered)),
+      );
     const hold = (open ? entries.slice(0, request) : entries).findLast(
       ({ record }) =>
+        !closed &&
         record.type === "gate-decision" &&
         (!open || record.outcome === "ask-principal") &&
         (about.messageDigest ? record.messageDigest === about.messageDigest : matches(record)),

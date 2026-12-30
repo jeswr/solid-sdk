@@ -1678,6 +1678,39 @@ describe("outbound trust roots", () => {
       expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
     });
 
+    it.each([
+      ["a stop", 1, "same"],
+      ["a stop", 1, "restarted"],
+      ["the end of its time", 3601, "same"],
+      ["the end of its time", 3601, "restarted"],
+    ])("writes the decision of a question once that %s closed", async (_, seconds, process) => {
+      const f = await held();
+      const append = f.ledger.append.bind(f.ledger);
+      const full = vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+        if (record.type === "question-dropped") throw new Error("disk full");
+        return append(record, ...rest);
+      });
+      f.world.pass(seconds);
+      const back = vi.spyOn(f.ledger, "takeBack").mockImplementation(() => {});
+      await f.agent.stop(await instruct(f, "stop", 1)).catch(() => {});
+      full.mockRestore();
+      back.mockRestore();
+      const reason = seconds === 1 ? "stopped-by-principal" : "approval-denied";
+      const closing = [asked, ["refuse", reason]];
+      expect(f.decisions()).toEqual(closing);
+      expect(f.rows("question-dropped")).toEqual([]);
+      expect(Object.keys(f.store.load().trustHolds)).toEqual([f.id]);
+      const agent = process === "same" ? f.agent : await f.make();
+      f.world.pass(1);
+      await agent.stop(await instruct(f, "stop", 2));
+      expect(f.decisions()).toEqual(closing);
+      expect(f.rows("question-dropped")).toMatchObject([
+        { reason: seconds === 1 ? reason : "expired" },
+      ]);
+      expect(f.rows("approval")).toHaveLength(seconds === 1 ? 0 : 1);
+      expect(f.store.load().trustHolds).toEqual({});
+    });
+
     it("keeps the question after a yes when the mandate can't be checked now", async () => {
       const f = await held(bank);
       await f.world.web.publish(WEB.bank, [{ key: f.world.key("other"), for: "assertionMethod" }]);
