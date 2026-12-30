@@ -56,10 +56,10 @@ const SEEN = `(() => {
 const EVENTS = "['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']";
 const GUARD = `function() {
   const state = { clicked: false, missed: false };
-  // From outside a closed shadow root, the path of an event ends at the host.
+  // From outside a closed shadow root, the path of an event ends at its host.
   const root = this.getRootNode();
   let outer = this;
-  while (outer.getRootNode().host) outer = outer.getRootNode().host;
+  for (let at = root; at.host; at = at.host.getRootNode()) if (at.mode === 'closed') outer = at.host;
   const check = event => {
     if (!event.isTrusted) return;
     const path = event.composedPath();

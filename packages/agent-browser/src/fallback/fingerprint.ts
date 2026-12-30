@@ -9,7 +9,7 @@ import {
   type RecordedRequest,
   type SessionTokens,
 } from "@jeswr/site-profiler";
-import { decoded } from "./known.js";
+import { decoded, escaped } from "./known.js";
 import { buildWireOperation, wireCandidates } from "./wire.js";
 
 export interface WireWrite {
@@ -28,6 +28,14 @@ function wireFingerprint(
   request: RecordedRequest,
   { urlTemplate, targets }: { urlTemplate: string; targets: readonly CsrfRule["target"][] },
 ): string {
+  // The executor fills a slot in the name of a field with a number.
+  const named = (names: readonly string[]) => {
+    const patterns = names.map((name) => {
+      const parts = name.split(/\{[^{}]*\}/).map(escaped);
+      return new RegExp(`^${parts.join("\\d+")}$`);
+    });
+    return (name: string) => patterns.some((pattern) => pattern.test(name));
+  };
   const url = new URL(request.url);
   const template = new URL(urlTemplate.replace(/\{[?&#][^}]*\}/g, ""), url.origin).pathname;
   const slots = decoded(template).split("/");
@@ -42,7 +50,7 @@ function wireFingerprint(
         url.pathname = path.join("/");
       }
     }
-  const tokens = new Set(
+  const isToken = named(
     targets.flatMap((t) => (t.kind === "form" ? [t.name, decoded(t.name)] : [])),
   );
   const contentType = request.requestHeaders["content-type"] ?? "";
@@ -52,12 +60,12 @@ function wireFingerprint(
       const value = JSON.parse(request.postData) as Record<string, unknown>;
       body = {
         kind: "json",
-        value: Object.fromEntries(Object.entries(value).filter(([name]) => !tokens.has(name))),
+        value: Object.fromEntries(Object.entries(value).filter(([name]) => !isToken(name))),
       };
     } else
       body = {
         kind: "form",
-        fields: [...new URLSearchParams(request.postData)].filter(([name]) => !tokens.has(name)),
+        fields: [...new URLSearchParams(request.postData)].filter(([name]) => !isToken(name)),
       };
   }
   return requestFingerprint({

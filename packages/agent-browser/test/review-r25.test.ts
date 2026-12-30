@@ -25,6 +25,17 @@ import {
 const form = (action: string, body = "", button = "Save") =>
   `<title>Shop</title><form method="post" action="${action}">${body}<button>${button}</button></form>`;
 const field = '<input aria-label="Nickname" name="nickname" value="Robin">';
+const XSD = "http://www.w3.org/2001/XMLSchema#";
+const component = (mode: string) => `<style>sab-box { position: fixed; top: 0; left: 0 }</style>
+  <sab-box></sab-box><script>
+  const host = document.querySelector('sab-box');
+  const root = host.attachShadow({ mode: '${mode}' });
+  root.innerHTML = '<style>:host { width: 300px; height: 40px } button { width: 90px; height: 40px }</style><button>Add note</button>';
+  const button = root.querySelector('button');
+  button.addEventListener('click', event => { event.stopPropagation(); fetch('/clicked/note'); });
+  host.addEventListener('click', () => fetch('/clicked/delete'));
+  window.arm = () => { button.style.marginLeft = '150px'; };
+  </script>`;
 const pages: Record<string, string> = {
   "/": '<a href="/archive?id=7">Archive</a><a href="/go">Go on</a>',
   "/profile": form("/save", field),
@@ -67,6 +78,8 @@ const pages: Record<string, string> = {
     <input type="hidden" name="nickname" value="Robin"><button>Confirm</button></form>`,
   "/previewing": form("/reviewing", field.replace("Robin", "Old")),
   "/waiting": `<button onclick="fetch('/hang').catch(() => {})">Wait</button>`,
+  "/component-open": component("open"),
+  "/component-closed": component("closed"),
   "/covered": `<button>Add note</button><div style="position:fixed;inset:0"></div>`,
   "/kinds": `<label for="tick">Tick</label><input id="tick" type="checkbox" style="opacity:0">
     <label>Volume<input id="volume" type="range" value="10"></label>
@@ -350,6 +363,67 @@ describe("the fallback browser", () => {
     expect(browserWrite(request, origin, [], tokens, [operation]).others).toContain(planned);
   });
 
+  it("knows a write whose token field has a name with a slot", () => {
+    const operation = write("", {
+      inputs: [
+        { name: "id", path: [`${SCHEMA}identifier`], location: "path", range: `${XSD}string` },
+        { name: "name", path: [`${SCHEMA}name`], location: "form", range: `${XSD}string` },
+      ].map((input) => ({ ...input, required: true })) as Operation["inputs"],
+      request: {
+        method: "POST",
+        urlTemplate: `${origin}/rows/{id}`,
+        contentType: "application/x-www-form-urlencoded",
+      },
+      csrf: [
+        {
+          source: { kind: "cookie", name: "ticket" },
+          target: { kind: "form", name: "row[{id}][csrf]" },
+        },
+      ],
+    });
+    const plan = createTaskExecutor({
+      model: model([operation]),
+      sessions: new InMemorySessions(),
+    }).planToRequests({
+      node: "urn:request",
+      types: [`${SCHEMA}UpdateAction`],
+      values: (path) =>
+        path[0] === `${SCHEMA}identifier` ? ["42"] : path[0] === `${SCHEMA}name` ? ["Robin"] : [],
+    });
+    const planned = plan.requests[0]?.fingerprint;
+    expect(planned, JSON.stringify(plan)).toBeDefined();
+    const request = {
+      seq: 0,
+      url: `${origin}/rows/42`,
+      method: "POST",
+      phase: "demonstration" as const,
+      resourceType: "document",
+      requestHeaders: { "content-type": "application/x-www-form-urlencoded" },
+      postData: "name=Robin&row%5B42%5D%5Bcsrf%5D=opaque",
+      cookieNames: [],
+      status: 200,
+    };
+    expect(browserWrite(request, origin, [], new Map(), [operation]).others).toContain(planned);
+  });
+
+  it("registers no write when the browser closes during the approval", async () => {
+    let closing: Promise<void> | undefined;
+    let current: BrowserDriver | undefined;
+    const approver = async () => {
+      closing = current?.close();
+      return "approve" as const;
+    };
+    await drive({ approver }, async (driver) => {
+      current = driver;
+      await driver.goto("/counted");
+      await driver.click(await ref(driver, "Save")).catch(() => {});
+      await closing;
+      expect(closing).toBeDefined();
+      expect(driver.committed).toEqual([]);
+      expect(posts()).toEqual([]);
+    });
+  });
+
   it.each([
     ["/checkout", "Continue", ["https://schema.org/BuyAction"]],
     ["/pay-button", "Pay £20.00 now", ["https://schema.org/UpdateAction"]],
@@ -459,6 +533,30 @@ describe("the fallback browser", () => {
       await expect(driver.click(await ref(driver, "Add note"))).rejects.toMatchObject({
         kind: "ref",
       });
+      expect(sent.map((r) => r.url)).not.toContain("/clicked/delete");
+    });
+  });
+
+  it.each([
+    "open",
+    "closed",
+  ])("gives a component that moves no click that was meant for its button (%s)", async (mode) => {
+    await drive({}, async (driver) => {
+      await driver.goto(`/component-${mode}`);
+      await driver.click(await ref(driver, "Add note"));
+      await vi.waitFor(() => expect(sent.at(-1)?.url).toBe("/clicked/note"));
+      if (mode === "closed") return; // The page can't show what lies in a closed one.
+      await driver.goto(`/component-${mode}`);
+      const page = pageOf(driver);
+      const click = page.mouse.click.bind(page.mouse);
+      vi.spyOn(page.mouse, "click").mockImplementation(async (x, y) => {
+        await page.evaluate("window.arm()");
+        await click(x, y);
+      });
+      await expect(driver.click(await ref(driver, "Add note"))).rejects.toMatchObject({
+        kind: "ref",
+      });
+      await new Promise((done) => setTimeout(done, 200)); // Time for a request of the page.
       expect(sent.map((r) => r.url)).not.toContain("/clicked/delete");
     });
   });
@@ -639,6 +737,17 @@ describe("what a site says of a write", () => {
     const empty = { contentType: "application/json", body: "" };
     expect(answerVerdict({ status: 201, ...empty })).toBe("succeeded");
     expect(answerVerdict({ status: 204, ...empty })).toBe("unknown");
+  });
+  it.each([
+    ["<select><option>Robin</option></select>", "unknown"],
+    ["<select><option>Sam</option><option selected>Robin</option></select>", "unknown"],
+    ['<select><option value="Robin" selected>R</option></select>', "unknown"],
+    ['<select multiple><option value="Robin">R</option></select>', "succeeded"],
+    ['<select><option selected>Sam</option><option value="Robin">R</option></select>', "succeeded"],
+    ['<select><option disabled value="Robin">R</option><option>Sam</option></select>', "succeeded"],
+  ])("counts what a form holds, and not what it offers: %s", (control, verdict) => {
+    const after = `<p>New name</p><strong>Robin</strong><form>${control}</form>`;
+    expect(pageVerdict("<p>Old name</p>", after, ["Robin"], true)).toBe(verdict);
   });
   it("takes nothing that the page already said", () => {
     const page = '<h1>Edit</h1><div role="status">Saved</div>';

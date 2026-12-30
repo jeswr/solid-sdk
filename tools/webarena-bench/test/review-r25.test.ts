@@ -89,6 +89,45 @@ describe("the benchmark harness", () => {
     expect(prompts[1]?.history[0]?.observations).toContain(`${origin}/`);
   });
 
+  it("gives the planner no start address with a private value that a form encoded", async () => {
+    const prompts: PlannerInput[] = [];
+    await run(
+      async (input) =>
+        new URL(new Request(input).url).pathname === "/"
+          ? new Response(null, {
+              status: 302,
+              headers: {
+                Location: "/home?q=xab+cdy",
+                "Set-Cookie": "sid=ab%20cd; Path=/; HttpOnly",
+              },
+            })
+          : html(),
+      {
+        async next(input) {
+          prompts.push(input);
+          return { kind: "answer", text: "Done" };
+        },
+      },
+    );
+    expect(prompts[0]?.history[0]?.observations).toBe("");
+  });
+
+  it.each([
+    ["application/json", '{"echo":["abc123"],"name":"Robin"}'],
+    ["application/problem+json", '{"detail":"abc123","name":"Robin"}'],
+    ["text/html", '<meta name="entry" content="abc123"><p>Robin</p>'],
+  ])("saves no short cookie of a session that %s repeats", async (type, body) => {
+    const { har } = await run(
+      async () =>
+        new Response(body, {
+          headers: { "Content-Type": type, "Set-Cookie": "sid=abc123; Path=/; HttpOnly" },
+        }),
+      { next: async () => ({ kind: "answer", text: "Done" }) },
+    );
+    expect(har).toContain("Robin");
+    expect(har).not.toContain("abc123");
+  });
+
   it("ends an action with the task, even when the transport never answers", async () => {
     const began = performance.now();
     const waiting = vi.fn(() => new Promise<Response>(() => {}));
@@ -169,6 +208,9 @@ describe("the benchmark harness", () => {
         read,
       ),
     ).toBe("UNKNOWN_ERROR");
+    const failed = trace('{"status":"NOT_FOUND_ERROR"}');
+    failed.steps.push(step({ ...write, status: "error", outcome: "uncertain" }));
+    expect(mapResponse("MUTATE", failed).status).toBe("UNKNOWN_ERROR");
     expect(status({ ...write, status: "refused" }, read)).toBe("UNKNOWN_ERROR");
     expect(status({ ...write, outcome: "completed" }, read)).toBe("SUCCESS");
     expect(status({ ...write, status: "refused" }, { ...write, outcome: "completed" })).toBe(

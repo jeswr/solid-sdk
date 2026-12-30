@@ -43,6 +43,12 @@ describe("planner protocol", () => {
     const receipt = writeQuads([
       quad(blankNode(), namedNode(`${PREFIXES.sab}target`), literal(label)),
     ]);
+    const prompt = promptFor({
+      goal: "Save",
+      catalogue: "",
+      history: [{ request: "", status: "done", observations: receipt }],
+    });
+    expect(prompt.split("History")[1]).toContain("^^sab:UntrustedText");
     const marked = readQuads(orderObservations([receipt]))[0]?.object;
     expect(marked?.value).toBe(label);
     expect(marked?.termType === "Literal" && marked.datatype.value).toBe(

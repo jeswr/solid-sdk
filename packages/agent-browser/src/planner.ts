@@ -3,6 +3,7 @@
 import {
   budgetQuads,
   mapLiterals,
+  markLabels,
   observationParts,
   PREFIXES,
   readQuads,
@@ -64,7 +65,7 @@ export function promptFor(input: PlannerInput): string {
     step: i + 1,
     request: compact(h.request, items),
     status: h.status,
-    observations: compact(h.observations, items),
+    observations: compact(markLabels(h.observations), items),
     ...(h.error ? { error: plainText(h.error, items) } : {}),
   }));
   return [

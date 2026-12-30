@@ -87,6 +87,15 @@ const markLabel = (q: Quad): Quad =>
       )
     : q;
 
+/** The same observations, with each label marked as the site's own words. */
+export function markLabels(turtle: string): string {
+  try {
+    return writeQuads(readQuads(turtle).map(markLabel));
+  } catch {
+    return "";
+  }
+}
+
 /** Receipts first, then the last step's trusted facts, then earlier steps and third-party text. */
 export function orderObservations(turtles: readonly string[]): string {
   // Parse separately so identically named blank nodes from different responses cannot merge.

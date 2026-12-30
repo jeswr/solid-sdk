@@ -33,6 +33,7 @@ async function invoke(
 ): Promise<string> {
   signal?.throwIfAborted();
   submitted();
+  signal?.throwIfAborted(); // The host can stop it from there.
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,

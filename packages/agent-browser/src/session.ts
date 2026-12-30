@@ -226,7 +226,8 @@ export function createTaskExecutor(
     reject: gate.reject,
     redact: (text) => redact(values, text),
     holdsSecret: (text) => {
-      const plain = [text, normaliseSecretText(text)];
+      // A form sends a space as "+".
+      const plain = [text, normaliseSecretText(text), normaliseSecretText(text, true)];
       return [...values].some((secret) =>
         [secret, normaliseSecretText(secret)].some(
           (form) => form !== "" && plain.some((t) => t.includes(form)),

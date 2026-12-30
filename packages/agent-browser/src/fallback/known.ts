@@ -10,7 +10,7 @@ export const decoded = (text: string) =>
       return run;
     }
   });
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Whether a request can be one of this operation: what its template leaves open may be anything. */
 export function canBeOperation(operation: Operation, method: string, href: string): boolean {

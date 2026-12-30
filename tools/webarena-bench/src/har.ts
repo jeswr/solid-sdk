@@ -96,6 +96,10 @@ function safeUrl(value: string, isSecret: IsSecret): string {
   for (const key of new Set(url.searchParams.keys()))
     if (url.searchParams.getAll(key).some((v) => isSecret(key, v)))
       url.searchParams.set(key, redacted);
+  url.pathname = url.pathname
+    .split("/")
+    .map((part) => (part && isSecret("", part) ? redacted : part))
+    .join("/");
   return url.origin === "http://relative.invalid"
     ? `${url.pathname}${url.search}${url.hash}`
     : url.href;
@@ -129,7 +133,9 @@ function headersForHar(headers: Headers, isSecret: IsSecret): Pair[] {
           ? redacted
           : name === "location" || name === "referer"
             ? safeUrl(value, isSecret)
-            : value,
+            : isSecret("", value)
+              ? redacted
+              : value,
   }));
 }
 
@@ -164,6 +170,43 @@ async function readBody(
     signal?.removeEventListener("abort", abort);
     reader.releaseLock();
   }
+}
+
+/** The saved copy, once every private value of the run is known. */
+function withoutSecrets(entry: HarEntry, isSecret: IsSecret): HarEntry {
+  const { request, response } = entry;
+  const url = safeUrl(request.url, isSecret);
+  const headers = (pairs: Pair[]) =>
+    pairs.map(({ name, value }) => ({
+      name,
+      value: /^(?:location|referer)$/.test(name)
+        ? safeUrl(value, isSecret)
+        : isSecret("", value)
+          ? redacted
+          : value,
+    }));
+  const { postData } = request;
+  const { content } = response;
+  return {
+    ...entry,
+    request: {
+      ...request,
+      url,
+      headers: headers(request.headers),
+      queryString: [...new URL(url).searchParams].map(([name, value]) => ({ name, value })),
+      ...(postData
+        ? { postData: { ...postData, text: bodyText(postData.text, postData.mimeType, isSecret) } }
+        : {}),
+    },
+    response: {
+      ...response,
+      headers: headers(response.headers),
+      redirectURL: response.redirectURL && safeUrl(response.redirectURL, isSecret),
+      content: content.encoding
+        ? content
+        : { ...content, text: bodyText(content.text, content.mimeType, isSecret) },
+    },
+  };
 }
 
 /** Real transport evidence only. Redaction is applied solely to the persisted HAR copy. */
@@ -296,11 +339,16 @@ export function captureHar(
     transport: recorded,
     entries,
     redact: (text: string) => redactKnown(text) as string,
-    har: () => ({
+    /** `holdsSecret` is the executor's own, which knows the cookies of the session too. */
+    har: (holdsSecret: (text: string) => boolean = () => false) => ({
       log: {
         version: "1.2",
         creator: { name: "@jeswr/webarena-bench", version: "0.1.0" },
-        entries: redactKnown(entries) as HarEntry[],
+        entries: redactKnown(
+          entries.map((entry) =>
+            withoutSecrets(entry, (_key, v) => typeof v === "string" && holdsSecret(v)),
+          ),
+        ) as HarEntry[],
       },
     }),
   };

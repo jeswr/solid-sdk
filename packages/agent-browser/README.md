@@ -237,7 +237,8 @@ The fallback browser can't check a price, so it refuses a write that looks like 
 never learns one. For an action that costs money, such as `BuyAction`, it doesn't start at all.
 Clicks, fills and choices act on the very node that the ref stands for. A node that was replaced,
 moved away or covered is refused with kind `ref`. The guard of a click stands on `window`, where a
-listener that the page added earlier still runs first.
+listener that the page added earlier still runs first. For a control in a closed shadow root it can
+see only that the click reached the component.
 A write counts as completed only when the site says so: a JSON success flag or state, a 201,
 a new notice or heading of success, or a page after the redirect that shows the new values.
 A form that still holds the values is no such sign, because it can wait for a confirmation.

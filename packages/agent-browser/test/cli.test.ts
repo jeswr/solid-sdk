@@ -168,6 +168,17 @@ describe("opt-in CLI planners without calling a model", () => {
     expect(submitted).not.toHaveBeenCalled();
   });
 
+  it("starts no Codex process once the host stops it on submission", async () => {
+    const controller = new AbortController();
+    const planner = codexCliPlanner({
+      model: "fictional-model",
+      signal: controller.signal,
+      onSubmit: () => controller.abort(),
+    });
+    await expect(planner.next(input)).rejects.toThrow();
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
   it("rejects error JSON, nonzero exits and repeated protocol errors", async () => {
     spawn.mockImplementation((_bin: string, args: string[]) =>
       childProcess('{"result":"ANSWER: secret","is_error":true}', args),

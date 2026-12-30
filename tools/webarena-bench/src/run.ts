@@ -92,6 +92,7 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
     );
     let trace: TaskTrace | undefined;
     let error: string | undefined;
+    let holdsSecret: ((text: string) => boolean) | undefined;
     let promptTokens = 0;
     const tokenEstimates: number[] = [];
     const approvals: { id: string; summary: string; decision: "approve"; at: string }[] = [];
@@ -104,6 +105,18 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
         if (!model) throw new Error(`Missing model for ${site}.`);
         return { site, model };
       });
+      const combined = combineExecutors(
+        taskModels.map(({ site, model }) =>
+          createTaskExecutor({
+            model,
+            writeResponses: writeResponses[site],
+            sessions,
+            fetch: har.transport,
+            maxExecutionMs: Math.min(30_000, config.taskTimeoutMs),
+          }),
+        ),
+      );
+      holdsSecret = (text) => combined.holdsSecret?.(text) === true;
       for (const { site, model } of taskModels) {
         const login = config.sites[site].login;
         if (login)
@@ -127,17 +140,6 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
         if (result.status !== "done") throw new Error("Task start page could not be loaded.");
         startPages.push(har.entries.at(-1)?.request.url ?? url);
       }
-      const combined = combineExecutors(
-        taskModels.map(({ site, model }) =>
-          createTaskExecutor({
-            model,
-            writeResponses: writeResponses[site],
-            sessions,
-            fetch: har.transport,
-            maxExecutionMs: Math.min(30_000, config.taskTimeoutMs),
-          }),
-        ),
-      );
       // Late executor work is cut off here; the transport refuses what it still tries to send.
       const executor = {
         ...combined,
@@ -258,7 +260,7 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
       ...(error ? { error } : {}),
     };
     await writeJson(join(directory, "agent_response.json"), response);
-    await writeJson(join(directory, "network.har"), har.har());
+    await writeJson(join(directory, "network.har"), har.har(holdsSecret));
     await writeJson(join(directory, "run_config.json"), evaluatorConfig(config));
     await writeJson(join(directory, "metrics.json"), record);
     await writeJson(join(directory, "approvals.json"), approvals);

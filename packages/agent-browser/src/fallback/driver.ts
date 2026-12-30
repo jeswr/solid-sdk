@@ -687,6 +687,7 @@ export class BrowserDriver {
         const grant = await gate.authorize({ ...gateRequest, approvalId: asked.approval.id });
         if (
           grant.kind !== "allow" ||
+          this.closed ||
           this.failure ||
           this.epoch !== generation ||
           this.activeStep !== step ||
