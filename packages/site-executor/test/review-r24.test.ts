@@ -435,6 +435,10 @@ describe("a checked update", () => {
         ["You don’t have the right permissions", "uncertain"],
         ["Permission required", "uncertain"],
         ["No permission", "uncertain"],
+        ["This page requires permission", "uncertain"],
+        ["Request permission", "uncertain"],
+        ["Permission to view this page is required", "uncertain"],
+        ["Invalid permissions", "uncertain"],
         ["Permissions updated", "completed"],
         ["Edit permissions", "completed"],
       ] as const
