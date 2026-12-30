@@ -12459,8 +12459,8 @@ export class AgentRuntime {
           record.offer === msg.body.proposal,
       );
     if (withdrawn) return "conversation-closed";
-    if (!instantBefore(this.now(), msg.expiresAt) || this.offerLapsed(msg.body.proposal))
-      return "expired";
+    const terms = this.offeredTerms(msg.body.proposal, msg.body.termsDigest);
+    if (!instantBefore(this.now(), msg.expiresAt) || this.offerLapsed(terms)) return "expired";
     const conv = this.state.conversations[msg.conversation];
     if (!conv || isTerminal(conv.phase)) return "conversation-closed";
   }
@@ -23901,7 +23901,8 @@ export class AgentRuntime {
         this.result("rejected", { reason: recipientIdentityFailure, outbound: [] }),
       );
     const withdrawn = withdrawnOffer(message.kind, message.body);
-    const withdrawalTerms = () => withdrawn && this.offeredTerms(withdrawn.ref, withdrawn.termsDigest);
+    const withdrawalTerms = () =>
+      withdrawn && this.offeredTerms(withdrawn.ref, withdrawn.termsDigest);
     // The staged message may have moved the conversation on. Its own action is judged in the
     // conversation as it was before: an acceptance has no saved agreement yet.
     const heldAction = opts.authoredText ? opts.held : undefined;
@@ -25550,11 +25551,7 @@ export class AgentRuntime {
       }
       const terms = this.acceptanceTerms(message.body, message.id);
       if (!terms) return { reason: "no-agreement", detail: "The offer can no longer be accepted." };
-      const reason = this.acceptanceRefusal(
-        message.conversation,
-        terms,
-        conv?.peer.party,
-      );
+      const reason = this.acceptanceRefusal(message.conversation, terms, conv?.peer.party);
       return reason ? { reason, detail: "The offer can no longer be accepted." } : undefined;
     }
     if (message.kind === "receipt" && this.acceptanceAnswer(message)) return;
@@ -25804,7 +25801,12 @@ export class AgentRuntime {
   /** The terms of an offer, but only those that its digest names. */
   private offeredTerms(offer: Iri, termsDigest: string) {
     const terms = this.getDomain(`_offer:${offer}`);
-    if (terms && typeof terms === "object" && !Array.isArray(terms) && digestOf(terms) === termsDigest)
+    if (
+      terms &&
+      typeof terms === "object" &&
+      !Array.isArray(terms) &&
+      digestOf(terms) === termsDigest
+    )
       return terms;
   }
 
