@@ -29,19 +29,21 @@ import type {
   Message,
 } from "../src/core/types.js";
 import { verifyCoreRecord } from "../src/engine/core-record.js";
+import { ORGANISATION_APPROVAL_TYP, type OrganisationApproval } from "../src/gates/approvals.js";
 import type { GateContext } from "../src/gates/common.js";
 import { agreementState } from "../src/mechanisms/agreement-state.js";
 import { generateSigningKey } from "../src/mechanisms/jws.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
 import { buildRecordPolicy, recordPeriods } from "../src/mechanisms/record-policy.js";
-import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import { signPrincipalInstruction, signStatement } from "../src/mechanisms/statements.js";
 import { type PinnedKey, TrustStore } from "../src/mechanisms/trust.js";
 import { MessageNode } from "../src/model/message-nodes.js";
 import { stateDataset, stateFromRdf } from "../src/model/store/state.js";
-import { CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
+import { alternativeWireId, CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
-import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { AGREEMENT_RETRY_DELAY, AgreementRetries } from "../src/runtime/agreement-retries.js";
+import type { HandlerContext, OperationHandler, OutboundPlan } from "../src/runtime/operations.js";
 import { respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
@@ -56,6 +58,7 @@ import {
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
+import { describeApprovalEvidence, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import { writeAttachmentDocument } from "../src/wire/attachments.js";
 import { sign as signDocument } from "../src/wire/authenticity.js";
 import { carriageBytes } from "../src/wire/carriage.js";
@@ -67,6 +70,17 @@ import {
 import { readDocument } from "../src/wire/document.js";
 import { withPaymentOffer } from "../src/wire/payment.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+
+/** The configuration whose adapter this host lacks for now. */
+const adapter = vi.hoisted((): { missing?: string } => ({}));
+vi.mock("../src/gates/common.js", async (original) => {
+  const common = await original<typeof import("../src/gates/common.js")>();
+  return {
+    ...common,
+    alternativeInstalled: (...[gates, id]: Parameters<typeof common.alternativeInstalled>) =>
+      id !== adapter.missing && common.alternativeInstalled(gates, id),
+  };
+});
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
 const offeror = { name: "offeror", actor: "urn:agent:offeror", party: "urn:party:offeror" };
@@ -97,6 +111,8 @@ async function fixture(
       | "missing-items"
       | "missing-output"
       | "autonomous";
+    deliveryEvidence?: readonly EvidenceItem[];
+    namedDelivery?: boolean;
     thirdOfferor?: boolean;
     legacyInvocation?: boolean;
     maxRetainedConversations?: number;
@@ -145,6 +161,9 @@ async function fixture(
     ...permission,
     id: "urn:rule:quote-delivery",
     action: "distribute" as const,
+    ...(options.namedDelivery && {
+      approvals: { count: 1, people: [offeror.party], distinctFromRequester: false },
+    }),
   };
   // The offeror offers on its own; the offeree's principal approves any acceptance.
   await cast.add(
@@ -345,6 +364,7 @@ async function fixture(
         intent: intent(ctx),
         ...(terms.purpose === "urn:purpose:research" && { selection: { option: "standard" } }),
         ...(delivery && delivery !== "single" && { delivery: deliveryIntent(ctx) }),
+        ...(options.deliveryEvidence && { deliveryEvidence: options.deliveryEvidence }),
       })),
     ...(delivery &&
       delivery !== "deferred" && {
@@ -1351,6 +1371,143 @@ it("lists a step that waits until a binding has taken it, also across a restart"
 });
 
 it.each([
+  ["before transmit", 3],
+  ["after preflight", 3],
+  ["after preflight", 1],
+] as const)("retries an agreement delivery when its adapter goes missing %s (maxAttempts: %i)", async (when, maxAttempts) => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    allowRelease: true,
+    onAgreement: () => ({ requiredOutcomes: ["peer"] }),
+    onInvoke: (ctx) => ({
+      type: "deliver",
+      output: {},
+      intent: {
+        action: "use",
+        operation: operation.id,
+        target: "urn:step:quote",
+        recipient: ctx.peer.party,
+        conversation: ctx.conversation.id,
+        parameters: {},
+      },
+    }),
+  });
+  try {
+    const accept = await f.approveAccept();
+    const receipt = required((await f.a.receive(accept.wire)).outbound[0]);
+    expect(await f.b.receive(receipt.wire)).toMatchObject({ disposition: "accepted" });
+    expect(
+      agreementState(
+        required(f.stores.get(offeree.name)).ledger.entries(),
+        f.offerDigest,
+        f.now().toISOString(),
+      ),
+    ).toMatchObject({ status: "in-effect" });
+    const invocation = required(
+      (
+        await f.a.invokeUnderAgreement({
+          conversation: f.conversation,
+          operation,
+          input: {},
+        })
+      ).outbound[0],
+    );
+    const result = await f.b.receive(invocation.wire);
+    expect(result.outbound).toMatchObject([{ kind: "deliver" }]);
+    const delivery = required(result.outbound[0]);
+    const retries = new AgreementRetries(f.b, f.now);
+    expect(retries.nextDue()?.id).toBe(delivery.id);
+
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+    const store = required(f.stores.get(offeree.name)).store;
+    const save = store.save.bind(store);
+    using saving = vi.spyOn(store, "save").mockImplementation((state) => {
+      save(state);
+      if (when === "after preflight" && state.transmissions[delivery.id]?.status === "attempting")
+        adapter.missing = CONFIG_ED25519;
+    });
+    if (when === "before transmit") adapter.missing = CONFIG_ED25519;
+    retries.attempted(delivery.id);
+    expect
+      .soft(await f.b.transmit(transmitRequest(delivery), { send, maxAttempts }))
+      .toMatchObject({
+        status: "refused",
+        reason: "unsupported-configuration",
+      });
+    expect.soft(send).not.toHaveBeenCalled();
+    expect.soft(listed(f.b)).toContainEqual({ id: delivery.id, state: "due" });
+
+    saving.mockRestore();
+    adapter.missing = undefined;
+    expect(retries.nextDue()).toBeUndefined();
+    f.advance(AGREEMENT_RETRY_DELAY.first);
+    const due = retries.nextDue();
+    expect(due?.id).toBe(delivery.id);
+    expect(await f.b.transmit(transmitRequest(required(due)), { send, maxAttempts })).toMatchObject(
+      {
+        status: "sent",
+      },
+    );
+    expect(send).toHaveBeenCalledOnce();
+    // Each attempt has its own number. One that reached no provider does not count for the limit.
+    const [record] = f.b.transmissions().filter(({ messageId }) => messageId === delivery.id);
+    expect([record?.attempts, record?.unsent]).toEqual(
+      when === "after preflight" ? [2, 1] : [1, undefined],
+    );
+    expect(listed(f.b)).toEqual([]);
+  } finally {
+    adapter.missing = undefined;
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("sends a saved message after a restart with its configuration only in the host's list", async () => {
+  const id = "usage-control-human-approval";
+  const configuration = alternativeWireId(id);
+  const selected = {
+    ...BASELINE,
+    id,
+    pilotConfiguration: configuration,
+    layers: { ...BASELINE.layers, "usage-control": "human-approval" },
+  };
+  const f = await fixture(quote, undefined, false, false, false, { trackHandOff: true });
+  let sender = f.a;
+  try {
+    const options = sender["options"];
+    sender.close();
+    sender = await AgentRuntime.create({
+      ...options,
+      accepted: [...options.accepted, configuration],
+      gates: { ...options.gates, configuration: selected },
+    });
+    const result = await sender.startNegotiation({
+      peer: offeree,
+      operation,
+      terms: quote,
+      models: [],
+      discover: true,
+      configuration,
+    });
+    expect(result.outbound, JSON.stringify(result)).toMatchObject([
+      { kind: "describe", message: { configuration } },
+    ]);
+    const saved = required(result.outbound[0]);
+    sender.close();
+    sender = await AgentRuntime.create({
+      ...options,
+      gates: { ...options.gates, configurations: { [configuration]: selected } },
+    });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+    const sent = await sender.transmit(transmitRequest(saved), { send });
+    expect(sent.status, JSON.stringify(sent)).toBe("sent");
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    sender.close();
+    f.b.close();
+  }
+});
+
+it.each([
   ["handed off", []],
   ["uncertain", []],
   ["stopped", ["due"]],
@@ -1655,6 +1812,29 @@ it.each([
   expect(send).toHaveBeenCalledTimes(1);
   f.a.close();
   f.b.close();
+});
+
+it("keeps an owed acceptance until the adapter for its configuration is back", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const recovered = async () => (await f.b.recover()).outbound.map(({ id }) => id);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  adapter.missing = CONFIG_ED25519;
+  try {
+    expect(await recovered()).not.toContain(change.id);
+    expect(await f.b.transmit(transmitRequest(change), { send })).toMatchObject({
+      status: "refused",
+      detail: "The adapter for this message's configuration is not installed.",
+    });
+    expect(send).not.toHaveBeenCalled();
+    adapter.missing = undefined;
+    expect(await recovered()).toContain(change.id);
+    expect(await f.b.transmit(transmitRequest(change), { send })).toMatchObject({ status: "sent" });
+  } finally {
+    adapter.missing = undefined;
+    f.a.close();
+    f.b.close();
+  }
 });
 
 it("lets the binding ask again right before it repeats an acceptance", async () => {
@@ -3421,6 +3601,94 @@ it.each([
   expect((await reopened.submitApproval(approval)).outbound).toEqual([]);
   reopened.close();
   f.a.close();
+});
+
+it.each([
+  ["owner approval", false],
+  ["a saved named approval", true],
+] as const)("asks the owner about changed paired delivery evidence with %s", async (_, named) => {
+  const f = await fixture(undefined, undefined, false, false, true, {
+    delivery: "deferred",
+    deliveryEvidence: [],
+    namedDelivery: named,
+  });
+  try {
+    const accepted = await f.approveAccept();
+    if (accepted.message.kind !== "accept") throw new Error("Expected acceptance");
+    const agreement = accepted.message.body.agreement;
+    const plan = {
+      kind: "deliver" as const,
+      intent: f.deliveryIntent,
+      body: {
+        ref: agreement,
+        basis: { kind: "agreement", agreement },
+        operation,
+        output: { answer: "known" },
+      },
+      evidence: [
+        {
+          role: "representation",
+          format: "jws-compact",
+          value: f.cast.get(offeree.name).representationJws,
+        },
+      ],
+    } satisfies OutboundPlan;
+    const digest = actionDigest(plan.intent);
+    if (named) {
+      const key = f.cast.get(offeror.name).actorKey;
+      const answer = {
+        type: "OrganisationApproval",
+        id: "urn:test:delivery-approval",
+        signer: offeror.party,
+        actor: offeree.actor,
+        actionDigest: digest,
+        conversation: f.conversation,
+        issuedAt: f.now().toISOString(),
+        validUntil: accepted.message.expiresAt,
+      } satisfies Omit<OrganisationApproval, "kid">;
+      f.b["state"].organisationApprovals[digest] = [
+        {
+          ...answer,
+          kid: key.kid,
+          jws: await signStatement(key, ORGANISATION_APPROVAL_TYP, answer),
+          releaseBinding: {
+            ...snapshotApprovalRelease(plan.intent, { type: "message", plan }),
+            evidence: describeApprovalEvidence(plan.evidence),
+          },
+        },
+      ];
+      await f.b.checkpoint();
+    }
+
+    const held = await f.b.sendMessage(f.conversation, plan);
+    expect(held.reason).not.toBe("approval-mismatch");
+    expect(held).toMatchObject({
+      disposition: "pending-approval",
+      pendingApproval: { actionDigest: digest, intent: plan.intent },
+      outbound: [],
+    });
+    const ledger = required(f.stores.get(offeree.name)).ledger;
+    expect(records(ledger, "approval-requested").at(-1)?.record).toMatchObject({
+      actionDigest: digest,
+      issuer: offeree.party,
+    });
+    const released = await f.b.submitApproval(await f.approval());
+    expect(released).toMatchObject({
+      disposition: "accepted",
+      outbound: [
+        {
+          kind: "deliver",
+          message: { body: plan.body, evidence: expect.arrayContaining(plan.evidence) },
+        },
+      ],
+    });
+    const repeated = await f.b.receive(f.offer.wire);
+    expect(repeated.disposition).toBe("duplicate");
+    expect(repeated.outbound.find(({ kind }) => kind === "accept")?.wire).toEqual(accepted.wire);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
 });
 
 it("keeps the planned delivery of a replacement until its receipt arrives after restart", async () => {
