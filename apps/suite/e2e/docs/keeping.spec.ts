@@ -1,5 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra
 /** Where a document is kept, who can open it, and what happens when the pod says no. */
+import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 import { decodeRef, encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
@@ -29,6 +31,16 @@ async function refusable(page: Page) {
         const asked: typeof fetch = async (input, init) => {
           const method = init?.method ?? (input instanceof Request ? input.method : "GET");
           const url = input instanceof Request ? input.url : String(input);
+          if (
+            method === "PUT" &&
+            url.endsWith(".shortcut.ttl") &&
+            sessionStorage.getItem("hold-filing")
+          ) {
+            sessionStorage.removeItem("hold-filing");
+            await new Promise<void>((resolve) =>
+              window.addEventListener("keydown", () => resolve(), { once: true }),
+            );
+          }
           if (
             method === "PUT" &&
             url.includes("/assets/") &&
@@ -396,15 +408,85 @@ test("files a new document in the open Drive folder when leaving before the firs
   await expect(row(title)).toHaveCount(1);
 });
 
+test("keeps every word in the document while folder sharing becomes available", async ({
+  page,
+}, info) => {
+  await refusable(page);
+  await newInFolder(page);
+  await page.evaluate(() => sessionStorage.setItem("hold-filing", "1"));
+  const body = bodyOf(page);
+  const before = "Take the path";
+  const during = " along the river";
+  const after = " and over the bridge";
+  await page.keyboard.type(before);
+  const review = page.getByRole("button", { name: "Review sharing" });
+  // The next keystroke releases the first save, even on a fast device.
+  await page.waitForFunction(() => !sessionStorage.getItem("hold-filing"));
+  await expect(review).toHaveCount(0);
+  await Promise.all([page.keyboard.type(during, { delay: 60 }), expect(review).toBeVisible()]);
+  await page.keyboard.type(after);
+  await expect(body).toBeFocused();
+  await expect(body).toHaveText(before + during + after);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await saved(page);
+  const documentUrl = page.url();
+  await page.getByRole("link", { name: "Back to documents" }).click();
+  await expect(page).toHaveURL(/\/docs$/);
+  await expect(review).toBeVisible();
+  await expect(page.getByRole("status").filter({ has: review })).toContainText(
+    before + during + after,
+  );
+  await page.screenshot({ path: info.outputPath("docs-review-list.png") });
+  await page
+    .getByRole("button", {
+      name: (page.viewportSize()?.width ?? 1280) < 768 ? "More apps" : "Apps",
+      exact: true,
+    })
+    .filter({ visible: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Apps", exact: true })
+    .getByRole("link", { name: "Drive", exact: true })
+    .click();
+  await expect(page).toHaveURL(/\/drive(?:\/my)?\/?$/);
+  const offer = page.getByRole("dialog", { name: /^Share with .* who can open Lisbon\?$/ });
+  await expect(offer.getByText(before + during + after, { exact: true })).toBeVisible();
+  await offer.getByRole("button", { name: "Keep existing access" }).click();
+  await expect(offer).toBeHidden();
+  await page.goto(documentUrl);
+  await expect(body).toHaveText(before + during + after);
+});
+
 test("explains access when the document is added to a shared folder", async ({ page }, info) => {
   await newInFolder(page);
   await page.keyboard.insertText("Afternoon walks");
   await expect(page).toHaveURL(/\/docs\/d\//);
+  const review = page.getByRole("button", { name: "Review sharing" });
+  await expect(review).toBeVisible();
+  await expect(page.getByRole("status").filter({ has: review })).toContainText("Added to Lisbon");
+  await expect(review).toHaveAccessibleDescription("Added to Lisbon Access unchanged");
+  const checkSharing = async () => {
+    const { violations } = await new AxeBuilder({ page }).analyze();
+    expect(violations.map(({ id, nodes }) => [id, nodes.map(({ target }) => target)])).toEqual([]);
+  };
+  await checkSharing();
+  await page.screenshot({ path: info.outputPath("docs-review-sharing.png") });
+  // The outline can sit between the editor and the offer on a wide screen.
+  for (
+    let step = 0;
+    step < 4 && !(await review.evaluate((button) => button === document.activeElement));
+    step++
+  )
+    await page.keyboard.press("Shift+Tab");
+  await expect(review).toBeFocused();
+  await page.keyboard.press("Enter");
   const offer = page.getByRole("dialog", { name: /^Share with .* who can open Lisbon\?$/ });
   await expect(offer).toContainText("Added to Lisbon. People who can open the folder can see the");
-  await page.screenshot({ path: `e2e/screenshots/docs-in-folder-${info.project.name}.png` });
+  await checkSharing();
+  await page.screenshot({ path: info.outputPath("docs-in-folder.png"), animations: "disabled" });
   await offer.getByRole("button", { name: "Keep existing access" }).click();
   await expect(offer).toHaveCount(0);
+  await expect(bodyOf(page)).toBeFocused();
   await expect(bodyOf(page)).toContainText("Afternoon walks");
   await page.getByRole("button", { name: "Share", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Share Afternoon walks" });

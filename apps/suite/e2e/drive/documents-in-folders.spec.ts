@@ -163,6 +163,7 @@ test("Back during the first save still puts the document in the folder it came f
   });
   await expect.poll(() => page.evaluate(() => sessionStorage.filed)).toBe("1");
   await expect(page).toHaveURL(/\/docs$/);
+  await page.getByRole("button", { name: "Review sharing" }).click();
   await keepAccess(page, "Lisbon", "The Lisbon diary");
   await openFolder(page, "Lisbon");
   await expect(row(page, "The Lisbon diary")).toBeVisible();
@@ -184,6 +185,7 @@ test("a new document in a shared folder offers a choice and does not grant acces
   const body = page.getByRole("textbox", { name: "Document body", exact: true });
   await expect(body).toBeVisible({ timeout: 60_000 });
   await body.fill("The secret route");
+  await page.getByRole("button", { name: "Review sharing" }).click();
   // Closing the offer gives nobody access. Each person is chosen in Share.
   await keepAccess(page, "Harbour Map", "The secret route");
   await openFolder(page, "Harbour Map");

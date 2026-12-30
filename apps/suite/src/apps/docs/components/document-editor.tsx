@@ -42,6 +42,7 @@ import { chooseFiles } from "@/shell/pickers/pick";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
 import { RequestAccess } from "../../../shell/share/request-access";
 import { accessRequestProps } from "../../../shell/share/request-props";
+import { PlacementOffers } from "../../drive/components/placement-offers";
 import { plainFileHref } from "../../drive/lib/files/urls";
 import { addFootnote, editorActions, noteActions } from "../editor/actions";
 import { CLEAR_OF_BAR } from "../editor/bar-cover";
@@ -1194,6 +1195,16 @@ function HydratedEditor({
             <FindBar editor={editor} close={() => setFind(false)} inputRef={findRef} />
           )}
         </div>
+        <PlacementOffers
+          session={runtime.session}
+          notice={{
+            documentUrl: runtime.stored?.url,
+            documentTitle: runtime.stored?.data.title,
+            onReturn: () => {
+              if (editor) focusDocument(editor, { scrollIntoView: false });
+            },
+          }}
+        />
         <div className="docs-writing-area" inert={moving}>
           {outline && !history && (
             <aside className="docs-outline-pane" aria-label="Document outline pane">

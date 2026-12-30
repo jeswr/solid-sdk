@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { encodeRef } from "../../src/lib/refs";
 import { seedDemoSession } from "../demo-session";
@@ -227,6 +228,7 @@ test("opening a link to a new document cannot put its title in a shared folder",
   await page.getByRole("link", { name: "Back to documents" }).click();
   await expect(page.getByText(privateTitle, { exact: true }).first()).toBeVisible();
   await expect(offer(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Review sharing" })).toHaveCount(0);
   await page.goto(`/drive/f/${encodeRef(address)}`);
   await expect(row(page, "Map sketch.svg")).toBeVisible();
   await expect(row(page, privateTitle)).toHaveCount(0);
@@ -245,8 +247,14 @@ test("Back during the first Docs save keeps the folder and offers its people on 
   await body.fill(name);
   await page.getByRole("link", { name: "Back to documents" }).click();
   await expect(page).toHaveURL(/\/docs\/?$/);
+  const review = page.getByRole("button", { name: "Review sharing" });
+  await expect(page.getByRole("status").filter({ has: review })).toContainText(name, {
+    timeout: 30000,
+  });
+  await review.click();
   await expect(offer(page).getByText(name, { exact: true })).toBeVisible({ timeout: 30000 });
   await keepAccess(page);
+  await expect(page.getByRole("button", { name: "Refresh documents" })).toBeFocused();
   await page.goto("/drive/my");
   await row(page, folder).press("Enter");
   await expect(row(page, name)).toHaveCount(1);

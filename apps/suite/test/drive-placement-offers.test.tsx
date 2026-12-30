@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PlacementOffers } from "@/apps/drive/components/placement-offers";
@@ -114,6 +115,103 @@ async function show(
 }
 const button = (name: string) => screen.getByRole("button", { name }) as HTMLButtonElement;
 const click = (name: string) => fireEvent.click(button(name));
+
+it("keeps the editor usable while sharing is unavailable and lets the person try again", async () => {
+  vi.doMock("@/apps/drive/components/placement-dialog", () => {
+    throw new TypeError("Offline");
+  });
+  try {
+    await offerPlacement(session, folder, [first]);
+    render(
+      <>
+        <textarea />
+        <PlacementOffers session={session} notice={{}} />
+      </>,
+    );
+    const editor = screen.getByRole("textbox");
+    editor.focus();
+    await screen.findByRole("button", { name: "Try again" });
+    expect(document.activeElement).toBe(editor);
+    expect(currentPlacement(session)?.documents).toEqual([first]);
+  } finally {
+    vi.doUnmock("@/apps/drive/components/placement-dialog");
+  }
+  click("Try again");
+  await screen.findByRole("button", { name: "Review sharing" }, { timeout: 10000 });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(run).not.toHaveBeenCalled();
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("keeps typing in the editor and waits for a choice for each folder", async () => {
+  const view = render(
+    <>
+      <textarea />
+      <PlacementOffers session={session} notice={{ documentUrl: first.url }} />
+    </>,
+  );
+  const editor = screen.getByRole("textbox");
+  editor.focus();
+  void offerPlacement(session, folder, [first]);
+  await screen.findByRole("button", { name: "Review sharing" }, { timeout: 10000 });
+  expect(document.activeElement).toBe(editor);
+  expect(screen.getByRole("status").textContent).toContain("Access unchanged");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  await act(async () => {
+    void offerPlacement(session, folder, [second]);
+  });
+  click("Review sharing");
+  const dialog = await screen.findByRole("dialog", {}, { timeout: 10000 });
+  expect(dialog.textContent).toContain(first.name);
+  click("Keep existing access");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(screen.getByRole("status").textContent).toContain(second.name);
+  expect(button("Review sharing").getAttribute("aria-haspopup")).toBe("dialog");
+  view.unmount();
+  render(<PlacementOffers session={{ ...session }} />);
+  expect((await screen.findByRole("dialog")).textContent).toContain(second.name);
+  expect(run).not.toHaveBeenCalled();
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("identifies the document by its latest saved title when reviewing sharing later", async () => {
+  await offerPlacement(session, folder, [first]);
+  const documentTitle = "Budget for the year";
+  const view = render(
+    <PlacementOffers session={session} notice={{ documentUrl: first.url, documentTitle }} />,
+  );
+  await screen.findByRole("button", { name: "Review sharing" }, { timeout: 10000 });
+  view.rerender(
+    <PlacementOffers
+      session={session}
+      notice={{ documentUrl: second.url, documentTitle: second.name }}
+    />,
+  );
+  expect(screen.getByRole("status").textContent).toContain(documentTitle);
+  expect(currentPlacement(session)?.documents).toEqual([{ ...first, name: documentTitle }]);
+  view.unmount();
+  render(<PlacementOffers session={session} />);
+  expect((await screen.findByRole("dialog")).textContent).toContain(documentTitle);
+  expect(run).not.toHaveBeenCalled();
+  expect(tell).not.toHaveBeenCalled();
+});
+
+it("shows a pending choice only in its account and asks again on returning to the editor", async () => {
+  await offerPlacement(session, folder, [first]);
+  const view = render(<PlacementOffers session={session} notice={{}} />);
+  await screen.findByRole("button", { name: "Review sharing" }, { timeout: 10000 });
+  click("Review sharing");
+  await screen.findByRole("dialog");
+  view.rerender(<PlacementOffers session={{ ...session, webId: viewer }} notice={{}} />);
+  expect(screen.queryByRole("button", { name: "Review sharing" })).toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByText(first.name)).toBeNull();
+  view.rerender(<PlacementOffers session={{ ...session }} notice={{}} />);
+  expect(screen.getByRole("status").textContent).toContain(first.name);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(run).not.toHaveBeenCalled();
+  expect(tell).not.toHaveBeenCalled();
+});
 
 it("never offers a private folder or an empty batch and keeps another account's choices apart", async () => {
   load.mockResolvedValueOnce(snapshot(false));

@@ -81,6 +81,9 @@ Identity cannot authorize retirement after reload; restore must establish its gr
 The [Docs guide](src/apps/docs/README.md) describes live editing, the saved
 changes people see on servers without a relay, sharing for comments, page
 layout, footnotes and how pictures and new documents survive closing a tab.
+Starting a document in a shared Drive folder lets people there see its title.
+You can keep typing and choose **Review sharing** when you’re ready to decide
+who can open the document.
 
 ## Who can read an app's folder
 

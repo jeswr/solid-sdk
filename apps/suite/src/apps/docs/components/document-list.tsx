@@ -38,6 +38,7 @@ import { useOnline } from "@/shell/lib/use-online";
 import { useAppSearchItems } from "@/shell/search/search-context";
 import { OFFLINE_PAGE } from "@/shell/sync/offline-words";
 import { setDocumentTitle } from "../../../shell/lib/document-title";
+import { PlacementOffers } from "../../drive/components/placement-offers";
 import { type LocalDraft, listLocalDrafts } from "../editor/drafts";
 import { resumeListedPictures } from "../editor/pending-pictures";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
@@ -358,6 +359,7 @@ function AccountDocuments({ session }: { session: PodSession }) {
   );
   return (
     <AppFrame app="docs" flush sidebar={<DocsSidebar filter={filter} />}>
+      <PlacementOffers session={session} notice={{ onReturn: () => refreshRef.current?.focus() }} />
       <div className="docs-list" ref={listRef}>
         <div className="docs-list-heading">
           <div>

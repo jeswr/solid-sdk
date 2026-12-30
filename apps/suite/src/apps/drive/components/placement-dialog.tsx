@@ -1,4 +1,5 @@
 // AUTHORED-BY Codex GPT-6
+// AUTHORED-BY GPT-6.3 Astra
 "use client";
 
 import {
@@ -11,6 +12,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@jeswr/suite-ui";
+import { Folder } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import type { PodSession } from "@/lib/session/types";
 import { canTell } from "@/lib/shared/tell";
@@ -24,6 +26,7 @@ import {
   updatePlacement,
 } from "../state/placement-offers";
 import { sharePlacement } from "../state/share-placement";
+import type { PlacementNotice } from "./placement-offers";
 import { DocumentNames, DocumentScope } from "./share-folder";
 
 function MissedNotice({ offer }: { offer: Placement }) {
@@ -69,13 +72,52 @@ function MissedNotice({ offer }: { offer: Placement }) {
   );
 }
 
-export default function PlacementDialog({
-  offer,
-  session,
-}: {
+type Props = {
   offer: Placement;
   session: PodSession;
-}) {
+  notice: PlacementNotice | undefined;
+};
+
+// Keyed by the offer. Opening one question can never open the next one.
+export default function PlacementDialog(props: Props) {
+  const [opened, setOpened] = useState(false);
+  const description = useId();
+  const { notice, offer } = props;
+  if (!notice || opened) return <Question {...props} />;
+
+  const single = offer.documents.length === 1 ? offer.documents[0] : undefined;
+  const current = single && single.url === notice.documentUrl;
+  return (
+    <div className="flex items-center justify-center gap-3 bg-muted px-3 py-1 text-sm print:hidden">
+      <Folder aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
+      <p id={description} className="min-w-0 sm:flex sm:items-center sm:gap-2">
+        {!current && (
+          <bdi className="block truncate font-medium">
+            {single ? single.name : `${offer.documents.length} documents`}
+          </bdi>
+        )}
+        <span className="block truncate">
+          {offer.retry ? "Sharing in" : offer.moved ? "Moved to" : "Added to"}{" "}
+          <bdi>{nameOf(offer.folder)}</bdi>
+        </span>
+        {current && !offer.retry && (
+          <span className="shrink-0 text-muted-foreground">Access unchanged</span>
+        )}
+      </p>
+      <Button
+        className="max-sm:min-h-11"
+        variant="outline"
+        aria-haspopup="dialog"
+        aria-describedby={description}
+        onClick={() => setOpened(true)}
+      >
+        Review sharing
+      </Button>
+    </div>
+  );
+}
+
+function Question({ offer, session, notice }: Props) {
   const { documents, folder, busy, audience, retry, missed } = offer;
   const displayName = useShareNames(session, audience?.people.map((p) => p.webId) ?? []);
   const id = useId();
@@ -114,7 +156,15 @@ export default function PlacementDialog({
         if (!open) closePlacement(offer);
       }}
     >
-      <DialogContent className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]">
+      <DialogContent
+        className="max-h-[90dvh] overflow-y-auto [overflow-wrap:anywhere]"
+        onCloseAutoFocus={(event) => {
+          if (notice?.onReturn) {
+            event.preventDefault();
+            notice.onReturn();
+          }
+        }}
+      >
         <DialogHeader>
           <div className="mx-9 sm:ml-0">
             <DialogTitle>{retry ? "Document sharing" : title}</DialogTitle>

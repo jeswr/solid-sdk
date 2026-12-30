@@ -95,8 +95,13 @@ can list its IndexedDB databases. The draft can also be resumed from Docs.
 The original account, storage and chosen folder have to match. A draft stays
 with its original pod even when the same WebID uses more than one. Older
 drafts retain their device keys and any address already reserved. A folder entry
-points to the document and changes no permissions. In a shared folder a
-message explains that the people who see the link may still need access.
+points to the document and changes no permissions.
+
+When you start a document in a shared folder, keep typing as it saves.
+Choose **Review sharing** above the page or in the document list to see who
+can open the folder. You can keep existing access or choose who to share
+with and whether to notify them. If you leave the question for later,
+Drive can also show it in the same tab.
 
 After inserting a picture, press Tab to reach its description or carry on writing.
 Enter saves a description and Escape goes back. For documents with a stable

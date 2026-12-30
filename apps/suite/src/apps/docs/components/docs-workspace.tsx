@@ -10,7 +10,6 @@ import { lazyEditor } from "@/components/lazy-editor";
 import { decodeRef } from "@/lib/refs";
 import { useRoutePathname } from "@/lib/route-params";
 import { usePodSessionState } from "@/lib/session/pod-session";
-import { PlacementOffers } from "../../drive/components/placement-offers";
 import { DocsError, DocumentSkeleton } from "./common";
 import { DocumentList } from "./document-list";
 
@@ -65,7 +64,6 @@ export function DocsWorkspace() {
   return (
     <TooltipProvider>
       <Toaster />
-      <PlacementOffers session={state.session} />
       {pathname === "/docs" ? (
         <DocumentList session={state.session} />
       ) : (
