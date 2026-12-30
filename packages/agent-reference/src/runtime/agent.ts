@@ -19293,6 +19293,7 @@ export class AgentRuntime {
       ...(mimeDigest === undefined ? {} : { mimeDigest }),
       attempts: prior?.attempts ?? 0,
       createdAt: prior?.createdAt ?? at,
+      ...(prior?.unsent ? { unsent: prior.unsent } : {}),
       ...(prior?.providerRef ? { providerRef: prior.providerRef } : {}),
       ...(prior?.conversation ? { conversation: prior.conversation } : {}),
       ...(prior?.expiresAt ? { expiresAt: prior.expiresAt } : {}),
@@ -19761,7 +19762,6 @@ export class AgentRuntime {
         { number: attempt, resend },
         reason === "stopped-by-principal" ? "Stopped before calling the provider." : detail,
         due,
-        reason,
       );
       if (checked.answered) {
         delete this.state.domain[`_agreementDue:${req.messageId}`];
@@ -19951,8 +19951,6 @@ export class AgentRuntime {
     detail: string,
     /** The due mark when the attempt began. A timeout has removed it since. */
     began?: RuntimeState["domain"][string],
-    /** An attempt that ended because an adapter is away does not count. */
-    reason?: TransmissionRefusal,
   ): void {
     const prior = this.state.transmissions[req.messageId];
     if (
@@ -19967,7 +19965,7 @@ export class AgentRuntime {
     const open = due && this.interruptedSends.has(req.messageId) ? "attempting" : "uncertain";
     this.noteTransmission(req, attempt.resend ? open : "not-sent", {
       detail,
-      ...(reason === "unsupported-configuration" && { attempts: attempt.number - 1 }),
+      unsent: (prior.unsent ?? 0) + 1,
     });
     // This attempt sent nothing. The reason for the refusal decides whether the message stays due.
     if (due && this.state.outbox[req.messageId])
@@ -20091,7 +20089,8 @@ export class AgentRuntime {
         refusal.statusRule ? `${refusal.reason}: ${refusal.detail}` : refusal.detail,
       ];
     }
-    const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
+    const record = this.state.transmissions[req.messageId];
+    const attempts = (record?.attempts ?? 0) - (record?.unsent ?? 0);
     // The peer needs a commitment however often it was tried before.
     if (attempts >= maxAttempts && !this.repeatedCommitment(message))
       return ["attempt-limit", `${attempts} provider attempts already made`];
@@ -23899,18 +23898,19 @@ export class AgentRuntime {
       approvalsMatch = () => {
         const ids = counted();
         let same = true;
+        let reported = false;
         for (const answer of approvals) {
           const { id, releaseBinding } = answer;
           // No rule counts a named answer without a count, so its evidence decides nothing.
           const relied = answer === ownerApproval || ids?.has(id);
           if ((ids && !relied) || checked.has(answer)) continue;
-          if (
-            !releaseBinding ||
-            !checkApprovalRelease({
+          const matches =
+            !!releaseBinding &&
+            checkApprovalRelease({
               ...release,
               ...(!relied && { evidence: false as const }),
               // The gate stops the document once, also when several answers differ.
-              ...(!same && { sink: undefined }),
+              ...(reported && { sink: undefined }),
               binding: releaseBinding,
               ...(opts.approvalIntent &&
                 answer === ownerApproval && {
@@ -23925,9 +23925,9 @@ export class AgentRuntime {
                     opts.resume?.id,
                   ),
                 }),
-            }) ||
-            (message.kind === "accept" && !terms)
-          ) {
+            });
+          if (releaseBinding && !matches) reported = true;
+          if (!matches || (message.kind === "accept" && !terms)) {
             // An answer for another document counts no more, so that the next request asks again.
             if (relied && !opts.again)
               this.state.refusedApprovals = {

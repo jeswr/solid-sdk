@@ -1440,6 +1440,11 @@ it.each([
       },
     );
     expect(send).toHaveBeenCalledOnce();
+    // Each attempt has its own number. One that reached no provider does not count for the limit.
+    const [record] = f.b.transmissions().filter(({ messageId }) => messageId === delivery.id);
+    expect([record?.attempts, record?.unsent]).toEqual(
+      when === "after preflight" ? [2, 1] : [1, undefined],
+    );
     expect(listed(f.b)).toEqual([]);
   } finally {
     adapter.missing = undefined;

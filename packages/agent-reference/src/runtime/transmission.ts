@@ -74,7 +74,10 @@ export interface TransmissionRecord {
   /** Digest of the exact MIME submitted to Gmail. Absent on pre-digest attempts. */
   readonly mimeDigest?: string;
   readonly status: TransmissionStatus;
+  /** The number of the latest attempt. It is never given twice. */
   readonly attempts: number;
+  /** How many of these attempts ended before the provider call. The limit leaves them out. */
+  readonly unsent?: number;
   readonly providerRef?: string;
   readonly detail?: string;
   readonly createdAt: string;
