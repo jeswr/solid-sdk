@@ -282,7 +282,9 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   same signed bytes again in two cases only: the process stopped in the middle of the send,
   or the protocol asks for the repeat (an acceptance without its final answer, until its
   agreement ends by its own terms, and that answer when the acceptance comes again). The
-  receiving agent drops a second copy. A JSON-RPC error in place of a result is an uncertain send.
+  receiving agent drops a second copy. A JSON-RPC error in place of a result is an uncertain send,
+  also when its HTTP status is not 2xx. Only an invalid request, an unknown method or invalid
+  parameters (-32600, -32601 and -32602) mean that the peer did not take the message.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
   verified record shows what became of a message, for example after the record was pruned.
   An outcome that was read from them before stays as it is. `unknown` with `interrupted` means

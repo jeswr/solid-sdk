@@ -76,6 +76,21 @@ export function endpointOf(value: string): URL {
 const maxReply = 8 * 1024 * 1024;
 type Exchange = (endpoint: URL, request: HttpExchange) => Promise<HttpExchange>;
 
+/**
+ * The JSON-RPC errors that say that the call itself was not accepted: an invalid request, an
+ * unknown method and invalid parameters. After any other error the message may have arrived.
+ */
+const notTaken: ReadonlySet<unknown> = new Set([-32600, -32601, -32602]);
+
+/** The error in an answer to our call. An answer without a result counts as one. */
+function answerError(answer: unknown): { taken: boolean } | undefined {
+  if (!object(answer)) return undefined;
+  const { error, result } = answer;
+  if (result !== undefined && (error ?? undefined) === undefined) return undefined;
+  return { taken: result !== undefined || !object(error) || !notTaken.has(error.code) };
+}
+
+/** `ok` is whether the HTTP status says that the exchange went well. */
 async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: () => void) {
   const guardedFetch = createNodeGuardedFetch({
     maxBytes: maxReply,
@@ -89,8 +104,7 @@ async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: ()
     body: Buffer.from(request.body),
     redirect: "error",
   });
-  if (!response.ok || !response.body) {
-    await response.body?.cancel();
+  if (!response.body) {
     throw new Error("Peer did not return a JSON response");
   }
   const headers: Record<string, string> = {};
@@ -98,11 +112,10 @@ async function exchangeHttp(endpoint: URL, request: HttpExchange, lastCheck?: ()
     const value = response.headers.get(name);
     if (value !== null) headers[name] = value;
   }
+  const body = new Uint8Array(await response.arrayBuffer());
   return {
-    method: request.method,
-    path: request.path,
-    headers,
-    body: new Uint8Array(await response.arrayBuffer()),
+    ok: response.ok,
+    frame: { method: request.method, path: request.path, headers, body },
   };
 }
 
@@ -134,14 +147,17 @@ export function peerCarriage(
     lastCheck?: () => void,
   ): Promise<HttpExchange> {
     let reply: HttpExchange;
+    let ok = true;
     if (exchange) {
       lastCheck?.();
       reply = await exchange(endpoint, frame);
-    } else reply = await exchangeHttp(endpoint, frame, lastCheck);
+    } else ({ frame: reply, ok } = await exchangeHttp(endpoint, frame, lastCheck));
     if (reply.body.length > maxReply) throw new Error("Peer response exceeds limit");
     const result = envelopeJson(reply.body);
     if (!object(result) || result.jsonrpc !== "2.0" || result.id !== id)
       throw new Error("Peer response does not correlate to the request");
+    // A peer can give its error with an HTTP status that says so. Anything else needs a good one.
+    if (!ok && !answerError(result)) throw new Error("Peer did not return a JSON response");
     return reply;
   }
 
@@ -202,14 +218,11 @@ export function peerCarriage(
               : a2aRequest(bytes, id, path);
           const reply = await request(frame, id, lastCheck);
           // An error at this level does not show that the peer's agent got the message.
-          const answer = envelopeJson(reply.body);
-          if (
-            object(answer) &&
-            (answer.result === undefined || (answer.error ?? undefined) !== undefined)
-          ) {
+          const error = answerError(envelopeJson(reply.body));
+          if (error) {
             failed = true;
-            // Under version 0.1 the engine's record of the send stays as it always was.
-            if (holds) throw new Error("Peer returned an error");
+            if (error.taken) throw new Error("Peer returned an error");
+            return { outcome: "rejected", detail: "The peer did not take the message." };
           }
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.

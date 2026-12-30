@@ -96,3 +96,47 @@ it("fences the default HTTP exchange after DNS and before transport dispatch", a
   expect(lastCheck).toHaveBeenCalledOnce();
   expect(transport.fetch).not.toHaveBeenCalled();
 });
+
+it.each([
+  ["an error for an unknown method", 404, { error: { code: -32601, message: "no" } }, "rejected"],
+  ["another error", 500, { error: { code: -32603, message: "no" } }, "thrown"],
+  ["an error for another request", 404, { id: "other", error: { code: -32601 } }, "thrown"],
+  ["a result", 500, { result: {} }, "thrown"],
+])("reads %s in an HTTP answer that is not 2xx", async (_name, status, answer, expected) => {
+  const endpoint = "https://peer.example/a2a";
+  const out = {
+    id: "urn:message:refused",
+    toActor: "urn:agent:peer",
+    endpoints: [endpoint],
+    message: {},
+    wire: { format: "awp-unsigned-json/0.1", payload: "{}" },
+  } as unknown as OutboundMessage;
+  let outcome: string | undefined;
+  const rt = {
+    holdsForAgreementUnder: () => false,
+    principalControl: () => ({ stopped: false }),
+    transmit: async (_req: unknown, io: TransmissionIo) => {
+      outcome = await io
+        .send(out, () => {})
+        .then(
+          (sent) => sent.outcome,
+          () => "thrown",
+        );
+      return { status: "uncertain" };
+    },
+  } as unknown as AgentRuntime;
+  transport.fetch.mockImplementationOnce(
+    async () =>
+      new Response(JSON.stringify({ jsonrpc: "2.0", id: out.id, ...answer }), {
+        status,
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
+  const carried = await peerCarriage({ kind: "a2a", actor: out.toActor as string, endpoint })(
+    rt,
+    out,
+  ).catch(() => "thrown");
+  expect(outcome).toBe(expected);
+  // Only an error that the peer gave to this request is an answer to it.
+  expect(carried).toBe("error" in answer && !("id" in answer) ? "uncertain" : "thrown");
+});
