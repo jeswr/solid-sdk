@@ -56,7 +56,8 @@ An area declares its own terms in its own folder.
 A clause that says which verdict or reason a check gives has that part as an `ans:CheckRule` in
 `formal/rules/<document>.ttl`, written by hand, and links to it with `ans:formalisedBy`. The rules of
 documents 01 and 06 name their clauses themselves, with `ans:clause`, because the clauses of those two
-are in the older `formal/answerable-clauses.ttl`. A condition that needs facts a trace does not carry stands in the rule's comment. The part
+are in the older `formal/answerable-clauses.ttl`. A rule that stands outside the numbered clauses
+copies its sentence with `ans:quotes`, and the part checks that a document still says it. A condition that needs facts a trace does not carry stands in the rule's comment. The part
 [`rules`](src/parts/rules.ts) refuses a rule that no clause links to, and a rule that gives a reason
 code none of its clauses prints. It lists the codes that stand only in the text.
 

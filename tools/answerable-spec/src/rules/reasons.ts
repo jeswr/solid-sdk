@@ -35,9 +35,10 @@ function reasonsOf(data: Store, lists: ReturnType<Store["extractLists"]>, rule: 
  * clause linked to it prints, is a finding. A case of a rule counts as linked to the clauses of
  * that rule. The link stands on the clause (ans:formalisedBy) or on the rule (ans:clause). A code
  * that a clause prints and no rule linked to it gives is only listed, because that part of the
- * clause may be prose still.
+ * clause may be prose still. A rule that no numbered clause states quotes its sentence (ans:quotes)
+ * from `prose`, the text of the documents with one space for each break.
  */
-export function compareReasons(data: Store, rules: readonly string[]) {
+export function compareReasons(data: Store, rules: readonly string[], prose: string) {
   const lists = data.extractLists();
   const known = new Set(
     SCHEMES.flatMap((scheme) => data.getSubjects(`${SKOS}inScheme`, scheme, null)).flatMap((code) =>
@@ -64,15 +65,27 @@ export function compareReasons(data: Store, rules: readonly string[]) {
       }
   }
   const findings: Finding[] = [];
+  for (const rule of rules)
+    for (const quote of values(data, rule, `${ANS}quotes`)) {
+      if (!prose.includes(quote))
+        findings.push({ where: rule, what: `quotes "${quote}", which no document says` });
+      texts.set(rule, [...(texts.get(rule) ?? []), quote]);
+    }
   for (const rule of rules) {
     const clauses = texts.get(rule);
     if (!clauses) {
-      findings.push({ where: rule, what: "no clause is linked to this rule" });
+      findings.push({
+        where: rule,
+        what: "no clause is linked to this rule",
+      });
       continue;
     }
     for (const code of reasonsOf(data, lists, rule))
       if (!clauses.some((text) => text.includes(`\`${code}\``)))
-        findings.push({ where: rule, what: `gives ${code}, which no clause linked to it prints` });
+        findings.push({
+          where: rule,
+          what: `gives ${code}, which no clause linked to it and no sentence it quotes prints`,
+        });
   }
   return { findings, printed, open };
 }

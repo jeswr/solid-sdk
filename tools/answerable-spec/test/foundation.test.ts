@@ -4,6 +4,7 @@ import { openContext } from "../src/context.ts";
 import { FORMAL, SPECS, VOCAB } from "../src/names.ts";
 import foundation from "../src/parts/foundation.ts";
 import rules from "../src/parts/rules.ts";
+import terms from "../src/parts/terms.ts";
 import { inspect } from "../src/run.ts";
 
 const OVERVIEW = `${SPECS}/00-overview.md`;
@@ -68,7 +69,20 @@ describe("a rule that names its clause itself", () => {
 
   it("is refused without the clause", async () => {
     expect(await faults(rules, RULES, "ans:clause c:CORE-IN-19;", "")).toEqual([
-      expect.stringContaining("unknown-sender-asked no clause is linked to this rule"),
+      expect.stringContaining(
+        "unknown-sender-asked no clause is linked to this rule",
+      ),
+    ]);
+  });
+
+  it("is refused when the sentence it quotes has changed", async () => {
+    const found = await faults(rules, CORE, "It does not fall back to", "It never falls back to");
+    expect(found).toEqual([expect.stringContaining("unsupported-kind quotes")]);
+  });
+
+  it("is refused with an outcome that no list has", async () => {
+    expect(await faults(terms, RULES, "ans:outcome o:refuse", "ans:outcome o:step-up")).toEqual([
+      expect.stringContaining("gate-outcome/step-up, which no graph describes"),
     ]);
   });
 });
