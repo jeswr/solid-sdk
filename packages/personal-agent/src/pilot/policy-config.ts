@@ -109,7 +109,9 @@ export function probeSparqBinary(
   if (
     undecided.effect !== "indeterminate" ||
     undecided.evaluator !== permit.evaluator ||
-    !/^unresolved \([^)]*missing-context: [^,)]*purpose\b/.test(undecided.reason)
+    !/^unresolved \(missing-context: (http:\/\/www\.w3\.org\/ns\/odrl\/2\/)?purpose\)/.test(
+      undecided.reason,
+    )
   )
     return {
       ok: false,

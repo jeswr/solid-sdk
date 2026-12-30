@@ -231,14 +231,14 @@ export function verdictFromResponse(
  * (`cargo build -p sparq-policy --features json-cli --bin sparq-policy-decide`).
  */
 export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number }): PolicyEngine {
-  const { binary, timeoutMs } = options;
+  const { binary } = options;
   const label = basename(binary);
   return {
     id: `sparq-policy decide() via ${SPARQ_DECIDE_API} (${label})`,
     evaluate(policy, request) {
       const screened = screenPolicy(policy, request);
       if ("verdict" in screened) return screened.verdict;
-      return askSparqPolicy({ binary, timeoutMs }, screened.policy, request);
+      return askSparqPolicy({ ...options, binary }, screened.policy, request);
     },
   };
 }

@@ -249,10 +249,23 @@ it("judges a later message by the offer's mandate after a stop before the offer 
   }
 });
 
-it("keeps no mandate from an offer that is rejected after the gate admitted it", async () => {
+it.each([
+  "the operation fails",
+  "the answer cannot be recorded",
+])("keeps no mandate from an offer that is rejected after the gate admitted it: %s", async (cause) => {
   const f = await controlsFixture();
+  let down = false;
   const intent = (ctx: HandlerContext) => required(f.handler.intentForInvoke?.(ctx, {}));
   const runtime = await f.make({
+    gates: {
+      sink: f.trace.sink("receiver"),
+      recordMirror: {
+        flush: async () => {
+          if (down) throw new Error("mirror unavailable");
+          return true;
+        },
+      },
+    },
     handlers: [
       {
         ...f.handler,
@@ -260,8 +273,9 @@ it("keeps no mandate from an offer that is rejected after the gate admitted it",
         requiresRepresentation: true,
         intentForProposal: intent,
         onProposal: (ctx) => {
-          ctx.record({ type: "implementation-statement" });
-          return { type: "none" };
+          if (cause === "the operation fails") ctx.record({ type: "implementation-statement" });
+          down = true;
+          return { type: "accept", intent: intent(ctx) };
         },
       },
     ],

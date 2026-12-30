@@ -9938,6 +9938,8 @@ export class AgentRuntime {
         : result;
     } catch (error) {
       this.admission = undefined;
+      if (error instanceof RejectError || error instanceof MessageReleaseError)
+        this.dropKeptPresentation();
       if (error instanceof RejectError) {
         // (set inside receiveInner; widened because TS cannot see that mutation)
         const current = this.current as { id: Iri; kid?: string } | undefined;
@@ -9946,7 +9948,6 @@ export class AgentRuntime {
           // A redelivery of a message rejected mid-dispatch stays rejected (no reprocessing).
           this.state.seen[current.id] = { ...seen, disposition: "rejected" };
         }
-        this.dropKeptPresentation();
         this.persist();
         return this.result("rejected", {
           reason: error.reason,
