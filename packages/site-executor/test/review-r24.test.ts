@@ -4,7 +4,12 @@
 import type { Extraction, Operation, Parameter, SiteModel } from "@jeswr/site-model";
 import { parseActionRequest } from "@jeswr/site-model";
 import { describe, expect, it, vi } from "vitest";
-import { type Cookie, InMemorySessions } from "../src/cookies.js";
+import {
+  type Cookie,
+  InMemorySessions,
+  type SessionBundle,
+  type SessionProvider,
+} from "../src/cookies.js";
 import { effectChangesMatch } from "../src/effect-verification.js";
 import { createExecutor, type ExecutorOptions } from "../src/executor.js";
 import { extract } from "../src/extract.js";
@@ -147,6 +152,74 @@ describe("the session of a request", () => {
     expect(run.questions).toBeLessThanOrEqual(3);
     expect(run.sent).toEqual([]);
   });
+});
+
+it("compares the session headers as they are sent", async () => {
+  let headers = { "X-Account": "a, b", "x-account": "c" };
+  const sessions: SessionProvider = {
+    get: async (): Promise<SessionBundle> => ({ cookies: [], headers }),
+    update: async () => undefined,
+  };
+  const gate = createApprovalGate();
+  const sent: (string | null)[] = [];
+  const executor = createExecutor({
+    model: model([post]),
+    sessions,
+    gate,
+    fetch: async (_url, init) => {
+      sent.push(new Headers(init?.headers).get("x-account"));
+      return new Response(null, { status: 204 });
+    },
+  });
+  const request = action(post.actionType);
+  const approve = async (id = "") => {
+    gate.approve(id);
+    return executor.execute(request, { approvalId: id });
+  };
+  const first = await executor.execute(request);
+  headers = { "X-Account": "a", "x-account": "b, c" };
+  const second = await approve(first.approval?.id);
+  expect(second.status).toBe("needs-approval");
+  expect(sent).toEqual([]);
+  expect((await approve(second.approval?.id)).status).toBe("done");
+  expect(sent).toEqual(["b, c"]);
+});
+
+it("redacts in a later run what a sign-in set", async () => {
+  const enter: Operation = { ...post, id: "urn:login", actionType: ENTER, inputs: [] };
+  const view: Operation = {
+    ...post,
+    id: "urn:view",
+    label: "View account",
+    actionType: `${S}ViewAction`,
+    effect: "read",
+    inputs: [],
+    request: { method: "GET", urlTemplate: `${O}/account` },
+    extraction: {
+      format: "json",
+      itemType: `${S}Person`,
+      fields: [{ property: `${S}name`, path: "/name" }],
+    },
+  };
+  const executor = createExecutor({
+    model: model([enter, view], {
+      login: [{ method: "password", operation: enter.id, sessionCookies: [] }],
+    }),
+    sessions: new InMemorySessions(),
+    gate: allow,
+    fetch: async (_url, init) =>
+      init?.method === "POST"
+        ? new Response(null, {
+            status: 204,
+            headers: { "set-cookie": "who=k7m2q; Path=/; Secure" },
+          })
+        : Response.json({ name: "Example k7m2q" }),
+  });
+  expect((await executor.execute(action(ENTER))).status).toBe("done");
+  const read = await executor.execute(action(view.actionType));
+  expect(read.status, read.error).toBe("done");
+  expect(read.observations[0]?.turtle).toContain("Example");
+  expect(read.observations[0]?.turtle).not.toContain("k7m2q");
 });
 
 describe("a write that needs a sign-in", () => {
@@ -294,6 +367,16 @@ describe("a checked update", () => {
     ["goes to a plain page", redirect("/welcome"), "completed"],
     ["states a failure", redirect("/welcome", { success: false }), "uncertain"],
     [
+      "shows a failure",
+      () =>
+        new Response('<p class="error">Not saved</p>', {
+          status: 302,
+          headers: { location: "/welcome", "content-type": "text/html" },
+        }),
+      "uncertain",
+    ],
+    ["names a learned page", redirect("/welcome", { redirect: "/portal?view=entry" }), "uncertain"],
+    [
       "goes to a learned sign-in page with this address",
       redirect("/portal?view=entry&o=%2Fproducts%2Fupdate"),
       "uncertain",
@@ -322,6 +405,10 @@ it.each<[object, boolean]>([
   [{ expired: true, login: "login" }, true],
   [{ expired: true, login: "example" }, false],
   [{ expired: true, message: "Please sign in again" }, true],
+  [{ expired: true, message: "Your session has expired" }, true],
+  [{ expired: true, message: "The training session is full" }, false],
+  [{ data: { notice: { expired: true, loginUrl: "login" } } }, true],
+  [{ data: { items: [{ expired: true, loginUrl: "login" }] } }, false],
   [{ error: { expired: true, loginUrl: "login" } }, true],
   [{ expired: false, loginUrl: "login" }, false],
   [{ data: { message: "Your session has expired", loginUrl: "/login" } }, true],
@@ -335,6 +422,9 @@ it.each<[string, boolean]>([
   ["/items/42", false],
   ["/plugins/3?next=/login", false],
   ["/authors/7", false],
+  ["/auth/profile", false],
+  ["/account/login-history", false],
+  ["/customer_login/", true],
   ["login", true],
   ["/account/sign-in?next=/items", true],
   ["/index.php?route=account/login", true],
@@ -354,6 +444,9 @@ it.each<[string, string, string, string | undefined, boolean]>([
   ["9", "10.0", "10", `${X}integer`, true],
   ["0", "10", "010", undefined, false],
   ["0", "010", "010", undefined, true],
+  ["1.0000000000000001", "1e0", "1e0", `${X}double`, false],
+  ["1.00000001", "1", "1", `${X}float`, false],
+  ["1.00000001", "1", "1", `${X}double`, true],
 ])("compares a fixed value by its type: %s, %s, %s (%s)", (before, after, value, type, shown) => {
   const snapshot = (text: string) => ({ values: new Map([[`${S}position`, [text]]]) });
   expect(
@@ -402,6 +495,69 @@ it("takes a created item only from what the page shows", async () => {
   expect(await check(`<main>${link}<template>${name}</template></main>`)).toBe(false);
   expect(await check(`<main>${link}<div hidden>${name}</div></main>`)).toBe(false);
   expect(await check(`<main><div hidden>${link}</div>${name}</main>`)).toBe(false);
+  const title = {
+    ...extraction.fields[1],
+    property: `${S}name`,
+    path: "input",
+    attribute: "value",
+  };
+  extraction.fields = [...extraction.fields.slice(0, 1), title];
+  const control = (type: string) =>
+    `<main>${link}<input type="${type}" value="Example lamp"></main>`;
+  expect(await check(control("text"))).toBe(true);
+  expect(await check(control("HIDDEN"))).toBe(false);
+});
+
+it("leaves a text with a private address out of the observation", async () => {
+  const shown = async (text: string) => {
+    const fields = [{ property: `${S}name`, path: "/name" }];
+    const { turtle } = await extract(
+      { format: "json", itemType: `${S}Product`, fields },
+      JSON.stringify({ name: text }),
+      { baseUrl: O, redact: (value) => value },
+    );
+    return turtle.includes("fixture-key");
+  };
+  for (const text of [
+    "See https://user:fixture-key@shop.test/files",
+    "See https:\\\\fixture-key@shop.test",
+    "See https:/\t/user:fixture-key@shop.test",
+    "See /files?\tkey=fixture-key",
+  ])
+    expect(await shown(text), text).toBe(false);
+  for (const text of [
+    "Mail fixture-key@shop.test",
+    "By https://shop.test/@fixture-key",
+    "Really? fixture-key",
+  ])
+    expect(await shown(text), text).toBe(true);
+});
+
+it("reads an instruction to go on only from the answer itself", async () => {
+  const view: Operation = {
+    ...post,
+    id: "urn:view",
+    label: "View account",
+    actionType: `${S}ViewAction`,
+    effect: "read",
+    session: "signed-in",
+    inputs: [],
+    request: { method: "GET", urlTemplate: `${O}/account` },
+  };
+  const run = async (body: object) => {
+    const sessions = new InMemorySessions();
+    sessions.set(O, undefined, { cookies: [cookie("sid", "one")] });
+    const executor = createExecutor({
+      model: model([view]),
+      sessions,
+      gate: allow,
+      fetch: async () => Response.json(body),
+    });
+    return (await executor.execute(action(view.actionType))).status;
+  };
+  expect(await run({ author: { redirect: "/account/login" } })).toBe("done");
+  expect(await run({ redirect: "/auth/profile" })).toBe("done");
+  expect(await run({ data: { redirect: "/account/login" } })).toBe("error");
 });
 
 it("leaves an address with credentials or an unusual query out of the observation", async () => {

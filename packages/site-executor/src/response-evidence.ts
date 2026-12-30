@@ -75,40 +75,50 @@ export function jsonRootFailure(doc: unknown): boolean {
   return rootScalars(doc).some(authenticationDiscriminator);
 }
 
-const SIGN_IN_ADDRESS =
-  /(?:^|[^a-z])(?:(?:log|sign)[-_]?[io]n|sso|oauth2?|saml2?|openid|auth|authenticate|authentication)(?![a-z])/i;
-const SIGN_IN_WORD = /(?:Log|Sign)(?:In|On|in|on)(?![a-z])/;
-const PAGE_PARAMETER = /[?&](?:route|page|action|view|do|mode|controller|r|p|q)=([^&#]*)/gi;
+const SIGN_IN_PART =
+  /(?:^|[^a-z])(?:(?:log|sign)[-_]?[io]n|sso|oauth2?|saml2?|openid|auth|authenticate|authentication|authorize)(?:[-_]?(?:form|page|check|required))?$/i;
+const SIGN_IN_WORD = /(?:Log|Sign)(?:In|On|in|on)(?:Form|Page)?$/;
+const SIGN_IN_HOST = /^(?:(?:log|sign)-?[io]n|sso|auth)\./i;
+const PAGE_PARAMETER = /^(?:route|page|action|view|do|mode|controller|r|p|q)$/i;
 
-/** Whether an address, relative or not, names a sign-in page. Its way back says nothing. */
-function namesSignIn(address: unknown): boolean {
+/**
+ * Whether an address names a sign-in page: with the last part of its path, or of the page that its
+ * query or fragment asks for, or with another host. Any other part, such as the way back, says
+ * nothing.
+ */
+function namesSignIn(address: unknown, base = "https://site.invalid/"): boolean {
   if (typeof address !== "string" || !/^\S+$/.test(address)) return false;
-  const [path = "", ...rest] = address.split("?");
-  const hash = address.split("#").slice(1).join("#").split("?")[0] ?? "";
-  const pages = [...`?${rest.join("?")}`.matchAll(PAGE_PARAMETER)].map((m) => m[1] ?? "");
-  return [path, hash, ...pages].some(
-    (part) => SIGN_IN_ADDRESS.test(part) || SIGN_IN_WORD.test(part),
+  let url: URL;
+  try {
+    url = new URL(address, base);
+  } catch {
+    return false;
+  }
+  if (url.host !== new URL(base).host && SIGN_IN_HOST.test(url.host)) return true;
+  const pages = [...url.searchParams].flatMap(([name, page]) =>
+    PAGE_PARAMETER.test(name) ? [page] : [],
   );
+  return [url.pathname, url.hash.slice(1), ...pages].some((page) => {
+    const part =
+      page
+        .replace(/[?;].*$/s, "")
+        .split("/")
+        .filter(Boolean)
+        .at(-1) ?? "";
+    const name = part.replace(/\.[a-z]{2,5}$/i, "");
+    return SIGN_IN_PART.test(name) || SIGN_IN_WORD.test(name);
+  });
 }
 
 const REDIRECT_MEMBER = /^(?:ajax_?)?redirect(?:_?(?:ur[il]|to))?$/i;
 
-/** The addresses that a JSON answer tells the page to go to. The rows of a list tell nothing. */
-export function jsonRedirects(body: string): string[] {
-  const found: string[] = [];
-  const walk = (value: unknown): void => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return;
-    for (const [key, member] of Object.entries(value))
-      if (REDIRECT_MEMBER.test(key) && typeof member === "string" && member) found.push(member);
-      else walk(member);
-  };
-  try {
-    walk(JSON.parse(body));
-  } catch {
-    /* no JSON, no instruction */
-  }
-  return found;
-}
+/** The addresses that a JSON answer tells the page to go to. An item in it tells nothing. */
+const jsonRedirects = (envelope: readonly EnvelopePart[]): string[] =>
+  envelope.flatMap(({ value }) =>
+    Object.entries(value).flatMap(([key, to]) =>
+      REDIRECT_MEMBER.test(key) && typeof to === "string" && to ? [to] : [],
+    ),
+  );
 
 export function jsonFailure(value: unknown): boolean {
   return (
@@ -178,14 +188,16 @@ const offersSignIn = (value: object): boolean =>
 
 /**
  * Plain `expired` can describe the item. It says that the session ended only when the same object
- * names a sign-in address, or has a notice about signing in or the session.
+ * names a sign-in address, or has a notice about signing in or that this session ended.
  */
 const saysExpired = (value: object): boolean =>
   Object.entries(value).some(([key, flag]) => keyName(key) === "expired" && truthy(flag)) &&
   (offersSignIn(value) ||
     Object.entries(value).some(
       ([key, text]) =>
-        NOTICE_KEY.test(keyName(key)) && typeof text === "string" && SIGN_IN_NOTICE.test(text),
+        NOTICE_KEY.test(keyName(key)) &&
+        typeof text === "string" &&
+        (SIGN_IN_NOTICE.test(text) || saysSessionEnded(text)),
     ));
 
 interface JsonAnswer {
@@ -214,11 +226,8 @@ export function flaggedEnvelope(answer: JsonAnswer): (readonly [string, unknown]
     )
   )
     return entries;
-  const nested = Object.values(doc).find(
-    (member) =>
-      !!member && typeof member === "object" && !Array.isArray(member) && saysExpired(member),
-  );
-  return nested && members(nested);
+  const nested = envelopeOf(doc).find(({ value }) => saysExpired(value));
+  return nested && members(nested.value);
 }
 
 /**
@@ -230,9 +239,31 @@ const SESSION_END_NOTICE =
 const NOTICE_KEY =
   /^(?:message|msg|notice|detail|details|reason|error|errormessage|errordescription)$/;
 /** Members that wrap an answer rather than belong to an item. */
-const ENVELOPE_KEY = /^(?:data|result|response|payload|status|meta|session)$/;
+const ENVELOPE_KEY = /^(?:data|result|response|payload|status|meta|session|ajax|json|body)$/;
+interface EnvelopePart {
+  value: object;
+  /** It, or an object around it, names an address to sign in at. */
+  offered: boolean;
+}
+/** The object that a JSON answer consists of and those that wrap or explain it, never an item. */
+function envelopeOf(doc: unknown): EnvelopePart[] {
+  const parts: EnvelopePart[] = [];
+  const open = [{ value: doc, offered: false }];
+  for (let next = open.pop(); next; next = open.pop()) {
+    const { value } = next;
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const offered = next.offered || offersSignIn(value);
+    parts.push({ value, offered });
+    for (const [key, member] of Object.entries(value))
+      if (NOTICE_KEY.test(keyName(key)) || ENVELOPE_KEY.test(keyName(key)))
+        open.push({ value: member, offered });
+  }
+  return parts;
+}
+const saysSessionEnded = (text: unknown): boolean =>
+  typeof text === "string" && SESSION_END_NOTICE.test(text.replace(/\s+/g, " ").trim());
 const SIGN_IN_NOTICE =
-  /\b(?:sign|log)(?:ged)?[\s-]*(?:back\s+)?(?:in|on)\b|\bre-?authenticate\b|\bauthentication required\b|\bsession\b/i;
+  /\b(?:sign|log)(?:ged)?[\s-]*(?:back\s+)?(?:in|on)\b|\bre-?authenticate\b|\bauthentication required\b/i;
 const SIGN_IN_TEXT = /^(?:please\s+)?(?:sign|log)[\s-]*(?:back\s+)?(?:in|on)\b/i;
 const SIGN_OUT_TEXT = /^(?:sign|log)[\s-]*(?:out|off)\b/i;
 
@@ -243,8 +274,6 @@ const SIGN_OUT_TEXT = /^(?:sign|log)[\s-]*(?:out|off)\b/i;
  */
 export function reportsSessionEnd(answer: JsonAnswer): boolean {
   if (flaggedEnvelope(answer) !== undefined) return true;
-  const says = (text: unknown) =>
-    typeof text === "string" && SESSION_END_NOTICE.test(text.replace(/\s+/g, " ").trim());
   if (/json/i.test(answer.contentType ?? "") || /^\s*[[{]/.test(answer.body)) {
     let doc: unknown;
     try {
@@ -252,27 +281,19 @@ export function reportsSessionEnd(answer: JsonAnswer): boolean {
     } catch {
       return false;
     }
-    if (!doc || typeof doc !== "object" || Array.isArray(doc)) return false;
-    // The address may stand beside the notice's words or beside the notice itself.
-    const notices = (value: object, offered: boolean, depth = 0): boolean => {
-      const offers = offered || offersSignIn(value);
-      return Object.entries(value).some(
-        ([key, member]) =>
-          (NOTICE_KEY.test(keyName(key)) && offers && says(member)) ||
-          (depth < 1 &&
-            (NOTICE_KEY.test(keyName(key)) || ENVELOPE_KEY.test(keyName(key))) &&
-            !!member &&
-            typeof member === "object" &&
-            !Array.isArray(member) &&
-            notices(member, offers, 1)),
-      );
-    };
-    return notices(doc, false);
+    // The address may stand beside the notice's words or around them.
+    return envelopeOf(doc).some(
+      ({ value, offered }) =>
+        offered &&
+        Object.entries(value).some(
+          ([key, text]) => NOTICE_KEY.test(keyName(key)) && saysSessionEnded(text),
+        ),
+    );
   }
   if (!/html/i.test(answer.contentType ?? "") && !/^\s*</.test(answer.body)) return false;
   const page = parseHtml(answer.body);
   const heads = 'title, h1, h2, h3, h4, h5, h6, [role=heading], [role~="alert"]';
-  if (!renderedElements(heads, page).some((el) => says(renderedText(el)))) return false;
+  if (!renderedElements(heads, page).some((el) => saysSessionEnded(renderedText(el)))) return false;
   if (passwordControls(page).length) return true;
   const actions = renderedElements("a, button, [role=button]", page).map((el) =>
     renderedText(el).replace(/\s+/g, " ").trim(),
@@ -308,12 +329,41 @@ export function responseFlash(body: string, contentType: string | undefined): st
     .sort();
 }
 
-/** Whether an answer that only redirects says itself that the request failed. */
-export function statesFailure(body: string, contentType: string | undefined): boolean {
+/** What an answer says itself, besides its status. */
+export interface AnswerVerdict {
+  /** The session ended, or the answer leads to a sign-in page. */
+  signedOut: boolean;
+  failed: boolean;
+  /** It tells the page to go on somewhere. */
+  goesOn: boolean;
+}
+
+/**
+ * The one judgement of an answer, for each redirect and for the last answer alike, by the address
+ * that gave it. `known` tells the learned sign-in addresses.
+ */
+export function judgeAnswer(
+  answer: JsonAnswer & { url: string },
+  known: (address: string) => boolean,
+): AnswerVerdict {
+  const { body, contentType, url } = answer;
   const json = /json/i.test(contentType ?? "") || /^\s*[[{]/.test(body);
-  return json
-    ? !!body.trim() && responsePageError(body, contentType, false)
-    : reportsSessionEnd({ body, ...(contentType !== undefined ? { contentType } : {}) });
+  const instructions: string[] = [];
+  if (json)
+    try {
+      instructions.push(...jsonRedirects(envelopeOf(JSON.parse(body))));
+    } catch {
+      /* no JSON, no instruction */
+    }
+  const markup = /html/i.test(contentType ?? "") || /^\s*</.test(body);
+  return {
+    signedOut:
+      reportsSessionEnd(answer) || instructions.some((to) => namesSignIn(to, url) || known(to)),
+    failed: json
+      ? !!body.trim() && responsePageError(body, contentType, false)
+      : markup && renderedElements(FAILURE_SELECTOR, parseHtml(body)).length > 0,
+    goesOn: instructions.length > 0,
+  };
 }
 
 export function responsePageError(
