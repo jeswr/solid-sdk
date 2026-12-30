@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { diaryDay } from "../diary-time";
 import type { Measurement, WorkoutSummary } from "../model";
@@ -22,8 +23,11 @@ export async function loadSummaryReadings(
   return { entries, leftOut: leftOut.size };
 }
 /** The logged doses that can still matter on this day, as `diaryDay` writes it. */
-export const loadDosesFor = (store: HealthStore, day: string): Promise<DoseRecord[]> =>
-  loadDoses(store, doseRange(new Date(`${day}T12:00:00`)));
+export const loadDosesFor = (
+  store: HealthStore,
+  day: string,
+  records?: Promise<ClinicalRecord[]>,
+): Promise<DoseRecord[]> => loadDoses(store, doseRange(new Date(`${day}T12:00:00`)), records);
 
 interface Reads {
   readings: SummaryReadings;
@@ -40,12 +44,13 @@ interface Reads {
 export class Opening {
   #reads: { [Name in keyof Reads]?: Promise<Reads[Name]> } = {};
   start(store: HealthStore, now = new Date()): void {
+    const medications = loadRecords(store, "medications");
     this.#reads = {
       readings: loadSummaryReadings(store, now),
       workouts: store.loadWorkouts(),
       goals: createGoalStore(store).load(),
-      medications: loadRecords(store, "medications"),
-      doses: loadDosesFor(store, diaryDay(now)),
+      medications,
+      doses: loadDosesFor(store, diaryDay(now), medications),
     };
     // One that failed is read again when it is asked for.
     for (const read of Object.values(this.#reads)) read.catch(() => {});

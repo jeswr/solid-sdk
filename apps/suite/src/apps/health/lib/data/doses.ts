@@ -32,23 +32,68 @@ import {
 export type { DoseOutcome, DoseRecord } from "../model";
 /** How far back the medication pages look. */
 export const DOSE_DAYS = 60;
-export const doseRange = (now: Date): Range => ({
+interface DoseRange extends Range {
+  /** Find earlier evidence for counts. A plain dated export stays strictly bounded. */
+  trackingFrom?: Date;
+}
+export const doseRange = (now: Date): DoseRange => ({
   start: shift(now, 1 - DOSE_DAYS),
   end: shift(now, 1),
+  trackingFrom: shift(now, -30),
 });
 /** A dose is kept in the month it was due, or was taken when it had no due time. */
 const pathOf = (dose: Pick<DoseRecord, "scheduledAt" | "at">) =>
   `doses/${monthKey(dose.scheduledAt ?? dose.at)}.ttl`;
 
-export async function loadDoses(store: HealthStore, range: Range): Promise<DoseRecord[]> {
-  const months = await mapConcurrent(monthKeys(range), async (key) => {
+export async function loadDoses(
+  store: HealthStore,
+  range: DoseRange,
+  medications?: Promise<ClinicalRecord[]>,
+): Promise<DoseRecord[]> {
+  const read = async (key: string) => {
     const shard = await readShard(store, `doses/${key}.ttl`);
     return shard ? doses(shard.document) : [];
-  });
-  return months.flat().filter((dose) => {
-    const at = dose.scheduledAt ?? dose.at;
-    return at >= range.start && at < range.end;
-  });
+  };
+  // A moved time can cross a reader midnight and even a month boundary.
+  const end = range.trackingFrom ? shift(range.end, 2) : range.end;
+  const [months, listing, known] = await Promise.all([
+    mapConcurrent(monthKeys({ start: range.start, end }), read),
+    range.trackingFrom ? store.listing("doses/") : [],
+    medications,
+  ]);
+  const at = (dose: DoseRecord) => dose.scheduledAt ?? dose.at;
+  const result = months.flat().filter((dose) => at(dose) >= range.start && at(dose) < end);
+  const from = range.trackingFrom;
+  if (!from) return result;
+  // A month with no 31st, or a long interval, can put the previous log
+  // arbitrarily far back. One earlier answer per medicine is sufficient.
+  const started = new Set(result.filter((dose) => at(dose) < from).map((dose) => dose.statement));
+  const remember = (older: DoseRecord[]) => {
+    for (const dose of older.sort((a, b) => +at(b) - +at(a))) {
+      if (at(dose) < range.start && !started.has(dose.statement)) {
+        started.add(dose.statement);
+        result.push(dose);
+      }
+    }
+  };
+  remember(months[0] as DoseRecord[]);
+  const first = monthKey(range.start);
+  const earlier = listing
+    .flatMap((url) => {
+      const key = url.slice(-11, -4);
+      return /^\d{4}-(0[1-9]|1[012])$/.test(key) &&
+        key < first &&
+        url === `${store.base}doses/${key}.ttl`
+        ? [key]
+        : [];
+    })
+    .sort()
+    .reverse();
+  for (let i = 0; i < earlier.length; i += 8) {
+    if (known?.every((record) => started.has(record.iri))) break;
+    remember((await mapConcurrent(earlier.slice(i, i + 8), read)).flat());
+  }
+  return result;
 }
 const change = (
   store: HealthStore,

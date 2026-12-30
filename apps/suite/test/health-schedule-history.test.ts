@@ -11,12 +11,15 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
-import { appointment, dosesTaken } from "../src/apps/health/lib/data/appointment";
+import { appointment, dosesTaken, loadAppointment } from "../src/apps/health/lib/data/appointment";
 import {
   adherence,
   type DoseRecord,
   doseHistory,
+  doseRange,
   dosesToday,
+  loadDoses,
+  logDoses,
   scheduledDoses,
   summaryDoses,
 } from "../src/apps/health/lib/data/doses";
@@ -504,5 +507,58 @@ describe("saved reminders and the next unanswered dose", () => {
     expect(nextDose(r, new Date("2026-11-03T08:31Z"), logged)).toEqual(
       new Date("2026-11-05T09:00Z"),
     );
+  });
+});
+
+describe("tracking for widely spaced doses", () => {
+  it.each([
+    ["monthly", "2026-07-31", "2026-08-31", "2026-10-31"],
+    ["weeks", "2025-09-06", "2025-09-06", "2026-10-31"],
+  ] as const)("loads evidence of tracking before a missed %s dose without extending a dated export", async (frequency, date, marked, missed) => {
+    const p = await medicine({ ...morning, frequency, date, interval: 60 });
+    const at = new Date(`${marked}T08:00Z`);
+    await logDoses(p.store, owner, [
+      { statement: p.iri, id: "old", at, outcome: "taken", scheduledAt: at },
+    ]);
+    const now = new Date("2026-11-01T12:00Z");
+    const scope = range(missed, "2026-11-02");
+    expect(await loadDoses(p.store, scope)).toEqual([]);
+    const r = await p.read();
+    expect
+      .soft(adherence(r, await loadDoses(p.store, doseRange(now)), now))
+      .toMatchObject({ taken: 0, expected: 1 });
+    const rows = appointment(await loadAppointment(p.store, scope), scope, now).medicines;
+    expect(rows[0]?.doses).toEqual({ taken: 0, skipped: 0, expected: 1 });
+  });
+  it("looks behind the first visible month even after a dose later in the display window", async () => {
+    const p = await medicine({ ...morning, date: "2025-01-02" });
+    for (const day of ["2025-02-01", "2026-11-03"]) {
+      const at = new Date(`${day}T08:00Z`);
+      await logDoses(p.store, owner, [
+        { statement: p.iri, id: "dose", at, outcome: "taken", scheduledAt: at },
+      ]);
+    }
+    const now = new Date("2026-11-05T12:00Z");
+    const logged = await loadDoses(p.store, doseRange(now));
+    expect(adherence(await p.read(), logged, now)).toMatchObject({ taken: 1, expected: 3 });
+  });
+  it("loads a log moved to the previous reader day even from outside the requested month", async () => {
+    const p = await medicine({
+      ...morning,
+      date: "2026-10-31",
+      times: ["17:30"],
+      timeZone: "America/Los_Angeles",
+    });
+    const at = new Date("2026-11-01T00:30Z");
+    await logDoses(p.store, owner, [
+      { statement: p.iri, id: "late", at, outcome: "taken", scheduledAt: at },
+    ]);
+    await p.edit({ times: ["16:30"] }, "2026-11-01T01:00Z");
+    const scope = range("2026-10-31", "2026-11-01");
+    const reports = await loadAppointment(p.store, scope);
+    expect(appointment(reports, scope, new Date("2026-11-02")).medicines[0]?.doses).toMatchObject({
+      taken: 1,
+      expected: 1,
+    });
   });
 });

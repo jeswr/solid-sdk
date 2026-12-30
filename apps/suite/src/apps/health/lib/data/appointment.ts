@@ -53,18 +53,23 @@ export interface AppointmentRecords {
   /** When readings in a unit that Health can't convert were taken. Other apps can store those. */
   foreign: Date[];
 }
-/** Doses are read from this much earlier, to know whether somebody was already logging them. */
+/** Recent context also covers answers moved across the start of the selected period. */
 const EARLIER_DAYS = 31;
 export async function loadAppointment(
   store: HealthStore,
   range: Range,
 ): Promise<AppointmentRecords> {
   const foreign: Date[] = [];
+  const medicines = loadRecords(store, "medications");
   const [medications, conditions, immunisations, doses, entries, allergies] = await Promise.all([
-    loadRecords(store, "medications"),
+    medicines,
     loadRecords(store, "conditions"),
     loadRecords(store, "immunisations"),
-    loadDoses(store, { start: shift(range.start, -EARLIER_DAYS), end: range.end }),
+    loadDoses(
+      store,
+      { start: shift(range.start, -EARLIER_DAYS), end: range.end, trackingFrom: range.start },
+      medicines,
+    ),
     // The first night began the evening before the dates do. What somebody slept before midnight on
     // the last evening belongs to the night after, which only the rest of that night shows.
     loadMeasurements(store, { start: shift(range.start, -1), end: shift(range.end, 1) }, (_, at) =>
