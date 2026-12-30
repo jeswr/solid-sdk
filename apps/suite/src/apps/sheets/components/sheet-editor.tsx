@@ -727,26 +727,33 @@ export function SheetEditor({ container }: { container: string }) {
   // With nothing unsaved, reload and remount onto the new instance. With unsaved edits,
   // keep them: their save conflicts and the conflict dialog lets the user choose.
   const typing = useKeepTyping(engine, chartEngine, state);
-  const unsavedRef = useRef(state.isUnsaved);
-  unsavedRef.current = state.isUnsaved;
-  const reloadRef = useRef(state.reload);
-  reloadRef.current = state.reload;
   // The grid stays locked while it reloads: a cell typed meanwhile would be scheduled on
   // the retired log and then dropped by the reload's reset (sst-yb8x D2).
   const [refreshing, setRefreshing] = useState(false);
-  const onStale = useCallback(() => {
+  const onStale = () => {
     engine.current?.commitEdit?.();
-    if (unsavedRef.current()) return;
+    // A shared reader can follow a restore even while a refused file is
+    // waiting here. Reopening via the access check preserves that file.
+    if (state.shared && state.readOnly) {
+      if (busy || state.needsAccount) return;
+      setRefreshing(true);
+      void state
+        .checkAccess()
+        .catch(() => {})
+        .finally(() => setRefreshing(false));
+      return;
+    }
+    if (state.isUnsaved()) return;
     setRefreshing(true);
-    void reloadRef
-      .current()
+    void state
+      .reload()
       .then(() => {
         setChartRevision((revision) => revision + 1);
         setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
       })
       .catch(() => {})
       .finally(() => setRefreshing(false));
-  }, [container]);
+  };
   const onMounted = useCallback((id: string | undefined, logged: boolean) => {
     mountedId.current = id;
     mountedLog.current = logged;
@@ -1207,8 +1214,9 @@ export function SheetEditor({ container }: { container: string }) {
     conflicted ||
     viewingHistory ||
     sharingConnection.disabled;
-  const instance = state.workbook?.snapshot.id;
-  const linked = state.workbook && answerSource(state.workbook.snapshot, "");
+  const displayed = state.sharedView ?? state.workbook;
+  const instance = displayed?.snapshot.id;
+  const linked = displayed && answerSource(displayed.snapshot, "");
   const menus = (
     <DataMenus
       engine={chartEngine}
@@ -1464,7 +1472,7 @@ export function SheetEditor({ container }: { container: string }) {
                   <Button
                     size="sm"
                     variant={resumeAfterCopy ? "default" : "outline"}
-                    disabled={offline || busy || !chartEngine}
+                    disabled={offline || busy || refreshing || !chartEngine}
                     onClick={() => {
                       if (resumeAfterCopy) void saveCopy(`${title} (my copy)`, true, true);
                       else void action(checkAccess);

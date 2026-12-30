@@ -2086,3 +2086,45 @@ it("resumes with one verified copy when only the cell edits reached device stora
     pendingSaves.drop(opened.container, service.webId);
   }
 });
+
+it("follows the replacement cell log while the original unsaved layout stays available", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const original = { ...opened.snapshot, charts: { version: 2, entries: [{ title: "Held" }] } };
+  const writer = pendingSaves.acquire(service, opened);
+  writer.schedule(() => original);
+  here.access.writes = false;
+  await writer.flush();
+  const editor = await openEditor(here);
+  try {
+    const previous = mocks.mount.mock.calls[0]?.[1].collaboration;
+    const replacement = { ...opened.snapshot, id: crypto.randomUUID() };
+    await here.alice.pod.fetch(here.layout, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(replacement),
+    });
+    const next = await here.collaborate(here.alice.service, replacement);
+    write(next, "In the replacement");
+    await next.destroy();
+    here.writes.length = 0;
+    await act(async () => {
+      await previous?.sync(true);
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(mocks.mount).toHaveBeenCalledTimes(2);
+    });
+    const reader = mocks.mount.mock.calls[1]?.[1].collaboration as WorkbookCollaboration;
+    expect(shown(reader)).toContain("In the replacement");
+    expect((await grid(1)).selectCell).not.toHaveBeenCalled();
+    expect(writer.sharedView?.snapshot).toEqual(replacement);
+    expect(writer.workbook.snapshot).toEqual(original);
+    expect(writer.dirty).toBe(true);
+    expect(labelled("Keep my changes as a copy")?.disabled).toBe(false);
+    expect(here.writes).toEqual([]);
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(opened.container, service.webId);
+  }
+});
