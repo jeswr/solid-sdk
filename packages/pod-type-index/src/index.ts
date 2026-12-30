@@ -2,6 +2,7 @@
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import {
   classIri,
   error,
@@ -13,6 +14,8 @@ import {
 import { lwsIndex } from "./lws.js";
 import { solidIndex } from "./solid.js";
 import type { FoundRegistration, TypeIndex, TypeIndexOptions } from "./types.js";
+
+export { solidOsInstances } from "./rdf.js";
 
 export {
   findTolerant,

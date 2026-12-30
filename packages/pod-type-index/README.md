@@ -88,6 +88,14 @@ Locations are de-duplicated, containers are returned as locations rather than tr
 legacy class namespaces from `@jeswr/suite-vocab` are accepted. New registrations use canonical IRIs.
 Missing linked indexes yield no locations; unreadable or invalid documents propagate errors.
 
+The Sharing checkbox in SolidOS writes `solid:forClass` and `solid:instance` without
+`rdf:type` (solid-ui 5.1.0, `src/login/login.ts` lines 247–253). The facade also reads
+these pairs, avoids duplicates and removes just the pair on request. On a typed index it
+recognises local `#id<timestamp>` entries for AddressBook, LongChat, Meeting and Tracker,
+with one class, one instance and no type or container. `solidOsInstances(dataset, indexUrl)`
+returns these raw pairs for other index readers. As for typed registrations, check that
+the instance lies in the selected storage before using it. The helper makes no requests.
+
 On a bare profile, registration creates `settings/privateTypeIndex.ttl`, types it as a TypeIndex
 and UnlistedDocument, links it from `settings/prefs.ttl`, then links preferences from the profile.
 New public indexes are ListedDocuments linked from the profile. A public link found only in

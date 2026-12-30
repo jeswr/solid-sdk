@@ -58,6 +58,58 @@ export class IndexDataset extends DatasetWrapper {
   }
 }
 
+const CHECKBOX_ID = /^#id[0-9]+$/;
+const CHECKBOX_CLASSES = new Set([
+  `${NS.VCARD}AddressBook`,
+  `${NS.MEETING}LongChat`,
+  `${NS.MEETING}Meeting`,
+  `${NS.WF}Tracker`,
+]);
+
+/**
+ * solid-ui 5.1.0 login/login.ts:247–253 and widgets/forms.js:2027–2030.
+ * The Sharing checkbox writes a local timestamped class/instance pair without
+ * rdf:type. Recognise only that shape on a typed index. As with the generated
+ * view, the caller must still scope locations before use. No graph is changed.
+ */
+export function solidOsInstances(dataset: RdfReadResult["dataset"], indexUrl: string) {
+  const out: { subject: string; forClass: string; instance: string }[] = [];
+  if (!new Resource(indexUrl, dataset, DataFactory).iris(TYPE).includes(INDEX)) return out;
+  const graph = DataFactory.defaultGraph();
+  for (const { subject, object } of dataset.match(
+    null,
+    DataFactory.namedNode(INSTANCE),
+    null,
+    graph,
+  )) {
+    if (
+      subject.termType !== "NamedNode" ||
+      !subject.value.startsWith(indexUrl) ||
+      !CHECKBOX_ID.test(subject.value.slice(indexUrl.length)) ||
+      object.termType !== "NamedNode" ||
+      !isSafeAbsoluteIri(object.value)
+    )
+      continue;
+    const local = new Store([...dataset.match(subject, null, null, graph)]);
+    const count = (iri: string) => local.match(null, DataFactory.namedNode(iri)).size;
+    if (count(TYPE) || count(CONTAINER) || count(CLASS) !== 1 || count(INSTANCE) !== 1) continue;
+    const reg = new entities.TypeRegistration.Wrapper(subject.value, local, DataFactory);
+    const [forClass] = reg.forClass;
+    if (forClass && CHECKBOX_CLASSES.has(forClass))
+      out.push({ subject: subject.value, forClass, instance: object.value });
+  }
+  return out;
+}
+
+export function* registrations(document: RdfReadResult) {
+  for (const reg of indexDataset(document).registrations)
+    yield { reg, data: registrationData(reg), checkbox: false };
+  for (const { subject, forClass, instance } of solidOsInstances(document.dataset, document.url)) {
+    const data: TypeRegistrationData = { forClass: [forClass], instance: [instance] };
+    yield { reg: resource(document, subject), data, checkbox: true };
+  }
+}
+
 /** Generated pointers work on untyped WebID subjects without adding a foaf:Agent type. */
 export function pointer(subject: Resource, predicate: string, read = false): Set<string> {
   if (!isSafeAbsoluteIri(subject.value)) throw error("scope", subject.value);
@@ -122,7 +174,7 @@ export function addRegistration(
   for (const quad of built) document.dataset.add(quad);
 }
 
-export function removeRegistration(subject: Resource, container: boolean): void {
+export function removeRegistration(subject: Resource, container: boolean, checkbox: boolean): void {
   const predicate = container ? CONTAINER : INSTANCE;
   const iri = subject.iris(CLASS)[0] as string;
   const location = subject.iris(predicate)[0] as string;
@@ -139,7 +191,8 @@ export function removeRegistration(subject: Resource, container: boolean): void 
   // A failed delete must abort the mutation before the type marker or any storage write.
   if (!classes.delete(iri) || !locations.delete(location)) throw error("conflict", subject.value);
   // Remove only the exact explicit type, preserving every unrelated annotation/type.
-  if (!subject.values(TYPE).delete(REGISTRATION)) throw error("conflict", subject.value);
+  if (!checkbox && !subject.values(TYPE).delete(REGISTRATION))
+    throw error("conflict", subject.value);
 }
 
 export function markIndex(document: RdfReadResult, visibility: "public" | "private"): void {

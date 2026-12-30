@@ -18,14 +18,13 @@ import {
   emptyDocument,
   INDEX,
   INSTANCE,
-  indexDataset,
   LISTED,
   markIndex,
   PREFS,
   PRIVATE,
   PUBLIC,
   pointer,
-  registrationData,
+  registrations,
   removeRegistration,
   resource,
   serialize,
@@ -205,8 +204,7 @@ export function solidIndex(
       const document = await read(url);
       if (!document) continue;
       if (source === "private" && resource(document, url).iris(TYPE).includes(LISTED)) continue;
-      for (const reg of indexDataset(document).registrations) {
-        const data = registrationData(reg);
+      for (const { data } of registrations(document)) {
         for (const iri of data.forClass ?? []) {
           const targets = wanted.get(canonicalize(iri));
           if (!targets) continue;
@@ -441,8 +439,7 @@ export function solidIndex(
         // Turtle writes must not collapse foreign named graphs into the default graph.
         for (const quad of document.dataset)
           if (quad.graph.termType !== "DefaultGraph") throw error("not-rdf", url);
-        const matching = [...indexDataset(document).registrations].filter((reg) => {
-          const data = registrationData(reg);
+        const matching = [...registrations(document)].filter(({ data }) => {
           return (
             data.forClass?.some((value) => canonicalize(value) === iri) &&
             (container ? data.instanceContainer : data.instance)?.some(
@@ -460,7 +457,7 @@ export function solidIndex(
           }
         let changed = false;
         if (remove) {
-          for (const reg of matching) {
+          for (const { reg, checkbox } of matching) {
             if (
               rawCount(reg, CLASS) !== 1 ||
               rawCount(reg, INSTANCE) + rawCount(reg, CONTAINER) !== 1
@@ -468,7 +465,7 @@ export function solidIndex(
               throw error("conflict", url);
             }
             // Delete only the registration contract; preserve third-party annotations.
-            removeRegistration(reg, container);
+            removeRegistration(reg, container, checkbox);
             changed = true;
           }
         } else if (matching.length === 0) {
