@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
  * Type-Index management — the read+write model behind the management UI.
  *
@@ -13,13 +14,19 @@
  * read-modify-write with conditional `If-Match` (preserve the rest of the index,
  * fail-closed on a concurrent edit).
  */
+import { canonicalJeswrIri } from "@jeswr/pod-connectors/core/canonical-vocab";
+import { isStrongEtag } from "@jeswr/pod-connectors/core/pod-writer-policy";
+import { isAuxiliaryResource } from "@jeswr/storage-client";
+import { SetFrom, TermAs, TermFrom } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { freshRdf } from "./rdf-read.js";
 import { writeResource } from "./pod-data.js";
 import {
   TypeIndexDataset,
   TypeRegistration,
-  typeIndexLinks,
+  discoverIndexDocuments,
+  readTypeIndex,
+  TypeIndexDocument,
   type RegisteredLocation,
 } from "./type-index.js";
 
@@ -37,7 +44,7 @@ export type IndexKind = "public" | "private";
 export interface ManagedRegistration extends RegisteredLocation {
   indexKind: IndexKind;
   indexUrl: string;
-  /** The `solid:TypeRegistration` subject IRI. */
+  /** The subject IRI or a temporary blank node label. */
   subject: string;
 }
 
@@ -63,51 +70,40 @@ export async function listAllRegistrations(
   profile: import("@rdfjs/types").DatasetCore,
   fetchImpl?: typeof fetch,
 ): Promise<ManagedTypeIndex> {
-  const links = typeIndexLinks(webId, profile);
-  const out: ManagedRegistration[] = [];
-
-  for (const [kind, url] of [
-    ["public", links.publicIndex],
-    ["private", links.privateIndex],
-  ] as const) {
-    if (!url) continue;
-    const ds = await readIndexDataset(url, fetchImpl);
-    if (!ds) continue;
-    const index = new TypeIndexDataset(ds, DataFactory);
-    for (const reg of index.registrations) {
-      const forClass = reg.forClass;
-      if (!forClass) continue;
-      out.push({
-        forClass,
-        instance: reg.instance,
-        container: reg.instanceContainer,
-        indexKind: kind,
-        indexUrl: url,
-        subject: reg.value,
-      });
+  const { links, documents } = await discoverIndexDocuments(webId, profile, fetchImpl);
+  const registrations: ManagedRegistration[] = [];
+  for (const { kind, url } of documents) {
+    const index = await readTypeIndex(url, fetchImpl);
+    if (!index) continue;
+    for (const { reg, location } of index.entries()) {
+      registrations.push({ ...location, indexKind: kind, indexUrl: url, subject: registrationId(reg) });
     }
   }
-
-  return {
-    publicIndex: links.publicIndex,
-    privateIndex: links.privateIndex,
-    registrations: out,
-  };
+  return { ...links, registrations };
 }
 
-/** Read an index document into a raw dataset, tolerating absence (404/403). */
-async function readIndexDataset(
-  url: string,
-  fetchImpl?: typeof fetch,
-): Promise<import("@rdfjs/types").DatasetCore | undefined> {
-  try {
-    const { dataset } = await freshRdf(url, fetchImpl);
-    return dataset;
-  } catch (e) {
-    const status = (e as { status?: number } | undefined)?.status;
-    if (status === 404 || status === 403) return undefined;
-    throw e;
-  }
+function registrationId(reg: TypeRegistration) {
+  return reg.termType === "BlankNode" ? `_:${reg.value}` : reg.value;
+}
+
+function sameLocation(row: RegisteredLocation, selection: NewRegistration) {
+  return row.forClass === canonicalJeswrIri(selection.forClass) &&
+    row.instance === selection.instance && row.container === selection.container;
+}
+
+async function editIndex(indexUrl: string, transport: typeof fetch = globalThis.fetch) {
+  if (isAuxiliaryResource(indexUrl)) throw new Error("Expected a type index.");
+  const fetchImpl: typeof fetch = (input, init) => transport(input, { ...init, redirect: "error" });
+  const { dataset, etag, headers } = await freshRdf(indexUrl, fetchImpl);
+  const index = new TypeIndexDataset(dataset, DataFactory);
+  const save = () => {
+    if (!isStrongEtag(etag)) throw new Error("The index has no strong ETag.");
+    for (const quad of dataset) {
+      if (quad.graph.termType !== "DefaultGraph") throw new Error("Turtle cannot store named graphs.");
+    }
+    return writeResource(indexUrl, dataset, { etag, fetchImpl, prefixes: PREFIXES });
+  };
+  return { dataset, index, headers, save };
 }
 
 /** A registration the user is adding through the manager. */
@@ -131,6 +127,7 @@ export interface NewRegistration {
 export async function addRegistration(opts: {
   indexUrl: string;
   registration: NewRegistration;
+  indexKind?: IndexKind;
   fetchImpl?: typeof fetch;
 }): Promise<{ added: boolean; subject: string }> {
   const { indexUrl, registration, fetchImpl } = opts;
@@ -146,14 +143,20 @@ export async function addRegistration(opts: {
       : `${registration.container}/`
     : undefined;
 
-  const { dataset, etag } = await freshRdf(indexUrl, fetchImpl);
-  const index = new TypeIndexDataset(dataset, DataFactory);
+  const { dataset, index, headers, save } = await editIndex(indexUrl, fetchImpl);
+  if (
+    opts.indexKind === "private" &&
+    (new TypeIndexDocument(indexUrl, dataset, DataFactory).types.has(`${SOLID}ListedDocument`) ||
+      /\bpublic\s*=\s*"[^"]*\bread\b/i.test(headers.get("wac-allow") ?? ""))
+  ) throw new Error("The private index is public.");
 
-  const exists = index
-    .locate(forClass)
-    .some((l) => l.container === container && l.instance === instance);
-  const subject = `${indexUrl}#reg-${fragmentFor(forClass, container ?? instance ?? "")}`;
-  if (exists) return { added: false, subject };
+  for (const { reg, location } of index.entries()) {
+    if (sameLocation(location, { forClass, instance, container }))
+      return { added: false, subject: registrationId(reg) };
+  }
+  const base = `${indexUrl}#reg-${fragmentFor(forClass, container ?? instance ?? "")}`;
+  let subject = base;
+  for (let n = 1; dataset.match(DataFactory.namedNode(subject)).size; n++) subject = `${base}-${n}`;
 
   const reg = new TypeRegistration(subject, dataset, DataFactory);
   reg.markRegistration();
@@ -161,30 +164,60 @@ export async function addRegistration(opts: {
   if (container) reg.instanceContainer = container;
   if (instance) reg.instance = instance;
 
-  await writeResource(indexUrl, dataset, { etag, fetchImpl, prefixes: PREFIXES });
+  await save();
   return { added: true, subject };
 }
 
 /**
- * Remove a registration (every triple about its subject) from an index
- * document (read-modify-write). Idempotent — a missing subject is a no-op.
+ * Remove just the chosen registration. Keep unrelated types, annotations and
+ * other locations. Never guess what to remove on a shared subject.
  *
  * @param fetchImpl - test-only override; omit in production.
  */
 export async function removeRegistration(opts: {
   indexUrl: string;
   subject: string;
+  registration?: NewRegistration;
   fetchImpl?: typeof fetch;
 }): Promise<{ removed: boolean }> {
   const { indexUrl, subject, fetchImpl } = opts;
-  const { dataset, etag } = await freshRdf(indexUrl, fetchImpl);
+  const { dataset, index, save } = await editIndex(indexUrl, fetchImpl);
+  const selected = opts.registration;
+  // Blank node identifiers are local to one read. Only a unique match is safe.
+  const candidates = subject.startsWith("_:")
+    ? [...index.entries()].filter(({ reg, location }) =>
+        reg.termType === "BlankNode" && selected && sameLocation(location, selected)
+      ).map(({ reg }) => reg)
+    : [new TypeRegistration(subject, dataset, DataFactory)];
+  if (candidates.length !== 1) throw new Error("Check this registration again.");
+  const reg = candidates[0];
+  const rows = [...reg.locations()];
+  if (!rows.length) return { removed: false };
+  const row = selected
+    ? rows.find((entry) => sameLocation(entry, selected))
+    : rows.length === 1 ? rows[0] : undefined;
+  if (!row) throw new Error("Check this registration again.");
 
-  const subjectTerm = DataFactory.namedNode(subject);
-  const toDelete = [...dataset.match(subjectTerm, null, null)];
-  if (toDelete.length === 0) return { removed: false };
-  for (const q of toDelete) dataset.delete(q);
-
-  await writeResource(indexUrl, dataset, { etag, fetchImpl, prefixes: PREFIXES });
+  const values = (name: string) =>
+    SetFrom.subjectPredicate(reg, SOLID + name, TermAs.term, TermFrom.itself);
+  const classes = values("forClass");
+  const targets = values("instance").size + values("instanceContainer").size;
+  // Several classes and several targets describe every combination. Deleting
+  // either end of one pair would also remove a different registration.
+  if (classes.size > 1 && targets > 1) throw new Error("This registration has several links.");
+  if (targets === 1) {
+    const original = [...classes].find((term) =>
+      term.termType === "NamedNode" && canonicalJeswrIri(term.value) === row.forClass
+    );
+    if (!original) throw new Error("Check this registration again.");
+    classes.delete(original);
+  }
+  if (classes.size === 0 || targets > 1) {
+    if ("instance" in row) values("instance").delete(DataFactory.namedNode(row.instance));
+    else values("instanceContainer").delete(DataFactory.namedNode(row.container));
+  }
+  if (!classes.size) reg.types.delete(`${SOLID}TypeRegistration`);
+  await save();
   return { removed: true };
 }
 

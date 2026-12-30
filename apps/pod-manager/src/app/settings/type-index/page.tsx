@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 "use client";
 
 /**
@@ -56,7 +57,7 @@ export default function TypeIndexPage() {
   async function onRemove(reg: ManagedRegistration) {
     setBusy(reg.subject);
     try {
-      await removeRegistration({ indexUrl: reg.indexUrl, subject: reg.subject, fetchImpl: podFetch });
+      await removeRegistration({ indexUrl: reg.indexUrl, subject: reg.subject, registration: reg, fetchImpl: podFetch });
       toast.success("Registration removed");
       reload();
     } catch {
@@ -166,7 +167,7 @@ function IndexGroup({
             {title}
           </CardTitle>
           {indexUrl ? (
-            <AddRegistration indexUrl={indexUrl} onAdded={onAdded} />
+            <AddRegistration indexKind={kind} indexUrl={indexUrl} onAdded={onAdded} />
           ) : null}
         </div>
         <p className="text-sm text-muted-foreground">{blurb}</p>
@@ -189,7 +190,7 @@ function IndexGroup({
               const location = reg.container ?? reg.instance ?? "";
               return (
                 <li
-                  key={reg.subject}
+                  key={JSON.stringify([reg.indexUrl, reg.subject, reg.forClass, reg.instance, reg.container])}
                   className="flex items-start justify-between gap-3 rounded-xl border border-border bg-background p-3"
                 >
                   <div className="min-w-0">
@@ -252,7 +253,7 @@ function IndexGroup({
   );
 }
 
-function AddRegistration({ indexUrl, onAdded }: { indexUrl: string; onAdded: () => void }) {
+function AddRegistration({ indexUrl, indexKind, onAdded }: { indexUrl: string; indexKind: IndexKind; onAdded: () => void }) {
   const { podFetch } = useSession();
   const [open, setOpen] = useState(false);
   const [forClass, setForClass] = useState("");
@@ -275,6 +276,7 @@ function AddRegistration({ indexUrl, onAdded }: { indexUrl: string; onAdded: () 
       const res = await addRegistration({
         fetchImpl: podFetch,
         indexUrl,
+        indexKind,
         registration:
           kind === "container"
             ? { forClass: forClass.trim(), container: target.trim() }

@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate; see docs/MODEL-PROVENANCE.md
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { describe, it, expect } from "vitest";
 import { Parser, Store } from "n3";
 import {
@@ -195,4 +196,183 @@ describe("removeRegistration", () => {
     });
     expect(res.removed).toBe(false);
   });
+});
+
+// SolidOS 3.1.2, contacts-pane 4.1.0 > Sharing > private link to this address book.
+const PREFS = "https://alice.example/settings/prefs.ttl";
+const BOOK = "http://www.w3.org/2006/vcard/ns#AddressBook";
+const SUBJECT = `${PRIVATE_INDEX}#id1798673286181`;
+const ADDRESS_BOOK = "https://alice.example/settings/friends/index.ttl#this";
+const SOLIDOS = `${PRIVATE_TTL}
+  <#id1798673286181> solid:forClass <${BOOK}>;
+    solid:instance <friends/index.ttl#this>.`;
+const privateBook = { forClass: BOOK, instance: ADDRESS_BOOK };
+
+describe("managing SolidOS links", () => {
+  it("finds both forms via preferences and keeps their original identifiers", async () => {
+    const pod = indexPod({
+      [PREFS]: PROFILE,
+      [PRIVATE_INDEX]: SOLIDOS,
+      [PUBLIC_INDEX]: PUBLIC_TTL,
+    });
+    const profile = new Store(new Parser().parse(
+      `<${WEBID}> <http://www.w3.org/ns/pim/space#preferencesFile> <${PREFS}>.`,
+    ));
+    const view = await listAllRegistrations(WEBID, profile, pod.fetch);
+    expect(view.privateIndex).toBe(PRIVATE_INDEX);
+    expect(view.publicIndex).toBe(PUBLIC_INDEX);
+    expect(view.registrations).toHaveLength(3);
+    expect(view.registrations).toContainEqual({
+      ...privateBook,
+      indexKind: "private",
+      indexUrl: PRIVATE_INDEX,
+      subject: SUBJECT,
+    });
+  });
+
+  it("returns the actual subject on an identical instance without writing", async () => {
+    const pod = indexPod({ [PRIVATE_INDEX]: SOLIDOS });
+    expect(await addRegistration({
+      indexUrl: PRIVATE_INDEX, registration: privateBook, fetchImpl: pod.fetch,
+    })).toEqual({ added: false, subject: SUBJECT });
+    expect(pod.get(PRIVATE_INDEX)).toBe(SOLIDOS);
+  });
+
+  it("does not reuse an occupied fragment, even if only the kind differs", async () => {
+    const pod = indexPod({ [PRIVATE_INDEX]: SOLIDOS });
+    const options = { indexUrl: PRIVATE_INDEX, fetchImpl: pod.fetch };
+    const folder = { forClass: EVENT, container: "https://alice.example/archive/" };
+    const first = await addRegistration({ ...options, registration: folder });
+    const before = pod.dataset(PRIVATE_INDEX);
+    const second = await addRegistration({ ...options, registration: { forClass: EVENT, instance: folder.container } });
+    expect(second.subject).not.toBe(first.subject);
+    for (const quad of before) expect(pod.dataset(PRIVATE_INDEX).has(quad)).toBe(true);
+  });
+
+  it("removes an untyped link without removing its label or its neighbours", async () => {
+    const label = `<#id1798673286181> <http://www.w3.org/2000/01/rdf-schema#label> "Llyfr"@cy.`;
+    const pod = indexPod({ [PRIVATE_INDEX]: `${SOLIDOS}\n${label}` });
+    const options = { indexUrl: PRIVATE_INDEX, subject: SUBJECT, fetchImpl: pod.fetch };
+    expect(await removeRegistration(options)).toEqual({ removed: true });
+    const left = indexPod({ [PRIVATE_INDEX]: `${PRIVATE_TTL}\n${label}` }).dataset(PRIVATE_INDEX);
+    const after = pod.dataset(PRIVATE_INDEX);
+    for (const quad of left) expect(after.has(quad)).toBe(true);
+    expect(after.size).toBe(left.size);
+    expect(await removeRegistration(options)).toEqual({ removed: false });
+  });
+
+  it("keeps other types and refuses to remove the document as a registration", async () => {
+    const other = '<#reg-contacts> a <urn:ExternalType>.';
+    const pod = indexPod({ [PRIVATE_INDEX]: `${SOLIDOS}\n${other}` });
+    const options = { indexUrl: PRIVATE_INDEX, fetchImpl: pod.fetch };
+    await removeRegistration({ ...options, subject: `${PRIVATE_INDEX}#reg-contacts` });
+    expect(pod.get(PRIVATE_INDEX)).toContain("urn:ExternalType");
+    expect(await removeRegistration({ ...options, subject: PRIVATE_INDEX })).toEqual({ removed: false });
+    expect(pod.get(PRIVATE_INDEX)).toContain("UnlistedDocument");
+  });
+
+  it("does not destroy several locations on a shared subject", async () => {
+    const data = `${SOLIDOS} <#reg-contacts> solid:instance <friends/index.ttl#this>.`;
+    const pod = indexPod({ [PRIVATE_INDEX]: data });
+    await expect(removeRegistration({
+      indexUrl: PRIVATE_INDEX, subject: `${PRIVATE_INDEX}#reg-contacts`, fetchImpl: pod.fetch,
+    })).rejects.toThrow();
+    expect(pod.get(PRIVATE_INDEX)).toBe(data);
+  });
+
+  it.each([null, 'W/"old"', '*'])("will not write with an unsafe ETag (%s)", async (etag) => {
+    const pod = indexPod({ [PRIVATE_INDEX]: SOLIDOS });
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const response = await pod.fetch(input, init);
+      if (etag) response.headers.set("etag", etag);
+      else response.headers.delete("etag");
+      return response;
+    };
+    const options = { indexUrl: PRIVATE_INDEX, fetchImpl };
+    await expect(removeRegistration({ ...options, subject: SUBJECT })).rejects.toThrow();
+    await expect(addRegistration({
+      ...options, registration: { forClass: EVENT, instance: ADDRESS_BOOK },
+    })).rejects.toThrow();
+    expect(pod.get(PRIVATE_INDEX)).toBe(SOLIDOS);
+  });
+
+  it("will not add a private link to a listed index", async () => {
+    const pod = indexPod({ [PRIVATE_INDEX]: PUBLIC_TTL });
+    await expect(addRegistration({
+      indexUrl: PRIVATE_INDEX, indexKind: "private", registration: privateBook, fetchImpl: pod.fetch,
+    })).rejects.toThrow();
+    expect(pod.get(PRIVATE_INDEX)).toBe(PUBLIC_TTL);
+  });
+});
+
+it("refuses a stale view when the same subject now points somewhere else", async () => {
+  const pod = indexPod({ [PRIVATE_INDEX]: SOLIDOS });
+  await expect(removeRegistration({
+    indexUrl: PRIVATE_INDEX, subject: SUBJECT, fetchImpl: pod.fetch,
+    registration: { ...privateBook, instance: "https://alice.example/other" },
+  })).rejects.toThrow();
+  expect(pod.get(PRIVATE_INDEX)).toBe(SOLIDOS);
+});
+
+it("removes just the chosen location if two share a class", async () => {
+  const pod = indexPod({ [PRIVATE_INDEX]: `${SOLIDOS} <#reg-contacts> solid:instance <friends/index.ttl#this>.` });
+  await removeRegistration({
+    indexUrl: PRIVATE_INDEX, subject: `${PRIVATE_INDEX}#reg-contacts`, fetchImpl: pod.fetch,
+    registration: { forClass: CONTACT, instance: ADDRESS_BOOK },
+  });
+  const before = indexPod({ [PRIVATE_INDEX]: SOLIDOS }).dataset(PRIVATE_INDEX);
+  const after = pod.dataset(PRIVATE_INDEX);
+  for (const quad of before) expect(after.has(quad)).toBe(true);
+  expect(after.size).toBe(before.size);
+});
+
+it("refuses public Read on a private index even without a ListedDocument type", async () => {
+  const pod = indexPod({ [PRIVATE_INDEX]: SOLIDOS });
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const res = await pod.fetch(input, init);
+    res.headers.set("wac-allow", 'public="read"');
+    return res;
+  };
+  await expect(addRegistration({
+    indexUrl: PRIVATE_INDEX, indexKind: "private", registration: { ...privateBook, forClass: EVENT }, fetchImpl,
+  })).rejects.toThrow();
+  expect(pod.get(PRIVATE_INDEX)).toBe(SOLIDOS);
+});
+
+it("finds an unlabelled blank subject by its unique class and target after reloading", async () => {
+  const data = `${SOLIDOS} [] a solid:TypeRegistration; solid:forClass <urn:More>; solid:instance <friends/>.`;
+  const pod = indexPod({ [PRIVATE_INDEX]: data });
+  const list = await listAllRegistrations(WEBID, profileDataset(), pod.fetch);
+  const row = list.registrations.find((entry) => entry.forClass === "urn:More");
+  if (!row) throw new Error("Missing blank registration");
+  const result = await removeRegistration({ ...row, registration: row, fetchImpl: pod.fetch });
+  expect(result.removed).toBe(true);
+  const left = indexPod({ [PRIVATE_INDEX]: SOLIDOS }).dataset(PRIVATE_INDEX);
+  const after = pod.dataset(PRIVATE_INDEX);
+  for (const quad of left) expect(after.has(quad)).toBe(true);
+  expect(after.size).toBe(left.size);
+});
+
+it("preserves other classes using the same target", async () => {
+  const pod = indexPod({ [PRIVATE_INDEX]: `${SOLIDOS} <#reg-contacts> solid:forClass <urn:More>.` });
+  await removeRegistration({
+    indexUrl: PRIVATE_INDEX, subject: `${PRIVATE_INDEX}#reg-contacts`, fetchImpl: pod.fetch,
+    registration: { forClass: "urn:More", container: "https://alice.example/contacts/" },
+  });
+  const left = indexPod({ [PRIVATE_INDEX]: SOLIDOS }).dataset(PRIVATE_INDEX);
+  const after = pod.dataset(PRIVATE_INDEX);
+  for (const quad of left) expect(after.has(quad)).toBe(true);
+  expect(after.size).toBe(left.size);
+});
+
+it("leaves a named graph in an index unchanged", async () => {
+  const pod = indexPod({ [PRIVATE_INDEX]: SOLIDOS });
+  const fetchImpl: typeof fetch = async (input, init) => {
+    if (init?.method === "PUT") return pod.fetch(input, init);
+    return new Response(`${SOLIDOS} <#g> { <#more> a solid:TypeRegistration. }`, {
+      headers: { "content-type": "application/trig", etag: '"v1"' },
+    });
+  };
+  await expect(removeRegistration({ indexUrl: PRIVATE_INDEX, subject: SUBJECT, fetchImpl })).rejects.toThrow("named graphs");
+  expect(pod.get(PRIVATE_INDEX)).toBe(SOLIDOS);
 });
