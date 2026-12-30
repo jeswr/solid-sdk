@@ -36,6 +36,7 @@ import {
 } from "../src/profile/configurations.js";
 import { craftSigned } from "../src/scenarios/common.js";
 import {
+  FileLedger,
   LEDGER_GENESIS,
   legacyApprovalRedaction,
   MemoryLedger,
@@ -338,6 +339,7 @@ it("round-trips a checkpointed flood as an ordered list with typed bounds", asyn
     at: f.now().toISOString(),
   });
   const view = await linkedViewOfProjection(projection, "record");
+  expect(view.context).toBe("https://w3id.org/jeswr/awp/context/store/v1.2");
   expect(view.jsonld).toContain('"rejectionFirstAt"');
   const restored = await parseRdf(view.jsonld, "application/ld+json", {
     documentLoader: storeDocumentLoader,
@@ -554,6 +556,29 @@ it("re-verifies a sealed segment with a legacy untyped derivation", () => {
   expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
 });
 
+it("opens a ledger whose approval uses were written before they had a type", () => {
+  const file = new URL("fixtures/legacy/approval-consumed-record.nq", import.meta.url);
+  const text = readFileSync(file, "utf8");
+  expect(readNQuads(text).countQuads(null, rdfType, awp + "UntypedRecord", null)).toBe(2);
+  const entries = readLedgerSegment(fileURLToPath(file));
+  const actionDigest = `sha-256:${"a".repeat(64)}`;
+  expect(entries.map(({ record }) => record)).toEqual([
+    {
+      type: "approval-consumed",
+      conversation: "urn:conversation",
+      id: "urn:approval:1",
+      actionDigest,
+    },
+    { type: "approval-consumed", id: "urn:approval:2", actionDigest },
+  ]);
+  const head = {
+    seq: 2,
+    hash: "sha-256:d621320610a5075104dc8a47e62c67773b2691c26f9c630b0d4d5519ad7dc878",
+  };
+  expect(verifyLedgerAtHead(entries, head).ok).toBe(true);
+  expect(new FileLedger(fileURLToPath(file)).entries()).toHaveLength(2);
+});
+
 it("falls back to a shape-valid untyped record when the payload timestamp is invalid", async () => {
   const entry = new MemoryLedger().append({ type: "approval", at: "invalid" }, at);
   const graph = recordGraphIri(entry.hash);
@@ -660,6 +685,7 @@ const legacyRecords: (JsonObject & { type: string })[] = [
   { type: "items-deleted", items: ["urn:item:1"], at },
   { ...gateCheck, conversation: "urn:conversation" },
   { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
+  { type: "approval-consumed", id: "urn:approval", actionDigest: digest },
   withdrawal,
 ];
 it.each(legacyRecords)("still reads the canonical legacy untyped encoding of $type", (record) => {
@@ -1022,4 +1048,41 @@ it("compacts every gate attribution term in a record's linked view", async () =>
     const view = await linkedView(recordEntryDataset(entry), recordGraphIri(entry.hash), "record");
     expect(view.jsonld).not.toMatch(/"https:\/\/w3id\.org\/jeswr\/awp#record[A-Za-z]*"\s*:/);
   }
+});
+
+it("round-trips the released and stopped actions and approval links in store/v1.3", async () => {
+  const entry = new MemoryLedger().append(
+    {
+      type: "message-out",
+      id: "urn:test:refusal",
+      kind: "refuse",
+      conversation: "urn:test:conversation",
+      digest: digestOf("message"),
+      at: "2026-11-13T09:00:00.000Z",
+      actionId: "urn:test:action",
+      actionDigest: digestOf("action"),
+      releaseDecision: 1,
+      stoppedActionId: "urn:test:stopped",
+      stoppedActionDigest: digestOf("stopped"),
+      approvalBinding: {
+        links: [{ id: "urn:test:approval", decision: "approve", actionDigest: digestOf("action") }],
+      },
+    },
+    "2026-11-13T09:00:00.000Z",
+  );
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const projection = storeProjection(dataset, graph);
+  expect((await (await shapes()).validate(projection as never)).conforms).toBe(true);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  const view = await linkedViewOfProjection(projection, "record");
+  expect(JSON.parse(view.jsonld)["@graph"]).toContainEqual(
+    expect.objectContaining({
+      type: "MessageRecord",
+      releaseDecision: "1",
+      stoppedActionId: "urn:test:stopped",
+      stoppedActionDigest: digestOf("stopped"),
+    }),
+  );
+  expect(view.context).toBe("https://w3id.org/jeswr/awp/context/store/v1.3");
 });

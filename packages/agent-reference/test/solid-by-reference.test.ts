@@ -6,8 +6,14 @@ import { parseRdf } from "@jeswr/fetch-rdf";
 import { AclResource } from "@solid/object";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { AsyncResource } from "async_hooks";
-import { readFileSync } from "fs";
+import fs, { fstatSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { syncBuiltinESMExports } from "module";
 import { DataFactory } from "n3";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { tmpdir } from "os";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { join } from "path";
 import { beforeAll, expect, it, vi } from "vitest";
 import { digestBytes } from "../src/core/canonical.js";
 import type { EvidenceItem } from "../src/core/types.js";
@@ -35,8 +41,13 @@ import {
 } from "../src/runtime/agent.js";
 import { EvidencePod, type PodGrant, WITHDRAW_ACCESS } from "../src/standins/pod-access.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
-import type { MemoryLedger } from "../src/store/ledger.js";
-import { domainValue, MemoryStateStore, type RuntimeState } from "../src/store/state.js";
+import { FileLedger, type MemoryLedger } from "../src/store/ledger.js";
+import {
+  domainValue,
+  FileStateStore,
+  MemoryStateStore,
+  type RuntimeState,
+} from "../src/store/state.js";
 import type { TraceSink } from "../src/trace/recorder.js";
 import { INBOUND_CHECKS, type TraceFile } from "../src/trace/types.js";
 import { inspectEvidenceJws } from "../src/wire/evidence-jws.js";
@@ -55,6 +66,15 @@ const load = () => loadCase(root, "mortgage-main");
 const solidTest = (name: string, test: () => Promise<void> | void) => it(name, test, 300_000);
 type FixtureHook = NonNullable<NonNullable<Parameters<typeof runScenario>[2]>["beforeSolidStep"]>;
 type Fixture = Parameters<FixtureHook>[0];
+
+/** One yes covers an acceptance and its delivery, unless the profile separates them. */
+function separateApprovals(runtimes: Fixture["runtimes"]) {
+  for (const handler of runtimes.get("sam-agent")?.["handlers"].values() ?? [])
+    if (handler.contentProfile)
+      Object.assign(handler, {
+        contentProfile: { ...handler.contentProfile, separateAcceptanceApproval: true },
+      });
+}
 
 async function run(
   beforeSolidStep: FixtureHook,
@@ -1009,6 +1029,7 @@ it.each([
     try {
       const running = run(
         (input) => {
+          if (byPerson) separateApprovals(input.runtimes);
           if (input.step.id !== "consent" || fixture) return;
           fixture = input;
           const agent = input.runtimes.get("sam-agent")!;
@@ -1056,7 +1077,9 @@ it.each([
       const sender = fixture!.runtimes.get("sam-agent")!;
       const ledger = fixture!.ledgers.get("sam-agent")!;
       expect(sender["state"].outbox).not.toHaveProperty([intended!]);
-      expect(approvals).toEqual(byPerson ? ["urn:approval:delivery"] : []);
+      // The use of an approval is recorded with the save, after the rows that the other cases lose.
+      const used = byPerson ? "urn:approval:delivery" : expect.stringContaining("-approval:");
+      expect(approvals).toEqual(lost ? [] : [used]);
       for (const id of approvals) expect(sender["state"].usedApprovals).not.toHaveProperty([id]);
       expect(sender["state"].pendingPodGrants).toEqual({});
       expect(Object.values(sender["state"].duties.work)).toEqual([]);
@@ -1113,6 +1136,256 @@ it.each([
   },
   300_000,
 );
+
+solidTest(
+  "leaves both grant attempts for recovery when the second journal sync fails",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "awp-grant-save-"));
+    const statePath = join(dir, "state");
+    const ledgerPath = join(dir, "ledger");
+    const ledger = new FileLedger(ledgerPath);
+    const store = new FileStateStore(statePath);
+    let created: AgentRuntimeOptions | undefined;
+    let fixture: Fixture | undefined;
+    const create = AgentRuntime.create.bind(AgentRuntime);
+    using creating = vi.spyOn(AgentRuntime, "create").mockImplementation((setup, messages) => {
+      if (setup.identity.actor !== sam) return create(setup, messages);
+      created = { ...setup, store, ledger, trackHandOff: true };
+      return create(created, messages);
+    });
+    let reopened: AgentRuntime | undefined;
+    try {
+      await run(
+        (input) => {
+          separateApprovals(input.runtimes);
+          if (input.step.id !== "consent") return;
+          fixture = input;
+          const agent = input.runtimes.get("sam-agent")!;
+          for (const gate of [agent["options"].gates, agent["outbound"]["deps"].gate])
+            Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
+        },
+        { stopAfter: "consent" },
+      );
+      creating.mockRestore();
+      const { pod, runtimes } = fixture!;
+      const agent = runtimes.get("sam-agent")!;
+      const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+      const original = pod.stored(item)!;
+      const secondItem = {
+        id: "urn:test:second-grant",
+        issuer: original.issuer,
+        claimType: original.claimType,
+      };
+      await pod.store(secondItem, "Second test statement", () => {});
+      const second = pod.stored(secondItem.id)!;
+      const outbound = agent["outbound"];
+      const grants = outbound.accessGrants.bind(outbound);
+      using granting = vi.spyOn(outbound, "accessGrants").mockImplementation((intent) => {
+        const checked = grants(intent);
+        if (!checked?.length) return checked;
+        const { pointer, fragment } = checked[0]!;
+        return [
+          ...checked,
+          {
+            fragment,
+            pointer: {
+              ...pointer,
+              item: secondItem,
+              resource: second.resource,
+              digest: second.digest,
+              id: `${second.resource}.acl#${fragment}`,
+            },
+          },
+        ];
+      });
+      const at = agent["now"]();
+      const approval = await signApproval(await testKey("engine/sam-agent/owner"), {
+        type: "OwnerApproval",
+        id: "urn:approval:two-grants",
+        issuer: owner,
+        actor: sam,
+        conversation,
+        actionDigest,
+        decision: "approve",
+        issuedAt: at,
+        validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+      });
+      const save = store.save.bind(store);
+      const fsync = fs.fsyncSync;
+      let requestsAtFailure: number | undefined;
+      const cause = new Error("Directory sync failed");
+      using saving = vi.spyOn(store, "save").mockImplementation((state) => {
+        if (requestsAtFailure !== undefined || Object.keys(state.pendingPodGrants).length !== 2)
+          return save(state);
+        const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+          if (fstatSync(fd).isDirectory()) {
+            requestsAtFailure = pod.storage.accessLog.length;
+            throw cause;
+          }
+          fsync(fd);
+        });
+        syncBuiltinESMExports();
+        try {
+          save(state);
+        } finally {
+          sync.mockRestore();
+          syncBuiltinESMExports();
+        }
+      });
+      const result = await agent.submitApproval(approval).catch((error: unknown) => error);
+      expect(requestsAtFailure).toBeDefined();
+      expect.soft(result).toMatchObject({ name: "SnapshotNotSyncedError", cause });
+      expect.soft(pod.storage.accessLog.slice(requestsAtFailure)).toEqual([]);
+      expect.soft(ledger.head()).toEqual(store.load().ledgerAuditHead);
+      const saved = store.load();
+      expect(
+        Object.values(saved.pendingPodGrants).map(({ grant }) => grant.pointer.resource),
+      ).toEqual([resource, second.resource]);
+      const read = pod.storage.client(lender, await testKey("engine/north-agent/actor"));
+      expect.soft((await read(resource)).status).toBe(200);
+      expect((await read(second.resource)).status).toBe(403);
+      agent.close();
+
+      const again = new FileStateStore(statePath);
+      reopened = await create({ ...created!, store: again, ledger: new FileLedger(ledgerPath) });
+      reopened.recoverRecord();
+      await reopened.recover();
+      expect((await read(resource)).status).toBe(403);
+      expect((await read(second.resource)).status).toBe(403);
+      const settled = again.load();
+      expect(settled.pendingPodGrants).toEqual({});
+      expect(settled.usedApprovals["urn:approval:two-grants"]).toBeUndefined();
+      expect(Object.values(settled.outbox).some(({ kind }) => kind === "deliver")).toBe(false);
+      expect(Object.values(settled.duties.work)).toEqual([]);
+    } finally {
+      reopened?.close();
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
+it.each([
+  "new snapshot survives",
+  "old snapshot survives",
+] as const)("settles an approved delivery after a directory sync failure (%s)", async (outcome) => {
+  const dir = mkdtempSync(join(tmpdir(), "awp-release-save-"));
+  const statePath = join(dir, "state");
+  const ledgerPath = join(dir, "ledger");
+  const ledger = new FileLedger(ledgerPath);
+  let store = new FileStateStore(statePath);
+  let runtime: AgentRuntime | undefined;
+  let options: AgentRuntimeOptions | undefined;
+  const create = AgentRuntime.create.bind(AgentRuntime);
+  const creating = vi.spyOn(AgentRuntime, "create").mockImplementation((setup, messages) => {
+    if (setup.identity.actor !== sam) return create(setup, messages);
+    options = { ...setup, store, ledger, trackHandOff: true };
+    return create(options, messages);
+  });
+  try {
+    await run(
+      ({ step, runtimes }) => {
+        separateApprovals(runtimes);
+        if (step.id !== "consent") return;
+        runtime = runtimes.get("sam-agent")!;
+        for (const gate of [runtime["options"].gates, runtime["outbound"]["deps"].gate])
+          Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
+      },
+      { stopAfter: "consent" },
+    );
+    creating.mockRestore();
+    const agent = runtime!;
+    const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+    const approvalId = "urn:approval:failed-delivery-save";
+    const at = agent["now"]();
+    const approval = await signApproval(await testKey("engine/sam-agent/owner"), {
+      type: "OwnerApproval",
+      id: approvalId,
+      issuer: owner,
+      actor: sam,
+      conversation,
+      actionDigest,
+      decision: "approve",
+      issuedAt: at,
+      validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+    });
+    const failure = new Error("Fictional snapshot write failure");
+    const save = store.save.bind(store);
+    let before: Buffer | undefined;
+    let id: string | undefined;
+    const saving = vi.spyOn(store, "save").mockImplementation((state) => {
+      const delivery = Object.values(state.outbox).find((entry) => entry.kind === "deliver");
+      if (before || !delivery) return save(state);
+      before = readFileSync(statePath);
+      const sync = fs.fsyncSync;
+      const fault = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+        if (!id && fstatSync(fd).isDirectory()) {
+          id = delivery.id;
+          throw failure;
+        }
+        sync(fd);
+      });
+      syncBuiltinESMExports();
+      try {
+        save(state);
+      } catch (cause) {
+        if (outcome === "old snapshot survives")
+          throw new Error("Release checkpoint failed", { cause });
+        throw cause;
+      } finally {
+        fault.mockRestore();
+        syncBuiltinESMExports();
+      }
+    });
+    const takingBack = vi.spyOn(ledger, "takeBack");
+    const attempt = await agent.submitApproval(approval).catch((error: unknown) => error);
+    saving.mockRestore();
+    expect(id).toBeDefined();
+    expect(agent.undeliveredOutbound().map(({ id }) => id)).not.toContain(id);
+    const completed = () =>
+      ledger
+        .entries()
+        .filter(({ record }) => record.type === "approval-consumed" && record.id === approvalId);
+    expect(takingBack).not.toHaveBeenCalled();
+    expect(completed()).toHaveLength(1);
+    expect(store.load().usedApprovals[approvalId]).toBe(true);
+    expect(store.load().pending[actionDigest]).toBeUndefined();
+    await expect(agent.checkpoint()).rejects.toThrow(/reopen.*runtime/i);
+    expect(attempt).toMatchObject(
+      outcome === "new snapshot survives"
+        ? { name: "SnapshotNotSyncedError", cause: failure }
+        : { cause: { name: "SnapshotNotSyncedError", cause: failure } },
+    );
+    const savedHead = store.load().ledgerAuditHead!;
+    expect(ledger.entries().find(({ seq }) => seq === savedHead.seq)?.hash).toBe(savedHead.hash);
+    agent.close();
+    if (outcome === "old snapshot survives") writeFileSync(statePath, before!);
+    store = new FileStateStore(statePath);
+    const reopenedLedger = new FileLedger(ledgerPath);
+    runtime = await create({ ...options!, store, ledger: reopenedLedger });
+    runtime.recoverRecord();
+    await runtime.recover();
+    const queued = runtime.undeliveredOutbound().map(({ id }) => id);
+    if (outcome === "new snapshot survives") {
+      expect(queued.filter((queuedId) => queuedId === id)).toHaveLength(1);
+      await runtime.markHandedOff([id!]);
+      await runtime.recover();
+      expect(runtime.undeliveredOutbound().map(({ id }) => id)).not.toContain(id);
+    } else {
+      expect(queued).not.toContain(id);
+      expect(
+        reopenedLedger
+          .entries()
+          .some(({ record }) => record.type === "approval-consumed" && record.id === approvalId),
+      ).toBe(false);
+    }
+  } finally {
+    creating.mockRestore();
+    runtime?.close();
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 300_000);
 
 it.each([
   ["gives false", "record-unavailable"],
@@ -1403,5 +1676,46 @@ solidTest(
         fact: expect.objectContaining({ id: item }),
       }),
     );
+  },
+);
+
+solidTest(
+  "repeats a separately approved delivery by reference when the request arrives again",
+  async () => {
+    let request: OutboundMessage | undefined;
+    let runtime: AgentRuntime | undefined;
+    await run(
+      ({ step, queued, runtimes }) => {
+        separateApprovals(runtimes);
+        if (step.id === "terms-arrive") request = queued.find((out) => out.kind === "propose");
+        if (step.id !== "consent") return;
+        runtime = runtimes.get("sam-agent")!;
+        for (const gate of [runtime["options"].gates, runtime["outbound"]["deps"].gate])
+          Object.assign(gate!, { personDecisions: [{ action: "distribute" }] });
+      },
+      { stopAfter: "consent" },
+    );
+    const agent = runtime!;
+    const { actionDigest, conversation } = agent.pendingApprovals()[0]!;
+    const at = agent["now"]();
+    const released = await agent.submitApproval(
+      await signApproval(await testKey("engine/sam-agent/owner"), {
+        type: "OwnerApproval",
+        id: "urn:approval:repeated-delivery",
+        issuer: agent.identity.party!,
+        actor: agent.identity.actor,
+        conversation,
+        actionDigest,
+        decision: "approve",
+        issuedAt: at,
+        validUntil: new Date(Date.parse(at) + 3_600_000).toISOString(),
+      }),
+    );
+    const first = released.outbound.find((out) => out.kind === "deliver")!;
+    pointerOf(first);
+    const result = await agent.receive(request!.wire);
+    expect(result).toMatchObject({ disposition: "duplicate" });
+    expect(result.reason).toBeUndefined();
+    expect(result.outbound.filter((out) => out.kind === "deliver")).toEqual([first]);
   },
 );

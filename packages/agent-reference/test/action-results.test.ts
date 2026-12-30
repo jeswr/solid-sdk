@@ -94,7 +94,7 @@ it("keeps a completed and a refused action's result in the record only", async (
 });
 
 it("tells the approver which command an effect would run", async () => {
-  const { runtime, trace, cast } = await deployer(
+  const { runtime, trace, cast, ledger } = await deployer(
     async () => ({ conclusion: "completed", observed: {} }),
     true,
   );
@@ -105,6 +105,23 @@ it("tells the approver which command an effect would run", async () => {
   const answer = await cast.approval(principal.name, required(pending).actionDigest, task);
   await runtime.submitApproval(answer);
   expect(trace.events().at(-1)).toMatchObject({ kind: "decision", outcome: "go" });
+  const rows = ledger.entries().map(({ record }) => record);
+  expect(rows.filter((row) => row.type === "approval-requested")).toEqual([
+    expect.objectContaining({
+      issuer: principal.party,
+      rule: expect.any(String),
+      reason: "approval-required",
+    }),
+  ]);
+  expect(rows.filter((row) => row.type === "approval-consumed")).toEqual([
+    expect.objectContaining({
+      actionDigest: required(pending).actionDigest,
+      actionId: expect.any(String),
+      configuration: expect.any(String),
+      id: expect.any(String),
+      at: expect.any(String),
+    }),
+  ]);
 });
 
 it.each([
@@ -157,7 +174,7 @@ it.each([
 it.each([
   ["one write is lost", 1],
   ["the record takes no outcome before a restart", Number.POSITIVE_INFINITY],
-])("records a decision before a new attempt, when %s (CORE-C-1d, CORE-R-1)", async (_, losses) => {
+])("keeps the refusal when %s (CORE-C-1d, CORE-R-1)", async (_, losses) => {
   const f = await controlsFixture(false, true);
   const calls: string[] = [];
   const effects = [
@@ -202,21 +219,8 @@ it.each([
   runtime.close();
   runtime = await make();
   await runtime.reconcile();
-  const runs = f.trace
-    .events()
-    .flatMap(({ outcome, gateRun }) => (outcome === "go" ? [gateRun] : []));
-  expect(runs).toHaveLength(2);
-  expect(calls).toEqual([
-    `execute after run ${runs[0]}`,
-    "reconcile",
-    `execute after run ${runs[1]}`,
-  ]);
-  // The first result was observed, so it has its row as well.
-  expect(conclusions(f)).toEqual(["not-executed", "completed"]);
-  const checks = f.trace
-    .events()
-    .filter(({ kind, gateRun }) => kind === "check" && gateRun === runs[1]);
-  expect(checks.map(({ check }) => check)).toEqual(expect.arrayContaining(["mandate", "evidence"]));
+  expect(calls).toHaveLength(1);
+  expect(conclusions(f)).toEqual(["not-executed"]);
   expect(gateRunProblems(f.trace.events())).toEqual([]);
 });
 
@@ -234,7 +238,7 @@ function forgetHead(store: { load(): RuntimeState; save(state: RuntimeState): vo
 it.each([
   ["", false],
   [", in a state saved without the ledger head", true],
-])("records a later result with the same time as an earlier one%s (CORE-R-1)", async (_, old) => {
+])("records the saved refusal once%s (CORE-R-1)", async (_, old) => {
   const f = await controlsFixture(false, true);
   const execute = vi
     .fn<() => Promise<EffectResult>>()
@@ -262,16 +266,47 @@ it.each([
   const run = runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") });
   await expect(run).rejects.toThrow("Fictional append failure");
   runtime.close();
-  runtime = await make();
-  lose("completed");
-  await expect(runtime.reconcile()).rejects.toThrow("Fictional append failure");
-  runtime.close();
-  f.ledger.append = append;
   if (old) forgetHead(f.store);
   runtime = await make();
+  f.ledger.append = append;
+  await runtime.reconcile();
+  runtime.close();
+  runtime = await make();
   await runtime.recover();
-  expect(execute).toHaveBeenCalledTimes(2);
-  expect(conclusions(f)).toEqual(["not-executed", "completed"]);
+  expect(execute).toHaveBeenCalledTimes(1);
+  expect(conclusions(f)).toEqual(["not-executed"]);
+});
+
+it("finalises a saved refusal without reconciling it again", async () => {
+  const f = await controlsFixture();
+  const execute = async (): Promise<EffectResult> => ({
+    conclusion: "not-executed",
+    reason: "declined",
+  });
+  const reconcile = vi.fn(
+    async (): Promise<EffectResult> => ({ conclusion: "uncertain", reason: "offline" }),
+  );
+  const make = () => f.make({ effects: [{ id: "urn:adapter:deploy", execute, reconcile }] });
+  const runtime = await make();
+  const append = f.ledger.append.bind(f.ledger);
+  f.ledger.append = (record, ...rest) => {
+    if (record.type === "outcome") throw new Error("lost result row");
+    return append(record, ...rest);
+  };
+  await expect(
+    runtime.runTask({ taskId: task, kind: "deploy", plan: plan("restart-worker") }),
+  ).rejects.toThrow("lost result row");
+  runtime.close();
+  f.ledger.append = append;
+  const reopened = await make();
+  await reopened.recover();
+  expect(reconcile).not.toHaveBeenCalled();
+  expect(conclusions(f)).toEqual(["not-executed"]);
+  expect(Object.values(f.store.load().effects)[0]).toMatchObject({
+    status: "concluded",
+    conclusion: "not-executed",
+  });
+  reopened.close();
 });
 
 it("keeps the outcome that a file ledger holds past its saved head (CORE-R-1)", async () => {

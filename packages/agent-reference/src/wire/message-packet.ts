@@ -3,12 +3,14 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-42)
 /** Complete document carriage. No compatibility envelope is emitted here. */
 
-import { canonicalJson } from "../core/canonical.js";
+import { canonicalJson, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, type PilotLimits } from "../core/limits.js";
 import type { AnyMessage } from "../core/types.js";
 import { materializeAttachments } from "../model/attachments.js";
 import { type MessageNode, requireMessageNode } from "../model/message-nodes.js";
 import { Buffer } from "../platform/index.js";
+import { configurationById } from "../profile/configurations.js";
+import { type Configuration, profileVersion } from "../suites/registry.js";
 import {
   type AttachmentDocument,
   admitAttachments,
@@ -17,7 +19,14 @@ import {
   readAttachmentDocument,
   writeAttachmentDocument,
 } from "./attachments.js";
-import { type Authenticity, digest, type SignOptions, sign, verify } from "./authenticity.js";
+import {
+  type Authenticity,
+  assertEmbeddedJwsPayloads,
+  digest,
+  type SignOptions,
+  sign,
+  verify,
+} from "./authenticity.js";
 import { DocumentError } from "./contexts.js";
 import { outerProof } from "./data-integrity-proof.js";
 import { type ReadResult, readJson, refusal, toTrig, toTurtle, validateRoot } from "./document.js";
@@ -163,6 +172,8 @@ export async function verifyMessagePacket(
   packet: MessagePacket,
   options: {
     suite: Authenticity;
+    jwsVersion?: string;
+    local?: LocalConfigurations;
     resolve: (id: string) => PublicKeyRecord | undefined;
     unsigned?: boolean;
     limits?: PilotLimits;
@@ -178,8 +189,22 @@ export async function verifyMessagePacket(
     if (!read.ok) return read;
     if (!options.unsigned)
       await admitAttachments(read.dataset, packet.jsonld, packet.attachments, read.root);
-    await validateRoot(materializeAttachments(read.dataset), read.root);
+    const materialized = materializeAttachments(read.dataset);
+    if (options.suite === "jws" && options.jwsVersion === "0.2" && packet.attachments.length)
+      assertEmbeddedJwsPayloads(materialized, read.root);
+    await validateRoot(materialized, read.root);
     const node = requireMessageNode(read.root, read.dataset);
+    // A JSON-LD projection can express the configuration differently from the routing hint.
+    if (
+      options.local &&
+      messageJwsVersion(node.configuration, options.local) !==
+        (options.suite === "jws" ? (options.jwsVersion ?? "0.1") : "0.1")
+    )
+      return {
+        ok: false,
+        reason: "configuration-mismatch",
+        detail: "configuration differs from proof profile",
+      };
     if (options.remember !== false) await rememberMessagePacket(packet, node);
     const document = readJson(packet.jsonld);
     const kid = options.unsigned
@@ -192,13 +217,93 @@ export async function verifyMessagePacket(
     return refusal(error);
   }
 }
-export function documentConfiguration(packet: MessagePacket): {
+export interface LocalConfigurations {
+  readonly configuration?: Configuration;
+  readonly configurations?: Readonly<Record<string, Configuration>>;
+}
+
+/** Use the local definition of exactly the wire configuration, even during proof routing. */
+export function messageJwsVersion(wireId: string, local?: LocalConfigurations): string {
+  const mapped =
+    local?.configurations && Object.hasOwn(local.configurations, wireId)
+      ? local.configurations[wireId]
+      : undefined;
+  const selected =
+    mapped?.pilotConfiguration === wireId
+      ? mapped
+      : local?.configuration?.pilotConfiguration === wireId
+        ? local.configuration
+        : undefined;
+  return profileVersion(
+    selected?.layers.authenticity === "jws" ? selected : undefined,
+    "authenticity",
+  );
+}
+
+export function messageProofOptions(wireId: string, local?: LocalConfigurations) {
+  const integrity = configurationById(wireId)?.integrity;
+  const suite: Authenticity =
+    integrity?.status === "selected" && integrity.mechanism === "data-integrity"
+      ? "data-integrity"
+      : "jws";
+  return { suite, local, jwsVersion: messageJwsVersion(wireId, local) };
+}
+
+export function usesVersionedJws(local?: LocalConfigurations): boolean {
+  return (
+    !!local &&
+    [local.configuration, ...Object.values(local.configurations ?? {})].some(
+      (config) => config && messageJwsVersion(config.pilotConfiguration, local) !== "0.1",
+    )
+  );
+}
+
+/** Match already verified retries before charging for a fresh message. */
+export function messageProofReplayDigest(
+  packet: MessagePacket,
+  limits: PilotLimits,
+  local?: LocalConfigurations,
+): string | undefined {
+  if (!usesVersionedJws(local)) return;
+  try {
+    const { proof, ...unsigned } = readJson(packet.jsonld, limits);
+    if (messageJwsVersion(configurationId(unsigned.configuration, local), local) !== "0.2") return;
+    const candidate = proof as { type?: unknown; jws?: unknown } | undefined;
+    if (
+      candidate?.type !== "JwsProof" ||
+      typeof candidate.jws !== "string" ||
+      Object.keys(candidate).length !== 2
+    )
+      return;
+    const [head, payload, signature, extra] = candidate.jws.split(".", 4);
+    if (!head || !signature || extra !== undefined) return;
+    const canonical = canonicalJson(unsigned);
+    if (payload && payload !== Buffer.from(canonical).toString("base64url")) return;
+    // The pre-verification quota counts a newly signed proof as a new arrival, so a retry reuses the signature.
+    return digestOf([canonical, head, signature, packet.attachments]);
+  } catch {
+    return undefined; // A routing hint cannot admit malformed input.
+  }
+}
+
+function configurationId(reference: unknown, local?: LocalConfigurations): string {
+  const node = reference as { id?: unknown; "@id"?: unknown } | null | undefined;
+  const configuration = node?.id ?? node?.["@id"];
+  return typeof configuration === "string" && messageJwsVersion(configuration, local) !== "0.1"
+    ? configuration
+    : String(reference ?? "");
+}
+
+export function documentConfiguration(
+  packet: MessagePacket,
+  local?: LocalConfigurations,
+): {
   configuration: string;
   signed: boolean;
 } {
   const document = readJson(packet.jsonld);
   return {
-    configuration: String(document.configuration ?? ""),
+    configuration: configurationId(document.configuration, local),
     signed: document.proof !== undefined || document.proofGraph !== undefined,
   };
 }
@@ -306,6 +411,7 @@ export function declaredSender(
 /** Inspector metadata only; the gate independently verifies the indicated proof. */
 export function packetProofInfo(
   packet: MessagePacket,
+  actorKey = "pinned actor key",
 ): { summary: string; raw: Record<string, unknown> } | undefined {
   const document = readJson(packet.jsonld);
   const proof = document.proof as Record<string, unknown> | undefined;
@@ -314,7 +420,7 @@ export function packetProofInfo(
     if (node) {
       try {
         return {
-          summary: "signed (eddsa-rdfc-2022, pinned actor key)",
+          summary: `signed (eddsa-rdfc-2022, ${actorKey})`,
           raw: { ...outerProof(node.dataset, node.id).proof },
         };
       } catch {
@@ -325,9 +431,9 @@ export function packetProofInfo(
   }
   if (proof.type === "JwsProof" && typeof proof.jws === "string") {
     const raw = peekHeader(proof.jws);
-    return { summary: `signed (JWS ${raw.alg ?? "unknown"}, pinned actor key)`, raw };
+    return { summary: `signed (JWS ${raw.alg ?? "unknown"}, ${actorKey})`, raw };
   }
-  return { summary: "signed (eddsa-rdfc-2022, pinned actor key)", raw: { ...proof } };
+  return { summary: `signed (eddsa-rdfc-2022, ${actorKey})`, raw: { ...proof } };
 }
 
 export async function packetDocumentDigest(

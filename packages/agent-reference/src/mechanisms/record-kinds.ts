@@ -79,6 +79,7 @@ const KINDS: Readonly<Record<RecordKind, readonly string[]>> = {
     "transmission-duplicate",
     "transmission-late-response",
     "transmission-refused",
+    "transmission-repeated",
   ],
   sometimes: [
     "access-decision",
@@ -213,6 +214,7 @@ const GATE_OWNED: ReadonlySet<string> = new Set([
   "agreement-settled",
   "agreement-transition",
   "agreement-voided",
+  "approval-message-binding",
   "authorisation-decision",
   "closed-by-peer",
   "closed-locally",

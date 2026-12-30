@@ -370,10 +370,15 @@ Brief 12 adds the following bounded capabilities without new dependencies:
     agent gave needs no status.
   - A later message rests on the mandate accepted earlier in the conversation. Another one
     shown with it takes over only when it passes the whole check for the message and also
-    covers the operation the conversation is about. Either must name the key that signed the
-    message. An operation that requires a representation of its own always needs one that
+    covers the operation the conversation is about. A new statement that carries the same
+    mandate does not show another one. Either must name the key that signed the message. An operation that requires a representation of its own always needs one that
     passes. What a mandate covers is read from the principal's signed representation statement,
     not from the rules inside the mandate. A receiver does not compare the two.
+  - A receipt, or another message with no lasting effect, asks nobody and is not judged by a
+    status answer, so an answer that has expired since does not matter. It is refused only
+    when a withdrawal of its mandate was verified and saved (for good), or can no longer be
+    ruled out because more were withdrawn than are kept. The trace then does not say that the
+    mandate is in force.
   - The specification does not fix the written form of a status answer, of `statusKey` or of
     `statusPlace`, nor what counts as an action with lasting effect. The forms here are this
     package's own, so another implementation of 0.2 cannot be expected to read them.
@@ -477,6 +482,9 @@ that run then holds no verdict about the wait.
 The audit counts `go` as the release decision and reports releases with no action
 or ambiguous message evidence as unjudged. This includes releases with another
 authorisation recorded between `message-out` and `go`.
+A message whose rule names approvers counts as inside only when it names exactly the answers
+that the rule counts. If the role of an approver was withdrawn after the release, the audit
+can report that release as `indeterminate`: the withdrawal is kept without the time it came in.
 If recovery fails, the gate closes the run with `ask-more` and withholds the message.
 The local release record reaches the mirror on a subsequent flush.
 
@@ -742,6 +750,12 @@ for each layer. New identifiers are under `https://answerableagents.org/ns/`. Th
 does not load these three files; `test/registries-profiles.test.ts` keeps them in step with
 the specification documents and the engine's lists.
 
+A range shows the row of a sent invocation only together with its full signed message. The row
+also gives the identifier and digest of the action and the number of the row that let it go. The
+digest covers the action's purpose. If the message doesn't state the purpose, a reader who
+guesses it can check the guess against the digest. The approval behind the message is in a row
+of its own, which the range leaves out.
+
 A range shown to a forum proves less about the implementation statement than the whole
 record does. The peer's anchor receipt carries the statement digest that the subject gave
 it. The peer cannot check it. `verifyLedgerRange` shows that the entries after the anchor
@@ -805,6 +819,28 @@ an expiry again to use those keys.
 Turtle preserves identifiers and timestamp spellings admitted by the verifier,
 using literals when a named node or XSD date-time cannot carry the original.
 `saveAgent` and `saveTrust` return promises so callers can wait for durable writes.
+
+Accepted trust roots have a file of their own, `trust-roots.ttl`, beside `trust.ttl`.
+`readRootsFile` and `writeRootsFile` in `src/setup.ts` handle it, and
+`src/trust/roots/entry.ts` says what a root must state. An old pin never becomes a root:
+`src/trust/material.ts` divides a trust file into policy, local keys and kept evidence, and
+roots come only from the roots file. No configuration reads the roots file yet.
+
+With `gates.trustRoots`, the gate refuses an outbound release with `source-unknown` when
+a recipient's key changes without a signed explanation. The outbound question is not
+implemented (sst-ans.404). With `principalDecides`, a verified incoming message from a
+sender whose key changed can be held for the principal. The runtime saves the question,
+but the principal cannot answer a held sender yet (sst-ans.405).
+Ordinary approvals bind the recipient and key in the signed intent's `recipientKey`
+field, outside the application's parameters. Dispatch checks that binding again.
+`close()` ends the runtime like stopping the process, so a step still waiting for a trust-root
+lookup releases and commits nothing, and the next lookup after reopening reads the evidence again.
+A call to a provider that had begun stays `uncertain` after reopening, also when the provider was
+never reached. Reconciliation settles it, and nothing is sent twice.
+Trust roots cannot be combined with `signed-offer-acceptance` 0.2, `usage-control` 0.2 or signed
+mandate status answers yet. Creating such an agent fails before anything is written.
+A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
+it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
 
 The mandate store projection reuses the loaded credential and preserves ODRL
 rule order and native supplements. The RDF vocabulary uses `awp:pay` for the

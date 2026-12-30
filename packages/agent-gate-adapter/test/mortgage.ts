@@ -454,7 +454,10 @@ export async function mortgageFixture({
     decision: "approve" | "deny" = "approve",
   ) {
     const pending = await approvalRequest(approvals, id, applicantActor);
-    expect(pending?.request.text).toMatch(/May I share them\?/);
+    // One question covers accepting the offer and the delivery it needs (CORE-E-7).
+    expect(pending?.request.text).toMatch(
+      /^May I accept the offer from North Bank\? .* I would then deliver .* to North Bank for /,
+    );
     if (!pending) throw new Error("No approval request");
     recorder.step(3);
     const nonce = uuid(++approvalSequence).slice("urn:uuid:".length);

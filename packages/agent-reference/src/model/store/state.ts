@@ -106,8 +106,10 @@ const typedSections = {
   mandateVersions: "MandateVersionFloor",
   approvals: "ApprovalGrant",
   usedApprovals: "UsedApproval",
+  refusedApprovals: "RefusedApproval",
   organisationApprovals: "OrganisationApprovals",
   ledgerAuditHead: "RecordHead",
+  rootEvidence: "RootEvidence",
   authoredProofs: "AuthoredProof",
   auditApprovalProofs: "AuditApprovalProof",
   recordMessages: "RecordedMessage",
@@ -123,10 +125,15 @@ const arraySections: ReadonlySet<Section> = new Set([
   "trustPins",
   "revokedMandates",
 ]);
-const singleSections: ReadonlySet<Section> = new Set(["ledgerAuditHead", "principalControl"]);
+const singleSections: ReadonlySet<Section> = new Set([
+  "ledgerAuditHead",
+  "principalControl",
+  "rootEvidence",
+]);
 // Omit these sections entirely until used, so older canonical snapshots still round-trip.
 const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "namedApprovalInbox",
+  "refusedApprovals",
   "principalControl",
   "senderWindows",
   "taskBudgets",
@@ -136,7 +143,9 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "configurationHolds",
   "configurationRefusals",
   "mandateVersions",
+  "rootEvidence",
 ]);
+/** The header names these only when they are there. Earlier writers did not know them. */
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
 const typed = (section: Section): string | undefined =>
   typedSections[section as keyof typeof typedSections];
@@ -148,6 +157,13 @@ const entryId = (section: string, key: string) =>
 const text = (term: string, optional = false) => field("text", term, optional);
 const iri = (term: string, optional = false) => field("iri", term, optional);
 const value = (term: string, optional = false) => field("value", term, optional);
+
+storeModel("RootEvidence", {
+  pendingContinuity: value("pendingContinuity", true),
+  credentials: value("rootCredentials", true),
+  mandates: value("rootMandates", true),
+  senders: value("rootSenders", true),
+});
 
 const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);
 storeModel("TrustPin", { verifiedKey: trustActorKey });
@@ -161,6 +177,8 @@ storeModel("TrustHold", {
   purpose: iri("admittedPurpose"),
   expiresAt: instant("effectiveUntil"),
   verifiedKey: trustActorKey,
+  question: text("trustQuestion", true),
+  resolution: field("open", "trustResolution", true),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
 storeModel("RememberedConfiguration", {
@@ -189,6 +207,7 @@ storeModel("ApprovalGrant", {
   releaseBinding: field("open", "recordApprovalBinding", true),
 });
 storeModel("UsedApproval", { value: field("boolean", "approvalUsed") }, "ApprovalGrant");
+storeModel("RefusedApproval", { value: instant("effectiveUntil") }, "ApprovalGrant");
 storeModel(
   "OrganisationApproval",
   {
@@ -263,6 +282,7 @@ storeModel("RecordedMessage", {
   recordedAt: instant("recordedAt", true),
   envelopeDigest: text("wireEnvelopeDigest", true),
   credentialsAdmitted: field("boolean", "credentialsAdmitted", true),
+  admittedCredentials: field("strings", "admittedCredentials", true),
   representationIndex: field("integer", "representationIndex", true),
   requestPurpose: iri("recordedRequestPurpose", true),
   performancePending: field("boolean", "performancePending", true),
@@ -291,6 +311,7 @@ const wrappedScalars = new Set([
   "TrustRefusal",
   "ConfigurationRefusal",
   "UsedApproval",
+  "RefusedApproval",
   "AuditApprovalProof",
   "DescriptionAddress",
 ]);
@@ -480,13 +501,20 @@ function ordered(parent: StoreNode, predicate: string) {
   return children;
 }
 
-function header(hasMandateVersions: boolean): IndexedStore {
+// These sections were added after the first v2 snapshots. Declare them only when used.
+const conditionalSections: ReadonlySet<Section> = new Set([
+  "mandateVersions",
+  "refusedApprovals",
+  "rootEvidence",
+]);
+function header(state: RuntimeState): IndexedStore {
   const local = new IndexedStore();
   const root = new StoreNode(ROOT, local, "RuntimeSnapshot");
   root.types.add(AWP + "RuntimeSnapshot");
   root.put(VERSION, literal("2", namedNode(XSD + "integer")));
   for (const section of sections) {
-    if (section !== "mandateVersions" || hasMandateVersions) root.add(SECTION, sectionIri(section));
+    if (!conditionalSections.has(section) || state[section] !== undefined)
+      root.add(SECTION, sectionIri(section));
   }
   return local;
 }
@@ -655,8 +683,7 @@ export class SnapshotMemo {
     readonly contents: LayoutBlock;
   };
   private readonly verified = new WeakMap<EntryPayload, VerifiedEntry>();
-  private legacyRoot?: LayoutBlock;
-  private versionedRoot?: LayoutBlock;
+  private readonly roots = new Map<string, LayoutBlock>();
   private readonly present = new Map(
     sections.map((section) => [section, sectionHeader(section, true)]),
   );
@@ -671,13 +698,16 @@ export class SnapshotMemo {
     return this.output ? this.output.root.bytes + this.output.contents.bytes : "";
   }
 
-  private snapshotRoot(hasMandateVersions: boolean): LayoutBlock {
-    if (hasMandateVersions) {
-      this.versionedRoot ??= layoutBlock(header(true));
-      return this.versionedRoot;
+  private snapshotRoot(state: RuntimeState): LayoutBlock {
+    const key = [...conditionalSections]
+      .filter((section) => state[section] !== undefined)
+      .join(",");
+    let root = this.roots.get(key);
+    if (!root) {
+      root = layoutBlock(header(state));
+      this.roots.set(key, root);
     }
-    this.legacyRoot ??= layoutBlock(header(false));
-    return this.legacyRoot;
+    return root;
   }
 
   write(state: RuntimeState): string {
@@ -751,7 +781,7 @@ export class SnapshotMemo {
     for (const id of [...policies.keys()].sort()) chunks.push(policies.get(id)!);
     const body = chunks.join("");
     const contents = contentsHeader(body);
-    const root = this.snapshotRoot(state.mandateVersions !== undefined);
+    const root = this.snapshotRoot(state);
     const bytes = root.bytes + contents.bytes + body;
     assertLocalSnapshotSize(bytes);
     this.entries = next;
@@ -870,10 +900,12 @@ function readSnapshotHeader(dataset: Store): ReturnType<typeof literal> {
   if (version.value !== "2")
     throw new UnsupportedSnapshotVersion(`unsupported state version ${version.value}`);
   const declared = new Set(root.terms(SECTION).map(named));
-  const hasMandateVersions = declared.has(sectionIri("mandateVersions"));
+  const expected = sections.filter(
+    (section) => !conditionalSections.has(section) || declared.has(sectionIri(section)),
+  );
   if (
-    declared.size !== sections.length - (hasMandateVersions ? 0 : 1) ||
-    sections.some((section) => section !== "mandateVersions" && !declared.has(sectionIri(section)))
+    declared.size !== expected.length ||
+    expected.some((section) => !declared.has(sectionIri(section)))
   )
     throw new TypeError("Missing or unknown snapshot section header");
   const digest = root.term(CONTENTS_DIGEST);

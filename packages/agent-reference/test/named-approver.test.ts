@@ -9,11 +9,15 @@
 import { readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
 import { DirectBus } from "../src/bindings/direct.js";
-import { DirectHttpBinding, DirectHttpTransportError } from "../src/bindings/direct-http.js";
-import { digestOf } from "../src/core/canonical.js";
+import {
+  DirectHttpBinding,
+  DirectHttpTransportError,
+  directHttpRequest,
+} from "../src/bindings/direct-http.js";
+import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
-import type { JsonObject } from "../src/core/types.js";
+import type { EvidenceItem, JsonObject } from "../src/core/types.js";
 import {
   buildMeetingTerms,
   CalendarHoldAdapter,
@@ -45,10 +49,11 @@ import {
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
-import { ActionIntentNode } from "../src/model/message-nodes.js";
+import { ActionIntentNode, MessageNode } from "../src/model/message-nodes.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
 import { recordEntryDataset } from "../src/model/store/record.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
+import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import {
   AgentRuntime,
@@ -57,7 +62,7 @@ import {
 } from "../src/runtime/agent.js";
 import type { EffectAdapter, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
-import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
@@ -65,9 +70,11 @@ import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait, type TraceEvent } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+import { carriageBytes } from "../src/wire/carriage.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
 import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
+import { meetingQuestion } from "./helpers/meeting.js";
 import { required } from "./helpers/runtime-controls.js";
 
 const at = "2026-11-13T09:00:00.000Z";
@@ -110,6 +117,9 @@ async function fixture({
   adapterInput,
   webId = false,
   invoke = false,
+  reply = false,
+  manualReply = false,
+  carriedReply = false,
   usage,
   trackHandOff = false,
   organization = false,
@@ -137,6 +147,9 @@ async function fixture({
   adapterInput?: JsonObject;
   webId?: boolean;
   invoke?: boolean;
+  reply?: boolean;
+  manualReply?: boolean;
+  carriedReply?: boolean;
   usage?: { current: boolean; timed?: boolean };
   trackHandOff?: boolean;
   organization?: boolean;
@@ -275,7 +288,33 @@ async function fixture({
   const executed: JsonObject[] = [];
   const trace = new TraceRecorder();
   const ledger = new MemoryLedger({ segmentMaxEntries });
-  const handlers: OperationHandler[] = invoke
+  const noteIntent: NonNullable<OperationHandler["intentForInvoke"]> = (
+    { conversation, peer },
+    input,
+  ) => ({
+    action: usage || carriedReply ? "distribute" : "use",
+    operation,
+    target: operation,
+    conversation: conversation.id,
+    recipient: peer.party,
+    parameters: usage ? { evidence: [item], termsDigest: digestOf(offer) } : input,
+    ...(usage && { purpose }),
+  });
+  const handlesInvocation = invoke || reply;
+  const carried = carriedReply
+    ? [
+        {
+          role: "membership" as const,
+          format: "jws-compact",
+          value: await signStatement(publisher.ownerKey, "awp-statement+jws", {
+            id: operation,
+            issuer: org,
+            subject: org,
+          }),
+        },
+      ]
+    : undefined;
+  const handlers: OperationHandler[] = handlesInvocation
     ? [
         {
           description: {
@@ -284,21 +323,24 @@ async function fixture({
             label: "Publish a note",
             pattern: "invoke",
             access: "public",
-            roles: ["initiator"],
+            roles: [reply ? "responder" : "initiator"],
             models: [],
             effects: [],
             outcomes: [],
           },
           requiresRepresentation: false,
-          intentForInvoke: ({ conversation, peer }, input) => ({
-            action: usage ? "distribute" : "use",
-            operation,
-            target: operation,
-            conversation: conversation.id,
-            recipient: peer.party,
-            parameters: usage ? { evidence: [item], termsDigest: digestOf(offer) } : input,
-            ...(usage && { purpose }),
+          ...(reply && {
+            onInvoke: (ctx) =>
+              manualReply
+                ? { type: "none" as const }
+                : {
+                    type: "deliver" as const,
+                    output: {},
+                    intent: noteIntent(ctx, {}),
+                    evidence: carried,
+                  },
           }),
+          intentForInvoke: noteIntent,
         },
       ]
     : [];
@@ -468,31 +510,49 @@ async function fixture({
     runtime["gateMemory"].restoreFacts();
     runtime["setDomain"]("_offer:urn:test:offer", offer, conversation);
   }
-  const held = await (invoke
-    ? runtime.startInvocation({
-        peer: other.identity,
-        operation: { id: operation, version: "0.1" },
+  const incoming = reply
+    ? await craftSigned(other, {
+        id: "urn:msg:note-request",
         conversation,
+        profile: PILOT_PROFILE,
         configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
-        ...(usage && {
-          purpose,
-          evidence: [
-            {
-              role: "credential" as const,
-              format: "jws-compact",
-              value: await signClaim(publisher.ownerKey, claim),
-              ...(usage.timed && { terms: { policy: { id: "urn:test:untrusted" } } }),
-            },
-          ],
-        }),
-        discover: false,
-        input: {},
-        basis: { kind: "public" },
-        models: [],
+        kind: "invoke",
+        from: { actor: other.identity.actor, onBehalfOf: other.identity.party },
+        to: { actor: publisher.identity.actor, party: publisher.identity.party },
+        createdAt: at,
+        expiresAt: end,
+        body: {
+          operation: { id: operation, version: "0.1" },
+          input: {},
+          basis: { kind: "public" },
+        },
       })
-    : propose(task));
+    : undefined;
+  const start = async () =>
+    runtime.startInvocation({
+      peer: other.identity,
+      operation: { id: operation, version: "0.1" },
+      conversation,
+      configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
+      ...(usage && {
+        purpose,
+        evidence: [
+          {
+            role: "credential" as const,
+            format: "jws-compact",
+            value: await signClaim(publisher.ownerKey, claim),
+            ...(usage.timed && { terms: { policy: { id: "urn:test:untrusted" } } }),
+          },
+        ],
+      }),
+      discover: false,
+      input: {},
+      basis: { kind: "public" },
+      models: [],
+    });
+  const held = await (incoming ? runtime.receive(incoming) : invoke ? start() : propose(task));
   const pending = runtime.pendingApprovals()[0]!;
-  if (!autonomousRules.length && !usage)
+  if (!autonomousRules.length && !usage && !manualReply)
     expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
   const payload = {
     type: "OrganisationApproval",
@@ -508,8 +568,28 @@ async function fixture({
     signStatement(key, ORGANISATION_APPROVAL_TYP, { ...payload, ...change });
   const submit = async (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
     runtime.submitOrganisationApproval(await sign(change, key));
+  const reload = async (
+    version: number,
+    withApproval: MandateRule[],
+    autonomous: MandateRule[] = [],
+  ) => {
+    const original = mandateSchema.parse(
+      decodeCompactPayload(required(publisher.mandateJws)),
+    ) as OwnerMandate;
+    expect(
+      await runtime.reloadMandate(
+        await signMandate(publisher.ownerKey, {
+          ...original,
+          version,
+          withApproval: { ...original.withApproval, permissions: withApproval },
+          autonomous: { ...original.autonomous, permissions: autonomous },
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  };
   return {
     held,
+    incoming,
     runtime,
     publisher,
     ledger,
@@ -527,7 +607,9 @@ async function fixture({
     advance: (at: string) => {
       now = at;
     },
-    ownerApproval: () => cast.approval("publisher", pending.actionDigest, pending.conversation),
+    reload,
+    ownerApproval: (question = pending) =>
+      cast.approval("publisher", question.actionDigest, question.conversation),
     released: () => released,
     executed: () => executed,
     trace,
@@ -619,6 +701,10 @@ it("spends a second countersignature once after the question was answered, inclu
   const before = f.ledger.head();
   expect((await runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
   expect(f.ledger.head()).toEqual(before);
+  // The mark is not among the handlers' own entries, which have a limit.
+  const saved = runtime["state"];
+  expect(saved.refusedApprovals).toEqual({ "urn:approval:late": end });
+  expect(Object.keys(saved.domain).filter((key) => key.includes("urn:approval:late"))).toEqual([]);
   expect(f.released()).toBe(1);
 });
 
@@ -1189,6 +1275,52 @@ it("shows the tool input when a person decides, a role approves or a recipient a
   expect(f.released()).toBe(1);
 });
 
+it("shows the terms and the chosen slot in the question about a meeting", async () => {
+  const asked: unknown[] = [];
+  const { runtime, slot } = await meetingQuestion({
+    agent: "bob",
+    emit: (event) => {
+      if (event.kind === "ask-principal") asked.push(event.chat?.text);
+    },
+  });
+  const [pending] = runtime.pendingApprovals();
+  // The approval binds the calendar action itself, so the action names no separate acceptance.
+  expect(pending!.intent.parameters).not.toHaveProperty("acceptance");
+  const question = runtime.approvalPrompt(pending!.actionDigest);
+  expect(question).toContain("title = meeting");
+  expect(question?.split("The choice:")[1]).toContain(slot);
+  // A host that reads the question from the trace shows the same text.
+  expect(asked).toEqual([question]);
+});
+
+it("shows the terms and the choice again while a second approval is missing", async () => {
+  const asked: string[] = [];
+  const { runtime, approve, slot } = await meetingQuestion(
+    {
+      agent: "bob",
+      emit: (event) => {
+        if (event.kind === "ask-principal") asked.push(event.chat?.text ?? "");
+      },
+    },
+    2,
+  );
+  // The approval binds the offer that Bob's agent held, also when another one is open now.
+  const { conversation } = runtime.pendingApprovals()[0]!;
+  const state = runtime["state"].conversations[conversation]!;
+  runtime["setDomain"]("_offer:urn:test:later", { title: "another" }, conversation);
+  runtime["state"].conversations[conversation] = {
+    ...state,
+    openProposal: { ...state.openProposal!, id: "urn:test:later" },
+  };
+  expect((await approve()).disposition).toBe("pending-approval");
+  expect(asked).toHaveLength(2);
+  for (const text of asked) {
+    expect(text).toContain("title = meeting");
+    expect(text.split("The choice:")[1]).toContain(slot);
+  }
+  runtime.close();
+});
+
 it("refuses a calendar effect for a different offered slot than the one accepted", async () => {
   const cast = new Cast(() => new Date(at));
   const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };
@@ -1350,6 +1482,150 @@ it("reevaluates an originally autonomous effect before retrying after the record
   );
 });
 
+it.each([
+  [1, true],
+  [2, true],
+  [1, false],
+  [2, false],
+])("checks a changed effect rule while saving attempt %s (later named: %s)", async (attempt, named) => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const later: MandateRule = {
+    ...permission,
+    id: "urn:rule:review-after-save",
+    constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: changeAt }],
+  };
+  const f = await fixture({
+    uncertain: attempt === 2,
+    autonomousRules: [
+      {
+        ...permission,
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: changeAt }],
+      },
+      ...(named ? [] : [later]),
+    ],
+    rules: named ? [{ ...later, approvals: namedRule }] : [],
+  });
+  const task = attempt === 1 ? "urn:task:effect-save" : conversation;
+  const save = f.store.save.bind(f.store);
+  let crossed = false;
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    const effect = state.effects[`${task}:effect`];
+    if (!crossed && effect?.status === "attempting" && effect.attempts === attempt) {
+      crossed = true;
+      f.advance(changeAt);
+    }
+  });
+  try {
+    if (attempt === 1) await f.propose(task);
+    else await f.runtime.recover();
+    expect(crossed).toBe(true);
+    expect(f.released()).toBe(named ? 1 : 2);
+    expect(f.runtime.effectStates()).toContainEqual(
+      expect.objectContaining({
+        key: `${task}:effect`,
+        conclusion: named ? "not-executed" : attempt === 1 ? "completed" : "uncertain",
+      }),
+    );
+    if (named)
+      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+      );
+  } finally {
+    saving.mockRestore();
+    f.runtime.close();
+  }
+});
+
+it("counts only this attempt's used answers when a named rule takes over during a retry save", async () => {
+  const autonomousAt = "2026-11-13T09:00:00.001Z";
+  const reviewedAt = "2026-11-13T09:00:00.002Z";
+  const f = await fixture({
+    uncertain: true,
+    autonomousRules: [
+      {
+        ...permission,
+        constraints: [
+          { leftOperand: "dateTime", operator: "gteq", rightOperand: autonomousAt },
+          { leftOperand: "dateTime", operator: "lt", rightOperand: reviewedAt },
+        ],
+      },
+    ],
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: autonomousAt }],
+      },
+      {
+        ...permission,
+        id: "urn:rule:review-retry",
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: reviewedAt }],
+      },
+    ],
+  });
+  try {
+    await f.submit();
+    expect(f.released()).toBe(1);
+    expect(f.store.load().usedApprovals).toMatchObject({ "urn:approval:note": true });
+    f.advance(autonomousAt);
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      const effect = state.effects[`${conversation}:effect`];
+      if (!crossed && effect?.status === "attempting" && effect.attempts === 2) {
+        crossed = true;
+        f.advance(reviewedAt);
+      }
+    });
+    await f.runtime.recover();
+    expect(crossed).toBe(true);
+    expect(f.released()).toBe(1);
+    expect(f.runtime.effectStates()).toMatchObject([{ attempts: 2, conclusion: "not-executed" }]);
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({ type: "outcome", reason: "approval-denied" }),
+    );
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("stops an effect when the principal's approval becomes required during the attempt save", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const f = await fixture({
+    rules: [
+      {
+        ...permission,
+        approvals: namedRule,
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand: changeAt }],
+      },
+      {
+        ...permission,
+        id: "urn:rule:principal-after-save",
+        constraints: [{ leftOperand: "dateTime", operator: "gteq", rightOperand: changeAt }],
+      },
+    ],
+  });
+  const save = f.store.save.bind(f.store);
+  let crossed = false;
+  try {
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (state.effects[`${conversation}:effect`]?.status === "attempting") {
+        crossed = true;
+        f.advance(changeAt);
+      }
+    });
+    await f.submit();
+    expect(crossed).toBe(true);
+    expect(f.released()).toBe(0);
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it("counts a current quorum when a surplus approval expires during the final flush", async () => {
   const expiresAt = "2026-11-13T09:00:00.000000500Z";
   let onFlush = () => {};
@@ -1374,6 +1650,682 @@ it("counts a current quorum when a surplus approval expires during the final flu
   ).toBe("accepted");
   expect(flushes).toBe(2);
   expect(f.released()).toBe(1);
+  // The record names the two that counted, and the rule they answer (CORE-R-2).
+  const rows = f.ledger.entries().map(({ record }) => record);
+  const asked = required(rows.find(({ type }) => type === "approval-requested"));
+  expect(asked.rule).toEqual(expect.any(String));
+  const { rule, appliedRule, appliedRuleId } = asked;
+  const used = rows.filter(({ type }) => type === "approval-consumed");
+  expect(used.map(({ id }) => id)).toEqual(["urn:approval:current", "urn:approval:other"]);
+  for (const row of used)
+    expect({
+      rule: row.rule,
+      appliedRule: row.appliedRule,
+      appliedRuleId: row.appliedRuleId,
+    }).toEqual({ rule, appliedRule, appliedRuleId });
+});
+
+it("spends one approval for each person that a quorum counted", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  expect((await f.submit({ id: "urn:approval:first" })).disposition).toBe("pending-approval");
+  expect((await f.submit({ id: "urn:approval:second" })).disposition).toBe("pending-approval");
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(last.disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  const used = f.ledger.entries().filter(({ record }) => record.type === "approval-consumed");
+  expect(used.map(({ record }) => record.id)).toEqual(["urn:approval:first", "urn:approval:other"]);
+  const saved = f.store.load().usedApprovals;
+  expect(Object.keys(saved).sort()).toEqual(["urn:approval:first", "urn:approval:other"]);
+});
+
+it.each([
+  "autonomous",
+  "another rule",
+] as const)("spends what the last check counted, and names its rule: %s", async (then) => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const later = { ...permission, id: "urn:rule:later", constraints: until("gteq") };
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      { ...permission, id: "urn:rule:first", approvals: namedRule, constraints: until("lt") },
+      ...(then === "autonomous" ? [] : [{ ...later, approvals: namedRule }]),
+    ],
+    autonomousRules: then === "autonomous" ? [later] : [],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit();
+  expect(flushes).toBeGreaterThanOrEqual(2);
+  expect(f.released()).toBe(1);
+  const used = f.ledger
+    .entries()
+    .map(({ record }) => record)
+    .filter(({ type }) => type === "approval-consumed");
+  if (then === "autonomous") {
+    expect(used).toEqual([]);
+    expect(f.store.load().usedApprovals).toEqual({});
+  } else
+    expect(used).toEqual([
+      expect.objectContaining({ id: "urn:approval:note", appliedRule: "urn:rule:later" }),
+    ]);
+});
+
+it("spends no more approvals than the last rule asks for", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const either = { ...namedRule, people: [person, "urn:other"] };
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      { ...permission, approvals: { ...either, count: 2 }, constraints: until("lt") },
+      { ...permission, id: "urn:rule:one", approvals: either, constraints: until("gteq") },
+    ],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  expect((await f.submit()).disposition).toBe("pending-approval");
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(f.released()).toBe(1);
+  expect(f.store.load().usedApprovals).toEqual({ "urn:approval:note": true });
+});
+
+it("binds, spends and audits only the approvals that a message rests on", async () => {
+  const f = await fixture({
+    invoke: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const { recipient } = f.pending.intent;
+  expect(recipient).toBe("urn:other");
+  await f.submit({ id: "urn:approval:first" });
+  await f.submit({ id: "urn:approval:second" });
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(last.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
+  const counted = ["urn:approval:first", "urn:approval:other"];
+  const rows = f.ledger.entries().map(({ record }) => record);
+  const binding = required(rows.find(({ type }) => type === "approval-message-binding"));
+  expect(binding.approvalBinding).toMatchObject({
+    approval: counted[0],
+    approvals: counted,
+    links: counted.map((id) => ({ id })),
+  });
+  expect(rows.flatMap((r) => (r.type === "approval-consumed" ? [r.id] : []))).toEqual(counted);
+  expect(Object.keys(f.store.load().usedApprovals)).toEqual(counted);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+  f.runtime.close();
+  const restored = await f.open(MemoryStateStore.from(f.store.snapshot()));
+  expect(await restored.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+  restored.close();
+});
+
+function sendNote(
+  f: Awaited<ReturnType<typeof fixture>>,
+  evidence: EvidenceItem[],
+  runtime = f.runtime,
+) {
+  const ref = "urn:msg:note-request";
+  return runtime.sendMessage(conversation, {
+    kind: "deliver",
+    body: {
+      ref,
+      basis: { kind: "invocation", invocation: ref },
+      operation: { id: operation, version: "0.1" },
+      output: {},
+    },
+    intent: f.pending?.intent ?? {
+      action: "use",
+      operation,
+      target: operation,
+      recipient: f.other.identity.party,
+      conversation,
+      parameters: {},
+    },
+    evidence,
+  });
+}
+
+it.each([
+  "expired",
+  "current",
+  "current after restart",
+])("checks message evidence when an earlier answer is %s", async (status) => {
+  const other = "urn:other";
+  const f = await fixture({
+    reply: true,
+    manualReply: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, other] },
+  });
+  let runtime = f.runtime;
+  try {
+    const first = await sendNote(f, [
+      { role: "representation", format: "jws-compact", value: f.publisher.representationJws },
+    ]);
+    const { actionDigest } = required(first.pendingApproval);
+    const expiresAt = "2026-11-13T09:01:00.000Z";
+    expect((await f.submit({ actionDigest, validUntil: expiresAt })).disposition).toBe(
+      "pending-approval",
+    );
+    if (status === "expired") f.advance(expiresAt);
+    const evidence: EvidenceItem[] = [
+      { role: "authorisation", format: "jws-compact", value: required(f.publisher.mandateJws) },
+    ];
+    const held = await sendNote(f, evidence);
+    expect(held.pendingApproval?.actionDigest).toBe(actionDigest);
+    if (status === "current after restart") {
+      runtime.close();
+      runtime = await f.open(MemoryStateStore.from(f.store.snapshot()));
+    }
+    const otherId = "urn:approval:other";
+    const second = await runtime.submitOrganisationApproval(
+      await f.sign({ actionDigest, id: otherId, signer: other }, f.other.actorKey),
+    );
+    expect(second.disposition).toBe("pending-approval");
+    expect(second.outbound).toHaveLength(0);
+    expect(runtime.pendingApprovals()).toMatchObject([{ actionDigest }]);
+    const questions = await runtime.pendingNamedApprovalRequests();
+    expect(questions.map(({ party }) => party)).toEqual([person]);
+    const { result: askedAgain } = await sendRequest(runtime, required(questions[0]));
+    expect(askedAgain.status).toBe("sent");
+
+    const fresh = "urn:approval:fresh";
+    const result = await runtime.submitOrganisationApproval(
+      await f.sign({ actionDigest, id: fresh }),
+    );
+    expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+    expect(result.outbound[0]?.message.evidence).toContainEqual(evidence[0]);
+    expect(runtime["state"].usedApprovals).toEqual({ [otherId]: true, [fresh]: true });
+    expect(runtime["state"].refusedApprovals ?? {}).toEqual({});
+  } finally {
+    runtime.close();
+  }
+});
+
+it("asks a fresh quorum after the prepared delivery differs from all saved answers", async () => {
+  const other = "urn:other";
+  const f = await fixture({
+    reply: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, other] },
+  });
+  const answer = (id: string) => f.submit({ id: `urn:approval:${id}` });
+  const otherAnswer = (id: string) =>
+    f.submit({ id: `urn:approval:${id}`, signer: other }, f.other.actorKey);
+  const evidence: EvidenceItem = {
+    role: "representation",
+    format: "jws-compact",
+    value: f.publisher.representationJws,
+  };
+  try {
+    expect((await answer("first")).disposition).toBe("pending-approval");
+    expect((await answer("surplus")).disposition).toBe("pending-approval");
+    const toNode = MessageNode.toNode;
+    {
+      using _prepared = vi
+        .spyOn(MessageNode, "toNode")
+        .mockImplementation((message, ...args) =>
+          toNode(
+            message.kind === "deliver"
+              ? { ...message, evidence: [...(message.evidence ?? []), evidence] }
+              : message,
+            ...args,
+          ),
+        );
+      expect(await otherAnswer("other")).toMatchObject({
+        disposition: "rejected",
+        reason: "approval-mismatch",
+        outbound: [],
+      });
+    }
+    expect(await sendNote(f, [evidence])).toMatchObject({
+      disposition: "pending-approval",
+      outbound: [],
+    });
+    expect(await answer("fresh")).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const released = await otherAnswer("fresh-other");
+    expect(released).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+    expect(released.outbound[0]?.message.evidence).toContainEqual(evidence);
+    expect(f.store.load().usedApprovals).toEqual({
+      "urn:approval:fresh": true,
+      "urn:approval:fresh-other": true,
+    });
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("keeps a released delivery sendable after a same-action delivery fails its evidence check", async () => {
+  const other = "urn:other";
+  const quorum = { ...permission, approvals: { ...namedRule, count: 2, people: [person, other] } };
+  const f = await fixture({ reply: true, rules: [quorum], trackHandOff: true });
+  try {
+    expect((await f.submit()).disposition).toBe("pending-approval");
+    expect((await f.submit({ id: "urn:approval:spare" })).disposition).toBe("pending-approval");
+    const released = await f.submit({ id: "urn:approval:other", signer: other }, f.other.actorKey);
+    const original = required(released.outbound[0]);
+    expect(original.kind).toBe("deliver");
+    expect(f.store.load().usedApprovals).toEqual({
+      "urn:approval:note": true,
+      "urn:approval:other": true,
+    });
+
+    // The spare answer lets a second document reach the evidence comparison.
+    await f.reload(2, [{ ...permission, approvals: namedRule }]);
+    const toNode = MessageNode.toNode;
+    {
+      using _prepared = vi.spyOn(MessageNode, "toNode").mockImplementation((message, ...args) =>
+        toNode(
+          message.kind === "deliver"
+            ? {
+                ...message,
+                evidence: [
+                  ...(message.evidence ?? []),
+                  {
+                    role: "representation",
+                    format: "jws-compact",
+                    value: f.publisher.representationJws,
+                  },
+                ],
+              }
+            : message,
+          ...args,
+        ),
+      );
+      expect(await sendNote(f, [])).toMatchObject({
+        disposition: "rejected",
+        reason: "approval-mismatch",
+        outbound: [],
+      });
+    }
+    await f.reload(3, [quorum]);
+    const provider = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "original" }));
+    const result = await f.runtime.transmit(
+      {
+        messageId: original.id,
+        binding: "test",
+        externalId: original.id,
+        wireDigest: wireDigest(original.wire),
+      },
+      {
+        send: async (_, lastCheck) => {
+          lastCheck();
+          return provider();
+        },
+      },
+    );
+    expect(result).toMatchObject({ status: "sent" });
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(f.store.load().refusedApprovals ?? {}).toEqual({});
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("releases changed evidence after an expired named answer and a move to autonomy", async () => {
+  const f = await fixture({
+    reply: true,
+    manualReply: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  try {
+    const evidence: EvidenceItem = {
+      role: "representation",
+      format: "jws-compact",
+      value: f.publisher.representationJws,
+    };
+    const first = await sendNote(f, [evidence]);
+    expect(first).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const actionDigest = required(first.pendingApproval).actionDigest;
+    const expiresAt = "2026-11-13T09:01:00.000Z";
+    expect(await f.submit({ actionDigest, validUntil: expiresAt })).toMatchObject({
+      disposition: "pending-approval",
+      outbound: [],
+    });
+    f.advance(expiresAt);
+    await f.reload(2, [], [permission]);
+    const replacement = {
+      role: "authorisation" as const,
+      format: "jws-compact",
+      value: required(f.publisher.mandateJws),
+    };
+    const result = await sendNote(f, [replacement]);
+    expect(result.outbound).toMatchObject([{ kind: "deliver" }]);
+    expect(result.outbound[0]?.message.evidence).toContainEqual(replacement);
+    expect(f.store.load().usedApprovals).toEqual({});
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it.each([
+  ["changed", false],
+  ["unchanged", true],
+] as const)("checks %s evidence against a named answer that counts only after the owner is asked", async (_, sameEvidence) => {
+  const other = "urn:other";
+  const paper = "urn:test:owner-paper";
+  const ownerRule = {
+    ...permission,
+    id: "urn:rule:owner-paper",
+    action: "distribute",
+    target: paper,
+  } satisfies MandateRule;
+  const named = (people: string[], count = 1) => ({
+    ...permission,
+    approvals: { ...namedRule, people, count },
+  });
+  const f = await fixture({ reply: true, rules: [named([person, other], 2), ownerRule] });
+  try {
+    const evidence: EvidenceItem[] = [
+      {
+        role: "membership",
+        format: "jws-compact",
+        value: await signStatement(f.publisher.ownerKey, "awp-statement+jws", {
+          id: paper,
+          issuer: org,
+          subject: org,
+        }),
+      },
+    ];
+    const first = await sendNote(f, evidence);
+    expect(first.pendingApproval?.actionDigest).toBe(f.pending.actionDigest);
+    expect(await f.submit()).toMatchObject({ disposition: "pending-approval", outbound: [] });
+
+    await f.reload(2, [named([other]), ownerRule]);
+    const updated: EvidenceItem[] = sameEvidence
+      ? evidence
+      : [
+          ...evidence,
+          {
+            role: "representation",
+            format: "jws-compact",
+            value: f.publisher.representationJws,
+          },
+        ];
+    const second = await sendNote(f, updated);
+    expect(second.pendingApproval?.actionDigest).toBe(f.pending.actionDigest);
+    const held = await f.submit({ id: "urn:approval:other", signer: other }, f.other.actorKey);
+    expect(held).toMatchObject({ disposition: "pending-approval", outbound: [] });
+    const ownerQuestion = required(f.runtime.pendingApprovals()[0]);
+    expect(ownerQuestion.actionDigest).not.toBe(f.pending.actionDigest);
+    expect(ownerQuestion.intent.parameters.messageDigest).toEqual(expect.any(String));
+
+    await f.reload(3, [named([person]), ownerRule]);
+    const result = await f.runtime.submitApproval(await f.ownerApproval(ownerQuestion));
+    if (sameEvidence) {
+      expect(result).toMatchObject({ disposition: "accepted", outbound: [{ kind: "deliver" }] });
+      const used = f.store.load().usedApprovals;
+      expect(used).toHaveProperty("urn:approval:note", true);
+      expect(used).not.toHaveProperty("urn:approval:other");
+    } else {
+      expect(result.reason).toBe("approval-mismatch");
+      expect(result.disposition).toBe("rejected");
+      expect(result.outbound).toHaveLength(0);
+      expect(Object.values(f.store.load().outbox).map(({ kind }) => kind)).not.toContain("deliver");
+
+      const retried = await sendNote(f, updated);
+      expect(retried).toMatchObject({
+        disposition: "pending-approval",
+        pendingApproval: { actionDigest: f.pending.actionDigest },
+        outbound: [],
+      });
+      expect(f.store.load().usedApprovals).toEqual({});
+      expect(f.store.load().refusedApprovals ?? {}).toEqual({});
+    }
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it.each([
+  "WebID",
+  "organisation",
+  "role",
+  "person",
+] as const)("audits an effect that a %s approved", async (kind) => {
+  const f = await fixture({
+    webId: kind === "WebID",
+    organization: kind === "organisation",
+    ...(kind === "role"
+      ? { role: true, peopleRule: { ...namedRule, people: undefined, roles: ["controller"] } }
+      : {}),
+  });
+  await (kind === "role" ? f.submit({ signer: roleHolder }, f.roleKey) : f.submit());
+  expect(f.released()).toBe(1);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
+it.each([
+  "autonomous",
+  "another rule",
+] as const)("lets a message rest on its last check: %s", async (then) => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const later = { ...permission, id: "urn:rule:later", constraints: until("gteq") };
+  let onFlush = () => {};
+  const f = await fixture({
+    invoke: true,
+    rules: [
+      { ...permission, id: "urn:rule:first", approvals: namedRule, constraints: until("lt") },
+      ...(then === "autonomous" ? [] : [{ ...later, approvals: namedRule }]),
+    ],
+    autonomousRules: then === "autonomous" ? [later] : [],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  const sent = await f.submit();
+  expect(flushes).toBeGreaterThanOrEqual(2);
+  expect(sent.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
+  const entries = f.ledger.entries();
+  const out = required(entries.find(({ record }) => record.type === "message-out")).record;
+  const decision = required(entries.find(({ seq }) => seq === out.releaseDecision)).record;
+  expect(decision).toMatchObject({ type: "authorisation-decision", matchedRule: "urn:rule:later" });
+  const used = entries.flatMap(({ record }) => (record.type === "approval-consumed" ? record : []));
+  const binding = entries.find(({ record }) => record.type === "approval-message-binding");
+  if (then === "autonomous") {
+    expect(used).toEqual([]);
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(binding).toBeUndefined();
+  } else {
+    expect(used).toEqual([
+      expect.objectContaining({ id: "urn:approval:note", appliedRule: "urn:rule:later" }),
+    ]);
+    expect(binding).toBeDefined();
+  }
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
+it("checks the counted answers against the rule that takes over during the effect attempt save", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const time = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  for (const [approver, releases] of [
+    ["urn:other", 1],
+    ["urn:third", 0],
+  ] as const) {
+    const f = await fixture({
+      rules: [
+        {
+          ...permission,
+          approvals: { ...namedRule, people: [person, "urn:other"], count: 2 },
+          constraints: time("lt"),
+        },
+        {
+          ...permission,
+          id: "urn:rule:later",
+          approvals: { ...namedRule, people: [approver] },
+          constraints: time("gteq"),
+        },
+      ],
+    });
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (!crossed && state.effects[`${conversation}:effect`]?.status === "attempting") {
+        crossed = true;
+        f.advance(changeAt);
+      }
+    });
+    try {
+      expect((await f.submit()).disposition).toBe("pending-approval");
+      expect(crossed).toBe(false);
+      await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+      expect(crossed).toBe(true);
+      expect(f.released(), `Releases when ${approver} is required`).toBe(releases);
+      expect(f.runtime.effectStates()).toMatchObject([
+        { attempts: 1, conclusion: releases ? "completed" : "not-executed" },
+      ]);
+    } finally {
+      f.runtime.close();
+    }
+  }
+});
+
+it("stops an effect when an answer it counted ends while the attempt is saved", async () => {
+  const f = await fixture({
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const soon = "2026-11-13T09:00:00.001Z";
+  await f.submit({ id: "urn:approval:short", validUntil: soon });
+  await f.submit({ id: "urn:approval:long" });
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (Object.values(state.effects).some(({ status }) => status === "attempting")) f.advance(soon);
+  });
+  await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  saving.mockRestore();
+  // The other answer of the same person was not counted, so it does not let the effect run.
+  expect(f.released()).toBe(0);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows).toContainEqual(
+    expect.objectContaining({
+      type: "outcome",
+      conclusion: "not-executed",
+      reason: "approval-denied",
+    }),
+  );
+  expect(f.store.load().usedApprovals["urn:approval:long"]).toBeUndefined();
+});
+
+it("sends a queued message while another answer of the same person still holds", async () => {
+  const f = await fixture({
+    invoke: true,
+    trackHandOff: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const soon = "2026-11-13T09:00:01.000Z";
+  await f.submit({ id: "urn:approval:short", validUntil: soon });
+  await f.submit({ id: "urn:approval:long" });
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  const out = required(last.outbound[0]);
+  expect(Object.keys(f.store.load().usedApprovals)).toContain("urn:approval:short");
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.transmissions[out.id]?.status === "attempting") f.advance(soon);
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "queued" }));
+  const wire = wireDigest(out.wire);
+  const attempt = { messageId: out.id, binding: "test", externalId: "queued", wireDigest: wire };
+  expect(await f.runtime.transmit(attempt, { send })).toMatchObject({ status: "sent" });
+  saving.mockRestore();
+  expect(send).toHaveBeenCalledTimes(1);
+});
+
+it("refuses a late answer for good without recording it as used", async () => {
+  const f = await fixture({ invoke: true, recordPolicy: { period: "P30D" } });
+  // The last check before the release fails, so nothing leaves the agent.
+  const last = vi
+    .spyOn(f.runtime as unknown as { stillPermitted(): boolean }, "stillPermitted")
+    .mockReturnValue(false);
+  expect(await f.submit()).toMatchObject({ outbound: [] });
+  expect(last).toHaveBeenCalled();
+  last.mockRestore();
+  expect(f.store.load().pending).toEqual({});
+  const late = async (runtime: typeof f.runtime) => {
+    expect(await runtime.submitOrganisationApproval(await f.sign())).toMatchObject({
+      disposition: "rejected",
+      reason: "approval-denied",
+      outbound: [],
+    });
+    expect(f.store.load().usedApprovals).toEqual({});
+  };
+  await late(f.runtime);
+  await late(f.runtime);
+  f.runtime.close();
+  const reopened = await f.open();
+  await late(reopened);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter(({ type }) => type === "approval-refused")).toHaveLength(1);
+  expect(rows.filter(({ type }) => type === "approval-consumed")).toEqual([]);
+  // The same action asked again does not find the refused answer.
+  // Nor does the check of a release that may count an answer it already used.
+  for (const allowUsed of [false, true]) {
+    const again = reopened["designatedApprovals"](f.pending.intent, namedRule, at, { allowUsed });
+    expect(again, String(allowUsed)).toMatchObject({ state: "missing", valid: [] });
+  }
+});
+
+it("audits named answers as of the release", async () => {
+  const f = await fixture({
+    role: true,
+    peopleRule: { ...namedRule, people: undefined, roles: ["controller"] },
+  });
+  await f.submit({ signer: roleHolder }, f.roleKey);
+  const rule = { ...namedRule, people: undefined, roles: ["controller"] };
+  const entries = f.ledger
+    .entries()
+    .filter(({ record }) => record.type === "organisation-approval");
+  const audit = (change: Partial<typeof rule> = {}, when = at) =>
+    f.runtime["auditDesignated"](entries, {
+      action: f.pending.intent,
+      at: when,
+      rule: { ...rule, ...change },
+    });
+  expect(await audit()).toEqual(["urn:approval:note"]);
+  // An answer that had ended, or whose signer had another role, is known not to count.
+  expect(await audit({}, end)).toEqual([]);
+  expect(await audit({ roles: ["treasurer"] })).toEqual([]);
+  // The withdrawal of a role is kept without its time, so the audit cannot say.
+  const facts = f.runtime["gateMemory"].context(conversation);
+  const role = required(facts.find(({ claimType }) => claimType === "organization.role"));
+  vi.spyOn(f.runtime["gateMemory"], "context").mockReturnValue([
+    ...facts,
+    { ...role, statement: { ...role.statement, status: "withdrawn" } },
+  ] as typeof facts);
+  expect(await audit()).toBeUndefined();
 });
 
 it("does not execute or consume an approval that expires during the final record flush", async () => {
@@ -1714,6 +2666,85 @@ it.each([
   expect(Object.keys(f.runtime["state"].outbox)).toHaveLength(result.outbound.length);
 });
 
+it.each([
+  "WebID",
+  "directory",
+] as const)("repeats a delivery approved by a named %s signer in the HTTP response", async (identity) => {
+  const f = await fixture({
+    webId: identity === "WebID",
+    organization: identity === "directory",
+    reply: true,
+    trackHandOff: true,
+  });
+  try {
+    const approved = await f.submit();
+    expect(approved.outbound.map(({ kind }) => kind)).toEqual(["deliver"]);
+    const request = directHttpRequest(carriageBytes(required(f.incoming)));
+    const binding = new DirectHttpBinding(f.runtime);
+    const first = await binding.handle(request);
+    expect(first.status).toBe(200);
+    await vi.waitFor(() => expect(f.runtime.transmissions()).toMatchObject([{ status: "sent" }]));
+    const repeat = await binding.handle(request);
+    expect(repeat.status).toBe(200);
+    expect(repeat.body).toEqual(first.body);
+    expect(f.runtime.transmissions()).toMatchObject([{ status: "sent", attempts: 1 }]);
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("keeps a carried item's counted WebID approval between turns", async () => {
+  const validUntil = "2026-11-13T09:30:00.000Z";
+  const f = await fixture({
+    webId: true,
+    reply: true,
+    carriedReply: true,
+    trackHandOff: true,
+    rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+  });
+  try {
+    const out = required((await f.submit({ validUntil })).outbound[0]);
+    expect(out.message.evidence).toMatchObject([{ role: "membership" }]);
+    expect(f.store.load().outbox[out.id]?.conveyance?.namedApprovals).toEqual([
+      "urn:approval:note",
+    ]);
+    const send = {
+      messageId: out.id,
+      binding: "test",
+      externalId: out.id,
+      wireDigest: wireDigest(out.wire),
+    };
+    expect(await f.runtime.checkTransmission(send)).toEqual({ ok: true });
+    await f.profiles!.swapProfile(
+      f.reviewer.identity.actor,
+      await testKey("changed-before-carried-send"),
+    );
+    expect(await f.runtime.checkTransmission(send)).toMatchObject({ status: "refused" });
+    await f.profiles!.swapProfile(f.reviewer.identity.actor, f.reviewer.actorKey);
+    const request = directHttpRequest(carriageBytes(required(f.incoming)));
+    const binding = new DirectHttpBinding(f.runtime);
+    const first = await binding.handle(request);
+    expect(first.status).toBe(200);
+    await vi.waitFor(() => expect(f.runtime.transmissions()).toMatchObject([{ status: "sent" }]));
+    expect.soft(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    expect.soft(f.runtime.mayRepeatReply(out.id)).toBe(true);
+    expect.soft(digestBytes((await binding.handle(request)).body)).toEqual(digestBytes(first.body));
+    // A turn for another message has looked up other approvers.
+    const turn = f.runtime as unknown as { currentApprovalActors?: object };
+    turn.currentApprovalActors = {
+      configuration: out.message.configuration,
+      keys: new Map(),
+    };
+    expect.soft(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    expect.soft(f.runtime.mayRepeatReply(out.id)).toBe(true);
+    turn.currentApprovalActors = undefined;
+    f.advance(validUntil);
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(false);
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it("rechecks a named person's WebID binding when transmitting an approved message", async () => {
   const f = await fixture({ webId: true, invoke: true });
   const approval = await f.submit();
@@ -1737,6 +2768,85 @@ it("rechecks a named person's WebID binding when transmitting an approved messag
     }),
   ).toMatchObject({ status: "refused", reason: "not-authorised" });
   expect(sent).toEqual([]);
+});
+
+it.each([
+  false,
+  true,
+])("rechecks a changed send rule after the attempt (initially named: %s)", async (named) => {
+  const f = await fixture({
+    invoke: true,
+    trackHandOff: true,
+    autonomousRules: named ? [] : [permission],
+  });
+  try {
+    const initial = named ? await f.submit() : f.held;
+    if (!("outbound" in initial)) throw new Error("Expected a message");
+    const out = required(initial.outbound[0]);
+    const rt = f.runtime;
+    const original = mandateSchema.parse(
+      decodeCompactPayload(required(f.publisher.mandateJws)),
+    ) as OwnerMandate;
+    const request = {
+      messageId: out.id,
+      binding: "rule-change",
+      externalId: "rule-change",
+      wireDigest: wireDigest(out.wire),
+    };
+    const dispatch = vi.fn(() => ({ outcome: "accepted" as const, providerRef: "rule-change" }));
+    const renew = async (version: number, changed = false) => {
+      expect(
+        await rt.reloadMandate(
+          await signMandate(f.publisher.ownerKey, {
+            ...original,
+            version,
+            ...(changed && {
+              autonomous: { ...original.autonomous, permissions: named ? [permission] : [] },
+              withApproval: {
+                ...original.withApproval,
+                permissions: named
+                  ? []
+                  : [
+                      {
+                        ...permission,
+                        approvals: { ...namedRule, people: [f.other.identity.party] },
+                      },
+                    ],
+              },
+            }),
+          }),
+        ),
+      ).toMatchObject({ ok: true });
+    };
+    expect(
+      await rt.transmit(request, {
+        send: async (_out, lastCheck) => {
+          await renew(2, true);
+          lastCheck();
+          return dispatch();
+        },
+      }),
+    ).toMatchObject(named ? { status: "sent" } : { status: "refused", reason: "not-authorised" });
+    if (named) {
+      expect(dispatch).toHaveBeenCalledOnce();
+      return;
+    }
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(f.store.load().outbox[out.id]).toBeDefined();
+    await renew(3);
+    expect(
+      await rt.transmit(request, {
+        send: async (_out, lastCheck) => {
+          await renew(4);
+          lastCheck();
+          return dispatch();
+        },
+      }),
+    ).toMatchObject({ status: "sent" });
+    expect(dispatch).toHaveBeenCalledOnce();
+  } finally {
+    f.runtime.close();
+  }
 });
 
 it.each([

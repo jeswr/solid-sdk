@@ -1,0 +1,95 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:AY-1 a ans:Clause;
+    ans:clauseId "AY-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:informative;
+    ans:text "What is protected. The exact bytes or the exact graph the proof covers, and the\n  canonical form used to get them.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The protected bytes and their canonical form are defined by each profile and need the signed bytes to check.".
+
+c:AY-2 a ans:Clause;
+    ans:clauseId "AY-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:MUST;
+    ans:text "Algorithms. The signature or proof algorithms allowed, by name. A verifier MUST\n  check that the algorithm used is the one the configuration names, and MUST refuse a proof\n  whose header asks for another.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The algorithm in a proof's header and the one the configuration names have to be compared on the signed bytes.".
+
+c:AY-3 a ans:Clause;
+    ans:clauseId "AY-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:informative;
+    ans:text "Binding the parts. How the proof covers every signed part of a message (CORE-M-1)\n  and how a statement carried as evidence is tied to the content item it supports\n  (CORE-M-5).";
+    dcterms:references c:CORE-M-1, c:CORE-M-5;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:EvidenceItemShape, awp:MessageShape;
+    ans:proseOnlyBecause "The shapes state the parts of a message and the form of an evidence item that carries a credential or a presentation. Which content item the evidence supports, the digest that ties the two, and that the proof covers them are not checked.".
+
+c:AY-4 a ans:Clause;
+    ans:clauseId "AY-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:informative;
+    ans:text "Result. What a verifier reports: the object checked by digest, the property\n  tested, the mechanism, the key, the time, the outcome, and the limits. The property tested\n  is never \"true\" or \"authorized\".";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:VerificationResultShape;
+    ans:proseOnlyBecause "The shape requires a value for the object, one of the permitted properties, the mechanism, the outcome and the limits, and leaves the key optional. That the value is the digest of the object, that the key is named where one was used, and that the report is right are not checked.".
+
+c:AY-5 a ans:Clause;
+    ans:clauseId "AY-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:informative;
+    ans:text "Partial disclosure. Whether a holder can show part of a signed statement, what\n  the verifier can then conclude, and whether two showings can be linked.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a verifier can conclude from a partial showing, and whether two showings can be linked, are properties of a proof scheme.".
+
+c:AY-6 a ans:Clause;
+    ans:clauseId "AY-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:MUST;
+    ans:text "Derived statements. Whether a proof can establish a statement the issuer never\n  signed as such, like \"above a threshold\", for which rules, and exactly what is then\n  proved. Such a proof is the `proved` assurance of a derivation and MUST meet DER-13.";
+    dcterms:references c:DER-13, assurance:proved;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a proof establishes about a derived statement is a property of the proof scheme and of the rule it proves.".
+
+c:AY-7 a ans:Clause;
+    ans:clauseId "AY-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:MUST;
+    ans:text "Failure. The verdict and reason code for each way verification can fail. A profile\n  that cannot verify MUST fail; it MUST NOT pass a statement through unverified.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:integrity;
+    ans:proseOnlyBecause "The rule refuses a message that fails integrity. The reason for each way verification can fail is a table of the profile.".
+
+c:AY-8 a ans:Clause;
+    ans:clauseId "AY-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authenticity/0.5>;
+    ans:section "What an authenticity profile must define";
+    ans:level level:MAY;
+    ans:text "Messages without a proof. A profile applies to every message that carries a\n  proof. A configuration MAY list kinds of request that may travel without one, as public\n  requests (CORE-M-13). The list is part of the configuration, not of the profile. Under\n  such a configuration a message of a listed kind with no proof is checked under\n  CORE-E-1a, and the verifier reports `unsigned-public-request`: no object was verified\n  and no key was used. A message with no proof that is of any other kind, or that\n  names or carries what CORE-M-13 forbids, is refused with `unsigned-not-allowed`. One\n  that is eligible and fails another part of CORE-E-1a is refused with the code that\n  clause's order of precedence gives, such as `expired` or `replay-conflict`. A message of a listed kind that\n  carries a proof is verified in full under the profile. The answer to a public request\n  always carries a proof.";
+    dcterms:references c:CORE-E-1a, c:CORE-M-13, reason:expired, reason:replay-conflict, reason:unsigned-not-allowed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:public-request, rule:public-request-integrity, rule:unlisted-unsigned;
+    ans:proseOnlyBecause "The configuration's list of kinds is not in a trace, and the linked rule:public-request does not yet name every condition that a pass needs. Under public-read/0.1 the pinned registry has no code unsigned-public-request: the nearest pinned code is recorded, and a claim says so. That a listed kind with a proof is verified in full, and that the answer carries a proof, are prose.".

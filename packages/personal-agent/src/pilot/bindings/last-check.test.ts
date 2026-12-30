@@ -27,6 +27,7 @@ it.each([
   const base = vi.fn<typeof fetch>().mockRejectedValue(new Error("must not dispatch"));
   const host = {
     call: async (work: () => Promise<unknown>) => work(),
+    sendFailed: () => undefined,
     undelivered: () => [out],
     agent: {
       dir,

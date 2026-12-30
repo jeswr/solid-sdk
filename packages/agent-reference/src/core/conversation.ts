@@ -114,6 +114,8 @@ export interface ConversationState {
     readonly kind: MessageKind;
     readonly id: Iri;
     readonly phaseAfter: Phase;
+    /** Erasure removed a released outbox payload; retain HTTP reply binding without its bytes. */
+    readonly released?: true;
   }>;
 }
 
@@ -242,6 +244,8 @@ function fail(reason: ReasonCode, detail: string): TransitionResult {
   return { ok: false, reason, detail };
 }
 
+export const CONVERSATION_MESSAGE_LIMIT = "message limit for conversation reached";
+
 /** Apply one event. Pure and deterministic. */
 export function transition(
   state: ConversationState,
@@ -314,7 +318,7 @@ export function transition(
     return fail("conversation-closed", `conversation is ${state.phase}`);
   }
   if (!crossing && state.messageCount + 1 > limits.maxMessagesPerConversation) {
-    return fail("protocol-violation", "message limit for conversation reached");
+    return fail("protocol-violation", CONVERSATION_MESSAGE_LIMIT);
   }
   // A peer that does not accept our configuration can only say so under one of its own;
   // that notice may only close the conversation, so it is exempt from the equality rule.

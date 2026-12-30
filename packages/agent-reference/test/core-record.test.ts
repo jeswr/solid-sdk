@@ -99,6 +99,18 @@ const listed = ({ findings }: Pick<RecordReport, "findings">) =>
   findings.map(({ seq, clause, problem }) => `${seq} ${clause.replace("CORE-", "")} ${problem}`);
 const problems = (drafts: readonly Draft[]) => listed(check(drafts));
 
+it.each([
+  "stopped-by-principal",
+  "status-withdrawn",
+])("closes only a waiting question with %s", (reason) => {
+  const end = denial({ reason });
+  const waiting = held({ ...refused, reply: null, go: end });
+  expect(problems(waiting)).toEqual([]);
+  expect(problems([end])).not.toEqual([]);
+  expect(problems([...waiting, end])).not.toEqual([]);
+  expect(problems(held({ ...refused, go: end }))).not.toEqual([]);
+});
+
 describe("checkCoreRecord", () => {
   const complete: [string, readonly Draft[]][] = [
     ["held, approved, released, taken", held()],

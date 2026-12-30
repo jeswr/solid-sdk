@@ -1,0 +1,19 @@
+# AUTHORED-BY Claude Opus 5.6
+# A withdrawal, on the flow that a trace recorded.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix flow: <https://answerableagents.org/ns/flow/withdrawal/> .
+
+<https://answerableagents.org/ns/figure/withdrawal> a ans:Figure ;
+    rdfs:label "An offer is withdrawn before it is accepted" ;
+    ans:caption "North Bank withdraws its offer while Sam's agent is still waiting for Sam. The signed refuse names the open offer and has the digest of its terms. The question to Sam closes, and nothing is accepted." ;
+    ans:drawsFlow <https://answerableagents.org/ns/flow/withdrawal> ;
+    ans:demonstrates c:CM-7, c:CORE-E-14, c:CORE-M-12 ;
+    ans:depicts (
+        [ a ans:Depiction ; ans:depictionOf flow:sam ; ans:icon "user-round" ; ans:color "blue" ]
+        [ a ans:Depiction ; ans:depictionOf flow:sams-agent ; ans:color "purple" ]
+        [ a ans:Depiction ; ans:depictionOf flow:lenders-agent ; ans:color "teal" ]
+        [ a ans:Depiction ; ans:depictionOf flow:north-bank ; ans:icon "building-2" ; ans:color "green" ]
+        [ a ans:Depiction ; ans:depictionOf flow:cancel-approval ; rdfs:label "No need to answer: the offer is gone" ]
+    ) .

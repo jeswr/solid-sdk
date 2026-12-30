@@ -22,7 +22,7 @@
  */
 import { serialize } from "@jeswr/rdf-serialize";
 import type { JWK } from "jose";
-import { scopedUrn } from "./core/canonical.js";
+import { canonicalJson, scopedUrn } from "./core/canonical.js";
 import { instantBefore, isIsoInstant } from "./core/schema.js";
 import type { Iri } from "./core/types.js";
 import {
@@ -39,8 +39,10 @@ import {
   type TrustStoreData,
   timestampRecordKeyDelegations,
 } from "./mechanisms/trust.js";
+import { rootsFromRdf, rootsGraph } from "./model/store/roots.js";
 import { trustFromRdf, trustTurtleGraph } from "./model/store/trust.js";
 import {
+  Buffer,
   basename,
   chmodSync,
   dirname,
@@ -59,7 +61,13 @@ import {
 } from "./platform/index.js";
 import { AWP, PROV, SCHEMA } from "./profile/vocabulary.js";
 import { fsyncDir } from "./store/state.js";
-import { readLocalStoreFile, readLocalStoreRdf } from "./wire/store-quads.js";
+import { loadRoots, type RootStoreData } from "./trust/roots/entry.js";
+import {
+  decodeLocalStoreUtf8,
+  LOCAL_TURTLE_QUADS,
+  readLocalStoreFile,
+  readLocalStoreRdf,
+} from "./wire/store-quads.js";
 
 type IntroductionKey = Pick<PinnedKey, "kid" | "alg" | "publicJwk" | "validUntil">;
 
@@ -579,6 +587,11 @@ export async function writeTrustFile(
         format: "text/turtle",
         prefixes: { awp: AWP, prov: PROV, schema: SCHEMA, sec: "https://w3id.org/security#" },
       });
+  await replaceTrustFile(dir, destination, text);
+}
+
+/** Atomically replace one trust file: a reader sees the old text or the new, never a part. */
+async function replaceTrustFile(dir: string, destination: string, text: string): Promise<void> {
   const temporary = join(dir, `trust-${randomUUID()}.tmp`);
   try {
     const file = await open(temporary, "wx", 0o600);
@@ -593,6 +606,45 @@ export async function writeTrustFile(
   } finally {
     rmSync(temporary, { force: true });
   }
+}
+
+const ROOTS_FILE = "trust-roots.ttl";
+
+const parseRoots = (text: string): RootStoreData =>
+  rootsFromRdf(readLocalStoreRdf(text, "text/turtle"));
+
+/** The trust roots that `principal` accepts, or none when the agent has no such file. */
+export async function readRootsFile(dir: string, principal: Iri): Promise<RootStoreData> {
+  const path = join(dir, ROOTS_FILE);
+  if (!hasTrustFile(path)) return { version: 1, principal, roots: [] };
+  let data: RootStoreData;
+  try {
+    data = parseRoots(readLocalStoreFile(path, "text/turtle"));
+  } catch (cause) {
+    throw new Error("trust root file is malformed", { cause });
+  }
+  return loadRoots(data, principal);
+}
+
+/** Atomically replace the trust roots of an agent. The old trust file is not touched. */
+export async function writeRootsFile(dir: string, data: RootStoreData): Promise<void> {
+  const roots = loadRoots(data, data.principal);
+  const quads = [...rootsGraph(roots)];
+  // The reader has limits of its own. Whatever does not pass them must not replace a good file.
+  if (quads.length > LOCAL_TURTLE_QUADS)
+    throw new Error("these trust roots are too many to be read again, so they are not saved");
+  const text = await serialize(quads, {
+    format: "text/turtle",
+    prefixes: { awp: AWP, schema: SCHEMA },
+  });
+  try {
+    const saved = decodeLocalStoreUtf8(Buffer.from(text, "utf8"));
+    if (canonicalJson(parseRoots(saved)) !== canonicalJson(roots))
+      throw new Error("the text does not give the same roots");
+  } catch (cause) {
+    throw new Error("these trust roots could not be read again, so they are not saved", { cause });
+  }
+  await replaceTrustFile(dir, join(dir, ROOTS_FILE), text);
 }
 
 export function saveTrust(root: string, name: string, trust: TrustStoreData): Promise<void> {

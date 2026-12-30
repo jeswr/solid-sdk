@@ -98,7 +98,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "profile": {
       "id": "mortgage",
@@ -112,7 +112,7 @@
         }
       ]
     },
-    "statement": "sha-256:333c6fa86353592ef73b76e05a8e1ebde2c64de5e4949a19bcfdcbbaa885949b"
+    "statement": "sha-256:b7fa8e92fa16ba641460120ee526bad72b4cfcacf6d1dc9bdb0428c2422fd704"
   },
   "standIns": [
     {
@@ -350,7 +350,7 @@
       "gateRun": 1,
       "addedBy": "trust-federation",
       "linked": [
-        "sha-256:0d53f018d8d3fedafb7ea6898c37e31b7ca79301b9e3c70eea2872c6143492e4"
+        "sha-256:5e04de88bc066e744b09b9441f21d487dbe976195f920aa3ac356834908e140b"
       ]
     },
     {
@@ -634,7 +634,7 @@
       "addedBy": "trust-federation",
       "segmentEnd": "added",
       "linked": [
-        "sha-256:d5034033530fa1a38713b184cf090b6b506c75ab3e53a31c7ea6414cf5f12184"
+        "sha-256:77b33cb75fe213badefc3a867d3be91cb5156a8d7692b0c1be7285138772a765"
       ]
     },
     {
@@ -812,7 +812,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:15e277881a1fe97d744a1e4ea8c059dd0b9005e0df3d57e591e8ac4a30c629c7"
+        "sha-256:65a0b77e56f299bc9196c10cec421d7f0274833baf34160b8594045627630268"
       ]
     },
     {
@@ -1022,7 +1022,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:cab2e9b13346e49c2aa4f3d4a85dcf3562f626b2fc0ebfa6240173a02bd5c962"
+        "sha-256:1d075a4d124bf086079cb1e25cd08acc610394a58a15561462f98ace0352173a"
       ]
     },
     {
@@ -1329,7 +1329,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:670d1dfa96b7cf0b05e08d009101bd7c2319a7ff3166248d13dd8198075a6d9c"
+        "sha-256:caf53729161a28acf3388e6d6caf1a8db83128d42bbb57f2caafca90dd40a29b"
       ]
     },
     {
@@ -1681,7 +1681,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:73bba9bb124dd18d8979fcae85ac2525d4383411244ec6cd6372a8ad07728f8f"
+        "sha-256:85d3eb054b4ae94b1d8c18a092177f93974e15b477299d5c91b6533d5d879cb8"
       ]
     },
     {
@@ -2094,7 +2094,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:27b8703d48ff97ede983a22358f2bc72576c49c69f5926c8ffaef8d1304bec50"
+        "sha-256:46eb7a4261741cfdb7a2057a147f1788e2fd4452851f74b21159856a7228e8da"
       ]
     },
     {
@@ -2818,7 +2818,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2826,8 +2826,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -2912,7 +2912,7 @@
       "caption": "The message is admitted; statements that did not pass are labelled as not admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9e98417892a23406c7bada2aab668f55d9921207c2abed90d4145c19c7821d78"
+        "sha-256:ef843937b4d3fa8166a8d7eab07f897c7e05c5e1fb89b67af8e9eab6807d0a3a"
       ]
     },
     {

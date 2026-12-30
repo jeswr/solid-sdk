@@ -56,6 +56,7 @@ import type { RuntimeState } from "../store/state.js";
 import type { SigningKey } from "./jws.js";
 import {
   type EngineRequest,
+  type EngineVerdict,
   type PolicyEngine,
   requestContext,
   screenPolicy,
@@ -619,6 +620,12 @@ export interface EvaluateInput {
   readonly onMatchedProhibition?: (rule: MandateRule) => void;
 }
 
+/** A permission without an id is named by its digest, so that a decision always says which. */
+function namedRule({ matchedRule, matchedPermission }: EngineVerdict): { matchedRule?: string } {
+  const rule = matchedRule ?? (matchedPermission && digestOf(matchedPermission));
+  return rule ? { matchedRule: rule } : {};
+}
+
 /**
  * Evaluate one action intent against the owner mandate. Deterministic given `at` (and a
  * deterministic engine). The mandate layering — validity, the pilot subset, autonomous vs
@@ -728,7 +735,7 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
       ...base,
       outcome: "permit",
       basis: "autonomous",
-      ...(auto.matchedRule ? { matchedRule: auto.matchedRule } : {}),
+      ...namedRule(auto),
       reason: auto.reason,
     };
   }
@@ -736,14 +743,13 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     const rule = withApproval.matchedPermission as MandateRule | undefined;
     if (rule) input.onMatchedPermission?.({ rule, withApproval: true });
     const approval = rule?.approvals ? undefined : input.approvals?.get(digest);
-    const matchedRule = withApproval.matchedRule;
     if (approval?.decision === "approve") {
       return {
         ...base,
         outcome: "permit",
         basis: "owner-approval",
         approval: approval.id,
-        ...(matchedRule ? { matchedRule } : {}),
+        ...namedRule(withApproval),
         reason: "permitted with owner approval bound to this action digest",
       };
     }
@@ -758,7 +764,7 @@ export function evaluateIntent(input: EvaluateInput): AuthorisationDecision {
     return {
       ...base,
       outcome: "approval-required",
-      ...(matchedRule ? { matchedRule } : {}),
+      ...namedRule(withApproval),
       reason: "action is within the with-approval policy; no approval for this exact action",
     };
   }

@@ -5,6 +5,8 @@ import { z } from "zod";
 import { DEFAULT_LIMITS } from "../core/limits.js";
 import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { ReasonCode, VerificationResult } from "../core/types.js";
+import type { ScopedVerifier } from "../trust/roots/proofs.js";
+import { peekHeader } from "./jws.js";
 import { verifyStatement } from "./statements.js";
 import type { KeyRole, TrustStore } from "./trust.js";
 
@@ -70,6 +72,7 @@ export class OrganizationChecks {
       policy: OrganizationPolicy;
       resolver: DocumentResolver;
       trust: TrustStore;
+      scoped?: ScopedVerifier;
       now: () => string;
       verifier: string;
       record: (verification: VerificationResult) => void;
@@ -82,7 +85,15 @@ export class OrganizationChecks {
       return undefined;
     }
   }
-  private async verify<T>(jws: string, typ: string, schema: z.ZodType<T>) {
+  private async verify<T>(jws: string, typ: string, schema: z.ZodType<T>, expected: string) {
+    if (this.options.scoped)
+      return this.options.scoped.verify(
+        jws,
+        typ,
+        schema,
+        expected,
+        typ === "awp-organization-mandate+jws" ? "party" : "issuer",
+      );
     const options = {
       trust: this.options.trust,
       typ,
@@ -97,18 +108,18 @@ export class OrganizationChecks {
     this.options.record(check.verification);
     return check;
   }
-  async key(
+  private async identifier(
     identifier: string,
-    kid: string,
-    subject: string,
-    role: KeyRole,
-  ): Promise<Checked & { validFrom?: string; validUntil?: string }> {
+  ): Promise<
+    { ok: true; doc: z.infer<typeof identifierDocumentSchema> } | { ok: false; reason: ReasonCode }
+  > {
     const document = await this.resolve(identifier);
     if (!document) return { ok: false, reason: "lookup-failed" };
     const check = await this.verify(
       document,
       "awp-organization-identifier+jws",
       identifierDocumentSchema,
+      this.options.policy.registrar,
     );
     const doc = check.payload;
     if (
@@ -121,6 +132,17 @@ export class OrganizationChecks {
     const at = this.options.now();
     if (!instantAtOrBefore(doc.validFrom, at) || !instantBefore(at, doc.validUntil))
       return { ok: false, reason: "stale-data" };
+    return { ok: true, doc };
+  }
+  async key(
+    identifier: string,
+    kid: string,
+    subject: string,
+    role: KeyRole,
+  ): Promise<Checked & { validFrom?: string; validUntil?: string }> {
+    const binding = await this.identifier(identifier);
+    if (!binding.ok) return binding;
+    const { doc } = binding;
     return doc.keys.some((k) => k.kid === kid && k.subject === subject && k.role === role)
       ? { ok: true, validFrom: doc.validFrom, validUntil: doc.validUntil }
       : { ok: false, reason: "unknown-key" };
@@ -130,7 +152,29 @@ export class OrganizationChecks {
     if (!parsed.success) return { ok: false, reason: "lookup-failed" };
     const jws = await this.resolve(parsed.data.ref);
     if (!jws) return { ok: false, reason: "lookup-failed" };
-    const check = await this.verify(jws, "awp-status-list+jws", statusListSchema);
+    let role: "issuer" | "party" = "issuer";
+    let alternateRole: "party" | undefined;
+    if (this.options.scoped) {
+      const binding = await this.identifier(issuer);
+      if (!binding.ok) return binding;
+      const kid = peekHeader(jws).kid;
+      const keys = binding.doc.keys.filter((k) => k.subject === issuer && k.kid === kid);
+      if (!keys.some((k) => k.role === "issuer")) {
+        if (!keys.some((k) => k.role === "party")) return { ok: false, reason: "unknown-key" };
+        role = "party";
+      } else if (keys.some((k) => k.role === "party")) alternateRole = "party";
+    }
+    const check = this.options.scoped
+      ? await this.options.scoped.verify(
+          jws,
+          "awp-status-list+jws",
+          statusListSchema,
+          issuer,
+          role,
+          this.options.policy.maxStatusAgeSeconds,
+          alternateRole,
+        )
+      : await this.verify(jws, "awp-status-list+jws", statusListSchema, issuer);
     const list = check.payload;
     if (
       !list ||
@@ -139,8 +183,13 @@ export class OrganizationChecks {
       list.id !== parsed.data.ref
     )
       return { ok: false, reason: "evidence-invalid" };
-    const key = await this.key(issuer, check.signer.kid, issuer, check.signer.role);
-    if (!key.ok) return key;
+    if (this.options.scoped) {
+      if (check.signer.role !== role && check.signer.role !== alternateRole)
+        return { ok: false, reason: "unknown-key" };
+    } else {
+      const key = await this.key(issuer, check.signer.kid, issuer, check.signer.role);
+      if (!key.ok) return key;
+    }
     const now = Date.parse(this.options.now()),
       issued = Date.parse(list.issuedAt);
     if (
@@ -156,7 +205,7 @@ export class OrganizationChecks {
           ok: false,
           reason:
             status === "withdrawn"
-              ? mandate
+              ? mandate && !this.options.scoped
                 ? "mandate-withdrawn"
                 : "status-withdrawn"
               : "lookup-failed",
@@ -177,6 +226,7 @@ export class OrganizationChecks {
       jws,
       "awp-organization-mandate+jws",
       organizationCredentialSchema,
+      expected.entity,
     );
     const credential = check.payload;
     if (!credential || check.signer?.subject !== credential.issuer)
