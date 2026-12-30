@@ -54,8 +54,9 @@ An area declares its own terms in its own folder.
 ## The check rules
 
 A clause that says which verdict or reason a check gives has that part as an `ans:CheckRule` in
-`formal/rules/<document>.ttl`, written by hand, and links to it with `ans:formalisedBy`. A condition
-that needs facts a trace does not carry stands in the rule's comment. The part
+`formal/rules/<document>.ttl`, written by hand, and links to it with `ans:formalisedBy`. The rules of
+documents 01 and 06 name their clauses themselves, with `ans:clause`, because the clauses of those two
+are in the older `formal/answerable-clauses.ttl`. A condition that needs facts a trace does not carry stands in the rule's comment. The part
 [`rules`](src/parts/rules.ts) refuses a rule that no clause links to, and a rule that gives a reason
 code none of its clauses prints. It lists the codes that stand only in the text.
 
@@ -75,6 +76,13 @@ code none of its clauses prints. It lists the codes that stand only in the text.
   it holds for, and the part refuses a rule that does not. `ans:coversVersion` and
   `ans:excludesVersion` name published versions, so that a tool can decide them against what a
   configuration selects. When neither decides, the answer is unknown, and never yes.
+
+## The overview tables
+
+[`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)
+says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) compares that
+with the table of checks in document 00, and the layers and kinds of message of document 01
+with the published vocabularies. It writes nothing.
 
 ## The proofs
 

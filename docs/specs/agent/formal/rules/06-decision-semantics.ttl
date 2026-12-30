@@ -1,0 +1,161 @@
+# AUTHORED-BY Claude Opus 5.6
+# Check rules that the clauses of ../../06-decision-semantics.md state, beside those of
+# ../answerable-decision-semantics.ttl, whose terms they use. DRAFT, NOT PUBLISHED. Each rule names
+# its clauses with ans:clause. Conditions that need facts a trace does not carry are stated in
+# rdfs:comment only.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
+@prefix check: <https://w3id.org/jeswr/awp#check/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix o: <https://w3id.org/jeswr/awp#gate-outcome/>.
+@prefix r: <https://w3id.org/jeswr/awp#reason/>.
+@prefix ok: <https://w3id.org/jeswr/awp#result/>.
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+under:decisions-14-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 14 and 17 December 2026";
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    rdfs:comment "An engine that claims draft 0.1 as revised on those dates. The document does not say whether a configuration published before them is bound, so for such a configuration this is unknown.".
+under:decisions-28-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 28 December 2026";
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
+    rdfs:comment "A configuration that names draft 0.1 and was published after that revision (CORE-L-15). The draft number doesn't show the revision, so whether this holds is unknown where the date of publication is.".
+under:decisions-29-december a ans:Applicability; rdfs:label "Decision Semantics, draft 0.1, as revised on 29 December 2026";
+    dcterms:conformsTo <https://answerableagents.org/ns/spec/decision-semantics/0.1>;
+    ans:excludesVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
+    rdfs:comment "A configuration that names draft 0.1 and was published after that revision (CORE-L-15). The draft number doesn't show the revision, so whether this holds is unknown where the date of publication is.".
+
+# ---- Section 5.1. Verdicts after an approval, and the reason of an outcome ----
+rule:approved-action a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-2;
+    ans:givesVerdict v:pass;
+    ans:verdictReason ok:approval-given;
+    rdfs:comment "An approval was asked for in an earlier gate run, and it covers this exact action as CORE-OUT-7 requires. In the new gate run the check that asked gives this verdict. The ask-principal of the earlier run does not count in the new one.".
+rule:deciding-reason a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-28-december; ans:clause c:CORE-C-3a;
+    rdfs:comment "The reason code of an outcome is that of the verdict that decided it. Where several verdicts give that outcome, it is the code of the first of them in check order, unless section 5.2 names another. Inbound, the verdicts on the items and on what the message carries as a whole are combined first, by rule:items.".
+
+# ---- Section 5.1. How a hold ends (CORE-C-7) ----
+# A hold ends once, by whichever comes first: a yes, a no, the end of the time allowed, a stop or a
+# withdrawal. After a yes, rule:hold-approved starts a new evaluation, and rule:held-message-expired is
+# one result of it.
+rule:hold-approved a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
+    rdfs:comment "The person who was asked says yes while the hold is still open. The subject is evaluated again from the start in a new gate run, and that run decides the outcome. Everything is judged as it stands when that run starts, so a yes alone does not admit a message or release an action, and an approval or a mandate that has lapsed by then no longer passes.".
+rule:held-message-expired a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
+    ans:outcome o:refuse;
+    ans:recordReason r:expired;
+    rdfs:comment "The answer to the hold of a message is yes, and the time window of the message has closed when the new gate run starts.".
+rule:held-message-denied a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
+    ans:outcome o:refuse;
+    ans:recordReason r:approval-denied;
+    rdfs:comment "The answer to the hold of a message is no. The gate records one decision, in a new gate run that holds nothing else. When no answer arrives in the time that the rule or the mandate allows, the clause says that the outcome is the same as after a no.".
+rule:held-action-denied a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-C-7;
+    ans:outcome o:stop;
+    ans:recordReason r:approval-denied;
+    rdfs:comment "The answer to the hold of an action is no. The gate records one decision, in a new gate run that holds nothing else. When no answer arrives in the time that the rule or the mandate allows, the clause says that the outcome is the same as after a no.".
+rule:held-message-stopped a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-29-december; ans:clause c:CORE-C-7;
+    ans:outcome o:refuse;
+    ans:recordReason r:stopped-by-principal;
+    rdfs:comment "The principal stops the agent while a message is held. Every waiting hold ends. The gate records one decision, in a new gate run that holds nothing else, and the entry names the question it closes. No reply to the held message is sent. An answer that comes later is not an approval, even after the principal starts the agent again.".
+rule:held-action-stopped a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-29-december; ans:clause c:CORE-C-7;
+    ans:outcome o:stop;
+    ans:recordReason r:stopped-by-principal;
+    rdfs:comment "The principal stops the agent while an action is held. Every waiting hold ends. The gate records one decision, in a new gate run that holds nothing else, and the entry names the question it closes. An answer that comes later is not an approval, even after the principal starts the agent again.".
+rule:held-message-offer-withdrawn a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-29-december; ans:clause c:CORE-C-7;
+    ans:outcome o:refuse;
+    ans:recordReason r:status-withdrawn;
+    rdfs:comment "A message is held, and the other party validly withdraws the offer that the question is about. The gate records one decision, in a new gate run that holds nothing else, and the entry names the question it closes. A withdrawal that the gate has not admitted closes nothing. An answer that comes later is not an approval.".
+rule:held-action-offer-withdrawn a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-29-december; ans:clause c:CORE-C-7;
+    ans:outcome o:stop;
+    ans:recordReason r:status-withdrawn;
+    rdfs:comment "An action is held, and the other party validly withdraws the offer that the question is about. The gate records one decision, in a new gate run that holds nothing else, and the entry names the question it closes. A withdrawal that the gate has not admitted closes nothing. An answer that comes later is not an approval.".
+
+# ---- Section 5.2. Deliveries of an identifier that was seen before (CORE-IN-2a) ----
+# All three come after the proof, the audience and the time window: see rule:delivery-order.
+rule:identical-retry a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
+    ans:noOrderWith rule:single-use-value;
+    rdfs:comment "The proof where there is one, the audience and the time window hold, the replay key has been seen, and the digest is the same. The message is not evaluated again: the inbound gate gives no verdict and no outcome, and nothing that the message asked for is done a second time. The receiver may send its first reply again (rule:retry-reply).".
+rule:retry-reply a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a, c:CORE-OUT-12;
+    ans:mandatoryCheck check:recipient, check:disclosure, check:evidence;
+    rdfs:comment "The receiver chooses to send the reply to an identical retry again. It is the first reply, unchanged and under the same identifier, and sending it is a dispatch with an outbound gate run of its own. It goes only when, as things stand now, the agent has not been stopped, the mandate that the reply was sent under has not expired or been withdrawn, and the recipient and disclosure checks still pass for it. Otherwise nothing is sent, and the record shows the stop and its reason. Where the first evaluation has not finished or is held, there is no reply to send yet.".
+rule:conflicting-reuse a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
+    ans:atCheck check:integrity;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:replay-conflict;
+    ans:outcome o:refuse;
+    rdfs:comment "The proof where there is one, the audience and the time window hold, the replay key has been seen, and the digest differs. The first message, its outcome and its reply stand.".
+rule:single-use-value a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-2a;
+    ans:noOrderWith rule:identical-retry;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:replay-conflict;
+    rdfs:comment "A second use of a value that a profile issues to be used once, such as a nonce in a challenge or the key of a payment order. This is not about the identifier of a message. The clause does not say which holds when the value comes back in an identical copy of the message. It names no check, because the profile says where the value is judged.".
+
+# ---- Section 5.2. The mandate check on a notice, and the two holds of a message ----
+rule:notice-without-authority a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-29-december; ans:clause c:CORE-IN-9, c:CORE-E-1;
+    ans:atCheck check:authority;
+    ans:givesVerdict v:not-applicable;
+    ans:verdictReason ok:no-action;
+    rdfs:comment "A refuse, an unsupported or an indeterminate that carries no claim and no data and withdraws no offer, so that it only ends the exchange. The verdict is the same when its mandate is missing, has expired, has been withdrawn or names another key. A mandate that comes with it gives no authority and is not kept as one. The integrity check still applies to it, and so does the check conversation where the configuration has it. A refuse that withdraws an offer is not such a notice, and CORE-IN-7 applies to it.".
+rule:unknown-sender-asked a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-19;
+    ans:atCheck check:source;
+    ans:givesVerdict v:ask-principal;
+    ans:verdictReason r:source-unknown;
+    rdfs:comment "No register covers the sender, the domain profile lets the principal decide, and the principal's own list has no entry for this party and purpose. The run ends in a hold. The core sees none of the message. The gate builds the question: the key, how the message arrived, and what the sender says it is. A yes adds an entry limited to that party and purpose, with an expiry, and rule:hold-approved applies. The entry is never more than the principal's own word. An adopted trust roots profile has conditions of its own (rule:resolution-first-contact).".
+rule:objection-asked a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-IN-22;
+    ans:atCheck check:authority;
+    ans:givesVerdict v:ask-principal;
+    ans:verdictReason r:approval-required;
+    rdfs:comment "The authority register records an objection by another holder of authority over the same subject and names the role that decides, and no approval by that role covers this message yet. The run ends in a hold. The approver is established as CORE-OUT-7 requires. The clause's other case, an offer below a party's remembered floor, has its conditions in BL-9: rule:configuration-memory.".
+
+# ---- Section 5.3. A stopped agent (CORE-OUT-10, CORE-E-11) ----
+rule:end-own-access a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-28-december; ans:clause c:CORE-OUT-10, c:CORE-E-11;
+    ans:checkVerdict [ ans:atCheck check:mandate; ans:givesVerdict v:pass; rdfs:comment "On the mandate that the grant was made under, also when it has expired or been withdrawn." ],
+        [ ans:atCheck check:limits-approval; ans:givesVerdict v:pass ];
+    rdfs:comment "A stopped agent withdraws or deletes a grant of access that it made itself, when that grant has reached its end, when the action it was made for did not complete, or when the principal asks for it to end. The code that checks actions decides this from the record of the grant and the rules in force, never because another party's message or the part that proposes actions asks for it. The action only takes access away, goes only to the place that holds the grant, and carries nothing of the principal's beyond what names the grant. Both verdicts cite CORE-E-11. The action has a gate run of its own, and the other checks and the record apply as to any action.".
+rule:stopped-agent a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-28-december; ans:clause c:CORE-OUT-10;
+    ans:givesWayTo rule:end-own-access;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:stopped-by-principal;
+    ans:outcome o:stop;
+    rdfs:comment "The principal has stopped the agent, and the action is not one that rule:end-own-access describes. The clause names no check for this verdict.".
+
+# ---- Section 5.3. What an approver can be asked (CORE-OUT-7) ----
+rule:approval-not-asked a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-28-december; ans:clause c:CORE-OUT-7;
+    rdfs:comment "Nobody is asked to approve an action that the action stage already stops, or one that rests on a statement that the agent's own record does not support. Whether other parts of the accountability check also run before the question is left open.".
+rule:approval-of-choices a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-28-december; ans:clause c:CORE-OUT-7;
+    rdfs:comment "An offer that leaves the other party a choice from a closed list is one action. Its approval covers any one of the listed choices, taken once, unless the offer says that more than one may be taken and the request shows that. The request shows every choice, and the record of the release keeps the approved list. The gate checks the choice that comes back against that list. A choice that is not on it is a new action, which this approval does not cover.".
+
+# ---- Section 5.3. The branches of the support part (CORE-OUT-15) ----
+# rule:support says the same in one comment. Branch 3 is the rule that RL-8 has already.
+rule:support-branches a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+    ans:orderedCases ( rule:support-admitted rule:support-approved rule:reliance-by-choice rule:support-unstructured rule:support-failed rule:support-absent );
+    rdfs:comment "For each claim that the action depends on, the first of these branches that applies. The branches turn on what the gates admitted and on approvals, and a trace does not say which claims an action depends on.".
+rule:support-admitted a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+    ans:givesVerdict v:pass;
+    rdfs:comment "Branch 1. The claim is admitted and still fit. The gate may leave this verdict out of the record, and the clause names no check for it.".
+rule:support-approved a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+    ans:givesWayTo rule:support-admitted;
+    ans:atCheck check:limits-approval;
+    ans:givesVerdict v:pass;
+    ans:verdictReason ok:approval-given;
+    rdfs:comment "Branch 2. The claim is not admitted, and an approval that CORE-OUT-7 accepts covers this exact action and names the statement. The statement stays unadmitted and covers no other action.".
+rule:support-unstructured a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+    ans:givesWayTo rule:support-admitted, rule:support-approved, rule:reliance-by-choice;
+    ans:atCheck check:fitness;
+    ans:givesVerdict v:ask-more;
+    ans:verdictReason r:structured-form-required;
+    ans:outcome o:ask-more;
+    rdfs:comment "Branch 4. Branches 1 to 3 do not apply, a statement of the claim arrived only as unstructured content from a source accepted for it, and the action needs it in structured form (UNS-5). The action is not taken, and the gate names the kind of claim and the party to ask. The request to that party is a new action. The outcome is the one that this verdict gives alone: a stop from another verdict of the run comes first (CORE-C-3a).".
+rule:support-failed a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15, c:CORE-IN-20;
+    ans:givesWayTo rule:support-admitted, rule:support-approved, rule:reliance-by-choice, rule:support-unstructured;
+    ans:atCheck check:fitness;
+    ans:givesVerdict v:fail;
+    ans:outcome o:stop;
+    rdfs:comment "Branch 5. A statement of the claim arrived and was not admitted, and none of branches 1 to 4 applies. The reason is the one that the claim failed for.".
+rule:support-absent a ans:CheckRule; vs:term_status "testing"; ans:appliesUnder under:decisions-14-december; ans:clause c:CORE-OUT-15;
+    ans:atCheck check:fitness;
+    ans:givesVerdict v:fail;
+    ans:verdictReason r:evidence-missing;
+    ans:outcome o:stop;
+    rdfs:comment "Branch 6. The claim is not admitted, and no statement of it arrived at all. RL-8 does not apply, because there is nothing for a person to rely on.".

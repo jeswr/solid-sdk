@@ -33,8 +33,9 @@ function reasonsOf(data: Store, lists: ReturnType<Store["extractLists"]>, rule: 
 /**
  * The rules state the reason codes that the clauses print. A code that a rule gives, and that no
  * clause linked to it prints, is a finding. A case of a rule counts as linked to the clauses of
- * that rule. A code that a clause prints and no rule linked to it gives is only listed, because
- * that part of the clause may be prose still.
+ * that rule. The link stands on the clause (ans:formalisedBy) or on the rule (ans:clause). A code
+ * that a clause prints and no rule linked to it gives is only listed, because that part of the
+ * clause may be prose still.
  */
 export function compareReasons(data: Store, rules: readonly string[]) {
   const lists = data.extractLists();
@@ -48,7 +49,10 @@ export function compareReasons(data: Store, rules: readonly string[]) {
   const open: string[] = [];
   let printed = 0;
   for (const { subject, object: text } of data.getQuads(null, `${ANS}text`, null, null)) {
-    const linked = values(data, subject.value, `${ANS}formalisedBy`);
+    const linked = [
+      ...values(data, subject.value, `${ANS}formalisedBy`),
+      ...data.getSubjects(`${ANS}clause`, subject, null).map((rule) => rule.value),
+    ];
     if (!linked.some((link) => own.has(link))) continue;
     const reached = new Set(linked.flatMap((link) => [...withCases(data, lists, link)]));
     for (const rule of reached) texts.set(rule, [...(texts.get(rule) ?? []), text.value]);
