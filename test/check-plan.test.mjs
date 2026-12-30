@@ -1,7 +1,8 @@
 // AUTHORED-BY Claude Opus 5.6
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { load } from "js-yaml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -177,87 +178,131 @@ describe("the plan of a pull request", () => {
         )
         .join("\n")}\npackages:\n\n  ${shared}\n`;
     const n3 = entry("n3", "2.1.1");
+    const old = entry("debug", "4.3.0");
     const link = entry("'@jeswr/a'", "link:../../packages/a");
     const before = {
       ".": [n3],
       "apps/suite": [n3, entry("debug", "4.4.3")],
       "packages/a": [],
-      "packages/b": [entry("debug", "4.3.0")],
+      "packages/b": [old],
+      "tools/check": [],
+      "tools/used": [],
+      "tools/uses": [entry("'@jeswr/used'", "link:../used")],
     };
     const from = lock(before);
-    const given = (projects) => manifestsLockedAnew(from, lock({ ...before, ...projects }));
+    const nameOf = (folder) => `@jeswr/${folder.split("/")[1]}`;
+    const given = (projects) => manifestsLockedAnew(from, lock({ ...before, ...projects }), nameOf);
 
-    it("stands for the projects that it gives something", () => {
-      expect(given({ "tools/new": [n3, link] })).toEqual(["tools/new/package.json"]);
-      expect(given({ "packages/a": [n3] })).toEqual(["packages/a/package.json"]);
-      expect(given({ "packages/b": [link, ...before["packages/b"]] })).toEqual([
-        "packages/b/package.json",
+    it("stands for the tools that it gives something", () => {
+      expect(given({ "tools/check": [n3, link] })).toEqual(["tools/check/package.json"]);
+      expect(given({ "tools/zoo": [n3, old, link] })).toEqual(["tools/zoo/package.json"]);
+      expect(given({ "tools/uses": [n3, ...before["tools/uses"]] })).toEqual([
+        "tools/uses/package.json",
       ]);
     });
 
-    it("reaches everything when a dependency changes or goes, or is new to the workspace", () => {
-      expect(given({ "apps/suite": [n3, entry("debug", "4.3.0")] })).toBeUndefined();
-      expect(given({ "apps/suite": [n3] })).toBeUndefined();
-      expect(given({ "tools/new": [entry("n3", "2.0.3")] })).toBeUndefined();
+    it("reaches everything when others use the project that it gives something", () => {
+      expect(given({ "packages/a": [n3] })).toBeUndefined();
+      expect(given({ "apps/new": [n3] })).toBeUndefined();
+      expect(given({ "tools/used": [n3] })).toBeUndefined();
       expect(given({ ".": [n3, link] })).toBeUndefined();
-      expect(given({})).toBeUndefined();
-      const { "packages/b": _, ...fewer } = before;
-      expect(manifestsLockedAnew(from, lock(fewer))).toBeUndefined();
+      expect(given({ "tools/check": [n3], "packages/b": [n3, old] })).toBeUndefined();
     });
 
-    it("reaches everything when another version would be the one that all packages find", () => {
-      // The first project decides: 4.4.3 from apps/suite, until apps/new comes before it.
-      const old = entry("debug", "4.3.0");
-      expect(given({ "tools/new": [old] })).toEqual(["tools/new/package.json"]);
-      expect(
-        manifestsLockedAnew(from, lock({ ".": [n3], "apps/new": [old], ...before })),
-      ).toBeUndefined();
+    it("reaches everything when a dependency changes or goes, or is new to the workspace", () => {
+      expect(given({ "tools/uses": [] })).toBeUndefined();
+      expect(given({ "tools/uses": [entry("'@jeswr/used'", "link:../check")] })).toBeUndefined();
+      expect(given({ "tools/check": [entry("n3", "2.0.3")] })).toBeUndefined();
+      expect(given({ "tools/check": [entry("x", "link:../../fixtures/x")] })).toBeUndefined();
+      expect(given({})).toBeUndefined();
+      const { "tools/check": _, ...fewer } = before;
+      expect(manifestsLockedAnew(from, lock(fewer), nameOf)).toBeUndefined();
+    });
+
+    it("reaches everything when it could change what packages find without declaring it", () => {
+      // The first project that has a version decides, so an entry must not come before it.
+      const { "packages/b": b, ...others } = before;
+      const late = { ...others, "tools/z": b };
+      const early = { ...others, "tools/check": [old], "tools/z": b };
+      expect(manifestsLockedAnew(lock(late), lock(early), nameOf)).toBeUndefined();
+      // A new project is found by its name, also in place of an installed package.
+      const added = lock({ ...before, "tools/zoo": [n3] });
+      expect(manifestsLockedAnew(from, added, () => "n3")).toBeUndefined();
+      expect(manifestsLockedAnew(from, added, () => undefined)).toBeUndefined();
     });
 
     it("reaches everything when something shared differs, or it can't be read", () => {
-      const added = { ...before, "tools/new": [n3] };
-      expect(manifestsLockedAnew(from, lock(added, { shared: "n3@2.1.2: {}" }))).toBeUndefined();
-      expect(manifestsLockedAnew(from, lock(added, { setting: "false" }))).toBeUndefined();
-      expect(manifestsLockedAnew(from, "not a lock file")).toBeUndefined();
-      expect(manifestsLockedAnew(from, lock({ ...before, "'.'": [n3] }))).toBeUndefined();
-      expect(
-        manifestsLockedAnew(from, lock(added).replace("version: 2.1.1", "- 2.1.1")),
-      ).toBeUndefined();
+      const added = { ...before, "tools/check": [n3] };
+      const anew = (text) => manifestsLockedAnew(from, text, nameOf);
+      expect(anew(lock(added))).toHaveLength(1);
+      expect(anew(lock(added, { shared: "n3@2.1.2: {}" }))).toBeUndefined();
+      expect(anew(lock(added, { setting: "false" }))).toBeUndefined();
+      expect(anew("not a lock file")).toBeUndefined();
+      expect(anew(lock({ ...before, "'.'": [n3] }))).toBeUndefined();
+      for (const [text, other] of [
+        ["version: 2.1.1", "- 2.1.1"],
+        ["        version: 2.1.1\n", ""],
+        ["    dependencies:", "    dependenciesMeta:"],
+        ["\npackages:\n", "\npackages:\n\nimporters:\n"],
+      ]) {
+        expect(lock(added)).toContain(text);
+        expect(anew(lock(added).replace(text, other)), other).toBeUndefined();
+      }
       const files = ["pnpm-lock.yaml"];
       expect(plannedFiles(files, () => [undefined, from])).toEqual(files);
       expect(plannedFiles(files, () => [from, undefined])).toEqual(files);
     });
 
-    it("plans the real one by what it gives", () => {
-      const now = read("pnpm-lock.yaml");
-      const planned = (change) => {
-        const files = plannedFiles(["pnpm-lock.yaml"], () => [now, change(now)]);
-        return { files, ...plan(files, repository) };
+    it("plans what the last commit gives the real one, from the command line", () => {
+      const folder = mkdtempSync(join(tmpdir(), "check-plan-"));
+      const env = {
+        ...process.env,
+        GIT_INDEX_FILE: join(folder, "index"),
+        GIT_OBJECT_DIRECTORY: join(folder, "objects"),
+        GITHUB_OUTPUT: join(folder, "output"),
+        GITHUB_STEP_SUMMARY: join(folder, "summary"),
       };
-      // A tool that nothing uses gets a project of the workspace.
-      const tool = "\n  tools/concord-models:\n    dependencies:\n";
-      expect(now).toContain(tool);
-      const own = planned((text) =>
-        text.replace(tool, `${tool}${entry("'@jeswr/new'", "link:../../packages/new")}`),
+      const run = (command, args, more) =>
+        execFileSync(command, args, { cwd: repository, encoding: "utf8", ...more }).trim();
+      env.GIT_ALTERNATE_OBJECT_DIRECTORIES = resolve(
+        repository,
+        run("git", ["rev-parse", "--git-common-dir"]),
+        "objects",
       );
-      expect(own.files).toEqual(["tools/concord-models/package.json"]);
-      expect(own.packages.map(({ filter }) => filter).join()).toContain("@jeswr/concord-models");
-      expect(own.unit.length).toBeLessThan(6);
-      // One that the Suite uses still runs the Suite.
-      const shared = "\n  packages/fetch-rdf:\n    dependencies:\n";
-      expect(now).toContain(shared);
-      const used = planned((text) =>
-        text.replace(shared, `${shared}${entry("'@jeswr/new'", "link:../new")}`),
-      );
-      expect(used.files).toEqual(["packages/fetch-rdf/package.json"]);
-      expect(used.suite).toBe(true);
-      // Any other change to it runs a sample of everything.
-      const other = planned((text) =>
-        text.replace(/^packages:\n/m, "packages:\n\n  new@1.0.0: {}\n"),
-      );
-      expect(other.files).toEqual(["pnpm-lock.yaml"]);
-      expect(other.unit).toHaveLength(6);
-    });
+      mkdirSync(env.GIT_OBJECT_DIRECTORY);
+      const git = (args, input) => run("git", args, { env, input });
+      /** The plan for going from a commit with this lock file, and nothing else, to HEAD. */
+      const plannedFrom = (text) => {
+        git(["read-tree", "HEAD"]);
+        const blob = git(["hash-object", "-w", "--stdin"], text);
+        git(["update-index", "--cacheinfo", `100644,${blob},pnpm-lock.yaml`]);
+        const who = ["-c", "user.name=test", "-c", "user.email=test@example.org"];
+        const base = git([...who, "commit-tree", git(["write-tree"]), "-m", "base"]);
+        writeFileSync(env.GITHUB_OUTPUT, "");
+        run("node", ["scripts/check-plan.mjs"], { env: { ...env, TURBO_SCM_BASE: base } });
+        return Object.fromEntries(
+          readFileSync(env.GITHUB_OUTPUT, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => line.split(/=(.*)/s).slice(0, 2)),
+        );
+      };
+      try {
+        const now = run("git", ["show", "HEAD:pnpm-lock.yaml"], { maxBuffer: 2 ** 27 });
+        const without = (text) => {
+          expect(now).toContain(text);
+          return `${now.replace(text, "\n")}\n`;
+        };
+        const tool = /\n {2}tools\/guide-examples:\n(?:.+\n)+/.exec(now)[0];
+        const own = plannedFrom(without(tool));
+        expect(own.packages).toContain("guide-examples");
+        expect(JSON.parse(own.unit)).toEqual([]);
+        const other = plannedFrom(without(/\n {2}packages\/fetch-rdf:\n(?:.+\n)+/.exec(now)[0]));
+        expect(JSON.parse(other.unit)).toHaveLength(6);
+      } finally {
+        rmSync(folder, { recursive: true });
+      }
+    }, 60_000);
   });
 
   it("looks at the coverage of a new file that no test reaches", () => {

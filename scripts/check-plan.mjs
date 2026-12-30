@@ -144,13 +144,15 @@ function withinBudget({ tests, steps }, seconds) {
   });
 }
 
+const KINDS = ["dependencies", "devDependencies", "optionalDependencies"];
+
 /** A lock file's projects with their entries, and the text that all of them share. */
 function lockedProjects(text) {
   // Top-level keys start a line; under `importers:` each project is indented by two spaces,
   // its kinds of dependencies by four, their names by six and what each is locked to by eight.
-  const [head, rest] = text.split(/^importers:\n/m);
+  const [head, rest, ...more] = text.split(/^importers:\n/m);
   const end = rest?.search(/^\S/m) ?? -1;
-  if (end < 0 || !head.startsWith("lockfileVersion: '9.0'\n")) return undefined;
+  if (end < 0 || more.length > 0 || !head.startsWith("lockfileVersion: '9.0'\n")) return undefined;
   const projects = new Map();
   let entries;
   let kind;
@@ -159,13 +161,15 @@ function lockedProjects(text) {
     if (line === "") continue;
     const [, indent, key, value] = /^( +)(\S.*?):(?: (.*))?$/.exec(line) ?? [];
     if (indent?.length === 2 && !/^['"]/.test(key) && (value ?? "{}") === "{}") {
+      if (projects.has(key)) return undefined;
       entries = new Map();
       projects.set(key, entries);
       kind = undefined;
-    } else if (indent?.length === 4 && entries && value === undefined) {
+    } else if (indent?.length === 4 && entries && KINDS.includes(key) && value === undefined) {
       kind = key;
       entry = undefined;
     } else if (indent?.length === 6 && kind && value === undefined) {
+      if (entries.has(`${kind} ${key}`)) return undefined;
       entry = { name: key.replaceAll("'", ""), text: "" };
       entries.set(`${kind} ${key}`, entry);
     } else if (indent?.length === 8 && entry && value !== undefined) {
@@ -173,17 +177,29 @@ function lockedProjects(text) {
       if (key === "version") entry.version = value;
     } else return undefined;
   }
+  for (const all of projects.values())
+    for (const { text } of all.values())
+      if (!/^specifier: .+\nversion: .+\n$/.test(text)) return undefined;
   return { shared: head + rest.slice(end), projects };
 }
 
+/** The project that a `link:` leads to from another one, or undefined for any other version. */
+const linkedFrom = (folder, version) =>
+  version.startsWith("link:") ? posix.join(folder, version.slice("link:".length)) : undefined;
+
 /**
- * The manifests of the projects that a new lock file gives something, when that is all it does
- * and it can change nothing for the others: every entry there was is the same, and what is new
- * is a project of the workspace or a version that another project already depends on directly.
- * Otherwise undefined. A dependency that changes or goes can reach a project through more ways
- * than its manifests say, such as a path into another project's sources.
+ * The manifests of the tools that a new lock file gives something, when that is all it does and
+ * nothing else can notice. Otherwise undefined, and the lock file counts as a change to everything.
+ *
+ * It has to leave every earlier entry as it was, and may only give something to projects in
+ * `tools/` that no project of the workspace depends on. Packages and apps are left out: others use
+ * them in ways that the plan of a small change follows only in part. What is new has to be a
+ * project of the workspace, or a version that an earlier project depends on directly. pnpm goes
+ * through the projects in this order when it puts one version of each package where packages find
+ * what they don't declare, so an entry that it has met before leaves that choice alone. A new
+ * project takes part in it with its name, so no installed package may have that name.
  */
-export function manifestsLockedAnew(before, after) {
+export function manifestsLockedAnew(before, after, nameOf) {
   const [old, now] = [lockedProjects(before), lockedProjects(after)];
   if (!old || !now || old.shared !== now.shared) return undefined;
   for (const [folder, entries] of old.projects)
@@ -191,34 +207,42 @@ export function manifestsLockedAnew(before, after) {
       if (now.projects.get(folder)?.get(key)?.text !== text) return undefined;
   if ([...old.projects.keys()].some((folder) => !now.projects.has(folder))) return undefined;
 
-  // pnpm puts one version of each package where packages find what they don't declare: that of
-  // the first project that depends on it directly. New entries must leave that choice as it is.
-  const direct = ({ projects }) => {
-    const first = new Map();
-    const all = new Set();
-    for (const entries of projects.values())
-      for (const { name, version } of entries.values()) {
-        if (version === undefined || version.startsWith("link:")) continue;
-        if (!first.has(name)) first.set(name, version);
-        all.add(`${name}@${version}`);
-      }
-    return JSON.stringify([[...first].sort(), [...all].sort()]);
-  };
-  if (direct(old) !== direct(now)) return undefined;
-
-  const given = [...now.projects].filter(
-    ([folder, entries]) => entries.size !== old.projects.get(folder)?.size,
-  );
-  if (given.length === 0 || given.some(([folder]) => folder === ".")) return undefined;
-  return given.map(([folder]) => `${folder}/package.json`);
+  const given = new Set();
+  const used = new Set();
+  const met = new Set();
+  for (const [folder, entries] of now.projects) {
+    const had = old.projects.get(folder);
+    if (!had) {
+      const name = nameOf(folder);
+      if (!name || now.shared.includes(`\n  ${name}@`) || now.shared.includes(`\n  '${name}@`))
+        return undefined;
+      given.add(folder);
+    }
+    for (const [key, { name, version }] of entries) {
+      const linked = linkedFrom(folder, version);
+      if (linked) used.add(linked);
+      if (had?.has(key)) continue;
+      if (linked ? !now.projects.has(linked) : !met.has(`${name}@${version}`)) return undefined;
+      given.add(folder);
+    }
+    for (const { name, version } of entries.values()) met.add(`${name}@${version}`);
+  }
+  if (given.size === 0) return undefined;
+  if ([...given].some((folder) => !folder.startsWith("tools/") || used.has(folder)))
+    return undefined;
+  return [...given].map((folder) => `${folder}/package.json`);
 }
 
-/** The files that a change is planned by: a lock file that only adds stands for its projects. */
+/** The files that a change is planned by: a lock file that only adds stands for its tools. */
 export function plannedFiles(files, read) {
   const lock = "pnpm-lock.yaml";
   if (!files.includes(lock)) return files;
   const [before, after] = read(lock);
-  const manifests = before && after && manifestsLockedAnew(before, after);
+  const nameOf = (folder) => {
+    const manifest = read(`${folder}/package.json`)[1];
+    return manifest && JSON.parse(manifest).name;
+  };
+  const manifests = before && after && manifestsLockedAnew(before, after, nameOf);
   if (!manifests) return files;
   return [...new Set([...files.filter((file) => file !== lock), ...manifests])];
 }
