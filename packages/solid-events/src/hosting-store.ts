@@ -45,7 +45,10 @@ export interface HostView {
   log: HostingLog;
 }
 
-export function freshTransport(options: HostOptions, base: string): typeof globalThis.fetch {
+export function freshTransport(
+  options: Pick<HostOptions, "fetch" | "sessionGuard">,
+  base: string,
+): typeof globalThis.fetch {
   const scoped = createPodScopedFetch(base, { fetch: options.fetch, maxRedirects: 0 });
   return async (input, init) => {
     options.sessionGuard();

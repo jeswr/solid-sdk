@@ -11,6 +11,7 @@ export {
   sameGuests,
 } from "./guest-list.js";
 export * from "./hosting.js";
+export { createHostingBookmarks, type HostingBookmark } from "./hosting-bookmarks.js";
 export {
   type Briefing,
   type CoHostView,
