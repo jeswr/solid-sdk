@@ -20,12 +20,12 @@ export const checks: readonly Check[] = [
   check("CORE-D-2", "each signing key belongs to whoever signs", "that a signature is valid"),
   check(
     "CORE-E-7",
-    "one approval for one action, from the approver who was asked, before the action",
+    "an approval of the actions that were asked about, from the approver who was asked, before them; that it covers one action, or an acceptance with its delivery; that each of these messages relies on it",
     "the digests, the expiry, that it is used once, and that the mandate lets this approver approve",
   ),
   check(
     "CORE-E-14",
-    "each answer of an approver has a question before it",
+    "each answer of an approver, and each end of a question, has the question before it",
     "how long a question stays open",
   ),
   check(

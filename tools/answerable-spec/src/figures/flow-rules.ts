@@ -16,7 +16,18 @@ export const MANDATE_CREDENTIAL =
 /** Proposed, not published: a mandate names the agent by its identifier and not by its key. */
 export const MANDATE_NAMES_AGENT = "https://answerableagents.org/ns/proposal/mandate-names-agent";
 
-const type = (document: Document) => localName(document.type ?? "");
+const type = (document: Document | undefined) => localName(document?.type ?? "");
+
+const ids = (step: Step) => step.forActions.map((action) => action.id);
+const sameActions = (actions: readonly string[], step: Step) =>
+  [...actions].sort().join() === ids(step).sort().join();
+
+/** The only two actions that one approval may cover (CORE-E-7). */
+const isAcceptanceWithDelivery = (actions: Step["forActions"]) =>
+  actions
+    .map((action) => localName(action.kind ?? ""))
+    .sort()
+    .join() === "accept,deliver";
 
 export function flowFaults(flow: Flow, rules: Rules): Fault[] {
   const faults: Fault[] = [];
@@ -98,18 +109,14 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
     }
     if (type(document) === "Approval") {
       const actions = targets("namesAction");
-      if (actions.length !== 1)
-        fault(
-          `${about} names ${actions.length} actions, and an approval is for exactly one`,
-          "CORE-E-7",
-        );
       const answer = flow.steps.find((step) => step.produces.includes(document.id));
       if (!answer?.approved)
         fault(`${about} is made in no step in which the approver says yes`, "CORE-E-7");
       else if (answer.from !== issuer.id)
         fault(`${about} is signed by someone other than the approver who was asked`, "CORE-E-7");
-      else if (actions[0] !== answer.forAction)
+      else if (!sameActions(actions, answer))
         fault(`${about} is for another action than the one that was asked about`, "CORE-E-7");
+      if (!actions.length) fault(`${about} names no action`, "CORE-E-7");
     }
   }
 
@@ -155,17 +162,40 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
     relies(step, step.reliesOn);
     // An action that is asked about may never happen, as when an offer is withdrawn.
     const asks = step.type === "Approval" ? step.to : step.from;
-    if (step.forAction && !steps.has(step.forAction) && step.actionBy !== asks)
-      fault(`${about} is about an action that is not in the flow`, "CORE-E-7");
-    else if (step.forAction && (steps.get(step.forAction)?.index ?? Infinity) <= step.index)
-      fault(`${about} comes after the action that it is about`, "CORE-E-7");
+    for (const action of step.forActions)
+      if (!steps.has(action.id) && action.by !== asks)
+        fault(`${about} is about an action that is not in the flow`, "CORE-E-7");
+      else if ((steps.get(action.id)?.index ?? Infinity) <= step.index)
+        fault(`${about} comes after the action that it is about`, "CORE-E-7");
+    if (step.forActions.length > 1 && !isAcceptanceWithDelivery(step.forActions))
+      fault(
+        `${about} is about ${step.forActions.length} actions, and only accepting an offer and delivering what it needs go together`,
+        "CORE-E-7",
+      );
+    const position = (kind: string) => {
+      const action = step.forActions.find((one) => localName(one.kind ?? "") === kind);
+      return (action && steps.get(action.id)?.index) ?? Infinity;
+    };
+    if (isAcceptanceWithDelivery(step.forActions) && position("deliver") < position("accept"))
+      fault(`${about} covers a delivery that comes before its acceptance`, "CORE-E-7");
+    if (step.type === "ApprovalCancellation") {
+      const question = step.closes ? steps.get(step.closes) : undefined;
+      if (question?.type !== "ApprovalRequest" || question.index >= step.index)
+        fault(`${about} closes no question that was asked before it`, "CORE-E-14");
+      else if (
+        question.from !== step.from ||
+        question.to !== step.to ||
+        !sameActions(ids(step), question)
+      )
+        fault(`${about} closes a question of someone else or about another action`, "CORE-E-14");
+    }
     if (step.type === "Approval") {
       const asked = flow.steps
         .slice(0, step.index)
         .some(
           (one) =>
             one.type === "ApprovalRequest" &&
-            one.forAction === step.forAction &&
+            sameActions(ids(one), step) &&
             one.to === step.from &&
             one.from === step.to,
         );
@@ -173,12 +203,21 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
     }
     if (step.type !== "Message") continue;
 
+    const kind = localName(step.kind ?? "");
+    const shown = [...step.reliesOn, ...step.parts.flatMap((part) => part.carries)];
+    const wasAsked = flow.steps.some(
+      (one) => one.type === "ApprovalRequest" && ids(one).includes(step.id),
+    );
+    const hasApproval = (from: readonly string[]) =>
+      from.some((id) => type(documents.get(id)) === "Approval");
+    if (kind !== "accept" && wasAsked && !hasApproval(shown))
+      fault(`${about} needed an approval and does not rely on it`, "CORE-E-7");
+
     const rule = step.kind && rules.kinds.get(step.kind);
     if (!rule) {
       fault(`${about} has no known kind of message`, "CORE-M-7");
       continue;
     }
-    const kind = localName(step.kind ?? "");
     const partName = (id: string) => rules.parts.get(id)?.label ?? localName(id);
     const present = step.parts.map((part) => part.part);
     for (const part of rule.required)
@@ -206,13 +245,10 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
         fault(`${about} ${what} a message that was not sent before it`, "CORE-M-11", "CORE-M-12");
     }
     if (kind === "accept") {
-      const carried = step.parts.flatMap((part) => part.carries).map((id) => documents.get(id));
-      if (!carried.some((one) => one && type(one) === "Mandate"))
+      const carried = step.parts.flatMap((part) => part.carries);
+      if (!carried.some((id) => type(documents.get(id)) === "Mandate"))
         fault(`${about} accepts and carries no mandate`, "CM-4");
-      const asked = flow.steps.some(
-        (one) => one.type === "ApprovalRequest" && one.forAction === step.id,
-      );
-      if (asked && !carried.some((one) => one && type(one) === "Approval"))
+      if (wasAsked && !hasApproval(carried))
         fault(`${about} needed an approval and does not carry it`, "CM-4");
     }
     for (const part of step.parts) {
