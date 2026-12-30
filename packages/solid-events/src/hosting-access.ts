@@ -22,7 +22,7 @@ import {
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { eventStorage } from "./access.js";
-import { entities, validateEvent } from "./model.js";
+import { EVENT_STATUS, entities, validateEvent } from "./model.js";
 import type { EventsRepositoryOptions } from "./repository.js";
 
 const idPattern = /^[A-Za-z0-9_-]{22,128}$/;
@@ -355,6 +355,41 @@ function inLayout(paths: HostingPaths, url: string) {
     (url.startsWith(paths.hosting) &&
       /^[\w-]{22,128}\/(?:(?:brief|request)\.ttl)?$/.test(url.slice(paths.hosting.length)))
   );
+}
+
+// A listing is a veto, never a source of deletions. Snapshot and validate the
+// exact names from the owner's recorded plan before the first await.
+function deletionLayout(paths: HostingPaths, plan: HostedDeletion) {
+  const { logEtag, invitationEtag } = plan;
+  strong(logEtag);
+  strong(invitationEtag);
+  const assignments = Array.from(plan.assignmentIds, paths.assignment);
+  const guests = [...plan.inviteeUrls];
+  const answers = [...plan.replyUrls];
+  const archives = [...plan.historyUrls];
+  requireAccess(
+    guests.every((url) => url.startsWith(paths.invitees) && privateName(paths, url)) &&
+      archives.every((url) => url.startsWith(paths.hosting) && privateName(paths, url)) &&
+      answers.every((url) => replyName(paths, url)),
+    "Unexpected deletion target",
+  );
+  const helpers = new Set(assignments.flatMap(({ brief, request }) => [brief, request]));
+  const children = [
+    ...assignments.flatMap(({ brief, request, folder }) => [brief, request, folder]),
+    ...archives,
+    ...guests,
+    ...answers,
+    paths.invitees,
+    paths.replies,
+  ];
+  const order = [...children, paths.eventUrl, paths.log, paths.hosting, paths.folder];
+  requireAccess(new Set(order).size === order.length);
+  const folders = new Map<string, Set<string>>();
+  for (const url of order) {
+    if (url.endsWith("/")) folders.set(url, new Set());
+  }
+  for (const url of order) folders.get(parent(url))?.add(url);
+  return { logEtag, invitationEtag, helpers, children, order, folders };
 }
 
 // The only reads permitted above storage are the exact CSS ancestor walk. Access
@@ -1176,7 +1211,10 @@ export function createHostingAccess(
     return { index, settings, profile, versions, model: view.model };
   }
 
-  async function updateRegistration(remove: boolean, guard: HostingGuard) {
+  async function updateRegistration(
+    operation: "add" | "remove" | "check-absent",
+    guard: HostingGuard,
+  ) {
     const initial = await indexLayout();
     // Even on an SDK conflict retry a different profile, preferences file or
     // Type Index cannot inherit the permission to update the reviewed one.
@@ -1188,7 +1226,9 @@ export function createHostingAccess(
       if (method === "HEAD" && head.has(url)) return io(input, init);
       requireAccess(versions.has(url));
       if (method === "GET" || method === "HEAD") return io(input, init);
-      requireAccess(method === "PUT" && (!remove || url === index));
+      requireAccess(
+        method === "PUT" && (operation === "add" || (operation === "remove" && url === index)),
+      );
       const fresh = await indexLayout();
       const version = fresh.versions.get(url);
       requireAccess(
@@ -1207,34 +1247,137 @@ export function createHostingAccess(
         const now = await indexLayout();
         return (
           folder === storageRoot ||
-          (folder === settings &&
-            now.versions.has(document as string) &&
-            now.versions.get(document as string) === null)
+          (folder === settings && document !== undefined && now.versions.get(document) === null)
         );
       },
     });
     const type = entities.Event.typeIri;
     const location = { instance: eventUrl };
-    if (remove) await registry.unregister(type, location, { index: "private" });
-    else await registry.register(type, location, { index: "private" });
+    if (operation === "remove") await registry.unregister(type, location, { index: "private" });
+    if (operation === "add") await registry.register(type, location, { index: "private" });
     const final = await indexLayout();
     requireAccess(final.index === index);
     const found = await registry.findRegistrations(type, { sources: ["private"] });
     requireAccess(
-      found.some((entry) => entry.location === eventUrl && entry.source === "private") !== remove,
+      found.some((entry) => entry.location === eventUrl && entry.source === "private") ===
+        (operation === "add"),
       "Couldn't confirm the private Type Index change",
     );
   }
+  async function deleteHostedEvent(plan: HostedDeletion, guard: HostingGuard) {
+    const { logEtag, invitationEtag, helpers, children, order, folders } = deletionLayout(
+      paths,
+      plan,
+    );
+    async function checked(view: Observation, url: string) {
+      if (helpers.has(url)) {
+        const proof = await view.evidence(url);
+        confirmClosed([], url, view.model, proof);
+        await privateAssignment(view, proof);
+        await emptyFile(io, proof);
+        return proof;
+      }
+      const proof = await view.privateResource(url);
+      if (
+        url === paths.replies ||
+        url === eventUrl ||
+        (url.startsWith(paths.invitees) && url !== paths.invitees && view.model === "acp")
+      )
+        ownFile(proof);
+      if (url === paths.log) requireAccess(proof.etag === logEtag, "The deletion decision changed");
+      if (url === eventUrl) {
+        requireAccess(proof.etag === invitationEtag, "The invitation changed");
+        const data = await invitation(invitationEtag);
+        requireAccess(
+          data.publication === "draft" || data.eventStatus === EVENT_STATUS.cancelled,
+          "Withdraw guest access or cancel first",
+        );
+      }
+      return proof;
+    }
+
+    // Inspect the complete tree, top down. HEAD every expected child even if
+    // not listed. An orphan ACL, a hidden entry or an incomplete listing stops
+    // the operation before the first DELETE.
+    const frozen = new Map<string, PolicyEvidence>();
+    const listed = new Set<string>();
+    const before = await inspect();
+    await before.parents(paths.folder);
+    for (const url of order.reverse()) {
+      const present = await exists(url, before.model);
+      requireAccess(url === paths.folder || present === listed.has(url), "Incomplete event folder");
+      if (!present) continue;
+      const proof = await checked(before, url);
+      frozen.set(url, proof);
+      const allowed = folders.get(url);
+      if (allowed) {
+        const listing = await list(io, url, allowed);
+        requireAccess(proof.etag === listing.etag);
+        for (const child of listing.present) listed.add(child);
+      }
+    }
+    const logged = frozen.has(paths.log);
+    if (!logged) requireAccess(!frozen.has(eventUrl), "Missing deletion decision");
+    if (!logged || !frozen.has(eventUrl))
+      requireAccess(
+        children.every((url) => !frozen.has(url)),
+        "Unfinished deletion without its invitation",
+      );
+    await indexLayout();
+
+    async function discard(url: string) {
+      const previous = frozen.get(url);
+      if (!previous) return;
+      const view = await inspect();
+      await view.parents(url);
+      if (frozen.has(paths.log)) {
+        await view.parents(paths.log);
+        await checked(view, paths.log);
+      }
+      const current = await checked(view, url);
+      requireAccess(
+        previous.policyEtag === current.policyEtag,
+        "Permissions changed during deletion",
+      );
+      if (folders.has(url)) {
+        // Removing its children changed the folder ETag. Take the version from
+        // a fresh, complete listing only after proving it is empty.
+        const empty = await list(io, url, new Set());
+        requireAccess(current.etag === empty.etag);
+      } else requireAccess(current.etag === previous.etag, "A file changed during deletion");
+      await changeFile(io, guard, { method: "DELETE", url, target: url, ifMatch: current.etag });
+      requireAccess(!(await exists(url, view.model)), "Couldn't verify deletion");
+      frozen.delete(url);
+    }
+
+    async function remaining() {
+      for (const folder of [paths.folder, paths.hosting]) {
+        if (!frozen.has(folder)) continue;
+        const expected = new Set([...frozen.keys()].filter((url) => parent(url) === folder));
+        const { present } = await list(io, folder, expected);
+        requireAccess(present.size === expected.size);
+      }
+    }
+
+    for (const url of children) await discard(url);
+    await remaining();
+    await discard(eventUrl);
+    // Until unregister is confirmed the log is the route back to this event,
+    // including after a lost invitation DELETE response.
+    await updateRegistration(logged ? "remove" : "check-absent", guard);
+    await remaining();
+    await discard(paths.log);
+    await discard(paths.hosting);
+    await discard(paths.folder);
+  }
+
   async function register(guard: HostingGuard) {
     const before = await guestRights();
     await invitation(before.invitation.etag);
-    await updateRegistration(false, guard);
+    await updateRegistration("add", guard);
     sameAudience(before, await guestRights());
   }
 
-  const unavailable = async (): Promise<never> => {
-    throw new Error("Hosted events unavailable");
-  };
   return Object.freeze({
     paths,
     prepareEvent,
@@ -1248,6 +1391,6 @@ export function createHostingAccess(
     assignmentRights,
     retireAssignment,
     checkRetired,
-    deleteHostedEvent: unavailable,
+    deleteHostedEvent,
   });
 }

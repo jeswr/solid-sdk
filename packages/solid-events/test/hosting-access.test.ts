@@ -1429,3 +1429,334 @@ describe.each(models)("%s private registration", (model) => {
     }
   }, 60000);
 });
+
+import type { HostedDeletion } from "../src/index.js";
+
+const otherEvent = `${storageRoot}events/other/index.ttl`;
+const bookmark = `${settings}event-hosting/${guestId}.ttl`;
+const closed = new Map<(typeof models)[number], HostingPod["files"]>();
+async function readyToDelete(model: (typeof models)[number]) {
+  const pod = await draft(model);
+  const { paths, access, guard } = pod;
+  const { invitee, history, reply } = privateUrls(pod);
+  const { brief, request, folder } = paths.assignment(idA);
+  if (!closed.has(model)) {
+    await stored(pod);
+    pod.put(paths.log, "# Frozen deletion");
+    await typeIndex(pod).register(
+      entities.Event.typeIri,
+      { instance: otherEvent },
+      { index: "private" },
+    );
+    await access.register(guard);
+    pod.put(`${settings}event-hosting/`);
+    pod.put(bookmark, "Another person's bookmark");
+    await access.preparePrivate(invitee, guard);
+    await access.preparePrivate(history, guard);
+    pod.put(history, "# Past decisions");
+    pod.put(invitee, "# Known guest");
+    pod.put(reply, "# A private answer");
+    const pair = await access.prepareAssignment(idA, guard);
+    await access.grantAssignment(idA, helperOne, pair, guard);
+    await access.retireAssignment(idA, guard, pod.steps);
+    closed.set(model, structuredClone(pod.files));
+  } else pod.restore(closed.get(model) as HostingPod["files"]);
+  const plan: HostedDeletion = {
+    invitationEtag: pod.get(paths.eventUrl).etag,
+    logEtag: pod.get(paths.log).etag,
+    assignmentIds: [idA, idB], // An offer closed before its folder was created.
+    inviteeUrls: [invitee],
+    replyUrls: [reply],
+    historyUrls: [history],
+  };
+  const order = [
+    brief,
+    request,
+    folder,
+    history,
+    invitee,
+    reply,
+    paths.invitees,
+    paths.replies,
+    paths.eventUrl,
+    indexes.index,
+    paths.log,
+    paths.hosting,
+    paths.folder,
+  ];
+  pod.reset();
+  return { ...pod, invitee, history, reply, brief, request, folder, plan, order };
+}
+
+async function assertDeleted(pod: HostingPod) {
+  expect([...pod.files.keys()].filter((url) => url.startsWith(pod.paths.folder))).toEqual([]);
+  expect(pod.files.has(pod.paths.base)).toBe(true);
+  expect(pod.files.has(`${storageRoot}hosted/`)).toBe(true);
+  expect(pod.get(bookmark).body).toBe("Another person's bookmark");
+  expect(await registrations(pod)).toEqual([{ location: otherEvent, source: "private" }]);
+  expect(
+    pod.steps.every((step) => step.target === step.url && step.ifMatch !== null && !step.grant),
+  ).toBe(true);
+  assertSteps(pod);
+}
+
+describe.each(models)("%s hosted deletion", (model) => {
+  it("deletes known children conditionally, invitation, private registration, log and finally empty folders", async () => {
+    const pod = await readyToDelete(model);
+    const { access, plan, guard, order, paths } = pod;
+    const guarded = async (step: Parameters<typeof guard>[0]) => {
+      if (step.url !== paths.hosting && step.url !== paths.folder)
+        expect(pod.get(paths.log).etag).toBe(plan.logEtag);
+      else expect(pod.files.has(paths.log)).toBe(false);
+      if (step.url === indexes.index) expect(pod.files.has(paths.eventUrl)).toBe(false);
+      if (step.url === paths.log) expect(pod.get(indexes.index).body).not.toContain(paths.eventUrl);
+      guard(step);
+    };
+    await access.deleteHostedEvent(plan, guarded);
+    expect(pod.writes.map((w) => w.url)).toEqual(order);
+    expect(pod.writes.map((w) => w.method)).toEqual(
+      order.map((url) => (url === indexes.index ? "PUT" : "DELETE")),
+    );
+    await assertDeleted(pod);
+    pod.reset();
+    await access.deleteHostedEvent(plan, guard);
+    expect(pod.writes).toEqual([]);
+    await assertDeleted(pod);
+  }, 60000);
+
+  it("recovers from a lost response at every delete and unregister without replaying a deletion or restoring access", async () => {
+    const pod = await readyToDelete(model);
+    const original = structuredClone(pod.files);
+    const { paths, plan, guard, order } = pod;
+    for (let lost = 1; lost <= order.length; lost++) {
+      pod.reset();
+      pod.restore(original);
+      pod.hooks.after = ({ method }) => {
+        if (["PUT", "DELETE"].includes(method) && pod.writes.length === lost)
+          throw new Error("Lost response");
+      };
+      await expect(pod.access.deleteHostedEvent(plan, guard), order[lost - 1]).rejects.toThrow();
+      expect(pod.writes.map((w) => w.url)).toEqual(order.slice(0, lost));
+      expect(pod.files.has(paths.log)).toBe(lost <= order.indexOf(paths.log));
+      pod.hooks.after = undefined;
+      const again = createHostingAccess(pod.config, paths.eventUrl);
+      await again.deleteHostedEvent(structuredClone(plan), guard);
+      expect(pod.writes.map((w) => w.url)).toEqual(order);
+      await assertDeleted(pod);
+    }
+  }, 180000);
+
+  it("stops before deleting anything when any folder contains an unknown member or its listing is incomplete", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard, folder } = pod;
+    const original = structuredClone(pod.files);
+    for (const directory of [paths.folder, paths.invitees, paths.replies, paths.hosting, folder]) {
+      pod.restore(original);
+      const url = directory + "unknown.ttl";
+      pod.put(url, "Keep me");
+      await expect(access.deleteHostedEvent(plan, guard), directory).rejects.toThrow();
+      expect(pod.get(url).body).toBe("Keep me");
+      expect(pod.writes).toEqual([]);
+    }
+    pod.restore(original);
+    for (const problem of [
+      "paging",
+      "content-range",
+      "missing-member",
+      "omitted",
+      "weak",
+      "redirection",
+      "unreadable",
+      "bad-type",
+      "bad-graph",
+    ]) {
+      pod.hooks.after = ({ url, method }, response) => {
+        if (url !== folder || method !== "GET" || !response) return;
+        if (problem === "paging")
+          response.headers.append("link", '<https://host.example/page/2>; rel="next"');
+        if (problem === "content-range") response.headers.set("content-range", "bytes 0-20/100");
+        if (problem === "weak") response.headers.set("etag", 'W/"weak"');
+        if (problem === "unreadable") return new Response(null, { status: 403 });
+        if (problem === "redirection")
+          return new Response(null, { status: 302, headers: { location: root } });
+        if (problem === "omitted") return new Response("", { headers: response.headers });
+        if (problem === "missing-member") pod.remove(pod.request);
+        if (problem === "bad-type") response.headers.set("content-type", "text/html");
+        if (problem === "bad-graph")
+          return new Response("Invalid Turtle", { headers: response.headers });
+      };
+      await expect(access.deleteHostedEvent(plan, guard), problem).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+      pod.restore(original);
+    }
+  }, 60000);
+
+  it("refuses forged, duplicate or aliased plans before sending any write, even if the forged name really exists", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    const forged = `${paths.replies}../hosting/owner.ttl`;
+    for (const changes of [
+      { logEtag: null as unknown as string },
+      { invitationEtag: 'W/"weak"' },
+      { logEtag: '"changed"' },
+      { invitationEtag: '"changed"' },
+      { assignmentIds: [idA, "../"] },
+      { assignmentIds: [idA, idA] },
+      { assignmentIds: [] },
+      { inviteeUrls: [otherEvent] },
+      { inviteeUrls: [pod.invitee, pod.invitee] },
+      { inviteeUrls: [pod.history] },
+      { historyUrls: [pod.invitee] },
+      { historyUrls: [paths.log] },
+      { historyUrls: [bookmark] },
+      { replyUrls: [forged] },
+      { replyUrls: [paths.replies + "%2e%2e/"] },
+      { replyUrls: [pod.reply + pod.suffix] },
+      { replyUrls: [pod.reply + "?q"] },
+      { replyUrls: [pod.reply + "#it"] },
+      { replyUrls: [paths.eventUrl] },
+      { replyUrls: [paths.replies + "nested/one.ttl"] },
+      { replyUrls: [] },
+    ])
+      await expect(access.deleteHostedEvent({ ...plan, ...changes }, guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    expect(pod.reads.some(({ url }) => [forged, bookmark, otherEvent].includes(url))).toBe(false);
+  }, 60000);
+
+  it("treats a live assignment, any residual rights, a non-empty sealed request, an inconsistent event or missing log as unfinished", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard, request, brief, invitee, reply, history } = pod;
+    const original = structuredClone(pod.files);
+    for (const file of [
+      paths.eventUrl,
+      paths.replies,
+      paths.log,
+      paths.hosting,
+      paths.folder,
+      paths.invitees,
+      pod.folder,
+      brief,
+      request,
+      invitee,
+      reply,
+      history,
+      indexes.index,
+    ]) {
+      pod.restore(original);
+      await pod.policy(
+        file,
+        rights(
+          file === request ? helperOne : guest,
+          file === paths.replies ? ["append"] : ["read"],
+        ),
+      );
+      await expect(access.deleteHostedEvent(plan, guard), file).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+    }
+    for (const file of [
+      paths.log,
+      paths.eventUrl,
+      paths.replies,
+      paths.hosting,
+      paths.folder,
+      request,
+      brief,
+      invitee,
+      history,
+      reply,
+      indexes.index,
+    ]) {
+      pod.restore(original);
+      pod.get(file).etag = 'W/"weak"';
+      await expect(access.deleteHostedEvent(plan, guard), file).rejects.toThrow();
+      expect(pod.writes).toEqual([]);
+    }
+    for (const lost of [paths.log, paths.eventUrl]) {
+      pod.restore(original);
+      pod.remove(lost);
+      await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    }
+    for (const file of [request, brief]) {
+      pod.restore(original);
+      pod.put(file, "A late change");
+      await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+      pod.restore(original);
+      await pod.policy(file);
+      await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    }
+    for (const invalid of [
+      { publication: "published" as const },
+      { organizer: helperOne },
+      { guestListVisible: true },
+    ]) {
+      pod.restore(original);
+      const tags = await stored(pod, invalid);
+      await expect(access.deleteHostedEvent({ ...plan, ...tags }, guard)).rejects.toThrow();
+    }
+    pod.restore(original);
+    await pod.policy(paths.base, rights("authenticated", ["read"], "members"));
+    await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  }, 90000);
+
+  it("keeps the log when unregister is refused and finishes without the invitation", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard } = pod;
+    pod.hooks.before = ({ url, method }) =>
+      url === indexes.index && method === "PUT" ? new Response(null, { status: 403 }) : undefined;
+    await expect(access.deleteHostedEvent(plan, guard)).rejects.toThrow();
+    expect(pod.files.has(paths.eventUrl)).toBe(false);
+    expect(pod.get(paths.log).etag).toBe(plan.logEtag);
+    expect(pod.get(indexes.index).body).toContain(paths.eventUrl);
+    pod.hooks.before = undefined;
+    await access.deleteHostedEvent(plan, guard);
+    await assertDeleted(pod);
+  }, 30000);
+
+  it("stops on a concurrent edit, stale log, new membership, refused guard or a server that ignored DELETE", async () => {
+    const pod = await readyToDelete(model);
+    const { access, paths, plan, guard, request, history, brief, folder } = pod;
+    const original = structuredClone(pod.files);
+    const foreign = paths.hosting + "another-document";
+    for (const race of [
+      "changed",
+      "concurrent",
+      "ignored",
+      "new",
+      "log",
+      "guard",
+      "grant",
+      "orphan",
+    ]) {
+      pod.restore(original);
+      pod.reset();
+      pod.hooks.before = ({ url, method }) => {
+        if (url !== brief || method !== "DELETE") return;
+        if (race === "changed") pod.put(history, "Edited after review");
+        if (race === "concurrent") pod.put(brief, "Changed immediately before deletion");
+        if (race === "ignored") return new Response(null, { status: 204 });
+        if (race === "new") pod.put(foreign, "Keep");
+        if (race === "log") pod.touch(paths.log);
+      };
+      pod.hooks.after = async ({ url, method }) => {
+        if (url === brief && method === "DELETE") {
+          if (race === "grant") await pod.policy(request, rights(helperOne, ["read", "write"]));
+          if (race === "orphan") await pod.policy(brief, rights(helperOne, ["read"]));
+        }
+      };
+      await expect(
+        access.deleteHostedEvent(plan, (step) => {
+          if (race === "guard" && step.url === folder) throw new Error("Signed out");
+          guard(step);
+        }),
+        race,
+      ).rejects.toThrow();
+      if (race === "changed") expect(pod.get(history).body).toBe("Edited after review");
+      if (race === "concurrent" || race === "ignored") expect(pod.files.has(brief)).toBe(true);
+      if (race === "new") expect(pod.get(foreign).body).toBe("Keep");
+      if (race === "grant" || race === "log") expect(pod.files.has(request)).toBe(true);
+      expect(pod.files.has(paths.eventUrl)).toBe(true);
+      expect(pod.files.has(paths.log)).toBe(true);
+    }
+  }, 90000);
+});
