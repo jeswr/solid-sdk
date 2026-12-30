@@ -5,6 +5,7 @@ import { runScenario } from "../src/engine/run.js";
 import { testKey } from "../src/reference/keys.js";
 import { SolidInboxHost } from "../src/standins/solid-inbox.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 it("carries opaque JSON-LD bytes with POST, receiver listing, GET and WAC identities", async () => {
   const [provider, sender, receiver] = await Promise.all([
@@ -70,6 +71,6 @@ it("the real mortgage refuses an inbox signature changed by its storage operator
   ).toBe(true);
   for (const event of main?.trace?.events ?? []) {
     expect(event.caption).not.toMatch(/https?:\/\/|urn:/);
-    if (event.chat) expect(event.chat.text).not.toMatch(/https?:\/\/|urn:/);
+    if (event.chat) expect(withoutExactTerms(event.chat.text)).not.toMatch(/https?:\/\/|urn:/);
   }
 }, 60000);

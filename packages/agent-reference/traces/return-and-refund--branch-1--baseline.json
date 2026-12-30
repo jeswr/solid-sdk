@@ -70,7 +70,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:88e39b690c0b0d54b46cf2d99abdb7b24298c17221bd90dc37c5d2518f498a33"
   },
@@ -736,7 +736,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c7421a59e664c71e699281f0f0da2caa3986f69db885055084e1d930491b1070"
+        "sha-256:e683f989f0e16cc09f32b2d8743513f372325ce123c54cfe849cfee3c8428ac7"
       ]
     },
     {
@@ -1712,7 +1712,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:761ab671cf1344cc5ce20c0d0a18b87cbd4ea83a906bcd43cdb1717c326defb8"
+        "sha-256:bfe955710a4b916084cae68914fcdb19c0131ef033634b9678bda8f56697f0a0"
       ]
     },
     {
@@ -1729,7 +1729,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The merchant for Return and refund?\nUnstructured image/png part sha-256:7f01583e24e64ecacb690ca6bee958fb5d677e74c91e653e2d3ffdc27180dce2"
+        "text": "May I send this exact text to The merchant for Return and refund?\n\nProposed text:\n> Unstructured image/png part sha-256:7f01583e24e64ecacb690ca6bee958fb5d677e74c91e653e2d3ffdc27180dce2\n\nIt goes with urn:awp:representation:065bf59cb282bb46ec9c3ebfd7802657:1794560400000, The merchant's merchant receipt statement (urn:scenario:return-and-refund:receipt), The customer's unstructured content statement (urn:scenario:return-and-refund:photo) and image/png (urn:content:return-photo). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:31e3a4a60334ea818c75a8c5456c6d849067582eb996238086ee13c3592d44fe."
     },
@@ -2393,7 +2393,7 @@
       "caption": "The invoke message goes to The merchant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ac10840fc697d0d68aed8f44b581c0cc7f4cb8ef188fe917357e8a8434b02da9"
+        "sha-256:97ee621bb4749e16f0ed4253babe14a5d0b7960fad6d5d4cc6338f1e5ac8a3c2"
       ]
     },
     {
@@ -3352,7 +3352,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c9825937ae7e51a8ede5eb73a439cdd32dc2acb6c9ac2927ae9dc97ed17abc2e"
+        "sha-256:b05853e87f7bf3f5423558531fc78981645891ebafd7be9ad095b61ca0e1740b"
       ]
     },
     {
@@ -3496,7 +3496,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 2,
       "linked": [
-        "sha-256:06175e0caa382d22996311d962983fe47730c80623e6cfabb18ad6475b693408"
+        "sha-256:cadab7ac7ce07bed7bd2bc0b15940d4cbd0557237dd29aa4b949dd8b56d29ca8"
       ]
     }
   ],

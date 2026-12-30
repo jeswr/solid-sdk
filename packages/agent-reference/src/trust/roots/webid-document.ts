@@ -6,7 +6,6 @@
  * gate to an address of its choice.
  */
 import { parseRdf, type Term } from "@jeswr/fetch-rdf";
-import { readWebIdKey } from "@jeswr/solid-vc";
 import { calculateJwkThumbprint, exportJWK } from "jose";
 import { Store } from "n3";
 import { type Digest, digestOf } from "../../core/canonical.js";
@@ -15,6 +14,7 @@ import type { PublicKeyRecord } from "../../mechanisms/jws.js";
 import type { KeyRole } from "../../mechanisms/trust.js";
 import { RdfNode } from "../../model/nodes.js";
 import type { FetchedDocument } from "./dereference.js";
+import { resolveWebIdKey } from "./webid-key.js";
 
 const SEC = "https://w3id.org/security#";
 const MAX_METHODS = 16;
@@ -32,7 +32,7 @@ class WebIdNode extends RdfNode {
     const terms: readonly Term[] = this.objects(SEC + relationship);
     return terms.flatMap((term) => (term.termType === "NamedNode" ? [term.value] : []));
   }
-  /** When the key ends. `readWebIdKey` has already refused an end that cannot be read. */
+  /** When the key ends. `resolveWebIdKey` has already refused an end that cannot be read. */
   get expiration(): string | undefined {
     const ends = ["expiration", "revoked"].flatMap((property) => {
       const end = this.one(SEC + property);
@@ -93,7 +93,7 @@ export async function webIdKeys(
       proofPurpose: string,
       from: Store,
     ): Promise<DocumentKey | undefined> => {
-      const key = await readWebIdKey(controller, method, {
+      const key = await resolveWebIdKey(controller, method, {
         // The bytes that were fetched once, so both readings are of the same document.
         fetch: async () => new Response(body, { headers: { "content-type": mediaType } }),
         now: new Date(at),

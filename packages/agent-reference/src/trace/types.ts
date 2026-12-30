@@ -163,6 +163,11 @@ export interface TraceEvent {
     readonly recipient?: string;
     readonly purpose?: string;
     readonly evidence: readonly string[];
+    /**
+     * The other terms of the action. It leaves out the parameters `acceptance`, `delivery` and
+     * `output`: each part of a two-part approval names them, and an earlier proposal that was
+     * stopped does not, so a comparison would take every later action for a different one.
+     */
     readonly otherParametersDigest?: string;
   };
   readonly effectRelease?: boolean;

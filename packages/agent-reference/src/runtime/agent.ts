@@ -414,7 +414,7 @@ import type {
   TaskState,
   WireMessage,
 } from "../store/state.js";
-import { domainOwner, domainValue, emptyState } from "../store/state.js";
+import { domainOwner, domainValue, emptyState, SnapshotNotSyncedError } from "../store/state.js";
 import { type Configuration, profileVersion } from "../suites/registry.js";
 import {
   actionSubject,
@@ -1125,6 +1125,24 @@ function checkCombination({ accepted, gates }: AgentRuntimeOptions): void {
   }
 }
 
+/**
+ * Whether accepting this offer and the adapter call that its agreement prescribes are one action,
+ * such as ordering a valuation and paying its fee. One approval then covers both, bound to the
+ * offer, its terms and the choice by the release of the acceptance (`agreementBindsEffect`). So the
+ * action names no separate acceptance, which would make the call another action.
+ */
+function acceptancePrescribesEffect(
+  operation: OperationRef | undefined,
+  { action, target }: ActionIntent,
+): boolean {
+  const key = operation && operationKey(operation);
+  const pays = action === "compensate" && target === PAYMENT_OP;
+  return (
+    (key === operationKey(VALUATION_OP) && pays) ||
+    (key === operationKey(SCHEDULE_OP) && (pays || (action === "use" && target === SCHEDULE_OP.id)))
+  );
+}
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -1155,6 +1173,7 @@ export class AgentRuntime {
   private writtenTogether?: (() => void)[];
   /** The error of the last row that could not be written. */
   private lostWrite?: unknown;
+  private snapshotNotSynced?: SnapshotNotSyncedError;
   /** The latest gate decision, as the entries that follow from it state it (CORE-R-2). */
   private decided?: { outcome?: string; about: RowAbout };
   private readonly newId: () => string;
@@ -1424,7 +1443,13 @@ export class AgentRuntime {
     if ((this.ledger.reloaded && !savedHead) || (savedHead && !recoversTail && !savedHeadOnChain()))
       throw new Error("Cannot reload runtime: state snapshot does not match the saved ledger head");
     // A memory ledger can run ahead of the snapshot at a crash, just like a file ledger.
-    if (this.hasCommitments02() && savedHead && head && head.seq > savedHead.seq && !recoversTail)
+    if (
+      (this.hasCommitments02() || options.gates?.trustRoots) &&
+      savedHead &&
+      head &&
+      head.seq > savedHead.seq &&
+      !recoversTail
+    )
       this.ledger.takeBack(savedHead);
     this.committedHead = this.ledger.head();
     for (const [id, seen] of Object.entries(this.state.seen))
@@ -1571,6 +1596,8 @@ export class AgentRuntime {
         try {
           write();
         } catch (error) {
+          // The snapshot may already include these rows.
+          if (this.snapshotNotSynced) throw error;
           gateRuns[part] = run;
           recordChecks[part] = checks;
           waited = wait;
@@ -1849,6 +1876,7 @@ export class AgentRuntime {
         ? {
             recover: async () => {
               this.assertOpen();
+              this.throwIfSnapshotNotSynced();
               await mirror.recover!();
             },
           }
@@ -1973,6 +2001,7 @@ export class AgentRuntime {
         mandates: () => this.state.rootEvidence?.mandates,
         checkRootLookup: () => {
           this.assertOpen();
+          this.throwIfSnapshotNotSynced();
         },
       }),
       conversationScope: (id) => {
@@ -2725,13 +2754,19 @@ export class AgentRuntime {
   /**
    * Run `fn` after every previously started state-changing call has finished. Calls made
    * from inside a handler or adapter of this runtime are refused rather than deadlocking.
+   *
+   * `read` saves nothing, so it still runs after a save that was not synced. `settling` lets a
+   * provider call that ran at `close()` say how it ended, without a save.
    */
-  /** `settling` lets a provider call that ran at `close()` say how it ended, without a save. */
-  private exclusive<T>(fn: () => Promise<T>, settling = false): Promise<T> {
+  private exclusive<T>(
+    fn: () => Promise<T>,
+    mode: "read" | "write" | "settling" = "write",
+  ): Promise<T> {
     if (this.inside.getStore()) return Promise.reject(new ReentrantCallError());
     const run = () =>
       this.inside.run(true, async () => {
-        if (!settling) this.assertOpen();
+        if (mode !== "settling") this.assertOpen();
+        if (mode !== "read") this.throwIfSnapshotNotSynced();
         this.decisions = [];
         this.statusAnswers?.beginTurn();
         this.approvalQuestions.clear();
@@ -2748,7 +2783,7 @@ export class AgentRuntime {
             this.turnActive = false;
             if (this.auditDue) {
               this.auditDue = false;
-              this.auditDuties();
+              if (!this.snapshotNotSynced) this.auditDuties();
             }
           })
           .catch((error: unknown) => {
@@ -2776,7 +2811,8 @@ export class AgentRuntime {
           })
           .finally(() => {
             // Even a rejected or thrown step can have observed the end of a saved path.
-            if (!this.closed && this.inbound.roots?.hasUnsavedEnds) this.saveRootPathEnds();
+            if (!this.closed && !this.snapshotNotSynced && this.inbound.roots?.hasUnsavedEnds)
+              this.saveRootPathEnds();
           });
       });
     const result = this.queue.then(run, run);
@@ -2854,6 +2890,7 @@ export class AgentRuntime {
       try {
         this.persist();
       } catch {
+        this.throwIfSnapshotNotSynced();
         restore();
         return { ok: false, reason: "could not save the mandate version" };
       }
@@ -2862,10 +2899,12 @@ export class AgentRuntime {
         // A failed second append must never leave a valid verification for this attempt.
         this.record(loaded.verification);
       } catch {
+        this.throwIfSnapshotNotSynced();
         restore();
         try {
           this.persist();
         } catch {
+          this.throwIfSnapshotNotSynced();
           // The saved version stays, and only this same mandate can be installed at it.
         }
         return { ok: false, reason: "could not record the mandate" };
@@ -2873,6 +2912,7 @@ export class AgentRuntime {
       try {
         this.persist();
       } catch {
+        this.throwIfSnapshotNotSynced();
         // The version and its rows are durable. The next save records the new ledger head.
       }
       this.installMandate(loaded);
@@ -3759,6 +3799,7 @@ export class AgentRuntime {
         ),
       ];
     } catch (error) {
+      this.throwIfSnapshotNotSynced();
       // Signing and sealing can fail before the gate has a release result. The
       // checkpoint already holds the decision, including the original refusal code.
       if (error === this.lostWrite || error instanceof RecordRecovered || (!saved && offer.answer))
@@ -5570,6 +5611,7 @@ export class AgentRuntime {
         { id: itemId, claimType: fact.claimType, issuer: fact.source },
         original.value,
         (event) => this.record(event),
+        this.throwIfSnapshotNotSynced,
       );
       this.persist();
     });
@@ -5857,6 +5899,7 @@ export class AgentRuntime {
       this.persist();
       return false;
     }
+    this.throwIfSnapshotNotSynced();
     try {
       await withdraw(pod);
     } catch {
@@ -5893,7 +5936,14 @@ export class AgentRuntime {
       duty.grant,
       why,
       () => current() !== undefined,
-      (pod) => pod.withdraw(duty.grant, why, (event) => this.record(event)),
+      (pod) =>
+        pod.withdraw(
+          duty.grant,
+          why,
+          (event) => this.record(event),
+          undefined,
+          this.throwIfSnapshotNotSynced,
+        ),
     );
     if (!ended) return;
     this.dutyExecutor().withdrawn(id);
@@ -5959,7 +6009,13 @@ export class AgentRuntime {
         "release-failed",
         () => this.state.pendingPodGrants[id] !== undefined,
         (pod) =>
-          pod.withdraw(attempt.grant, "release-failed", (event) => this.record(event), attempt),
+          pod.withdraw(
+            attempt.grant,
+            "release-failed",
+            (event) => this.record(event),
+            attempt,
+            this.throwIfSnapshotNotSynced,
+          ),
       );
       if (!ended) continue;
       delete this.state.pendingPodGrants[id];
@@ -5985,7 +6041,13 @@ export class AgentRuntime {
     )
       return { conclusion: "not-executed", reason: "No authorized withdrawal duty" };
     if (duty.status !== "discharged") {
-      await pod.withdraw(duty.grant, reason, (event) => this.record(event));
+      await pod.withdraw(
+        duty.grant,
+        reason,
+        (event) => this.record(event),
+        undefined,
+        this.throwIfSnapshotNotSynced,
+      );
       this.dutyExecutor().withdrawn(duty.id);
       this.persist();
     }
@@ -7234,6 +7296,7 @@ export class AgentRuntime {
         this.persist();
         return { ok: false as const, reason: "stopped-by-principal" };
       }
+      this.throwIfSnapshotNotSynced();
       result = await holder.read(reference, signed);
     } catch {
       return fail("lookup-failed");
@@ -7868,7 +7931,7 @@ export class AgentRuntime {
         messages,
       };
       return { jws: await signCompact(key, "awp-record-segment+jws", segment) };
-    });
+    }, "read");
   }
 
   /**
@@ -9642,7 +9705,7 @@ export class AgentRuntime {
 
   close(): void {
     try {
-      if (!this.closed) {
+      if (!this.closed && !this.snapshotNotSynced) {
         // The record is still this runtime's to change, so an unfinished evaluation goes first.
         this.undoInbound?.();
         if (this.inboundCheckpointPending) this.persist();
@@ -9660,7 +9723,7 @@ export class AgentRuntime {
     // A ledger file is taken back to its saved head when it is opened again.
     if (this.ledger.requiresTrustedCheckpoint && this.ledger.recoverUncommittedSuffix) return;
     const head = this.committedHead;
-    if (head && this.ledger.head().seq > head.seq) this.ledger.takeBack(head);
+    if (head && this.ledger.head().seq > head.seq) this.takeBack(head);
   }
 
   /**
@@ -11681,7 +11744,7 @@ export class AgentRuntime {
     } catch (error) {
       // Admission cleared the staged windows before dispatch. Handler writes are already
       // live, so their records must stay with them for the next checkpoint.
-      if (!this.inboundWindows) throw error;
+      if (this.snapshotNotSynced || !this.inboundWindows) throw error;
       this.inboundWindows = undefined;
       const head = this.state.ledgerAuditHead;
       if (this.ledger.recoverUncommittedSuffix) {
@@ -13999,8 +14062,12 @@ export class AgentRuntime {
       const { acceptance: _acceptance, delivery: _delivery, ...rest } = reply.intent.parameters;
       const parameters = this.commitments02(conv.id) ? { ...rest, termsDigest } : rest;
       const acceptance = { offer, termsDigest, selection: reply.selection ?? null };
-      const intent = { ...reply.intent, parameters: { ...parameters, acceptance } };
-      const delivery = reply.delivery;
+      const prescribed = acceptancePrescribesEffect(conv.operation, reply.intent);
+      const intent = {
+        ...reply.intent,
+        parameters: prescribed ? parameters : { ...parameters, acceptance },
+      };
+      const delivery = prescribed ? undefined : reply.delivery;
       const output = delivery?.parameters.output;
       const terms = this.getDomain(`_offer:${offer}`) as JsonObject | undefined;
       if (
@@ -14798,9 +14865,15 @@ export class AgentRuntime {
     };
   }
 
-  private agreementInEffect(agreement: Agreement): boolean {
+  /**
+   * `sent` names a delivery that already left this agent. When the agreement has been carried
+   * out, the peer may still ask for that delivery again, but nothing new goes out under it.
+   */
+  private agreementInEffect(agreement: Agreement, sent?: Iri): boolean {
     const conv = this.state.conversations[agreement.conversation];
-    if (!conv || isTerminal(conv.phase) || conv.agreement !== agreement.id) return false;
+    if (!conv || conv.agreement !== agreement.id) return false;
+    if (isTerminal(conv.phase) && !(conv.phase === "completed" && sent && this.hasLeft(sent)))
+      return false;
     if (this.commitments02(conv.id))
       return this.currentAgreement(agreement.id, conv.id)?.status === "in-effect";
     const entries = this.ledger.entries();
@@ -14831,18 +14904,36 @@ export class AgentRuntime {
   private deliveryAgreementRefusal(
     conversation: Iri,
     body: { basis?: unknown },
+    sent?: Iri,
   ): { reason: string; detail: string } | undefined {
     // `messageAgreementRefusal` decides this in 0.2.
     if (this.commitments02(conversation)) return;
     const basis = body.basis as { kind?: string; agreement?: Iri } | undefined;
     if (basis?.kind !== "agreement") return;
     const agreement = basis.agreement && this.state.agreements[basis.agreement];
-    if (!agreement || agreement.conversation !== conversation || !this.agreementInEffect(agreement))
+    if (
+      !agreement ||
+      agreement.conversation !== conversation ||
+      !this.agreementInEffect(agreement, sent)
+    )
       return { reason: "no-agreement", detail: "The agreement is not in effect." };
   }
 
-  private requireDeliveryAgreement(conversation: Iri, body: { basis?: unknown }): void {
-    const failure = this.deliveryAgreementRefusal(conversation, body);
+  /**
+   * An attempt to send it decides. Without one, and without hand-off tracking, the host sends
+   * what it is given, so a saved message has left.
+   */
+  private hasLeft(id: Iri): boolean {
+    const entry = this.state.outbox[id];
+    const attempt = this.state.transmissions[id];
+    return (
+      !!entry &&
+      (!!entry.handedOff || (attempt ? attempt.status === "sent" : !this.options.trackHandOff))
+    );
+  }
+
+  private requireDeliveryAgreement(conversation: Iri, body: { basis?: unknown }, sent?: Iri): void {
+    const failure = this.deliveryAgreementRefusal(conversation, body, sent);
     if (failure)
       throw new MessageReleaseError(
         this.result("rejected", { ...failure, conversation, outbound: [] }),
@@ -14869,8 +14960,13 @@ export class AgentRuntime {
     if (answer && this.releasedAcceptance(agreement, acceptance, answer.id)) return acceptance;
   }
 
-  private releasedAcceptance(agreement: Agreement, intent: ActionIntent, approval: string) {
-    if (!this.agreementInEffect(agreement)) return;
+  private releasedAcceptance(
+    agreement: Agreement,
+    intent: ActionIntent,
+    approval: string,
+    repeated?: Iri,
+  ) {
+    if (!this.agreementInEffect(agreement, repeated)) return;
     const acceptance = approvalPart(intent, "accept");
     if (!acceptance) return;
     const entries = this.ledger.entries();
@@ -15957,6 +16053,7 @@ export class AgentRuntime {
   private auditDue = false;
 
   auditDuties() {
+    this.throwIfSnapshotNotSynced();
     // An external audit may arrive while an effect is using the input. Finish that
     // turn before removing the bytes, including on the failing path.
     if (this.turnActive && !this.inside.getStore() && this.hasUsage02()) {
@@ -16166,6 +16263,7 @@ export class AgentRuntime {
   }
 
   notificationDuties() {
+    this.throwIfSnapshotNotSynced();
     let changed = false;
     for (const duty of Object.values(this.state.notificationDuties)) {
       if (duty.status === "pending") {
@@ -16311,6 +16409,7 @@ export class AgentRuntime {
     op: () => Promise<EffectResult>,
     what: string,
   ): Promise<EffectResult> {
+    this.throwIfSnapshotNotSynced();
     const ms = this.options.effectTimeoutMs ?? DEFAULT_EFFECT_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
@@ -16407,6 +16506,7 @@ export class AgentRuntime {
         try {
           const token = await signCompact(key, "awp-single-use-request+jws", request);
           if (!allowed()) return false;
+          this.throwIfSnapshotNotSynced();
           answer = await service.request(token);
         } catch {
           return allowed() && fail("lookup-failed");
@@ -17971,7 +18071,8 @@ export class AgentRuntime {
    * Action and approval refusals belong at delivery, so the binding can report them.
    */
   undeliveredOutbound(): OutboundMessage[] {
-    if (this.inbound.roots || this.stopped || !this.options.trackHandOff) return [];
+    if (this.snapshotNotSynced || this.inbound.roots || this.stopped || !this.options.trackHandOff)
+      return [];
     return Object.values(this.state.outbox)
       .filter((entry) => this.awaitsHandOff(entry))
       .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
@@ -17997,7 +18098,7 @@ export class AgentRuntime {
   ) {
     this.selectConversation(entry.conversation);
     if (message.kind === "deliver") {
-      const ended = this.deliveryAgreementRefusal(entry.conversation, message.body);
+      const ended = this.deliveryAgreementRefusal(entry.conversation, message.body, message.id);
       if (ended) return ended;
     }
     if (
@@ -18418,6 +18519,7 @@ export class AgentRuntime {
    * handed off, refused, or held for an approval.
    */
   agreementMessages(): readonly AgreementMessage[] {
+    if (this.snapshotNotSynced) return [];
     const messages: AgreementMessage[] = [];
     // An expired message has nothing to wait for: the next try refuses it.
     const expired = (message: AnyMessage) => !instantBefore(this.now(), message.expiresAt);
@@ -18667,11 +18769,15 @@ export class AgentRuntime {
     let passed = false;
     let refused: (() => TransmitResult) | undefined;
     const lastCheck = () => {
+      this.throwIfSnapshotNotSynced();
       refused = check();
       if (refused) throw new Error("The last check refused the message.");
       passed = true;
     };
-    const call = (async () => io.send(this.outboundFromEntry(entry), lastCheck))().finally(() => {
+    const call = (async () => {
+      this.throwIfSnapshotNotSynced();
+      return io.send(this.outboundFromEntry(entry), lastCheck);
+    })().finally(() => {
       this.inFlight.delete(req.messageId);
       status?.close();
     });
@@ -18858,7 +18964,7 @@ export class AgentRuntime {
           this.noteTransmission(req, "uncertain", { detail: `late settlement: ${why}` });
         else this.noteSupersededResponse(req, attempt.number, outcome);
         this.persist();
-      }, true).catch(() => undefined);
+      }, "settling").catch(() => undefined);
     });
   }
 
@@ -19018,6 +19124,7 @@ export class AgentRuntime {
   /** Lookup of an earlier request (no runtime lock held); malformed/failed → unknown. */
   private async lookupOutside(io: TransmissionIo): Promise<ProviderLookupResult> {
     if (!io.lookup) return { outcome: "unknown", detail: "no provider lookup available" };
+    this.throwIfSnapshotNotSynced();
     try {
       return (
         providerLookupResultOf(await this.bounded(io.lookup(), "provider lookup")) ?? {
@@ -19277,6 +19384,7 @@ export class AgentRuntime {
     let passed = false;
     let refused: ReturnType<typeof check> | undefined;
     const lastCheck = () => {
+      this.throwIfSnapshotNotSynced();
       const checked = check();
       if (checked.sendRefusal) {
         refused = checked;
@@ -19289,7 +19397,10 @@ export class AgentRuntime {
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     sending.pending = true;
-    const call = (async () => io.send(outbound, lastCheck))().finally(() => {
+    const call = (async () => {
+      this.throwIfSnapshotNotSynced();
+      return io.send(outbound, lastCheck);
+    })().finally(() => {
       sending.pending = false;
       settled = true;
       status?.close();
@@ -19358,7 +19469,7 @@ export class AgentRuntime {
       }
       this.persist();
       return result;
-    }, true);
+    }, "settling");
   }
 
   private namedApprovalStillNeeded(
@@ -19861,8 +19972,10 @@ export class AgentRuntime {
     );
     if (paymentBudget) releaseBinding.paymentBudget = paymentBudget;
     let prompt = this.approvalQuestions.get(digest);
+    // The question about an acceptance that the action names shows its terms and choice already.
+    const unnamed = !intent.parameters.acceptance;
     if (
-      this.commitments02(ownerId) &&
+      (unnamed || this.commitments02(ownerId)) &&
       releaseBinding.kind === "accept" &&
       releaseBinding.termsDigest
     ) {
@@ -19871,15 +19984,20 @@ export class AgentRuntime {
       if (offer && terms && typeof terms === "object" && !Array.isArray(terms)) {
         const operation = this.state.conversations[ownerId]?.operation;
         const handler = operation && this.handlers.get(operationKey(operation));
-        const words =
-          handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ??
-          Object.entries(terms)
+        const lines = (values: object) =>
+          Object.entries(values)
             .map(
               ([name, value]) =>
                 `${name} = ${typeof value === "string" ? value : canonicalJson(value)}`,
             )
             .join("\n");
-        const text = `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}`;
+        const words = handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ?? lines(terms);
+        const { selection } = releaseBinding.fields;
+        const choice =
+          unnamed && selection && typeof selection === "object"
+            ? `\nThe choice:\n${lines(selection)}`
+            : "";
+        const text = `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}${choice}`;
         prompt = prompt ? `${prompt} ${text}` : text;
       }
     }
@@ -20067,6 +20185,7 @@ export class AgentRuntime {
         at,
       });
     } catch {
+      this.throwIfSnapshotNotSynced();
       // The record says at the next write that it cannot be written.
     }
   }
@@ -22340,7 +22459,7 @@ export class AgentRuntime {
     const releaseBody = opts.resume?.body ?? body;
     this.requireMessageOperation(conversationId, kind, releaseBody);
     if (kind === "deliver")
-      this.requireDeliveryAgreement(conversationId, releaseBody as JsonObject);
+      this.requireDeliveryAgreement(conversationId, releaseBody as JsonObject, opts.resume?.id);
     if (kind === "accept" && !opts.again && this.commitments02(conversationId)) {
       const acceptance = releaseBody as Message<"accept">["body"];
       const terms = this.acceptanceTerms(acceptance, opts.resume?.id ?? opts.id);
@@ -23264,7 +23383,12 @@ export class AgentRuntime {
             id === ownerApproval?.id && { intent: ActionIntentNode.toNode(opts.approvalIntent) }),
           ...(release.agreement &&
             releaseBinding.kind === "accept" && {
-              acceptanceRelease: this.releasedAcceptance(release.agreement, approvedIntent!, id),
+              acceptanceRelease: this.releasedAcceptance(
+                release.agreement,
+                approvedIntent!,
+                id,
+                opts.resume?.id,
+              ),
             }),
         }),
       );
@@ -23662,6 +23786,7 @@ export class AgentRuntime {
       { reason, detail }: ReleaseFailure,
       { record }: { record?: () => void } = {},
     ): void => {
+      this.throwIfSnapshotNotSynced();
       staged = false;
       this.releasing.delete(message.id);
       abandoned = true;
@@ -23905,7 +24030,7 @@ export class AgentRuntime {
         this.recordSent(entry.id, entry.conversation);
       } finally {
         this.releasePublication = undefined;
-        // The go is recorded, so the message goes out whatever fails from here.
+        // The go is recorded, so this release can no longer be abandoned.
         if (publication.recorded) {
           staged = false;
           this.releasing.delete(message.id);
@@ -24391,6 +24516,7 @@ export class AgentRuntime {
         )
       )
         throw new Error("The delivery does not match the authorized pod grants");
+      this.throwIfSnapshotNotSynced();
       const [entry, release] = await pod.grantAndRelease(
         grants,
         actionDigest(opts.intent),
@@ -24421,6 +24547,7 @@ export class AgentRuntime {
             delete this.state.pendingPodGrants[id];
             this.persist();
           },
+          check: this.throwIfSnapshotNotSynced,
         },
       );
       for (const grant of grants)
@@ -24438,7 +24565,7 @@ export class AgentRuntime {
         published = this.state.outbox[entry.id] === entry;
       }
     } catch (error) {
-      if (published) throw error;
+      if (published || this.snapshotNotSynced) throw error;
       const failure = failureOf(error);
       if (!abandoned) abandonRelease(failure);
       // Access that is already open is closed again. What fails now is tried again by `recover`.
@@ -25702,14 +25829,15 @@ export class AgentRuntime {
     this.state.domain[key] = owner === undefined ? value : { owner, value };
   }
 
-  private appendSealedRecord<T extends LedgerRecord>(
+  private appendRecord<T extends LedgerRecord>(
     record: T,
     at: string,
-    statement: string,
+    statement?: string,
   ): LedgerEntry {
     this.assertOpen();
+    this.throwIfSnapshotNotSynced();
     const entry = this.ledger.append(record, at, statement);
-    if (entry.sealVersion !== 2 || entry.statement !== statement)
+    if (statement !== undefined && (entry.sealVersion !== 2 || entry.statement !== statement))
       throw new Error("The ledger did not seal the implementation statement digest");
     return entry;
   }
@@ -25718,7 +25846,7 @@ export class AgentRuntime {
     const { statement, digest, jws } = implementation;
     const at = this.now();
     const { kty, crv, x, y } = this.#implementationKey.publicJwk;
-    const entry = this.appendSealedRecord(
+    const entry = this.appendRecord(
       {
         type: "implementation-statement",
         id: statement.id,
@@ -25772,8 +25900,7 @@ export class AgentRuntime {
       )
         continue;
       const record = { type: "record-range-filed", ...range, at };
-      if (statement === undefined) this.ledger.append(record, at);
-      else this.appendSealedRecord(record, at, statement);
+      this.appendRecord(record, at, statement);
     }
     this.earlierRanges.length = 0;
     this.filedRanges = undefined;
@@ -25797,6 +25924,7 @@ export class AgentRuntime {
       (head.seq === saved.seq && !this.ledger.hasIncompleteTail)
     )
       throw new Error("Cannot resume the evidence ledger without a valid saved prefix");
+    this.throwIfSnapshotNotSynced();
     this.ledger.recoverUncommittedSuffix(saved);
     this.ledgerAuditTrusted = true;
   }
@@ -25813,12 +25941,13 @@ export class AgentRuntime {
     if (this.ended) throw new Error("runtime is closed");
   }
 
-  /** Take rows back, unless the record is no longer this runtime's to change. */
+  /** Take rows back, unless another runtime may own them or a saved state may name them. */
   private takeBack(head: LedgerHead): void {
-    if (!this.ended) this.ledger.takeBack(head);
+    if (!this.ended && !this.snapshotNotSynced) this.ledger.takeBack(head);
   }
 
   private ensureRecordWritable(): void {
+    this.throwIfSnapshotNotSynced();
     this.recoverRecord();
     this.writeImplementation();
     this.settleInterruptedStep();
@@ -25827,7 +25956,7 @@ export class AgentRuntime {
       pending;
       pending = this.deferredMandateRecords[0]
     ) {
-      const entry = this.appendSealedRecord(
+      const entry = this.appendRecord(
         jointLogView(pending.record),
         pending.at,
         this.#implementation.digest,
@@ -25932,7 +26061,7 @@ export class AgentRuntime {
     const reason = "execution-failed";
     const at = this.now();
     const append = <T extends LedgerRecord>(record: T) =>
-      this.appendSealedRecord(record, at, this.#implementation.digest);
+      this.appendRecord(record, at, this.#implementation.digest);
     for (const reserved of payments.values()) {
       const { releaseId, period, amountMinor } = reserved.record;
       append({
@@ -25975,7 +26104,7 @@ export class AgentRuntime {
   private record<T extends LedgerRecord>(record: T): LedgerEntry {
     return this.writing(() => {
       this.ensureRecordWritable();
-      return this.appendSealedRecord(jointLogView(record), this.now(), this.#implementation.digest);
+      return this.appendRecord(jointLogView(record), this.now(), this.#implementation.digest);
     });
   }
 
@@ -26064,9 +26193,11 @@ export class AgentRuntime {
   }
   private persist(): void {
     this.assertOpen();
+    this.throwIfSnapshotNotSynced();
     this.recordRateRefusals();
+    // Prune at the next save outside the joint write.
     const prune =
-      this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted
+      !this.writtenTogether && this.ledger.requiresTrustedCheckpoint && this.ledgerAuditTrusted
         ? this.ledger.preparePruning?.(
             this.now(),
             this.#implementationPending ? undefined : this.#implementation.digest,
@@ -26085,10 +26216,20 @@ export class AgentRuntime {
     return this.ledger.reloaded !== undefined ? this.ledger.head() : this.state.ledgerAuditHead;
   }
 
+  private readonly throwIfSnapshotNotSynced = (): void => {
+    if (this.snapshotNotSynced) throw this.snapshotNotSynced;
+  };
+
   private saveSnapshot(state: RuntimeState): void {
     // A save that is skipped must not look like one that was made.
     this.assertOpen();
-    this.store.save(state);
+    this.throwIfSnapshotNotSynced();
+    try {
+      this.store.save(state);
+    } catch (error) {
+      this.snapshotNotSynced ??= SnapshotNotSyncedError.find(error);
+      throw error;
+    }
   }
 
   /** Save the state, with `changes` that become visible in it only after the save. */

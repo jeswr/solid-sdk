@@ -143,6 +143,7 @@
         },
         "createdAt": "2026-11-13T09:02:00.000Z",
         "expiresAt": "2026-11-13T15:02:00.000Z",
+        "inReplyTo": "urn:awp:engine-mortgage-core-main:sam-agent:0006",
         "body": {
           "ref": "urn:awp:engine-mortgage-core-main:sam-agent:0006",
           "basis": {
@@ -196,6 +197,7 @@
         },
         "createdAt": "2026-11-13T09:02:00.000Z",
         "expiresAt": "2026-11-13T15:02:00.000Z",
+        "inReplyTo": "urn:awp:engine-mortgage-core-main:sam-agent:0006",
         "body": {
           "ref": "urn:awp:engine-mortgage-core-main:sam-agent:0006",
           "basis": {

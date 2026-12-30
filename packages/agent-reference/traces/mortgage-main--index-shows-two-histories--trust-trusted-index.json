@@ -183,9 +183,9 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:f554becc8d18b66ef0988306943c488fb160ed41d963cb05480243dd132245b5"
+    "statement": "sha-256:3ccba9c4d37d2d157eacc398172c9e89d7ed1ea99e6b06ea5676c0d641df3895"
   },
   "standIns": [
     {
@@ -224,7 +224,7 @@
       ],
       "caption": "Sam, the fictional applicant signed this mandate with their own key; the agent verified it, wrote it to its record, and every check reads it: 9 rules, valid until 2027-01-12.",
       "linked": [
-        "sha-256:1ff71aeee633668a0a9fc3685d0cf498daf4d30d9aa054cd5def85f2a08106aa"
+        "sha-256:47c1686cda3953432c13ad40f9dc019c3ddaf441571d2ab1187541ccfa5ae3d9"
       ]
     },
     {
@@ -414,7 +414,7 @@
       "caption": "The fictional lender's signed product terms is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:938f14ed868c4e869f6b6f9ac007bbf4a7105216cc5761035144006276e7b84f"
+        "sha-256:4e61e447df93d17049500a1df275a7d6369ab859bef2e004bb9dcc620fdbdec3"
       ]
     },
     {
@@ -624,7 +624,7 @@
       "caption": "Sam’s fictional bank's signed product terms is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:78b2b3a88773f586a3821a26927990cb34718caf64ab734dcda33724def7c2e6"
+        "sha-256:54e8a1c68429f03f2181a85165e9308eb3a51e00a3151f09e0ca60271dc72f2b"
       ]
     },
     {
@@ -926,7 +926,7 @@
       "caption": "The invoke message goes to The mortgage product index’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:09b5bc82c0b2c7ce90969aa0750393aa7517a4e326d820ef10ade359b4962d4a"
+        "sha-256:2309e3b33f23eef0f523f74587ebc3d76402bfe67e38f70efb6116029945ae01"
       ]
     },
     {
@@ -1278,7 +1278,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:ba1c5b65c20a0f1f157bca5df61bdb54bd7d859a9cba973103c35dce76410e08"
+        "sha-256:76e3bbb2fdb0f0d83877021e9c25ce453e4966d02370c1cfb7590e80a552930c"
       ]
     },
     {
@@ -1691,7 +1691,7 @@
       "caption": "The deliver message goes to Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a68495546a13637ce8ddaafc2c0716efe9d18cd235dc2a5ff1508e057c4eb46e"
+        "sha-256:f521e381c45bef733791936b4526b9fde1b0513de9b43c82b949e1f412d51dfc"
       ]
     },
     {
@@ -2356,7 +2356,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2364,8 +2364,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -2382,7 +2382,7 @@
       "gateRun": 1,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:40bff5293bfe361e2d9343e42cba8cd90d7b1718eb4e996e59e35836b5c33b70"
+        "sha-256:1c0c596aec8c879162fc345782e315730cc1afee6aacf5968143dbad4aa0aec2"
       ]
     }
   ],

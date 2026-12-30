@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:f8cdd6eebdab192d7afca224309a8698d7a7d742ef7c86081731beae603feb94"
   },
@@ -536,7 +536,7 @@
       "caption": "The invoke message goes to The borrower’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:630851e7ce8be55978a35089b2c85ec1726c86b2c4fdd9f564793f396b8c32e2"
+        "sha-256:9f7bc2df916bf21274559e6eb77063e8c7cafad6265e2e25acedd79b8c5710cc"
       ]
     },
     {
@@ -1620,7 +1620,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 2,
       "linked": [
-        "sha-256:42df39a69ccdaaa9fad2b095b355197f5743fa4113200df71876d2372d1e56fd"
+        "sha-256:7568404c83df7c6a4fd82b564653f4ee3bc2670582607fecf87a2b059fce6a1e"
       ]
     },
     {
@@ -1637,7 +1637,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The lender for Hardship request?\nI have lost my work and am caring for a relative. Please consider reduced payments while I recover."
+        "text": "May I send this exact text to The lender for Hardship request?\n\nProposed text:\n> I have lost my work and am caring for a relative. Please consider reduced payments while I recover.\n\nIt goes with urn:awp:representation:9c2d3c2bbc678f8dd1404d326d448d0e:1794560400000, The borrower's unstructured content statement (urn:scenario:hardship-request:original) and text/plain (urn:content:hardship-request:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:1a3b42fb7588c21b2c7e8e9a74845d3280aaaad2e8c58e41ccd9cdefdc672d2f."
     },
@@ -2177,7 +2177,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b0f04dd58786ae1bdf53d0f3f397af502e1aac056c7d3ca06c0bc251648944b9"
+        "sha-256:67395b1924f528a4756bd6806c2f13ec2e025c011acc0c038c850993f60619b2"
       ]
     },
     {
@@ -2780,7 +2780,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a804df1d8749f070fed5a86017757fec656026df2b4650a83cefd29dac08d0b5"
+        "sha-256:399a1a02894c73277d64596a0f15e37178dc6c86c35a43baf90da5d3b1ebf77c"
       ]
     },
     {
@@ -3041,7 +3041,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ae0f3de6e537d7eb52a0538be4f3a0b5bee74fcdb05520d79bcac18b4a8a20ad"
+        "sha-256:5bdd7ebf66e62d9e12f2159acb0c17a4272f1faf69f8b3c1ce7e762ea2b059eb"
       ]
     },
     {

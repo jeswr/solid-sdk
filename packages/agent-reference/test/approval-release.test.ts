@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+
 import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AnyMessage } from "../src/core/types.js";
@@ -13,6 +14,7 @@ import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { testKey } from "../src/reference/keys.js";
 import { Cast, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
+import { runMortgage } from "../src/scenarios/mortgage.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { identifiedAction, snapshotApprovalRelease } from "../src/wire/approval-release.js";
 import * as authenticity from "../src/wire/authenticity.js";
@@ -534,4 +536,19 @@ it("requires a released acceptance, even if the agreement is already present", (
       agreement: { ...released.agreement, terms: { amount: 495 } },
     }),
   ).toBe(false);
+});
+
+it("pays the fee that an approved order prescribes, under that one approval", async () => {
+  let time = Date.parse("2026-10-05T09:00:00Z");
+  const { obs } = await runMortgage({
+    now: () => new Date(time),
+    advance: (ms) => {
+      time += ms;
+    },
+  });
+  expect(obs.valuation).toMatchObject({
+    samDecisionBeforeApproval: "approval-required",
+    instruction: "submitted",
+    samPhase: "completed",
+  });
 });

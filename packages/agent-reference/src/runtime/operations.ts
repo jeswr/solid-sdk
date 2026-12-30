@@ -63,7 +63,11 @@ export type HandlerReply =
   | {
       readonly type: "accept";
       readonly selection?: JsonObject;
-      /** To ask for both parts, name the recipient, purpose, parameters.evidence and parameters.output. */
+      /**
+       * To ask for both parts, name the recipient, purpose, parameters.evidence and
+       * parameters.output. Not used when `intent` is the adapter call that the agreement
+       * prescribes: that question names no delivery, and the mandate decides about it separately.
+       */
       readonly delivery?: ActionIntent;
       readonly intent: ActionIntent;
       readonly evidence?: readonly EvidenceItem[];

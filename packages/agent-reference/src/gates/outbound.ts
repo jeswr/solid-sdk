@@ -611,7 +611,15 @@ export class OutboundGate {
 
   private setAction(intent: ActionIntent): void {
     const { action, target, operation, conversation, recipient, purpose, parameters } = intent;
-    const { evidence, ...otherParameters } = parameters;
+    // What an action answers and what it hands over are no terms of it: each part of a two-part
+    // approval has a scope of its own.
+    const {
+      evidence,
+      acceptance: _acceptance,
+      delivery: _delivery,
+      output: _output,
+      ...otherParameters
+    } = parameters;
     const digest = actionDigest(intent);
     if (this.activeAction.actionDigest !== digest) this.askingRule = undefined;
     this.activeAction = {

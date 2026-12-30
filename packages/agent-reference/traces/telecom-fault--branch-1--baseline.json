@@ -70,9 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:927aef97f835048bf6cf38c724a4654f4526bdc6c805695c3b22be2095e46d75"
+    "statement": "sha-256:3adc21c68b7c07172548e63a05db3a429e306140424d4bb790948de688602eef"
   },
   "standIns": [
     {
@@ -258,7 +258,7 @@
       "caption": "The customer's router light statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:53cfaa638225f3900575880987cea3cd269f00cced19c62cc86200a6f397a9fe"
+        "sha-256:a332c0d28b5257663c9259e141f03377e6b151000a87dd8ed2f287dddd8feaf6"
       ]
     },
     {
@@ -554,7 +554,7 @@
       "caption": "The invoke message goes to The customer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:00f1c695dd781a978b1d0f4e312baba4772079d6cbc3c2e9db7f9d791769a8cc"
+        "sha-256:d7f02c6998f5ba7870c2de01877e5e805992d7ffe383b787feb2b74676d39528"
       ]
     },
     {
@@ -972,7 +972,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0c233aa51088b45e34880ff8e5639447932b184753f2a7fcf90b2538bf826725"
+        "sha-256:bc6923db14c44aa5225a4c8b4960ed107fd16dc48698215ff649c6bfa1cee826"
       ]
     },
     {
@@ -1181,7 +1181,7 @@
       "caption": "The gate holds the action and asks The customer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:d1c745829b122698f2ae4a343ca440303d284d7db71c3302d5ec81af68b671ba"
+        "sha-256:4ab8836db2b5076647fc8b13ea997856df39c10f4acda17f2395a923687a6b22"
       ]
     },
     {

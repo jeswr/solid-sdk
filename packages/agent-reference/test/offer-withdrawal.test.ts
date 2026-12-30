@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38d)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-38c)
@@ -10,7 +11,8 @@
  * in `ref` and its terms digest. The offeree admits the withdrawal only from the offeror, for
  * a live offer, with the right digest. The withdrawal wins when the two messages cross.
  */
-import { mkdtempSync, rmSync } from "fs";
+import fs, { mkdtempSync, rmSync } from "fs";
+import { syncBuiltinESMExports } from "module";
 import { tmpdir } from "os";
 import { join } from "path";
 import { expect, it, vi } from "vitest";
@@ -43,7 +45,7 @@ import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger, type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
-import { domainValue, MemoryStateStore } from "../src/store/state.js";
+import { domainValue, MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
@@ -103,6 +105,7 @@ async function fixture(
     configurationApproval?: boolean;
     trackHandOff?: boolean;
     onAgreement?: OperationHandler["onAgreement"];
+    requiredOutcomes?: ("self" | "peer")[];
     agreementDelivery?: OperationHandler["agreementDelivery"];
     reconcile?: import("../src/runtime/operations.js").EffectAdapter["reconcile"];
     coreVersion?: string;
@@ -335,7 +338,7 @@ async function fixture(
           ctx: HandlerContext,
           agreement: import("../src/core/types.js").Agreement,
         ) => ({
-          requiredOutcomes: [],
+          requiredOutcomes: options.requiredOutcomes ?? [],
           messages: [
             {
               kind: "deliver" as const,
@@ -1699,6 +1702,49 @@ it.each([
   }
   f.a.close();
   f.b.close();
+});
+
+it("refuses dispatch when a state checkpoint fails before the last check", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  const store = required(f.stores.get(offeree.name)).store;
+  let entered = () => {};
+  const ready = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  let resume = () => {};
+  const paused = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const dispatch = vi.fn();
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const sending = f.b
+    .transmit(transmitRequest(step), {
+      send: async (_outbound, lastCheck) => {
+        entered();
+        await paused;
+        lastCheck();
+        dispatch();
+        return { outcome: "accepted", providerRef: "ref" };
+      },
+    })
+    .catch((error: unknown) => error);
+  try {
+    await ready;
+    expect(store.load().transmissions[step.id]?.status).toBe("attempting");
+    using save = vi.spyOn(store, "save").mockImplementationOnce(() => {
+      throw failure;
+    });
+    await expect(f.b.checkpoint()).rejects.toBe(failure);
+    resume();
+    expect(await sending).toBe(failure);
+    expect(dispatch).not.toHaveBeenCalled();
+  } finally {
+    resume();
+    await sending;
+    f.a.close();
+    f.b.close();
+  }
 });
 
 it("finds a cut-off step again after a second restart when the last check held it back", async () => {
@@ -3902,6 +3948,66 @@ it("keeps the 0.2 formation when a file ledger exceeds its segment bound", async
     );
     f.a.close();
     f.b.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("keeps the acceptance rows when the next save fails to prune", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "acceptance-pruning-"));
+  const path = join(dir, offeree.name);
+  const bounds = { segmentMaxEntries: 1, maxSegments: 1 };
+  const ledger = new FileLedger(path, bounds);
+  try {
+    const f = await fixture(quote, undefined, false, true, false, {
+      fileLedger: (name) => (name === offeree.name ? ledger : new FileLedger(join(dir, name))),
+    });
+    const saved = required(f.stores.get(offeree.name));
+    const approval = await f.approval();
+    let failed: { segment: string; joint: boolean } | undefined;
+    const remove = fs.rmSync;
+    const fault = vi.spyOn(fs, "rmSync").mockImplementation((file, options) => {
+      if (
+        !failed &&
+        String(file).startsWith(`${path}.seg-`) &&
+        Object.keys(saved.store.load().agreements).length
+      ) {
+        failed = { segment: String(file), joint: !!f.b["writtenTogether"] };
+        throw new Error("segment removal failed");
+      }
+      remove(file, options);
+    });
+    syncBuiltinESMExports();
+    try {
+      await expect(f.b.submitApproval(approval)).rejects.toThrow("segment removal failed");
+    } finally {
+      fault.mockRestore();
+      syncBuiltinESMExports();
+      f.a.close();
+      f.b.close();
+    }
+
+    const agreement = required(Object.values(saved.store.load().agreements)[0]);
+    expect(records(ledger, "agreement")).toMatchObject([{ record: { id: agreement.id } }]);
+    expect(records(ledger, "gate-decision")).toContainEqual(
+      expect.objectContaining({
+        record: expect.objectContaining({ messageId: agreement.acceptance, outcome: "go" }),
+      }),
+    );
+    expect(failed).toMatchObject({ joint: false });
+    const { segment } = required(failed);
+    expect(ledger.segments()).toContain(segment);
+
+    const ledgerOnRestart = new FileLedger(path, bounds);
+    saved.ledger = ledgerOnRestart;
+    const reopened = await f.open(offeree);
+    try {
+      reopened.recoverRecord();
+      expect(reopened.agreements()).toMatchObject([{ id: agreement.id }]);
+      expect(ledgerOnRestart.segments()).not.toContain(segment);
+    } finally {
+      reopened.close();
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -6990,5 +7096,93 @@ it.each([
       ),
   ).toHaveLength(1);
   a.close();
+  f.b.close();
+});
+
+const finished = (delivery: OutboundMessage) => ({
+  ref: digestOf(delivery.message),
+  activity: "urn:test:delivery",
+  outcome: "completed",
+  final: true,
+});
+
+it.each([
+  true,
+  false,
+])("repeats a delivery that already went after the agreement is carried out, and sends nothing new (hand-off tracking: %s)", async (trackHandOff) => {
+  const f = await fixture(quote, undefined, false, false, true, {
+    allowRelease: true,
+    trackHandOff,
+    onAgreement: () => ({ requiredOutcomes: ["peer"], messages: [] }),
+    onInvoke: (ctx) => ({
+      type: "deliver",
+      output: {},
+      intent: {
+        ...f.deliveryIntent,
+        conversation: ctx.conversation.id,
+        parameters: {},
+        purpose: undefined,
+      },
+    }),
+  });
+  const agreement = required(
+    (await f.a.receive((await f.approveAccept()).wire)) &&
+      f.a.conversation(f.conversation)?.agreement,
+  );
+  const from = (id: string, kind: "invoke" | "receipt", body: object) =>
+    craftSigned(f.cast.get(offeror.name), { ...f.offer.message, id, kind, body } as never);
+  const request = (id: string) =>
+    from(id, "invoke", { operation, input: {}, basis: { kind: "agreement", agreement } });
+  const [answered, open] = [
+    await request("urn:test:request-1"),
+    await request("urn:test:request-2"),
+  ];
+  const delivery = required((await f.b.receive(answered)).outbound[0]);
+  const waiting = required((await f.b.receive(open)).outbound[0]);
+  expect([delivery.kind, waiting.kind]).toEqual(["deliver", "deliver"]);
+  if (trackHandOff) await f.b.markHandedOff([delivery.id]);
+  else {
+    // Without tracking, only an attempt shows that the second delivery did not leave.
+    const send = vi.fn(async () => ({ outcome: "rejected" as const, detail: "No" }));
+    await f.b.transmit(transmitRequest(waiting), { send });
+    expect(send).toHaveBeenCalledOnce();
+  }
+  const done = await f.b.receive(await from("urn:test:done", "receipt", finished(delivery)));
+  expect(done.disposition).toBe("accepted");
+  expect(f.b.conversation(f.conversation)?.phase).toBe("completed");
+  const repeated = await f.b.receive(answered);
+  expect(repeated.disposition).toBe("duplicate");
+  expect(repeated.outbound.map(({ wire }) => wire)).toEqual([delivery.wire]);
+  // The second delivery never left, so the finished agreement no longer lets it go.
+  expect((await f.b.receive(open)).outbound).toEqual([]);
+  if (trackHandOff) expect(f.b.undeliveredOutbound().map(({ id }) => id)).not.toContain(waiting.id);
+  // Once the agreement has ended, not even the repeat goes.
+  await f.b.recordAgreementEnded(agreement, "Ended");
+  expect((await f.b.receive(answered)).outbound).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
+it("repeats a delivery that was approved together with its acceptance", async () => {
+  const f = await fixture(quote, undefined, false, false, false, {
+    delivery: "both",
+    trackHandOff: true,
+    requiredOutcomes: ["peer"],
+  });
+  const { outbound } = await f.b.submitApproval(await f.approval());
+  expect(outbound.map(({ kind }) => kind)).toEqual(["accept", "deliver"]);
+  await f.b.markHandedOff(outbound.map(({ id }) => id));
+  const receipt = await craftSigned(f.cast.get(offeror.name), {
+    ...f.offer.message,
+    id: "urn:test:done",
+    kind: "receipt",
+    body: finished(required(outbound[1])),
+  } as never);
+  expect((await f.b.receive(receipt)).disposition).toBe("accepted");
+  expect(f.b.conversation(f.conversation)?.phase).toBe("completed");
+  const repeated = await f.b.receive(f.offer.wire);
+  expect(repeated.disposition).toBe("duplicate");
+  expect(repeated.outbound.map(({ wire }) => wire)).toEqual(outbound.map(({ wire }) => wire));
+  f.a.close();
   f.b.close();
 });
