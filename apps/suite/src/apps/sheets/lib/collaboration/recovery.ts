@@ -1,6 +1,6 @@
 // AUTHORED-BY GPT-6.3 Astra
 import type { ICellData, IWorkbookData } from "@univerjs/core";
-import { applyUpdate, Doc } from "yjs";
+import { applyUpdate, createDeleteSet, createSnapshot, Doc, typeMapGetSnapshot } from "yjs";
 import type { Snapshot } from "../contract";
 import { indexToColumn } from "../refs/notation";
 import { axes, axisIndex, cells, sheetStates } from "./model";
@@ -14,7 +14,15 @@ function words(cell: ICellData | undefined) {
 }
 
 /** Match the two versions by stable row and column, even after a move or deletion. */
-export function deviceRows(local: Doc, merged?: Doc, layout?: Snapshot) {
+export function deviceRows(
+  local: Doc,
+  merged?: Doc,
+  layout?: Snapshot,
+  received?: Map<number, number>,
+) {
+  // A value can be absent from the grid simply because somebody replaced it.
+  // Compare the actual Y.Map entry against the log's clocks, before comparing text.
+  const sent = received && createSnapshot(createDeleteSet(), received);
   const rows: string[][] = [];
   const book = layout as unknown as IWorkbookData | undefined;
   let number = 0;
@@ -25,6 +33,7 @@ export function deviceRows(local: Doc, merged?: Doc, layout?: Snapshot) {
     const shown = merged && sheetStates(merged).get(id);
     const current = shown && axes(shown);
     for (const [key, cell] of cells(state)) {
+      if (sent && typeMapGetSnapshot(cells(state), key, sent) === cell) continue;
       const [r, c] = key.split("|") as [string, string];
       const row = axisIndex(rowIds).get(r);
       const column = axisIndex(colIds).get(c);
@@ -45,11 +54,16 @@ export function deviceRows(local: Doc, merged?: Doc, layout?: Snapshot) {
 }
 
 /** Read only when keeping a copy. A live owner edit can arrive after the viewer opened. */
-export function differingRows(state: Uint8Array, merged: Doc, layout: Snapshot) {
+export function differingRows(
+  state: Uint8Array,
+  merged: Doc,
+  layout: Snapshot,
+  received: Map<number, number>,
+) {
   const local = new Doc();
   try {
     applyUpdate(local, state);
-    return deviceRows(local, merged, layout);
+    return deviceRows(local, merged, layout, received);
   } finally {
     local.destroy();
   }

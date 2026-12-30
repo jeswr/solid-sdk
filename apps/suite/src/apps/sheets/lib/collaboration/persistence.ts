@@ -163,8 +163,19 @@ export class WorkbookCollaboration {
   private device: { id: string; state: Uint8Array; layout: Snapshot } | undefined;
   private layout!: Snapshot;
 
+  // Unlike a saved checkpoint this also counts individual log members that arrived
+  // between flushes. Never count an update replayed from this device during open.
+  private received = new Map<number, number>();
+
+  private countReceived(update: Uint8Array) {
+    for (const [client, end] of Y.parseUpdateMeta(update).to)
+      this.received.set(client, Math.max(end, this.received.get(client) ?? 0));
+  }
+
   private differences() {
-    return this.device && differingRows(this.device.state, this.doc, this.device.layout);
+    return (
+      this.device && differingRows(this.device.state, this.doc, this.device.layout, this.received)
+    );
   }
 
   snapshotForCopy(snapshot: Snapshot) {
@@ -320,6 +331,7 @@ export class WorkbookCollaboration {
       this.appending.add(appended);
       try {
         const result = await appended;
+        this.countReceived(update);
         this.met.add(result.url);
         this.readMembers.add(result.url);
         if (this.instance) {
@@ -393,6 +405,7 @@ export class WorkbookCollaboration {
     });
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       this.changes++;
+      if (!this.opening && origin === this.provider) this.countReceived(update);
       // A half-typed value is put in the grid just after the refusal.
       if (this.writeRefusal && this.device && origin !== this.provider) {
         this.device.state = Y.mergeUpdates([this.device.state, update]);
@@ -835,6 +848,7 @@ export class WorkbookCollaboration {
     this.requireOpen();
     let changes = this.changes;
     this.confirmedVector = checkpoint(this.doc).stateVector;
+    this.received = Y.decodeStateVector(Y.encodeStateVector(this.doc));
     // A viewer can only see this account's local edits.
     if (this.readOnly) return this.showUnsent(snapshot, Y.encodeStateAsUpdate(this.doc));
     if (!this.webId) return;

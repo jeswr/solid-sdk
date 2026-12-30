@@ -929,6 +929,40 @@ it.each([
   await after.destroy();
 });
 
+it("lists only unsent words when another editor changes previously saved cells", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  const change = (log: WorkbookCollaboration, value: string) => {
+    const state = sheetStates(log.doc).get("data");
+    if (!state) throw new Error("Expected a sheet");
+    const { rowIds, colIds } = axes(state);
+    cells(state).set(`${rowIds[0]}|${colIds[0]}`, { v: value, t: 1 });
+  };
+  writer.doc.clientID = 10;
+  change(writer, "Already saved");
+  await writer.flush();
+  here.access.writes = false;
+  write(writer, "Only on this device");
+  await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+  const owner = await here.collaborate(here.alice.service, here.book.snapshot);
+  owner.doc.clientID = 20;
+  change(owner, "Updated");
+  write(owner, "Concurrent");
+  await owner.destroy();
+  await expect(writer.sync()).rejects.toMatchObject({ status: 403 });
+  const check = (log: WorkbookCollaboration) => {
+    const copy = JSON.stringify(log.snapshotForCopy(opened.snapshot));
+    expect(copy).toContain("Only on this device");
+    expect(copy).not.toContain("Already saved");
+  };
+  check(writer);
+  await writer.destroy().catch(() => {});
+  const viewer = await here.collaborate(service, opened.snapshot, true);
+  check(viewer);
+  await viewer.destroy();
+});
+
 it("leaves space for the recovered words beside their address on a phone", () => {
   const book = recoverySheet("local", [["Data", "A1", "Words kept here"]], snapshot());
   const { local } = book.sheets as unknown as {
