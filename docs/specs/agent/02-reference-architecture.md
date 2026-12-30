@@ -53,7 +53,7 @@ There are four active parts and four stores.
 | Part | What it does | What it must never do |
 |---|---|---|
 | Principal | The person or organization the agent acts for. Signs the mandate, sets limits and can stop the agent | |
-| Inbound gate | Ordinary code. Runs the integrity check on a message that arrives, and on every message whose checks go on after it the other four numbered inbound checks and, from version 0.2 of the list of checks, `conversation`. Admits, asks for more, or refuses | Pass anything to the core or to memory that it did not admit |
+| Inbound gate | Runs the applicable inbound checks in order, beginning with integrity. Admits, asks for more, refuses, or holds the message for a decision. | Pass anything to the core or to memory that it did not admit |
 | Core | Whatever does the thinking: a language model, a planner, a fixed program. Sees admitted, labeled data. Proposes actions | Hold a key, send a message, write to memory, or change a rule |
 | Outbound gate | Ordinary code. Runs the five outbound checks on every proposed action. Lets it go, holds it for step-up authorization, or stops it. Sends approval requests to the approver the mandate authorizes. Signs what goes | Let anything out that it did not check |
 

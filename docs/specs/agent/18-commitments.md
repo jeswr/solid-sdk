@@ -108,8 +108,10 @@ From the moment the offeror admits the `accept`, both are bound. Each side holds
 messages, and each can show the agreement to a third party without the other's help. The
 offeror answers the `accept` with a `receipt` so that the acceptor knows it arrived.
 
-- An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
-- An `accept` after the offer's time is refused with `expired`.
+- A digest that differs from the offer gives `terms-digest-mismatch`.
+- An acceptance after the offer's deadline gives `expired`. Under checks 0.2, [Decision
+  Semantics §5.2](06-decision-semantics.md#52-inbound-checks) determines which fit reason takes
+  precedence.
 - An `accept` has one final answer. The offeror answers every verified `accept` of its own offer,
   from the party it made the offer to, with a signed `receipt` when it admits it and with a
   signed `refuse` that names it when it does not, whatever the reason: also when the `accept`
@@ -120,15 +122,16 @@ offeror answers the `accept` with a `receipt` so that the acceptor knows it arri
 - The first final answer settles the offer. The offeror records its decision before it sends the
   answer. It keeps that one answer with the offer for as long as its record holds the offer,
   gives it to every repeat of that `accept`, and never changes it. Where the answer is a
-  `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and a
-  new agreement needs a new `propose`. Any other `accept` of
-  a settled offer is refused, with `protocol-violation` where an `accept` was admitted and with
-  `conversation-closed` where none was. That refusal touches neither the agreement nor its
-  exchange, and the offeror need not keep it, because the settled offer always gives the same
-  reason. While one `accept` waits for a decision, another gets `indeterminate` with
-  `missing-context`.
-  A question to the principal about an `accept` that is declined, or that ends
-  with no answer, ends in a `refuse`.
+  `refuse`, the exchange closes, unless it holds an agreement that is in effect or pending, and
+  a new agreement needs a new `propose`. Any other `accept` of a settled offer is refused, with
+  `protocol-violation` where an `accept` was admitted and with `conversation-closed` where none
+  was. That refusal touches neither the agreement nor its exchange, and the offeror need not
+  keep it, because the settled offer always gives the same reason. While an acceptance awaits a
+  live decision, the offeror answers a different verified acceptance of the same offer from its
+  offeree with a provisional `indeterminate` carrying `missing-context`. The offeror keeps no
+  replay entry or final answer for that delivery. It evaluates a redelivery afresh. If the
+  approver declines an acceptance or the approval deadline passes without an answer, the offeror
+  gives that acceptance a final `refuse`.
 - An answer that cannot go out yet waits and does not change. A stop by the principal, a blocked
   recipient and a limit on messages hold a final answer back as they hold back any other message.
   The offeror sends it when they no longer apply.

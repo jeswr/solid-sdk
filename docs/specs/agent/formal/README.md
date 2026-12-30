@@ -100,7 +100,8 @@ outbound `fitness` records the support part of the mandate check in phase 1, and
 `conversation` has a place between `integrity` and `source`), its allowed
 verdicts, verdict restrictions (inbound `ask-principal` only at `source` and `authority`,
 where it ends the run; outbound `ask-more` only at `fitness`), verdict limits (`conversation` gives only `pass`,
-`fail` and `indeterminate`, §5.2), its allowed outcomes and one
+`fail` and `indeterminate`, §5.2), its verdict cases (`conversation` gives `indeterminate` in one case,
+with its reason, its outcome, the end of the run and the message it waits behind), its allowed outcomes and one
 `ans:outcomeRow` per row of the outcome table of §5.1 (version 0.2), with its hold flag and
 the clauses that allow it. The verdict-to-result mapping follows `skos:broader` in the
 registry. The [SHACL shapes](answerable-formal.shacl.ttl) validate the union of both formal
@@ -146,6 +147,9 @@ twice, that every case of an ordered list is a described rule, that a pass needs
 group and a not-applicable the Not applicable group, that a PartlyFormalised clause links
 something, and that a decision rule carries no property outside its closed list. A test
 applies twelve single mutations and expects each to fail validation.
+
+The trace checker cannot establish a waiting acceptance from omitted message or hold history,
+and the Lean decision model does not represent that history.
 
 The shapes do not check that the phases match CORE-C-1c, the precedence between rules, the
 conditions in `rdfs:comment`, or which clauses may allow a row: the checker and the tests

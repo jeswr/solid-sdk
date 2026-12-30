@@ -45,16 +45,14 @@ Answerable Core says what an agent must establish before it admits a message or 
 action, and what its **record** must show. It does not say how the agent decides. An
 undecided question never permits anything.
 
-Answerable Decision Semantics defines a standard engine that establishes those things. It
-is a separate and optional specification. In it, a message that arrives gets
-**inbound checks**. Integrity comes first, and every message whose checks go on after it gets
-four more, in order: trust framework, mandate, conditions of use,
-reliance. Every action the agent proposes passes five **outbound checks**, in order:
-mandate, recipient, disclosure, conditions of use, accountability. The outbound mandate check
-covers spending, rate and other limits. When an action is held for **step-up
-authorization**, the principal, or a **designated approver** the mandate names, is asked to
-approve that exact action. Each check writes its verdict and the rule that decided it to the
-record.
+Answerable Decision Semantics defines a standard engine that establishes those things. It is a
+separate and optional specification. **Inbound checks** begin with integrity. Evaluation follows
+the applicable check order until it reaches an outcome or a hold. Every action the agent
+proposes passes five **outbound checks**, in order: mandate, recipient, disclosure, conditions
+of use, accountability. The outbound mandate check covers spending, rate and other limits. When
+an action is held for **step-up authorization**, the principal, or a **designated approver** the
+mandate names, is asked to approve that exact action. Each check writes its verdict and the rule
+that decided it to the record.
 
 The reference architecture is a guide to building an agent around that engine. In it the
 checks are ordinary code at two gates, and they run before the agent's reasoning sees a
