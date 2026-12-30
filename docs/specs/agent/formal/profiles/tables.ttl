@@ -238,3 +238,12 @@ table:profiles-16 a ans:SpecTable; rdfs:label "Profiles of 16-trust-framework";
         <https://answerableagents.org/ns/profile/trust/trusted-index>
         <https://answerableagents.org/ns/profile/trust/reputation>
     ).
+
+table:profiles-16b a ans:SpecTable; rdfs:label "Profiles of 16b-reliance";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/reliance/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/reliance/precedence-rules>
+        <https://answerableagents.org/ns/profile/reliance/stated-confidence>
+        <https://answerableagents.org/ns/profile/reliance/corroboration>
+        <https://answerableagents.org/ns/profile/reliance/quality-certificate>
+    ).
