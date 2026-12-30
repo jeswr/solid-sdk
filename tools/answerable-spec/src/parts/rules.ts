@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import { parseRdfSync } from "@jeswr/fetch-rdf";
 import type { Part } from "../model.ts";
-import { ANS, FORMAL, RDF } from "../names.ts";
+import { ANS, FORMAL, RDF, SPECS } from "../names.ts";
 import { circles, disputedOrders, disputedVersions } from "../rules/order.ts";
 import { compareReasons } from "../rules/reasons.ts";
 
@@ -15,7 +15,11 @@ const part: Part = {
         parseRdfSync(context.read(path)).getSubjects(`${RDF}type`, `${ANS}CheckRule`, null),
       )
       .map((term) => term.value);
-    const { findings, printed, open } = compareReasons(context.data, rules);
+    const prose = context
+      .list(`${SPECS}/*.md`)
+      .map((path) => context.read(path).replace(/\s+/g, " "))
+      .join("\n");
+    const { findings, printed, open } = compareReasons(context.data, rules, prose);
     // A proof or a figure reads a rule on its own, so the version it holds for stands on every rule.
     const unscoped = rules.filter(
       (rule) => context.data.countQuads(rule, `${ANS}appliesUnder`, null, null) !== 1,
