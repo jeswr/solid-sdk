@@ -22,6 +22,7 @@ import { type ConversationState, challengeState, transition } from "../src/core/
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type {
   ActionIntent,
+  AnyMessage,
   AuthorisationDecision,
   EvidenceItem,
   JsonObject,
@@ -3686,6 +3687,63 @@ it("does not take an exchange that waits for its receipt as ended, however long 
   ]);
   expect(f.b.conversation(change.conversation)?.phase).toBe("agreed");
   expect(required(f.stores.get(offeree.name)).store.load().seen[step.id]).toBeUndefined();
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  ["with", true],
+  ["without", false],
+] as const)("takes only what settles its agreement after the idle time (%s the conversation check)", async (_, conversationCheck) => {
+  const f = await pair();
+  const change = await f.change();
+  const { conversation } = change;
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  expect((await f.step(conversation)).disposition).toBe("pending-agreement");
+  Object.assign(f.b["options"].gates!, { conversationCheck });
+  Object.defineProperty(f.b, "limits", { value: { ...DEFAULT_LIMITS, conversationTtlMs: 1 } });
+  f.advance(1000);
+  const {
+    inReplyTo: _reply,
+    evidence: _evidence,
+    content: _content,
+    ...envelope
+  } = receipt.message;
+  const later = {
+    ...envelope,
+    createdAt: f.now().toISOString(),
+    expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
+  };
+  const messages = [
+    {
+      ...later,
+      id: "urn:msg:not-offered",
+      kind: "invoke",
+      body: {
+        operation: { ...operation, id: "urn:operation:not-offered" },
+        input: {},
+        basis: { kind: "public" },
+      },
+    },
+    {
+      ...later,
+      id: "urn:msg:notice",
+      kind: "unsupported",
+      inReplyTo: change.id,
+      body: { ref: change.id, reason: "unsupported-operation" },
+    },
+  ] as AnyMessage[];
+  for (const message of messages) {
+    const result = await f.b.receive(await craftSigned(f.cast.get(offeror.name), message));
+    // Without the check, a request waits for the agreement before its operation is judged.
+    const early = message.kind === "invoke" && !conversationCheck;
+    expect(result.outbound.map(({ kind }) => kind)).toEqual(early ? ["indeterminate"] : []);
+    expect(result.disposition).toBe(early ? "accepted" : "rejected");
+    expect(f.b.conversation(conversation)?.phase).toBe("agreed");
+  }
+  const settled = await f.b.receive(receipt.wire);
+  expect(settled.disposition).toBe("accepted");
+  expect(settled.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
   f.a.close();
   f.b.close();
 });

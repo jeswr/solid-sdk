@@ -12600,7 +12600,14 @@ export class AgentRuntime {
       fit?.ok &&
       fit.withdrawalAgreement?.offer === msg.body.ref &&
       fit.withdrawalAgreement?.termsDigest === msg.body.termsDigest;
-    if (prior && !crossing && (isTerminal(prior.phase) || this.conversationIdle(prior)))
+    if (
+      prior &&
+      !crossing &&
+      (isTerminal(prior.phase) ||
+        this.conversationIdle(prior) ||
+        // While its agreement is pending, only a request under it can still get an answer.
+        (msg.kind !== "invoke" && this.pastIdleLimit(prior)))
+    )
       return fail("conversation-closed", "The conversation has ended.");
     const operation = interactionOperation(msg);
     const handler = operation && this.handlers.get(operationKey(operation));
@@ -12709,8 +12716,13 @@ export class AgentRuntime {
     const conv = current ?? this.createResponder(msg);
     // As in dispatch, the candidate is used for the reply without admitting the message.
     const candidate = this.inboundTransition(conv, msg, undefined);
-    // A message that can't come next closes no conversation that is still going on.
-    if (current && !(candidate.ok && this.answersKnown(current, msg))) this.reject(reason, detail);
+    // A message that can't come next closes no conversation that is still going on, and nothing
+    // but the answer to its acceptance ends one that waits past the idle limit.
+    if (
+      current &&
+      (this.pastIdleLimit(current) || !(candidate.ok && this.answersKnown(current, msg)))
+    )
+      this.reject(reason, detail);
     return this.replyClose(
       candidate.ok ? candidate.state : opening ? { ...conv } : conv,
       msg,
@@ -12786,13 +12798,13 @@ export class AgentRuntime {
       if (!conv.peer.actor && msg.from.actor) {
         this.reject("protocol-violation", "conversation peer is anonymous");
       }
-      if (this.conversationIdle(conv) && !this.finalAnswer(msg)) {
+      if (this.pastIdleLimit(conv) && !this.finalAnswer(msg)) {
         if (withdrawal && !conv.agreement)
           this.reject("protocol-violation", "a withdrawal cannot close an expired offer", {
             conversation: conv.id,
           });
         if (!withdrawal) {
-          if (peerNotice)
+          if (peerNotice || !this.conversationIdle(conv))
             this.reject("conversation-closed", "conversation is expired", {
               conversation: conv.id,
             });
@@ -13223,6 +13235,8 @@ export class AgentRuntime {
       );
     }
     if (digestOf(msg.body.terms) !== msg.body.termsDigest) {
+      if (!opensConversation(msg) && !this.answersKnown(conv, msg))
+        this.reject("terms-digest-mismatch", "termsDigest does not match terms");
       return this.replyClose(
         conv,
         msg,
@@ -25740,12 +25754,15 @@ export class AgentRuntime {
     return r.state;
   }
 
+  private pastIdleLimit(conv: ConversationState, at = this.now()): boolean {
+    const idleLimit = conv.peer.actor ? this.limits.conversationTtlMs : ANONYMOUS_IDLE_MS;
+    return !isTerminal(conv.phase) && Date.parse(at) - Date.parse(conv.updatedAt) > idleLimit;
+  }
+
   /** An exchange that waits for the answer to its acceptance is not idle, however long it takes. */
   private conversationIdle(conv: ConversationState, at = this.now()): boolean {
-    const idleLimit = conv.peer.actor ? this.limits.conversationTtlMs : ANONYMOUS_IDLE_MS;
     return (
-      !isTerminal(conv.phase) &&
-      Date.parse(at) - Date.parse(conv.updatedAt) > idleLimit &&
+      this.pastIdleLimit(conv, at) &&
       !(
         this.commitments02(conv.id) &&
         conv.agreement &&

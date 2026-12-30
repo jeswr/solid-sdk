@@ -554,12 +554,14 @@ it("ends no conversation for a proposal that can't come next", async () => {
 });
 
 it.each([
-  ["our offer", "urn:test:our-offer", ["refuse"], "refused"],
-  ["an absent message", "urn:absent", [], "negotiating"],
-] as const)("lets a counterproposal with a wrong digest close only what it answers (%s)", async (_, inReplyTo, kinds, phase) => {
+  ["our offer", true, "urn:test:our-offer", ["refuse"], "refused"],
+  ["an absent message", true, "urn:absent", [], "negotiating"],
+  ["our offer", false, "urn:test:our-offer", ["refuse"], "refused"],
+  ["an absent message", false, "urn:absent", [], "negotiating"],
+] as const)("lets a counterproposal with a wrong digest close only what it answers (%s, check %s)", async (_, conversationCheck, inReplyTo, kinds, phase) => {
   const f = await controlsFixture();
   const runtime = await f.make({
-    gates: { conversationCheck: true, sink: f.trace.sink("receiver") },
+    gates: { conversationCheck, sink: f.trace.sink("receiver") },
     handlers: [
       {
         ...f.handler,
@@ -591,7 +593,7 @@ it.each([
   expect(runtime.conversation(conversation)?.phase).toBe(phase);
   expect(
     f.trace.events().flatMap((e) => (e.check === "conversation" ? [[e.verdict, e.reason]] : [])),
-  ).toEqual([["fail", "terms-digest-mismatch"]]);
+  ).toEqual(conversationCheck ? [["fail", "terms-digest-mismatch"]] : []);
   runtime.close();
 });
 
