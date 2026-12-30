@@ -20,7 +20,7 @@ describe("the check rules", () => {
 
   it.each([
     ["a field", "r:indeterminate-policy", "r:stale-data", "resolution-conflict"],
-    ["a table of verdicts", "r:prohibited", "r:stale-data", "resolution-denied"],
+    ["a table of verdicts", "r:status-withdrawn", "r:stale-data", "resolution-denied"],
   ])("are refused for another code in %s", async (_, before, after, rule) => {
     const { findings } = await changed(before, after);
     expect(findings?.map(({ where }) => where.split("/").at(-1))).toEqual([rule]);
