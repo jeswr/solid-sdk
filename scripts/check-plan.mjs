@@ -155,6 +155,7 @@ function lockedProjects(text) {
   if (end < 0 || more.length > 0 || !head.startsWith("lockfileVersion: '9.0'\n")) return undefined;
   const projects = new Map();
   let entries;
+  let kinds;
   let kind;
   let entry;
   for (const line of rest.slice(0, end).split("\n")) {
@@ -164,8 +165,11 @@ function lockedProjects(text) {
       if (projects.has(key)) return undefined;
       entries = new Map();
       projects.set(key, entries);
+      kinds = new Set();
       kind = undefined;
     } else if (indent?.length === 4 && entries && KINDS.includes(key) && value === undefined) {
+      if (kinds.has(key)) return undefined;
+      kinds.add(key);
       kind = key;
       entry = undefined;
     } else if (indent?.length === 6 && kind && value === undefined) {
@@ -179,7 +183,7 @@ function lockedProjects(text) {
   }
   for (const all of projects.values())
     for (const { text } of all.values())
-      if (!/^specifier: .+\nversion: .+\n$/.test(text)) return undefined;
+      if (!/^specifier: .+\nversion: [^'"].*\n$/.test(text)) return undefined;
   return { shared: head + rest.slice(end), projects };
 }
 
@@ -194,10 +198,10 @@ const linkedFrom = (folder, version) =>
  * It has to leave every earlier entry as it was, and may only give something to projects in
  * `tools/` that no project of the workspace depends on. Packages and apps are left out: others use
  * them in ways that the plan of a small change follows only in part. What is new has to be a
- * project of the workspace, or a version that an earlier project depends on directly. pnpm goes
- * through the projects in this order when it puts one version of each package where packages find
- * what they don't declare, so an entry that it has met before leaves that choice alone. A new
- * project takes part in it with its name, so no installed package may have that name.
+ * project of the workspace, or a version that an earlier project depends on directly, and a new
+ * project may not have the name of an installed package. That makes it unlikely that pnpm puts
+ * another version where packages find what they don't declare. It can still happen, for example in
+ * an install of some projects only, and then the nightly run shows it.
  */
 export function manifestsLockedAnew(before, after, nameOf) {
   const [old, now] = [lockedProjects(before), lockedProjects(after)];

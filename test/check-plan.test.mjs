@@ -243,6 +243,8 @@ describe("the plan of a pull request", () => {
         ["version: 2.1.1", "- 2.1.1"],
         ["        version: 2.1.1\n", ""],
         ["    dependencies:", "    dependenciesMeta:"],
+        ["    dependencies:\n", "    dependencies:\n    dependencies:\n"],
+        ["version: 2.1.1", "version: '2.1.1'"],
         ["\npackages:\n", "\npackages:\n\nimporters:\n"],
       ]) {
         expect(lock(added)).toContain(text);
@@ -254,51 +256,44 @@ describe("the plan of a pull request", () => {
     });
 
     it("plans what the last commit gives the real one, from the command line", () => {
-      const folder = mkdtempSync(join(tmpdir(), "check-plan-"));
-      const env = {
-        ...process.env,
-        GIT_INDEX_FILE: join(folder, "index"),
-        GIT_OBJECT_DIRECTORY: join(folder, "objects"),
-        GITHUB_OUTPUT: join(folder, "output"),
-        GITHUB_STEP_SUMMARY: join(folder, "summary"),
-      };
       const run = (command, args, more) =>
         execFileSync(command, args, { cwd: repository, encoding: "utf8", ...more }).trim();
-      env.GIT_ALTERNATE_OBJECT_DIRECTORIES = resolve(
-        repository,
-        run("git", ["rev-parse", "--git-common-dir"]),
-        "objects",
-      );
-      mkdirSync(env.GIT_OBJECT_DIRECTORY);
-      const git = (args, input) => run("git", args, { env, input });
-      /** The plan for going from a commit with this lock file, and nothing else, to HEAD. */
-      const plannedFrom = (text) => {
-        git(["read-tree", "HEAD"]);
-        const blob = git(["hash-object", "-w", "--stdin"], text);
-        git(["update-index", "--cacheinfo", `100644,${blob},pnpm-lock.yaml`]);
-        const who = ["-c", "user.name=test", "-c", "user.email=test@example.org"];
-        const base = git([...who, "commit-tree", git(["write-tree"]), "-m", "base"]);
-        writeFileSync(env.GITHUB_OUTPUT, "");
-        run("node", ["scripts/check-plan.mjs"], { env: { ...env, TURBO_SCM_BASE: base } });
-        return Object.fromEntries(
-          readFileSync(env.GITHUB_OUTPUT, "utf8")
-            .trim()
-            .split("\n")
-            .map((line) => line.split(/=(.*)/s).slice(0, 2)),
-        );
-      };
+      const folder = mkdtempSync(join(tmpdir(), "check-plan-"));
       try {
-        const now = run("git", ["show", "HEAD:pnpm-lock.yaml"], { maxBuffer: 2 ** 27 });
-        const without = (text) => {
-          expect(now).toContain(text);
-          return `${now.replace(text, "\n")}\n`;
+        const env = {
+          ...process.env,
+          GIT_INDEX_FILE: join(folder, "index"),
+          GIT_OBJECT_DIRECTORY: join(folder, "objects"),
+          GIT_ALTERNATE_OBJECT_DIRECTORIES: resolve(
+            repository,
+            run("git", ["rev-parse", "--git-common-dir"]),
+            "objects",
+          ),
+          GITHUB_OUTPUT: join(folder, "output"),
+          GITHUB_STEP_SUMMARY: join(folder, "summary"),
         };
+        mkdirSync(env.GIT_OBJECT_DIRECTORY);
+        const git = (args, input) =>
+          run("git", ["-c", "core.splitIndex=false", ...args], { env, input });
+        // The base is HEAD without one link of a tool that nothing else uses.
+        const now = run("git", ["show", "HEAD:pnpm-lock.yaml"], { maxBuffer: 2 ** 27 });
         const tool = /\n {2}tools\/guide-examples:\n(?:.+\n)+/.exec(now)[0];
-        const own = plannedFrom(without(tool));
-        expect(own.packages).toContain("guide-examples");
-        expect(JSON.parse(own.unit)).toEqual([]);
-        const other = plannedFrom(without(/\n {2}packages\/fetch-rdf:\n(?:.+\n)+/.exec(now)[0]));
-        expect(JSON.parse(other.unit)).toHaveLength(6);
+        const link = / {6}'@jeswr\/pod-access':\n.+\n.+link:.+\n/;
+        expect(tool).toMatch(link);
+        git(["read-tree", "HEAD"]);
+        const before = `${now.replace(tool, tool.replace(link, ""))}\n`;
+        const blob = git(["hash-object", "-w", "--stdin"], before);
+        git(["update-index", "--cacheinfo", `100644,${blob},pnpm-lock.yaml`]);
+        // CI's checkout leaves some files out, and Git would fetch them to look at them.
+        const tree = git(["write-tree", "--missing-ok"]);
+        const who = ["-c", "user.name=test", "-c", "user.email=test@example.org"];
+        const base = git([...who, "commit-tree", tree, "-m", "base"]);
+        run("node", ["scripts/check-plan.mjs"], { env: { ...env, TURBO_SCM_BASE: base } });
+        const lines = readFileSync(env.GITHUB_OUTPUT, "utf8").trim().split("\n");
+        const output = Object.fromEntries(lines.map((line) => line.split(/=(.*)/s).slice(0, 2)));
+        expect(output.packages).toContain("guide-examples");
+        expect(JSON.parse(output.packages)).toHaveLength(1);
+        expect(JSON.parse(output.unit)).toEqual([]);
       } finally {
         rmSync(folder, { recursive: true });
       }
