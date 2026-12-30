@@ -84,12 +84,12 @@ export function patientAgentMandate() {
   return mandateOf("patient-summary", [
     permit("use", AUTHZ_OP.id, [PURPOSE.personalHealthSummary], [CV_AUTH.party, BIRCH.party]),
     permit("read", FHIR_SEARCH_OP.id, [PURPOSE.personalHealthSummary], [CV_FHIR.party]),
-    // The consent goes with the request for access, and the grant with each read.
+    // The consent goes to the clinic that it names, and the grant goes with each read.
     permit(
       "distribute",
       AUTHZ_OP.id,
       [PURPOSE.personalHealthSummary],
-      [CV_AUTH.party, BIRCH.party],
+      [CV_AUTH.party],
       "#show-consent",
     ),
     permit(

@@ -183,7 +183,7 @@ import {
   witnessedStatementWithholding,
 } from "./compare.js";
 import { patchDifferences } from "./confinement.js";
-import { identityNameDifferences } from "./confinement-policy.js";
+import { identityNameDifferences, ratingId } from "./confinement-policy.js";
 import {
   FAULTY_GATE_CAPTION,
   FAULTY_GATE_STAND_IN,
@@ -1766,6 +1766,7 @@ async function runPath(
     ? await Promise.all(
         reputationSettings.ratings.map((rating) =>
           issueAgentRating(required(sourceKeys.get(reputationSettings.service)), {
+            id: ratingId(scenario, rating),
             service: required(parties.get(reputationSettings.service)).identity,
             party: required(parties.get(rating.party)).identity,
             actor: cast.get(rating.agent).identity.actor,

@@ -16,6 +16,7 @@ import type { HandlerContext, HandlerReply, OperationHandler } from "../src/runt
 import { Cast, permit } from "../src/scenarios/common.js";
 import type { OutboxEntry } from "../src/store/state.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
+import { isProtocolPaper } from "../src/wire/evidence-jws.js";
 import { required } from "./helpers/runtime-controls.js";
 
 /**
@@ -625,6 +626,55 @@ it.each([
   });
   await allowed.start([item]);
   expect(allowed.carrying(statement)).toContain("alice invoke");
+});
+
+it("keeps back an item that holds no signed object, and a chain with a claim that has no name", async () => {
+  const practiceKey = await testKey("describe-evidence/practice");
+  const claim = (id: object) =>
+    signStatement(practiceKey, "awp-statement+jws", {
+      ...id,
+      issuer: practice,
+      subject: alice.party,
+      claimType: "record",
+    });
+  const f = await fixture({
+    autonomous: [useOperation, { ...passOnMembership, target: "urn:test:named" }],
+  });
+  const named = await claim({ id: "urn:test:named" });
+  const chain = (...links: string[]): EvidenceItem => ({
+    role: "representation",
+    format: "mandate-chain+jws",
+    value: JSON.stringify(links),
+  });
+  await f.start([chain(named)]);
+  expect(f.messages.flatMap(({ evidence }) => evidence ?? [])).not.toEqual([]);
+  const before = f.messages.length;
+
+  // The intent is of another action, so it is no copy of what this message does.
+  const another = { action: "use", operation: op.id, target: op.id, parameters: { note: "Data" } };
+  for (const item of [
+    chain(named, await claim({})),
+    { role: "authorisation", format: "awp-action-intent/0.1", value: JSON.stringify(another) },
+  ] as EvidenceItem[])
+    await f.start([item]);
+  expect(f.messages.slice(before).flatMap(({ evidence }) => evidence ?? [])).toEqual([]);
+  expect(f.left.slice(before).map(({ kind }) => kind)).not.toContain("invoke");
+});
+
+it.each([
+  ["awp-agreement-status+jws", true],
+  ["awp-agent-registration+jws", true],
+  ["at+jwt", true],
+  // A rating is what a third party says about an agent.
+  ["awp-agent-reputation+jws", false],
+  ["awp-something-new+jws", false],
+])("knows whether a signed %s is a paper of the protocol", async (type, paper) => {
+  const value = await signStatement(await testKey("describe-evidence/practice"), type, {
+    id: "urn:test:item",
+    issuer: practice,
+    subject: alice.party,
+  });
+  expect(isProtocolPaper({ role: "grant", format: "jws-compact", value })).toBe(paper);
 });
 
 it("carries a paper that supports the action only when the action needs no question", async () => {

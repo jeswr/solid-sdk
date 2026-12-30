@@ -1671,6 +1671,13 @@ describe("a statement only the principal can decide on", () => {
     ]);
   });
 
+  it("asks once about one that the agent never admitted", () => {
+    const { result, asked } = check([own(1)], (memory) => memory.facts.delete(own(1).id));
+    expect(result).toMatchObject({ outcome: "ask-principal", reason: "approval-required" });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.chat?.text).toContain(own(1).id);
+  });
+
   it("asks one question that also covers a text", () => {
     const { result, asked } = check([own(1)], undefined, {
       note: { arbitrary: [{ nested: "Balance: 31400" }] },

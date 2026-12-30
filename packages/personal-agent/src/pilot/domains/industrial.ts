@@ -592,6 +592,12 @@ export class OrbisProviderHandler implements OperationHandler {
         reason: "invalid-terms",
         detail: "unknown offer/asset/model version",
       };
+    if (t.purpose !== PURPOSE.maintenance)
+      return {
+        type: "refuse",
+        reason: "purpose-not-permitted",
+        detail: "the offer is for maintenance only",
+      };
     if (t.retentionDays > 30)
       return { type: "refuse", reason: "excessive-scope", detail: "retention above offer maximum" };
     const item = evidence.find((e) => e.role === "authorisation");

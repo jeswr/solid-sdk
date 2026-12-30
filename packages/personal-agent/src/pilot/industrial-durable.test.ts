@@ -342,7 +342,7 @@ describe("durable industrial maintenance exchange (synthetic, three organisation
     ).toContainEqual([NW_DIAG.actor, "not-accepted"]);
     await pump(all());
 
-    // 4. Purpose other than the authorisation's: refused by the holder.
+    // 4. Another purpose than the offer's: refused by the holder. The authorisation stays behind.
     const rnd = (await op("nordwerk-contracting", "negotiate_offer", {
       providerActor: ORBIS_TP.actor,
       authorisation: tpa.authorisation,

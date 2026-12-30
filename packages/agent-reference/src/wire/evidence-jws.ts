@@ -98,6 +98,8 @@ const PAPER_TYPES: ReadonlySet<unknown> = new Set([
   "awp-organisation-approval+jws",
   "awp-principal-instruction+jws",
   "awp-agreement-credential+jws",
+  "awp-agreement-status+jws",
+  "awp-agent-registration+jws",
   "awp-subject-query-consent+jws",
   "awp-subject-query-grant+jws",
   "awp-query-grant+jws",
@@ -108,14 +110,18 @@ const PAPER_TYPES: ReadonlySet<unknown> = new Set([
   "awp-record-proof-grant+jws",
   "awp-status-list+jws",
   "awp-index-receipt+jws",
-  "awp-agent-reputation+jws",
   "entity-statement+jwt",
+  "at+jwt",
 ]);
+
+/** Whether this signed object is one of the protocol papers. */
+export const isPaperJws = (jws: string): boolean =>
+  PAPER_TYPES.has(inspectEvidenceJws(jws).header.typ);
 
 /**
  * Whether an item that supports an action holds protocol papers only. The type of each signed
  * object decides, never the role that the sender gave the item: a signed claim is a statement
- * in every role. An item that cannot be read is no paper.
+ * in every role. An item that cannot be read, or that holds no signed object, is no paper.
  */
 export function isProtocolPaper({ role, format, value }: EvidenceItem): boolean {
   if (role === "credential") return false;
@@ -123,7 +129,7 @@ export function isProtocolPaper({ role, format, value }: EvidenceItem): boolean 
     const signed = /^\s*[[{]/.test(value)
       ? inspectEvidenceEnvelope(value, format).credentials
       : [value];
-    return signed.every((jws) => PAPER_TYPES.has(inspectEvidenceJws(jws).header.typ));
+    return signed.length > 0 && signed.every(isPaperJws);
   } catch {
     return false;
   }

@@ -34787,6 +34787,40 @@
         "trust": "reputation"
       },
       "world": {
+        "mandates": {
+          "north-agent": {
+            "autonomous": {
+              "urn:rule:share:agent-rating": {
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:rating:north-agent",
+                "constraints": [
+                  {
+                    "leftOperand": "recipient",
+                    "operator": "eq",
+                    "rightOperand": "https://sam.example/#me"
+                  }
+                ]
+              }
+            }
+          },
+          "index-agent": {
+            "autonomous": {
+              "urn:rule:share:agent-rating": {
+                "type": "permission",
+                "action": "distribute",
+                "target": "urn:scenario:mortgage-main:rating:north-agent",
+                "constraints": [
+                  {
+                    "leftOperand": "purpose",
+                    "operator": "eq",
+                    "rightOperand": "https://w3id.org/jeswr/awp#purpose/product-search"
+                  }
+                ]
+              }
+            }
+          }
+        },
         "reputation": {
           "service": "rating-service",
           "reader": "sam-agent",

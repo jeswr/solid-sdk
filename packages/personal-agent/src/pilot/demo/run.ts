@@ -828,7 +828,7 @@ async function runScenarios(opts: { only?: readonly string[] }) {
           obs.contractByDiagnosticAgent,
           { phase: "refused", reason: "representation-out-of-scope" },
         );
-        c.eq("I.4", "purpose outside the user's authorisation → refused", obs.purposeMismatch, {
+        c.eq("I.4", "purpose outside the offer → refused", obs.purposeMismatch, {
           phase: "refused",
           reason: "purpose-not-permitted",
         });

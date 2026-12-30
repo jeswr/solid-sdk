@@ -435,8 +435,8 @@ export const INDUSTRIAL_CONTRACTING_ROLE: RoleDefinition = {
           title: "Negotiate the provider's telemetry offer (exact terms)",
           description:
             "Describe then propose to a PINNED provider: the terms follow the Alpine authorisation handed over by " +
-            "Alpine's operator (asset, window, its id); NordWerk's participant credential and that authorisation " +
-            "travel as evidence. The provider decides eligibility, representation, authority, purpose and scope.",
+            "Alpine's operator (asset, window, its id); NordWerk's participant credential travels as evidence, and " +
+            "that authorisation too when the request is for maintenance. The provider decides eligibility, representation, authority, purpose and scope.",
           input: {
             providerActor: IRI,
             authorisation: JWS,
@@ -473,7 +473,15 @@ export const INDUSTRIAL_CONTRACTING_ROLE: RoleDefinition = {
               models: [EQUIPMENT_HEALTH],
               evidence: [
                 { role: "membership", format: "jws-compact", value: membership.credential },
-                { role: "authorisation", format: "jws-compact", value: a.authorisation },
+                ...(a.purpose === "maintenance"
+                  ? [
+                      {
+                        role: "authorisation" as const,
+                        format: "jws-compact",
+                        value: a.authorisation,
+                      },
+                    ]
+                  : []),
               ],
             });
             return started(op, step);

@@ -4,13 +4,22 @@ import type { SigningKey } from "../mechanisms/jws.js";
 import { signStatement } from "../mechanisms/statements.js";
 export async function issueAgentRating(
   key: SigningKey,
-  input: { service: string; party: string; actor: string; kid: string; score: number; at: string },
+  input: {
+    id?: string;
+    service: string;
+    party: string;
+    actor: string;
+    kid: string;
+    score: number;
+    at: string;
+  },
 ): Promise<EvidenceItem> {
   return {
     role: "membership",
     format: "agent-reputation+jws",
     value: await signStatement(key, "awp-agent-reputation+jws", {
       type: "AgentReputation",
+      ...(input.id && { id: input.id }),
       issuer: input.service,
       subject: input.party,
       actor: input.actor,

@@ -12,7 +12,6 @@
  * Nothing here is a real company, data space, connector, programme membership or legal
  * eligibility (no Catena-X/DSP certification, no Data Act conclusion).
  */
-import { newUrn } from "../core/canonical.js";
 import type { Iri } from "../core/types.js";
 import {
   ASSET,
@@ -112,14 +111,16 @@ export function contractingMandate() {
   return mandateOf("contracting", [
     permit("use", DATA_OFFER_OP.id, [PURPOSE.maintenance, PURPOSE.productDevelopment], [ORBIS]),
     permit("use", TRANSFER_OP.id, [PURPOSE.maintenance], [ORBIS]),
-    // The membership credential and the authorisation go with the request for an offer.
+    // The membership credential goes with each request for an offer. The user's authorisation is
+    // for maintenance, so it goes with a request for maintenance only.
     permit(
       "distribute",
-      DATA_OFFER_OP.id,
+      membershipId(NORDWERK),
       [PURPOSE.maintenance, PURPOSE.productDevelopment],
       [ORBIS],
-      "#show-credentials",
+      "#show-membership",
     ),
+    permit("distribute", DATA_OFFER_OP.id, [PURPOSE.maintenance], [ORBIS], "#show-authorisation"),
   ]);
 }
 
@@ -200,6 +201,10 @@ export function recipientSourceRules(validUntil: string): SourceAuthorityRule[] 
   ];
 }
 
+/** The identifier of a participant's credential, which its mandate names. */
+export const membershipId = (subject: Iri): Iri =>
+  `urn:awp:synthetic-membership:${encodeURIComponent(subject)}`;
+
 /**
  * A synthetic programme issuer and one participant credential for NordWerk. The issuer's
  * PRIVATE key is discarded when this returns: only the public card and the signed credential
@@ -210,7 +215,7 @@ export async function syntheticProgramme(now: Date, subject: Iri = NORDWERK) {
   const validUntil = new Date(now.getTime() + 365 * 86_400_000).toISOString();
   const credential = await signStatement(key, TYP.statement, {
     type: "ParticipantCredential",
-    id: newUrn(),
+    id: membershipId(subject),
     issuer: PROGRAMME,
     subject,
     programme: "synthetic dataspace test programme",

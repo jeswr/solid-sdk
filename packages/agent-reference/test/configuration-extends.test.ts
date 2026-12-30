@@ -236,6 +236,17 @@ it("lets a configuration permit passing on only the statements that it adds", ()
   const { identifier: _identifier, ...held } = scenario.statements[0]!;
   scenario.statements.push({ ...held, id: "unnamed" });
   expect(share({ target: "urn:scenario:mortgage-main:unnamed" })).toContain(outside);
+
+  // A statement that a branch of the reference adds is no new one, also when the configuration
+  // puts it in the common world.
+  const branched = { ...held, id: "branched" };
+  const target = "urn:scenario:mortgage-main:branched";
+  const statements = { ...(entry.world.statements as object), branched };
+  entry.world = { ...entry.world, statements };
+  expect(share({ target })).toEqual([]);
+  const { branches } = matrixPrerequisite(scenario, entry)!.world as Pick<Scenario, "branches">;
+  branches[0]!.change.statements = { branched };
+  expect(share({ target })).toContain(outside);
 });
 
 it("lets a configuration caption the steps it adds and keep every baseline caption", () => {

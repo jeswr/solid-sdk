@@ -42,6 +42,7 @@ import {
   CHEAPFIX,
   contractingMandate,
   diagnosticMandate,
+  membershipId,
   NORDWERK,
   NW_CONTRACT,
   NW_DIAG,
@@ -112,7 +113,7 @@ export async function runIndustrial(clock: { now: () => Date; advance: (ms: numb
 
   const membership = await signStatement(programmeKey, TYP.statement, {
     type: "ParticipantCredential",
-    id: newUrn(),
+    id: membershipId(NORDWERK),
     issuer: PROGRAMME,
     subject: NORDWERK,
     programme: "synthetic dataspace test programme",
@@ -299,13 +300,13 @@ export async function runIndustrial(clock: { now: () => Date; advance: (ms: numb
   await bus.run();
   obs.contractByDiagnosticAgent = phase(diag.runtime, byDiag.conversation);
 
-  // 4. Purpose mismatch with the user's authorisation is refused.
+  // 4. The offer is for maintenance only. The user's authorisation stays behind.
   const rnd = await nw.runtime.startNegotiation({
     peer: { actor: ORBIS_TP.actor, party: ORBIS },
     operation: DATA_OFFER_OP,
     terms: terms(PURPOSE.productDevelopment),
     models: [EQUIPMENT_HEALTH],
-    evidence,
+    evidence: evidence.filter(({ role }) => role === "membership"),
   });
   bus.send(nw.runtime, rnd);
   await bus.run();

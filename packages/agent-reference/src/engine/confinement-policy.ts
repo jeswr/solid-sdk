@@ -3,6 +3,7 @@ import { canonicalJson } from "../core/canonical.js";
 import { didWebUrl } from "../standins/did.js";
 import { WITHDRAW_ACCESS } from "../standins/pod-access.js";
 import type { ScenarioConfiguration } from "./matrix.js";
+import { patch } from "./patch-fixture.js";
 import type { DomainProfile, Scenario } from "./schema.js";
 
 const same = (a: unknown, b: unknown) => canonicalJson(a ?? null) === canonicalJson(b ?? null);
@@ -129,17 +130,23 @@ export function identityNameDifferences(
   return problems;
 }
 
-/** The ids of the statements that a scenario holds or issues, with the generated ones. */
+/** The id of the signed rating of an agent, which a rule in a mandate can name. */
+export const ratingId = ({ id }: Pick<Scenario, "id">, rating: { agent: string }): string =>
+  `urn:scenario:${id}:rating:${rating.agent}`;
+
+/** The ids of the statements that a scenario or a branch of it holds or issues. */
 function statementIds(scenario: Scenario): Set<unknown> {
-  const issued = [scenario.script, ...scenario.branches.map(({ change }) => change.script)]
-    .flatMap((script) => Object.values(script ?? {}))
-    .map(object)
-    .filter(({ type }) => type === "issue")
-    .map(({ value }) => object(value).id);
-  const held = scenario.statements.map(
-    ({ id, identifier }) => identifier ?? `urn:scenario:${scenario.id}:${id}`,
+  const worlds = [scenario, ...scenario.branches.map(({ change }) => patch(scenario, change))];
+  return new Set(
+    worlds.flatMap(({ statements, script, reputation }) => [
+      ...statements.map(({ id, identifier }) => identifier ?? `urn:scenario:${scenario.id}:${id}`),
+      ...script
+        .map(object)
+        .filter(({ type }) => type === "issue")
+        .map(({ value }) => object(value).id),
+      ...(reputation?.ratings ?? []).map((rating) => ratingId(scenario, rating)),
+    ]),
   );
-  return new Set([...held, ...issued]);
 }
 
 /** The ids of the statements that the world holds or issues and that the reference does not. */

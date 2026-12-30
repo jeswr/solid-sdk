@@ -4849,7 +4849,7 @@
       "reason": "within-mandate",
       "rule": {
         "id": "urn:awp:rule:c1d01ec0c2cc6ff0cb488dadedd8f391:send-decision",
-        "text": "North Bank's mandate lets the agent distribute https://w3id.org/jeswr/awp#op/mortgage-prequalification for Credit Assessment, on its own."
+        "text": "North Bank's mandate lets the agent distribute https://w3id.org/jeswr/awp#op/mortgage-prequalification for Credit Assessment with Sam, on its own."
       },
       "caption": "a statement: North Bank's mandate lets it go.",
       "gateRun": 3

@@ -71,10 +71,11 @@ import {
   subjectIs,
 } from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
-import { approvalPart } from "../wire/approval-release.js";
+import { approvalPart, intentEvidenceMatches } from "../wire/approval-release.js";
 import {
   inspectEvidenceEnvelope,
   inspectEvidenceJws,
+  isPaperJws,
   isProtocolPaper,
 } from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
@@ -2753,6 +2754,7 @@ export class OutboundGate {
         ...(scope.recipient ? { recipient: scope.recipient } : {}),
       },
       passesOn ? [] : [scope.target, scope.operation, ...(about ? [about] : [])],
+      intent,
       passesOn ? intent : undefined,
     )) {
       const { id, answer } = item;
@@ -3338,7 +3340,10 @@ export class OutboundGate {
     const termApproval = currentTerms
       ? {
           carried: new Set(
-            evidence.filter(isClaimEvidence).flatMap((item) => this.statementIds(item)),
+            evidence
+              .filter(isClaimEvidence)
+              .flatMap((item) => this.statementIds(item))
+              .filter((id) => id !== undefined),
           ),
           approved: (approvals && approvalState === "pass") || decision.basis === "owner-approval",
           asked: false,
@@ -4360,9 +4365,9 @@ export class OutboundGate {
     allowed: boolean,
   ): readonly EvidenceItem[] {
     return evidence.filter((item) => {
-      const supporting = isProtocolPaper(item);
+      const supporting = this.isPaper(item, opening);
       const ids = this.statementIds(item);
-      if (ids.length === 0 && !supporting) return false;
+      if (!supporting && (ids.length === 0 || ids.includes(undefined))) return false;
       const scope = IntentScopeNode.fromIntent(opening);
       return (ids.length > 0 ? ids : [undefined]).every((id) => {
         const { answer } = supporting
@@ -4402,7 +4407,13 @@ export class OutboundGate {
       : [(intent ?? opening)?.target ?? operation, operation, opening?.operation ?? operation];
     const conveyed: CarriedStatement[] = [];
     const action = decided ? intent : undefined;
-    for (const item of this.carriedStatements(message.evidence ?? [], scope, targets, action)) {
+    for (const item of this.carriedStatements(
+      message.evidence ?? [],
+      scope,
+      targets,
+      intent ?? opening,
+      action,
+    )) {
       const { id, answer, rule } = item;
       // Only a yes to the exact action that names this statement also covers the statement.
       const approved =
@@ -4461,16 +4472,18 @@ export class OutboundGate {
   /**
    * The statements in these items that the mandate decides about, each with its answer. The use
    * of a statement that only the principal can decide is left to the conditions of use check,
-   * which asks them. `action` is one that passes data on, which the action stage has decided.
+   * which asks them. `release` is the action that the items go with. `action` is the same one when
+   * it passes data on, which the action stage has decided.
    */
   private *carriedStatements(
     evidence: readonly EvidenceItem[],
     scope: ConveyanceScope,
     targets: readonly Iri[],
+    release: ActionIntent | undefined,
     action?: ActionIntent,
   ): IterableIterator<CarriedStatement> {
     for (const item of evidence) {
-      const supporting = isProtocolPaper(item);
+      const supporting = this.isPaper(item, release);
       const ids = this.statementIds(item);
       for (const id of ids.length > 0 ? ids : [undefined]) {
         let result = supporting
@@ -4531,21 +4544,30 @@ export class OutboundGate {
       : {};
   }
 
-  /** The identifiers of the statements in a carried item, or none when it cannot be read. */
-  private statementIds(item: EvidenceItem): readonly string[] {
+  /** Whether an item only shows who may act, or is the unsigned copy of this very action. */
+  private isPaper(item: EvidenceItem, action: ActionIntent | undefined): boolean {
+    if (item.format !== "awp-action-intent/0.1" || item.role === "credential")
+      return isProtocolPaper(item);
+    return !!action && intentEvidenceMatches(item.value, actionDigest(action));
+  }
+
+  /**
+   * The identifiers of the statements in a carried item, or none when it cannot be read. A signed
+   * claim without an identifier in a chain is there as `undefined`.
+   */
+  private statementIds(item: EvidenceItem): readonly (string | undefined)[] {
     try {
       const { format, value } = item;
-      const ids =
-        format === "origin-hosted"
-          ? [this.deps.gate.originHosted?.claim(value)?.string("id")]
-          : isClaimEvidence({ ...item, role: "credential" })
-            ? [unverifiedEvidenceClaim(item).id]
-            : value.startsWith("{") || value.startsWith("[")
-              ? inspectEvidenceEnvelope(value, format).credentials.map(
-                  (jws) => inspectEvidenceJws(jws).payload.id,
-                )
-              : [inspectEvidenceJws(value, format).payload.id];
-      return ids.filter((id): id is string => typeof id === "string");
+      const named = (id: unknown) => (typeof id === "string" ? [id] : []);
+      if (format === "origin-hosted")
+        return named(this.deps.gate.originHosted?.claim(value)?.string("id"));
+      if (isClaimEvidence({ ...item, role: "credential" }))
+        return named(unverifiedEvidenceClaim(item).id);
+      if (!/^[[{]/.test(value)) return named(inspectEvidenceJws(value, format).payload.id);
+      return inspectEvidenceEnvelope(value, format).credentials.flatMap((jws) => {
+        const id = named(inspectEvidenceJws(jws).payload.id);
+        return id.length > 0 || isPaperJws(jws) ? id : [undefined];
+      });
     } catch {
       return [];
     }
@@ -4560,12 +4582,17 @@ export class OutboundGate {
     if (fact) return this.principalDecidesUse(fact);
     if (!this.deps.identity.party || !isClaimEvidence({ ...item, role: "credential" }))
       return false;
+    return this.isOwnStatement(unverifiedEvidenceClaim(item));
+  }
+
+  /** Whether a statement that the agent has not admitted is one that only the principal decides. */
+  private isOwnStatement(claim: Record<string, unknown>): boolean {
     const configuration = activeConfiguration(this.deps.gate);
-    const claim = unverifiedEvidenceClaim(item);
     return profileVersion(configuration, "usage-control") === "0.2"
       ? this.isIssuer(claim)
       : configuration?.layers["usage-control"] === "human-approval" &&
           claim.terms === undefined &&
+          !!this.deps.identity.party &&
           claim.issuer === this.deps.identity.party;
   }
 
@@ -5396,6 +5423,7 @@ export class OutboundGate {
       const ids = this.statementIds(item);
       return ids.length
         ? ids.map((id) => {
+            if (id === undefined) return `a statement without a name (${digestOf(item.value)})`;
             const label = this.deps.memory.facts.get(id)?.label;
             return label ? `${label} (${id})` : id;
           })
@@ -5943,7 +5971,7 @@ export class OutboundGate {
           : unverifiedEvidenceClaim(evidence);
         const current =
           profileVersion(activeConfiguration(this.deps.gate), "usage-control") === "0.2";
-        const own = current && this.isIssuer(claim);
+        const own = this.isOwnStatement(claim);
         const fact = this.deps.memory.facts.get(String(claim.id ?? digestOf(claim)));
         if (fact?.digest && fact.digest !== digestOf(claim)) {
           this.verdict(

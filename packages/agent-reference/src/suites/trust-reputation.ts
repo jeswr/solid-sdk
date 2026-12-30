@@ -13,6 +13,7 @@ import { SuiteValuesNode } from "../model/suite-values.js";
 import { type Resolution, TrustResolver, type TrustResolverOptions } from "../trust/resolver.js";
 export const ratingSchema = z.strictObject({
   type: z.literal("AgentReputation"),
+  id: z.string().optional(),
   issuer: z.string(),
   subject: z.string(),
   actor: z.string(),
