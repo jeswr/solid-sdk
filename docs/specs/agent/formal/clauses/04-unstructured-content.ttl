@@ -79,7 +79,7 @@ c:UNS-5 a ans:Clause;
     dcterms:references c:CORE-IN-21, c:CORE-OUT-12, c:CORE-OUT-15, <https://w3id.org/jeswr/awp#kind/challenge>, reason:source-not-authoritative, reason:structured-form-required;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:ask-other-party, rule:support, rule:uncovered, rule:unstructured;
-    ans:proseOnlyBecause "The rules have the reply to the sender and the stop of an action that needs the claim. That the content came from an accepted source, which party to ask, and whether the mandate covers asking, are only in the text.".
+    ans:proseOnlyBecause "The rules have the reply to the sender, with the condition that the content came from an accepted source, and the stop of an action that needs the claim. For the outbound side, that the source is accepted, that the statement still fits, that this case comes before the general stop, and that asking the source is a separate action under the mandate, are only in the text.".
 
 c:UNS-6 a ans:Clause;
     ans:clauseId "UNS-6";
@@ -138,7 +138,7 @@ c:UNS-9a a ans:Clause;
     ans:text "The other side of the context rule. UNS-9 protects the principal's data. The\n  same reasoning protects the people the agent writes to. When the core's context for a task\n  holds content from a source that was not accepted, free text to another party MAY leave\n  without approval only if it was written in a context that never held that content\n  (UNS-7, UNS-10). Otherwise the disclosure check follows UNS-9. It gives `ask-principal`\n  with `context-not-clear` when the mandate allows step-up authorization, and the gate\n  shows the text to the approver the mandate authorizes, with the warning UNS-18 requires. An agent that has read a hostile\n  page must not be able to pass its links on in the principal's name unseen.";
     dcterms:references c:UNS-10, c:UNS-18, c:UNS-7, c:UNS-9, reason:context-not-clear;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:free-text-asked, rule:free-text-stopped, rule:step-up, rule:stop;
+    ans:formalisedBy rule:step-up, rule:stop, rule:tainted-text-asked, rule:tainted-text-stopped;
     ans:proseOnlyBecause "The rules have the hold for an approver and the stop. Which content a context held isn't in a trace.".
 
 c:UNS-10 a ans:Clause;
@@ -209,7 +209,7 @@ c:UNS-19 a ans:Clause;
     dcterms:references c:CORE-OUT-7;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:approval;
-    ans:proseOnlyBecause "The rule has an approval built from the action. That the gate builds the request, and doesn't use the core's description, needs the request that was shown.".
+    ans:proseOnlyBecause "The rule has an authorized approval bound to the exact action. That the gate builds the request the approver sees, and doesn't use the core's description, is only in the text.".
 
 c:UNS-14 a ans:Clause;
     ans:clauseId "UNS-14";

@@ -12,7 +12,7 @@
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
 
 table:limits a ans:SpecTable; rdfs:label "Limits where a configuration states none (MW-13a)"; ans:appliesUnder under:wire-limits;
-    rdfs:comment "A configuration that states a limit replaces the entry. A receiver may set a lower limit on messages from one key without that, and should not lower another. Limits for the messages of a joint computation are an open question.";
+    rdfs:comment "A configuration that states a limit replaces the entry. A receiver may set a lower limit on messages from one key without that, and should not lower another. No row applies to a message of a joint computation: its limits are an open question. The obligation of CORE-E-12 and the limits on attachments of MW-26 are separate from this table.";
     ans:rows ( limit:octets limit:depth limit:values limit:string-length limit:array-length limit:evidence-items
         limit:unnamed-nodes limit:lifetime limit:clock-allowance limit:messages-per-key ).
 limit:octets a ans:Limit; ans:atMost 65536; ans:refusedWith ( r:bounds-exceeded );

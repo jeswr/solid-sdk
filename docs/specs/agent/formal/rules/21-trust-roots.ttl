@@ -22,6 +22,7 @@ under:trust-roots a ans:Applicability; rdfs:label "Configurations that adopt Tru
 rule:resolution a ans:CheckRule; ans:appliesUnder under:trust-roots;
     rdfs:comment "What a check gives when it needs a resolution that did not establish its answer (TA-9, TA-10). The profile defines the order of routes and how conflicting answers are handled, and no order is given here between a denial and a conflict that stays unresolved. Current denials, withdrawals and unresolved conflicts take precedence over cached positive answers, also during an outage (TA-8). When an unavailable lookup still prevents a decision and no entry qualifies for reuse, rule:resolution-unavailable applies. The reason is recorded on the check that needed the resolution, and at the inbound gate the rules for items (rule:items) say whether replacement evidence is asked for.".
 rule:resolution-denied a ans:CheckRule; ans:appliesUnder under:trust-roots;
+    ans:noOrderWith rule:resolution-conflict;
     ans:givesVerdict v:fail;
     ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative; rdfs:comment "A denial, or a register answer whose status is not the accepted one." ],
         [ ans:givesVerdict v:fail; ans:verdictReason r:status-withdrawn; rdfs:comment "A delegation or a credential was withdrawn." ],

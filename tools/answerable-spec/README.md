@@ -66,12 +66,29 @@ code none of its clauses prints. It lists the codes that stand only in the text.
   for what is sent.
 - **Two rules at once.** `ans:givesWayTo` stands on the rule that is used only where none of the
   named ones holds. A comment in the other rule isn't enough. The part refuses a circle.
-- **No order.** `ans:noOrderWith` stands between two rules that can both hold, where no document says
-  which one counts.
+- **No order.** `ans:noOrderWith` stands between two rules that can both hold, on both of them,
+  where no document says which one counts.
 - **Review.** A rule with `vs:term_status "testing"` waits for its independent review. The part
-  refuses it in every graph but the rules and the clauses. Code that draws or exports a rule calls
-  `isTesting` from [`src/rules/testing.ts`](src/rules/testing.ts) and refuses it too.
+  [`drafts`](src/parts/drafts.ts) lets only clauses and other rules name it. Code that draws or
+  exports a rule has to refuse it too.
 - **Versions.** Every rule says with `ans:appliesUnder` which text, profile version or configuration
   it holds for, and the part refuses a rule that does not. `ans:coversVersion` and
   `ans:excludesVersion` name published versions, so that a tool can decide them against what a
   configuration selects. When neither decides, the answer is unknown, and never yes.
+
+## The proofs
+
+The part `lean` writes the decision rules and the published configurations as Lean data into
+`docs/specs/agent/formal/lean/Answerable/Generated/`. The statements and proofs beside that folder
+are written by hand. To check them, with Lean 4.33.0 on the path:
+
+```sh
+bash docs/specs/agent/formal/lean/check.sh
+```
+
+[`lean-toolchain.lock`](lean-toolchain.lock) installs that version from conda-forge on Linux. A
+proof is about the model of the specification under the assumptions that it names. It does not
+cover the cryptography or the running code.
+
+[`answerable-spec.yml`](../../.github/workflows/answerable-spec.yml) runs the check, the tests and
+the proofs on a pull request that changes anything they read.

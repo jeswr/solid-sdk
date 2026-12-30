@@ -55,6 +55,7 @@ rule:terms-of-item a ans:CheckRule; ans:appliesUnder under:usage-control-revised
     ans:givesWayTo rule:item-terms-unreadable, rule:deletion-duty-in-agreement;
     rdfs:comment "The ordinary case of an item whose terms give anything but permitted: the failure is recorded against the item with the reason the evaluation kept, and the item is withheld and stays out of memory. By itself this failure does not hold the message up. The message outcome follows rule:items in its stated order; use rule:uncovered only when the coverage case is reached (UC-4b, CORE-C-1b).".
 rule:item-terms-unreadable a ans:CheckRule; ans:appliesUnder under:usage-control-revised; vs:term_status "testing";
+    ans:noOrderWith rule:deletion-duty-in-agreement;
     ans:atCheck check:terms;
     ans:outcome o:refuse;
     ans:recordReason r:unsupported-term;
