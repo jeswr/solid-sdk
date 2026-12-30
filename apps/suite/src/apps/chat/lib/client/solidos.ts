@@ -1,8 +1,11 @@
 // AUTHORED-BY Claude Opus 5.5
-import { assertWithinPodScope } from "@jeswr/guarded-fetch";
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+import { assertWithinPodScope, refuseRedirects } from "@jeswr/guarded-fetch";
 import { createTypeIndex } from "@jeswr/pod-type-index";
 import { createPodClient, StorageError } from "@jeswr/storage-client";
-import { NS, roomContainer } from "../model";
+import { discoveryScopedFetch } from "@jeswr/storage-client/helpers";
+import { DataFactory, Store } from "n3";
+import { ChatNode, NS, RDF_TYPE, roomContainer } from "../model";
 
 /** The most SolidOS chats one discovery lists, so a crafted index cannot fan out without bound. */
 export const MAX_SOLIDOS_CHATS = 50;
@@ -32,7 +35,8 @@ export function solidOsRoom(storage: string, location: string): string | undefin
  * Chats SolidOS registered in the owner's type indexes (private and public), as room folders in
  * this pod, at most `MAX_SOLIDOS_CHATS`, de-duplicated, in index order. Read-only: nothing is
  * registered or written. A profile outside this storage has no index Chat can use: none.
- * `fetch` must be the pod-scoped transport that refuses redirects.
+ * Use the session transport. A pod under a path may advertise its storage description
+ * at the origin. Confine every subsequent request to the pod.
  */
 export async function findSolidOsChats(
   fetch: typeof globalThis.fetch,
@@ -40,14 +44,38 @@ export async function findSolidOsChats(
   webId: string,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const client = await createPodClient({ fetch, storage, ...(signal ? { signal } : {}) });
+  const scoped = discoveryScopedFetch(storage, refuseRedirects(fetch));
+  const client = await createPodClient({
+    fetch: scoped.fetch,
+    storage,
+    ...(signal ? { signal } : {}),
+  }).finally(scoped.confine);
   let locations: string[];
   try {
     const index = createTypeIndex({
-      storage: client.storage,
+      storage: {
+        ...client.storage,
+        // solid-ui 5.1.0 login/login.ts:251–252 writes just instance and forClass.
+        // Supply a missing type only in this reader's copy. The usual index rules
+        // still check the source, scope and location, and Chat checks the actual room.
+        async readRdf(url, options) {
+          const doc = await client.storage.readRdf(url, options);
+          const dataset = new Store([...doc.dataset]);
+          for (const { subject } of doc.dataset.match(
+            null,
+            DataFactory.namedNode(`${NS.SOLID}forClass`),
+            DataFactory.namedNode(LONG_CHAT),
+            DataFactory.defaultGraph(),
+          )) {
+            if (!dataset.match(subject, DataFactory.namedNode(RDF_TYPE)).size)
+              new ChatNode(subject, dataset, DataFactory).types.add(`${NS.SOLID}TypeRegistration`);
+          }
+          return { ...doc, dataset };
+        },
+      },
       features: client.features,
       profile: webId,
-      fetch,
+      fetch: scoped.fetch,
     });
     locations = await index.find(LONG_CHAT, signal ? { signal } : undefined);
   } catch (error) {

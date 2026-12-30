@@ -130,3 +130,58 @@ it("maps only an in-pod index.ttl#this to its room folder", () => {
   expect(solidOsRoom(ROOT, "https://evil.example/c/index.ttl#this")).toBeUndefined();
   expect(solidOsRoom(ROOT, `${ROOT}a/../b/index.ttl#this`)).toBe(`${ROOT}b/`);
 });
+
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+// Captured in mashlib 3.1.2 (chat-pane 4.1.0, solid-ui 5.1.0) on CSS 7.
+// Settings > private link adds no rdf:type to the registration.
+it("reads the private link SolidOS actually saves, without adding a type on the pod", async () => {
+  const index = `@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+
+<> a solid:TypeIndex, solid:UnlistedDocument.
+<#id1798672589743> solid:instance <../Orchard/index.ttl#this>;
+    solid:forClass <http://www.w3.org/ns/pim/meeting#LongChat>.
+`;
+  const pod = await seed(typeIndex(), index);
+  const orchard = `${ROOT}Orchard/`;
+  await pod.fetch(roomIndex(orchard), {
+    method: "PUT",
+    headers: turtle,
+    body: LONG_CHAT_INDEX("Orchard"),
+  });
+  expect((await new ChatClient(pod.fetch, ROOT, ALICE).solidOsChats()).map((r) => r.url)).toEqual([
+    orchard,
+  ]);
+  expect(await (await pod.fetch(`${ROOT}settings/privateTypeIndex.ttl`)).text()).toBe(index);
+});
+
+it("can discover a pod under a path and confines all subsequent reads to it", async () => {
+  const root = "https://css.example/alice/";
+  const me = `${root}profile/card#me`;
+  const pod = createDemoPod({ root });
+  const chat = `${root}Orchard/`;
+  const put = (url: string, body: string) =>
+    pod.fetch(root + url, { method: "PUT", headers: turtle, body });
+  await put(
+    "profile/card",
+    `<#me> <http://www.w3.org/ns/pim/space#preferencesFile> <../settings/prefs.ttl>.`,
+  );
+  await put(
+    "settings/prefs.ttl",
+    `<${me}> <http://www.w3.org/ns/solid/terms#privateTypeIndex> <private.ttl>, </bob/index.ttl>.`,
+  );
+  await put(
+    "settings/private.ttl",
+    typeIndex(
+      registration("typed", "instance", `${roomIndex(chat)}#this`),
+      `<#other> solid:forClass mee:LongChat; solid:instance </bob/secret/index.ttl#this>.`,
+    ),
+  );
+  await put("Orchard/index.ttl", LONG_CHAT_INDEX("Orchard"));
+  const outside: string[] = [];
+  const fetch: typeof pod.fetch = async (input, init) => {
+    if (!String(input).startsWith(root)) outside.push(String(input));
+    return pod.fetch(input, init);
+  };
+  expect((await new ChatClient(fetch, root, me).solidOsChats()).map((r) => r.url)).toEqual([chat]);
+  expect(outside).toEqual(["https://css.example/.well-known/solid"]);
+});

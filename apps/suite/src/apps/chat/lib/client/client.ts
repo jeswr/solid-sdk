@@ -3,6 +3,7 @@
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Claude Fable 5.2
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 
 import { RdfFetchError } from "@jeswr/fetch-rdf";
 import {
@@ -655,8 +656,7 @@ export class ChatClient {
    * that cannot be read is left out rather than failing the list.
    */
   async solidOsChats({ signal }: { signal?: AbortSignal | undefined } = {}): Promise<Room[]> {
-    const fetch = abortableFetch(this.fetch, signal);
-    const urls = await findSolidOsChats(fetch, this.storageUrl, this.webId, signal);
+    const urls = await findSolidOsChats(this.sessionFetch, this.storageUrl, this.webId, signal);
     const rooms = await mapConcurrent(
       urls,
       (url) => this.room(url, { signal }).catch(() => undefined),
