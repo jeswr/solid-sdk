@@ -1645,18 +1645,39 @@ describe("a claim inside another carried item", () => {
     return { result, failed };
   };
 
+  const copyOf = (action: ActionIntent): EvidenceItem => ({
+    role: "authorisation",
+    format: "awp-action-intent/0.1",
+    value: JSON.stringify(action),
+  });
+
   it("needs a rule for a claim in the copy of the action, as it does elsewhere", async () => {
-    const copy = (action: ActionIntent): EvidenceItem => ({
-      role: "authorisation",
-      format: "awp-action-intent/0.1",
-      value: JSON.stringify(action),
-    });
     const plain = intent({ amount: 10 });
-    expect(verdicts(copy(plain), plain).failed).toEqual([]);
+    expect(verdicts(copyOf(plain), plain).failed).toEqual([]);
     const holding = intent({ note: await claim("urn:test:hidden") });
-    const { result, failed } = verdicts(copy(holding), holding);
+    const { result, failed } = verdicts(copyOf(holding), holding);
     expect(result).toMatchObject({ outcome: "stop", reason: "not-authorised" });
     expect(failed).toHaveLength(1);
+  });
+
+  it.each([
+    ["inside a selective disclosure", (jws: string) => JSON.stringify({ credential: jws })],
+    ["with a tail", (jws: string) => `${jws}~disclosed~`],
+    ["right after other text", (jws: string) => `proof${jws}`],
+    ["written with escapes", (jws: string) => `{"credential":"\\u0065${jws.slice(1)}"}`],
+    ["that can't be read", (jws: string) => `${jws.split(".")[0]}.x.y`],
+  ])("finds a signed claim %s in the copy of the action", async (_, hide) => {
+    const value = hide(await claim("urn:test:hidden"));
+    const item = { role: "credential", format: "selective-disclosure+jws", value };
+    const holding = intent({ items: [item] });
+    const { result, failed } = verdicts(copyOf(holding), holding);
+    expect(result).toMatchObject({ outcome: "stop", reason: "not-authorised" });
+    expect(failed).toHaveLength(1);
+  });
+
+  it("takes an ordinary text with dots for no signed claim", () => {
+    const plain = intent({ version: "1.2.3", host: "www.example.org", text: "One.two.three" });
+    expect(verdicts(copyOf(plain), plain).failed).toEqual([]);
   });
 
   it("takes no rule about the operation for a claim in a chain that has no name", async () => {
@@ -1687,7 +1708,11 @@ describe("a statement only the principal can decide on", () => {
   const check = (
     claims: readonly Claim[],
     change: (memory: GateMemory) => void = () => undefined,
-    { note = {}, ...opts }: { note?: object; budgetExceeded?: boolean; approved?: true } = {},
+    {
+      note = {},
+      format,
+      ...opts
+    }: { note?: object; format?: string; budgetExceeded?: boolean; approved?: true } = {},
   ) => {
     const { gate, memory, recorder } = fixture(true, PURPOSE, {
       configuration: {
@@ -1708,9 +1733,9 @@ describe("a statement only the principal can decide on", () => {
     const message = {
       ...receipt(),
       body: { ...(receipt().body as object), observed: note },
-      evidence: claims.map((claim) => ({
+      evidence: claims.map((claim, index) => ({
         role: "credential",
-        format: "jws-compact",
+        format: (index > 0 && format) || "jws-compact",
         value: `header.${Buffer.from(JSON.stringify(claim)).toString("base64url")}.signature`,
       })),
     } as unknown as AnyMessage;
@@ -1756,6 +1781,14 @@ describe("a statement only the principal can decide on", () => {
     const { result, asked } = check([own(1)], change, { approved: true });
     expect(result).toMatchObject({ outcome: "go" });
     expect(asked).toEqual([]);
+  });
+
+  it("still judges another item that has the name of one that may go", () => {
+    const change = (memory: GateMemory) => {
+      memory.facts.delete(own(1).id);
+    };
+    const { result } = check([own(1), own(1)], change, { approved: true, format: "other+jws" });
+    expect(result).toMatchObject({ outcome: "stop", reason: "excessive-scope" });
   });
 
   it("asks one question that also covers a text", () => {

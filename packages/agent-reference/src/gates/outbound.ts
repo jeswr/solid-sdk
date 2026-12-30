@@ -77,6 +77,7 @@ import {
   inspectEvidenceJws,
   isPaperJws,
   isProtocolPaper,
+  signedObjectsIn,
 } from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
@@ -4557,7 +4558,7 @@ export class OutboundGate {
       return (
         !!action &&
         intentEvidenceMatches(item.value, actionDigest(action)) &&
-        inspectEvidenceEnvelope(item.value, item.format).credentials.every(isPaperJws)
+        signedObjectsIn(item.value).every(isPaperJws)
       );
     } catch {
       return false;
@@ -4566,12 +4567,21 @@ export class OutboundGate {
 
   /**
    * The identifiers of the statements in a carried item, or none when it cannot be read. A signed
-   * claim without an identifier in a chain is there as `undefined`.
+   * claim without an identifier in a chain or in the copy of an action is there as `undefined`.
    */
   private statementIds(item: EvidenceItem): readonly (string | undefined)[] {
     try {
       const { format, value } = item;
       const named = (id: unknown) => (typeof id === "string" ? [id] : []);
+      if (format === "awp-action-intent/0.1")
+        return signedObjectsIn(value).flatMap((jws) => {
+          try {
+            const id = named(inspectEvidenceJws(jws).payload.id);
+            return id.length > 0 || isPaperJws(jws) ? id : [undefined];
+          } catch {
+            return [undefined];
+          }
+        });
       if (format === "origin-hosted")
         return named(this.deps.gate.originHosted?.claim(value)?.string("id"));
       if (isClaimEvidence({ ...item, role: "credential" }))
@@ -5383,7 +5393,7 @@ export class OutboundGate {
     // the message was checked, because one that may not go stops it (CORE-C-3a).
     const undecided = new Map<string, string>();
     /** The principal's own statements that are not in memory, and that may go. */
-    const cleared = new Set<string>();
+    const cleared = new Set<EvidenceItem>();
     let askReason: "approval-required" | "context-not-clear" | undefined;
     // Checked before every question: no approval can raise this budget (CORE-C-3a).
     const stopOverBudget = () =>
@@ -6225,7 +6235,7 @@ export class OutboundGate {
               release.prohibited ? prohibitionPriority : termsPriority(blocked),
             );
             if (release.prohibited) break;
-          } else if (!fact) cleared.add(carried.id);
+          } else if (!fact) cleared.add(evidence);
         }
         if (!current && stopForAttachedProhibition()) break;
       } catch {
@@ -6580,7 +6590,8 @@ export class OutboundGate {
         ? []
         : this.principalDataIn(message);
     const ids = (message.evidence ?? [])
-      .filter((e) => e.role === "credential")
+      // What may go was found necessary above, with its verdict.
+      .filter((e) => e.role === "credential" && !cleared.has(e))
       .map((e) => {
         try {
           if (e.format === "origin-hosted")
@@ -6591,8 +6602,8 @@ export class OutboundGate {
           return "unknown";
         }
       })
-      // What the principal has to decide, or may go, was found necessary above, with its verdict.
-      .filter((id) => !undecided.has(id) && !cleared.has(id));
+      // So was what the principal has to decide.
+      .filter((id) => !undecided.has(id));
     const settled = undecided.size + cleared.size > 0;
     if (!opts.intent && carried.length > 0 && (ids.length > 0 || !settled)) {
       const items = ids.map((id) => this.deps.memory.facts.get(id));

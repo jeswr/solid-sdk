@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 import { expect, it } from "vitest";
-import { confinementDifferences } from "../src/engine/confinement.js";
+import { addedRules, confinementDifferences } from "../src/engine/confinement.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 
@@ -11,8 +11,9 @@ it("uses a signed score as a minimum and never as a replacement for registration
   entry.world.branches = scenario.branches
     .filter((branch) => branch.onlyUnder === entry.id)
     .filter((b) => b.id === "high-score-not-registered");
+  const rules = addedRules(scenario, entry);
   const paths = await runScenario(profile, scenario, { configuration: entry.id });
-  expect(confinementDifferences(baseline, paths[0]!.trace!, "trust")).toEqual([]);
+  expect(confinementDifferences(baseline, paths[0]!.trace!, "trust", rules)).toEqual([]);
   expect(
     paths[0]!.trace!.events.some((e) => e.packet?.jsonld?.includes("agent-reputation+jws")),
   ).toBe(true);

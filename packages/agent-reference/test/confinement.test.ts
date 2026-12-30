@@ -6,6 +6,7 @@ import { readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
 import { expect, it } from "vitest";
+import { canonicalJson } from "../src/core/canonical.js";
 import {
   addedSegmentDifferences,
   confinementDifferences,
@@ -76,12 +77,19 @@ it("lets a configuration's own rule pass its own statement on, and nothing else"
   const last = event(9, "data-terms", "pass");
   const before = trace(nothing, last);
   const own = event(1, "mandate", "pass", "urn:rule:own");
-  expect(confinementDifferences(before, trace(own, last), "trust")).toEqual([]);
-  expect(confinementDifferences(before, trace(own, { ...own, seq: 2 }, last), "trust")).toEqual([]);
+  const added = new Set([canonicalJson(["seller", "urn:rule:own"])]);
+  const compare = (after: TraceFile, rules?: ReadonlySet<string>) =>
+    confinementDifferences(before, after, "trust", rules);
+  expect(compare(trace(own, last), added)).toEqual([]);
+  expect(compare(trace(own, { ...own, seq: 2 }, last), added)).toEqual([]);
+  // A rule that the baseline has counts, also when it never applied there or is another agent's.
+  expect(compare(trace(own, last))).not.toEqual([]);
+  const others = new Set([canonicalJson(["buyer", "urn:rule:own"])]);
+  expect(compare(trace(own, last), others)).not.toEqual([]);
   const failed = event(1, "mandate", "fail", "urn:rule:own");
-  expect(confinementDifferences(before, trace(failed, last), "trust")).not.toEqual([]);
+  expect(compare(trace(failed, last), added)).not.toEqual([]);
   const shared = trace(event(1, "mandate", "pass", "urn:rule:shared"), last);
-  expect(confinementDifferences(shared, trace(own, last), "trust")).not.toEqual([]);
+  expect(confinementDifferences(shared, trace(own, last), "trust", added)).not.toEqual([]);
 });
 
 it("refuses a transport configuration that adds a step, inside an added segment or not", async () => {

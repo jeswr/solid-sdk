@@ -10,6 +10,7 @@ import { readdirSync } from "fs";
 import { join } from "path";
 import { expect } from "vitest";
 import {
+  addedRules,
   addedSegmentDifferences,
   confinementDifferences,
   patchDifferences,
@@ -96,7 +97,12 @@ export async function confineCells(
       const reference = prerequisite ? await main(prerequisite) : baseline;
       if (!reference) throw new Error(`${entry.id}: the prerequisite must run`);
       const layer = Object.keys(entry.change)[0] as LayerId;
-      const differences = confinementDifferences(reference, trace, layer);
+      const differences = confinementDifferences(
+        reference,
+        trace,
+        layer,
+        addedRules(scenario, entry),
+      );
       expect(differences, `${scenario.title}, ${layer}:\n${differences.join("\n")}`).toEqual([]);
       const added = addedSegmentDifferences(trace, entry, matrixWorld(scenario, entry).parties);
       expect(added, `${scenario.title}, ${entry.id} (C2, C5):\n${added.join("\n")}`).toEqual([]);

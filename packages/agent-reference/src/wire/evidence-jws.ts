@@ -87,6 +87,58 @@ export function inspectEvidenceEnvelope(
   return { payload: payload as JsonObject | import("../core/types.js").Json[], credentials };
 }
 
+/** Whether a text begins as the encoding of a JSON object, as the header of a signed one does. */
+function beginsObject(part: string): boolean {
+  const start = Buffer.from(part.slice(0, 96), "base64url").toString("latin1");
+  return (
+    /^(\xef\xbb\xbf)?\s*\{\s*["}]/.test(start) ||
+    // So much white space that the rest decides.
+    (start.length === 72 && /^(\xef\xbb\xbf)?\s*\{?\s*$/.test(start))
+  );
+}
+
+/**
+ * Every signed object in compact form that occurs in a JSON text: also inside a longer string, a
+ * name, or a string that holds JSON itself. The caller reads each one, and one that cannot be read
+ * is still there. Text such as `1.2.3` has no header, so it is none.
+ */
+export function signedObjectsIn(json: string): readonly string[] {
+  const found = new Set<string>();
+  const search = (text: string) => {
+    for (const [run] of text.matchAll(/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){2,}/g)) {
+      const parts = run.split(".");
+      for (const [index, part] of parts.slice(0, -2).entries()) {
+        // Other text can stand right before the header.
+        for (let from = 0; from < part.length; from++)
+          if (beginsObject(part.slice(from, from + 96))) {
+            found.add([part.slice(from), parts[index + 1], parts[index + 2]].join("."));
+            break;
+          }
+      }
+    }
+  };
+  const walk = (value: unknown): void => {
+    if (typeof value === "string") {
+      search(value);
+      if (!/^\s*[[{"]/.test(value)) return;
+      let inner: unknown;
+      try {
+        inner = parseBoundedJson(value);
+      } catch {
+        return;
+      }
+      walk(inner);
+    } else if (Array.isArray(value)) for (const child of value) walk(child);
+    else if (value && typeof value === "object")
+      for (const [name, child] of Object.entries(value)) {
+        search(name);
+        walk(child);
+      }
+  };
+  walk(parseBoundedJson(json));
+  return [...found];
+}
+
 /** Signed objects that show who acts for whom, or who allowed what, and that state no claim. */
 const PAPER_TYPES: ReadonlySet<unknown> = new Set([
   "awp-mandate+jws",

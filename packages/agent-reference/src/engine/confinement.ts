@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 
-import { canonicalJson } from "../core/canonical.js";
+import { canonicalJson, digestOf } from "../core/canonical.js";
 import { NOT_APPLICABLE } from "../gates/common.js";
 import { LAYER_FEEDS } from "../suites/feeds.js";
 import type { LayerId } from "../suites/registry.js";
@@ -34,14 +34,30 @@ type Entry = Scenario["configurations"][number];
 /** Brief 31 C1/C4: what a configuration adds is judged separately, never against the baseline. */
 const ownEvents = (trace: TraceFile) => trace.events.filter((event) => !event.addedBy);
 
+const ruleKey = (agent: string, rule: string) => canonicalJson([agent, rule]);
+
+/** The rules that a configuration adds to the mandates, by the agent's name in a trace. */
+export function addedRules(scenario: Scenario, entry: Entry): ReadonlySet<string> {
+  const rules = ({ mandates, parties }: Scenario) =>
+    mandates.flatMap(({ agent, autonomous, withApproval }) => {
+      const name = parties.find(({ id }) => id === agent)?.traceId ?? agent;
+      return [...autonomous, ...withApproval].map((rule) =>
+        ruleKey(name, typeof rule.id === "string" ? rule.id : digestOf(rule)),
+      );
+    });
+  const known = new Set(rules(matrixReferenceWorld(scenario, entry)));
+  return new Set(rules(matrixWorld(scenario, entry)).filter((key) => !known.has(key)));
+}
+
 /** Filtering only fed checks lets those checks gain or lose verdicts without hiding other shifts. */
 export function confinementDifferences(
   baseline: TraceFile,
   alternative: TraceFile,
   layer: LayerId,
+  /** The rules that the configuration adds, from `addedRules`. Without them nothing is forgiven. */
+  added: ReadonlySet<string> = new Set(),
 ): string[] {
   const fed = LAYER_FEEDS[layer];
-  const baselineRules = new Set(baseline.events.flatMap(({ rule }) => rule?.id ?? []));
   // A rule may be added only for a statement that the configuration adds (patchDifferences), so
   // letting that statement go is part of the addition. Any other verdict of the rule still counts.
   // A message that carried nothing before had one `not-applicable` in the place of these verdicts.
@@ -49,7 +65,7 @@ export function confinementDifferences(
     event.check === "mandate" &&
     event.verdict === "pass" &&
     event.rule !== undefined &&
-    !baselineRules.has(event.rule.id);
+    added.has(ruleKey(event.agent, event.rule.id));
   const rows = (trace: TraceFile) => {
     // Protocol exchanges add ordinary message admissions within the paid segment.
     // Outside that segment every unfed check must remain in exactly the same order.
