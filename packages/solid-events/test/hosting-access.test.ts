@@ -680,7 +680,9 @@ describe.each(models)("%s helper rights", (model) => {
     pod.put(request, "x".repeat(2 * 1024 * 1024), "application/octet-stream");
     await expect(access.checkRetired(idA)).rejects.toThrow();
     pod.reset();
-    pod.hooks.before = ({ url, method }) => {
+    pod.hooks.before = ({ url, method, headers }) => {
+      if (url === request && method === "HEAD" && pod.get(request).body && headers.get("accept") !== "*/*")
+        return new Response(null, { status: 406 });
       if (url === request && method === "GET" && pod.get(request).body)
         throw new Error("Read untrusted request");
     };

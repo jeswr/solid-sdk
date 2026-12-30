@@ -371,7 +371,9 @@ function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof glob
     const reading = method === "HEAD" || method === "GET";
     if (!reading || !above.has(url)) requireAccess(assertWithinPodScope(storageRoot, url) === url);
     const headers = new Headers(init.headers);
-    headers.set("accept", "text/turtle");
+    // The sole untrusted writer may have replaced the request's media type.
+    // Its HEAD must still return the actual version for conditional clearing.
+    headers.set("accept", method === "HEAD" && url.endsWith("/request.ttl") ? "*/*" : "text/turtle");
     const timeout = AbortSignal.timeout(15_000);
     const response = await send(url, {
       ...init,
