@@ -84,7 +84,7 @@ c:CM-7 a ans:Clause;
     ans:text "Change and withdrawal. How an offer is withdrawn before acceptance, how an\n  agreement is changed or ended afterwards, and how that is recorded. Any cooling-off right\n  the law gives is stated in the terms.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:AgreementEndedShape, rule:pending-step-at-resolution, awp:AgreementChangeShape, awp:OfferWithdrawnRecordShape;
-    ans:proseOnlyBecause "The rule covers a step that waited for a change, under version 0.2 of signed-offer-acceptance only. The shapes give the records of a withdrawal, a change and an end. When each takes effect is defined by the profile, and a cooling-off right is part of the terms.".
+    ans:proseOnlyBecause "The rule covers a step that waits for a change and its evaluation after resolution under signed-offer-acceptance 0.2. The shapes describe withdrawal, change and end records. The profile prose governs valid withdrawal and crossing, replacement-target validation for the two parties, and when a change or end takes effect. Cooling-off rights are in the terms.".
 
 c:CM-8 a ans:Clause;
     ans:clauseId "CM-8";
@@ -94,7 +94,7 @@ c:CM-8 a ans:Clause;
     ans:text "Performance. How steps taken under the agreement refer to it, and how completion\n  is acknowledged.";
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy awp:ReceiptBodyShape;
-    ans:proseOnlyBecause "The shape gives the form of an acknowledgement. The reference from a step to its agreement is defined by the profile.".
+    ans:proseOnlyBecause "The shape describes the acknowledgement. The profile prose governs the reference from a step to its agreement. It also governs the durable state read before every step and the refusal of an impermissible declared purpose under signed-offer-acceptance 0.2. The linked payment rules under CM-10 cover the agreement check for payment orders.".
 
 c:CM-9 a ans:Clause;
     ans:clauseId "CM-9";
@@ -168,4 +168,4 @@ c:CM-15 a ans:Clause;
     dcterms:references c:CM-13, reason:receipt-mismatch, reason:source-not-authoritative;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:payment-receipt, rule:payment-transfer-source, awp:PaymentReceiptShape;
-    ans:proseOnlyBecause "The shape covers a confirmation signed by a provider. The two parts of a receipt are defined by each settlement profile, and when the second is final is not in the graph.".
+    ans:proseOnlyBecause "The shape describes a provider confirmation. The inbound checks establish its source. The linked rules cover matching, transfer evidence and completion. Each two-part settlement profile defines its fields and the finality test in prose.".

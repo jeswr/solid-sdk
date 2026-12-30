@@ -81,7 +81,7 @@ c:AU-7 a ans:Clause;
     dcterms:references c:CORE-S-1;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:mandate-status, awp:MandateStatusAnswerRecordShape;
-    ans:proseOnlyBecause "The graph has the verdicts on a status and the fields of a recorded answer. How a mandate is suspended or withdrawn is left to the profile.".
+    ans:proseOnlyBecause "The linked rule and shape cover status freshness, verdicts and recorded answer fields. The signed profile's fetch and signing-key rules, its refusal when the status key is the agent's key, and its choice of which mandate governs a later message remain in the profile prose.".
 
 c:AU-7a a ans:Clause;
     ans:clauseId "AU-7a";
