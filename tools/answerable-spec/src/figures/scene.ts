@@ -22,7 +22,6 @@ import {
   circle,
   icon,
   type LineKind,
-  n,
   paper,
   rect,
   seal,
