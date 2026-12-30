@@ -369,7 +369,7 @@ export class Adapter {
         const following: Following | undefined = options.runtime.holdsForAgreement
           ? { exchanging: [...new Set([...(status.exchanging ?? []), "interrupted"])] }
           : undefined;
-        const { conversation } = status;
+        const conversation = (following && this.conversationOf([], held)) ?? status.conversation;
         if (held && from !== undefined)
           this.saveStatus(
             conversation,
@@ -1256,6 +1256,18 @@ export class Adapter {
       );
       return held.length > 0 || under02 ? [...outbound.map(({ id }) => id), ...held] : [];
     };
+    /** What the engine has not saved can be lost, so the outcome is open until it is. */
+    const unsaved = (conversation = id) =>
+      holds && !this.committed()?.settled
+        ? this.saveStatus(
+            conversation,
+            { id, outcome: "unknown", reason: "interrupted" },
+            undefined,
+            undefined,
+            heldFrom,
+            { exchanging: ["interrupted"] },
+          )
+        : undefined;
     let step: StepResult;
     try {
       step = await this.collect(kept, () =>
@@ -1265,6 +1277,8 @@ export class Adapter {
         }),
       );
     } catch {
+      const open = unsaved();
+      if (open) return open;
       const left = made();
       if (left.length === 0) return this.failed(id, id, before, heldFrom);
       const following = { members: this.withMembers([], left), exchanging: ["interrupted"] };
@@ -1281,6 +1295,8 @@ export class Adapter {
       );
     }
     const conversation = step.conversation ?? id;
+    const open = unsaved(conversation);
+    if (open) return open;
     const members = this.withMembers([], made(step)).map((member) => this.standing(member));
     // Persist the proposal-to-action association before any request is published.
     const questions = this.held(before, step);

@@ -1217,7 +1217,12 @@ export class AgentRuntime {
   private queue: Promise<void> = Promise.resolve();
   private readonly inside = new AsyncLocalStorage<true>();
   /** Where {@link collectKept} notes what the turns of one caller keep. */
-  private readonly keepers = new AsyncLocalStorage<Set<Iri>>();
+  private readonly keepers = new AsyncLocalStorage<readonly Set<Iri>[]>();
+  /** The present turn's sets for that, and what was kept when it began. */
+  private keeping?: {
+    readonly ids: readonly Set<Iri>[];
+    readonly before: ReadonlyMap<Iri, boolean>;
+  };
   /** Provider sends from this process that timed out but have not settled (not cancelled). */
   private readonly inFlight = new Set<Iri>();
   private closed = false;
@@ -2816,12 +2821,10 @@ export class AgentRuntime {
         this.outboundRoots?.clear();
         this.turnActive = true;
         const outboxBefore = new Set(Object.keys(this.state.outbox));
-        const keeper = this.keepers.getStore();
-        const keptBefore = new Set(keeper && this.keptMessages());
+        const ids = this.keepers.getStore();
+        this.keeping = ids && { ids, before: this.keptMessages() };
         return fn()
           .finally(() => {
-            for (const id of keeper ? this.keptMessages() : [])
-              if (!keptBefore.has(id)) keeper?.add(id);
             this.statusAnswers?.endTurn();
             this.currentApprovalActors = undefined;
             this.turnActive = false;
@@ -2857,6 +2860,7 @@ export class AgentRuntime {
             // Even a rejected or thrown step can have observed the end of a saved path.
             if (!this.closed && !this.snapshotNotSynced && this.inbound.roots?.hasUnsavedEnds)
               this.saveRootPathEnds();
+            this.keeping = undefined;
           });
       });
     const result = this.queue.then(run, run);
@@ -2871,19 +2875,36 @@ export class AgentRuntime {
 
   /**
    * Do this work, and add to `ids` each message that its own calls keep: for its agreement, for a
-   * binding or for a question. What other callers do meanwhile is not added.
+   * binding or for a question. A message counts once it is saved. What other callers do meanwhile
+   * is not added. Work inside this work counts for both.
    */
   collectKept<T>(ids: Set<Iri>, work: () => Promise<T>): Promise<T> {
-    return this.keepers.run(ids, work);
+    return this.keepers.run([...(this.keepers.getStore() ?? []), ids], work);
   }
 
-  private keptMessages(): Iri[] {
-    return [
-      ...Object.keys(this.state.domain).flatMap(
-        (key) => /^_agreement(?:Wait|Due):(.*)$/s.exec(key)?.[1] ?? [],
-      ),
-      ...this.pendingApprovals().flatMap(({ message }) => message ?? []),
-    ];
+  /** The messages that this state keeps, and whether a question to the principal holds them. */
+  private keptMessages(state = this.state): Map<Iri, boolean> {
+    const kept = new Map<Iri, boolean>();
+    for (const { continuation, conversation } of Object.values(state.pending)) {
+      const { type, message } = continuation as { type?: string; message?: { id: Iri } };
+      if (type === "release-message" && message && this.commitments02(conversation))
+        kept.set(message.id, true);
+    }
+    for (const key of Object.keys(state.domain)) {
+      const id = /^_agreement(?:Wait|Due):(.*)$/s.exec(key)?.[1];
+      if (id) kept.set(id, false);
+    }
+    return kept;
+  }
+
+  /** Note what the present turn keeps, now that it is saved. */
+  private noteKept(state: RuntimeState): void {
+    if (!this.keeping) return;
+    const { ids, before } = this.keeping;
+    // An answered question lets its message go on. That an agreement took effect is not counted,
+    // because it also releases the messages of other callers.
+    for (const [id, held] of this.keptMessages(state))
+      if (!before.has(id) || (before.get(id) && !held)) for (const set of ids) set.add(id);
   }
 
   private now(): string {
@@ -8142,7 +8163,13 @@ export class AgentRuntime {
       )
         throw new Error("No such conversation in this agent's record");
       this.dropQuestions(reason, conversation);
-      const { phase } = known ? this.apply(known, { type: "expire", at: this.now() }) : {};
+      const closing = {
+        type: "expire" as const,
+        at: this.now(),
+        // The record of the close says why an offer ends that never left.
+        ...(this.commitments02(conversation) && { reason: "closed-locally" }),
+      };
+      const { phase } = known ? this.apply(known, closing) : {};
       this.record({
         type: "closed-locally",
         conversation,
@@ -9980,6 +10007,7 @@ export class AgentRuntime {
       // What a host asks after each step. Without agreement rules 0.2, nothing waits or is owed.
       "agreementMessages",
       "answeredMessage",
+      "collectKept",
       "holdsForAgreementUnder",
       "messageProgress",
       "owedCommitments",
@@ -19182,7 +19210,12 @@ export class AgentRuntime {
     const deadline = messageDeadline(message);
     const offerEnd = this.offerEnd(entry, message);
     if (offerEnd === "not-open") return { sendRefusal: OFFER_NOT_OPEN };
-    if (offerEnd) return { sendRefusal: ["expired", offerEnd.detail], agreement: offerEnd };
+    // Only the one that finds the mark records why the offer ends.
+    if (offerEnd)
+      return {
+        sendRefusal: ["expired", offerEnd.detail],
+        ...(released && { agreement: offerEnd }),
+      };
     if (!instantBefore(at, deadline) && !this.repeatedCommitment(message)) {
       const detail = `message expired at ${deadline}`;
       // The gate had released this message, so its record also says why it does not go.
@@ -20013,6 +20046,10 @@ export class AgentRuntime {
     await this.statusAnswers?.readEntries([entry]);
     const interrupted = this.stoppedTransmission(req, entry);
     if (interrupted) return interrupted;
+    // Without its mark, the record says already why the offer ended.
+    const ended = this.offerEnd(entry, message);
+    if (ended)
+      return this.endDue(message, ended, !!this.state.domain[`_agreementDue:${req.messageId}`]);
     const refusal = this.dispatchRefusal(entry, message);
     if (refusal) {
       if (
@@ -20168,6 +20205,8 @@ export class AgentRuntime {
     if (this.hasCommitments02()) {
       this.expireAcceptQuestions();
       this.pruneSeen(this.clock().getTime());
+      // The record says why such a message ends, before its conversation goes.
+      this.endDueMessages();
     }
     const protectedAgreements = this.hasCommitments02()
       ? this.recordedAgreements().pendingConversations()
@@ -20184,11 +20223,6 @@ export class AgentRuntime {
     for (const [key, value] of Object.entries(this.state.domain)) {
       const owner = domainOwner(value);
       if (!owner || !/^_agreement(?:Wait|After|Due):/.test(key)) continue;
-      const due = key.startsWith("_agreementDue:")
-        ? this.state.outbox[key.slice("_agreementDue:".length)]
-        : undefined;
-      // A message that can no longer be sent keeps nothing alive.
-      if (due && this.dueEnd(this.outboundFromEntry(due).message)) continue;
       protectedAgreements.add(owner);
     }
     for (const { grant } of Object.values(this.state.pendingPodGrants)) {
@@ -25802,9 +25836,22 @@ export class AgentRuntime {
       }
       this.persist();
     }
+    this.endDueMessages(only, () => this.persist());
     for (const key of Object.keys(this.state.domain)) {
-      // A released message that expired before a binding took it. What an earlier attempt left
-      // uncertain stays on its record.
+      if (!key.startsWith("_agreementAfter:") || this.stopped) continue;
+      if (only && !only.has(key.slice("_agreementAfter:".length))) continue;
+      const { plan, agreement } = this.getDomain(key) as unknown as AgreementContinuation;
+      await this.runSavedPlan(key, plan, agreement, agreement.conversation, run);
+    }
+    return run;
+  }
+
+  /**
+   * End the released messages that no binding took and that must not go any more. What an earlier
+   * attempt left uncertain stays on its record, and a message that is being sent is left alone.
+   */
+  private endDueMessages(only?: ReadonlySet<Iri>, save?: () => void): void {
+    for (const key of Object.keys(this.state.domain)) {
       if (!key.startsWith("_agreementDue:")) continue;
       const id = key.slice("_agreementDue:".length);
       const entry = this.state.outbox[id];
@@ -25814,15 +25861,8 @@ export class AgentRuntime {
       if (!ended) continue;
       this.endDue(message, ended);
       delete this.state.domain[key];
-      this.persist();
+      save?.();
     }
-    for (const key of Object.keys(this.state.domain)) {
-      if (!key.startsWith("_agreementAfter:") || this.stopped) continue;
-      if (only && !only.has(key.slice("_agreementAfter:".length))) continue;
-      const { plan, agreement } = this.getDomain(key) as unknown as AgreementContinuation;
-      await this.runSavedPlan(key, plan, agreement, agreement.conversation, run);
-    }
-    return run;
   }
 
   /** Why a released message that no binding took must not go any more, if there is a reason. */
@@ -25850,10 +25890,11 @@ export class AgentRuntime {
   private endDue(
     message: AnyMessage,
     ended: NonNullable<ReturnType<AgentRuntime["dueEnd"]>>,
+    record = true,
   ): [TransmissionRefusal, string] {
     // An offer that was answered, withdrawn or closed has rows of its own.
     if (ended === "not-open") return OFFER_NOT_OPEN;
-    this.outbound.refuseQueuedRelease(message, ended);
+    if (record) this.outbound.refuseQueuedRelease(message, ended);
     return ["expired", ended.detail];
   }
 
@@ -26754,6 +26795,7 @@ export class AgentRuntime {
       this.snapshotNotSynced ??= SnapshotNotSyncedError.find(error);
       throw error;
     }
+    this.noteKept(state);
   }
 
   /** Save the state, with `changes` that become visible in it only after the save. */

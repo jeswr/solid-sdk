@@ -5942,8 +5942,11 @@ it.each([
 });
 
 it.each(
-  ["withdrawn", "lapsed", "expired", "idle", "closed as idle"].flatMap((end) =>
-    ["before the start", "before the last check"].map((moment) => [end, moment] as const),
+  ["withdrawn", "lapsed", "expired", "idle", "closed as idle", "closed by the operator"].flatMap(
+    (end) =>
+      ["before the start", "before an old copy goes", "before the last check"].map(
+        (moment) => [end, moment] as const,
+      ),
   ),
 )("does not send an offer that is %s %s", async (end, moment) => {
   const terms = { ...quote, ...(end === "lapsed" && { validUntil: "2026-11-13T09:00:01.000Z" }) };
@@ -5954,6 +5957,8 @@ it.each(
   const { ledger } = required(f.stores.get(offeror.name));
   const change = async () => {
     if (end === "withdrawn") await f.a.withdrawOffer(f.conversation);
+    else if (end === "closed by the operator")
+      await f.a.closeConversation(f.conversation, "The customer called.");
     else if (end === "expired") f.advance(400 * 24 * 3600_000);
     else if (end === "lapsed") f.advance(1000);
     else {
@@ -5967,7 +5972,11 @@ it.each(
     }
   };
   let sent = 0;
-  if (moment === "before the start") await change();
+  if (moment !== "before the last check") await change();
+  if (moment === "before an old copy goes") {
+    await f.a.releaseAgreementMessages([f.offer.id]);
+    expect(unsent(f.a)).toEqual([]);
+  }
   const result = await f.a.transmit(transmitRequest(due.message), {
     send: async (_out, lastCheck) => {
       if (moment === "before the last check") await change();
@@ -5976,8 +5985,9 @@ it.each(
       return { outcome: "accepted", providerRef: "test" };
     },
   });
-  const reason = end === "withdrawn" ? "no-agreement" : "expired";
-  expect(result).toMatchObject({ status: "refused", reason });
+  // A withdrawal and the operator's close have rows of their own.
+  const own = ["withdrawn", "closed by the operator"].includes(end);
+  expect(result).toMatchObject({ status: "refused", reason: own ? "no-agreement" : "expired" });
   expect(sent).toBe(0);
   expect(f.a.undeliveredOutbound().map(({ kind }) => kind)).not.toContain("propose");
   // The record says once why the offer ended, also after the next look at the list.
@@ -5986,7 +5996,81 @@ it.each(
   const stops = records(ledger, "gate-decision")
     .map(({ record }) => record)
     .filter((row) => row.outcome === "stop" && row.reason === "expired");
-  expect(stops).toHaveLength(end === "withdrawn" ? 0 : 1);
+  expect(stops).toHaveLength(own ? 0 : 1);
+  expect(records(ledger, "closed-locally")).toHaveLength(end === "closed by the operator" ? 1 : 0);
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  "lapsed",
+  "idle",
+  "being sent",
+])("records why an offer ends before its conversation is compacted: %s", async (end) => {
+  const lapses = { ...quote, validUntil: "2026-11-13T09:00:01.000Z" };
+  const f = await fixture(end === "lapsed" ? lapses : quote, undefined, false, true, true, {
+    trackHandOff: false,
+    closedRetentionMs: 0,
+  });
+  const [due] = f.a.agreementMessages();
+  if (due?.state !== "due") throw new Error("The offer is not listed as due");
+  const { ledger } = required(f.stores.get(offeror.name));
+  const engine = f.a as unknown as { limits: { conversationTtlMs: number }; guardCapacity(): void };
+  engine.limits = { ...engine.limits, conversationTtlMs: 500 };
+  const compact = () => {
+    f.advance(1000);
+    engine.guardCapacity();
+  };
+  const stops = () =>
+    records(ledger, "gate-decision")
+      .map(({ record }) => record)
+      .filter((row) => row.outcome === "stop" && row.reason === "expired");
+  if (end === "being sent") {
+    const result = await f.a.transmit(transmitRequest(due.message), {
+      send: async (_out, lastCheck) => {
+        compact();
+        // The send still needs its conversation, and it records the end itself.
+        expect(f.a.conversation(f.conversation)).toBeDefined();
+        expect(stops()).toEqual([]);
+        lastCheck();
+        return { outcome: "accepted", providerRef: "test" };
+      },
+    });
+    expect(result).toMatchObject({ status: "refused", reason: "expired" });
+  } else {
+    compact();
+    expect(f.a.conversation(f.conversation)).toBeUndefined();
+    expect(unsent(f.a)).toEqual([]);
+  }
+  expect(stops()).toHaveLength(1);
+  f.a.close();
+  f.b.close();
+});
+
+it("notes only what its own saved calls keep, in each set around them", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const { store } = required(f.stores.get(offeror.name));
+  const start = async () => required((await offerFrom(f.a, offeree, quote)).outbound[0]).id;
+  const outer = new Set<string>();
+  const inner = new Set<string>();
+  let id = "";
+  const failed = f.a.collectKept(outer, () =>
+    f.a.collectKept(inner, async () => {
+      id = await start();
+      throw new Error("The rest of the work fails.");
+    }),
+  );
+  await expect(failed).rejects.toThrow("The rest");
+  expect([[...outer], [...inner]]).toEqual([[id], [id]]);
+  // Another caller's message, and one whose save fails, are not noted.
+  const unsaved = new Set<string>();
+  await start();
+  const down = vi.spyOn(store, "save").mockImplementation(() => {
+    throw new Error("The disk is full.");
+  });
+  await expect(f.a.collectKept(unsaved, start)).rejects.toThrow("The disk");
+  down.mockRestore();
+  expect([...unsaved]).toEqual([]);
   f.a.close();
   f.b.close();
 });

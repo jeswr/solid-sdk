@@ -162,6 +162,7 @@ async function fixture({
       vocabulary: {
         "terms.price": { type: "number", values: [450] },
         "terms.currency": { type: "code", values: ["GBP"] },
+        "terms.end": { type: "date" },
       },
     },
     agreementDelivery: "offeror",
@@ -186,10 +187,16 @@ async function fixture({
       intent: intent(operation.id)(ctx),
     }),
   };
-  const configurations = [CONFIG_TRANSPORT_A2A, CONFIG_ED25519];
-  const peerHandlers = [counter ? countering : handler];
-  const peer = (await cast.runtime("supplier", peerHandlers, [], configurations, { gates }))
-    .runtime;
+  // Counteroffers go directly. A2A is for the rest.
+  const configuration = counter ? CONFIG_ED25519 : CONFIG_TRANSPORT_A2A;
+  const peerStore = trackCheckpoint(new MemoryStateStore());
+  const { runtime: peer, ledger: peerLedger } = await cast.runtime(
+    "supplier",
+    [counter ? countering : handler],
+    [],
+    [configuration],
+    { gates, store: peerStore.store },
+  );
 
   const saved = new MemoryStateStore();
   const ledger = new MemoryLedger();
@@ -214,7 +221,7 @@ async function fixture({
       actorKeys: [agent.actorKey],
       mandateJws: agent.mandateJws,
       representationJws: agent.representationJws,
-      accepted: configurations,
+      accepted: [configuration],
       trust: loaded,
       handlers: [handler],
       store: tracked.store,
@@ -243,29 +250,31 @@ async function fixture({
           },
         ],
       ]),
-      carry: peerCarriage({ kind: "a2a", actor: supplier.actor, endpoint }, async (_url, frame) => {
-        await leaving?.(frame);
-        const result = await peer.receive(
-          { carriage: "a2a-request", frame },
-          { binding: A2A_BINDING },
-        );
-        arrived.push(result.kind ?? result.disposition);
-        // A peer that has nothing to say, for example to a receipt, gives an empty result.
-        if (result.kind === "receipt" && result.outbound.length === 0) {
-          const { id } = JSON.parse(Buffer.from(frame.body).toString());
-          return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
-        }
-        const reply = required(result.outbound[0]);
-        answers.push(reply);
-        const repeated = result.disposition === "duplicate";
-        if (repeated ? loseRepeats : lose !== undefined && result.kind === lose) {
-          if (!repeated) lose = undefined;
-          throw new Error("the reply was lost");
-        }
-        // The answer to a repeated acceptance names no message, so take the id of the request.
-        const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
-        return a2aResponse(carriageBytes(reply.wire), id, frame.path);
-      }),
+      carry: counter
+        ? directCarriage(peer)
+        : peerCarriage({ kind: "a2a", actor: supplier.actor, endpoint }, async (_url, frame) => {
+            await leaving?.(frame);
+            const result = await peer.receive(
+              { carriage: "a2a-request", frame },
+              { binding: A2A_BINDING },
+            );
+            arrived.push(result.kind ?? result.disposition);
+            // A peer that has nothing to say, for example to a receipt, gives an empty result.
+            if (result.kind === "receipt" && result.outbound.length === 0) {
+              const { id } = JSON.parse(Buffer.from(frame.body).toString());
+              return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, result: {} }) };
+            }
+            const reply = required(result.outbound[0]);
+            answers.push(reply);
+            const repeated = result.disposition === "duplicate";
+            if (repeated ? loseRepeats : lose !== undefined && result.kind === lose) {
+              if (!repeated) lose = undefined;
+              throw new Error("the reply was lost");
+            }
+            // The answer to a repeated acceptance names no message, so take the id of the request.
+            const { id } = JSON.parse(Buffer.from(frame.body).toString()) as { id: string };
+            return a2aResponse(carriageBytes(reply.wire), id, frame.path);
+          }),
       requestKey: agent.actorKey,
       ledger,
       checkpoint: tracked.checkpoint,
@@ -290,14 +299,33 @@ async function fixture({
       terms: { ...terms },
       models: [],
       discover: false,
-      configuration: CONFIG_TRANSPORT_A2A,
+      configuration,
     });
     return required(started.outbound[0]);
   };
   const first = await offer(quote);
   await deliver(first);
   digest = (first.message.body as { termsDigest: string }).termsDigest;
-  expect(arrived).toEqual(["accept"]);
+  expect(arrived).toEqual(counter ? [] : ["accept"]);
+  /** An adapter of the supplier, which sends directly to the buyer. */
+  const openPeer = async () => {
+    const stateDir = join(directory, "supplier");
+    const peerApprovals = join(stateDir, "approvals");
+    mkdirSync(peerApprovals, { recursive: true, mode: 0o700 });
+    const adapter = new Adapter({
+      runtime: peer,
+      stateDir,
+      approvals: peerApprovals,
+      operations: new Map(),
+      carry: directCarriage(current.runtime),
+      requestKey: cast.get("supplier").actorKey,
+      ledger: peerLedger,
+      checkpoint: peerStore.checkpoint,
+      now,
+    });
+    await adapter.ready;
+    return adapter;
+  };
   /** Accept a replacement whose receipt is lost, so it stays pending for the buyer. */
   const replace = async () => {
     const change = await offer({ ...quote, replaces: [digest] });
@@ -318,6 +346,18 @@ async function fixture({
     digest,
     replace,
     peer,
+    peerLedger,
+    openPeer,
+    /** The supplier's MCP authorization, and a token for it. */
+    channel: async () => {
+      const key = cast.get("supplier").actorKey;
+      const peerServer = new FictionalAuthorizationServer("https://channel.example", endpoint, key);
+      return {
+        peerServer,
+        token: await peerServer.token(peerServer.authorize({ resource: endpoint })),
+      };
+    },
+    saved,
     directory,
     pin: (gate: { leaving?: typeof leaving; custom?: typeof custom }) => {
       if (gate.leaving) leaving = gate.leaving;
@@ -485,16 +525,23 @@ test.each([
   });
   const { options } = f.adapter as unknown as { options: { carry: Carriage } };
   const { carry } = options;
-  options.carry = async (...args) => {
-    // For example the discovery of the peer's tools, before the message is sent.
-    if (down) throw new Error("unreachable");
-    return carry(...args);
-  };
+  // The discovery of the peer's tools fails, before the message is sent.
+  const { peerServer, token } = await f.channel();
+  const unreachable = peerCarriage(
+    { kind: "mcp", actor: supplier.actor, endpoint, token },
+    async (_url, frame) => {
+      methods.push(readMcpRequest(frame, peerServer).method);
+      throw new Error("connection refused");
+    },
+  );
+  const methods: string[] = [];
+  options.carry = (...args) => (down ? unreachable : carry)(...args);
   const proposed = await f.adapter.propose("custom", {});
   await f.adapter.pollApprovals();
   const waiting = { outcome: "go", receipt: { delivery: "waiting" } };
   expect(await f.adapter.status(proposed.id)).toMatchObject(waiting);
   expect(f.arrived).toHaveLength(seen);
+  expect(new Set(methods)).toEqual(new Set(["server/discover"]));
   down = false;
   if (when === "after a restart") await f.restart();
   else {
@@ -584,14 +631,9 @@ test.each([
   }
 });
 
-test.each([
-  "approve",
-  "deny",
-] as const)("a question that comes up when the step is released is asked (%s)", async (decision) => {
-  const f = await fixture();
-  const { conversation, receipt } = await f.replace();
-  const proposed = await f.adapter.propose("step", { conversation });
-  const { outbound: gate, approvalQuestions } = f.runtime as unknown as {
+/** The gate asks the principal once before it releases a step. */
+function askOnRelease(runtime: AgentRuntime) {
+  const { outbound: gate, approvalQuestions } = runtime as unknown as {
     outbound: OutboundGate;
     approvalQuestions: Map<string, string>;
   };
@@ -621,6 +663,16 @@ test.each([
       intent,
     };
   });
+}
+
+test.each([
+  "approve",
+  "deny",
+] as const)("a question that comes up when the step is released is asked (%s)", async (decision) => {
+  const f = await fixture();
+  const { conversation, receipt } = await f.replace();
+  const proposed = await f.adapter.propose("step", { conversation });
+  askOnRelease(f.runtime);
   await f.deliver(receipt);
   const asked = await f.adapter.status(proposed.id);
   if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
@@ -1333,9 +1385,164 @@ test("a counteroffer that the direct carriage took is not sent again", async () 
   });
   const replies = await directCarriage(f.peer)(f.runtime, required(outbound[0]));
   expect(replies).toHaveLength(1);
-  const [counter] = f.peer.transmissions();
+  const counter = f.peer.transmissions().at(-1);
+  expect(f.peer.conversation(required(outbound[0]).conversation)?.openProposal).toMatchObject({
+    id: counter?.messageId,
+    by: "self",
+  });
   expect(counter).toMatchObject({ binding: DIRECT_BINDING, status: "sent" });
   expect(f.peer.agreementMessages().map(({ id }) => id)).not.toContain(counter?.messageId);
+});
+
+const offerAgain = (runtime: AgentRuntime, digest: string, configuration: string) =>
+  runtime.startNegotiation({
+    peer: supplier,
+    operation,
+    terms: { ...quote, replaces: [digest] },
+    models: [],
+    discover: false,
+    configuration,
+  });
+
+test.each([
+  "first",
+  "later",
+])("a counteroffer arrives once when the peer's own poll comes %s", async (order) => {
+  const f = await fixture({ counter: true });
+  const peerAdapter = await f.openPeer();
+  f.pin({ custom: (runtime) => offerAgain(runtime, f.digest, CONFIG_ED25519) });
+  const receive = f.peer.receive.bind(f.peer);
+  const spy = vi.spyOn(f.peer, "receive").mockImplementation(async (...args) => {
+    const result = await receive(...args);
+    if (result.kind === "propose" && order === "first") await peerAdapter.pollApprovals();
+    return result;
+  });
+  const proposed = await f.adapter.propose("custom", {});
+  spy.mockRestore();
+  expect(proposed.outcome).toBe("go");
+  for (let i = 0; i < 2; i++) {
+    f.advance(3_600_000);
+    await peerAdapter.pollApprovals();
+    await f.adapter.pollApprovals();
+  }
+  const rows = (ledger: typeof f.ledger, type: string) =>
+    ledger
+      .entries()
+      .map(({ record }) => record as Record<string, unknown>)
+      .filter((row) => row.type === type);
+  const counter = required(
+    rows(f.peerLedger, "message-out").findLast(({ kind }) => kind === "propose"),
+  ).id;
+  const sent = rows(f.peerLedger, "transmission").filter(({ message }) => message === counter);
+  expect(sent.map(({ status }) => status)).toEqual(["attempting", "sent"]);
+  expect(rows(f.ledger, "message-in").filter(({ id }) => id === counter)).toHaveLength(1);
+  expect(rows(f.ledger, "duplicate").filter(({ message }) => message === counter)).toEqual([]);
+  expect(f.peer.agreementMessages()).toEqual([]);
+});
+
+test.each([
+  0, 1,
+])("the direct carriage gives back the replies before one that fails (at %i)", async (at) => {
+  const f = await fixture({ counter: true });
+  const { outbound } = await offerAgain(f.runtime, f.digest, CONFIG_ED25519);
+  const other = await f.offer({ ...quote, replaces: [f.digest] });
+  const receive = f.peer.receive.bind(f.peer);
+  const replies: string[] = [];
+  vi.spyOn(f.peer, "receive").mockImplementationOnce(async (...args) => {
+    const result = await receive(...args);
+    replies.push(...result.outbound.map(({ id }) => id), other.id);
+    return { ...result, outbound: [...result.outbound, other] };
+  });
+  const transmit = f.peer.transmit.bind(f.peer);
+  vi.spyOn(f.peer, "transmit").mockImplementation(async (message, io) => {
+    if (message.messageId === replies[at]) throw new Error("the disk is full");
+    return transmit(message, io);
+  });
+  const mine = required(outbound[0]);
+  expect(await directCarriage(f.peer)(f.runtime, mine)).toHaveLength(at);
+  expect(f.runtime.transmissions().find(({ messageId }) => messageId === mine.id)?.status).toBe(
+    "sent",
+  );
+  // The peer keeps the one that failed, and those after it.
+  const kept = f.peer.agreementMessages().map(({ id }) => id);
+  expect(kept.sort()).toEqual(replies.slice(at).sort());
+});
+
+test.each([
+  "fails",
+  "hides it",
+])("an offer that could not be saved leaves the status unknown when its operation %s", async (way) => {
+  const f = await fixture();
+  const seen = f.arrived.length;
+  const save = f.saved.save.bind(f.saved);
+  const disk = vi.spyOn(f.saved, "save");
+  f.pin({
+    custom: async (runtime) => {
+      disk.mockImplementation((state) => {
+        if (Object.keys(state.domain).some((key) => key.startsWith("_agreementDue:")))
+          throw new Error("the disk is full");
+        save(state);
+      });
+      try {
+        return await offerAgain(runtime, f.digest, CONFIG_TRANSPORT_A2A);
+      } catch (error) {
+        if (way === "fails") throw error;
+        return { disposition: "accepted", decisions: [], outbound: [] };
+      }
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  const unknown = { id, outcome: "unknown", reason: "interrupted" };
+  expect(await f.adapter.status(id)).toEqual(unknown);
+  disk.mockRestore();
+  await f.restart();
+  await f.adapter.pollApprovals();
+  expect(await f.adapter.status(id)).toEqual(unknown);
+  expect(f.runtime.agreementMessages()).toEqual([]);
+  expect(f.arrived).toHaveLength(seen);
+});
+
+test("a proposal that is asked again after a crash names its real conversation", async () => {
+  const f = await fixture({ ask: true });
+  const statuses = join(f.directory, "proposals");
+  const copy = join(f.directory, "copy");
+  f.pin({
+    custom: async (runtime) => {
+      const result = await request(runtime, f.first.conversation);
+      cpSync(statuses, copy, { recursive: true });
+      return result;
+    },
+  });
+  const { id } = await f.adapter.propose("custom", {});
+  rmSync(statuses, { recursive: true });
+  cpSync(copy, statuses, { recursive: true });
+  await f.restart();
+  const asked = await f.adapter.status(id);
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  expect(JSON.parse(readFileSync(join(statuses, id), "utf8")).conversation).toBe(
+    f.first.conversation,
+  );
+  await f.answer(asked.requestId);
+  expect(await f.adapter.status(id)).toMatchObject({
+    receipt: { conversation: f.first.conversation },
+  });
+});
+
+test("an approved message counts as kept, and one that only its agreement releases does not", async () => {
+  const f = await fixture();
+  askOnRelease(f.runtime);
+  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  const message = required(f.runtime.pendingApprovals()[0]?.message);
+  const { receipt } = await f.replace();
+  await f.answer(asked.requestId);
+  const collect = vi.spyOn(f.runtime, "collectKept");
+  expect(await f.adapter.status(asked.id)).toMatchObject({ outcome: "waiting" });
+  expect(collect.mock.calls.map(([kept]) => [...kept])).toEqual([[message]]);
+  expect(f.runtime.agreementMessages()).toMatchObject([{ id: message, state: "waiting" }]);
+  const kept = new Set<string>();
+  await f.runtime.collectKept(kept, () => f.runtime.receive(carriageBytes(receipt.wire)));
+  expect([...kept]).toEqual([]);
 });
 
 test("what an approval leads to in the same plan belongs to the proposal", async () => {

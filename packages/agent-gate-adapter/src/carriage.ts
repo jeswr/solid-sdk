@@ -26,21 +26,28 @@ export function directCarriage(peer: AgentRuntime): Carriage {
     const replies: Delivery[] = [];
     const deliver = async () => {
       const answers: OutboundMessage[] = [];
-      await new DirectBus()
-        .register(runtime, peer)
-        .send(runtime, [out])
-        .run(({ from, out: reply }) => {
-          if (from !== peer) return;
-          answers.push(reply);
-          return "drop";
-        });
+      const bus = new DirectBus().register(runtime, peer).send(runtime, [out]);
+      await bus.run(({ from, out: reply }) => {
+        if (from !== peer) return;
+        answers.push(reply);
+        return "drop";
+      });
+      const askedAgain = bus.results.some(({ disposition }) => disposition === "duplicate");
       for (const reply of answers) {
         // The host must supply its admission receipt when it receives a peer reply.
         const take = () =>
           replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
         if (!peer.holdsForAgreementUnder(reply.message.configuration)) take();
-        // The peer has to know that its reply was taken, or it sends the reply again later.
-        else if ((await transmitDirect(peer, reply, runtime, take)).status === "duplicate") take();
+        else {
+          // The peer has to know that its reply was taken, or it sends the reply again later. It
+          // keeps a reply that fails here, and those after it.
+          const result = await transmitDirect(peer, reply, runtime, take).catch(() => undefined);
+          // The peer's own program can have sent this reply already. Only one that is asked for
+          // again goes twice.
+          if (result?.status === "duplicate") {
+            if (askedAgain && peer.mayRepeatReply(reply.id)) take();
+          } else if (result?.status !== "sent") break;
+        }
       }
     };
     if (!runtime.holdsForAgreementUnder(out.message.configuration)) {
