@@ -9746,6 +9746,7 @@ export class AgentRuntime {
       "holdsForAgreementUnder",
       "messageProgress",
       "owedCommitments",
+      "waitingAnswers",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
@@ -9767,6 +9768,7 @@ export class AgentRuntime {
       "reconcile",
       "recover",
       "releaseAgreementMessages",
+      "releaseAnswers",
     ] satisfies (keyof AgentRuntime)[]);
     const refuse = () => {
       throw new RejectError(
