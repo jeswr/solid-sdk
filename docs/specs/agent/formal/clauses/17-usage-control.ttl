@@ -26,7 +26,7 @@ c:UC-4a ans:formalisation ans:PartlyFormalised;
     ans:proseOnlyBecause "The order of the reasons is in the graph. Which facts and terms lead to each reason is stated in comments, and what the record keeps is not in a trace.".
 
 c:UC-4b ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:terms-evaluation, rule:terms-prohibited, rule:terms-not-decided, rule:terms-of-message, rule:terms-of-item, rule:item-terms-unreadable, rule:terms-reply-limited;
+    ans:formalisedBy rule:terms-evaluation, rule:terms-prohibited, rule:terms-not-decided, rule:terms-of-message, rule:terms-of-item, rule:item-terms-unreadable, rule:terms-reply-limited, rule:uncovered, rule:other-item, rule:refer, rule:blocked, rule:stop;
     ans:proseOnlyBecause "Whether terms belong to the message or to an item, whether another round is allowed and what the reply revealed are not in a trace.".
 
 c:UC-5 ans:formalisation ans:ProseOnly;
@@ -51,7 +51,7 @@ c:UC-9 ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "The stricter of two sets of terms needs a comparison of two policies, which the graph does not define.".
 
 c:UC-10 ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ns:uses, <https://answerableagents.org/ns/uses/explicit>, rule:prohibition-reads-up, rule:permission-reads-down, ans:ConfigurationShape;
+    ans:formalisedBy ns:uses, <https://answerableagents.org/ns/uses/explicit>, rule:prohibition-reads-up, rule:permission-reads-down, rule:terms-not-decided, ans:ConfigurationShape;
     ans:proseOnlyBecause "The scheme, the collection of explicit actions and the fixed version are in the graph. The reading of terms along the hierarchy is stated in the comments of two rules.".
 
 c:UC-11 ans:formalisation ans:PartlyFormalised;

@@ -53,8 +53,8 @@ c:TA-20 ans:formalisation ans:ProseOnly;
     ans:proseOnlyBecause "That no replay key was recorded is not visible in a trace.".
 
 c:TA-11 ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:hold-sender, rule:resolution-first-contact, rule:first-contact-expired;
-    ans:proseOnlyBecause "The hold and its reasons are in the graph. What the question showed the principal, and how control of the identifier was established, are not in a trace.".
+    ans:formalisedBy rule:hold-sender, rule:resolution-first-contact, rule:first-contact-approval, rule:first-contact-expired, rule:first-contact-denied;
+    ans:proseOnlyBecause "The hold and its reasons are in the graph. What the question showed, what the approval binds and how control of the identifier was established are not in a trace.".
 
 c:TA-12 ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reliance-by-choice;

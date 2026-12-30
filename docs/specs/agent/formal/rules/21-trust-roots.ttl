@@ -44,5 +44,9 @@ rule:key-change-asked a ans:CheckRule; ans:givesVerdict v:ask-principal; ans:ver
     rdfs:comment "No such evidence, and the mandate or the domain profile lets the principal decide. The question says that the key of a known party changed and that nothing signed explains it, and shows both fingerprints and when the earlier one was last verified.".
 rule:key-change-refused a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:source-unknown;
     rdfs:comment "No such evidence, and nobody may decide.".
+rule:first-contact-approval a ans:CheckRule;
+    rdfs:comment "The approval is authenticated as the receiving principal's and binds that principal, the sender's actor and party, the digest of the held message, the verified fingerprint, the expiry and the exact scope shown. It permits a provisional root for the exact retry only. A retry that succeeds consumes the approval and publishes the root in one atomic operation, and one that fails consumes nothing and adds no root (TA-11).".
 rule:first-contact-expired a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:expired;
     rdfs:comment "A held message whose time window has closed when its retry starts (TA-11).".
+rule:first-contact-denied a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:approval-denied;
+    rdfs:comment "The principal says no, or no answer arrives in the time allowed: the hold ends with a refusal (TA-11, CORE-C-7).".

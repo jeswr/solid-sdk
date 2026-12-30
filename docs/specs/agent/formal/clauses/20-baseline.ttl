@@ -39,7 +39,7 @@ c:BL-8 ans:formalisation ans:PartlyFormalised;
     ans:proseOnlyBecause "Which configuration is the strongest that both accept needs an order of configurations, which the graph does not define.".
 
 c:BL-9 ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:configuration-floor, rule:configuration-memory, rule:configuration-memory-full, awp:ConfigurationMemoryEvictionShape;
+    ans:formalisedBy rule:configuration-floor, rule:configuration-memory, rule:configuration-memory-full, rule:configuration-memory-unbound, awp:ConfigurationMemoryEvictionShape;
     ans:proseOnlyBecause "The verdicts and the record of an eviction are in the graph. The order of configurations, and how the memory is kept, migrated and repaired, stay in prose.".
 
 c:BL-10 ans:formalisation ans:PartlyFormalised;

@@ -20,9 +20,11 @@ rule:configuration-floor a ans:CheckRule; ans:atCheck check:integrity; ans:gives
 rule:configuration-memory a ans:CheckRule;
     rdfs:comment "A message in a new conversation under a configuration weaker than the one remembered for the party, or unordered with it, or from a party whose remembered floor is unknown, needs the principal's approval. An approval covers the offered message and does not lower the floor, and time alone never expires an entry (BL-9).".
 rule:configuration-memory-full a ans:CheckRule; ans:outcome o:refuse; ans:replyReason r:capacity;
-    rdfs:comment "The memory of configurations is full, a new verified party needs an entry, and no entry is older than the replay window. The refusal comes before any question to the principal (BL-9).".
+    rdfs:comment "The memory of configurations is full and a new verified party needs an entry, and no entry is older than the replay window or the cap on evictions prevents the one that is needed. The refusal comes before any question to the principal. A signer whose key is not bound to a party gets it only after its representation has been verified (BL-9).".
+rule:configuration-memory-unbound a ans:CheckRule;
+    rdfs:comment "A new conversation starts through a verified key that is not bound to a party, and the host accepts a configuration declared stronger than the offer: the offer needs approval, even if the key claims to act for a party with a remembered floor (BL-9).".
 rule:mail-without-structure a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail; ans:verdictReason r:no-structured-content;
     rdfs:comment "Mail with no structured part (BL-11).".
 rule:mail-signature-first a ans:CheckRule; ans:atCheck check:integrity; ans:givesVerdict v:fail;
-    ans:reasonOrder ( r:bad-signature r:human-parity-mismatch );
+    ans:verdictReason r:bad-signature;
     rdfs:comment "The readable copy, footer included, is compared after the signature is verified, so an invalid signature gives bad-signature even when the footer was also altered (BL-11, TR-3).".
