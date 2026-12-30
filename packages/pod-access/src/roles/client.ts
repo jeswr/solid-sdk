@@ -231,6 +231,17 @@ export async function readAccessModes(
   const comments = options.commentsContainer
     ? await load(options.commentsContainer, options)
     : undefined;
+  return accessModesOf(snapshot, options, comments);
+}
+
+// AUTHORED-BY GPT-6.3 Astra
+/** Internal. Keep the proof, displayed modes and role version on the very same HTTP reads. */
+export function accessModesOf(
+  snapshot: Snapshot,
+  options: RolesOptions,
+  comments?: Snapshot,
+): AccessModesSnapshot {
+  const url = snapshot.resource;
   const list = (rows: Map<string, Row>): PrincipalModes[] =>
     [...rows.values()].map((row) => ({ agent: row.agent, modes: [...row.modes].sort() }));
   return {

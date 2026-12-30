@@ -423,3 +423,7 @@ export async function request(
   // A member of the inbox: never the inbox itself, its slashless alias or a query on it.
   return isWithinPodScope(inbox, url, { allowRoot: false }) ? { inbox, url } : { inbox };
 }
+
+// AUTHORED-BY GPT-6.3 Astra
+// Internal reuse by the public, read-only storage boundary proof.
+export { ownerFromProfile };

@@ -1,7 +1,9 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex (GPT-6.1 Sol)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Sonnet 5.5
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { assertWithinPodScope } from "@jeswr/guarded-fetch";
 import {
   ACP,
   type AccessClient,
@@ -11,9 +13,23 @@ import {
   createAccessClient,
   detectAccessControl,
 } from "@jeswr/pod-access";
-import { type PrivateAccessSession, readAccessModes, setGrants } from "@jeswr/pod-access/roles";
+import {
+  isGrantableTarget,
+  type PrivateAccessSession,
+  readAccessModes,
+  setGrants,
+} from "@jeswr/pod-access/roles";
 import { type StorageClient, StorageError } from "@jeswr/storage-client";
 import { EVENT_STATUS, type EventData, guestListAvailable, type InviteeData } from "./model.js";
+
+/** Mutation callers must use the very same absolute URL we checked. A path relative to
+ * events/ can point into hosted/events/ if a client resolves it at the storage root. */
+export function ordinaryDocument(base: string, url: string) {
+  const checked = assertWithinPodScope(base, url, { allowRoot: false });
+  if (url !== checked || !isGrantableTarget(checked, new URL("../", base).href))
+    throw new TypeError("Expected an invitation document in the events folder");
+  return checked;
+}
 
 /** The HTTP client lowercases Link relations. Preserve conflicting targets
  * for pod-access to reject, including conflicts with rel="acl". */

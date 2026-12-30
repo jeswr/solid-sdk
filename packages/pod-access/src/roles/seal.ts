@@ -107,3 +107,7 @@ export function sealAccess(url: string, options: GrantMutationOptions): Promise<
 export function unsealAccess(url: string, options: GrantMutationOptions): Promise<void> {
   return setSeal(url, options, false);
 }
+
+// AUTHORED-BY GPT-6.3 Astra
+// Internal marker names for the strict read-only evidence check.
+export { SEALED_BY, SECURING_BY };

@@ -87,7 +87,11 @@ describe("public export boundary", () => {
         ].sort());
       assert.equal(roles.modesToRole(["read"], "resource"), "viewer");
       const requests = await load("@jeswr/pod-access/requests-solid");
+      // AUTHORED-BY GPT-6.3 Astra
+      assert.equal(typeof requests.verifyStorageOwner, "function");
+      assert.equal(typeof requests.readPolicyEvidence, "function");
       assert.deepEqual(Object.keys(requests).sort(), [
+        "verifyStorageOwner", "readPolicyEvidence",
         "ACCM", "ACL", "DCT", "DPV", "FOAF", "LDP", "ODRL", "PIM", "PROV", "RDF", "RDFS", "SOLID", "XSD",
         "AccessRequestError", "ApprovalRevokedError", "DecisionPreviewConflictError", "MAX_MEMBERS", "MAX_NOTIFICATION_BYTES", "MAX_REQUEST_TEXT", "MixedRequestError", "RequestControlDocumentError", "RequestConflictError",
         "UnsupportedAccessModelError", "accessModel", "accmAliases", "auditClassApprovals", "MAX_AUDIT_RECORDS", "accmTerm", "canonicalizeAccmDataset",

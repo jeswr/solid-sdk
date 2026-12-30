@@ -1,5 +1,35 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { publicHttpsUrl, verifyStorageOwner } from "@jeswr/pod-access/requests-solid";
 import type { EventsRepositoryOptions } from "./repository.js";
+
+const idPattern = /^[A-Za-z0-9_-]{22,128}$/;
+function identifier(id: string) {
+  if (typeof id !== "string" || !idPattern.test(id))
+    throw new TypeError("Invalid hosted event identifier");
+  return id;
+}
+
+function safeRoot(root: string) {
+  if (
+    !/^https:\/\/[a-z0-9.-]+(?::[0-9]+)?\/(?:[A-Za-z0-9._~-]+\/)*$/.test(root) ||
+    root.includes("./")
+  )
+    return false;
+  return URL.canParse(root) && new URL(root).href === root;
+}
+
+function account(webId: string) {
+  const parsed = new URL(publicHttpsUrl(webId));
+  if (
+    parsed.href !== webId ||
+    parsed.hostname.endsWith(".") ||
+    /^https:\/\/(?:www\.w3\.org\/ns\/(?:solid\/acp#|auth\/acl#|odrl\/2\/All)|xmlns\.com\/foaf\/0\.1\/Agent)/.test(
+      webId,
+    )
+  )
+    throw new TypeError("Use an individual HTTPS WebID");
+  return webId;
+}
 
 /** All addresses are documents or slash-terminated folders, never RDF subject IRIs. */
 export interface HostingPaths {
@@ -16,7 +46,23 @@ export interface HostingPaths {
 /** Derive hosted/events/<id>/ and its fixed children. Use fresh random IDs
  * (e.g. crypto.randomUUID()) of 22–128 ASCII letters, digits, "-" or "_". */
 export function hostingPaths(storageRoot: string, eventId: string): HostingPaths {
-  throw new Error("Hosted events unavailable");
+  if (!safeRoot(storageRoot)) throw new TypeError("Expected a canonical HTTPS storage root");
+  const base = `${storageRoot}hosted/events/`;
+  const folder = `${base}${identifier(eventId)}/`;
+  const hosting = `${folder}hosting/`;
+  return Object.freeze({
+    base,
+    folder,
+    hosting,
+    eventUrl: `${folder}index.ttl`,
+    invitees: `${folder}invitees/`,
+    replies: `${folder}rsvps/`,
+    log: `${hosting}owner.ttl`,
+    assignment(id: string) {
+      const folder = `${hosting}${identifier(id)}/`;
+      return { folder, brief: `${folder}brief.ttl`, request: `${folder}request.ttl` };
+    },
+  });
 }
 
 export interface HostedTarget {
@@ -30,7 +76,16 @@ export interface HostedTarget {
 /** Lexical recognition only. Refuse aliases, fragments, queries and every path
  * except a hosted invitation or briefing. Never treat the parsed root as trusted. */
 export function hostedTarget(url: string): HostedTarget | undefined {
-  throw new Error("Hosted events unavailable");
+  const parts =
+    /^(https:\/\/.+\/)hosted\/events\/([\w-]{22,128})\/(?:index\.ttl|hosting\/([\w-]{22,128})\/brief\.ttl)$/.exec(
+      url,
+    );
+  if (!parts || !safeRoot(parts[1] as string)) return undefined;
+  const storageRoot = parts[1] as string;
+  const eventId = parts[2] as string;
+  const assignmentId = parts[3];
+  const { eventUrl } = hostingPaths(storageRoot, eventId);
+  return { storageRoot, eventId, eventUrl, ...(assignmentId && { assignmentId }) };
 }
 
 /** Public, unauthenticated check before opening with an account. Returns undefined
@@ -41,7 +96,12 @@ export async function verifyHostedOwner(
   publicFetch: typeof fetch,
   signal?: AbortSignal,
 ): Promise<(HostedTarget & { owner: string }) | undefined> {
-  throw new Error("Hosted events unavailable");
+  const target = hostedTarget(url);
+  if (!target) return undefined;
+  const evidence = await verifyStorageOwner(url, { publicFetch, ...(signal && { signal }) });
+  return evidence?.storageRoot === target.storageRoot
+    ? { ...target, owner: evidence.owner }
+    : undefined;
 }
 
 /** A JSON-safe record of an effect. null means create-only. For policy writes
@@ -161,5 +221,27 @@ export function createHostingAccess(
   options: EventsRepositoryOptions,
   eventUrl: string,
 ): HostingAccess {
-  throw new Error("Hosted events unavailable");
+  const target = hostedTarget(eventUrl);
+  if (!target || target.storageRoot !== options.storageRoot || target.assignmentId)
+    throw new TypeError("Use an invitation in your hosted events folder");
+  account(options.owner);
+  const paths = hostingPaths(target.storageRoot, target.eventId);
+  const unavailable = async (): Promise<never> => {
+    throw new Error("Hosted events unavailable");
+  };
+  return Object.freeze({
+    paths,
+    prepareEvent: unavailable,
+    preparePrivate: unavailable,
+    checkPrivate: unavailable,
+    register: unavailable,
+    guestRights: unavailable,
+    setGuestRights: unavailable,
+    prepareAssignment: unavailable,
+    grantAssignment: unavailable,
+    assignmentRights: unavailable,
+    retireAssignment: unavailable,
+    checkRetired: unavailable,
+    deleteHostedEvent: unavailable,
+  });
 }

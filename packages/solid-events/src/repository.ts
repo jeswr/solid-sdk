@@ -36,6 +36,7 @@ import {
   eventStorage,
   isGone,
   isPublicList,
+  ordinaryDocument,
   othersWithAccess,
   preflightAccess,
   publishAccess,
@@ -1101,7 +1102,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
    * stored, never the snapshot, and refused when it has changed since. */
   async function judged(existing: Invitation, action: string) {
     existing = { ...existing };
-    assertWithinPodScope(base, existing.url);
+    ordinaryDocument(base, existing.url);
     if (existing.organizer !== owner)
       throw new TypeError(`Only the organiser can ${action} this invitation`);
     if (!existing.etag) throw new Error(`A version is required to ${action} this invitation`);
@@ -1120,7 +1121,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     // copy (even with the right ETag) is not evidence that it was already there.
     if (data.repeats) existing = (await judged(existing, "edit")).stored;
     validateEvent(data, existing);
-    assertWithinPodScope(base, existing.url);
+    ordinaryDocument(base, existing.url);
     if (data.organizer !== owner || existing.organizer !== owner)
       throw new TypeError("Only the organiser can edit this invitation");
     if (
@@ -1447,10 +1448,10 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     },
     /** Retry the private Type Index hint for a saved invitation; resolves to a warning on failure. */
     async registerInTypeIndex(event: Invitation): Promise<string | undefined> {
-      assertWithinPodScope(base, event.url);
+      const url = ordinaryDocument(base, event.url);
       const { storage, features } = await getClient();
       await checkEventRoot(storage, session, acpDialect);
-      return register(storage, features, event.url);
+      return register(storage, features, url);
     },
     /** The stored invitation, never a copy the browser kept. */
     read(url: string): Promise<Invitation> {
@@ -1531,8 +1532,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     },
     /** Delete one reply from the organiser's pod. An earlier one in the same name counts again. */
     async removeReply(event: Invitation, reply: string): Promise<void> {
-      assertWithinPodScope(base, event.url);
-      const replies = new URL("rsvps/", event.url).href;
+      const url = ordinaryDocument(base, event.url);
+      const replies = new URL("rsvps/", url).href;
       const at = assertWithinPodScope(replies, reply, { allowRoot: false });
       const { storage } = await getClient();
       await discard(storage, at);
@@ -1541,11 +1542,11 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     /** Whether anyone but the organiser has access to the invitation or its replies. For a draft
      * that means a failed publication left some, which `unshare` withdraws. */
     async isShared(event: Invitation): Promise<boolean> {
-      assertWithinPodScope(base, event.url);
+      const url = ordinaryDocument(base, event.url);
       const { storage } = await getClient();
       return (
-        (await othersWithAccess(storage, event.url, owner, acpDialect)).length > 0 ||
-        !(await isGone(storage, guestListUrl(event.url)))
+        (await othersWithAccess(storage, url, owner, acpDialect)).length > 0 ||
+        !(await isGone(storage, guestListUrl(url)))
       );
     },
     /** Let everyone with the link see who is coming, by name and answer. The invitation says so
@@ -1586,9 +1587,9 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
     },
     /** The list as guests can see it, or undefined when they can't see one. */
     async guestList(event: Invitation): Promise<GuestList | undefined> {
-      assertWithinPodScope(base, event.url);
+      const url = ordinaryDocument(base, event.url);
       const { storage } = await getClient();
-      const there = await storedGuestList(storage, event.url);
+      const there = await storedGuestList(storage, url);
       return there?.open ? there.list : undefined;
     },
     /** Write who is coming to a list that guests can see. `guests` is given what the list says now,
@@ -1601,7 +1602,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       guests: (list: GuestList) => readonly ListedGuest[],
       ensureCurrent?: (present?: ReadonlySet<string>) => void,
     ): Promise<GuestList | undefined> {
-      assertWithinPodScope(base, event.url);
+      event = { ...event };
+      ordinaryDocument(base, event.url);
       const before = listUpdates.get(event.url);
       let waited = true;
       const update = (async () => {
@@ -1652,7 +1654,8 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       }
       return readInvitation(fetch, url);
     },
-    invitees: async (event: Invitation) => readInvitees(event.url, (await getClient()).storage),
+    invitees: async (event: Invitation) =>
+      readInvitees(ordinaryDocument(base, event.url), (await getClient()).storage),
     /** Invite more people after creation. Their records are saved first, so nobody ever has access
      * without being on the guest list. On a published invitation for named guests, exactly the new
      * people are then given what publishing gives; nobody else's access is renewed or changed.
@@ -1797,6 +1800,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
       }
     },
     async notify(event: Invitation, webIds: readonly string[]) {
+      const url = ordinaryDocument(base, event.url);
       const notify = createNotify({
         fetch: options.fetch,
         webId: owner,
@@ -1806,7 +1810,7 @@ export function createEventsRepository(options: EventsRepositoryOptions) {
         // No name or date: an inbox can be readable by others, and the invitation says them.
         webIds.map((webId) =>
           notify(webId, {
-            ...roomInvitation(event.url),
+            ...roomInvitation(url),
             summary: "You're invited to an event",
             actor: owner,
           }),
