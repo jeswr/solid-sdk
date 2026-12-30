@@ -806,7 +806,8 @@ mandate status answers yet. Creating such an agent fails before anything is writ
 An open question about a sender that an earlier version asked can't be answered any more, because
 that version didn't save what it was about. Creating an agent with one fails too, unless the host
 sets `endEarlierQuestions`. The question then ends as unused, and the sender has to send a new
-message.
+message. The option is for states that a published version wrote, not for those of a commit in
+between.
 A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
 it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
 

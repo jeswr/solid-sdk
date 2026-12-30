@@ -774,6 +774,7 @@ awp:ApprovalRefusedRecordShape a sh:NodeShape;
     sh:property [ sh:path awp:approvalSigner; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:targetClass awp:ApprovalRefusedRecord;
     sh:name "ApprovalRefusedRecord";
+    sh:property [ sh:path awp:approvalDecision; sh:name "approvalDecision"; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:actionDigest; sh:name "actionDigest"; sh:maxCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:recordIdentifier; sh:maxCount 1; sh:nodeKind sh:IRI ];
     sh:property [ sh:path awp:conversation; sh:maxCount 1; sh:nodeKind sh:IRI ];

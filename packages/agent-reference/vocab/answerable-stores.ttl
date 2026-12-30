@@ -485,8 +485,8 @@ awp:transferMessage a rdf:Property;
 
 awp:approvalDecision a rdf:Property;
     rdfs:label "Approval decision";
-    rdfs:comment "The recorded principal’s decision on the proposed action.";
-    rdfs:domain awp:ApprovalRecord;
+    rdfs:comment "The recorded principal’s decision on the proposed action, also in an answer that was refused.";
+    rdfs:domain rdfs:Resource;
     rdfs:range rdfs:Resource.
 
 awp:approvalProofDigest a rdf:Property;

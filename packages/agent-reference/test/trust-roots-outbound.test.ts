@@ -1875,9 +1875,9 @@ describe("outbound trust roots", () => {
       else await agent.stop(stop);
       expect(f.rows("question-dropped")).toMatchObject([{ reason: "stopped-by-principal" }]);
       expect(f.rows("approval")).toEqual([]);
-      expect(f.rows("principal-instruction")).toMatchObject([
-        { action: "stop", outcome: "applied", at: stoppedAt },
-      ]);
+      expect(
+        f.rows("principal-instruction").filter(({ outcome }) => outcome === "applied"),
+      ).toMatchObject([{ action: "stop", outcome: "applied", at: stoppedAt }]);
       expect(f.store.load().trustHolds).toEqual({});
     });
 
@@ -2432,6 +2432,163 @@ describe("outbound trust roots", () => {
         expect(await agent.receive(wire)).toMatchObject(
           established ? { admitted: true } : { disposition: "pending-approval" },
         );
+    });
+
+    const announced = (f: Pick<Fixture, "trace">) =>
+      f.trace
+        .events()
+        .filter((event) => event.kind === "principal-instruction")
+        .map(({ reason }) => (reason ? "stop" : "resume"));
+
+    it("looks nobody up for a start while the agent is stopped", async () => {
+      const f = await fixture();
+      f.world.accept(root, direct);
+      await f.runtime.stop(await instruct(f, "stop", 1));
+      const { length } = f.world.web.requests;
+      expect(await f.start(robin)).toMatchObject({ reason: "stopped-by-principal", outbound: [] });
+      expect(f.world.web.requests).toHaveLength(length);
+      const rows = f.ledger.entries().map(({ record }) => record);
+      expect(rows.filter(({ type }) => type === "action-stopped")).toHaveLength(1);
+    });
+
+    it("finishes a saved stop when the agent opens again", async () => {
+      const f = await held();
+      f.world.pass(1);
+      const stop = await instruct(f, "stop", 1);
+      const stoppedAt = f.world.at;
+      const append = vi.spyOn(f.ledger, "append").mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      await expect(f.agent.stop(stop)).rejects.toThrow("disk full");
+      f.world.pass(3601);
+      await expect(f.make()).rejects.toThrow("disk full");
+      append.mockRestore();
+      expect(announced(f)).toEqual([]);
+      const agent = await f.make();
+      expect(f.rows("principal-instruction")).toMatchObject([
+        { action: "stop", outcome: "applied", at: stoppedAt },
+      ]);
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "stopped-by-principal" }]);
+      expect(announced(f)).toEqual(["stop"]);
+      expect(agent.pendingTrustRequests()).toEqual({});
+    });
+
+    it("announces a stop and the resume that went first in the order of the record", async () => {
+      const f = await held();
+      const resume = await instruct(f, "resume", 2);
+      const stop = await instruct(f, "stop", 1);
+      const agent = await f.make();
+      const lookup = pausedLookup(f);
+      const copy = agent.receive(f.wire);
+      const both = await lookup.during(async () => {
+        const results = Promise.all([agent.resume(resume), agent.stop(stop)]);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return results;
+      });
+      await copy;
+      expect(await both()).toMatchObject([{ disposition: "local" }, { disposition: "local" }]);
+      expect(f.rows("principal-instruction").map(({ action }) => action)).toEqual([
+        "stop",
+        "resume",
+      ]);
+      expect(announced(f)).toEqual(["stop", "resume"]);
+    });
+
+    it.each([
+      "append",
+      "save",
+    ])("keeps the stop and its record when the %s of a resume fails", async (step) => {
+      const f = await held();
+      f.world.pass(1);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      const resume = await instruct(f, "resume", 2);
+      const entries = f.ledger.entries().length;
+      const { ledgerAuditHead } = f.agent["state"];
+      const append = f.ledger.append.bind(f.ledger);
+      const failing =
+        step === "append"
+          ? vi.spyOn(f.ledger, "append").mockImplementation((record, ...rest) => {
+              if (record.type === "principal-instruction") throw new Error("disk full");
+              return append(record, ...rest);
+            })
+          : vi.spyOn(f.store, "save").mockImplementation(() => {
+              throw new Error("disk full");
+            });
+      await expect(f.agent.resume(resume)).rejects.toThrow("disk full");
+      failing.mockRestore();
+      expect(f.agent.principalControl()).toMatchObject({ stopped: true, sequence: 1 });
+      expect(f.ledger.entries()).toHaveLength(entries);
+      expect(f.agent["state"].ledgerAuditHead).toEqual(ledgerAuditHead);
+      expect(announced(f)).toEqual(["stop"]);
+      await f.agent.resume(resume);
+      expect(f.agent.principalControl()).toMatchObject({ stopped: false, sequence: 2 });
+      expect(announced(f)).toEqual(["stop", "resume"]);
+    });
+
+    it.each([
+      "stop",
+      "resume",
+    ] as const)("keeps a saved %s when old rows can't be removed after it", async (action) => {
+      const f = await held();
+      f.world.pass(1);
+      if (action === "resume") await f.agent.stop(await instruct(f, "stop", 1));
+      const agent = f.agent as unknown as { ledgerAuditTrusted: boolean };
+      const trusted = agent.ledgerAuditTrusted;
+      agent.ledgerAuditTrusted = true;
+      const ledger = f.ledger as unknown as Record<string, unknown>;
+      ledger.requiresTrustedCheckpoint = true;
+      const sequence = action === "stop" ? 1 : 2;
+      const old = ledger.preparePruning;
+      // Only the save after the instruction's own row prepares a removal.
+      ledger.preparePruning = () =>
+        f.rows("principal-instruction").some((row) => row.sequence === sequence)
+          ? () => {
+              throw new Error("disk full");
+            }
+          : undefined;
+      await expect(f.agent[action](await instruct(f, action, sequence))).rejects.toThrow(
+        "disk full",
+      );
+      ledger.preparePruning = old;
+      delete ledger.requiresTrustedCheckpoint;
+      agent.ledgerAuditTrusted = trusted;
+      const stopped = action === "stop";
+      expect(f.agent.principalControl()).toMatchObject({ stopped, sequence });
+      expect(f.store.load().principalControl).toMatchObject({ stopped, sequence });
+      expect(f.rows("principal-instruction").at(-1)).toMatchObject({ action, sequence });
+      expect(f.agent["state"].domain).toEqual(f.store.load().domain);
+      expect(announced(f).at(-1)).toBe(action);
+    });
+
+    it("gives each opening its own digest when the host's identifiers repeat", async () => {
+      const f = await held();
+      const agent = await f.make({ newId: () => "urn:uuid:00000000-0000-4000-8000-000000000001" });
+      await agent.stop(await instruct(f, "stop", 1));
+      await agent.resume(await instruct(f, "resume", 2));
+      const openings = [];
+      for (const sequence of [3, 5]) {
+        await agent.receive(await f.sign([], f.world.key("new"), robin, { number: 2 }));
+        openings.push(required(Object.values(agent.pendingTrustRequests())[0]).digest);
+        await agent.stop(await instruct(f, "stop", sequence));
+        await agent.resume(await instruct(f, "resume", sequence + 1));
+      }
+      expect(new Set(openings).size).toBe(2);
+    });
+
+    it("saves the digest of a signed document when its earlier question ends", async () => {
+      const f = await held();
+      const wire = await f.document(f.world.key("new"), { number: 2 });
+      expect(await f.agent.receive(wire)).toMatchObject({ disposition: "pending-approval" });
+      const state = f.store.load();
+      for (const hold of Object.values(state.trustHolds))
+        delete (hold as { about?: unknown }).about;
+      f.store.save(state);
+      const agent = await f.make({ endEarlierQuestions: true });
+      const ended = Object.values(f.store.load().seen).filter(
+        ({ documentDigest }) => documentDigest,
+      );
+      expect(ended).toMatchObject([{ disposition: "rejected" }]);
+      expect(await agent.receive(wire)).toMatchObject({ disposition: "duplicate" });
     });
 
     it("ends a question at the time of the stop when a resume comes first", async () => {

@@ -649,6 +649,18 @@ it.each([
     },
   ],
   [
+    "ApprovalRefusedRecord",
+    {
+      type: "approval-refused",
+      reason: "expired",
+      id: "urn:approval",
+      issuer: "urn:principal",
+      decision: "deny",
+      actionDigest: digest,
+      at,
+    },
+  ],
+  [
     "MandateRevokedRecord",
     { type: "mandate-revoked", mandate: "urn:mandate", version: 1, digest, at },
   ],

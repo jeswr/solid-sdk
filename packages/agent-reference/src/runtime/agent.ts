@@ -1134,7 +1134,7 @@ type RecordQuestion = RecordWork & {
 };
 
 type ApprovalAnswer = Pick<OwnerApproval, "id" | "actionDigest" | "conversation" | "issuedAt"> &
-  ({ issuer: Iri } | { signer: Iri });
+  ({ issuer: Iri; decision: OwnerApproval["decision"] } | { signer: Iri });
 
 /** The private rule and scope at the request, without retaining the held action. */
 type OrganisationQuestion = {
@@ -1262,11 +1262,11 @@ export class AgentRuntime {
   /** The errors of the writes that failed. A later one must not hide an earlier one. */
   private readonly lostWrites = new WeakSet<object>();
   private snapshotNotSynced?: SnapshotNotSyncedError;
+  /** How many saves went through. */
+  private saves = 0;
   /** The latest gate decision, as the entries that follow from it state it (CORE-R-2). */
   private decided?: { outcome?: string; about: RowAbout };
   private readonly newId: () => string;
-  /** An identifier that only our own saved state holds. */
-  private readonly makeId: () => string;
   #implementation!: SignedImplementation;
   #implementationKey!: SigningKey;
   #implementationPending = false;
@@ -1472,7 +1472,6 @@ export class AgentRuntime {
         this.earlierRanges.push(earlierRange(claim, options.identity.actor));
     this.clock = options.now ?? (() => new Date());
     const idSource = options.newId ?? newUrn;
-    this.makeId = idSource;
     this.newId = () => this.registerIdentifier(idSource());
     for (const handler of options.handlers)
       this.registerHandler(
@@ -1800,7 +1799,13 @@ export class AgentRuntime {
           const checks = recordChecks[event.part] ?? [];
           const answered =
             event.kind === "decision" && !checks.length
-              ? this.answerTo(evaluated, closesHold(event.reason), !!event.recordSubject)
+              ? this.answerTo(
+                  evaluated,
+                  closesHold(event.reason),
+                  !!event.recordSubject &&
+                    event.part === "inbound-gate" &&
+                    event.rule?.id === "CORE-C-7",
+                )
               : undefined;
           const subjectConfiguration = evaluatedUnder ?? answered?.configuration;
           const subject = answered?.subject ?? evaluated;
@@ -2764,7 +2769,11 @@ export class AgentRuntime {
         rt.#implementationPending = false;
       rt.ensureRecordWritable();
     }
-    if (roots) rt.endEarlierQuestions();
+    if (roots) {
+      // The end of an earlier question saves that its message was seen, so it goes first.
+      await rt.endEarlierQuestions();
+      rt.finishStop();
+    }
     if (rt.keepsRecordByPolicy()) rt.finishInterruptedConfiguration();
     await rt.loadInitialMandate(deferRecords);
     if (roots) {
@@ -3250,13 +3259,16 @@ export class AgentRuntime {
       const { check, instruction: accepted } = await (arrived ?? verify());
       const at = this.now();
       const digest = check.verification.protectedObject;
+      // With trust roots, a stop is announced where it is finished, and a resume when it is saved.
+      const { roots } = this.inbound;
       // Finish an earlier stop whose own step failed. A copy of that stop asks for no more.
       const finished = this.finishStop();
       // A resume that went first applied this stop as well.
-      const done = waiting && !this.waitingStops.has(waiting) && this.instructionApplied(digest);
+      const done =
+        roots && waiting && !this.waitingStops.has(waiting) && this.instructionApplied(digest);
       if (accepted && (done || finished?.digest === digest)) {
         if (waiting) this.waitingStops.delete(waiting);
-        this.outbound.principalInstruction(action);
+        if (!roots) this.outbound.principalInstruction(action);
         return this.result("local", { outbound: [] });
       }
       const previous = this.state.principalControl;
@@ -3297,8 +3309,8 @@ export class AgentRuntime {
       const applied = { action, sequence, issuer, digest };
       if (control.stopped) this.applyStop(applied, check.verification, control, stops, at);
       else {
-        // The newest stop that still waits comes first, as if its own step had run.
-        const last = stops.sort((a, b) => a.sequence - b.sequence).at(-1);
+        // With trust roots, the newest stop that still waits comes first, as if its own step had run.
+        const last = roots && [...stops].sort((a, b) => a.sequence - b.sequence).at(-1);
         const stop = last && this.waitingStops.get(last);
         if (last && stop)
           this.applyStop(
@@ -3314,20 +3326,29 @@ export class AgentRuntime {
             at,
           );
         else if (this.stopped) this.cancelApprovals(at);
+        this.settleRecord();
         const head = this.ledger.head();
-        this.recordInstruction(applied, check.verification, at);
-        const stopped = this.state.principalControl;
-        this.state.principalControl = control;
+        const { principalControl, ledgerAuditHead } = this.state;
+        const { saves } = this;
+        let prune: () => void;
         try {
-          this.persist();
+          this.recordInstruction(applied, check.verification, at);
+          this.state.principalControl = control;
+          prune = this.saveThenPrune();
         } catch (error) {
-          // An agent runs again only once its resume is saved.
-          this.state.principalControl = stopped;
-          if (this.ledger.head().seq > head.seq) this.takeBack(head);
+          // An agent runs again only once its resume is saved. The stop before it stays.
+          if (this.saves === saves) {
+            this.state.principalControl = principalControl;
+            this.state.ledgerAuditHead = ledgerAuditHead;
+            if (this.ledger.head().seq > head.seq) this.takeBack(head);
+          }
           throw error;
         }
+        for (const stop of stops) this.waitingStops.delete(stop);
+        if (roots) this.outbound.principalInstruction(action);
+        prune();
       }
-      this.outbound.principalInstruction(action);
+      if (!roots) this.outbound.principalInstruction(action);
       const run = action === "resume" ? await this.releaseWaitingAnswers() : undefined;
       if (run && this.hasCommitments02()) await this.resumeAgreementSteps(run);
       return this.result("local", {
@@ -3378,12 +3399,16 @@ export class AgentRuntime {
     this.cancelApprovals(at);
     this.recordInstruction(applied, verification, at);
     delete this.state.domain[UNFINISHED_STOP_KEY];
+    const { saves } = this;
+    let prune: () => void;
     try {
-      this.persist();
+      prune = this.saveThenPrune();
     } catch (error) {
-      this.state.domain[UNFINISHED_STOP_KEY] = stop as unknown as Json;
+      if (this.saves === saves) this.state.domain[UNFINISHED_STOP_KEY] = stop as unknown as Json;
       throw error;
     }
+    if (this.inbound.roots) this.outbound.principalInstruction("stop");
+    prune();
     return stop;
   }
 
@@ -7002,16 +7027,18 @@ export class AgentRuntime {
   }
 
   /** End them in one write. Their rows leave out the check and the rule, which nobody knows. */
-  private endEarlierQuestions(): void {
+  private async endEarlierQuestions(): Promise<void> {
     const holds = this.earlierQuestions();
     if (!holds.length) return;
     this.settleRecord();
     const seen = this.replayTable();
     for (const { message, wire, kid } of holds) {
       const wireDigest = this.inbound.replayDigest(wire);
+      const documentDigest = await this.admittedDocumentDigest(message, wire);
       seen[this.replayKeys(message, true).refused] = {
         digest: digestOf(message),
         ...(wireDigest && { wireDigest }),
+        ...(documentDigest && { documentDigest }),
         senderKid: kid,
         expiresAt: message.expiresAt,
         conversation: message.conversation,
@@ -10904,7 +10931,11 @@ export class AgentRuntime {
       configuration: conv.configuration ?? CONFIGURATION_NONE_SELECTED,
       reason: "expired",
       conversation: conv.id,
-      ...(approval ? { id: approval.id, issuer: approval.issuer } : {}),
+      ...(approval && {
+        id: approval.id,
+        issuer: approval.issuer,
+        decision: approval.decision,
+      }),
       at: this.now(),
     });
     this.closeLocally(conv.id, "refused", "expired");
@@ -12511,8 +12542,9 @@ export class AgentRuntime {
       ? `${text} The sender names ${identifier} as issuer of claim ${claim.id ?? digestOf(claim)} (${claim.claimType})${claim.subject ? ` about ${claim.subject}` : ""} for ${purpose}. May this statement be relied on for this action only?`
       : `${text} The sender says it acts for ${party} for ${purpose}, actions ${actions.join(", ")}, claims ${claimTypes.join(", ") || "none"}. A yes accepts whoever controls ${identifier} for this scope until ${expiresAt}. An unexplained key change will be asked about again.`;
     const trace = rootTrace(result);
-    // An answer fits one opening. The time only serves for the deadline.
-    const opening = this.makeId();
+    // An answer fits one opening, whatever source of identifiers the host has. The time only
+    // serves for the deadline.
+    const opening = newUrn();
     const asked = digest({ opening, expiresAt });
     const hold: TrustHold = {
       createdAt: this.now(),
@@ -17943,6 +17975,8 @@ export class AgentRuntime {
   }
 
   private async prepareEffect(intent: ActionIntent) {
+    if (this.stopped)
+      throw new RejectError("stopped-by-principal", "A stopped agent looks nobody up.");
     const roots = this.outboundRoots!;
     const reason = await roots.prepare(
       intent.conversation,
@@ -17988,7 +18022,8 @@ export class AgentRuntime {
     plan: EffectPlan,
     ...rest: [basis: Iri, newChallenge?: EmailChallenge, bindingHold?: boolean]
   ): Promise<OutboundMessage[]> {
-    if (this.outboundRoots) {
+    // The release records the stop.
+    if (this.outboundRoots && !this.stopped) {
       const intent = await this.prepareEffect(plan.intent);
       plan = { ...plan, intent };
     }
@@ -18268,7 +18303,7 @@ export class AgentRuntime {
       payment?.release("source-not-authoritative");
       return refused(authorityRefusal ?? "source-not-authoritative");
     }
-    if (this.outboundRoots) await this.outboundRoots.refresh();
+    if (this.outboundRoots && !this.stopped) await this.outboundRoots.refresh();
     let checked: ReturnType<AgentRuntime["finalEffectCheck"]>;
     try {
       checked = this.finalEffectCheck(plan, planned, authorization, recordContent);
@@ -21307,7 +21342,7 @@ export class AgentRuntime {
   private answerTo(
     decided: { actionDigest?: string; messageDigest?: string },
     closed = false,
-    /** With trust roots, an event with a subject of its own needs none from the record. */
+    /** With trust roots, the end of a question about a sender says itself what it was about. */
     own = false,
   ) {
     if (own && this.inbound.roots) return undefined;
@@ -22160,7 +22195,9 @@ export class AgentRuntime {
 
   /** A current hold takes precedence over an earlier answer to the same digest.
    * Preflight sees the same deadline as submission without sweeping the record. */
-  private answerTarget(approval: Omit<ApprovalAnswer, "id">): AnswerTarget | undefined {
+  private answerTarget(
+    approval: Pick<ApprovalAnswer, "actionDigest" | "conversation" | "issuedAt">,
+  ): AnswerTarget | undefined {
     const { actionDigest, conversation } = approval;
     const pending = this.state.pending[actionDigest];
     const configuring =
@@ -22328,7 +22365,9 @@ export class AgentRuntime {
       ...this.inConversation(this.state.pending[approval.actionDigest]?.conversation),
       reason,
       id: approval.id,
-      issuer: "issuer" in approval ? approval.issuer : approval.signer,
+      ...("issuer" in approval
+        ? { issuer: approval.issuer, decision: approval.decision }
+        : { issuer: approval.signer }),
       actionDigest: approval.actionDigest,
       at: this.now(),
     });
@@ -23551,6 +23590,11 @@ export class AgentRuntime {
     address = conv.peer,
   ) {
     const roots = this.outboundRoots!;
+    const subject = "id" in payload ? String(payload.id) : intent ? actionDigest(intent) : conv.id;
+    if (this.outbound.stopBoundary(subject, conv.id))
+      throw new MessageReleaseError(
+        this.result("rejected", { reason: "stopped-by-principal", outbound: [] }),
+      );
     const operation = intent?.operation ?? this.operationOf(conv);
     const purpose = intent?.purpose ?? this.purposeOf(conv.id);
     const party = conv.peer.party ?? conv.peer.actor;
@@ -25123,7 +25167,7 @@ export class AgentRuntime {
       const reason = stopped ? "stopped-by-principal" : "record-unavailable";
       throw new MessageReleaseError(this.result("rejected", { reason, outbound: [] }));
     }
-    if (this.outboundRoots) await this.outboundRoots.refresh();
+    if (this.outboundRoots && !this.stopped) await this.outboundRoots.refresh();
     const waitFailure = recheckBindings(message);
     if (waitFailure) refuseBinding(waitFailure.reason, waitFailure.path);
     const signing = cfg.integrity;
@@ -25916,7 +25960,7 @@ export class AgentRuntime {
           }
           throw new MessageReleaseError(this.result("rejected", { ...failure, outbound: [] }));
         }
-        if (this.outboundRoots) await this.outboundRoots.refresh();
+        if (this.outboundRoots && !this.stopped) await this.outboundRoots.refresh();
         if (withdrawal) await refuseStagedRelease(releaseRefusal(entry));
       }
       if (pointers) refuseRelease(releaseRefusal(entry));
@@ -27671,6 +27715,11 @@ export class AgentRuntime {
     }
   }
   private persist(): void {
+    this.saveThenPrune()();
+  }
+
+  /** Save, and give back the removal of old rows. That comes after the save and can fail alone. */
+  private saveThenPrune(): () => void {
     this.assertOpen();
     this.throwIfSnapshotNotSynced();
     this.recordRateRefusals();
@@ -27683,7 +27732,7 @@ export class AgentRuntime {
           )
         : undefined;
     this.saveState();
-    prune?.();
+    return () => prune?.();
   }
 
   private auditHeadToSave(): LedgerHead | undefined {
@@ -27705,6 +27754,7 @@ export class AgentRuntime {
     this.throwIfSnapshotNotSynced();
     try {
       this.store.save(state);
+      this.saves += 1;
     } catch (error) {
       this.snapshotNotSynced ??= SnapshotNotSyncedError.find(error);
       throw error;

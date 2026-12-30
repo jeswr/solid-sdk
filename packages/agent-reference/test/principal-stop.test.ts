@@ -817,3 +817,17 @@ it.each([
   expect((await later.submitApproval(old)).outbound).toEqual([]);
   expect(f.store.load().outbox).toEqual({});
 });
+
+it("announces each instruction in the order of the queue", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const resume = await f.instruction("resume", 2);
+  const stop = await f.instruction("stop", 1);
+  const results = await Promise.all([runtime.resume(resume), runtime.stop(stop)]);
+  expect(results.map(({ disposition }) => disposition)).toEqual(["local", "rejected"]);
+  expect(applied(f.ledger)).toEqual(["resume 2"]);
+  expect(f.trace.events().filter((event) => event.kind === "principal-instruction")).toHaveLength(
+    1,
+  );
+  expect(runtime.principalControl()).toMatchObject({ stopped: false, sequence: 2 });
+});
