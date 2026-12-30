@@ -190,3 +190,13 @@ table:profiles-11 a ans:SpecTable; rdfs:label "Profiles of 11-data-access";
         <https://answerableagents.org/ns/profile/data-access/by-query>
         <https://answerableagents.org/ns/profile/data-access/aggregate-mpc>
     ).
+
+table:profiles-12 a ans:SpecTable; rdfs:label "Profiles of 12-identity";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/identity/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/identity/pinned-key>
+        <https://answerableagents.org/ns/profile/identity/webid>
+        <https://answerableagents.org/ns/profile/identity/did>
+        <https://answerableagents.org/ns/profile/identity/email-endpoint>
+        <https://answerableagents.org/ns/profile/identity/anonymous>
+    ).
