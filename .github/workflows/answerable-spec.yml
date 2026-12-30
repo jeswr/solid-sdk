@@ -1,7 +1,8 @@
 # AUTHORED-BY Claude Opus 5.6
 # Holds the Answerable specifications to their description in RDF, and checks the proofs about
-# them. checks.yml doesn't look at Markdown, so a changed sentence would pass there. The nightly
-# run of gate.yml runs the tool's tests, which make the same comparison.
+# them. checks.yml doesn't look at Markdown, so a changed sentence would pass there, and it
+# leaves this tool to this workflow (scripts/check-plan.mjs). The nightly run of gate.yml runs
+# the tool's tests, which make the same comparison.
 name: answerable-spec
 
 on:
@@ -38,6 +39,8 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - run: pnpm exec turbo run build --filter='@jeswr/answerable-spec^...' --concurrency=4
+      - run: pnpm --filter @jeswr/answerable-spec lint
+      - run: pnpm --filter @jeswr/answerable-spec typecheck
       - run: pnpm --filter @jeswr/answerable-spec check
       - run: pnpm --filter @jeswr/answerable-spec test
 

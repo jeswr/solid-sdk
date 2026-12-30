@@ -17,8 +17,10 @@ import { suiteTests } from "./suite-tests.mjs";
 const SUITE = "@jeswr/app-suite";
 const REFERENCE = "@jeswr/agent-reference";
 const EXPLORER = "@jeswr/app-agent-explorer";
-/** Tested in whole parts of gate.yml instead. */
-const ELSEWHERE = new Set([SUITE, REFERENCE, EXPLORER]);
+/** Its tests read the recorded traces, which only its own workflow (answerable-spec.yml) checks out. */
+const SPEC_TOOL = "@jeswr/answerable-spec";
+/** Tested in whole parts of gate.yml or in a workflow of its own instead. */
+const ELSEWHERE = new Set([SUITE, REFERENCE, EXPLORER, SPEC_TOOL]);
 /** Documents and pictures that no check but the root ones reads. Some apps' tests read others. */
 const UNCHECKED =
   /(^|\/)(README|CHANGELOG|SKILL|AGENTS|CLAUDE)\.md$|^(?!packages\/|apps\/(?!suite\/)).*\.mdx?$|\/__screenshots__\/|\/screenshots\//;
@@ -363,7 +365,8 @@ export function plan(files, root = process.cwd()) {
       name !== SUITE &&
       !other.includes(name) &&
       !(name === REFERENCE && changed.has(name)) &&
-      !(name === EXPLORER && changed.has(name)),
+      !(name === EXPLORER && changed.has(name)) &&
+      !(name === SPEC_TOOL && changed.has(name)),
   );
 
   return {
