@@ -90,7 +90,7 @@ authority to commit. Outbound accountability, for the record of what was agreed.
 each step, and the pending rule, all added on 15 December 2026, and the rule on the purpose of
 later messages and the `replaces` term, added on 28 December 2026, and the rules for a refused
 `accept`, for its one answer, for like terms and for a step that arrives too early, added on
-29 December 2026, are version 0.2 of
+29 December 2026, and the rule on rounds, added on 30 December 2026, are version 0.2 of
 `signed-offer-acceptance`. Version 0.1 is the text its registry entry pins (`ans:definedAt`),
 and it is unchanged (CORE-L-15): a configuration that selects version 0.1 is not bound by them.
 Version 0.2 has no description in the registry on 29 December 2026, so it cannot yet be
@@ -108,6 +108,10 @@ From the moment the offeror admits the `accept`, both are bound. Each side holds
 messages, and each can show the agreement to a third party without the other's help. The
 offeror answers the `accept` with a `receipt` so that the acceptor knows it arrived.
 
+- The first offer in a negotiation has round 1 and no `counters`. The round of a counter-offer is
+  one greater than that of the offer that its `counters` names. An offer with another round is
+  refused with `protocol-violation`. A counter-offer need not be about the same operation as
+  the offer it counters, unless the domain profile says so.
 - An `accept` whose digest does not match the offer is refused with `terms-digest-mismatch`.
 - An `accept` after the offer's time is refused with `expired`.
 - An `accept` has one final answer. The offeror answers every verified `accept` of its own offer,

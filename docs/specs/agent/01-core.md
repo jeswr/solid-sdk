@@ -11,7 +11,7 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable Core
 
-Draft 0.7, 2 December 2026, revised 14, 17 and 28 December 2026. Normative unless a section says
+Draft 0.7, 2 December 2026, revised 14, 17, 28, 29 and 30 December 2026. Normative unless a section says
 otherwise. The revisions are listed at the end.
 
 Answerable Core is the companion specification that ties the drafted specifications to
@@ -217,7 +217,11 @@ treats them.
   `inReplyTo` and identify the outstanding request and its basis in the body. The message and
   request MUST belong to the same conversation as the delivery. An answered request can receive
   a replacement only after a peer challenge reopens it, in which case `inReplyTo` MUST name that
-  challenge. Binding structured deliveries is tracked in sst-ans.119.
+  challenge. A structured `deliver` that answers a request MUST name the request in `ref` and,
+  for a first answer, in `inReplyTo`. A structured `deliver` that the terms of an agreement make
+  due without a request MUST name the agreement in `ref` and the offer that states those terms
+  in `inReplyTo`. A structured replacement keeps its `ref` and MUST name the challenge that
+  asked for it in `inReplyTo`.
 - **CORE-M-12.** A `refuse`, `unsupported` or `indeterminate` MUST name in `ref` a message the
   recipient sent in the same conversation. That message can be the recipient's own `describe`:
   a `refuse` that names it is valid. If it passes the inbound checks, the recipient MUST accept
@@ -232,6 +236,24 @@ treats them.
   authority part or evidence, or anything of a principal's. It asks only for what the
   receiver offers to everyone. No other message travels without a proof. A message of a
   listed kind that does carry a proof is an ordinary message, and CORE-M-1 applies to it.
+- **CORE-M-14. Opening a conversation.** A `describe`, a `propose` or an `invoke` opens a
+  conversation. Either party MAY send a `describe` for as long as the conversation is open. A
+  `description` MUST name the `describe` that it answers in `inReplyTo`. If each party sends a
+  first `propose` before it has received the other's, the `propose` of the party that opened
+  the conversation stands. The other has no effect: it needs no answer, and it cannot be
+  accepted. The party that sent it MAY counter the one that stands.
+- **CORE-M-15. Answering a challenge.** An `invoke` sent again to answer a `challenge` MUST name
+  the identifier of the challenge's `needs` in its body and repeat their nonce. After a
+  challenge that asks for a stronger approval, its content MUST be the same as that of the
+  request it repeats. After any other challenge, only what the challenge asks for may change
+  in the content. In both cases the message has a new identifier, its own times and its own
+  proof. An answer that arrives after the time stated in the `needs` is refused with `expired`,
+  also when the time window of the message itself is still open. The same limit holds for a
+  `deliver` that replaces another after a challenge.
+- **CORE-M-16. What a receipt reports.** A `receipt` reports on the one thing that its `ref`
+  names. A receipt marked `final` is the last report of its sender on that thing, and a later
+  one from the same sender does not change it. A profile MAY say how reports on several things
+  are put together into one result.
 
 ## 5. What an agent must establish
 
@@ -476,6 +498,11 @@ outcome for the action: the action ends in go or in stop (CORE-E-14).
 - **CORE-S-3.** An agent can pass on only authority it holds, and only as narrow as or
   narrower than it holds it. A chain of delegation MUST name each link, so that a receiver
   can see who acted for whom. An agent MUST NOT act as its principal; it acts for them.
+- **CORE-S-4.** An agent MAY discard the state of a conversation in which nothing happens any
+  more. It MUST keep what it needs for a request that is not answered, an offer that can still
+  be accepted, a question to its principal or an approver, an answer that it owes and an
+  agreement that has not ended. This clause does not shorten the time for which an agent keeps
+  its record (CORE-R-6) or the message identifiers it has seen.
 
 ## 6. The principal's own list, lookups and separation
 
@@ -940,3 +967,15 @@ and the published traces do not show them.
   is about is withdrawn.
 - CORE-E-1 says that a notice which only ends the exchange needs no authority. The text asked
   for a valid mandate even on a refusal.
+
+## Revisions of 30 December 2026
+
+These changes bind a configuration published after them (CORE-L-15).
+
+- CORE-M-14 is new. It says what opens a conversation, that a party can ask for a description
+  later, and which of two first offers stands when they cross.
+- CORE-M-15 is new. It says how a repeated request names the challenge that it answers, what may
+  change in it, and until when it can arrive.
+- CORE-M-16 is new. It says that a receipt reports on one thing, and what `final` means.
+- CORE-M-11 says what a structured `deliver` names. The text left this open.
+- CORE-S-4 is new. It says what an agent keeps of a conversation that has gone quiet.
