@@ -46,7 +46,7 @@ c:MW-1a a ans:Clause;
     dcterms:references c:CORE-C-2, c:MW-5a;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy ans:ConfigurationShape, ans:ProfileVersionShape;
-    ans:proseOnlyBecause "The shapes check that the IRI of a configuration or a profile version ends with its version. The other forms are a table in the text.".
+    ans:proseOnlyBecause "The shapes check that the IRI of a configuration or a profile version ends in a number like a version. That it is the stated version, and the other forms, are only in the text.".
 
 c:MW-2 a ans:Clause;
     ans:clauseId "MW-2";
@@ -65,8 +65,8 @@ c:MW-3 a ans:Clause;
     ans:level level:MUST;
     ans:text "Every term can be shown to a person. Each class, property and named individual\n  has a label in plain words and a definition. Text put in front of a person (a question\n  to the principal, an explanation of a refusal, a caption) MUST be built from labels and\n  party names, and MUST NOT contain an identifier. The identifier stays available beside\n  the text for a tool that wants it.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy ans:ConfigurationShape, ans:ProfileVersionShape;
-    ans:proseOnlyBecause "The shapes require a label for configurations and profile versions. Labels and definitions for every term, and that a text shown to a person was built from them, are only in the text.".
+    ans:formalisedBy ans:ConfigurationShape, ans:LayerProfileShape;
+    ans:proseOnlyBecause "The shapes require a label for configurations and layer profiles. Labels and definitions for every term, and that a text shown to a person was built from them, are only in the text.".
 
 c:MW-4 a ans:Clause;
     ans:clauseId "MW-4";
@@ -188,7 +188,7 @@ c:MW-13a a ans:Clause;
     dcterms:references c:CORE-E-12, c:MW-13, c:MW-26, reason:bounds-exceeded, reason:expired, reason:lifetime-too-long, reason:malformed, reason:not-yet-valid;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:evidence-item-limit, rule:lifetime-limit, rule:message-rate-limit, rule:reading, rule:window-closed, rule:window-not-open, <https://answerableagents.org/ns/table/limits>;
-    ans:proseOnlyBecause "The graph has the limits, their codes and the rules that apply them. Counting what arrived needs the bytes and the receiver's own counters, and which limits a receiver may lower is only in the text.".
+    ans:proseOnlyBecause "The graph has the limits, their codes, the rules that apply them, and in a comment who may lower them. The values a configuration states, and counting what arrived, are outside it.".
 
 c:MW-14 a ans:Clause;
     ans:clauseId "MW-14";
@@ -199,7 +199,7 @@ c:MW-14 a ans:Clause;
     dcterms:references c:CORE-E-5, c:CORE-OUT-1, c:CORE-OUT-2, c:MW-10, c:MW-11, c:MW-12, c:MW-13, c:MW-13a;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:reading;
-    ans:proseOnlyBecause "The rule has how a proposal is read, without the stages for a proof. What an agent takes from its core on trust is part of how it is built.".
+    ans:proseOnlyBecause "The rule has how a proposal is read, without the stages for a proof. That the action it proposes is then tested as the action it would be is only in the text.".
 
 c:MW-15 a ans:Clause;
     ans:clauseId "MW-15";
@@ -284,7 +284,7 @@ c:MW-24 a ans:Clause;
     dcterms:references reason:evidence-invalid;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:evidence-node-differs, awp:CompactJwsProofShape, awp:EmbeddedEvidenceShape, awp:EvidenceItemShape, awp:VerifiableCredentialShape;
-    ans:proseOnlyBecause "The shapes require the role, the format and the fields of the nodes, and the rule has the refusal. The shape of the proof takes a string only, not the attachment that MW-26 allows. The position, that the graph holds one proof, and that the node says what the signed form says are only in the text.".
+    ans:proseOnlyBecause "The shapes require the role, the format and the fields of the nodes and constrain a position that is given, and the rule has the refusal. The shape of the proof takes a string only, not the attachment that MW-26 allows. That a position is given, that the graph holds one proof, and that the node says what the signed form says are only in the text.".
 
 c:MW-25 a ans:Clause;
     ans:clauseId "MW-25";
@@ -305,7 +305,7 @@ c:MW-26 a ans:Clause;
     dcterms:references c:MW-18a, c:MW-24, reason:bounds-exceeded, reason:malformed;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:attachment-limits, rule:attachment-mismatch, awp:AttachmentShape;
-    ans:proseOnlyBecause "The shape requires the digest, the length, the limit for one attachment and the media type, and the rules have the refusals. An attachment over its limit is bounds-exceeded, not a violation of the shape. The datatype of a literal value, that the proof covers the node, and the check of the length and the digest before use need the whole message.".
+    ans:proseOnlyBecause "The shape requires the digest, the length, the limit for one attachment and the media type, and the rules have the refusals. The shape has the limit of 2 MiB too, and there the reason is that of the rule, bounds-exceeded. The datatype of a literal value, that the proof covers the node, and the check of the length and the digest before use need the whole message.".
 
 c:MW-19 a ans:Clause;
     ans:clauseId "MW-19";

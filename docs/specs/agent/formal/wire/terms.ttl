@@ -22,4 +22,4 @@ ans:SignatureType a owl:Class; vs:term_status "unstable"; rdfs:label "Signature 
 ans:refusedWith a rdf:Property; vs:term_status "unstable"; rdfs:label "Refused with";
     rdfs:comment "The reason codes of a refusal for this limit, as a list in the order the table prints them. The order has no other meaning."; rdfs:domain ans:Limit.
 ans:limitedBy a rdf:Property; vs:term_status "unstable"; rdfs:label "Limited by";
-    rdfs:comment "The limit that this rule applies. The value is that of the configuration, or that of the limit where the configuration states none."; rdfs:range ans:Limit.
+    rdfs:comment "The limit that this rule applies. The value is that of the configuration, or that of the limit where the configuration states none. The row counts only where the applicability of its table holds and its table doesn't exclude the message."; rdfs:range ans:Limit.
