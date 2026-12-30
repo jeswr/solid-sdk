@@ -961,7 +961,7 @@ export function SheetEditor({ container }: { container: string }) {
       const copying = service.create({ title: name, snapshot, copy: true });
       // Capture the local state before awaiting the pod. Later edits need their own copy.
       const release =
-        !held && leaving && (state.shared || unsent) && state.readOnly
+        leaving && (unsent || (!held && state.shared)) && state.readOnly
           ? service.dropUnsent?.(container, copying).catch(() => false)
           : undefined;
       const copy = await copying;
@@ -972,6 +972,9 @@ export function SheetEditor({ container }: { container: string }) {
       const cleared = await release;
       if (engine.current !== current) return;
       if (cleared === false) {
+        // The file itself is safe. A newer log value or an unmatched sheet
+        // still needs a copy against the current shared grid.
+        if (held) finish?.();
         toast.info(
           "Copy saved. Some edits could not be confirmed in the copy and are still on this device.",
         );

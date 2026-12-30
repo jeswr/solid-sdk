@@ -2037,8 +2037,48 @@ it("keeps the option to resume editing as published layouts arrive after checkin
       expect(mocks.mount.mock.calls.at(-1)?.[1].readOnly).toBe(false);
     });
     expect(copy).toHaveBeenCalledOnce();
-    expect((await copy.mock.results[0]?.value).snapshot.charts).toEqual(local.charts);
+    expect((await copy.mock.results[0]?.value)?.snapshot.charts).toEqual(local.charts);
     expect(writer.workbook.snapshot.charts).toEqual(latest.charts);
+    expect(here.writes).toEqual([]);
+    expect(mocks.push).not.toHaveBeenCalled();
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(opened.container, service.webId);
+  }
+});
+
+it("resumes with one verified copy when only the cell edits reached device storage", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  await strand(here);
+  const writer = pendingSaves.acquire(service, opened);
+  const local = {
+    ...opened.snapshot,
+    charts: { version: 2, entries: [{ title: "Private chart" }] },
+  };
+  writer.schedule(() => local);
+  const storage = indexedDB;
+  vi.stubGlobal("indexedDB", undefined);
+  writer.setReadOnly(true);
+  expect(await writer.keptVersion?.saved).toBe(false);
+  vi.stubGlobal("indexedDB", storage);
+  here.access.writes = true;
+  here.writes.length = 0;
+  const editor = await openEditor(here);
+  const copy = vi.spyOn(mocks.service as WorkbookService, "create");
+  try {
+    await vi.waitFor(() => expect(editor.host.textContent).toContain("Only this tab"));
+    await click(labelled("Keep a copy and edit here") as HTMLButtonElement);
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(mocks.mount.mock.calls.length).toBeGreaterThan(1);
+      expect(mocks.mount.mock.calls.at(-1)?.[1].collaboration?.readOnly).toBe(false);
+    });
+    expect(copy).toHaveBeenCalledOnce();
+    const result = await copy.mock.results[0]?.value;
+    expect(result?.snapshot.charts).toEqual(local.charts);
+    expect(JSON.stringify(result?.snapshot)).toContain("Bob's last words");
+    expect(writer.workbook.snapshot.charts).toBeUndefined();
     expect(here.writes).toEqual([]);
     expect(mocks.push).not.toHaveBeenCalled();
   } finally {
