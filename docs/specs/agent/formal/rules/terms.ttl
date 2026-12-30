@@ -5,7 +5,6 @@
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 @prefix skos: <http://www.w3.org/2004/02/skos/core#>.
-@prefix prof: <http://www.w3.org/ns/dx/prof/>.
 @prefix owl: <http://www.w3.org/2002/07/owl#>.
 @prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#>.
 
@@ -16,15 +15,15 @@ ans:appliesUnder a rdf:Property; vs:term_status "unstable"; rdfs:label "Applies 
     rdfs:range ans:Applicability.
 ans:orderedCases skos:scopeNote "A case that states no ans:atCheck takes the one of the rule that orders it.".
 ans:coversVersion a rdf:Property; vs:term_status "unstable"; rdfs:label "Covers version";
-    rdfs:comment "A published version for which the rules of this applicability hold. It is compared with the configuration that the decision is about: they hold when that configuration is this one or selects this profile version. That is the configuration the message names, unless the comment of the applicability names another one, such as the offered configuration or the one in force in the conversation. A configuration that matches no covered and no excluded version, or a covered and an excluded one, leaves the answer unknown: the comment has to be read, and a tool must report unknown and never treat it as yes.";
-    rdfs:domain ans:Applicability; rdfs:range prof:Profile.
+    rdfs:comment "A version of a configuration or profile that the applicability covers. It is compared with the configuration that governs the question: the one that a message names, the offered one for a decision on an offer, the one in force for a decision on an existing conversation, the one the gate evaluates under for an action, a resend or a lookup, and that of the held message or action when a hold is closed. For a lookup used to establish a verdict, use the configuration of the check that needs the lookup. For a rule about a message exchanged to perform that lookup, use the configuration governing that message. An applicability that needs another configuration says which in its comment. The same configuration is used for ans:excludesVersion. A version matches if it is that configuration's version, or a profile or vocabulary version that the configuration selects. A match only here means that the version is covered. The other conditions of the scope still have to hold. A match in both lists is a contradiction and gives unknown. With no match in either list, the other facts that the scope states, such as a revision or an adopted profile, decide. If they don't settle it, the result is unknown.";
+    rdfs:domain ans:Applicability.
 ans:excludesVersion a rdf:Property; vs:term_status "unstable"; rdfs:label "Excludes version";
-    rdfs:comment "A published version for which the rules of this applicability do not hold. They say nothing about a decision whose configuration, chosen as for ans:coversVersion, is this one or selects this profile version. When it also matches a covered version, the answer is unknown.";
-    rdfs:domain ans:Applicability; rdfs:range prof:Profile.
+    rdfs:comment "A version of a configuration or profile that the applicability excludes, compared as ans:coversVersion says. A match only here means that the rule does not apply.";
+    rdfs:domain ans:Applicability.
 ans:givesWayTo a rdf:Property; vs:term_status "unstable"; rdfs:label "Gives way to";
-    rdfs:comment "Used within one decision: one check of one message, action, offer or lookup. A rule applies when its applicability covers the decision, its condition holds, and no rule that it gives way to applies. If one of those surely applies, this rule does not. If none of them applies, this rule is judged by itself. In every other case it is unknown whether it applies. So a named rule that itself gives way to a rule that applies does not count. A condition that a tool cannot establish is unknown. No rule gives way to itself, directly or through others.";
+    rdfs:comment "Compare each rule's effect on the same question in the same gate run. For a verdict about an item, claim, attachment, party and role, or lookup, compare effects on that same subject. For a whole-message or whole-action decision, compare effects on that decision, including effects that a rule expressly derives from an item or claim. The rules may belong to different checks or phases. A rule applies to the question if its scope covers it, its condition is true, and every rule it gives way to is known not to apply to it. It does not apply if its scope excludes the question, its condition is false, or a rule it gives way to applies. In every other case it is unknown whether it applies. Each named rule is judged in the same way, with its own scope, condition and links. A condition that a program cannot establish is unknown. A rule never gives way to itself, directly or through other rules.";
     rdfs:domain ans:CheckRule; rdfs:range ans:CheckRule.
 ans:noOrderWith a rdf:Property, owl:SymmetricProperty; vs:term_status "unstable"; rdfs:label "No order with";
-    rdfs:comment "Both rules can hold for one case, and no document says which one counts. A figure or a proof must not choose one.";
+    rdfs:comment "The specification does not say which of two rules counts when both apply to one question, compared as ans:givesWayTo says. A program must keep that open and report both. To detect a contradiction, test both rules' scope and condition for the same question before applying either rule's precedence. If both match and ans:givesWayTo or ans:orderedCases orders that pair for that question, the graph is in error. The absence of a link says nothing about order.";
     rdfs:domain ans:CheckRule; rdfs:range ans:CheckRule.
 ans:CheckRule skos:scopeNote "A rule with vs:term_status testing has not passed its independent review. Clauses and other rules may link to it, and nothing else may use it.".

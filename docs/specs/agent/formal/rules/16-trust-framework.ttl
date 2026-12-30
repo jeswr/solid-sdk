@@ -25,22 +25,22 @@ under:trust-framework a ans:Applicability; rdfs:label "Trust framework, every ve
     ans:coversVersion <https://answerableagents.org/ns/profile/trust/register-chain/0.1>, <https://answerableagents.org/ns/profile/trust/pinned-list/0.1>, <https://answerableagents.org/ns/profile/trust/federation/0.1>, <https://answerableagents.org/ns/profile/trust/trusted-index/0.1>, <https://answerableagents.org/ns/profile/trust/reputation/0.1>;
     rdfs:comment "Every trust framework profile. The pinned text of the versions 0.1 has this rule of TF-7 in the same words.".
 
-rule:answer-without-accepted-status a ans:CheckRule; ans:appliesUnder under:register-status; vs:term_status "testing";
+rule:answer-without-accepted-status a ans:CheckRule; ans:appliesUnder under:register-status; vs:term_status "unstable";
     ans:givesVerdict v:fail;
     ans:verdictReason r:source-not-authoritative;
     ans:givesWayTo rule:resolution-veto;
     rdfs:comment "A register's answer states no status, or one the profile does not define: it does not establish the party (TF-5). The verdict is recorded on the check that relied on the answer.".
-rule:answer-not-authorized a ans:CheckRule; ans:appliesUnder under:register-chain-0.2; vs:term_status "testing";
+rule:answer-not-authorized a ans:CheckRule; ans:appliesUnder under:register-chain-0.2; vs:term_status "unstable";
     ans:givesVerdict v:fail;
     ans:verdictReason r:source-not-authoritative;
     ans:givesWayTo rule:resolution-veto;
     rdfs:comment "A register's answer states the status suspended or withdrawn. Only authorized means accepted (TF-5 and the register-chain profile). The verdict is recorded on the check that relied on the answer.".
-rule:register-unreachable a ans:CheckRule; ans:appliesUnder under:trust-framework; vs:term_status "testing";
+rule:register-unreachable a ans:CheckRule; ans:appliesUnder under:trust-framework; vs:term_status "unstable";
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:lookup-failed;
     ans:givesWayTo rule:resolution;
     rdfs:comment "A register that the lookup needs cannot be reached. The missing answer is never read as acceptance (TF-7). Under a configuration that adopts the draft Trust roots, rule:resolution applies to every lookup, also one that ends well through a saved entry, so it and its cases decide instead: they say when a current entry may be reused and that a later denial still counts.".
-rule:register-chain-cap a ans:CheckRule; ans:appliesUnder under:register-chain-0.2; vs:term_status "testing";
+rule:register-chain-cap a ans:CheckRule; ans:appliesUnder under:register-chain-0.2; vs:term_status "unstable";
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:lookup-failed;
     rdfs:comment "A lookup would need a fourth signed reply, counted from the root's delegation to the answer about the party: it stops and is never read as acceptance (TF-7, TA-1). This is the result of the lookup. Under a configuration that adopts the draft Trust roots, rule:resolution and its cases give the final verdict of the check that needed it, for example when a current entry may be reused (TA-8). A configuration cannot change the cap.".

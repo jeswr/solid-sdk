@@ -19,7 +19,7 @@ under:unsigned-kinds a ans:Applicability; rdfs:label "Kinds that may travel with
     ans:coversVersion <https://answerableagents.org/ns/config/baseline/0.1>, <https://answerableagents.org/ns/config/public-read/0.1>, <https://answerableagents.org/ns/config/entry-email/0.1>;
     rdfs:comment "Every configuration, with the kinds it lists as able to travel without a proof. The basis is the current text: CORE-E-1a applies to every version, and BL-14 says that public-read/0.1 lists describe and invoke and that baseline/0.1 lists none. entry-email/0.1 states no list, so it lists none. The texts pinned for the three do not have the rule. The registry version that public-read/0.1 pins has no code unsigned-public-request, so the recording rule of CORE-E-1a cannot be met under it.".
 
-rule:unlisted-unsigned a ans:CheckRule; ans:appliesUnder under:unsigned-kinds; vs:term_status "testing";
+rule:unlisted-unsigned a ans:CheckRule; ans:appliesUnder under:unsigned-kinds; vs:term_status "unstable";
     ans:atCheck check:integrity;
     ans:givesVerdict v:fail;
     ans:verdictReason r:unsigned-not-allowed;
