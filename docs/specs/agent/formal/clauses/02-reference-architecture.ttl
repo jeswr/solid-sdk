@@ -1,0 +1,47 @@
+# AUTHORED-BY Claude Opus 5.6
+# Generated from ../../02-reference-architecture.md:
+# pnpm --filter @jeswr/answerable-spec write
+# Only the formalisation status, its links and its reason are kept by hand.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://answerableagents.org/ns/spec/reference-architecture> a dcterms:Standard;
+    rdfs:label "Reference architecture";
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/reference-architecture/0.6>.
+
+<https://answerableagents.org/ns/spec/reference-architecture/0.6> a dcterms:Standard;
+    rdfs:label "Reference architecture, draft 0.6";
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/reference-architecture>;
+    owl:versionInfo "0.6";
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/02-reference-architecture.md>.
+
+c:CORE-C-6 a ans:Clause;
+    ans:clauseId "CORE-C-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/reference-architecture/0.6>;
+    ans:section "9. Keeping the core contained";
+    ans:level level:informative;
+    ans:text "Not normative. We recommend that the checks are implemented so that the core\n  cannot change their inputs, their rules or their verdicts, and that the core has no access\n  to signing keys. The reference engine is built this way.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "A recommendation on how the checks are built. It is seen in the code of an implementation, not in what the agent exchanges.".
+
+c:CORE-K-5 a ans:Clause;
+    ans:clauseId "CORE-K-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/reference-architecture/0.6>;
+    ans:section "9. Keeping the core contained";
+    ans:level level:informative;
+    ans:text "Not normative. We recommend that the checks do not depend on any rule\n  staying secret from the core or from the other party. Secrets, such as keys, are kept out\n  of the core's reach altogether. The reference engine is built this way.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "A recommendation on what a design relies on. Whether a rule is a secret isn't a fact about a message, a verdict or a record.".

@@ -1,0 +1,130 @@
+# AUTHORED-BY Claude Opus 5.6
+# Flow: An offer is accepted and carried out. The trace mortgage-core--baseline recorded its
+# messages and their order. What each message carries follows the text. DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix : <https://answerableagents.org/ns/flow/offer-and-acceptance/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://answerableagents.org/ns/flow/offer-and-acceptance> a ans:Flow ;
+    rdfs:label "An offer is accepted and carried out" ;
+    rdfs:comment "Sam's agent applies, North Bank answers with an offer of its own, Sam approves it, and the agent accepts it and sends the statements that the offer asks for." ;
+    ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:recordedIn "mortgage-core--baseline" ;
+    ans:shows c:CORE-M-7, c:CORE-E-7, c:CORE-M-6, c:CM-2, c:CM-4, c:CM-8 ;
+    ans:entity :sam, :sams-agent, :north-bank, :lenders-agent, :paywell, :harbour-bank ;
+    ans:steps ( :apply :offer :ask :approve :accept :send-evidence :acknowledge ) .
+
+:sam a ans:Entity ; rdfs:label "Sam" ;
+    ans:role ans:Principal, ans:Approver ;
+    ans:identifier <https://sam.example/#me> ;
+    ans:key :sam-key .
+:sams-agent a ans:Entity ; rdfs:label "Sam's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <https://agents.hostco.example/sam#agent> ;
+    ans:key :sams-agent-key ; ans:actsFor :sam ;
+    ans:traceAgent "sams-agent" .
+:north-bank a ans:Entity ; rdfs:label "North Bank" ;
+    ans:role ans:Principal ;
+    ans:identifier <https://northbank.example/#org> ;
+    ans:key :north-bank-key .
+:lenders-agent a ans:Entity ; rdfs:label "North Bank's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <https://northbank.example/agents/intake#agent> ;
+    ans:key :lenders-agent-key ; ans:actsFor :north-bank ;
+    ans:traceAgent "lender" .
+:paywell a ans:Entity ; rdfs:label "Sam's payroll provider" ;
+    ans:role ans:Source ;
+    ans:identifier <https://paywell.example/#org> ;
+    ans:key :paywell-key .
+:harbour-bank a ans:Entity ; rdfs:label "Sam's bank" ;
+    ans:role ans:Source ;
+    ans:identifier <https://harbourbank.example/#org> ;
+    ans:key :harbour-bank-key .
+:sam-key a ans:Key ; rdfs:label "Key of Sam" .
+:sams-agent-key a ans:Key ; rdfs:label "Key of Sam's agent" .
+:north-bank-key a ans:Key ; rdfs:label "Key of North Bank" .
+:lenders-agent-key a ans:Key ; rdfs:label "Key of North Bank's agent" .
+:paywell-key a ans:Key ; rdfs:label "Key of Sam's payroll provider" .
+:harbour-bank-key a ans:Key ; rdfs:label "Key of Sam's bank" .
+
+:sams-mandate a ans:Document ; rdfs:label "Sam's mandate" ;
+    rdfs:comment "Sam's agent may ask for a mortgage in principle and share Sam's statements for it, after Sam approves." ;
+    ans:documentType ans:Mandate ; ans:issuer :sam ; ans:signingKey :sam-key ;
+    ans:namesAgent :sams-agent ;
+    ans:namesKey :sams-agent-key .
+:lenders-mandate a ans:Document ; rdfs:label "North Bank's mandate" ;
+    rdfs:comment "The agent may make offers for North Bank." ;
+    ans:documentType ans:Mandate ; ans:issuer :north-bank ; ans:signingKey :north-bank-key ;
+    ans:namesAgent :lenders-agent ;
+    ans:namesKey :lenders-agent-key .
+:application a ans:Document ; rdfs:label "The application" ;
+    rdfs:comment "A mortgage in principle: the price of the flat and the amount to borrow." ;
+    ans:documentType ans:Offer ; ans:issuer :sams-agent ; ans:signingKey :sams-agent-key ;
+    ans:limitedBy :sams-mandate .
+:evidence-offer a ans:Document ; rdfs:label "North Bank's offer" ;
+    rdfs:comment "A decision in principle, in return for statements about Sam's income and savings." ;
+    ans:documentType ans:Offer ; ans:issuer :lenders-agent ; ans:signingKey :lenders-agent-key ;
+    ans:limitedBy :lenders-mandate .
+:approval a ans:Document ; rdfs:label "Sam's approval" ;
+    rdfs:comment "Yes to accepting this offer, bound to the digest of its terms." ;
+    ans:documentType ans:Approval ; ans:issuer :sam ; ans:signingKey :sam-key ;
+    ans:namesAction :accept ;
+    ans:limitedBy :sams-mandate .
+:income-statement a ans:Document ; rdfs:label "Statement of income" ;
+    rdfs:comment "Sam's monthly income, as the payroll provider recorded it." ;
+    ans:documentType ans:Statement ; ans:issuer :paywell ; ans:signingKey :paywell-key ;
+    ans:refersTo :sam .
+:deposit-statement a ans:Document ; rdfs:label "Statement of savings" ;
+    rdfs:comment "The balance of Sam's account, as the bank recorded it." ;
+    ans:documentType ans:Statement ; ans:issuer :harbour-bank ; ans:signingKey :harbour-bank-key ;
+    ans:refersTo :sam .
+
+:apply a ans:MessageStep ; rdfs:label "I would like a mortgage in principle" ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:propose ;
+    ans:signingKey :sams-agent-key ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :sams-mandate ],
+        [ ans:messagePart part:content ; ans:carries :application ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :application ] .
+:offer a ans:MessageStep ; rdfs:label "Send me these statements and I will decide" ;
+    ans:sender :lenders-agent ; ans:recipient :sams-agent ; ans:kind kind:propose ;
+    ans:signingKey :lenders-agent-key ; ans:inReplyTo :apply ;
+    ans:names :apply ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :lenders-mandate ],
+        [ ans:messagePart part:content ; ans:carries :evidence-offer ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :evidence-offer ],
+        [ ans:messagePart part:provenance ] .
+:ask a ans:ApprovalRequestStep ; rdfs:label "May I accept North Bank's offer?" ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept .
+:approve a ans:ApprovalStep ; rdfs:label "Yes, accept this offer" ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept ;
+    ans:approved true ; ans:produces :approval .
+:accept a ans:MessageStep ; rdfs:label "I accept these terms" ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:accept ;
+    ans:signingKey :sams-agent-key ; ans:inReplyTo :offer ;
+    ans:names :offer ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :sams-mandate, :approval ],
+        [ ans:messagePart part:content ; ans:drawnFrom :evidence-offer ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :evidence-offer ],
+        [ ans:messagePart part:provenance ] .
+:send-evidence a ans:MessageStep ; rdfs:label "Here are the statements" ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:deliver ;
+    ans:signingKey :sams-agent-key ; ans:inReplyTo :offer ;
+    ans:names :accept ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:evidence ; ans:carries :income-statement, :deposit-statement ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :income-statement, :deposit-statement ],
+        [ ans:messagePart part:provenance ; ans:drawnFrom :income-statement, :deposit-statement ] .
+:acknowledge a ans:MessageStep ; rdfs:label "I received and checked them" ;
+    ans:sender :lenders-agent ; ans:recipient :sams-agent ; ans:kind kind:receipt ;
+    ans:signingKey :lenders-agent-key ; ans:inReplyTo :send-evidence ;
+    ans:names :accept ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:provenance ] .
