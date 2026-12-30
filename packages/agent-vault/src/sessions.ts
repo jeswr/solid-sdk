@@ -40,7 +40,7 @@ export interface LoginTransaction {
   readonly account: string;
   readonly generation: string;
 }
-const cookieNames = z.array(cookieSchema.shape.name.max(1000)).max(300).optional();
+const cookieNames = z.array(cookieSchema.shape.name).max(300).optional();
 const bundleSchema = z.strictObject({
   cookies: z.array(cookieSchema).max(300),
   /** Which cookies are the sign-in, and which a sign-in answer set (only for redaction). */
@@ -146,6 +146,9 @@ export class SessionStore implements SessionProvider {
     if (r.tokens) r.bundle.headers = { authorization: `Bearer ${r.tokens.access}` };
     r.revision = randomUUID();
     r.generation ??= randomUUID();
+    // Old notices must not keep a sign-in out of its record.
+    const notices = r.pendingBrowserSignIns;
+    while (notices && notices.length > 1 && !this.#records.fits(r)) notices.shift();
     return r;
   }
   async #replace(state: SessionState): Promise<SessionState> {

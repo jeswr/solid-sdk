@@ -264,7 +264,10 @@ export function captureHarness(
   };
   const restart = () => {
     // Restart tests use fake timers to discard the terminated worker's lease/native timers.
+    // Clearing them also sets the clock back.
+    const now = Date.now();
     vi.clearAllTimers();
+    if (vi.isFakeTimers()) vi.setSystemTime(now);
     for (const terminate of terminated.splice(0)) terminate();
     runtime.onConnect.clear();
     runtime.onStartup.clear();

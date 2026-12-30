@@ -9,6 +9,8 @@ import {
   type CaptureChoices,
   type CaptureView,
   captureIntent,
+  readyToReview,
+  unconfirmed,
   VaultRefusal,
   type VaultRequest,
 } from '../shared/agent-capture';
@@ -24,28 +26,30 @@ import {
   clearPrompt,
   markCaptureCleanup,
   markPrompt,
-  promptOutstanding,
+  promptDeadline,
 } from './agent-capture-cleanup';
 import { captureCookies, cookieFingerprint } from './agent-capture-cookies';
-import { setCleanupBadge } from './badge';
+import { holdBadge, setCleanupBadge } from './badge';
 
 const unavailable = 'Sign-in sharing unavailable. Review the site and try again.';
 const siteAccess =
   "Allow this extension on this site from Chrome's extension menu first, then try again.";
 const signInChanged = 'The sign-in changed. Review sign-in sharing again.';
-const unconfirmed =
-  'Your vault did not confirm. The sign-in may have been shared, so check your vault first.';
 const busy = 'Another sharing is in progress.';
 const finishing = 'Finishing the previous sharing.';
 const contested = 'Another sharing started. Try again.';
 const browserTimeout = 10000;
+/** For the question whether access is there: what is left of a deadline must do for its removal. */
 const absenceWait = 2000;
+/** How long the answer to a prompt that nobody owns may still arrive. */
+const promptFence = 60000;
 const acquisitionQuietPeriod = 1000;
 
 /** One deadline for browser work, including nested waits and late continuations. */
 async function bounded<T>(
   work: (check: () => void, signal: AbortSignal) => Promise<T>,
   signal?: AbortSignal,
+  limit = browserTimeout,
 ): Promise<T> {
   let expired = false;
   const controller = new AbortController();
@@ -60,7 +64,7 @@ async function bounded<T>(
       controller.abort();
       reject(new Error(unavailable));
     };
-    timer = setTimeout(interrupt, browserTimeout);
+    timer = setTimeout(interrupt, limit);
     signal?.addEventListener('abort', interrupt, { once: true });
   });
   try {
@@ -174,6 +178,7 @@ export function installAgentCapture(
   const emit = (owner: Owner, update: Partial<CaptureView>) => {
     owner.view = {
       ...owner.view,
+      ...(update.phase ? { retry: undefined } : {}),
       ...update,
       warning: cleanupNotice !== undefined,
       cleanupFailed: cleanupNotice === 'failed',
@@ -217,7 +222,11 @@ export function installAgentCapture(
   };
   const cookieAccess = async (signal?: AbortSignal) => {
     try {
-      return await bounded(() => browser.permissions.contains(capturePermissions()), signal);
+      return await bounded(
+        () => browser.permissions.contains(capturePermissions()),
+        signal,
+        absenceWait,
+      );
     } catch {
       return undefined;
     } // Unknown authority is neither confirmed absent nor granted.
@@ -291,15 +300,7 @@ export function installAgentCapture(
       })
       .catch(() => false);
     check();
-    // A question that Chrome does not answer in time must leave enough of it for the removal.
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const present = await Promise.race([
-      browser.permissions.contains(capturePermissions()).catch(() => undefined),
-      new Promise<undefined>((resolve) => {
-        timer = setTimeout(() => resolve(undefined), absenceWait);
-      }),
-    ]);
-    clearTimeout(timer);
+    const present = await cookieAccess();
     check();
     if (present !== false) {
       // Unknown authority must be removed too.
@@ -374,7 +375,7 @@ export function installAgentCapture(
         site,
         url: `${site}${url.pathname}`,
         address: tab.url,
-        loading: tab.status === 'loading',
+        loading: tab.status === 'loading' || !!tab.pendingUrl,
       };
     }, signal);
   const host = async (tab: Tab, signal?: AbortSignal) => {
@@ -421,7 +422,9 @@ export function installAgentCapture(
     if (
       tab.id !== lease.tab.id ||
       tab.site !== lease.tab.site ||
-      (first ? tab.loading : tab.address !== lease.tab.address)
+      // The page that is still shown may not be the one that comes.
+      tab.loading ||
+      (!first && tab.address !== lease.tab.address)
     )
       throw new Error(unavailable);
     return tab;
@@ -438,6 +441,7 @@ export function installAgentCapture(
     if (active === lease) active = undefined;
     if (!active && !pendingPrompt && !cleanups.size) disarm();
   };
+  const fence = () => void markPrompt(browser.storage, Date.now() + promptFence).catch(() => {});
   const disarm = () => void clearPrompt(browser.storage).catch(() => {});
   const resume = () => {
     if (!occupied() && !cleanupNotice)
@@ -537,6 +541,7 @@ export function installAgentCapture(
     emit(lease.owner, {
       phase: lease.cancelled ? 'cancelled' : phase,
       message: lease.cancelled ? 'Sharing cancelled.' : message,
+      retry: (cleaned && phase !== 'shared') || undefined,
     });
     if (active === lease) active = undefined;
     if (cleaned) releaseVerified();
@@ -554,20 +559,21 @@ export function installAgentCapture(
     lease.timer = setTimeout(() => {
       lease.orphaned!.expired = true;
       enqueue(drainExpired);
-    }, 60000);
+    }, promptFence);
+    fence();
     // Undefined is abandonment, never an authorization result. It wakes both
     // the prompt handler and cleanup even when the popup can never report back.
     lease.permission?.settle(undefined);
     removeOrphaned(lease);
   };
-  const fenceForeignPrompt = () => {
+  const fenceForeignPrompt = (wait = promptFence) => {
     const cleanup: Cleanup = {
       id: ++nextId,
       orphaned: { expired: false, checked: false, removals: new Set() },
       timer: setTimeout(() => {
         cleanup.orphaned!.expired = true;
         enqueue(drainExpired);
-      }, 60000),
+      }, wait),
     };
     cleanups.set(cleanup.id, cleanup);
     removeOrphaned(cleanup);
@@ -677,7 +683,7 @@ export function installAgentCapture(
     }
     const choices = owner.view.choices;
     if (
-      owner.view.phase !== 'ready' ||
+      !readyToReview(owner.view) ||
       !owner.tab ||
       !choices?.personas.some((p) => p.id === persona && p.profile === profile) ||
       !choices.profiles.some((p) => p.id === profile)
@@ -719,7 +725,7 @@ export function installAgentCapture(
       lease.tab = await validate(lease, true);
       // A restarted worker must know that a prompt may be open, or it could take a late answer
       // for that of a newer review. Without the mark nobody may ask.
-      await mutate(lease, () => markPrompt(browser.storage));
+      await mutate(lease, () => markPrompt(browser.storage, lease.expiresAt + promptFence));
       lease.expectsCookies = true;
       emit(owner, {
         phase: 'permission',
@@ -868,6 +874,7 @@ export function installAgentCapture(
       abandon(lease);
       emit(lease.owner, { phase: 'failed', message: contested, preview: undefined });
     } else {
+      fence();
       // Every observed foreign request owns a full window from NOW, even if
       // another prompt's fence is about to expire. Never inherit its deadline.
       fenceForeignPrompt();
@@ -912,10 +919,20 @@ export function installAgentCapture(
 
   /** A prompt that a former worker allowed gets the fence of any other that nobody owns. */
   const recoverPrompt = async () => {
-    const outstanding = await bounded(() => promptOutstanding(browser.storage)).catch(() => true);
-    if (outstanding) fenceForeignPrompt();
+    const until = await bounded(() => promptDeadline(browser.storage)).catch(() => Infinity);
+    if (until === undefined) return;
+    // Another restart takes the rest of this wait. The clock may have moved in between.
+    const left = Math.min(until - Date.now(), promptFence);
+    if (left <= 0) {
+      disarm();
+      return;
+    }
+    void markPrompt(browser.storage, Date.now() + left).catch(() => {});
+    fenceForeignPrompt(left);
   };
 
+  // The badge may still show the former worker's warning.
+  holdBadge();
   // Start recovery immediately, then join it before processing the initial queue.
   const startup = Promise.all([recoverIdle(), recoverPrompt()]);
   enqueue(() => startup);

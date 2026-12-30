@@ -13,14 +13,15 @@ export async function markCaptureCleanup(storage: typeof chrome.storage) {
 
 const PROMPT_KEY = 'agentCapturePrompt';
 
-/** Whether a cookie prompt may still be open that a former worker allowed. */
-export async function promptOutstanding(storage: typeof chrome.storage): Promise<boolean> {
-  return (await storage.session.get(PROMPT_KEY))[PROMPT_KEY] !== undefined;
+/** Until when a cookie prompt that a former worker knew of may still be answered. */
+export async function promptDeadline(storage: typeof chrome.storage): Promise<number | undefined> {
+  const until = (await storage.session.get(PROMPT_KEY))[PROMPT_KEY];
+  return until === undefined || typeof until === 'number' ? until : Infinity;
 }
 
-/** Written before a popup may ask. It outlives the worker, but not the browser and its prompts. */
-export async function markPrompt(storage: typeof chrome.storage) {
-  await storage.session.set({ [PROMPT_KEY]: true });
+/** Written before a popup may ask, and for each prompt that nobody owns. It outlives the worker, but not the browser and its prompts. */
+export async function markPrompt(storage: typeof chrome.storage, until: number) {
+  await storage.session.set({ [PROMPT_KEY]: until });
 }
 
 export async function clearPrompt(storage: typeof chrome.storage) {

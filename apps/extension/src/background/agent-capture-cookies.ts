@@ -6,10 +6,15 @@ import {
   type SessionCapture,
 } from '@jeswr/agent-vault/browser';
 
-/** Tells whether the sign-in is still the reviewed one. A site may move a cookie's end at any time. */
+/**
+ * Tells whether the sign-in is still the reviewed one. A site may move a cookie's end at any time,
+ * but whether it has one counts.
+ */
 export async function cookieFingerprint(cookies: SessionCapture['cookies']): Promise<string> {
-  const entries = cookies.map(({ expires: _expires, ...cookie }) =>
-    JSON.stringify(Object.entries(cookie).sort(([a], [b]) => (a < b ? -1 : 1))),
+  const entries = cookies.map(({ expires = -1, ...cookie }) =>
+    JSON.stringify(
+      Object.entries({ ...cookie, session: expires < 0 }).sort(([a], [b]) => (a < b ? -1 : 1)),
+    ),
   );
   const bytes = new TextEncoder().encode(JSON.stringify(entries.sort()));
   return new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)).join();

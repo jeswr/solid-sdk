@@ -149,7 +149,7 @@ paths. `domainGroups: ['shop.test']` explicitly permits that domain and its subd
 preserving scheme and port. It is an operator-vetted registrable-domain rule; this package
 has no public-suffix list and never guesses a registrable domain from the last two labels.
 Do not configure public suffixes or domains shared with untrusted tenants. `read` binds a
-credential to the item's first URL origin. Automated login accepts a differing origin only
+credential to the origin of the item's primary URL, or of its first one if none is marked. Automated login accepts a differing origin only
 when the selected adapter's `allowsOrigin` confirms the explicit trusted domain group. A
 matching secondary URL with an unrelated primary URL still refuses. Local matching is always
 exact origin.

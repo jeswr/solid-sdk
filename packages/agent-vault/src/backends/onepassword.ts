@@ -64,6 +64,7 @@ const fieldSchema = z.object({
 });
 const itemSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}$/),
+  version: z.number().optional(),
   category: z.string().optional(),
   vault: z.object({ id: z.string().optional(), name: z.string().optional() }).optional(),
   urls: z.array(z.object({ href: z.string(), primary: z.boolean().optional() })).optional(),
@@ -197,8 +198,13 @@ export class OnePasswordCliBackend implements SecretBackend {
   totp(ref: string, site: string): Promise<Secret<string>> {
     return boundary(async () => {
       const { account: a, id } = this.#select(ref);
-      const item = (await this.#items(a)).find((item) => item.id === id);
-      if (!item || !this.allowsOrigin(site, itemSite(item))) throw new VaultError("invalid");
+      const read = async () => {
+        const item = (await this.#items(a)).find((item) => item.id === id);
+        if (!item) throw new VaultError("invalid");
+        return { site: itemSite(item), version: item.version };
+      };
+      const before = await read();
+      if (!this.allowsOrigin(site, before.site)) throw new VaultError("invalid");
       // op's --otp returns a code on stdout (JSON string or plain digit output, depending on CLI release).
       const raw = (await this.#run(a, ["item", "get", id, "--otp"])).trim();
       let code: unknown;
@@ -208,6 +214,10 @@ export class OnePasswordCliBackend implements SecretBackend {
         code = raw;
       }
       if (typeof code === "number") code = raw;
+      // The item may have been edited meanwhile, and the code be another site's.
+      const after = await read();
+      if (after.site !== before.site || after.version !== before.version)
+        throw new VaultError("invalid");
       return new Secret(parse(z.string().regex(/^\d{6,8}$/), code));
     });
   }

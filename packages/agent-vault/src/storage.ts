@@ -2,7 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare module specifiers
 
-import type { CredentialStore } from "@jeswr/agent-credentials";
+import { type CredentialStore, MAX_PRIVATE_RECORD } from "@jeswr/agent-credentials";
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "crypto";
 import { z } from "zod";
 import { boundary, parse, Secret, VaultError } from "./safe.js";
@@ -48,6 +48,11 @@ export class EncryptedRecords {
   constructor(store: CredentialStore, keys: KeyProvider = new FileKeyProvider(store)) {
     this.#store = store;
     this.#keys = keys;
+  }
+  /** Whether a value fits in one record: encrypted, in base64 and with the envelope around it. */
+  fits(value: unknown): boolean {
+    const plain = Buffer.byteLength(JSON.stringify(value));
+    return 4 * Math.ceil(plain / 3) + 200 <= MAX_PRIVATE_RECORD;
   }
   #decrypt<T>(
     scope: string,

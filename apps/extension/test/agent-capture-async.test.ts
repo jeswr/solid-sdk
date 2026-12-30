@@ -176,7 +176,8 @@ it.each([
     });
   }
   await vi.advanceTimersByTimeAsync(10000);
-  expect(a.button('review').disabled).toBe(true);
+  // It may start a new review, but the late arm must not turn it into the request.
+  expect(a.button('review').textContent).toBe('Review sign-in sharing');
   arm.deliver();
   a.button('review').dispatchEvent(new MouseEvent('click'));
   expect(h.browser.permissions.request).not.toHaveBeenCalled();
@@ -426,7 +427,10 @@ function choose(owner: ReturnType<typeof popup>) {
 }
 
 it.each(
-  browserWaits.flatMap((api) => ['load', 'review'].map((stage) => ({ api, stage }))),
+  browserWaits
+    // Its answer is not needed: access that may be there is removed.
+    .filter((api) => api !== 'permissions.contains')
+    .flatMap((api) => ['load', 'review'].map((stage) => ({ api, stage }))),
 )('bounds hung $api during $stage, advances the queue and immediately revokes a late grant', async ({
   api,
   stage,
@@ -452,7 +456,8 @@ it.each(
   await vi.advanceTimersByTimeAsync(10000);
   await phase(b.port, 'ready');
   expect(['failed', 'cancelled']).toContain(a.port.view.phase);
-  expect(a.button('review').disabled).toBe(true);
+  // A failed review may be tried again, but a page that did not load has nothing to review.
+  expect(a.button('review').disabled).toBe(stage === 'load');
   const messages = h.native.mock.calls.length;
   const removals = h.browser.permissions.remove.mock.calls.length;
   const previous = a.port.view.phase;
@@ -467,6 +472,28 @@ it.each(
   expect(h.native).toHaveBeenCalledTimes(messages);
   noCapture(h);
   await b.arm();
+});
+
+it.each([
+  'load',
+  'review',
+])('removes cookie access when Chrome does not say during %s whether it is there', async (stage) => {
+  const h = captureHarness(true);
+  await turn();
+  const a = popup(h);
+  if (stage === 'review') {
+    await phase(a.port, 'ready');
+    choose(a);
+  }
+  const paused = stall(h.browser.permissions.contains);
+  h.state.cookies = true;
+  if (stage === 'review') a.button('review').click();
+  await vi.waitFor(() => expect(paused.entered).toHaveBeenCalledTimes(1));
+  await vi.advanceTimersByTimeAsync(3000);
+  await phase(a.port, stage === 'load' ? 'ready' : 'permission');
+  expect(h.browser.permissions.remove).toHaveBeenCalled();
+  expect(h.state.cookies).toBe(false);
+  paused.release();
 });
 
 it.each(

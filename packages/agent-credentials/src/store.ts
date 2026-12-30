@@ -63,7 +63,8 @@ export class HelperError extends Error {
   }
 }
 
-const MAX_FILE = 64 * 1024;
+/** The largest record in bytes, as it is written. */
+export const MAX_PRIVATE_RECORD = 64 * 1024;
 export const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const uid = () => {
   if (typeof process.getuid !== "function")
@@ -329,7 +330,7 @@ export class CredentialStore {
           "refused",
           `${path} is accessible to other users; restrict it (chmod 600)`,
         );
-      if (st.size > MAX_FILE) throw new HelperError("invalid", `${path} is too large`);
+      if (st.size > MAX_PRIVATE_RECORD) throw new HelperError("invalid", `${path} is too large`);
       const text = readFileSync(fd, "utf8");
       let raw: unknown;
       try {
@@ -397,14 +398,16 @@ export class CredentialStore {
   }
   putPrivateRecord<T>(name: string, schema: z.ZodType<T>, value: T): void {
     validFor(schema, value);
-    if (Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`) > MAX_FILE)
+    if (Buffer.byteLength(`${JSON.stringify(value, null, 2)}\n`) > MAX_PRIVATE_RECORD)
       throw new HelperError("invalid", "private record is too large");
     this.write(this.vaultPath(name), value);
   }
   /** `vault/` is made and checked at its first use, so it can't stop the store's other records. */
   private vaultPath(name: string): string {
+    const path = this.path("vault", name);
+    checkOwnerOnly(this.dir, "directory");
     ensureDir(join(this.dir, "vault"));
-    return this.path("vault", name);
+    return path;
   }
 
   googleClient(): GoogleClient | undefined {

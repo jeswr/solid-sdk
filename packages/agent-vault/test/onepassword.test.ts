@@ -142,6 +142,22 @@ describe("1Password CLI adapter", () => {
     expect(await (await code("https://login.shop.test")).use((c) => c)).toBe("123456");
     expect(await (await code(SITE, ["shop.test"])).use((c) => c)).toBe("123456");
   });
+  it.each([
+    ["site", { urls: [{ href: "https://other.test" }] }],
+    ["version", { version: 2 }],
+  ])("gives no code when the item's %s changed meanwhile", async (_name, change) => {
+    let asked = false;
+    const runner = async (r: RunRequest) => {
+      if (!r.argv.includes("list")) {
+        asked = true;
+        return { stdout: "123456" };
+      }
+      return { stdout: JSON.stringify([{ ...item(), version: 1, ...(asked ? change : {}) }]) };
+    };
+    const b = new OnePasswordCliBackend({ accounts, runner });
+    await expect(b.totp("family/item-a", SITE)).rejects.toThrow("Vault invalid");
+    expect(asked).toBe(true);
+  });
   it("refuses cross-account refs, unexpected returned IDs and unrelated updates", async () => {
     const runner = vi.fn(async () => ({
       stdout: JSON.stringify(item("other", "https://other.test")),

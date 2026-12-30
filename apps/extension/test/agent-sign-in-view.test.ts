@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CAPTURE_CLEANUP_KEY } from '../src/background/agent-capture-cleanup';
 import { mountAgentSignIn } from '../src/popup/agent-sign-in-view';
-import { captureHarness, deferred, phase, reviewing, site } from './agent-capture-fixture';
+import { captureHarness, cookie, deferred, phase, reviewing, site } from './agent-capture-fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -525,6 +525,35 @@ it('disconnect reports failure and cannot request from a stale permission view',
   expect(f.text()).toContain('Sharing disconnected');
   f.button('review').click();
   expect(f.h.browser.permissions.request).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['before the vault answers', 'sending', /may have been shared/],
+  ['while it cleans up', 'cleaning', /^Sign-in shared/],
+] as const)('says what is known when the worker stops %s', async (_name, stage, message) => {
+  const f = fixture();
+  f.mount();
+  await f.review();
+  if (stage === 'sending') f.h.native.mockImplementationOnce(() => new Promise(() => {}));
+  else f.h.browser.permissions.remove.mockImplementation(() => new Promise(() => {}));
+  f.button('confirm').click();
+  await phase(f.p, stage);
+  f.p.client.disconnect();
+  expect(f.text()).toMatch(message);
+  expect(f.button('review').disabled).toBe(true);
+});
+
+it('offers a new review after a failed one, with the same persona', async () => {
+  const f = fixture();
+  f.mount();
+  await f.review();
+  f.h.browser.cookies.getAll.mockResolvedValue([{ ...cookie(), value: 'fixture-other-secret' }]);
+  f.button('confirm').click();
+  await phase(f.p, 'failed');
+  expect(f.text()).toContain('sign-in changed');
+  expect(f.button('review').disabled).toBe(false);
+  f.button('review').click();
+  await phase(f.p, 'permission');
 });
 
 it.each([

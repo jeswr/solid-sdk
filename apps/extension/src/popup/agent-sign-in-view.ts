@@ -2,7 +2,9 @@
 import {
   type CaptureIntent,
   type CaptureView,
+  readyToReview,
   terminalCapturePhase,
+  unconfirmed,
 } from '../shared/agent-capture';
 import { CAPTURE_PERMISSION_PORT, capturePermissions } from '../shared/agent-capture-permissions';
 
@@ -29,6 +31,7 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
     cleanupFailed: false,
   };
   let closed = false;
+  let confirmed: number | undefined;
   const send = (intent: CaptureIntent) => {
     if (!closed) port.postMessage(intent);
   };
@@ -39,13 +42,19 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
     node.textContent = label;
     return node;
   };
+  /** Every push brings the choices again, which must not undo what the person chose. */
+  const fill = (select: HTMLSelectElement, options: HTMLOptionElement[]) => {
+    const chosen = select.value;
+    select.replaceChildren(...options);
+    if (options.some((o) => o.value === chosen)) select.value = chosen;
+  };
   const fillPersonas = () =>
-    persona.replaceChildren(
+    fill(persona, [
       option('', 'Choose a persona'),
       ...(choices?.personas
         .filter((p) => p.profile === profile.value)
         .map((p) => option(p.id, p.label)) ?? []),
-    );
+    ]);
   // This synchronous snapshot is updated only by worker pushes; no await can precede
   // the gesture-bound request. An armed lease must match both the latest push and view.
   let validated: CaptureView | undefined;
@@ -68,7 +77,12 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
     // Cancellation is visible immediately, even while the worker awaits removal/native I/O.
     // Delayed progress or a native response cannot resurrect a terminal view for this lease.
     if (view.lease !== undefined && view.lease === next.lease && terminalCapturePhase(view.phase)) {
-      next = { ...view, warning: next.warning, cleanupFailed: next.cleanupFailed };
+      next = {
+        ...view,
+        warning: next.warning,
+        cleanupFailed: next.cleanupFailed,
+        retry: next.retry,
+      };
     }
     view = next;
     clearTimeout(expiryTimer);
@@ -103,10 +117,10 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
     if (view.site) element('agent-site').textContent = view.site;
     if (view.choices !== choices) {
       choices = view.choices;
-      profile.replaceChildren(...(choices?.profiles.map((p) => option(p.id, p.label)) ?? []));
+      fill(profile, choices?.profiles.map((p) => option(p.id, p.label)) ?? []);
       fillPersonas();
     }
-    const ready = view.phase === 'ready' && !view.warning;
+    const ready = !closed && readyToReview(view) && !view.warning;
     profile.disabled = !ready;
     persona.disabled = !ready;
     review.textContent =
@@ -157,8 +171,15 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
       render({
         ...view,
         phase: 'failed',
-        message: 'Sharing disconnected. Reopen the popup to check cookie access.',
+        // While the worker cleans up, its message already says how the sharing ended.
+        message:
+          view.phase === 'cleaning'
+            ? view.message
+            : confirmed !== undefined && confirmed === view.lease
+              ? unconfirmed
+              : 'Sharing disconnected. Reopen the popup to check cookie access.',
       });
+    else render(view);
   });
   profile.addEventListener('change', () => {
     fillPersonas();
@@ -173,13 +194,14 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
       render({ ...view, phase: 'cancelled', message: 'Sharing cancelled.', preview: undefined });
   });
   review.addEventListener('click', () => {
-    if (view.phase === 'ready' && !view.warning && persona.value) {
+    if (readyToReview(view) && !view.warning && persona.value) {
       armExpired = false;
       acknowledgementDeadline = Date.now() + 10000;
       render({
         ...view,
         phase: 'reviewing',
         lease: undefined,
+        retry: undefined,
         armedLease: undefined,
         expiresAt: undefined,
         message: 'Checking the current site…',
@@ -212,6 +234,7 @@ export function mountAgentSignIn(root: HTMLElement, browser = chrome): void {
       render({ ...view, phase: 'failed', message: expired, preview: undefined });
       return;
     }
+    confirmed = view.lease;
     send({ type: 'confirm', lease: view.lease });
     render({ ...view, phase: 'sending', message: 'Sharing sign-in…' });
   });
