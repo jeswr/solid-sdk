@@ -1882,65 +1882,6 @@
       "kind": "decision",
       "verdict": "fail",
       "reason": "context-not-clear"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "mandate",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "recipient",
-      "verdict": "pass",
-      "reason": "recipient-established"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "disclosure",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "data-terms",
-      "verdict": "not-applicable",
-      "reason": "no-personal-data"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "limits-approval",
-      "verdict": "not-applicable",
-      "reason": "no-action"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "check",
-      "check": "evidence",
-      "verdict": "pass",
-      "reason": "evidence-complete"
-    },
-    {
-      "agent": "lender",
-      "part": "outbound-gate",
-      "kind": "decision",
-      "verdict": "pass"
-    },
-    {
-      "agent": "lender",
-      "part": "transport",
-      "kind": "message-out"
     }
   ]
 }

@@ -28,6 +28,7 @@ import { isTerminal } from "../core/conversation.js";
 import { instantBefore } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
 import { domainOwner, type RuntimeState } from "../store/state.js";
+import { messageDeadline } from "./transmission.js";
 
 export interface RetentionPolicy {
   readonly closedRetentionMs: number;
@@ -109,6 +110,10 @@ export function protectedConversations(
       if (
         !o.handedOff &&
         !o.namedApproval &&
+        !(
+          o.message?.kind === "challenge" &&
+          !instantBefore(new Date(now).toISOString(), messageDeadline(o.message))
+        ) &&
         !answeredOffers.has(o.id) &&
         !opts.acceptedExchanges?.has(o.id)
       )

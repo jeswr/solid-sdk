@@ -178,7 +178,7 @@ export function challengeTarget(
   };
 }
 
-function invocationDigest(message: Message<"invoke">) {
+export function invocationDigest(message: Message<"invoke">) {
   const { operation, input, basis, purpose } = message.body;
   return digestOf({ operation, input, basis, purpose: purpose ?? null });
 }

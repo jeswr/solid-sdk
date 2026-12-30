@@ -7326,11 +7326,6 @@
           "agent": "lender",
           "outcome": "stop",
           "reason": "context-not-clear"
-        },
-        {
-          "seq": 278,
-          "agent": "lender",
-          "outcome": "go"
         }
       ],
       "addedExchanges": 0,

@@ -49,7 +49,7 @@ import {
 } from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
-import { outlineOf } from "../src/trace/types.js";
+import { outlineOf, type TraceEvent } from "../src/trace/types.js";
 import type { Continuity } from "../src/trust/roots/continuity.js";
 import { LookupNotMade } from "../src/trust/roots/dereference.js";
 import { InboundRootResolver } from "../src/trust/roots/inbound.js";
@@ -264,6 +264,14 @@ async function fixture(
     ledger: f.ledger,
   };
 }
+
+/** The text of a challenge doesn't go into a task that holds statements, so the request ends. */
+const textStopped = { disposition: "rejected", reason: "context-not-clear", outbound: [] };
+const expectAsked = (events: readonly TraceEvent[], reason = "evidence-missing") =>
+  expect(events.findLast((e) => e.part === "inbound-gate" && e.outcome)).toMatchObject({
+    outcome: "ask-more",
+    reason,
+  });
 
 describe("retained issuer answers", () => {
   const taskId = "urn:task:registration";
@@ -804,13 +812,9 @@ describe("retained issuer answers", () => {
     expect(restarted.admittedStatements()).toMatchObject([{ id: "urn:claim:registration" }]);
     if (status === "current") expect(result).toMatchObject({ admitted: true });
     else {
-      expect(result).toMatchObject({ disposition: "accepted", reason: "evidence-missing" });
-      expect(result.outbound).toMatchObject([{ kind: "challenge" }]);
+      expect(result).toMatchObject(textStopped);
       expect(f.onInvoke).toHaveBeenCalledTimes(1);
-      if (status === "expired")
-        expect(f.events().findLast((e) => e.part === "inbound-gate" && e.outcome)?.outcome).toBe(
-          "ask-more",
-        );
+      expectAsked(f.events());
     }
   });
 
@@ -867,9 +871,8 @@ describe("retained issuer answers", () => {
       { key: f.world.key("new"), for: "assertionMethod" },
       { key: f.world.key("bankAgent"), for: "authentication" },
     ]);
-    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({
-      reason: "evidence-missing",
-    });
+    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject(textStopped);
+    expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
@@ -906,7 +909,8 @@ describe("retained issuer answers", () => {
       { ...msg, body: { ...msg.body, input: { subject: WEB.bank } } } as AnyMessage,
       f.world.key("robinAgent"),
     );
-    expect(await restarted.receive(wire)).toMatchObject({ reason: "evidence-missing" });
+    expect(await restarted.receive(wire)).toMatchObject(textStopped);
+    expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
@@ -919,17 +923,15 @@ describe("retained issuer answers", () => {
       { key: f.world.key("new"), for: "assertionMethod" },
       { key: f.world.key("bankAgent"), for: "authentication" },
     ]);
-    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({
-      reason: "evidence-missing",
-    });
+    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject(textStopped);
+    expectAsked(f.events());
     await f.world.web.publish(WEB.bank, [
       { key: f.world.key("bank"), for: "assertionMethod" },
       { key: f.world.key("bankAgent"), for: "authentication" },
     ]);
     const again = await f.make();
-    expect(await again.receive(await f.signed(f.message(3)))).toMatchObject({
-      reason: "evidence-missing",
-    });
+    expect(await again.receive(await f.signed(f.message(3)))).toMatchObject(textStopped);
+    expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
@@ -943,7 +945,8 @@ describe("retained issuer answers", () => {
     expect(await f.send(1, await f.claim())).toMatchObject({ admitted: true });
     const msg = f.message(2);
     const wire = await f.signed({ ...msg, body: { ...msg.body, purpose } } as AnyMessage);
-    expect(await f.runtime.receive(wire)).toMatchObject({ reason: "evidence-missing" });
+    expect(await f.runtime.receive(wire)).toMatchObject(textStopped);
+    expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
@@ -1007,9 +1010,8 @@ describe("retained issuer answers", () => {
       { ...msg, body: { ...msg.body, input: { subject: WEB.bank } } } as AnyMessage,
       f.world.key("robinAgent"),
     );
-    expect(await again.receive(wire)).toMatchObject(
-      row.ends ? { reason: "evidence-missing" } : { admitted: true },
-    );
+    expect(await again.receive(wire)).toMatchObject(row.ends ? textStopped : { admitted: true });
+    if (row.ends) expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(row.ends ? 1 : 2);
   });
 
@@ -1202,7 +1204,8 @@ describe("retained issuer answers", () => {
       { ...msg, body: { ...msg.body, input: { subject: WEB.bank } } } as AnyMessage,
       f.world.key("robinAgent"),
     );
-    expect(await restarted.receive(wire)).toMatchObject({ reason: "evidence-missing" });
+    expect(await restarted.receive(wire)).toMatchObject(textStopped);
+    expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
@@ -1242,9 +1245,8 @@ describe("retained issuer answers", () => {
     else Reflect.set(item, "compactProofDigest", digestBytes("another proof"));
     f.store.save(state);
     const restarted = await f.make();
-    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject({
-      reason: "evidence-missing",
-    });
+    expect(await restarted.receive(await f.signed(f.message(2)))).toMatchObject(textStopped);
+    expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 });
@@ -1444,6 +1446,44 @@ describe("trust roots for mandates", () => {
       admitted: true,
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("uses a represented answer's nonce once its mandate holds", async () => {
+    const world = await TrustWorld.create();
+    world.accept(bankRoot, direct);
+    const f = await representedFixture(world, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const claim = await f.claim(world.key("robin"), WEB.robin);
+    const asked = await f.runtime.receive(await f.signed(f.invocation([await f.mandate()])));
+    const challenge = asked.outbound[0]?.message;
+    if (challenge?.kind !== "challenge") throw new Error("Expected a challenge");
+    const { id, nonce } = challenge.body.needs;
+    const answer = (evidence: EvidenceItem[], number: number) => {
+      const msg = f.invocation(evidence, number);
+      return f.signed({
+        ...msg,
+        conversation: challenge.conversation,
+        body: { ...msg.body, challenge: { id, nonce } },
+      } as AnyMessage);
+    };
+    const { policy } = world.settings;
+    world.set({
+      policy: { ...policy, blockedKeys: [{ kid: world.key("robin").kid, from: START }] },
+    });
+    const reopened = await f.make();
+    for (const [evidence, number, reason] of [
+      [[claim], 2, "representation-missing"],
+      [[claim, await f.mandate()], 2, "replay-conflict"],
+      [[claim, await f.mandate()], 3, "prohibited"],
+      [[claim, await f.mandate()], 4, "replay-conflict"],
+    ] as const)
+      expect(await reopened.receive(await answer([...evidence], number))).toMatchObject({
+        disposition: "rejected",
+        reason,
+      });
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    expect(gateRunProblems(f.events())).toEqual([]);
   });
 
   it("never treats a public request as a represented one", async () => {
@@ -3217,14 +3257,8 @@ describe("inbound trust roots", () => {
     expect(f.runtime["gateMemory"].facts.size).toBe(0);
     expect(f.runtime["inbound"]["credentialBytes"].size).toBe(0);
     expect(world.settings.continuity).toEqual([]);
-    expect(await f.runtime.receive(wire)).toMatchObject({
-      disposition: "accepted",
-      reason: "stale-data",
-      outbound: [{ kind: "challenge" }],
-    });
-    expect(f.events().findLast((e) => e.part === "inbound-gate" && e.outcome)?.outcome).toBe(
-      "ask-more",
-    );
+    expect(await f.runtime.receive(wire)).toMatchObject(textStopped);
+    expectAsked(f.events(), "stale-data");
     expect([...f.runtime["gateMemory"].facts.keys()]).toEqual(["urn:claim:registration"]);
     expect([...f.runtime["inbound"]["credentialBytes"].keys()]).toEqual([digestBytes(fit.value)]);
     const state = f.store.load();
@@ -3233,7 +3267,7 @@ describe("inbound trust roots", () => {
     );
     expect(state.recordMessages[f.message().id]).toMatchObject({ credentialsAdmitted: false });
     expect(state.conversations).toMatchObject({
-      [f.message().conversation]: { phase: "challenged" },
+      [f.message().conversation]: { phase: "refused", closedReason: "context-not-clear" },
     });
     expect(f.onInvoke).not.toHaveBeenCalled();
     expect(state.rootEvidence?.credentials).toEqual({ [digestBytes(fit.value)]: fit.value });
@@ -3384,11 +3418,8 @@ describe("inbound trust roots", () => {
         blockedKeys: [{ kid: world.key("bank").kid, from: START }],
       },
     });
-    expect(await restarted.receive(await f.signed(f.message(3)))).toMatchObject({
-      disposition: "accepted",
-      reason: "evidence-missing",
-      outbound: [{ kind: "challenge" }],
-    });
+    expect(await restarted.receive(await f.signed(f.message(3)))).toMatchObject(textStopped);
+    expectAsked(f.events());
     expect(f.onInvoke).toHaveBeenCalledTimes(2);
     expect(await restarted.receive(await f.signed(f.message(4, from, [item])))).toMatchObject({
       disposition: "rejected",

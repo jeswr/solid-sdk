@@ -5350,6 +5350,8 @@ export class OutboundGate {
       approvedRelease?: ActionIntent;
       /** A saved reply that is only given again. The principal is not asked about it. */
       again?: boolean;
+      /** Nobody can be asked about this message, so what needs an approval stops it. */
+      unasked?: boolean;
       /** For a request for a named approval: whether the mandate names the recipient for it. */
       approver?: boolean;
       content?: ContentProfile;
@@ -5605,7 +5607,7 @@ export class OutboundGate {
     const askByRule = () =>
       approvalVerdicts(
         "limits-approval",
-        opts.again ? "fail" : "ask-principal",
+        opts.again || opts.unasked ? "fail" : "ask-principal",
         "approval-required",
       );
     const holdForPrincipal = (what: string) => {
@@ -5614,8 +5616,9 @@ export class OutboundGate {
       this.bindMessage(message, digest, digestBasis);
       const why = hasApprovalRule ? "The mandate asks for approval" : "No rule decides this use";
       const thing = hasApprovalRule ? "message" : "reply";
-      if (opts.again) {
-        this.decide("stop", `${why}, so the ${thing} is not given again.`, "approval-required");
+      if (opts.again || opts.unasked) {
+        const kept = opts.again ? "not given again" : "stopped";
+        this.decide("stop", `${why}, so the ${thing} is ${kept}.`, "approval-required");
         return finish("stop", "approval-required");
       }
       this.decide(
@@ -6485,6 +6488,7 @@ export class OutboundGate {
       }
       const canAsk = !!(
         !opts.again &&
+        !opts.unasked &&
         this.deps.gate.freeTextApproval !== false &&
         current &&
         ((opts.yesNeeded && releaseAllowed) ||
@@ -6740,7 +6744,7 @@ export class OutboundGate {
     const over = stopOverBudget();
     if (over) return over;
     const asksByRule = hasApprovalRule && !opts.approved;
-    if (askAboutText || ((asksByRule || undecided.size > 0) && free.length > 0)) {
+    if (askAboutText || (!opts.unasked && (asksByRule || undecided.size > 0) && free.length > 0)) {
       if (!opts.intent) askByRule();
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
@@ -6782,7 +6786,7 @@ export class OutboundGate {
     }
     if (undecided.size > 0 || asksByRule) return holdForPrincipal(listWords(asked()));
     if (opts.budgetExceeded && !opts.approved)
-      return finish(this.holdBudget(intent, digest, verdicts, true), "budget-exceeded");
+      return finish(this.holdBudget(intent, digest, verdicts, !opts.unasked), "budget-exceeded");
     if (!opts.intent)
       this.verdict(
         verdicts,

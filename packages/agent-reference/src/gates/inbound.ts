@@ -434,8 +434,6 @@ export interface ClaimQuestion {
   readonly detail: string;
   readonly claim?: string;
   readonly incomplete?: string;
-  /** The kinds of statement that are missing, without the gate's words about them. */
-  readonly kinds?: readonly string[];
 }
 
 interface CorroborationCandidate {
@@ -5016,6 +5014,8 @@ export class Admission {
   private sourceFailure?: { reason: ReasonCode; detail: string };
   private admittedCredentials?: ReadonlySet<string>;
   issuerReview?: { answer: Answer; claim: Claim };
+  /** Why a statement ends this message, once the sender has shown that it may act here. */
+  issuerRefusal?: { reason: ReasonCode; detail: string };
   private claimsAdmitted = true;
   private admittedClaims: Claim[] = [];
   /**
@@ -5362,11 +5362,27 @@ export class Admission {
       this.refuse(reason, detail);
       return { reason, detail };
     };
+    /** The answer about a statement waits for the answer about its sender, unless it is no answer. */
+    const failStatement: typeof fail = (reason, detail, answer) => {
+      if (
+        reason === "lookup-failed" ||
+        reason === "indeterminate-policy" ||
+        answer?.result.verdict === "indeterminate"
+      )
+        return fail(reason, detail, answer);
+      this.gate.verdictEvent("source", "fail", detail, {
+        reason,
+        decidesMessage: true,
+        ...(answer && rootTrace(answer.result)),
+      });
+      this.issuerRefusal = { reason, detail };
+      return { reason, detail };
+    };
     const recheck = () => {
       for (const path of this.paths) {
         const result = roots.current(path);
         if (result.verdict !== "pass")
-          return fail(
+          return (path.question.role === "issuer" ? failStatement : fail)(
             result.reason ?? "lookup-failed",
             "The trust path changed during admission.",
             { ...path, result },
@@ -5425,9 +5441,9 @@ export class Admission {
       if (answer) {
         const result = roots.current(answer);
         if (result.reason === "prohibited")
-          return fail("prohibited", "The issuer path is blocked.", { ...answer, result });
+          return failStatement("prohibited", "The issuer path is blocked.", { ...answer, result });
         if (result.verdict !== answer.result.verdict)
-          return fail(result.reason ?? "lookup-failed", "The issuer path changed.", {
+          return failStatement(result.reason ?? "lookup-failed", "The issuer path changed.", {
             ...answer,
             result,
           });
@@ -5439,14 +5455,14 @@ export class Admission {
         continue;
       }
       if (!answer || assessed.verdict !== "pass")
-        return fail(
+        return failStatement(
           (assessed.reason ?? "evidence-invalid") as ReasonCode,
           "The issuer's proof or trust path did not establish this statement.",
           answer,
         );
       // A register's answer may list a party's own statement key. An actor key alone never suffices.
       if (roots.wrongRole(answer.question, this.paths.slice(1)))
-        return fail(
+        return failStatement(
           "sender-key-mismatch",
           "The key belongs to a different signer or role.",
           answer,
@@ -5456,7 +5472,7 @@ export class Admission {
         (answer.question.identifier !== sender.question.party ||
           answer.result.authority.root?.kind === "direct-party")
       )
-        return fail(
+        return failStatement(
           "sender-key-mismatch",
           "The sender's key cannot sign this issuer's statement.",
           answer,
@@ -5472,6 +5488,25 @@ export class Admission {
       });
     }
     return recheck();
+  }
+
+  /** Refuse for the statement that failed, now that the sender's authority is known. */
+  settleSource(): { reason: ReasonCode; detail: string } | undefined {
+    if (this.issuerRefusal) this.refuse(this.issuerRefusal.reason, this.issuerRefusal.detail);
+    return this.issuerRefusal;
+  }
+
+  /** A notice that only closes an exchange acts for nobody, so it needs no mandate (CORE-IN-9). */
+  admitClosing(): void {
+    if (this.decided) return;
+    this.gate.verdictEvent("authority", "not-applicable", "The notice only closes the exchange.");
+    this.outcome = "admit";
+    this.gate.decisionEvent(
+      "admit",
+      "The message is admitted and closes its exchange.",
+      undefined,
+      this.subject,
+    );
   }
 
   /** A handler can check only the exact evidence this run admitted, in its original role. */
@@ -6291,7 +6326,6 @@ export class Admission {
         askMore?: boolean;
         askPrincipal?: boolean;
         claim?: string;
-        kinds?: readonly string[];
         /** A lookup decided nothing, so the peer is told so rather than refused (CORE-E-9). */
         undecided?: true;
         /** What a statement of the claim it asks for left out, in this gate's own fixed words. */
@@ -6689,7 +6723,7 @@ export class Admission {
     const askMore = (
       reason: ReasonCode,
       detail: string,
-      extra?: { claim?: string; incomplete?: string; kinds?: readonly string[] },
+      extra?: { claim: string; incomplete?: string },
     ) => {
       if (
         !challengeTarget(conv, msg) &&
@@ -6745,12 +6779,8 @@ export class Admission {
           reason as ReasonCode,
           detail,
           agreed && other.length === 0
-            ? {
-                claim: claimType,
-                incomplete: this.gate.missingQualifier(r.claim, reason ?? ""),
-                kinds: [claimType],
-              }
-            : { kinds: [claimType, ...other] },
+            ? { claim: claimType, incomplete: this.gate.missingQualifier(r.claim, reason ?? "") }
+            : undefined,
         );
       }
     }
@@ -6803,7 +6833,7 @@ export class Admission {
       );
       if (missing.length) {
         if (!transaction) for (const c of this.admittedClaims) this.gate.storeEvent(c);
-        return askMore(reason, detail, { kinds: missing });
+        return askMore(reason, detail);
       }
     }
     for (const item of this.claims(msg)) {

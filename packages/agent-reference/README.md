@@ -800,8 +800,9 @@ A call to a provider that had begun stays `uncertain` after reopening, also when
 never reached. Reconciliation settles it, and nothing is sent twice.
 Trust roots cannot be combined with `signed-offer-acceptance` 0.2, `usage-control` 0.2 or signed
 mandate status answers yet. Creating such an agent fails before anything is written.
-A request that lacks a statement gets a challenge, which is judged and saved like every other reply.
-The sender's answer in the same conversation is judged again as a whole.
+A request that lacks a statement gets a challenge when the outbound gate permits it. Nobody is asked
+to approve a challenge with trust roots yet: one that would need an approval ends the request. The
+sender's answer in the same conversation is judged again as a whole, and can use the challenge once.
 A prose reply to a request that trust roots admitted works until the runtime closes. After reopening
 it is refused with `protocol-violation`, because the saved request cannot be verified again yet.
 
