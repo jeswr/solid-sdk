@@ -31,27 +31,27 @@ theorem not_vacuous : follows world {} good = true ∧ AllBut [] world good
 theorem breaks {R : Rules} {but : List Asm} (env : Env Action) (t : Time) (x : Act Action)
     (h : Run Action) (m : Mandate) (ap : Approval Action) (hb : x.basis = .approved m ap)
     (f : follows env R (⟨t, .act x true⟩ :: h) = true) (a : AllBut but env (⟨t, .act x true⟩ :: h))
-    (n : ¬ ExactlyApproved env h t m ap x) : Breaks G4 R but :=
+    (n : ¬ ExactlyApproved env h t m ap x.action) : Breaks G4 R but :=
   ⟨env, _, f, a, fun g => n (g h t x m ap (List.suffix_refl _) hb)⟩
 
 /-! ## Each rule is needed -/
 
 /-- The approver wasn't shown it: no approver's signature in the past fits. -/
 theorem not_shown {env : Env Action} {h : Run Action} {t : Time} {m : Mandate} {ap : Approval Action}
-    {x : Act Action}
+    {a : Action}
     (n : h.all (fun e => match e.ev with
       | .ask p r b => !(decide (p = ap.approver) && decide (b = ap.covers)
-          && decide (r.actions.map env.digest = ap.covers) && decide (x.action ∈ r.actions))
-      | _ => true) = true) : ¬ ExactlyApproved env h t m ap x := by
-  rintro ⟨_, ⟨t₁, _, _, _, r, g, o, a, _, i, e⟩, _, _⟩
-  have := List.all_eq_true.1 n _ (o.sub a)
+          && decide (r.actions.map env.digest = ap.covers) && decide (a ∈ r.actions))
+      | _ => true) = true) : ¬ ExactlyApproved env h t m ap a := by
+  rintro ⟨_, ⟨t₁, _, _, _, r, g, o, k, _, i, e⟩, _, _⟩
+  have := List.all_eq_true.1 n _ (o.sub k)
   simp [i, e] at this
 
 theorem not_signed {env : Env Action} {h : Run Action} {t : Time} {m : Mandate}
-    {ap : Approval Action} {x : Act Action}
+    {ap : Approval Action} {a : Action}
     (n : h.all (fun e => match e.ev with
       | .sign p _ s => !(decide (p = ap.approver) && decide (s = .approval ap))
-      | _ => true) = true) : ¬ ExactlyApproved env h t m ap x := by
+      | _ => true) = true) : ¬ ExactlyApproved env h t m ap a := by
   rintro ⟨_, ⟨_, _, _, _, _, _, o, _⟩, _, _⟩
   simpa using List.all_eq_true.1 n _ o.mem
 

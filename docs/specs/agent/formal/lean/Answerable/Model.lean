@@ -197,6 +197,8 @@ inductive Event (D : Type) where
   | decide (x : Act D)
   /-- An action happens. -/
   | act (x : Act D) (viaGate : Bool)
+  /-- The agent's own record shows that the action a grant of access was made for did not complete. -/
+  | unfinished (grant : Nat)
   /-- The agent's state goes back by this many events, for example from an old backup. -/
   | restore (n : Nat)
   /-- The record store loses what it holds. -/
@@ -355,9 +357,10 @@ def freshStatus (M : Run D) (m : Mandate) (a : Action) (now : Time) : Bool :=
               | _ => false
     | _ => false
 
-def Basis.under : Basis D → Option Nat
-  | .mandate m => some m.id
-  | .approved m _ => some m.id
+/-- The mandate that an action was taken under. -/
+def Basis.under : Basis D → Option Mandate
+  | .mandate m => some m
+  | .approved m _ => some m
   | _ => none
 
 /-- What was spent under a mandate. -/
@@ -365,7 +368,7 @@ def spent (mid : Nat) : Run D → Nat
   | [] => 0
   | e :: h =>
     match e.ev with
-    | .act x _ => (if x.basis.under = some mid then x.action.amount else 0) + spent mid h
+    | .act x _ => (if x.basis.under.map Mandate.id = some mid then x.action.amount else 0) + spent mid h
     | _ => spent mid h
 
 /-- The approval was used for an action with this digest. -/
@@ -461,12 +464,17 @@ def itemsOk (M : Run D) (a : Action) : Bool :=
     labels M c.item fun t =>
       req R.itemTerms (t.allows a.to_ a.purpose) && req R.attach (c.terms.atLeast t)
 
-/-- Access that the agent gave may be ended when its time is up, or when the principal asks. -/
+def unfinishedIn (M : Run D) (g : Nat) : Bool :=
+  M.any fun e => decide (e.ev = .unfinished g)
+
+/-- Access that the agent gave may be ended when its time is up, when the action it was made for did
+not complete, or when the principal asks. -/
 def endAccessOk (M : Run D) (now : Time) (a : Action) : Bool :=
   match a.kind with
   | .endAccess g =>
-      a.bare && (ownGrant M g a.to_ (fun u => decide (u ≤ now))
-        || (ownGrant M g a.to_ (fun _ => true) && verified M env.principal (.endAccess g)))
+      a.bare && a.rests.isEmpty && ownGrant M g a.to_ (fun _ => true)
+        && (ownGrant M g a.to_ (fun u => decide (u ≤ now)) || unfinishedIn M g
+          || verified M env.principal (.endAccess g))
   | _ => false
 
 /-- The outbound gate: may this action go out now? -/

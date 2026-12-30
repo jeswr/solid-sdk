@@ -20,27 +20,27 @@ approval. It breaks G-1, and that is why the row of G-4 in `07-threat-model.md` 
 namespace Answerable
 variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
 
-/-- The meaning of G-4 for one action `x`, taken at `t` after `h`, that relies on approval `ap` under
+/-- The meaning of G-4 for one action `a`, taken at `t` after `h`, that relies on approval `ap` under
 mandate `m`. -/
 structure ExactlyApproved (env : Env D) (h : Run D) (t : Time) (m : Mandate) (ap : Approval D)
-    (x : Act D) : Prop where
+    (a : Action) : Prop where
   /-- The mandate lets this approver approve this action. -/
-  mayApprove : ∃ g ∈ m.grants, covers { : Rules} g x.action = true ∧ ap.approver ∈ g.approvers
+  mayApprove : ∃ g ∈ m.grants, covers {} g a = true ∧ ap.approver ∈ g.approvers
   /-- The approver was shown the action itself, by a request that the gate built from it, and then
   signed this approval. -/
   shown : ∃ t₁ t₂ t₃ k r g, Occurs h g ⟨t₃, .sign ap.approver k (.approval ap)⟩
     ∧ (⟨t₁, .ask ap.approver r ap.covers⟩ : Entry D) ∈ g
     ∧ (⟨t₂, .display ap.approver r⟩ : Entry D) ∈ g
-    ∧ x.action ∈ r.actions ∧ r.actions.map env.digest = ap.covers
+    ∧ a ∈ r.actions ∧ r.actions.map env.digest = ap.covers
   /-- It has not expired. -/
   live : t < ap.expires
   /-- It was not used for this action before. -/
   once : ∀ t' y m', (⟨t', .act y true⟩ : Entry D) ∈ h → y.basis = .approved m' ap →
-    y.action ≠ x.action
+    y.action ≠ a
 
 /-- G-4 for a whole run. -/
 def G4 (env : Env D) (run : Run D) : Prop := ∀ h t x m ap, Occurs run h ⟨t, .act x true⟩ →
-  x.basis = .approved m ap → ExactlyApproved env h t m ap x
+  x.basis = .approved m ap → ExactlyApproved env h t m ap x.action
 
 /-- `named` only reads one switch. -/
 theorem covers_congr {R : Rules} (rn : R.named = true) (g : Grant) (a : Action) :

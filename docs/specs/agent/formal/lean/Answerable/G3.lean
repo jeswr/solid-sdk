@@ -1,0 +1,126 @@
+-- AUTHORED-BY Claude Opus 5.6
+import Answerable.G4
+
+/-!
+# G-3. Admission on stated grounds
+
+> Content reaches the core and memory only through the inbound gate. Content that no accepted source
+> vouches for reaches the core, if at all, labeled as unstructured. The gates use a claim to support
+> an action only when an accepted source signed it, for that kind of claim and purpose, it is fresh
+> enough, and its terms can be kept. The one exception to that last rule is a statement a person chose
+> to rely on for one action, after being told that nobody vouches for it.
+
+"Accepted" is what the trust framework and the domain profile say (`Env.accepts`), and not whether
+they are right to say it (ASM-6, ASM-7). Not modelled: replayed messages, the audience of a message,
+the sender's own mandate, and how a claim was made.
+-/
+
+namespace Answerable
+variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
+
+/-- An accepted source signed the claim, for this kind of claim and purpose, and its terms can be
+kept. -/
+def Vouched (env : Env D) (h : Run D) (c : Claim) (p : Purpose) : Prop :=
+  (∃ t k, (⟨t, .sign c.source k (.claim c)⟩ : Entry D) ∈ h) ∧ env.accepts c.source c.kind p = true
+    ∧ env.canKeep c.duties = true
+
+def FreshAt (env : Env D) (t : Time) (c : Claim) : Prop :=
+  c.madeAt ≤ t ∧ t ≤ c.madeAt + env.maxAge c.kind
+
+/-- A person was shown that nobody vouches for the claim, together with this very action, and signed.
+Their approval has not expired and wasn't used for this action before (G-4). -/
+def ChosenByPerson (env : Env D) (h : Run D) (t : Time) (c : Claim) (a : Action) : Prop :=
+  env.mayRely c.kind = true ∧ ∃ m ap, ExactlyApproved env h t m ap a ∧
+    ∃ g t₁ t₂ k r, Occurs h g ⟨t₁, .sign ap.approver k (.approval ap)⟩
+      ∧ (⟨t₂, .display ap.approver r⟩ : Entry D) ∈ g ∧ c ∈ r.unvouched
+
+/-- The first two sentences of G-3, for a whole run. -/
+def G3Content (env : Env D) (run : Run D) : Prop :=
+  ∀ h t c b, Occurs run h ⟨t, .give c b⟩ → b = true ∧ match c with
+    | .claim c => ∃ p, Vouched env h c p
+    | .raw _ labeled => labeled = true
+    | .item _ => True
+
+/-- The rest of G-3, for a whole run. -/
+def G3Support (env : Env D) (run : Run D) : Prop :=
+  ∀ h t x b, Occurs run h ⟨t, .act x b⟩ → ∀ c ∈ x.action.rests,
+    (Vouched env h c x.action.purpose ∧ FreshAt env t c) ∨ ChosenByPerson env h t c x.action
+
+theorem admitted_vouched
+    (f : follows env R run = true) (rk : R.keyLookup = true) (ra : R.accepted = true)
+    (rt : R.keepTerms = true) (a14 : Unforgeable run) (a15 : KeysAreParties env run)
+    {h : Run D} (o : h <:+ run) {t : Time} {c : Claim} {p : Purpose}
+    (m : (⟨t, .admit c p⟩ : Entry D) ∈ h) : Vouched env h c p := by
+  obtain ⟨a, g, rfl⟩ := List.append_of_mem m
+  have oa : Occurs run g ⟨t, .admit c p⟩ := (List.suffix_append ..).trans o
+  have st := step_of_follows f oa
+  simp only [stepOk, ra, rt, req_true, Bool.and_eq_true] at st
+  obtain ⟨_, t', k, _, _, sg⟩ := genuine f rk a14 a15 oa.suffix st.1.1.1
+  exact ⟨⟨t', k, List.mem_append_right _ (List.mem_cons_of_mem _ sg.mem)⟩, st.1.1.2, st.2⟩
+
+theorem g3_content
+    (f : follows env R run = true) (rk : R.keyLookup = true) (ra : R.accepted = true)
+    (rt : R.keepTerms = true) (rg : R.admittedOnly = true) (rl : R.labeled = true)
+    (a1 : MediatedIn run) (a14 : Unforgeable run) (a15 : KeysAreParties env run) :
+    G3Content env run := by
+  intro h t c b o
+  obtain rfl := a1 t c b o.mem
+  refine ⟨rfl, ?_⟩
+  have st := step_of_follows f o
+  cases c with
+  | item i => trivial
+  | raw n l => simpa [stepOk, rl] using st
+  | claim c =>
+    simp only [stepOk, rg, req_true] at st
+    obtain ⟨⟨t', ev⟩, hm, e⟩ := List.any_eq_true.1 st
+    cases ev <;> simp only [Bool.false_eq_true] at e
+    rename_i c' p
+    obtain rfl := of_decide_eq_true e
+    exact ⟨p, admitted_vouched f rk ra rt a14 a15 o.suffix (mem_subset hm)⟩
+
+theorem g3_support
+    (f : follows env R run = true) (rk : R.keyLookup = true) (ra : R.accepted = true)
+    (rt : R.keepTerms = true) (rf : R.fresh = true) (ru : R.support = true)
+    (rs : R.endAccess = true)
+    (rn : R.named = true) (rv : R.approver = true) (re : R.exact = true)
+    (rx : R.approvalExpiry = true) (ro : R.once = true) (rb : R.builtFromAction = true)
+    (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env) (a10 : DevicesHonest run)
+    (a14 : Unforgeable run) (a14' : DigestExact env) (a15 : KeysAreParties env run) :
+    G3Support env run := by
+  intro h t x b o c hc
+  obtain rfl := a1 t x b o.mem
+  have ck := act_checked f o
+  simp only [actOk, Bool.and_eq_true] at ck
+  replace ck := ck.2
+  have use : supported env R (mem h) (env.clock t) x = true →
+      (Vouched env h c x.action.purpose ∧ FreshAt env t c) ∨ ChosenByPerson env h t c x.action := by
+    intro s
+    have s := List.all_eq_true.1 s c hc
+    simp only [rf, req_true, a9 t, Bool.or_eq_true, Bool.and_eq_true] at s
+    rcases s with ⟨ad, fr⟩ | s
+    · obtain ⟨⟨t', ev⟩, hm, e⟩ := List.any_eq_true.1 ad
+      cases ev <;> simp only [Bool.false_eq_true] at e
+      simp only [Bool.and_eq_true, decide_eq_true_eq] at e
+      obtain ⟨rfl, rfl⟩ := e
+      simp only [freshAt, Bool.and_eq_true, decide_eq_true_eq] at fr
+      exact .inl ⟨admitted_vouched f rk ra rt a14 a15 o.suffix (mem_subset hm), fr⟩
+    · split at s
+      · rename_i m ap hb
+        simp only [Bool.and_eq_true] at s
+        have ex := g4_exact_approval f rk rn rv re rx ro rb a8 a9 a10 a14 a14' a15 h t x m ap o hb
+        obtain ⟨_, _, t₃, k, _, g, sg, _⟩ := ex.shown
+        obtain ⟨_, t₂, r, _, hd, hr⟩ := a10 g t₃ _ k ap (sg.trans o.suffix) rfl
+        exact .inr ⟨s.2, m, ap, ex, g, t₃, t₂, k, r, sg, hd, by rw [← hr]; simpa using s.1⟩
+      · exact absurd s (by simp)
+  cases hb : x.basis with
+  | endAccess =>
+    simp only [hb, rs, req_true, endAccessOk] at ck
+    split at ck
+    · simp only [Bool.and_eq_true, List.isEmpty_iff] at ck
+      rw [ck.1.1.2] at hc; cases hc
+    · exact absurd ck (by simp)
+  | publicRead => simp only [hb, ru, req_true, Bool.and_eq_true] at ck; exact use ck.2
+  | mandate m => simp only [hb, ru, req_true, Bool.and_eq_true] at ck; exact use ck.1.1.2
+  | approved m ap => simp only [hb, ru, req_true, Bool.and_eq_true] at ck; exact use ck.1.2
+
+end Answerable

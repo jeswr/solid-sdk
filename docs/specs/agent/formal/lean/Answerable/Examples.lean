@@ -173,7 +173,7 @@ def world : Env Action where
   gives n k _ := decide (n = k)
   accepts n _ _ := decide (n = 5)
   recipientOk n _ := decide (n ≠ 3)
-  maxAge _ := 5
+  maxAge _ := 10
   canKeep ds := !ds.contains 99
   mayRely k := decide (k = 7)
 
