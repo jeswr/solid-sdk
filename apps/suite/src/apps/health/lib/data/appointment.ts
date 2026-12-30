@@ -5,7 +5,14 @@ import { diaryDay, shift } from "../diary-time";
 import type { Measurement, MetricKind, Range } from "../model";
 import { type Allergy, currentAllergies, loadAllergies } from "./allergies";
 import type { DiaryEntry } from "./diary";
-import { type DoseRecord, isCurrent, loadDoses, scheduledDoses } from "./doses";
+import {
+  type DoseRecord,
+  doseWindow,
+  isCurrent,
+  loadDoses,
+  scheduleDay,
+  trackingStart,
+} from "./doses";
 import { type PressurePair, pairBloodPressure } from "./export";
 import {
   type HealthStore,
@@ -14,7 +21,7 @@ import {
   sleepDays,
   summarizeMetric,
 } from "./metrics";
-import { type ClinicalRecord, followsSchedule, loadRecords } from "./records";
+import { type ClinicalRecord, loadRecords } from "./records";
 
 /**
  * What a summary for an appointment says, worked out from the records as they are: counts,
@@ -86,60 +93,38 @@ export interface DoseCount {
   /** Doses logged in the dates that the schedule doesn't account for, such as those before `since`. */
   more?: { taken: number; skipped: number } | undefined;
 }
-const DAYS_AT_ONCE = 28;
-/**
- * How many doses were taken in `range`. As on the medication's own page, counting starts on the
- * first day a dose was logged and again when the schedule changed, and a dose still open today
- * isn't counted. The schedule before a change isn't kept, so doses logged under it are counted
- * without saying how many were due. Null when none was logged or due.
- */
+/** Count earlier prescriptions even if today's medicine is as needed. A log
+ * outside a known schedule counts separately, without an invented denominator. */
 export function dosesTaken(
   record: ClinicalRecord,
   logged: readonly DoseRecord[],
   range: Range,
   now: Date,
 ): DoseCount | null {
-  const when = (dose: DoseRecord) => dose.scheduledAt ?? dose.at;
-  const own = logged.filter((dose) => dose.statement === record.iri);
-  const inside = own.filter((dose) => when(dose) >= range.start && when(dose) < range.end);
+  const tracking = trackingStart(record, logged, now);
+  if (!tracking) return null;
+  const { scheduled, extra } = doseWindow(record, logged, range.start, range.end, now);
   const outcomes = (doses: readonly DoseRecord[]) => {
     const taken = doses.filter(({ outcome }) => outcome === "taken").length;
     return { taken, skipped: doses.length - taken };
   };
-  const plain = inside.length ? { ...outcomes(inside), expected: null } : null;
-  if (record.frequency === "none" || record.frequency === "other" || !followsSchedule(record))
-    return plain;
-  if (!own.length) return null;
-  const began = shift(new Date(Math.min(...own.map((dose) => when(dose).getTime()))), 0);
-  const changed = !record.past && record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
-  const tracked = changed > began ? changed : began;
-  const start = tracked > range.start ? tracked : range.start;
+  const start = tracking.tracked > range.start ? tracking.tracked : range.start;
   const count = { taken: 0, skipped: 0, expected: 0 };
-  const counted = new Set<DoseRecord>();
-  // The scheduler works out a limited number of doses at a time.
-  for (let from = start; from < range.end; from = shift(from, DAYS_AT_ONCE)) {
-    const next = shift(from, DAYS_AT_ONCE);
-    for (const { state, dose } of scheduledDoses(
-      record,
-      own,
-      from,
-      next < range.end ? next : range.end,
-      now,
-    )) {
-      if (state === "due" || state === "later") continue;
-      count.expected += 1;
-      if (state !== "missed") count[state] += 1;
-      if (dose) counted.add(dose);
+  for (const { scheduledAt, dose, state } of scheduled) {
+    if (scheduledAt < start) {
+      if (dose) extra.push(dose);
+      continue;
     }
+    if (state === "due" || state === "later") continue;
+    count.expected++;
+    if (state !== "missed") count[state]++;
   }
-  if (!count.expected) return plain;
-  const others = inside.filter((dose) => !counted.has(dose));
-  // A medicine that only started then wasn't missed before it.
-  const known = diaryDay(start) > record.date && start > range.start;
+  if (!count.expected) return extra.length ? { ...outcomes(extra), expected: null } : null;
+  const known = diaryDay(start) > (record.past?.[0] ?? record).date && start > range.start;
   return {
     ...count,
     ...(known ? { since: start } : {}),
-    ...(others.length ? { more: outcomes(others) } : {}),
+    ...(extra.length ? { more: outcomes(extra) } : {}),
   };
 }
 
@@ -343,7 +328,8 @@ export function appointment(records: AppointmentRecords, range: Range, now: Date
     medicines: rows(records.medications.filter((record) => isCurrent(record, now))),
     stopped: rows(
       records.medications.filter(
-        (record) => !isCurrent(record, now) && (record.endDate as string) >= firstDay,
+        (record) =>
+          !isCurrent(record, now) && (record.endDate as string) >= scheduleDay(record, range.start),
       ),
     ),
     ...(records.allergies ? { allergies: currentAllergies(records.allergies) } : {}),

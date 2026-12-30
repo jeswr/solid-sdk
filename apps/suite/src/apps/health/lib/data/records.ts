@@ -17,7 +17,7 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { generateDueDoses, MAX_DOSES, type MedicationSchedule } from "../medication";
+import { generateDueDoses, MAX_DOSES } from "../medication";
 import { type CalendarRule, readRule, ruleLabel, ruleText } from "../medication/calendar-rule";
 import { DoseConversions, wallAt } from "../medication/schedule";
 import {
@@ -33,6 +33,9 @@ import {
   Reminder,
 } from "../model";
 import type { HealthStore } from "./metrics";
+import { scheduleFor } from "./prescription";
+
+export { scheduleFor };
 
 /** Extra textual record fields use the same typed accessors as the model. */
 class RecordFields extends RecordDetails {
@@ -218,34 +221,6 @@ export function isRecordDate(date: string): boolean {
   const parsed = new Date(`${date}T00:00:00Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
-export function scheduleFor(
-  id: string,
-  input: CalendarRule & Pick<RecordDraft, "date" | "endDate" | "times">,
-): MedicationSchedule {
-  const base = {
-    id,
-    startDate: input.date,
-    ...(input.endDate ? { endDate: input.endDate } : {}),
-  };
-  if (input.frequency === "none" || input.frequency === "other")
-    return { ...base, kind: "as-needed" };
-  if (input.frequency === "weekdays")
-    return { ...base, kind: "weekdays", weekdays: input.weekdays as number[], times: input.times };
-  if (input.frequency === "monthly") return { ...base, kind: "month-date", times: input.times };
-  if (input.frequency === "days" || input.frequency === "weeks") {
-    if (!Number.isInteger(input.interval) || Number(input.interval) > 99999)
-      throw new TypeError("Choose a whole interval");
-    return {
-      ...base,
-      kind: "interval",
-      everyDays: Number(input.interval) * (input.frequency === "weeks" ? 7 : 1),
-      times: input.times,
-    };
-  }
-  if (input.frequency === "weekly")
-    return { ...base, kind: "interval", everyDays: 7, times: input.times };
-  return { ...base, kind: "daily", times: input.times };
-}
 const FREQUENCIES = { P1D: "daily", P1W: "weekly" } as const;
 const legacyRepeat = (rule: CalendarRule) =>
   rule.frequency === "daily" ? "P1D" : rule.frequency === "weekly" ? "P1W" : undefined;
@@ -389,6 +364,7 @@ function describe(iri: string, document: HealthDocument) {
     times,
     // What a new schedule replaces. One that another app keeps for something else isn't Health's.
     schedules: (followed ? read : own).map(({ part }) => part),
+    archived,
     unresolved: past ? [] : archived.map(({ part }) => part),
     date,
     endDate,
@@ -456,6 +432,106 @@ export async function loadRecords(
   }
   return result.sort((a, b) => a.name.localeCompare(b.name));
 }
+/**
+ * A calendar edit replaces the rest of the prescription day. Earlier versions
+ * stop at that midnight, in their own zone. A second edit after travelling can
+ * have an earlier midnight, but it cannot insert a version before the last one.
+ */
+export function scheduleHistory(
+  prior: ClinicalRecord,
+  input: RecordDraft,
+  now: Date,
+): PastSchedule[] {
+  const history = [...(prior.past ?? [])];
+  if (
+    input.frequency === "other" ||
+    !(ruleText(input) || ruleText(prior) || history.length) ||
+    !prior.date ||
+    !prior.timeZone ||
+    prior.frequency === "other" ||
+    !followsSchedule(prior)
+  )
+    return history;
+  if (
+    scheduleChange(prior, input, now) !== now &&
+    prior.times.join() === input.times.join() &&
+    prior.timeZone === input.timeZone &&
+    prior.date === input.date &&
+    prior.endDate === (input.endDate ?? "")
+  )
+    return history;
+  const day = wallAt(Math.floor(+now / 1000) * 1000, prior.timeZone).slice(0, 10);
+  const until = new Date(new DoseConversions(prior.timeZone).dueAt(day, "00:00"));
+  if ((history.at(-1)?.until.getTime() ?? -Infinity) < +until) {
+    history.push({
+      frequency: prior.frequency,
+      interval: prior.interval,
+      weekdays: prior.weekdays,
+      date: prior.date,
+      endDate: prior.endDate || undefined,
+      timeZone: prior.timeZone,
+      times: prior.frequency === "none" ? [] : prior.times,
+      until,
+      scheduleChanged: prior.scheduleChanged,
+    });
+  }
+  // A retrospective correction applies to the old periods too. Keep each
+  // boundary, including those in a gap, so a restart cannot re-open the gap.
+  const end = input.endDate;
+  if (!end || end >= day || (prior.endDate && end >= prior.endDate)) return history;
+  return history.map((version) => {
+    if (version.endDate && version.endDate <= end) return version;
+    if (version.date > end)
+      return {
+        frequency: "none",
+        times: [],
+        date: end,
+        timeZone: version.timeZone,
+        until: version.until,
+      };
+    return { ...version, endDate: end };
+  });
+}
+
+function saveHistory(
+  iri: string,
+  document: HealthDocument,
+  previous: ReturnType<typeof describe>,
+  versions: PastSchedule[],
+) {
+  for (const version of versions) {
+    const old = previous.past.find((entry) => +entry.until === +version.until);
+    if (old && old.endDate === version.endDate && old.date === version.date) continue;
+    const replaced = previous.archived.filter(
+      ({ slot }) => slot?.supersededAt?.getTime() === +version.until,
+    );
+    if (old && old.date === version.date) {
+      for (const { part } of replaced)
+        new HealthSchedule(part, document, DataFactory).lastDay = new Date(
+          version.endDate as string,
+        );
+      continue;
+    }
+    for (const { part } of replaced) previous.fields.parts.delete(part);
+    const times = version.times.length ? version.times : [undefined];
+    times.forEach((time, index) => {
+      const part = DataFactory.namedNode(
+        `${iri}-past-${+version.until}-${old ? "gap-" : ""}${index}`,
+      );
+      Object.assign(new HealthSchedule(part, document, DataFactory).mark(), {
+        time,
+        timeZone: version.timeZone,
+        repeat: legacyRepeat(version),
+        doseRule: ruleText(version) || undefined,
+        firstDay: new Date(version.date),
+        lastDay: version.endDate ? new Date(version.endDate) : undefined,
+        modified: version.scheduleChanged,
+        supersededAt: version.until,
+      });
+      previous.fields.parts.add(part);
+    });
+  }
+}
 export async function saveRecord(
   store: HealthStore,
   owner: string,
@@ -518,46 +594,13 @@ export async function saveRecord(
   if (kind === "medications" && !kept) {
     const changed = "create" in condition ? undefined : scheduleChange(previous, input, now);
     const rule = ruleText(input);
-    // Preserve each earlier calendar version once, even after several edits on the same day.
-    const prior = clinicalRecord(iri, document, kind);
-
-    if (
-      !("create" in condition) &&
-      (rule || ruleText(prior) || prior.past) &&
-      (changed === now ||
-        prior.times.join() !== input.times.join() ||
-        prior.timeZone !== input.timeZone ||
-        prior.date !== input.date ||
-        prior.endDate !== (input.endDate ?? "")) &&
-      prior.date &&
-      followsSchedule(prior) &&
-      prior.frequency !== "other" &&
-      prior.timeZone
-    ) {
-      const day = wallAt(Math.floor(+now / 1000) * 1000, prior.timeZone).slice(0, 10);
-      const until = new Date(new DoseConversions(prior.timeZone).dueAt(day, "00:00"));
-      if (!prior.past?.some((p) => +p.until === +until))
-        prior.times.forEach((time, index) => {
-          const part = DataFactory.namedNode(`${iri}-past-${+until}-${index}`);
-          const model = new HealthSchedule(part, document, DataFactory).mark();
-          Object.assign(model, {
-            time: prior.frequency === "none" ? undefined : time,
-            timeZone: prior.timeZone,
-            repeat: legacyRepeat(prior),
-            doseRule: ruleText(prior) || undefined,
-            firstDay: new Date(prior.date),
-            lastDay: prior.endDate ? new Date(prior.endDate) : undefined,
-            supersededAt: until,
-          });
-          fields.parts.add(part);
-        });
-    }
+    const history =
+      "create" in condition ? [] : scheduleHistory(clinicalRecord(iri, document, kind), input, now);
+    saveHistory(iri, document, previous, history);
     // With archived daily or weekly times an older reader needs a timed
     // primary link, otherwise it can offer a discontinued time again.
     const due =
-      rule || input.times.length > 1 || (legacyRepeat(input) && (prior.past || ruleText(prior)))
-        ? input.times
-        : [];
+      rule || input.times.length > 1 || (legacyRepeat(input) && history.length) ? input.times : [];
     const own = due.map((_, index) => scheduleIri(iri, index));
     // Only an explicit choice of a replacement schedule gets here. Leave
     // unreadable historical subjects in the file without using them as times.

@@ -11,7 +11,15 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
 import { describe, expect, it } from "vitest";
-import { scheduledDoses } from "../src/apps/health/lib/data/doses";
+import { appointment, dosesTaken } from "../src/apps/health/lib/data/appointment";
+import {
+  adherence,
+  type DoseRecord,
+  doseHistory,
+  dosesToday,
+  scheduledDoses,
+  summaryDoses,
+} from "../src/apps/health/lib/data/doses";
 import { toFhirRecords } from "../src/apps/health/lib/data/export";
 import {
   type ClinicalRecord,
@@ -145,7 +153,8 @@ describe("linked times and calendars from different Health writers", () => {
       if (conflict === "parent start")
         OptionalAs.object(parent, `${NS.SCHEMA}startDate`, "2026-11-02", LiteralFrom.string);
       if (conflict === "part repeat") slot.repeat = "P1W";
-      if (conflict === "missing time") slot.time = undefined;
+      if (conflict === "missing time")
+        OptionalAs.object(slot, `${NS.SCHEMA}startTime`, undefined, LiteralFrom.string);
       if (conflict === "parent end") {
         slot.lastDay = new Date("2026-11-04");
         new HealthSchedule(`${p.iri}-schedule`, document, DataFactory).lastDay = new Date(
@@ -232,5 +241,188 @@ describe("invalid or incomplete linked schedules", () => {
     const before = await foreign();
     await p.edit({ times: ["16:00"] });
     expect(await foreign()).toEqual(before);
+  });
+});
+
+const taken = (statement: string, ...timestamps: string[]): DoseRecord[] =>
+  timestamps.map((at, i) => ({
+    statement,
+    scheduledAt: new Date(at),
+    at: new Date(at),
+    outcome: "taken",
+    iri: `${root}doses.ttl#${i}`,
+  }));
+const range = (first: string, last: string) => ({ start: new Date(first), end: new Date(last) });
+const counts = (rx: ClinicalRecord, logged: DoseRecord[], from: string, to: string) =>
+  dosesTaken(rx, logged, range(from, to), new Date("2026-12-01"));
+const ny = { ...selected, weekdays: [1, 7], times: ["23:00"], timeZone: "America/New_York" };
+const monday = "2026-11-02T12:00Z";
+const morning = { ...alternating, times: ["08:00"] };
+describe("what stays due after a schedule edit", () => {
+  it("assigns the New York Sunday answer only once after switching to UTC on Monday", async () => {
+    const p = await medicine(ny);
+    const logged = taken(p.iri, "2026-11-02T04:00Z");
+    const changed = await p.edit({ timeZone: "UTC" }, monday);
+    const rows = dosesToday([changed], logged, new Date(monday));
+    expect(rows.map((row) => iso(row.scheduledAt))).toEqual([
+      "2026-11-02T04:00",
+      "2026-11-02T23:00",
+    ]);
+    expect.soft(rows.map((row) => row.state)).toEqual(["taken", "later"]);
+    expect.soft(rows.filter((row) => row.dose)).toHaveLength(1);
+    expect
+      .soft(adherence(changed, logged, new Date("2026-11-03T12:00Z")))
+      .toMatchObject({ taken: 1, expected: 2 });
+    expect(counts(changed, logged, "2026-11-02", "2026-11-03")).toEqual({
+      taken: 1,
+      skipped: 0,
+      expected: 2,
+    });
+  });
+  it("keeps a removed morning log separate from the missed evening after further edits", async () => {
+    const p = await medicine({ ...morning, times: ["08:00", "20:00"] });
+    const logged = taken(p.iri, "2026-11-03T08:00Z");
+    const day = "2026-11-03T12:00Z";
+    const mid = await p.edit({ times: ["20:00"] }, day);
+    const now = new Date("2026-11-04T12:00Z");
+    const result = (r: ClinicalRecord) => ({
+      count: adherence(r, logged, now),
+      states: summaryDoses([r], logged, now).map((row) => row.state),
+    });
+    expect(result(mid).count).toMatchObject({ taken: 0, expected: 1 });
+    const after = await p.edit({ endDate: "2026-11-27" }, now.toISOString());
+    expect.soft(result(after)).toEqual(result(mid));
+    expect(after.past?.at(-1)?.scheduleChanged).toEqual(new Date(day));
+  });
+  it("keeps a logged morning taken when a changed rule moves the time past the edit", async () => {
+    const p = await medicine(morning);
+    const logged = taken(p.iri, "2026-11-03T08:00Z");
+    const at = new Date("2026-11-03T08:30Z");
+    const r = await p.edit({ ...selected, times: ["09:00"] }, at.toISOString());
+    expect(dosesToday([r], logged, at)).toMatchObject([{ state: "taken", dose: logged[0] }]);
+  });
+  it("does not move a removed answer to another existing dose an hour later", async () => {
+    const p = await medicine({ ...morning, times: ["08:00", "09:00"] });
+    const logged = taken(p.iri, "2026-11-03T08:00Z");
+    const at = new Date("2026-11-03T09:30Z");
+    const r = await p.edit({ times: ["09:00"] }, at.toISOString());
+    expect(dosesToday([r], logged, at)).toMatchObject([{ state: "due", dose: null }]);
+  });
+  it("does not invent a missed morning on an off day when the repeat changes at noon", async () => {
+    const p = await medicine(morning);
+    const r = await p.edit(
+      { frequency: "weekdays", weekdays: [1], times: ["08:00", "17:00"] },
+      monday,
+    );
+    expect(dates(r, "2026-11-02", "2026-11-03")).toEqual(["2026-11-02T17:00"]);
+    const after = await p.edit({ endDate: "2026-12-05" });
+    expect(dates(after, "2026-11-02", "2026-11-03")).toEqual(["2026-11-02T17:00"]);
+  });
+  it.each([
+    false,
+    true,
+  ])("respects a corrected last day before and after restarting (intervening edit %s)", async (intervening) => {
+    const p = await medicine(morning);
+    const logged = taken(p.iri, "2026-11-01T08:00Z");
+    if (intervening) await p.edit({ times: ["10:00"] }, "2026-11-06T06:00Z");
+    const n = "2026-11-10T06:00Z";
+    const r = await p.edit({ endDate: "2026-11-03" }, n);
+    expect.soft(summaryDoses([r], logged, new Date(n))).toHaveLength(0);
+    expect.soft(adherence(r, logged, new Date(n), 30)).toMatchObject({ taken: 1, expected: 2 });
+    expect
+      .soft(dates(r, "2026-11-01", "2026-11-12"))
+      .toEqual(["2026-11-01T08:00", "2026-11-03T08:00"]);
+    const restarted = await p.edit({ endDate: "" }, "2026-11-13T06:00Z");
+    expect(dates(restarted, "2026-11-01", "2026-11-14")).toEqual([
+      "2026-11-01T08:00",
+      "2026-11-03T08:00",
+      intervening ? "2026-11-13T10:00" : "2026-11-13T08:00",
+    ]);
+  });
+  it("coalesces edits when midnight in a new zone is before the last cutoff", async () => {
+    const p = await medicine({ ...morning, times: ["20:00"], timeZone: ny.timeZone });
+    const a = await p.edit({ timeZone: "UTC", times: ["18:00"] }, monday);
+    const b = await p.edit({ times: ["19:00"] }, "2026-11-02T12:30Z");
+    expect.soft(dates(a)).toEqual(["2026-11-02T01:00", "2026-11-03T18:00", "2026-11-05T18:00"]);
+    expect.soft(dates(b)).toEqual(["2026-11-02T01:00", "2026-11-03T19:00", "2026-11-05T19:00"]);
+    expect(b.past).toEqual(a.past);
+  });
+  it("preserves a weekly-to-daily legacy cutoff on first calendar edit", async () => {
+    const p = await medicine({ ...daily, frequency: "weekly", times: ["08:00"] });
+    const logged = taken(p.iri, "2026-11-01T08:00Z", "2026-11-08T08:00Z");
+    const a = await p.edit({ frequency: "daily" }, "2026-11-09T06:00Z");
+    const b = await p.edit({ ...morning, date: "2026-11-12" }, "2026-11-12T12:00Z");
+    const slots = (r: ClinicalRecord) =>
+      scheduledDoses(
+        r,
+        logged,
+        new Date("2026-11-01"),
+        new Date("2026-11-12"),
+        new Date("2026-11-30"),
+      ).map((row) => iso(row.scheduledAt));
+    expect.soft(slots(b)).toEqual(slots(a));
+    expect
+      .soft(counts(b, logged, "2026-11-01", "2026-11-08"))
+      .toEqual(counts(a, logged, "2026-11-01", "2026-11-08"));
+    expect(counts(b, logged, "2026-11-01", "2026-11-12")).toEqual(
+      counts(a, logged, "2026-11-01", "2026-11-12"),
+    );
+  });
+  it("keeps earlier expected doses and counts as-needed doses separately", async () => {
+    const p = await medicine(morning);
+    const logged = taken(p.iri, "2026-11-01T08:00Z", "2026-11-03T08:00Z", "2026-11-06T12:00Z");
+    (logged[2] as DoseRecord).scheduledAt = null;
+    const r = await p.edit({ frequency: "none" }, "2026-11-06T12:00Z");
+    expect(counts(r, logged, "2026-11-01", "2026-11-07")).toMatchObject({
+      taken: 2,
+      expected: 3,
+      more: { taken: 1 },
+    });
+  });
+  it.each([
+    ["16:30", "15:30", "2026-11-03T00:30Z", "2026-11-02T23:30"],
+    ["15:30", "16:30", "2026-11-02T23:30Z", "2026-11-03T00:30"],
+  ] as const)("attributes a shifted Los Angeles %s dose just once on the new reader date", async (from, to, was, now) => {
+    const p = await medicine({
+      ...morning,
+      times: [from],
+      date: "2026-11-02",
+      timeZone: "America/Los_Angeles",
+    });
+    const logged = taken(p.iri, was);
+    const r = await p.edit({ times: [to] }, "2026-11-03T00:45Z");
+    const at = new Date("2026-11-03T12:00Z");
+    const perDay = (start: string, end: string) =>
+      doseHistory(r, logged, new Date(start), new Date(end), at);
+    const rows = [...perDay("2026-11-02", "2026-11-03"), ...perDay("2026-11-03", "2026-11-04")];
+    expect.soft(rows.map((row) => iso(row.scheduledAt))).toEqual([now]);
+    expect.soft(adherence(r, logged, at)).toMatchObject({ expected: 1, taken: 1 });
+    const first = counts(r, logged, "2026-11-02", "2026-11-03");
+    const second = counts(r, logged, "2026-11-03", "2026-11-04");
+    expect.soft((first?.taken ?? 0) + (second?.taken ?? 0)).toBe(1);
+    expect(now.includes("T23:") ? first : second).toMatchObject({ expected: 1, taken: 1 });
+  });
+  it("includes a stopped Los Angeles prescription when its final dose falls in the period", async () => {
+    const p = await medicine({
+      ...selected,
+      weekdays: [1, 3, 5],
+      times: ["08:00", "20:00"],
+      timeZone: "America/Los_Angeles",
+      endDate: "2026-11-02",
+    });
+    const r = await p.read();
+    const result = appointment(
+      {
+        medications: [r],
+        doses: taken(p.iri, "2026-11-03T04:00Z"),
+        entries: [],
+        foreign: [],
+        conditions: [],
+        immunisations: [],
+      },
+      range("2026-11-03", "2026-11-04"),
+      new Date("2026-11-03T12:00Z"),
+    );
+    expect(result.stopped).toMatchObject([{ doses: { expected: 1, taken: 1 } }]);
   });
 });
