@@ -2387,6 +2387,15 @@ it("keeps a carried item's counted WebID approval between turns", async () => {
     expect.soft(f.runtime.disclosureHold(out.id).holds).toBe(true);
     expect.soft(f.runtime.mayRepeatReply(out.id)).toBe(true);
     expect.soft(digestBytes((await binding.handle(request)).body)).toEqual(digestBytes(first.body));
+    // A turn for another message has looked up other approvers.
+    const turn = f.runtime as unknown as { currentApprovalActors?: object };
+    turn.currentApprovalActors = {
+      configuration: out.message.configuration,
+      keys: new Map(),
+    };
+    expect.soft(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    expect.soft(f.runtime.mayRepeatReply(out.id)).toBe(true);
+    turn.currentApprovalActors = undefined;
     f.advance(validUntil);
     expect(f.runtime.disclosureHold(out.id).holds).toBe(false);
   } finally {

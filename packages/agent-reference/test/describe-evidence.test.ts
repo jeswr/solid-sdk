@@ -839,10 +839,7 @@ const sendSaved = (runtime: AgentRuntime, entry: Pick<OutboxEntry, "id" | "wire"
     },
   );
 
-it.each([
-  true,
-  false,
-])("sends an older describe with an opening target distinct from its operation (plan retained: %s)", async (keepPlan) => {
+it("sends an older describe with an opening target distinct from its operation", async () => {
   const target = "urn:appointment:opening";
   const f = await fixture(
     { autonomous: [rule("use", target), rule("distribute", target)] },
@@ -867,21 +864,7 @@ it.each([
   const { conveyance, ...legacy } = required(patient["state"].outbox[out.id]);
   expect(conveyance?.opening?.target).toBe(target);
   patient["state"].outbox[out.id] = legacy;
-  if (!keepPlan) delete patient["state"].domain[`_start:${out.conversation}`];
   expect(await sendSaved(patient, legacy)).toMatchObject({ status: "sent" });
-  if (keepPlan) {
-    const { mandate } = required(patient["mandate"]);
-    expect(
-      await patient.reloadMandate(
-        await signMandate(f.cast.get(alice.name).ownerKey, {
-          ...mandate,
-          version: mandate.version + 1,
-          autonomous: { ...mandate.autonomous, prohibitions: [{ ...never, target }] },
-        }),
-      ),
-    ).toMatchObject({ ok: true });
-    expect(patient.disclosureHold(out.id)).toMatchObject({ holds: false });
-  }
 });
 
 it.each([
@@ -954,6 +937,11 @@ it.each([
   try {
     expect(verifier.claim(evidence.value)).toBeUndefined();
     expect(reopened["gateMemory"].facts.get(product)?.statement?.id).toBe(product);
+    if (state === "admitted") {
+      // A new reply still needs the statement from its origin.
+      const again = required((await clinicInvocation(f)).outbound[0]);
+      expect(await reopened.receive(again.wire)).toMatchObject({ reason: "evidence-invalid" });
+    }
     if (state === "unavailable") reopened["gateMemory"].facts.delete(product);
     if (state === "prohibited") {
       const { mandate } = required(reopened["mandate"]);

@@ -18248,7 +18248,8 @@ export class AgentRuntime {
     entry: OutboxEntry,
     message: AnyMessage,
     check: "list" | "release" | "send" | "render" | "repeat" = "release",
-    actors = this.currentApprovalActors ?? null,
+    // Only a release or a send looks up the keys of its own approvers.
+    actors = check === "release" || check === "send" ? (this.currentApprovalActors ?? null) : null,
   ): ReleaseRefusal | undefined {
     return this.withConversation(entry.conversation, () =>
       this.readQueuedReleaseRefusal(entry, message, check, actors),
@@ -18415,32 +18416,8 @@ export class AgentRuntime {
       intent?.target === WITHDRAW_ACCESS
     )
       return;
-    let opening = conveyance?.opening;
-    if (!conveyance && !intent) {
-      const conv = this.state.conversations[entry.conversation];
-      const firstAction = conv?.history.find(
-        ({ direction, kind }) => direction === "out" && (kind === "invoke" || kind === "propose"),
-      );
-      if (
-        message.kind === "describe" ||
-        firstAction?.id === entry.id ||
-        (!firstAction &&
-          (message.kind === "invoke" || (message.kind === "propose" && message.body.round === 1)))
-      ) {
-        const plan = this.getDomain(`_start:${entry.conversation}`) as unknown as
-          | StartPlan
-          | undefined;
-        opening = firstAction && this.state.outbox[firstAction.id]?.intent;
-        if (!opening && conv && plan) {
-          try {
-            opening = this.openingAction(conv, plan);
-          } catch {
-            // The old opening can no longer be recovered.
-          }
-        }
-        if (!opening) return;
-      }
-    }
+    // An older entry does not say which action it opened with, and that action can name the target.
+    if (!conveyance && !intent && opensConversation(message)) return;
     const { purpose, retentionDays, operation } = this.queuedConveyance(entry, message);
     const at = this.now();
     const samePurpose =
@@ -18469,8 +18446,8 @@ export class AgentRuntime {
       message,
       {
         intent,
-        operation: operation ?? opening?.operation,
-        opening,
+        operation,
+        opening: conveyance?.opening,
         approved: approvedMessage,
         intentApproved:
           !!actionApproval &&

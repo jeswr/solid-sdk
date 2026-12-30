@@ -4513,7 +4513,7 @@ export class OutboundGate {
     for (const evidence of message.evidence ?? []) {
       if (!isClaimEvidence(evidence) && evidence.format !== "origin-hosted") continue;
       try {
-        const claim = this.carriedClaim(evidence);
+        const claim = this.carriedClaim(evidence, true);
         if (!claim) continue;
         if (relayed && message.content?.some(({ digest }) => digest === claim.contentDigest))
           continue;
@@ -4549,10 +4549,12 @@ export class OutboundGate {
     }
   }
 
-  private carriedClaim(evidence: EvidenceItem) {
+  /** The claim in an item. A saved message can also rest on the hosted fact that was admitted. */
+  private carriedClaim(evidence: EvidenceItem, saved = false) {
     if (evidence.format !== "origin-hosted") return unverifiedEvidenceClaim(evidence);
     const hosted = this.deps.gate.originHosted?.claim(evidence.value);
     if (hosted) return hosted.live as ReturnType<typeof unverifiedEvidenceClaim>;
+    if (!saved) return;
     const locator = originLocator(evidence.value);
     const statement = this.deps.memory.facts.get(locator.string("recordId")!)?.statement;
     if (
@@ -4669,7 +4671,7 @@ export class OutboundGate {
   ): IterableIterator<CarriedStatement> {
     for (const item of evidence) {
       const supporting = item.role !== "credential";
-      const ids = this.statementIds(item);
+      const ids = this.statementIds(item, saved);
       if (saved && item.format === "origin-hosted" && ids.length === 0) continue;
       for (const id of ids.length > 0 ? ids : [undefined]) {
         const result = supporting
@@ -4726,12 +4728,12 @@ export class OutboundGate {
   }
 
   /** The identifiers of the statements in a carried item, or none when it cannot be read. */
-  private statementIds(item: EvidenceItem): readonly string[] {
+  private statementIds(item: EvidenceItem, saved = false): readonly string[] {
     try {
       const { format, value } = item;
       const ids =
         format === "origin-hosted"
-          ? [this.carriedClaim(item)?.id]
+          ? [this.carriedClaim(item, saved)?.id]
           : isClaimEvidence({ ...item, role: "credential" })
             ? [unverifiedEvidenceClaim(item).id]
             : value.startsWith("{") || value.startsWith("[")
