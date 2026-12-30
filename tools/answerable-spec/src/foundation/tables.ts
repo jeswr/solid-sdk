@@ -10,6 +10,8 @@ export interface Table {
   rows: string[];
   /** True when the graph gives the order of the rows too. */
   ordered: boolean;
+  /** The markers that the document has around the table. Without them it is only compared. */
+  id?: string;
 }
 
 /**
@@ -42,6 +44,7 @@ export function foundationTables(data: Store): Table[] {
   return [
     {
       name: "checks and layers",
+      id: "checks-and-layers",
       file: `${SPECS}/00-overview.md`,
       header: "| Check | Layers it mainly draws on |",
       rows: checkRows,

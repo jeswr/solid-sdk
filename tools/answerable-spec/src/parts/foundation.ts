@@ -29,8 +29,17 @@ const part: Part = {
   run(context) {
     const tables = foundationTables(context.data);
     return {
-      blocks: decisionTables(context.data),
-      findings: tables.flatMap((table) => compare(table, context.read(table.file))),
+      blocks: [
+        ...decisionTables(context.data),
+        ...tables.flatMap(({ id, file, header, rows }) =>
+          id
+            ? [{ file, id, text: [header, header.replace(/[^|]+/g, "---"), ...rows].join("\n") }]
+            : [],
+        ),
+      ],
+      findings: tables
+        .filter(({ id }) => !id)
+        .flatMap((table) => compare(table, context.read(table.file))),
       notes: [`${tables.length} tables of the overview and of Answerable Core`],
     };
   },
