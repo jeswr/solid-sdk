@@ -8103,6 +8103,9 @@ importers:
       '@biomejs/biome':
         specifier: ^2.5.1
         version: 2.5.3
+      '@jeswr/agent-reference':
+        specifier: workspace:*
+        version: link:../../packages/agent-reference
       '@types/n3':
         specifier: ^1.26.1
         version: 1.26.1

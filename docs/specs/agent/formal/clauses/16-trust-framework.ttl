@@ -1,0 +1,107 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:TF-1 a ans:Clause;
+    ans:clauseId "TF-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "The questions it answers. The kinds of question that can be asked: is this party\n  of this kind; is this source an authority for this kind of claim; is this service accepted\n  for this function; is this party accepted to attest derivations under this rule (DER-15).\n  For a derived statement the \"source\" question is asked about the issuer of each input,\n  not about whoever worked out the result (DER-18).";
+    dcterms:references c:DER-15, c:DER-18;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:SourceAuthorityAssessmentShape;
+    ans:proseOnlyBecause "The shape covers one assessment: a source, a kind of claim, the subject if there is one, and the result. The full set of questions a framework answers is fixed by its profile and is not a published scheme. Which issuer each input of a derivation is assessed for is prose.".
+
+c:TF-2 a ans:Clause;
+    ans:clauseId "TF-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "The principal's own list. How the principal's direct choices are held: each entry\n  names a party, its key, what it is accepted for, and until when. An entry can also block\n  (CORE-K-3).";
+    dcterms:references c:CORE-K-3;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:OwnListEntryShape;
+    ans:proseOnlyBecause "The shape requires the party and what it is accepted for, and allows an end and a block. The party's key is kept in another entry, and the shape does not require it.".
+
+c:TF-3 a ans:Clause;
+    ans:clauseId "TF-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "Roots. Which roots a principal can accept, how a root is named, and how its key\n  is obtained. Accepting a root is the principal's decision, or their operator's on their\n  behalf with their knowledge.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:AcceptedRootShape, awp:RootStoreShape;
+    ans:proseOnlyBecause "The shapes give the form of an accepted root and of a principal's store. That the acceptance was the principal's own decision needs the approval behind it.".
+
+c:TF-4 a ans:Clause;
+    ans:clauseId "TF-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "Delegation. How a root or register states that another register answers for a\n  kind of party or claim, and the limits on such a delegation. A register answers only\n  within what was delegated to it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That a register answers only within what was delegated to it needs the delegation and the answer compared, and neither is in a trace.".
+
+c:TF-5 a ans:Clause;
+    ans:clauseId "TF-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:MUST;
+    ans:text "Answers. What a register's answer contains: the party, its key or keys, what it\n  is accepted for, its status, when the answer was made and when it expires. Answers are\n  signed and are verified like any other message (CORE-K-2). An answer MUST state the status\n  in terms the profile defines, and one status of the profile means accepted. An agent MUST\n  NOT read an answer without a status, or with a status the profile does not define, as\n  accepted: it does not establish the party, and the check gives `fail` with\n  `source-not-authoritative`.";
+    dcterms:references c:CORE-K-2, reason:source-not-authoritative;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:answer-not-authorized, rule:answer-without-accepted-status, awp:RegisterEntryShape;
+    ans:proseOnlyBecause "The rules give the verdicts for a missing or undefined status and for the statuses of register-chain 0.2. Which status of another profile means accepted is defined by that profile and is not in the graph. The shape is for an entry in a register's own store: the party, what it is accepted for, its status and an optional end. The keys that an answer names, its signature, when it was made and how long it is valid are not in it.".
+
+c:TF-6 a ans:Clause;
+    ans:clauseId "TF-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "Path. That the agent keeps the path of every lookup with the decision it\n  supported (CORE-IN-6): each party asked, what it said, how fresh it was.";
+    dcterms:references c:CORE-IN-6;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The path of a lookup is kept with the decision, and its fields are not in the published trace shapes.".
+
+c:TF-7 a ans:Clause;
+    ans:clauseId "TF-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "Order and conflict. The order in which sources are consulted, and what happens\n  when they disagree or one cannot be reached. An unreachable register gives\n  `indeterminate` (`lookup-failed`), never acceptance.";
+    dcterms:references reason:lookup-failed;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:register-chain-cap, rule:register-unreachable;
+    ans:proseOnlyBecause "The rules cover a register that cannot be reached and a lookup over the cap of register-chain 0.2. The order of the sources, and what a disagreement gives, are left to the profile.".
+
+c:TF-8 a ans:Clause;
+    ans:clauseId "TF-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "Governance. Who runs the framework, how a party gets listed and removed, and\n  where a complaint about a listed party goes. Accepting a framework is separate from the\n  framework existing.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who runs a framework, how a party is listed and where a complaint goes are matters of governance.".
+
+c:TF-9 a ans:Clause;
+    ans:clauseId "TF-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/trust/0.5>;
+    ans:section "What a trust framework profile must define";
+    ans:level level:informative;
+    ans:text "What a lookup reveals. What each register learns from being asked.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a register learns from a question depends on the transport and on who asks.".

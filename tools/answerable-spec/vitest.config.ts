@@ -6,6 +6,7 @@ export default defineConfig({
     environment: "node",
     globals: false,
     include: ["test/**/*.test.ts"],
+    globalSetup: ["test/recorded-traces.ts"],
     testTimeout: 60_000,
   },
 });
