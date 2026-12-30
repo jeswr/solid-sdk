@@ -86,6 +86,12 @@ The adapter refuses runtimes with a configured independent record mirror at star
    signed file with `answerable-adapter --dir "$GATE" mandate mandate.jws`. Perform
    local pin and mandate updates while the server is stopped. The engine checks the
    installed mandate on proposals and released actions.
+   The mandate also decides which signed statements an action may pass on. A statement that
+   no rule covers is not sent, and the gate refuses the action with `not-authorised`. To let
+   it go, add a permission whose `action` is `distribute` and whose `target` is the
+   statement's identifier, its claim type, or the operation that sends it, with constraints
+   on the recipient and the purpose. In `withApproval`, the same rule makes the gate ask
+   the principal first.
 
 ## Connect
 

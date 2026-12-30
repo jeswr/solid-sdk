@@ -551,6 +551,12 @@ ignore the draft's preview and terms digest. A missing mapping or the deny-all
 reference mandate prevents new releases. The gate holds `ask-principal` actions
 without granting approval.
 
+The reference mandate also decides which signed statements a release may pass on. When no
+rule covers a statement, the gate refuses the release with `not-authorised`. Add a
+`distribute` permission for the statement's identifier, its claim type or the operation
+that sends it, with constraints on the recipient and the purpose. Put it in
+`withApproval` when the owner has to agree each time.
+
 ### Free-text replies
 
 Free-text replies are **off by default**. The operation exists only when the host

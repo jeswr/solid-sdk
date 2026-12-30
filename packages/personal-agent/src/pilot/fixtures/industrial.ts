@@ -112,6 +112,14 @@ export function contractingMandate() {
   return mandateOf("contracting", [
     permit("use", DATA_OFFER_OP.id, [PURPOSE.maintenance, PURPOSE.productDevelopment], [ORBIS]),
     permit("use", TRANSFER_OP.id, [PURPOSE.maintenance], [ORBIS]),
+    // The membership credential and the authorisation go with the request for an offer.
+    permit(
+      "distribute",
+      DATA_OFFER_OP.id,
+      [PURPOSE.maintenance, PURPOSE.productDevelopment],
+      [ORBIS],
+      "#show-credentials",
+    ),
   ]);
 }
 
@@ -125,6 +133,7 @@ export function diagnosticMandate() {
   return mandateOf("diagnostic", [
     permit("use", RECOMMENDATION_OP.id, [PURPOSE.maintenance], [ALPINE]),
     permit("use", DATA_OFFER_OP.id, [PURPOSE.maintenance], [ORBIS]),
+    permit("distribute", DATA_OFFER_OP.id, [PURPOSE.maintenance], [ORBIS], "#show-credentials"),
     permit(
       "use",
       DATASET_READ_OP.id,

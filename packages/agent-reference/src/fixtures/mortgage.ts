@@ -97,12 +97,16 @@ export function lenderMandate() {
       [UW.party],
       "#onward-underwriting",
     ),
+    permit("distribute", PREQUAL_OP.id, [PURPOSE.creditAssessment], undefined, "#send-decision"),
     permit("use", VALUATION_OP.id, [PURPOSE.mortgageApplication], undefined, "#valuation-orders"),
   ]);
 }
 
 export function valleyMandate() {
-  return mandateOf("lender-intake", [permit("use", PREQUAL_OP.id, [PURPOSE.creditAssessment])]);
+  return mandateOf("lender-intake", [
+    permit("use", PREQUAL_OP.id, [PURPOSE.creditAssessment]),
+    permit("distribute", PREQUAL_OP.id, [PURPOSE.creditAssessment], undefined, "#send-decision"),
+  ]);
 }
 
 export function underwriterMandate() {

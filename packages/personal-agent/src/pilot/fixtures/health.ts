@@ -84,12 +84,28 @@ export function patientAgentMandate() {
   return mandateOf("patient-summary", [
     permit("use", AUTHZ_OP.id, [PURPOSE.personalHealthSummary], [CV_AUTH.party, BIRCH.party]),
     permit("read", FHIR_SEARCH_OP.id, [PURPOSE.personalHealthSummary], [CV_FHIR.party]),
+    // The consent goes with the request for access, and the grant with each read.
+    permit(
+      "distribute",
+      AUTHZ_OP.id,
+      [PURPOSE.personalHealthSummary],
+      [CV_AUTH.party, BIRCH.party],
+      "#show-consent",
+    ),
+    permit(
+      "distribute",
+      FHIR_SEARCH_OP.id,
+      [PURPOSE.personalHealthSummary],
+      [CV_FHIR.party],
+      "#show-grant",
+    ),
   ]);
 }
 
 export function authorisationServerMandate() {
   return mandateOf("authorization-server", [
     permit("use", AUTHZ_OP.id, [PURPOSE.personalHealthSummary]),
+    permit("distribute", AUTHZ_OP.id, [PURPOSE.personalHealthSummary], undefined, "#issue-grant"),
   ]);
 }
 

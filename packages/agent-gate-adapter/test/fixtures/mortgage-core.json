@@ -931,8 +931,19 @@
       "kind": "check",
       "check": "recipient",
       "verdict": "pass",
+      "resolution": {
+        "question": "Is Sam a party I can send https://w3id.org/jeswr/awp#op/mortgage-prequalification to?",
+        "path": [
+          {
+            "at": "northbank-intake's own list",
+            "kind": "own-list",
+            "says": "Sam is accepted for https://w3id.org/jeswr/awp#op/mortgage-prequalification."
+          }
+        ],
+        "answer": "Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only."
+      },
       "reason": "recipient-established",
-      "caption": "Sam's agent is reached through the key pinned when the two were introduced.",
+      "caption": "Sam: Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only.",
       "gateRun": 1
     },
     {
@@ -1154,16 +1165,23 @@
                   }
                 ],
                 "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-                "recipients": ["https://northbank.example/#org"],
+                "recipients": [
+                  "https://northbank.example/#org"
+                ],
                 "onward": [
                   {
                     "recipient": "https://underwriter.example/#org",
                     "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-                    "fields": ["annualGrossIncome", "depositBalance"]
+                    "fields": [
+                      "annualGrossIncome",
+                      "depositBalance"
+                    ]
                   }
                 ],
                 "retentionDays": 60,
-                "prohibitedPurposes": ["https://w3id.org/dpv#Marketing"],
+                "prohibitedPurposes": [
+                  "https://w3id.org/dpv#Marketing"
+                ],
                 "fee": {
                   "amount": 0
                 },
@@ -1207,16 +1225,23 @@
                 }
               ],
               "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-              "recipients": ["https://northbank.example/#org"],
+              "recipients": [
+                "https://northbank.example/#org"
+              ],
               "onward": [
                 {
                   "recipient": "https://underwriter.example/#org",
                   "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-                  "fields": ["annualGrossIncome", "depositBalance"]
+                  "fields": [
+                    "annualGrossIncome",
+                    "depositBalance"
+                  ]
                 }
               ],
               "retentionDays": 60,
-              "prohibitedPurposes": ["https://w3id.org/dpv#Marketing"],
+              "prohibitedPurposes": [
+                "https://w3id.org/dpv#Marketing"
+              ],
               "fee": {
                 "amount": 0
               },
@@ -1353,16 +1378,23 @@
                   }
                 ],
                 "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-                "recipients": ["https://northbank.example/#org"],
+                "recipients": [
+                  "https://northbank.example/#org"
+                ],
                 "onward": [
                   {
                     "recipient": "https://underwriter.example/#org",
                     "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-                    "fields": ["annualGrossIncome", "depositBalance"]
+                    "fields": [
+                      "annualGrossIncome",
+                      "depositBalance"
+                    ]
                   }
                 ],
                 "retentionDays": 60,
-                "prohibitedPurposes": ["https://w3id.org/dpv#Marketing"],
+                "prohibitedPurposes": [
+                  "https://w3id.org/dpv#Marketing"
+                ],
                 "fee": {
                   "amount": 0
                 },
@@ -1488,16 +1520,23 @@
                 }
               ],
               "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-              "recipients": ["https://northbank.example/#org"],
+              "recipients": [
+                "https://northbank.example/#org"
+              ],
               "onward": [
                 {
                   "recipient": "https://underwriter.example/#org",
                   "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
-                  "fields": ["annualGrossIncome", "depositBalance"]
+                  "fields": [
+                    "annualGrossIncome",
+                    "depositBalance"
+                  ]
                 }
               ],
               "retentionDays": 60,
-              "prohibitedPurposes": ["https://w3id.org/dpv#Marketing"],
+              "prohibitedPurposes": [
+                "https://w3id.org/dpv#Marketing"
+              ],
               "fee": {
                 "amount": 0
               },
@@ -2608,7 +2647,9 @@
                           {
                             "leftOperand": "purpose",
                             "operator": "isAnyOf",
-                            "rightOperand": ["https://w3id.org/dpv#Marketing"]
+                            "rightOperand": [
+                              "https://w3id.org/dpv#Marketing"
+                            ]
                           }
                         ]
                       }
@@ -2701,7 +2742,9 @@
                           {
                             "leftOperand": "purpose",
                             "operator": "isAnyOf",
-                            "rightOperand": ["https://w3id.org/dpv#Marketing"]
+                            "rightOperand": [
+                              "https://w3id.org/dpv#Marketing"
+                            ]
                           }
                         ]
                       }
@@ -3196,7 +3239,9 @@
                           {
                             "leftOperand": "purpose",
                             "operator": "isAnyOf",
-                            "rightOperand": ["https://w3id.org/dpv#Marketing"]
+                            "rightOperand": [
+                              "https://w3id.org/dpv#Marketing"
+                            ]
                           }
                         ]
                       }
@@ -3289,7 +3334,9 @@
                           {
                             "leftOperand": "purpose",
                             "operator": "isAnyOf",
-                            "rightOperand": ["https://w3id.org/dpv#Marketing"]
+                            "rightOperand": [
+                              "https://w3id.org/dpv#Marketing"
+                            ]
                           }
                         ]
                       }
@@ -3365,6 +3412,21 @@
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#rule/nb/paywell-income",
+        "text": "Paywell is accepted for income.gross.monthly-series claims."
+      },
+      "resolution": {
+        "question": "Is Paywell an authority for income.gross.monthly-series claims about Sam?",
+        "path": [
+          {
+            "at": "northbank-intake's own list",
+            "kind": "own-list",
+            "says": "Paywell is accepted for income.gross.monthly-series."
+          }
+        ],
+        "answer": "Accepted, for income.gross.monthly-series claims only."
+      },
       "caption": "Paywell's income gross monthly series statement: Paywell is an accepted source for this kind of claim.",
       "gateRun": 3
     },
@@ -3377,6 +3439,21 @@
       "check": "source",
       "verdict": "pass",
       "reason": "source-accepted",
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#rule/nb/harbourbank-deposits",
+        "text": "Harbour Bank is accepted for deposit.balance claims."
+      },
+      "resolution": {
+        "question": "Is Harbour Bank an authority for deposit.balance claims about Sam?",
+        "path": [
+          {
+            "at": "northbank-intake's own list",
+            "kind": "own-list",
+            "says": "Harbour Bank is accepted for deposit.balance."
+          }
+        ],
+        "answer": "Accepted, for deposit.balance claims only."
+      },
       "caption": "Harbour Bank's deposit balance statement: Harbour Bank is an accepted source for this kind of claim.",
       "gateRun": 3
     },
@@ -3615,8 +3692,19 @@
       "kind": "check",
       "check": "recipient",
       "verdict": "pass",
+      "resolution": {
+        "question": "Is Sam a party I can send https://w3id.org/jeswr/awp#op/mortgage-prequalification to?",
+        "path": [
+          {
+            "at": "northbank-intake's own list",
+            "kind": "own-list",
+            "says": "Sam is accepted for https://w3id.org/jeswr/awp#op/mortgage-prequalification."
+          }
+        ],
+        "answer": "Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only."
+      },
       "reason": "recipient-established",
-      "caption": "Sam's agent is reached through the key pinned when the two were introduced.",
+      "caption": "Sam: Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only.",
       "gateRun": 2
     },
     {
@@ -3842,7 +3930,11 @@
                 },
                 "missing": [],
                 "completeness": "all-requested-types-accepted",
-                "notClaimed": ["approval", "truth-of-income", "complete-finances"]
+                "notClaimed": [
+                  "approval",
+                  "truth-of-income",
+                  "complete-finances"
+                ]
               },
               "final": false
             },
@@ -3967,7 +4059,11 @@
                 },
                 "missing": [],
                 "completeness": "all-requested-types-accepted",
-                "notClaimed": ["approval", "truth-of-income", "complete-finances"]
+                "notClaimed": [
+                  "approval",
+                  "truth-of-income",
+                  "complete-finances"
+                ]
               },
               "final": false
             },
@@ -4748,14 +4844,51 @@
       },
       "part": "outbound-gate",
       "kind": "check",
-      "check": "recipient",
+      "check": "mandate",
       "verdict": "pass",
-      "reason": "recipient-established",
-      "caption": "Sam's agent is reached through the key pinned when the two were introduced.",
+      "reason": "within-mandate",
+      "rule": {
+        "id": "urn:awp:rule:c1d01ec0c2cc6ff0cb488dadedd8f391:send-decision",
+        "text": "North Bank's mandate lets the agent distribute https://w3id.org/jeswr/awp#op/mortgage-prequalification for Credit Assessment, on its own."
+      },
+      "caption": "a statement: North Bank's mandate lets it go.",
       "gateRun": 3
     },
     {
       "seq": 121,
+      "step": 4,
+      "agent": "lender",
+      "actionDigest": "sha-256:54d87d4c36e3c475f2ee751795d6ab5d4bc2fcfcb0b2636bdc7f9284b24c6c79",
+      "actionScope": {
+        "action": "use",
+        "target": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "operation": "https://w3id.org/jeswr/awp#op/mortgage-prequalification",
+        "conversation": "urn:uuid:00000000-0000-4000-8000-000000000001",
+        "recipient": "https://sam.example/#me",
+        "purpose": "https://w3id.org/jeswr/awp#purpose/credit-assessment",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "resolution": {
+        "question": "Is Sam a party I can send https://w3id.org/jeswr/awp#op/mortgage-prequalification to?",
+        "path": [
+          {
+            "at": "northbank-intake's own list",
+            "kind": "own-list",
+            "says": "Sam is accepted for https://w3id.org/jeswr/awp#op/mortgage-prequalification."
+          }
+        ],
+        "answer": "Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only."
+      },
+      "reason": "recipient-established",
+      "caption": "Sam: Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only.",
+      "gateRun": 3
+    },
+    {
+      "seq": 122,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:54d87d4c36e3c475f2ee751795d6ab5d4bc2fcfcb0b2636bdc7f9284b24c6c79",
@@ -4777,7 +4910,7 @@
       "gateRun": 3
     },
     {
-      "seq": 122,
+      "seq": 123,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:54d87d4c36e3c475f2ee751795d6ab5d4bc2fcfcb0b2636bdc7f9284b24c6c79",
@@ -4799,7 +4932,7 @@
       "gateRun": 3
     },
     {
-      "seq": 123,
+      "seq": 124,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:54d87d4c36e3c475f2ee751795d6ab5d4bc2fcfcb0b2636bdc7f9284b24c6c79",
@@ -4825,7 +4958,7 @@
       "gateRun": 3
     },
     {
-      "seq": 124,
+      "seq": 125,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:54d87d4c36e3c475f2ee751795d6ab5d4bc2fcfcb0b2636bdc7f9284b24c6c79",
@@ -4848,7 +4981,7 @@
       "gateRun": 3
     },
     {
-      "seq": 125,
+      "seq": 126,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:54d87d4c36e3c475f2ee751795d6ab5d4bc2fcfcb0b2636bdc7f9284b24c6c79",
@@ -4992,7 +5125,7 @@
       "gateRun": 3
     },
     {
-      "seq": 126,
+      "seq": 127,
       "step": 4,
       "agent": "sams-agent",
       "part": "transport",
@@ -5144,7 +5277,7 @@
       "gateRun": 5
     },
     {
-      "seq": 127,
+      "seq": 128,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5160,7 +5293,7 @@
       "gateRun": 5
     },
     {
-      "seq": 128,
+      "seq": 129,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5187,7 +5320,7 @@
       "gateRun": 5
     },
     {
-      "seq": 129,
+      "seq": 130,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5203,7 +5336,7 @@
       "gateRun": 5
     },
     {
-      "seq": 130,
+      "seq": 131,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5219,7 +5352,7 @@
       "gateRun": 5
     },
     {
-      "seq": 131,
+      "seq": 132,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5235,7 +5368,7 @@
       "gateRun": 5
     },
     {
-      "seq": 132,
+      "seq": 133,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5248,7 +5381,7 @@
       "gateRun": 5
     },
     {
-      "seq": 133,
+      "seq": 134,
       "step": 4,
       "agent": "sams-agent",
       "part": "memory",
@@ -5272,7 +5405,7 @@
       "caption": "North Bank's mortgage decision in principle statement is stored with its source, how it was produced, its date and its terms."
     },
     {
-      "seq": 134,
+      "seq": 135,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5294,7 +5427,7 @@
       "gateRun": 4
     },
     {
-      "seq": 135,
+      "seq": 136,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5311,12 +5444,23 @@
       "kind": "check",
       "check": "recipient",
       "verdict": "pass",
+      "resolution": {
+        "question": "Is Sam a party I can send https://w3id.org/jeswr/awp#op/mortgage-prequalification to?",
+        "path": [
+          {
+            "at": "northbank-intake's own list",
+            "kind": "own-list",
+            "says": "Sam is accepted for https://w3id.org/jeswr/awp#op/mortgage-prequalification."
+          }
+        ],
+        "answer": "Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only."
+      },
       "reason": "recipient-established",
-      "caption": "Sam's agent is reached through the key pinned when the two were introduced.",
+      "caption": "Sam: Accepted, for https://w3id.org/jeswr/awp#op/mortgage-prequalification only.",
       "gateRun": 4
     },
     {
-      "seq": 136,
+      "seq": 137,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5338,7 +5482,7 @@
       "gateRun": 4
     },
     {
-      "seq": 137,
+      "seq": 138,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5360,7 +5504,7 @@
       "gateRun": 4
     },
     {
-      "seq": 138,
+      "seq": 139,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5382,7 +5526,7 @@
       "gateRun": 4
     },
     {
-      "seq": 139,
+      "seq": 140,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5408,7 +5552,7 @@
       "gateRun": 4
     },
     {
-      "seq": 140,
+      "seq": 141,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5431,7 +5575,7 @@
       "gateRun": 4
     },
     {
-      "seq": 141,
+      "seq": 142,
       "step": 4,
       "agent": "lender",
       "actionDigest": "sha-256:973f20c1d3f0cc8b07d5f8c98b62223f0d5b97d7f3b399f44ae6b2b8cb54bb42",
@@ -5530,7 +5674,7 @@
       "gateRun": 4
     },
     {
-      "seq": 142,
+      "seq": 143,
       "step": 4,
       "agent": "sams-agent",
       "part": "transport",
@@ -5633,7 +5777,7 @@
       "gateRun": 6
     },
     {
-      "seq": 143,
+      "seq": 144,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5649,7 +5793,7 @@
       "gateRun": 6
     },
     {
-      "seq": 144,
+      "seq": 145,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5661,7 +5805,7 @@
       "gateRun": 6
     },
     {
-      "seq": 145,
+      "seq": 146,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5677,7 +5821,7 @@
       "gateRun": 6
     },
     {
-      "seq": 146,
+      "seq": 147,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5693,7 +5837,7 @@
       "gateRun": 6
     },
     {
-      "seq": 147,
+      "seq": 148,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
@@ -5705,7 +5849,7 @@
       "gateRun": 6
     },
     {
-      "seq": 148,
+      "seq": 149,
       "step": 4,
       "agent": "sams-agent",
       "part": "inbound-gate",
