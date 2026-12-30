@@ -38,6 +38,14 @@ export function foundationTables(data: Store): Table[] {
         ]);
       }),
   );
+  /** The members of a list, in the order that the graph gives. */
+  const inOrder = (scheme: string) => {
+    const place = (member: string) => Number(one(member, `${ANS}position`));
+    const sorted = members(scheme).sort((a, b) => place(a) - place(b));
+    if (sorted.some((member, index) => place(member) !== index + 1))
+      throw new Error(`The positions in ${NS}${scheme} aren't 1 to ${sorted.length}`);
+    return sorted;
+  };
   const members = (scheme: string) =>
     data.getSubjects(`${SKOS}topConceptOf`, `${NS}${scheme}`, null).map((term) => term.value);
 
@@ -52,12 +60,13 @@ export function foundationTables(data: Store): Table[] {
     },
     {
       name: "layers",
+      id: "layers",
       file: `${SPECS}/01-core.md`,
       header: "| Layer | Identifier | Question |",
-      rows: members("layers").map((layer) =>
+      rows: inOrder("layers").map((layer) =>
         row([label(layer), code(layer), one(layer, `${SKOS}definition`)]),
       ),
-      ordered: false,
+      ordered: true,
     },
     {
       name: "kinds of message",
