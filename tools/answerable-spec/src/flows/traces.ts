@@ -28,6 +28,9 @@ export interface TraceEvent {
   readonly agent: string;
   readonly part: string;
   readonly kind: string;
+  readonly check?: string;
+  readonly verdict?: string;
+  readonly gateRun?: number;
   readonly outcome?: string;
   readonly reason?: string;
   readonly rule?: { readonly id?: string };
@@ -83,6 +86,10 @@ export function recordedMessage(event: TraceEvent): Omit<MessageEvent, "directio
   };
 }
 
+/** The verdict of the check conversation, and the reply, while another acceptance waits. */
+const isWait = (kind: unknown, reason: unknown) =>
+  kind === "indeterminate" && reason === "missing-context";
+
 /** What one agent saw of its conversations. */
 export interface Observations {
   /** The messages that it released or admitted, by agent and conversation, in order. */
@@ -101,11 +108,17 @@ export function observations(trace: Trace): Observations {
     readonly message: MessageEvent;
     readonly content: string;
     admitted: boolean;
+    /** Another acceptance of the same offer awaited a decision when this one came. */
+    waits?: boolean;
   }
   const all: Received[] = [];
   /** The last message received under an identifier, by who received it. */
   const received = new Map<string, Received>();
   const sent = new Set<string>();
+  /** Runs of the check conversation that ended because another acceptance waited. */
+  const waiting = new Set<string>();
+  /** The answers to those. They are provisional and change nothing in the exchange. */
+  const provisional = new Set<string>();
   const add = (agent: string, seq: number, event: MessageEvent) => {
     const key = `${agent} ${event.conversation}`;
     events.set(key, [...(events.get(key) ?? []), { seq, event }]);
@@ -115,6 +128,7 @@ export function observations(trace: Trace): Observations {
     const recorded = recordedMessage(event);
     const content = sorted(event.packet?.layers);
     if (event.kind === "message-in" && recorded) {
+      if (provisional.has(recorded.id)) continue;
       const key = `${agent} ${recorded.id}`;
       const before = received.get(key);
       // An identical repeat is no event. Another message under the same identifier is judged anew.
@@ -131,13 +145,29 @@ export function observations(trace: Trace): Observations {
       sent.add(`${agent} ${content}`);
       const about = received.get(`${agent} ${String(recorded.body.ref)}`);
       const { id, kind, body } = about?.message ?? {};
+      if (about?.waits && isWait(recorded.kind, recorded.body.reason)) {
+        provisional.add(recorded.id);
+        continue;
+      }
       add(agent, seq, {
         ...recorded,
         direction: "sent",
         ...(about && !about.admitted && id && kind && body && { unadmitted: { id, kind, body } }),
       });
+    } else if (
+      event.kind === "check" &&
+      event.part === "inbound-gate" &&
+      event.check === "conversation" &&
+      isWait(event.verdict, event.reason)
+    ) {
+      waiting.add(`${agent} ${event.gateRun}`);
     } else if (event.kind === "decision" && event.part === "inbound-gate" && event.messageId) {
       const about = received.get(`${agent} ${event.messageId}`);
+      if (about)
+        about.waits =
+          event.outcome === "refuse" &&
+          about.message.kind === "accept" &&
+          waiting.has(`${agent} ${event.gateRun}`);
       if (!about || about.admitted || event.outcome !== "admit") continue;
       about.admitted = true;
       add(agent, seq, about.message);

@@ -4,6 +4,7 @@ import type {
   Direction,
   Gate,
   Semantics,
+  VerdictCase,
 } from "../../../../packages/agent-reference/src/formal/load.ts";
 import {
   leanAll,
@@ -72,6 +73,12 @@ export function leanDecisions(model: Semantics): string {
         "Gate → List Outcome",
         byGate((gate) => leanList(gate.outcomes)),
       ),
+      CASE_TYPE,
+      `/-- The verdicts that a check gives in one case only (section 5.2). -/
+def verdictCases : List VerdictCase := [
+${GATES.flatMap((gate) => model.gates[gate].cases.map((item) => leanCase(gate, item))).join(",\n")}
+]
+`,
       RULE_TYPE,
       `/-- The decision rules, for each gate with the largest precedence first. -/
 def decisionRules : List DecisionRule := [
@@ -87,6 +94,22 @@ function rowNames(gate: Gate, name: Direction, outcome: string): string[] {
     .filter((row) => row.outcome === outcome)
     .map((row) => `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${row.name}`);
 }
+
+const CASE_TYPE = `/-- A check gives this verdict for one reason, and the run then ends in this outcome. -/
+structure VerdictCase where
+  gate : Gate
+  check : Check
+  verdict : Verdict
+  reason : String
+  outcome : Outcome
+  /-- No later check runs. -/
+  endsRun : Bool
+deriving DecidableEq, Repr
+`;
+
+const leanCase = (gate: Direction, item: VerdictCase) =>
+  `  { gate := .${gate}, check := .${leanName(item.check)}, verdict := .${leanName(item.verdict)},
+    reason := ${leanString(item.reason)}, outcome := .${leanName(item.outcome)}, endsRun := ${item.endsRun} }`;
 
 const RULE_TYPE = `/-- A rule that turns the verdicts of one gate run into an outcome. Exactly one of \`anyVerdict\`
 and \`allVerdicts\` has members. Among the rules that match, the largest precedence decides. -/

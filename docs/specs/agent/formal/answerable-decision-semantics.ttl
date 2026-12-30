@@ -19,6 +19,7 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/> .
 @prefix ok: <https://w3id.org/jeswr/awp#result/> .
 @prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix awp: <https://w3id.org/jeswr/awp#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
 @prefix owl: <http://www.w3.org/2002/07/owl#> .
@@ -91,8 +92,19 @@ ans:verdictRestriction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "
 ans:verdictLimit a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict limit" ;
     rdfs:comment "A check of this gate, with the only verdicts that it gives." ;
     rdfs:domain ans:Gate .
+ans:verdictCase a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict case" ;
+    rdfs:comment "The one case in which a check of this gate gives a verdict: its reason, the outcome of the run, and what the message waits behind." ;
+    rdfs:domain ans:Gate .
+ans:waitsBehind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Waits behind" ;
+    rdfs:comment "An earlier message for which a decision is pending. It has the kind of the message at hand, another identifier, and the same value of one body member." .
+ans:messageKind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Message kind" ;
+    rdfs:comment "The kind of both messages." ;
+    rdfs:range skos:Concept .
+ans:sameMember a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Same member" ;
+    rdfs:comment "The body member that has one value in both messages." ;
+    rdfs:range rdf:Property .
 ans:verdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict" ;
-    rdfs:comment "The verdict a restriction is about, or a verdict that a limit leaves." ;
+    rdfs:comment "The verdict a restriction or a case is about, or a verdict that a limit leaves." ;
     rdfs:range skos:Concept .
 ans:endsRun a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ends run" ;
     rdfs:comment "True when the restricted verdict ends the gate run: no later check runs." ;
@@ -264,6 +276,9 @@ gate:inbound a ans:Gate ;
         ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:endsRun true ] ;
     # Section 5.2 gives the check conversation pass, fail and, in one case, indeterminate.
     ans:verdictLimit [ ans:atCheck check:conversation ; ans:verdict v:pass, v:fail, v:indeterminate ] ;
+    ans:verdictCase [ ans:atCheck check:conversation ; ans:verdict v:indeterminate ;
+        ans:verdictReason r:missing-context ; ans:outcome o:refuse ; ans:endsRun true ;
+        ans:waitsBehind [ ans:messageKind kind:accept ; ans:sameMember awp:proposal ] ] ;
     ans:allowedOutcome o:admit, o:ask-more, o:refuse, o:ask-principal ;
     ans:outcomeRow
         [ skos:prefLabel "Admit" ; ans:outcome o:admit ; ans:hold false ; ans:allowedBy c:CORE-C-2 ],
@@ -339,7 +354,7 @@ rule:admit a ans:DecisionRule ; ans:gate gate:inbound ; ans:allVerdicts v:pass, 
 rule:integrity a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:integrity ;
     ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 5 ; ans:clause c:CORE-E-9 .
 rule:conversation a ans:DecisionRule ; ans:gate gate:inbound ; ans:atCheck check:conversation ;
-    ans:anyVerdict v:fail ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-E-9 .
+    ans:anyVerdict v:fail, v:indeterminate ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-E-9 .
 rule:refuse a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:fail ;
     ans:curable false ; ans:outcome o:refuse ; ans:precedence 4 ; ans:clause c:CORE-IN-20 .
 rule:unresolved a ans:DecisionRule ; ans:gate gate:inbound ; ans:anyVerdict v:indeterminate ;
