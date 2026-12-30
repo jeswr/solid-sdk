@@ -1,9 +1,13 @@
 {
   "authoredBy": "Codex GPT-6.2 Sol",
-  "baseline": "lane/joined 6cd9c887ad (ledger and state differ from origin/main dd1f4acfe6)",
+  "baseline": "lane/joined 6cd9c887ad (ledger and state differ from origin/main dd1f4acfe6); authority of a party that acts for itself since batch 3",
   "recording": {
     "outline": [
-      { "agent": "receiver", "part": "transport", "kind": "message-in" },
+      {
+        "agent": "receiver",
+        "part": "transport",
+        "kind": "message-in"
+      },
       {
         "agent": "receiver",
         "part": "inbound-gate",
@@ -25,8 +29,8 @@
         "part": "inbound-gate",
         "kind": "check",
         "check": "authority",
-        "verdict": "not-applicable",
-        "reason": "no-action"
+        "verdict": "pass",
+        "reason": "authority-valid"
       },
       {
         "agent": "receiver",
@@ -44,7 +48,12 @@
         "verdict": "not-applicable",
         "reason": "no-claims"
       },
-      { "agent": "receiver", "part": "inbound-gate", "kind": "decision", "verdict": "pass" }
+      {
+        "agent": "receiver",
+        "part": "inbound-gate",
+        "kind": "decision",
+        "verdict": "pass"
+      }
     ],
     "resolutions": [null, null, null, null, null, null, null],
     "ledger": [
@@ -214,17 +223,17 @@
           "digestBasis": "message-object",
           "rule": "CORE-IN-7",
           "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
-          "reason": "no-action",
+          "reason": "authority-valid",
           "at": "2026-12-28T09:00:00.000Z",
           "check": "authority",
-          "verdict": "not-applicable"
+          "verdict": "pass"
         },
-        "hash": "sha-256:957871a8eb65fcdbbee0b2a63c88a028d838294e769a6b1566161d01757b6523"
+        "hash": "sha-256:f492edd8741afeadb8337b7d367b709de019509128b6f06fd1a8ea222babd44c"
       },
       {
         "seq": 9,
         "at": "2026-12-28T09:00:00.000Z",
-        "prev": "sha-256:957871a8eb65fcdbbee0b2a63c88a028d838294e769a6b1566161d01757b6523",
+        "prev": "sha-256:f492edd8741afeadb8337b7d367b709de019509128b6f06fd1a8ea222babd44c",
         "sealVersion": 2,
         "statement": "sha-256:9f287d8268759958a5670f9c037e3d994006fe24391544e6bd222a0f533647b4",
         "record": {
@@ -242,12 +251,12 @@
           "check": "terms",
           "verdict": "not-applicable"
         },
-        "hash": "sha-256:681cf5a78685be8839a54a67e030298d0e7659ff7ba9494f98710f55d939d5af"
+        "hash": "sha-256:cf02c4fc44e93fcf75c9254e58849c631d4edf217221dd5e3d23666938fca149"
       },
       {
         "seq": 10,
         "at": "2026-12-28T09:00:00.000Z",
-        "prev": "sha-256:681cf5a78685be8839a54a67e030298d0e7659ff7ba9494f98710f55d939d5af",
+        "prev": "sha-256:cf02c4fc44e93fcf75c9254e58849c631d4edf217221dd5e3d23666938fca149",
         "sealVersion": 2,
         "statement": "sha-256:9f287d8268759958a5670f9c037e3d994006fe24391544e6bd222a0f533647b4",
         "record": {
@@ -265,12 +274,12 @@
           "check": "fitness",
           "verdict": "not-applicable"
         },
-        "hash": "sha-256:7f68d4cae48bd7bd871e8b038b8c6500ed4469fba5575c845e4c232dac85e4e8"
+        "hash": "sha-256:328d6777912b69d3a60ecc29c05bc321ecb7002a84eac76ab2ba195c14c8cbd0"
       },
       {
         "seq": 11,
         "at": "2026-12-28T09:00:00.000Z",
-        "prev": "sha-256:7f68d4cae48bd7bd871e8b038b8c6500ed4469fba5575c845e4c232dac85e4e8",
+        "prev": "sha-256:328d6777912b69d3a60ecc29c05bc321ecb7002a84eac76ab2ba195c14c8cbd0",
         "sealVersion": 2,
         "statement": "sha-256:9f287d8268759958a5670f9c037e3d994006fe24391544e6bd222a0f533647b4",
         "record": {
@@ -289,14 +298,14 @@
           "checks": [
             "sha-256:9c6a639cd4087ff44395706ca008fb501f6159645662929e3f0f4fff04a094ee",
             "sha-256:6796176a0e0e62ca25671c084a6d0c6cf01fcd70a0ce06a570e4835adc4be352",
-            "sha-256:65f3df15415484937e5eadae730a452d64ae6e2a97d2e088539502ad238a1603",
+            "sha-256:f2afd42b75a8a30cf355be33b4a13cb2f964badb6bacaf10530087b09e5df49e",
             "sha-256:d59706cdf4456cf61f4e5942be42ba33edd18180e9bc935301ae9b8b2ba7a3a8",
             "sha-256:3d513ad907b7f0da463376e77fd0ee66c5f1d5486169ed5cae1be21d88b92113"
           ]
         },
-        "hash": "sha-256:1ab3481cb3dd4269cb6a7bd16a028c0cef7bdf4118b384faa761aa26719f7974"
+        "hash": "sha-256:f64fd37f694778b8487ac9b0008f0d5cbe9d048ad739d151491b965cf8c084e7"
       }
     ],
-    "state": "{\"version\":1,\"duties\":{\"transfers\":[],\"incoming\":[],\"work\":{}},\"pendingPodGrants\":{},\"precedenceHolds\":{},\"recordMessages\":{\"urn:msg:catalogue:1\":{\"direction\":\"in\",\"conversation\":\"urn:conversation:catalogue:1\",\"digest\":\"sha-256:cdbe0def39653fda798d382eaaac33a2b781d45fda831ca6c91ec7b7a745737c\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6InIzT3VyWXpjTU1pX0hFOEVRZVhzR0VtOHpRY3hDNllDbXNNMTV6ejNPUk0iLCJ0eXAiOiJhd3AtbWVzc2FnZStqd3MifQ.eyJpZCI6InVybjptc2c6Y2F0YWxvZ3VlOjEiLCJjb252ZXJzYXRpb24iOiJ1cm46Y29udmVyc2F0aW9uOmNhdGFsb2d1ZToxIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJraW5kIjoiaW52b2tlIiwiZnJvbSI6eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLm5vcnRoYmFuay5leGFtcGxlLyNhZ2VudCIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNiYW5rIn0sInRvIjp7ImFjdG9yIjoidXJuOmFnZW50OnJlY2VpdmVyIiwicGFydHkiOiJ1cm46cGFydHk6cmVjZWl2ZXIifSwiY3JlYXRlZEF0IjoiMjAyNi0xMi0yOFQwOTowMDowMC4wMDBaIiwiZXhwaXJlc0F0IjoiMjAyNi0xMi0yOFQxMDowMDowMC4wMDBaIiwiYm9keSI6eyJvcGVyYXRpb24iOnsiaWQiOiJ1cm46b3A6ZmljdGlvbmFsLWNhdGFsb2d1ZSIsInZlcnNpb24iOiIwLjEifSwiaW5wdXQiOnt9LCJiYXNpcyI6eyJraW5kIjoicHVibGljIn0sInB1cnBvc2UiOiJ1cm46cHVycG9zZTptb3J0Z2FnZS1hcHBsaWNhdGlvbiJ9LCJldmlkZW5jZSI6W119.hsYbQLiK3TOJliFiofXFn48rHCLmRBR6Qh4UavETi0ZbL6-N07v0Djq49NL9G_srC1ms1-6IjkCjSlNUIu3gAQ\",\"credentialsAdmitted\":false,\"recordedAt\":\"2026-12-28T09:00:00.000Z\",\"envelopeDigest\":\"sha-256:783248323a0c263e142b4abbddeed214ecff689b81053f34df2dce0debe457a2\"}},\"authoredProofs\":{},\"auditApprovalProofs\":{},\"emailChallenges\":{},\"conversations\":{\"urn:conversation:catalogue:1\":{\"id\":\"urn:conversation:catalogue:1\",\"role\":\"responder\",\"peer\":{\"actor\":\"https://agents.northbank.example/#agent\",\"party\":\"https://northbank.example/#bank\"},\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"phase\":\"invoked\",\"rounds\":0,\"messageCount\":1,\"requiredOutcomes\":[],\"outcomes\":{},\"openedAt\":\"2026-12-28T09:00:00.000Z\",\"updatedAt\":\"2026-12-28T09:00:00.000Z\",\"history\":[{\"direction\":\"in\",\"kind\":\"invoke\",\"id\":\"urn:msg:catalogue:1\",\"phaseAfter\":\"invoked\"}],\"invocation\":\"urn:msg:catalogue:1\",\"operation\":{\"id\":\"urn:op:fictional-catalogue\",\"version\":\"0.1\"},\"requests\":{\"urn:msg:catalogue:1\":{\"operation\":{\"id\":\"urn:op:fictional-catalogue\",\"version\":\"0.1\"},\"basis\":{\"kind\":\"public\"},\"by\":\"peer\",\"digest\":\"sha-256:2ca55f5f5912ed142d854ab2f684e754e398907e73f279331bff958f78764177\"}}}},\"seen\":{\"urn:msg:catalogue:1\":{\"digest\":\"sha-256:cdbe0def39653fda798d382eaaac33a2b781d45fda831ca6c91ec7b7a745737c\",\"wireDigest\":\"sha-256:783248323a0c263e142b4abbddeed214ecff689b81053f34df2dce0debe457a2\",\"senderKid\":\"r3OurYzcMMi_HE8EQeXsGEm8zQcxC6YCmsM15zz3ORM\",\"expiresAt\":\"2026-12-28T10:00:00.000Z\",\"conversation\":\"urn:conversation:catalogue:1\",\"disposition\":\"accepted\",\"responses\":[]}},\"outbox\":{},\"effects\":{},\"pending\":{},\"approvals\":{},\"agreements\":{},\"domain\":{\"derivedRequests\":{},\"fixedJointSessions\":{},\"_principal\":{\"actor\":\"urn:agent:receiver\",\"party\":\"urn:party:receiver\"},\"_currentMandate\":{\"id\":\"urn:awp:mandate:7c78a6dbd6af8454bdf7e9c2d6cb2e23:receiver\",\"version\":1,\"digest\":\"sha-256:1b4cefed2e16f5ec28135627d7b57b67e8bc1f7988ff184a590ab88616539ac8\"},\"_purpose:urn:conversation:catalogue:1\":{\"owner\":\"urn:conversation:catalogue:1\",\"value\":\"urn:purpose:mortgage-application\"},\"_standing-request:urn:conversation:catalogue:1\":{\"owner\":\"urn:conversation:catalogue:1\",\"value\":{\"actor\":\"https://agents.northbank.example/#agent\",\"party\":\"https://northbank.example/#bank\",\"items\":null}}},\"revokedMandates\":[],\"tasks\":{},\"transmissions\":{},\"contextItems\":{\"urn:conversation:catalogue:1\":[{\"answerableTo\":\"https://northbank.example/#bank\",\"id\":\"urn:msg:catalogue:1\",\"label\":\"invoke from https://agents.northbank.example/#agent\",\"identifiers\":[\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"urn:msg:catalogue:1\",\"urn:conversation:catalogue:1\",\"https://agents.northbank.example/#agent\",\"https://northbank.example/#bank\",\"urn:agent:receiver\",\"urn:party:receiver\",\"urn:op:fictional-catalogue\",\"urn:purpose:mortgage-application\"],\"kind\":\"message\",\"digest\":\"sha-256:cdbe0def39653fda798d382eaaac33a2b781d45fda831ca6c91ec7b7a745737c\",\"subject\":\"https://northbank.example/#bank\",\"source\":\"https://agents.northbank.example/#agent\",\"claimType\":\"message:invoke\"}]},\"knownIdentifiers\":{\"*\":[\"urn:agent:receiver\",\"urn:party:receiver\",\"https://agents.northbank.example/#agent\",\"https://northbank.example/#bank\",\"urn:op:fictional-catalogue\",\"urn:test:controls\",\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"https://w3id.org/jeswr/awp#config/public-readonly-ed25519/0.1\",\"urn:awp:mandate:7c78a6dbd6af8454bdf7e9c2d6cb2e23:receiver\",\"urn:awp:policy:aa0cd72d8aad546a3557f7c0376a0cbc:receiver/autonomous\",\"urn:rule:catalogue\",\"urn:awp:policy:6bc2fc5e9aa3ea62e5286ff98cb3a80d:receiver/with-approval\"],\"urn:conversation:catalogue:1\":[\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"urn:msg:catalogue:1\",\"urn:conversation:catalogue:1\",\"https://agents.northbank.example/#agent\",\"https://northbank.example/#bank\",\"urn:agent:receiver\",\"urn:party:receiver\",\"urn:op:fictional-catalogue\",\"urn:purpose:mortgage-application\"]},\"generatedConversations\":{},\"usedApprovals\":{},\"notificationDuties\":{},\"organisationApprovals\":{},\"paymentOrders\":{},\"paymentOrderKeys\":{},\"paymentReceipts\":{},\"paymentTotals\":{},\"statementRefusals\":{},\"relianceHolds\":{},\"relianceBindings\":{},\"trustPins\":[],\"trustHolds\":{},\"trustRefusals\":{},\"paymentReleases\":{},\"paymentReservations\":{},\"descriptionAddresses\":[],\"configurationEvictions\":[],\"mandateVersions\":{\"urn:awp:mandate:7c78a6dbd6af8454bdf7e9c2d6cb2e23:receiver\":{\"version\":1,\"digest\":\"sha-256:1b4cefed2e16f5ec28135627d7b57b67e8bc1f7988ff184a590ab88616539ac8\"}},\"ledgerAuditHead\":{\"seq\":11,\"hash\":\"sha-256:1ab3481cb3dd4269cb6a7bd16a028c0cef7bdf4118b384faa761aa26719f7974\"},\"senderWindows\":{\"key:r3OurYzcMMi_HE8EQeXsGEm8zQcxC6YCmsM15zz3ORM\":[1798448400000]},\"strongestConfigurations\":{\"https://northbank.example/#bank\":{\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"lastSeenAt\":\"2026-12-28T09:00:00.000Z\"}}}"
+    "state": "{\"version\":1,\"duties\":{\"transfers\":[],\"incoming\":[],\"work\":{}},\"pendingPodGrants\":{},\"precedenceHolds\":{},\"recordMessages\":{\"urn:msg:catalogue:1\":{\"direction\":\"in\",\"conversation\":\"urn:conversation:catalogue:1\",\"digest\":\"sha-256:cdbe0def39653fda798d382eaaac33a2b781d45fda831ca6c91ec7b7a745737c\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6InIzT3VyWXpjTU1pX0hFOEVRZVhzR0VtOHpRY3hDNllDbXNNMTV6ejNPUk0iLCJ0eXAiOiJhd3AtbWVzc2FnZStqd3MifQ.eyJpZCI6InVybjptc2c6Y2F0YWxvZ3VlOjEiLCJjb252ZXJzYXRpb24iOiJ1cm46Y29udmVyc2F0aW9uOmNhdGFsb2d1ZToxIiwicHJvZmlsZSI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL3Byb2ZpbGUvcGlsb3QvMC4xIiwiY29uZmlndXJhdGlvbiI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwI2NvbmZpZy9zaWduZWQtZWQyNTUxOS8wLjEiLCJraW5kIjoiaW52b2tlIiwiZnJvbSI6eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLm5vcnRoYmFuay5leGFtcGxlLyNhZ2VudCIsIm9uQmVoYWxmT2YiOiJodHRwczovL25vcnRoYmFuay5leGFtcGxlLyNiYW5rIn0sInRvIjp7ImFjdG9yIjoidXJuOmFnZW50OnJlY2VpdmVyIiwicGFydHkiOiJ1cm46cGFydHk6cmVjZWl2ZXIifSwiY3JlYXRlZEF0IjoiMjAyNi0xMi0yOFQwOTowMDowMC4wMDBaIiwiZXhwaXJlc0F0IjoiMjAyNi0xMi0yOFQxMDowMDowMC4wMDBaIiwiYm9keSI6eyJvcGVyYXRpb24iOnsiaWQiOiJ1cm46b3A6ZmljdGlvbmFsLWNhdGFsb2d1ZSIsInZlcnNpb24iOiIwLjEifSwiaW5wdXQiOnt9LCJiYXNpcyI6eyJraW5kIjoicHVibGljIn0sInB1cnBvc2UiOiJ1cm46cHVycG9zZTptb3J0Z2FnZS1hcHBsaWNhdGlvbiJ9LCJldmlkZW5jZSI6W119.hsYbQLiK3TOJliFiofXFn48rHCLmRBR6Qh4UavETi0ZbL6-N07v0Djq49NL9G_srC1ms1-6IjkCjSlNUIu3gAQ\",\"credentialsAdmitted\":false,\"recordedAt\":\"2026-12-28T09:00:00.000Z\",\"envelopeDigest\":\"sha-256:783248323a0c263e142b4abbddeed214ecff689b81053f34df2dce0debe457a2\"}},\"authoredProofs\":{},\"auditApprovalProofs\":{},\"emailChallenges\":{},\"conversations\":{\"urn:conversation:catalogue:1\":{\"id\":\"urn:conversation:catalogue:1\",\"role\":\"responder\",\"peer\":{\"actor\":\"https://agents.northbank.example/#agent\",\"party\":\"https://northbank.example/#bank\"},\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"phase\":\"invoked\",\"rounds\":0,\"messageCount\":1,\"requiredOutcomes\":[],\"outcomes\":{},\"openedAt\":\"2026-12-28T09:00:00.000Z\",\"updatedAt\":\"2026-12-28T09:00:00.000Z\",\"history\":[{\"direction\":\"in\",\"kind\":\"invoke\",\"id\":\"urn:msg:catalogue:1\",\"phaseAfter\":\"invoked\"}],\"invocation\":\"urn:msg:catalogue:1\",\"operation\":{\"id\":\"urn:op:fictional-catalogue\",\"version\":\"0.1\"},\"requests\":{\"urn:msg:catalogue:1\":{\"operation\":{\"id\":\"urn:op:fictional-catalogue\",\"version\":\"0.1\"},\"basis\":{\"kind\":\"public\"},\"by\":\"peer\",\"digest\":\"sha-256:2ca55f5f5912ed142d854ab2f684e754e398907e73f279331bff958f78764177\"}}}},\"seen\":{\"urn:msg:catalogue:1\":{\"digest\":\"sha-256:cdbe0def39653fda798d382eaaac33a2b781d45fda831ca6c91ec7b7a745737c\",\"wireDigest\":\"sha-256:783248323a0c263e142b4abbddeed214ecff689b81053f34df2dce0debe457a2\",\"senderKid\":\"r3OurYzcMMi_HE8EQeXsGEm8zQcxC6YCmsM15zz3ORM\",\"expiresAt\":\"2026-12-28T10:00:00.000Z\",\"conversation\":\"urn:conversation:catalogue:1\",\"disposition\":\"accepted\",\"responses\":[]}},\"outbox\":{},\"effects\":{},\"pending\":{},\"approvals\":{},\"agreements\":{},\"domain\":{\"derivedRequests\":{},\"fixedJointSessions\":{},\"_principal\":{\"actor\":\"urn:agent:receiver\",\"party\":\"urn:party:receiver\"},\"_currentMandate\":{\"id\":\"urn:awp:mandate:7c78a6dbd6af8454bdf7e9c2d6cb2e23:receiver\",\"version\":1,\"digest\":\"sha-256:1b4cefed2e16f5ec28135627d7b57b67e8bc1f7988ff184a590ab88616539ac8\"},\"_purpose:urn:conversation:catalogue:1\":{\"owner\":\"urn:conversation:catalogue:1\",\"value\":\"urn:purpose:mortgage-application\"},\"_standing-request:urn:conversation:catalogue:1\":{\"owner\":\"urn:conversation:catalogue:1\",\"value\":{\"actor\":\"https://agents.northbank.example/#agent\",\"party\":\"https://northbank.example/#bank\",\"items\":null}}},\"revokedMandates\":[],\"tasks\":{},\"transmissions\":{},\"contextItems\":{\"urn:conversation:catalogue:1\":[{\"answerableTo\":\"https://northbank.example/#bank\",\"id\":\"urn:msg:catalogue:1\",\"label\":\"invoke from https://agents.northbank.example/#agent\",\"identifiers\":[\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"urn:msg:catalogue:1\",\"urn:conversation:catalogue:1\",\"https://agents.northbank.example/#agent\",\"https://northbank.example/#bank\",\"urn:agent:receiver\",\"urn:party:receiver\",\"urn:op:fictional-catalogue\",\"urn:purpose:mortgage-application\"],\"kind\":\"message\",\"digest\":\"sha-256:cdbe0def39653fda798d382eaaac33a2b781d45fda831ca6c91ec7b7a745737c\",\"subject\":\"https://northbank.example/#bank\",\"source\":\"https://agents.northbank.example/#agent\",\"claimType\":\"message:invoke\"}]},\"knownIdentifiers\":{\"*\":[\"urn:agent:receiver\",\"urn:party:receiver\",\"https://agents.northbank.example/#agent\",\"https://northbank.example/#bank\",\"urn:op:fictional-catalogue\",\"urn:test:controls\",\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"https://w3id.org/jeswr/awp#config/public-readonly-ed25519/0.1\",\"urn:awp:mandate:7c78a6dbd6af8454bdf7e9c2d6cb2e23:receiver\",\"urn:awp:policy:aa0cd72d8aad546a3557f7c0376a0cbc:receiver/autonomous\",\"urn:rule:catalogue\",\"urn:awp:policy:6bc2fc5e9aa3ea62e5286ff98cb3a80d:receiver/with-approval\"],\"urn:conversation:catalogue:1\":[\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"urn:msg:catalogue:1\",\"urn:conversation:catalogue:1\",\"https://agents.northbank.example/#agent\",\"https://northbank.example/#bank\",\"urn:agent:receiver\",\"urn:party:receiver\",\"urn:op:fictional-catalogue\",\"urn:purpose:mortgage-application\"]},\"generatedConversations\":{},\"usedApprovals\":{},\"notificationDuties\":{},\"organisationApprovals\":{},\"paymentOrders\":{},\"paymentOrderKeys\":{},\"paymentReceipts\":{},\"paymentTotals\":{},\"statementRefusals\":{},\"relianceHolds\":{},\"relianceBindings\":{},\"trustPins\":[],\"trustHolds\":{},\"trustRefusals\":{},\"paymentReleases\":{},\"paymentReservations\":{},\"descriptionAddresses\":[],\"configurationEvictions\":[],\"mandateVersions\":{\"urn:awp:mandate:7c78a6dbd6af8454bdf7e9c2d6cb2e23:receiver\":{\"version\":1,\"digest\":\"sha-256:1b4cefed2e16f5ec28135627d7b57b67e8bc1f7988ff184a590ab88616539ac8\"}},\"ledgerAuditHead\":{\"seq\":11,\"hash\":\"sha-256:f64fd37f694778b8487ac9b0008f0d5cbe9d048ad739d151491b965cf8c084e7\"},\"senderWindows\":{\"key:r3OurYzcMMi_HE8EQeXsGEm8zQcxC6YCmsM15zz3ORM\":[1798448400000]},\"strongestConfigurations\":{\"https://northbank.example/#bank\":{\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"lastSeenAt\":\"2026-12-28T09:00:00.000Z\"}}}"
   }
 }

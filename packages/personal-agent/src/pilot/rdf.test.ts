@@ -200,10 +200,18 @@ describe("competency queries over runtime evidence", () => {
 
   it("CT-05: each permitted action traces to a mandate by digest, ODRL action and DPV purpose", () => {
     const rows = runQuery(store, q("CQ-CT05"));
-    expect(rows.length).toBeGreaterThanOrEqual(2);
+    // A permission without an id is named by its digest, so the contracting mandate appears too.
+    const purposes = (kind: string) =>
+      new Set(rows.filter((r) => r.mandate?.endsWith(`:${kind}`)).map((r) => r.purpose));
+    expect(purposes("scheduling")).toEqual(new Set(["dpv:CommunicationManagement"]));
+    expect(purposes("contracting")).toEqual(
+      new Set([
+        "dpv:ResearchAndDevelopment",
+        "https://example.org/awp-fixture#PredictiveMaintenance",
+      ]),
+    );
     for (const r of rows) {
       expect(r.requested).toBe("odrl:use");
-      expect(r.purpose).toBe("dpv:CommunicationManagement");
       expect(r.basis).toBe("awpb:autonomous");
       expect(r.digest).toMatch(/^sha-256:[0-9a-f]{64}$/);
     }

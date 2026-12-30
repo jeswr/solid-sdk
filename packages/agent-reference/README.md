@@ -332,10 +332,15 @@ Brief 12 adds the following bounded capabilities without new dependencies:
     agent gave needs no status.
   - A later message rests on the mandate accepted earlier in the conversation. Another one
     shown with it takes over only when it passes the whole check for the message and also
-    covers the operation the conversation is about. Either must name the key that signed the
-    message. An operation that requires a representation of its own always needs one that
+    covers the operation the conversation is about. A new statement that carries the same
+    mandate does not show another one. Either must name the key that signed the message. An operation that requires a representation of its own always needs one that
     passes. What a mandate covers is read from the principal's signed representation statement,
     not from the rules inside the mandate. A receiver does not compare the two.
+  - A receipt, or another message with no lasting effect, asks nobody and is not judged by a
+    status answer, so an answer that has expired since does not matter. It is refused only
+    when a withdrawal of its mandate was verified and saved (for good), or can no longer be
+    ruled out because more were withdrawn than are kept. The trace then does not say that the
+    mandate is in force.
   - The specification does not fix the written form of a status answer, of `statusKey` or of
     `statusPlace`, nor what counts as an action with lasting effect. The forms here are this
     package's own, so another implementation of 0.2 cannot be expected to read them.
@@ -439,6 +444,9 @@ that run then holds no verdict about the wait.
 The audit counts `go` as the release decision and reports releases with no action
 or ambiguous message evidence as unjudged. This includes releases with another
 authorisation recorded between `message-out` and `go`.
+A message whose rule names approvers counts as inside only when it names exactly the answers
+that the rule counts. If the role of an approver was withdrawn after the release, the audit
+can report that release as `indeterminate`: the withdrawal is kept without the time it came in.
 If recovery fails, the gate closes the run with `ask-more` and withholds the message.
 The local release record reaches the mirror on a subsequent flush.
 
@@ -702,6 +710,12 @@ are described with W3C PROF in `vocab/answerable-profiles.ttl`, and
 for each layer. New identifiers are under `https://answerableagents.org/ns/`. The engine
 does not load these three files; `test/registries-profiles.test.ts` keeps them in step with
 the specification documents and the engine's lists.
+
+A range shows the row of a sent invocation only together with its full signed message. The row
+also gives the identifier and digest of the action and the number of the row that let it go. The
+digest covers the action's purpose. If the message doesn't state the purpose, a reader who
+guesses it can check the guess against the digest. The approval behind the message is in a row
+of its own, which the range leaves out.
 
 A range shown to a forum proves less about the implementation statement than the whole
 record does. The peer's anchor receipt carries the statement digest that the subject gave

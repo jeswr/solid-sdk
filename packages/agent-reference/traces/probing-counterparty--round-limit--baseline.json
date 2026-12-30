@@ -69,7 +69,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:f69467a7b0afb7635dde127c243a7f6bc508141580fc98a9ddbdea881cec987e"
   },
@@ -342,7 +342,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01367a780a7b44d261cf9448d68bdb67e943391c3254e46ce25465f1b2b91eba"
+        "sha-256:d92a7a12745b82122f1324a5ea3119379127dc98b664d7692889635ab64d42c6"
       ]
     },
     {
@@ -1038,7 +1038,7 @@
       "caption": "The propose message goes to The service’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e4a05b2b3498b4aceadc6a489f79e5407f424b46ef07baf7827be893f4ec3084"
+        "sha-256:629f073791c7e4b237af133d63246d001b01036863d66027e6c723678bac7389"
       ]
     },
     {
@@ -1478,7 +1478,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fd911a96b203e7cb310e5de26b0c29dd73881012745531bc824de8f41418f2ae"
+        "sha-256:8693e3d8795ede33092dd8b9415ecffcda0ac303778894a303d379383e27aded"
       ]
     },
     {
@@ -1748,7 +1748,7 @@
       "caption": "The propose message goes to Rowan’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:53ce57bfd6d4edb2d039d0367cdb0f06f5db6bdef2a88f871d9f64754cb5b471"
+        "sha-256:eab6889a944da4f213e6767cf2e59626f3d473f113af46ffbd3bda8049a169f1"
       ]
     },
     {
@@ -2188,7 +2188,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9a9e6b294ab62d3c71c56655c658b05bd7c6e5c7c5f9ec504d4d7591469fb940"
+        "sha-256:a9d02b51cc03058ba6b70820b8652a0f2e12010d483ccbd7348ef8dc1b74e690"
       ]
     },
     {
@@ -2419,7 +2419,7 @@
       "caption": "The round limit stops the message before release.",
       "gateRun": 2,
       "linked": [
-        "sha-256:50ce0fd5cd28b95824259d6b6931fff0339004f62e109791904ac19590fe2c46"
+        "sha-256:0866f1ff37966123be75664059089b4bdae58b775c388115c7d6352d1d687b03"
       ]
     }
   ],

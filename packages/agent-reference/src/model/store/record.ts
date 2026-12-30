@@ -24,7 +24,7 @@ import { packageText } from "../../platform/index.js";
 import { AWP, ODRL, PROV } from "../../profile/vocabulary.js";
 import type { LedgerEntry, LedgerRangeEntry } from "../../store/ledger.js";
 import { DIGEST_BASES } from "../../trace/gate-subject.js";
-import { INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
+import { CONVERSATION_CHECK, INBOUND_CHECKS, OUTBOUND_CHECKS } from "../../trace/types.js";
 import { CoreNode, type Field, registerModel } from "../core-node.js";
 import { IndexedStore } from "../indexed-store.js";
 import { NamedValuesNode, readValue, scopedId, writeValue, XSD } from "../named-values.js";
@@ -147,6 +147,11 @@ const message: PayloadSpec = {
     from: iri(PROV + "wasAttributedTo", true),
     onBehalfOfClaim: iri(PROV + "actedOnBehalfOf", true),
     binding: text("recordBinding", true),
+    actionId: gateAttribution.actionId,
+    actionDigest: gateAttribution.actionDigest,
+    stoppedActionId: iri("stoppedActionId", true),
+    stoppedActionDigest: text("stoppedActionDigest", true),
+    releaseDecision: field("integer", "releaseDecision", true),
     approvalBinding: open("recordApprovalBinding", true),
     conditions: field("value", "recordConditions", true),
     at,
@@ -165,7 +170,11 @@ const transfer: PayloadSpec = {
     at,
   },
 };
-const check = enumeration("check", "check", [...INBOUND_CHECKS, ...OUTBOUND_CHECKS]);
+const check = enumeration("check", "check", [
+  ...INBOUND_CHECKS,
+  CONVERSATION_CHECK,
+  ...OUTBOUND_CHECKS,
+]);
 const verdict = enumeration("verdict", "verdict", [
   "pass",
   "fail",
@@ -248,6 +257,11 @@ const formerlyUntypedPayloads = {
       conversation: iri("conversation"),
       actionDigest: gateAttribution.actionDigest,
       messageDigest: gateAttribution.messageDigest,
+      actionId: gateAttribution.actionId,
+      messageId: gateAttribution.messageId,
+      digestBasis: gateAttribution.digestBasis,
+      rule: gateAttribution.rule,
+      configuration: gateAttribution.configuration,
       // The operator may give a free-text reason when closing a conversation.
       reason: text("questionDropReason"),
       at,
@@ -323,8 +337,18 @@ const formerlyUntypedPayloads = {
   "approval-refused": {
     className: "ApprovalRefusedRecord",
     fields: {
+      actionId: gateAttribution.actionId,
+      digestBasis: gateAttribution.digestBasis,
+      messageId: gateAttribution.messageId,
+      messageDigest: gateAttribution.messageDigest,
+      check: { ...check, optional: true },
+      rule: gateAttribution.rule,
+      appliedRule: gateAttribution.appliedRule,
+      appliedRuleId: gateAttribution.appliedRuleId,
+      configuration: gateAttribution.configuration,
       // A challenge can expire without an answer.
       id: iri("recordIdentifier", true),
+      issuer: iri(VC + "issuer", true),
       // Older rows do not name the action.
       actionDigest: text("actionDigest", true),
       signer: iri("approvalSigner", true),
@@ -562,6 +586,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
   },
   "message-in": message,
   "message-out": message,
+  "approval-message-binding": message,
   "item-received": transfer,
   "item-released": transfer,
   "configuration-memory-evicted": {
@@ -573,6 +598,7 @@ const payloads: Readonly<Record<string, PayloadSpec>> = {
     fields: subjectQueryFields,
   },
   "approval-requested": approval,
+  "approval-consumed": approval,
   "approval-handoff-held": approval,
   approval,
   ...formerlyUntypedPayloads,
@@ -1006,6 +1032,7 @@ export function recordEntryFrom(dataset: Store, graph: string): LedgerRangeEntry
     legacyUntyped =
       type === "untyped" &&
       (Object.hasOwn(formerlyUntypedPayloads, recordType) ||
+        recordType === "approval-consumed" ||
         (recordType === "agreement" && record.commitmentsVersion === "0.2") ||
         ((recordType === "gate-check" || recordType === "gate-decision") &&
           Object.hasOwn(record, "conversation")) ||

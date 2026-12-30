@@ -74,7 +74,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:80debadc2312cf0458292452b36d3a0107e5b8c3ac3ccbf5182fd66eefd1ec4f"
   },
@@ -732,7 +732,7 @@
       "caption": "The invoke message goes to The architect’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2846baa8bc93ddbeed2252a9a4e9cc888f2458100f6939d9be3a1fc5cf231d20"
+        "sha-256:da96f1334483aeb158f66335de853eb27c4da4fa4ab339e6b4e75ac108b9d5ef"
       ]
     },
     {
@@ -1710,7 +1710,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5cfb17c6c2dab931faeab5ce79f2b0d012d23bd3bf5d5b19f53ad18628953bd3"
+        "sha-256:050352fe31581014b2ff9c543ff665673309c606c2267b88728febf4c6d0064c"
       ]
     },
     {
@@ -1727,7 +1727,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The planning office for Permit application?\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"100\"><path d=\"M10 90V20H150V90Z\"/><text x=\"20\" y=\"55\">Fictional extension: height 3.2 m</text></svg>"
+        "text": "May I send this exact text to The planning office for Permit application?\n\nProposed text:\n> <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"160\" height=\"100\"><path d=\"M10 90V20H150V90Z\"/><text x=\"20\" y=\"55\">Fictional extension: height 3.2 m</text></svg>\n\nIt goes with urn:awp:representation:e368688a7f03aa42f394fd82ddf56531:1794560400000, The architect's unstructured content statement (urn:scenario:permit-application:original), The architect's building height statement (urn:scenario:permit-application:height) and image/svg+xml (urn:content:permit-application:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:28f4f62a5d39737233fdf22d8a4dbaa1bb844c6c8e83afedba3315a12ce2b625."
     },
@@ -2391,7 +2391,7 @@
       "caption": "The invoke message goes to The planning office’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:8817045f4fd7c61db01478ad45d79ec1e4f5a4df202a74676dd176c0af8e42a3"
+        "sha-256:0e9b424e246f5033daebc1157e80b78db4c7462dc988d274d9f6dd365bcb1b2e"
       ]
     },
     {
@@ -3200,7 +3200,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:4d9b67aad58724daa2c971898524394316a5f7bd95ce500b866e099270e094f2"
+        "sha-256:be2cbaaf875918c55c84ca86efc6f8554113128c4297b9a5f973e53d0adb819c"
       ]
     },
     {
@@ -3377,7 +3377,7 @@
       "caption": "Unaccepted support cannot authorize an action.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0e30ca154c00624dbe481e6bd3c44bcc69b611eb8c97fd044f7212d96c1389ff"
+        "sha-256:610c6d0f855957a528e7389d62897ae72221eb64c7248ba658b43a53fcea28ec"
       ]
     }
   ],

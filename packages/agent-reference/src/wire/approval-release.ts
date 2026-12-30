@@ -10,6 +10,7 @@ import type { ApprovalReleaseBinding } from "../gates/approval-release.js";
 import { actionDigest, PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import { copyData } from "../model/copy.js";
 import type { EffectPlan, HandlerReply, OutboundPlan } from "../runtime/operations.js";
+import { actionSubject } from "../trace/gate-subject.js";
 
 export const NAMED_APPROVAL_OPERATION = { id: "urn:op:awp:named-approval", version: "0.1" };
 
@@ -65,6 +66,30 @@ export function intentEvidenceMatches(value: string, digest: string): boolean {
     return false;
   }
 }
+export function identifiedAction(intent: ActionIntent) {
+  const digest = actionDigest(intent);
+  return { actionId: actionSubject(digest).actionId, actionDigest: digest };
+}
+
+/** Resolve either exact action covered by a two-part approval. */
+export function approvalPart(intent: ActionIntent, kind: "accept" | "deliver") {
+  const { acceptance, delivery, ...parameters } = intent.parameters;
+  if (!acceptance || !delivery) return;
+  const { actionId, actionDigest: digest, ...offer } = acceptance as JsonObject;
+  const part = delivery as unknown as ReturnType<typeof identifiedAction> & {
+    intent: ActionIntent;
+  };
+  const action =
+    kind === "accept"
+      ? { ...intent, parameters: { ...parameters, acceptance: offer } }
+      : part.intent;
+  if (!action) return;
+  const expected = identifiedAction(action);
+  const named = kind === "accept" ? { actionId, actionDigest: digest } : part;
+  if (named.actionId === expected.actionId && named.actionDigest === expected.actionDigest)
+    return action;
+}
+
 export function snapshotApprovalRelease(
   intent: ActionIntent,
   continuation: {

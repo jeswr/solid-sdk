@@ -106,6 +106,7 @@ const typedSections = {
   mandateVersions: "MandateVersionFloor",
   approvals: "ApprovalGrant",
   usedApprovals: "UsedApproval",
+  refusedApprovals: "RefusedApproval",
   organisationApprovals: "OrganisationApprovals",
   ledgerAuditHead: "RecordHead",
   rootEvidence: "RootEvidence",
@@ -132,6 +133,7 @@ const singleSections: ReadonlySet<Section> = new Set([
 // Omit these sections entirely until used, so older canonical snapshots still round-trip.
 const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "namedApprovalInbox",
+  "refusedApprovals",
   "principalControl",
   "senderWindows",
   "taskBudgets",
@@ -143,6 +145,7 @@ const omittedWhenAbsent: ReadonlySet<Section> = new Set([
   "mandateVersions",
   "rootEvidence",
 ]);
+/** The header names these only when they are there. Earlier writers did not know them. */
 const optionalSections: ReadonlySet<Section> = new Set(["descriptionAddresses", "ledgerAuditHead"]);
 const typed = (section: Section): string | undefined =>
   typedSections[section as keyof typeof typedSections];
@@ -204,6 +207,7 @@ storeModel("ApprovalGrant", {
   releaseBinding: field("open", "recordApprovalBinding", true),
 });
 storeModel("UsedApproval", { value: field("boolean", "approvalUsed") }, "ApprovalGrant");
+storeModel("RefusedApproval", { value: instant("effectiveUntil") }, "ApprovalGrant");
 storeModel(
   "OrganisationApproval",
   {
@@ -307,6 +311,7 @@ const wrappedScalars = new Set([
   "TrustRefusal",
   "ConfigurationRefusal",
   "UsedApproval",
+  "RefusedApproval",
   "AuditApprovalProof",
   "DescriptionAddress",
 ]);
@@ -497,7 +502,11 @@ function ordered(parent: StoreNode, predicate: string) {
 }
 
 // These sections were added after the first v2 snapshots. Declare them only when used.
-const conditionalSections: ReadonlySet<Section> = new Set(["mandateVersions", "rootEvidence"]);
+const conditionalSections: ReadonlySet<Section> = new Set([
+  "mandateVersions",
+  "refusedApprovals",
+  "rootEvidence",
+]);
 function header(state: RuntimeState): IndexedStore {
   const local = new IndexedStore();
   const root = new StoreNode(ROOT, local, "RuntimeSnapshot");

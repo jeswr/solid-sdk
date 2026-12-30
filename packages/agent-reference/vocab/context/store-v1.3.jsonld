@@ -1,0 +1,19 @@
+{
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol",
+  "@context": [
+    "https://w3id.org/jeswr/awp/context/store/v1.2",
+    {
+      "@version": 1.1,
+      "@protected": true,
+      "stoppedActionId": {
+        "@id": "https://w3id.org/jeswr/awp#stoppedActionId",
+        "@type": "@id"
+      },
+      "stoppedActionDigest": "https://w3id.org/jeswr/awp#stoppedActionDigest",
+      "releaseDecision": {
+        "@id": "https://w3id.org/jeswr/awp#releaseDecision",
+        "@type": "http://www.w3.org/2001/XMLSchema#integer"
+      }
+    }
+  ]
+}
