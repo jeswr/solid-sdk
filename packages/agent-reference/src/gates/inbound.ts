@@ -6693,6 +6693,8 @@ export class Admission {
         return { ok: false as const, reason, detail };
       }
       const decide = () => this.gate.decisionEvent("ask-more", detail, reason);
+      const unanswered = this.answerEnded();
+      if (unanswered) return unanswered;
       if (transaction && this.admittedClaims.length) {
         const failure = this.commitRootEvidence(transaction, decide, true);
         if (failure) return failure;
@@ -6933,6 +6935,15 @@ export class Admission {
     return { ok: true };
   }
 
+  /** The principal's answer about the sender must still hold when anything rests on it. */
+  private answerEnded() {
+    const reason = this.senderAnswerEnded?.();
+    if (!reason) return undefined;
+    const detail = "The principal's answer about the sender ended before admission.";
+    this.refuse(reason, detail);
+    return { ok: false as const, reason, detail };
+  }
+
   /** One last check for either a complete admission or the statements that passed on their own. */
   private commitRootEvidence(transaction: RootAdmission, decide: () => void, askMore: boolean) {
     const credentials = new Set(
@@ -6960,12 +6971,8 @@ export class Admission {
       askMore ? paths : [...paths, ...this.reliedOn],
       !askMore,
     );
-    const unanswered = this.senderAnswerEnded?.();
-    if (unanswered) {
-      const detail = "The principal's answer about the sender ended before admission.";
-      this.refuse(unanswered, detail);
-      return { ok: false as const, reason: unanswered, detail };
-    }
+    const unanswered = this.answerEnded();
+    if (unanswered) return unanswered;
     const expired =
       !askMore &&
       (this.mandateProofs?.current() ??

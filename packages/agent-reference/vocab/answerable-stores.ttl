@@ -1448,6 +1448,16 @@ awp:configurationHoldReceipt a rdf:Property;
     rdfs:comment "The host receipt that correlates the held message with its final decision.";
     rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
 
+awp:questionAskedAt a rdf:Property;
+    rdfs:label "Question time";
+    rdfs:comment "The time at which the principal was asked about a held message.";
+    rdfs:range xsd:dateTime .
+
+awp:configurationHoldPrompt a rdf:Property;
+    rdfs:label "Held message question";
+    rdfs:comment "The question that the principal was asked about the held message.";
+    rdfs:domain awp:ConfigurationHold; rdfs:range xsd:string .
+
 awp:configurationHoldMessage a rdf:Property;
     rdfs:label "Held message identifier";
     rdfs:comment "Identifies the exact inbound message awaiting the principal's decision.";

@@ -5,7 +5,9 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { describe, expect, it, vi } from "vitest";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { types } from "util";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
@@ -16,6 +18,7 @@ import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, TYP } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { idSource } from "../src/reference/keys.js";
+import { RejectError } from "../src/runtime/agent.js";
 import type { HandlerContext, HandlerReply, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { reissue } from "../src/setup.js";
@@ -47,6 +50,10 @@ type Peer = { actor: string; party: string };
 const robin: Peer = { actor: WEB.robin, party: WEB.robin };
 /** The bank itself, whom the register vouches for. */
 const itself: Peer = { actor: WEB.bank, party: WEB.bank };
+
+// What an agent saves is also written and read as the file store does.
+beforeAll(() => vi.stubEnv("AWP_STORE_RDF", "1"));
+afterAll(() => vi.unstubAllEnvs());
 
 async function fixture(
   hold = false,
@@ -96,10 +103,13 @@ async function fixture(
           ...f.handler,
           onInvoke,
           ...handler,
+          ...(handler.requiresRepresentation && {
+            description: { ...f.handler.description, access: "represented" as const },
+          }),
           ...(prose && { contentProfile: { vocabulary: {}, proseReply: { maxBytes: 1024 } } }),
         },
       ],
-      limits: { maxEvidenceItems },
+      limits: { maxEvidenceItems, ...extra.limits },
       now: () => new Date(world.at),
       gates: {
         sink: f.trace.sink("receiver"),
@@ -157,14 +167,15 @@ async function fixture(
     evidence: { role: string; format: string; value: string }[] = [],
     signer = world.key("robinAgent"),
     from = robin,
+    { number = 1, ...body }: { number?: number; basis?: object } = {},
   ) => ({
     format: "awp-jws-compact/0.1",
     jws: await signCompact(signer, TYP.message, {
-      ...f.message(1),
+      ...f.message(number),
       from: { actor: from.actor, onBehalfOf: from.party },
       createdAt: START,
       expiresAt: later(START, 3600),
-      body: { ...f.message(1).body, purpose: PURPOSE },
+      body: { ...f.message(number).body, purpose: PURPOSE, ...body },
       evidence,
     }),
   });
@@ -1226,6 +1237,21 @@ describe("outbound trust roots", () => {
     refusedChange(f);
   });
 
+  const instruct = (
+    f: Pick<Awaited<ReturnType<typeof fixture>>, "receiver" | "world">,
+    action: "stop" | "resume",
+    sequence: number,
+  ) =>
+    signPrincipalInstruction(f.receiver.ownerKey, {
+      type: "PrincipalInstruction",
+      action,
+      sequence,
+      issuer: principal.party,
+      actor: principal.actor,
+      issuedAt: f.world.at,
+      validUntil: later(f.world.at, 300),
+    });
+
   describe("the principal's answer about a sender's changed key", () => {
     type Fixture = Awaited<ReturnType<typeof fixture>>;
 
@@ -1237,16 +1263,43 @@ describe("outbound trust roots", () => {
     ) {
       const f = await fixture();
       const publish = (key: "bankAgent" | "new") =>
-        f.world.web.publish(WEB.bank, [
-          { key: f.world.key("bank"), for: "assertionMethod" },
+        f.world.web.publish(peer.actor, [
+          ...(peer === itself
+            ? [{ key: f.world.key("bank"), for: "assertionMethod" as const }]
+            : []),
           { key: f.world.key(key), for: "authentication" },
         ]);
-      if (peer === itself) await publish("bankAgent");
+      if (peer !== robin) await publish("bankAgent");
       await f.start(peer);
-      await (peer === itself ? publish("new") : changeRobin(f));
+      await (peer !== robin ? publish("new") : changeRobin(f));
       f.world.set({ domain: { principalDecides: true } });
-      const wire = await f.wire([], f.world.key("new"), peer);
-      const agent = await f.make({}, gates, handler);
+      const represented = peer.actor !== peer.party;
+      if (represented)
+        f.world.accept(root, direct, robinRoot({ root: WEB.bank, actions: [operation.id] }));
+      const mandate = async () => ({
+        role: "representation",
+        format: "jws-compact",
+        value: await signCompact(f.world.key("bank"), TYP.representation, {
+          type: "RepresentationStatement",
+          id: "urn:representation:bank",
+          party: peer.party,
+          actor: peer.actor,
+          actorKid: f.world.key("new").kid,
+          operations: [operation.id],
+          issuedAt: START,
+          validFrom: START,
+          validUntil: later(START, 3600),
+        }),
+      });
+      const wire = represented
+        ? await f.wire([await mandate()], f.world.key("new"), peer, {
+            basis: { kind: "represented" },
+          })
+        : await f.wire([], f.world.key("new"), peer);
+      const agent = await f.make({}, gates, {
+        ...handler,
+        ...(represented && { requiresRepresentation: true }),
+      });
       const before = f.world.settings.continuity;
       expect(await agent.receive(wire)).toMatchObject({
         disposition: "pending-approval",
@@ -1456,6 +1509,8 @@ describe("outbound trust roots", () => {
       });
       // The refusal, the unused yes and the end of the question are one write.
       expect(rows).toHaveBeenCalledTimes(1);
+      // This delivery was not verified, so the held message is not a retry of it.
+      expect(f.store.load().seen).toEqual({});
       expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
       expect(f.rows("approval-refused")).toHaveLength(1);
       expect(f.rows("question-dropped")).toHaveLength(1);
@@ -1472,6 +1527,8 @@ describe("outbound trust roots", () => {
       expect(f.rows("approval-refused")).toMatchObject([{ reason: "invalid-terms" }]);
       expect(f.rows("question-dropped")).toMatchObject([{ reason: "invalid-terms" }]);
       expect(f.known()).not.toContain(f.world.key("new").kid);
+      expect(await f.agent.receive(f.wire)).toMatchObject({ disposition: "duplicate" });
+      expect(f.rows("trust-requested")).toHaveLength(1);
       expect(f.onInvoke).not.toHaveBeenCalled();
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
@@ -1575,6 +1632,114 @@ describe("outbound trust roots", () => {
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
+    it("closes the question when its message is refused with a sender established since", async () => {
+      const f = await held(robin, {}, { inputSchema: z.object({ missing: z.string() }) });
+      const { continuity } = f.world.settings;
+      f.world.set({ continuity: [] });
+      expect(await f.agent.receive(f.wire)).toMatchObject({ reason: "invalid-terms" });
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "invalid-terms" }]);
+      f.world.set({ continuity });
+      expect(await f.agent.receive(f.wire)).toMatchObject({ disposition: "duplicate" });
+      expect(f.store.load().trustHolds).toEqual({});
+    });
+
+    it("records a yes that nothing rested on, in the admission's own write", async () => {
+      const f = await held();
+      f.world.set({ continuity: [] });
+      const saves = vi.spyOn(f.store, "save");
+      let atAdmission: unknown[] = [];
+      f.onInvoke.mockImplementationOnce(() => {
+        atAdmission = f.rows("approval-refused");
+        return { type: "deliver", output: { score: 1 } };
+      });
+      expect(await f.agent.submitTrustDecision(f.id, await f.answer("approve"))).toMatchObject({
+        admitted: true,
+      });
+      expect(atAdmission).toHaveLength(1);
+      expect(f.rows("approval-refused")).toMatchObject([{ reason: "approval-denied" }]);
+      expect(f.rows("approval")).toEqual([]);
+      expect(f.store.load().usedApprovals).toEqual({});
+      expect(saves).toHaveBeenCalled();
+    });
+
+    it("doesn't call a yes refused when the handler rejects after the admission", async () => {
+      const f = await held();
+      f.onInvoke.mockImplementationOnce(() => {
+        throw new RejectError("not-authorised", "The handler refuses this.");
+      });
+      expect((await f.agent.submitTrustDecision(f.id, await f.answer("approve"))).disposition).toBe(
+        "rejected",
+      );
+      expect(f.store.load().usedApprovals).toEqual({ "urn:approval:approve": true });
+      expect(f.rows("approval-refused")).toEqual([]);
+    });
+
+    it("records one refusal for a yes that an outage and then a stop made useless", async () => {
+      const f = await held();
+      f.world.web.outage(WEB.robin, "down");
+      const yes = await f.answer("approve");
+      await f.agent.submitTrustDecision(f.id, yes);
+      f.world.pass(1);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      for (let i = 0; i < 2; i++) await f.agent.submitTrustDecision(f.id, yes);
+      expect(f.rows("approval-refused")).toMatchObject([{ reason: "lookup-failed" }]);
+    });
+
+    it("ends a question whose time was over before the stop as a timeout", async () => {
+      const f = await held();
+      f.world.pass(3601);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "expired" }]);
+      expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
+    });
+
+    it("keeps the question after a yes when the mandate can't be checked now", async () => {
+      const f = await held(bank);
+      await f.world.web.publish(WEB.bank, [{ key: f.world.key("other"), for: "assertionMethod" }]);
+      const yes = await f.answer("approve");
+      const refused = await f.agent.submitTrustDecision(f.id, yes);
+      expect(refused).toMatchObject({ disposition: "rejected", outbound: [] });
+      expect(refused.reason).toBe("unknown-key");
+      expect(Object.keys(f.store.load().trustHolds)).toEqual([f.id]);
+      expect(f.store.load().seen).toEqual({});
+      await f.world.web.publish(WEB.bank, [{ key: f.world.key("bank"), for: "assertionMethod" }]);
+      expect(await f.agent.submitTrustDecision(f.id, yes)).toMatchObject({ admitted: true });
+    });
+
+    it("writes the row about a late yes again when its first write was not saved", async () => {
+      const f = await held();
+      const yes = await f.answer("approve");
+      f.world.pass(1);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      const spy = vi.spyOn(f.store, "save").mockImplementation(() => {
+        throw new Error("disk full");
+      });
+      await expect(f.agent.submitTrustDecision(f.id, yes)).rejects.toThrow("disk full");
+      spy.mockRestore();
+      const { agent } = f;
+      for (let i = 0; i < 2; i++) await agent.submitTrustDecision(f.id, yes);
+      expect(f.rows("approval-refused")).toHaveLength(1);
+      await (await f.make()).receive(f.wire);
+      expect(f.rows("approval-refused")).toHaveLength(1);
+    });
+
+    it("replaces a question also when there is no room for another", async () => {
+      const f = await held();
+      await f.agent.receive(await f.sign([], f.world.key("new"), robin, { number: 2 }));
+      expect(Object.keys(f.agent.pendingTrustRequests())).toHaveLength(2);
+      const agent = await f.make({ limits: { maxOpenConversations: 1 } });
+      const third = f.world.key("other");
+      await f.world.web.publish(WEB.robin, [
+        { key: f.world.key("robin"), for: "assertionMethod" },
+        { key: third, for: "authentication" },
+      ]);
+      expect(await agent.receive(await f.sign([], third))).toMatchObject({
+        disposition: "pending-approval",
+      });
+      const kids = Object.values(agent.pendingTrustRequests()).map(({ kid }) => kid);
+      expect(kids.sort()).toEqual([f.world.key("new").kid, third.kid].sort());
+    });
+
     it("leaves the yes unused when the admission can't be saved", async () => {
       const f = await held();
       const save = f.store.save.bind(f.store);
@@ -1608,21 +1773,6 @@ describe("outbound trust roots", () => {
       expect(f.onInvoke).not.toHaveBeenCalled();
     });
 
-    const instruct = (
-      f: Pick<Fixture, "receiver" | "world">,
-      action: "stop" | "resume",
-      sequence: number,
-    ) =>
-      signPrincipalInstruction(f.receiver.ownerKey, {
-        type: "PrincipalInstruction",
-        action,
-        sequence,
-        issuer: principal.party,
-        actor: principal.actor,
-        issuedAt: f.world.at,
-        validUntil: later(f.world.at, 300),
-      });
-
     it("obeys a signed stop and a signed resume", async () => {
       const f = await held();
       const yes = await f.answer("approve");
@@ -1647,8 +1797,12 @@ describe("outbound trust roots", () => {
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
-    it("lets a stop that arrives during the lookup win over the yes", async () => {
-      const f = await held();
+    it.each([
+      "nothing else",
+      "more evidence",
+    ])("lets a stop during the lookup win over the yes, with %s to ask for", async (more) => {
+      const claims = more === "more evidence" ? [CLAIM] : [];
+      const f = await held(robin, { actionClaims: [{ action: operation.id, claims }] });
       const yes = await f.answer("approve");
       f.world.pass(1);
       const stop = await instruct(f, "stop", 1);
@@ -1672,6 +1826,7 @@ describe("outbound trust roots", () => {
       });
       expect(await stopped()).toMatchObject({ disposition: "local" });
       expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "stopped-by-principal" }]);
       expect(f.known()).not.toContain(f.world.key("new").kid);
       expect(f.onInvoke).not.toHaveBeenCalled();
       expect(gateRunProblems(f.trace.events())).toEqual([]);
@@ -1680,8 +1835,12 @@ describe("outbound trust roots", () => {
 
   describe("a message in an exchange that this agent has", () => {
     /** This agent asked `peer` for something, and `answer` signs what comes back. */
-    async function exchange(peer: Peer = robin, handler: Partial<OperationHandler> = {}) {
+    async function exchange(
+      peer: Peer = robin,
+      prepare?: (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>,
+    ) {
       const f = await fixture();
+      await prepare?.(f);
       if (peer === itself)
         await f.world.web.publish(WEB.bank, [
           { key: f.world.key("bank"), for: "assertionMethod" },
@@ -1691,7 +1850,11 @@ describe("outbound trust roots", () => {
         type: "none",
       }));
       const onClosed = vi.fn();
-      const agent = await f.make({}, {}, { onDeliver, onClosed, ...handler });
+      const intentForInvoke: OperationHandler["intentForInvoke"] = (ctx, input) => ({
+        ...required(f.handler.intentForInvoke?.(ctx, input)),
+        recipient: required(ctx.peer.party ?? ctx.peer.actor),
+      });
+      const agent = await f.make({}, {}, { onDeliver, onClosed, intentForInvoke });
       const [sent] = (
         await agent.startInvocation({
           peer,
@@ -1988,12 +2151,14 @@ describe("outbound trust roots", () => {
     });
 
     it("binds an exchange opened with an actor only to the party that its answer proves", async () => {
-      const f = await exchange({ actor: WEB.bankAgent } as Peer);
-      f.world.accept(root, direct, robinRoot({ root: WEB.bank, actions: [operation.id] }));
-      await f.world.web.publish(WEB.bank, [
-        { key: f.world.key("bank"), for: "assertionMethod" },
-        { key: f.world.key("bankAgent"), for: "authentication" },
-      ]);
+      const own = (address: string) => robinRoot({ root: address, actions: [operation.id] });
+      const f = await exchange({ actor: WEB.bankAgent } as Peer, async ({ world }) => {
+        world.accept(root, direct, own(WEB.bank), own(WEB.bankAgent));
+        await world.web.publish(WEB.bankAgent, [
+          { key: world.key("other"), for: "assertionMethod" },
+          { key: world.key("bankAgent"), for: "authentication" },
+        ]);
+      });
       const peer = () => f.store.load().conversations[f.request.conversation]?.peer;
       expect(peer()).toEqual({ actor: WEB.bankAgent });
       const options = { key: "bankAgent" as const, from: bank };
@@ -2031,12 +2196,12 @@ describe("outbound trust roots", () => {
     it.each([
       "stop",
       "close",
-    ])("keeps nothing of an answer when a %s comes during its lookup", async (act) => {
+    ])("decides about an answer when a %s comes during its lookup", async (act) => {
       const f = await exchange();
       const wire = await f.delivery();
       f.world.pass(1);
       const stop = await instruct(f, "stop", 1);
-      const before = f.store.load().conversations;
+      const before = f.store.load();
       const begin = f.world.web.begin.bind(f.world.web);
       const lookup = pausePoint();
       vi.spyOn(f.world.web, "begin").mockImplementation((sender) => {
@@ -2050,14 +2215,23 @@ describe("outbound trust roots", () => {
         };
       });
       const received = f.agent.receive(wire).catch((error: Error) => error);
-      const done = await lookup.during(() =>
-        act === "stop" ? f.agent.stop(stop) : f.agent.close(),
-      );
+      const done = await lookup.during(async () => {
+        if (act === "stop") await f.agent.stop(stop);
+        else await f.agent.close();
+      });
+      if (act === "stop") {
+        // A stop is about what leaves. What the agent asked for before it can still come in.
+        expect(await received).toMatchObject({ admitted: true, outbound: [] });
+        await done();
+        expect(f.phase()).toBe("completed");
+        return;
+      }
       expect(await received).not.toMatchObject({ admitted: true });
-      if (act === "stop") await done();
       expect(f.onDeliver).not.toHaveBeenCalled();
-      expect(f.store.load().conversations).toEqual(before);
-      expect(f.store.load().seen["urn:msg:answer:1"]).toBeUndefined();
+      expect(f.store.load()).toMatchObject({
+        conversations: before.conversations,
+        seen: before.seen,
+      });
     });
 
     it.each([
@@ -2077,11 +2251,22 @@ describe("outbound trust roots", () => {
                 ...(kind === "nothing" && { ref: "urn:msg:nothing" }),
               });
       const freeze = (value: unknown): void => {
-        if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+        if (!value || typeof value !== "object" || types.isProxy(value)) return;
+        if (Object.isFrozen(value)) return;
         Object.freeze(value);
         for (const part of Object.values(value)) freeze(part);
       };
-      freeze(f.agent["state"]);
+      // The gates' memory writes these tables in place, and only once the whole is saved.
+      const {
+        contextItems: _items,
+        knownIdentifiers: _identifiers,
+        statementRefusals: _refusals,
+        relianceHolds: _holds,
+        relianceBindings: _bindings,
+        precedenceHolds: _precedence,
+        ...tables
+      } = f.agent["state"];
+      freeze(tables);
       expect((await f.agent.receive(wire)).admitted).toBe(kind === "nothing" ? undefined : true);
     });
 

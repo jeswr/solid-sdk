@@ -41,6 +41,8 @@ it("round-trips a populated real state across every section, including native or
   state.configurationEvictionTimes = [Date.parse(expiresAt), Date.parse(expiresAt)];
   state.configurationHolds = {
     [digestOf("hold")]: {
+      createdAt: "2026-11-13T09:00:00.000Z",
+      prompt: "May this weaker configuration be used once?",
       intent: {
         action: "use",
         target: CONFIGURATION_STEP_DOWN,
