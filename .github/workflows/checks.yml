@@ -32,8 +32,7 @@ jobs:
       parts: ${{ steps.plan.outputs.parts }}
     steps:
       # A pull request is checked out as its merge with the base, so the base is HEAD^1. The
-      # recorded traces are 1.4 GB that only agent-reference, the agent explorer and
-      # answerable-spec read.
+      # recorded traces are 1.4 GB that only agent-reference and the agent explorer read.
       - &checkout
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -89,10 +88,6 @@ jobs:
       D1_REQUIRE_BROWSER: ${{ matrix.browser && '1' || '' }}
     steps:
       - *checkout
-      # Its tests compare the flows of the specifications with the recorded traces.
-      - name: Check out the recorded traces
-        if: contains(matrix.filter, '@jeswr/answerable-spec')
-        run: git sparse-checkout add '/packages/agent-reference/traces/*.json'
       - uses: ./.github/actions/setup
       - name: Install the agent daemon's Chromium
         if: matrix.browser
