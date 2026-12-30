@@ -9,7 +9,7 @@
 
 **Configuration.** <https://answerableagents.org/ns/config/baseline/0.1>
 
-Checked: each answer of an approver has a question before it (CORE-E-14); a message names one that was sent before it (CORE-M-12). Not checked: how long a question stays open (CORE-E-14); that both are in the same conversation (CORE-M-12); CM-7 as a whole. [All checks](checks.md).
+Checked: each answer of an approver, and each end of a question, has the question before it (CORE-E-14); a message names one that was sent before it (CORE-M-12). Not checked: how long a question stays open (CORE-E-14); that both are in the same conversation (CORE-M-12); CM-7 as a whole. [All checks](checks.md).
 
 ## The figure in words
 
