@@ -125,12 +125,17 @@ function publicIri(iri: string): string | undefined {
   return url.href;
 }
 /**
- * Whether a text may hold a link with a query. A question mark counts unless a space or the end
- * follows it, whatever stands around it, and so does a fragment with a named value.
+ * Whether a text may hold a private address: one with a query or with credentials. A question mark
+ * counts unless a space or the end follows it, whatever stands around it, and so does a fragment
+ * with a named value. An address may hold tabs and line breaks, which its reader drops.
  */
-const holdsQuery = (text: string): boolean =>
-  /[?#%&\\]/.test(text) &&
-  [text, normaliseSecretText(text)].some((form) => /\?\S|#\S*=/.test(form));
+const holdsPrivateAddress = (text: string): boolean =>
+  /[?#%&@\\]/.test(text) &&
+  [text, normaliseSecretText(text)].some(
+    (form) =>
+      /\?(?! |$)|#[^ ]*=/.test(form) ||
+      /(?:https?:|[\\/]{2})[\\/]*[^\\/?# ]*@/i.test(form.replace(/[\t\r\n]/g, "")),
+  );
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
   const wanted = expandIri(extraction.idField);
@@ -432,7 +437,8 @@ export async function extract(
           const address =
             rule.datatype === "iri" ? resolveIri(v.lexical, options.baseUrl) : undefined;
           if (rule.untrusted || rule.datatype !== "iri") {
-            if (holdsQuery(v.lexical) || (address && publicIri(address) !== address)) continue;
+            if (holdsPrivateAddress(v.lexical) || (address && publicIri(address) !== address))
+              continue;
           }
           if (rule.untrusted) object = literal(redact(v.lexical));
           else if (rule.datatype === "iri") {

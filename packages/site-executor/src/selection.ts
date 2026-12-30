@@ -13,7 +13,13 @@ import type { CompiledRequest } from "./compile.js";
 import type { ExtractedItem, ExtractOutput } from "./extract.js";
 import { canonicalJson } from "./gate.js";
 import { BindingError, expandIri } from "./values.js";
-import { csrfFieldName, effectiveWireFields, sameWireValue, type WireField } from "./wire.js";
+import {
+  csrfFieldName,
+  effectiveWireFields,
+  sameWireValue,
+  type WireField,
+  withoutTokenValues,
+} from "./wire.js";
 
 /** Paging/sorting exemptions must correspond to declared model parameters. */
 export function pagingKind(name: string): "page" | "offset" | "limit" | "sort" | undefined {
@@ -55,6 +61,30 @@ export function nextSelectionPage(
   if (current !== String(start)) return undefined;
   const next = start + (declaration[1] === "page" ? 1 : observedSpan);
   return Number.isSafeInteger(next) ? { ...values, [p.name]: String(next) } : undefined;
+}
+
+/** Whether two requests for a list are the same but for the one field that turns the page. */
+export function differsOnlyInPage(
+  first: CompiledRequest | undefined,
+  next: CompiledRequest | undefined,
+): boolean {
+  if (!first || !next) return false;
+  const [a, b] = [first, next].map((c) => withoutTokenValues(c, c.url.href).wire) as [
+    WireField[],
+    WireField[],
+  ];
+  const changed = a.filter((field, i) => {
+    const other = b[i];
+    return field.name !== other?.name || !sameWireValue(field, other);
+  });
+  return (
+    a.length === b.length &&
+    changed.length === 1 &&
+    changed.every(
+      (field) =>
+        field.location === "query" && ["page", "offset"].includes(pagingKind(field.name) ?? ""),
+    )
+  );
 }
 
 /** Compare the actual selectors, including fixed fields and optional read defaults. */

@@ -301,9 +301,9 @@ redacting the complete value.
   |---|---|
   | W1 — inventory | Every query, form/multipart field, JSON member (RFC 6901 pointer), path variable and model header (static, parameter or CSRF). Header provenance is recorded at compilation; only executor/session headers are excluded. Multipart inventory describes serialized fields, including CRLF normalization; an LF quote and CRLF payment differ and refuse. Header names compare case-insensitively; query, form, JSON and path names compare case-sensitively. Canonical values compare exactly. A JSON `/delivery` differs from query/form `delivery`. |
   | W2 — duplicates | Refuse repeated names within P or Q across all locations, including session path tokens. |
-  | W3 — payment coverage | Each P field has the same name/value in Q, is a whole checked order/basket identity matching the total, or is P's unique CSRF/session path token. Token names cannot occur elsewhere in P or anywhere in Q, including another token. Otherwise refuse "payment sends <name>, which the basket total did not cover". |
+  | W3 — payment coverage | Each P field has the same name/value in Q, is a whole checked order/basket identity matching the total, or is P's unique CSRF token in a plainly named form or header field. A token in P's address is refused. Token names cannot occur elsewhere in P or anywhere in Q, including another token. Otherwise refuse "payment sends <name>, which the basket total did not cover". |
   | W4 — reverse coverage | Each Q field has the same name/value in P, except whole identities checked against the selected order and decorated session path tokens. Duplicate checks still apply. |
-  | W5 — direct buy | Only whole bound product identity, whole bound quantity multiplied into the amount, and unique CSRF/session path decoration. Static submit values and wire money fields require a fresh matching total. |
+  | W5 — direct buy | Only whole bound product identity, whole bound quantity multiplied into the amount, and a unique CSRF token as in W3. Static submit values and wire money fields require a fresh matching total. |
   | W6 — truncation | Refuse item/value truncation in any money- or identity-capable read for the selected order/product, including identity-only reads. |
   | W7 — trust | The model is trusted like code; validate its structure and refuse differences on the wire except these explicit exemptions. |
 
@@ -808,7 +808,9 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
   from the vault (`credentialCookies`), the host or the model's login routes. A cookie that a sign-in
   answer sets in this run counts only when it is declared.
 - **Selections.** A next page proves that a selection is complete only when both pages answered at the
-  address that was asked for. The two requests differ only in the page.
+  address that was asked for, and the two requests differ in one field only: the page or the offset.
+  The write goes out in the session that the selection was read in. When they differ and nobody was
+  asked yet, the selection is read once more; after that the write is refused.
 - **Approval ids.** An id is reserved while a run holds it and is spent once a write was allowed
   under it. It belongs to the first digest it was issued for. A gate that issues it again, for
   another request or after it was spent, gets a `gate` error.
@@ -817,7 +819,9 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
   amount without a value or a second one. A structured amount may be a blank node or have an IRI.
 - **Price evidence.** Every read of a paying flow bypasses caches, and a cached answer is refused
   as evidence, also when it holds no record. Every source that could state an amount or identity is
-  read again before an approved payment, each only in the session it was first read in. Rule W compares JSON members by value and JSON type, and the
+  read again when a run goes on with an approval, and each request for it, also after a redirect,
+  goes out only in the session it was first read in. A gate that allows the payment at once pays on
+  the first reading. A price behind a redirect that starts at an address with a token is refused. Rule W compares JSON members by value and JSON type, and the
   kind of the whole body. An empty list is a value; an empty object counts as no body.
 - **Login routes.** A route is origin, path and the sorted query that selects the page
   (`loginRoute`). Only the way back is left out: an address in a usual return parameter, or the
@@ -827,18 +831,21 @@ review; round 21 is in the same executor file and in `site-profiler/test/review-
   the cookies it was sent with, minus the credentials.
 - **Outcome.** A write without a witnessed effect or landing page completes only on a final 2xx
   answer that reports no failure. No write completes on an answer that reports a failure, says the
-  session ended or leads to a known sign-in address, whatever a later read shows. Each redirect is
-  judged with its own address and body. A plain `expired` counts only when the same object has an
-  address to sign in at or a notice about it, and a notice in words only beside such an address
-  (`reportsSessionEnd`). A `redirect` in JSON is a failure when it leads to a sign-in page; anywhere
-  else it leaves a write without a check Uncertain. An update needs a value that moved: numbers
+  session ended or leads to a known sign-in address, whatever a later read shows. Each redirect and the
+  last answer are judged by the same function, with their own address and body (`judgeAnswer`). Signs
+  of a sign-in count in the envelope of a JSON answer, never in an item. A plain `expired` counts
+  only when the same object has an address to sign in at or says that this session ended, and a notice
+  in words only beside such an address (`reportsSessionEnd`). An address is a sign-in page when it is
+  a learned route or its last part says so (`login`, `signin`). A `redirect` in JSON to such a page is
+  a failure; anywhere else it leaves a write without a check Uncertain. An update needs a value that moved: numbers
   compare by value and learned format, and text as text. The declared datatype decides which a fixed
-  value is; without one, `10.0` is a number and `010` is text. A creation needs a
+  value is; without one, `10.0` is a number and `010` is text. `xsd:double` and `xsd:float` compare as such. A creation needs a
   submitted value other than the item's identity (`provesCreation`). Otherwise it is Uncertain.
-- **What a page shows.** Markup in templates, scripts, `noscript` and under `hidden` is ignored wherever a page is
+- **What a page shows.** Markup in templates, scripts, `noscript`, hidden inputs and anything under `hidden` is ignored wherever a page is
   read for sign-in forms, failures or evidence of success (`src/rendered.ts`).
-- **Observations.** An address with a query or credentials is left out, and so is a text in which
-  anything but a space follows a question mark. An item with such an address becomes a blank node.
+- **Observations.** An address with a query or credentials is left out, and so is a text with
+  credentials in an address, or in which anything but a space follows a question mark. What a sign-in
+  set in a cookie is redacted in later runs too (`loginCookies`). An item with such an address becomes a blank node.
   Later steps still bind the whole address.
 
 ### Known limits
@@ -848,7 +855,8 @@ These cases are refused or stay Uncertain on purpose:
 - A cookie for the checkout's path alone, or for the price's path alone, stops the payment.
 - A site that replaces a cookie on every answer can't be written to behind a form page. After a write
   that changes a cookie of the page that is checked, the write stays Uncertain.
-- A login route without `sessionCookies` can't open signed-in writes.
+- A login route without `sessionCookies` can't open signed-in writes, unless the vault or the host
+  declares the cookie.
 - A selection behind a redirect, such as one to a canonical address, has no complete next page.
 - A text such as "Really?!" is left out of the observation.
 

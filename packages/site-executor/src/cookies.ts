@@ -28,6 +28,8 @@ export interface SessionBundle {
   cookies: Cookie[];
   /** Explicit credential cookie names supplied by the vault. */
   credentialCookies?: string[];
+  /** Cookies that a sign-in answer set. They are redacted, but prove no sign-in. */
+  loginCookies?: string[];
   /** Extra request headers (e.g. a bearer token from the vault). Sent only to the site origin. */
   headers?: Record<string, string>;
 }
@@ -54,6 +56,7 @@ function cloneBundle(bundle: SessionBundle): SessionBundle {
     ...(bundle.revision !== undefined ? { revision: bundle.revision } : {}),
     cookies: bundle.cookies.map((c) => ({ ...c })),
     ...(bundle.credentialCookies ? { credentialCookies: [...bundle.credentialCookies] } : {}),
+    ...(bundle.loginCookies ? { loginCookies: [...bundle.loginCookies] } : {}),
     ...(bundle.headers ? { headers: { ...bundle.headers } } : {}),
   };
 }

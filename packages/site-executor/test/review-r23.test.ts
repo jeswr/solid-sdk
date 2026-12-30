@@ -987,6 +987,9 @@ function checkout(
     /** Extra parts of the payment, such as another place for its token. */
     pay?: Partial<Operation>;
     answer?: (path: string) => Response | undefined;
+    more?: Operation[];
+    /** What is known about the payment's answer. */
+    policy?: WriteResponsePolicy;
   } = {},
 ) {
   const read: Operation = {
@@ -1030,6 +1033,8 @@ function checkout(
   const prepare: Operation = {
     ...pay,
     id: "urn:prepare",
+    actionType: `${S}PayAction`,
+    inputs: [],
     label: "Prepare basket",
     csrf: [],
     effect: "reversible-write",
@@ -1061,9 +1066,10 @@ function checkout(
     const sessions = new InMemorySessions();
     if (options.cookies) sessions.set(O, undefined, { cookies: options.cookies });
     const executor = createExecutor({
-      model: model([...reads, pay, prepare], { flows: [flow] }),
+      model: model([...reads, pay, prepare, ...(options.more ?? [])], { flows: [flow] }),
       sessions,
       gate,
+      ...(options.policy ? { writeResponses: { [pay.id]: options.policy } } : {}),
       fetch: transport,
     });
     const first = must((await executor.execute(request)).approval);
@@ -1250,6 +1256,106 @@ describe("payment evidence", () => {
     set = "theme=dark; Path=/; Secure";
     const paid = await run.executor.execute(f.request, { approvalId: id });
     expect(paid.status, paid.error).toBe("refused");
+    expect(run.transport.mock.calls.some(([url]) => String(url).endsWith("/pay"))).toBe(false);
+  });
+
+  it("follows no redirect of a total into another session", async () => {
+    let set = "";
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      answer: (path) =>
+        path === "/quote"
+          ? new Response(null, {
+              status: 302,
+              headers: { location: "/quote-b", ...(set ? { "set-cookie": set } : {}) },
+            })
+          : path === "/quote-b"
+            ? Response.json({ items: [order] })
+            : undefined,
+    });
+    const run = await f.run(() => Response.json({}));
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    set = "acct=second; Path=/; Secure";
+    const before = run.transport.mock.calls.length;
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status).toBe("refused");
+    expect(run.transport.mock.calls.slice(before).map(([url]) => String(url))).toEqual([
+      `${O}/quote`,
+    ]);
+  });
+
+  it("refuses a total behind a redirect that starts at an address with a token", async () => {
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () => html('<input name="token" value="fixture-token">'),
+      answer: (path) =>
+        path.startsWith("/quote/")
+          ? new Response(null, { status: 302, headers: { location: "/basket/fixture-token" } })
+          : path.startsWith("/basket/")
+            ? Response.json({ items: [order] })
+            : undefined,
+    });
+    f.read.request.urlTemplate = `${O}/quote/{key}`;
+    f.read.csrf = [{ ...tokenRule(), target: { kind: "query", name: "key" } }];
+    const { total } = await f.run(() => Response.json({}));
+    expect(total.status).toBe("refused");
+    expect(total.error).toContain("redirect");
+  });
+
+  it("does not pay with a cookie that a visitor got after the question", async () => {
+    const check: Operation = {
+      ...item,
+      extraction: {
+        format: "json",
+        itemType: `${S}Order`,
+        idField: `${S}url`,
+        fields: [
+          { property: `${S}url`, path: "/url", datatype: "iri" },
+          { property: `${S}orderNumber`, path: "/id" },
+          { property: `${S}orderStatus`, path: "/state" },
+        ],
+      },
+    };
+    const id = param("id", ["object", "orderNumber"], { default: "104" });
+    let state = "open";
+    const f = checkout({
+      more: [check],
+      pay: {
+        actionType: `${S}UpdateAction`,
+        inputs: [id, param("state", [], { default: "paid" })],
+      },
+      policy: {
+        createdLocationPattern: "/",
+        completionOnly: true,
+        verification: {
+          operation: check.id,
+          bind: { id: { input: "id" } },
+          identityInput: "id",
+          identityPattern: `${O}/products/{id}`,
+          changes: [{ input: "state", property: `${S}orderStatus` }],
+        },
+      },
+      answer: (path) => {
+        if (path === "/pay") state = "paid";
+        return path.startsWith("/products/")
+          ? Response.json(
+              { id: "104", url: `${O}/products/104`, state },
+              { headers: { "set-cookie": "cart=other; Path=/pay; Secure" } },
+            )
+          : undefined;
+      },
+    });
+    f.read.request.urlTemplate = `${O}/quote?state=paid`;
+    const run = await f.run(() => Response.json({ items: [order] }));
+    let result = run.total;
+    expect(result.status, result.error).toBe("needs-approval");
+    for (let i = 0; i < 3 && result.approval; i++) {
+      f.gate.approve(result.approval.id);
+      result = await run.executor.execute(f.request, { approvalId: result.approval.id });
+    }
+    expect(result.status).toBe("refused");
+    expect(run.transport.mock.calls.map(([url]) => String(url))).toContain(`${O}/products/104`);
     expect(run.transport.mock.calls.some(([url]) => String(url).endsWith("/pay"))).toBe(false);
   });
 
