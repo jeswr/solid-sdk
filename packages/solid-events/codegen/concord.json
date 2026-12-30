@@ -32,7 +32,17 @@
       "http://purl.org/dc/terms/modified": "modified",
       "https://jeswr.org/ns/events#repeats": "repeats",
       "https://jeswr.org/ns/events#timeZone": "timeZone",
-      "https://jeswr.org/ns/events#skippedDate": "skippedDates"
+      "https://jeswr.org/ns/events#skippedDate": "skippedDates",
+      "https://jeswr.org/ns/events#coHost": {
+        "name": "coHosts",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/events#teamVersion": "teamVersion",
+      "https://jeswr.org/ns/events#hostUpdate": "hostUpdate",
+      "https://jeswr.org/ns/events#updateAuthor": {
+        "name": "updateAuthor",
+        "links": "http"
+      }
     },
     "https://schema.org/RsvpAction": {
       "https://schema.org/agent": {
@@ -52,7 +62,9 @@
       "https://schema.org/startTime": "repliedAt",
       "https://schema.org/name": "displayName",
       "https://jeswr.org/ns/events#guestKey": "guestKey",
-      "https://jeswr.org/ns/events#onDate": "onDate"
+      "https://jeswr.org/ns/events#onDate": "onDate",
+      "https://jeswr.org/ns/events#sharedWithTeam": "sharedWithTeam",
+      "https://jeswr.org/ns/events#sharedName": "sharedName"
     },
     "https://schema.org/InviteAction": {
       "https://schema.org/recipient": {
@@ -65,14 +77,54 @@
         "links": "http"
       },
       "https://schema.org/startTime": "invitedAt"
+    },
+    "https://jeswr.org/ns/events#HostingAction": {
+      "https://schema.org/agent": {
+        "name": "actor",
+        "links": "http"
+      },
+      "https://schema.org/object": {
+        "name": "event",
+        "links": "http"
+      },
+      "https://schema.org/recipient": {
+        "name": "recipient",
+        "links": "http"
+      },
+      "https://schema.org/name": "name",
+      "https://schema.org/startDate": "startDate",
+      "https://schema.org/endDate": "endDate",
+      "http://purl.org/dc/terms/created": "created",
+      "http://purl.org/dc/terms/modified": "modified",
+      "https://jeswr.org/ns/events#assignmentId": "assignmentId",
+      "https://jeswr.org/ns/events#requestId": "requestId",
+      "https://jeswr.org/ns/events#baseVersion": "baseVersion",
+      "https://jeswr.org/ns/events#operation": "operation",
+      "https://jeswr.org/ns/events#stage": "stage",
+      "https://jeswr.org/ns/events#allowedAction": "allowedActions",
+      "https://jeswr.org/ns/events#detailField": "detailField",
+      "https://jeswr.org/ns/events#actionText": "actionText",
+      "https://jeswr.org/ns/events#actionDay": "actionDay",
+      "https://jeswr.org/ns/events#suggestedGuest": {
+        "name": "suggestedGuest",
+        "links": "http"
+      }
+    },
+    "https://jeswr.org/ns/events#SharedAnswer": {
+      "https://schema.org/name": "name",
+      "https://schema.org/rsvpResponse": {
+        "name": "response",
+        "links": "http"
+      },
+      "https://jeswr.org/ns/events#answerDay": "answerDay"
     }
   },
   "release": {
     "ontology": "https://jeswr.org/ns/events",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "sha256": {
-      "ontology.ttl": "7775b2909c154f0aabae307874cb84543c1dad5f7d712f2aac1f2f980fbc4482",
-      "ontology.shacl.ttl": "60223d1b80c7efa87f01f905651f8751e5e0f3802fcb0a99278993e98bb6eebe"
+      "ontology.ttl": "f86fc12f24b1ccb0292dac3915d40ac5143538d43e11632fb7dd2388be80bac8",
+      "ontology.shacl.ttl": "9fc840840c2e36f3c211592cc60a47fe6600dd81db7cb5eeee4b42895e5f18fd"
     }
   }
 }

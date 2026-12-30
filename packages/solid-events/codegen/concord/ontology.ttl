@@ -12,17 +12,17 @@
 #################################################################
 
 <https://jeswr.org/ns/events> a owl:Ontology ;
-    owl:versionIRI <https://jeswr.org/ns/events/0.2.0> ;
-    owl:versionInfo "0.2.0" ;
-    owl:priorVersion <https://jeswr.org/ns/events/0.1.0> ;
-    owl:backwardCompatibleWith <https://jeswr.org/ns/events/0.1.0> ;
+    owl:versionIRI <https://jeswr.org/ns/events/0.3.0> ;
+    owl:versionInfo "0.3.0" ;
+    owl:priorVersion <https://jeswr.org/ns/events/0.2.0> ;
+    owl:backwardCompatibleWith <https://jeswr.org/ns/events/0.2.0> ;
     dcterms:title "Event invitations"@en ;
     dcterms:description "Events a person invites others to from their Solid pod: the event, its guest list and each guest’s reply."@en ;
     dcterms:created "2026-12-23"^^xsd:date ;
-    dcterms:bibliographicCitation "Event invitations. Version 0.2.0. https://jeswr.org/ns/events" ;
-    dcterms:issued "2026-12-25"^^xsd:date ;
+    dcterms:bibliographicCitation "Event invitations. Version 0.3.0. https://jeswr.org/ns/events" ;
+    dcterms:issued "2026-12-30"^^xsd:date ;
     dcterms:license <https://creativecommons.org/licenses/by/4.0/> ;
-    dcterms:modified "2026-12-25"^^xsd:date ;
+    dcterms:modified "2026-12-30"^^xsd:date ;
     vann:preferredNamespacePrefix "ev" ;
     vann:preferredNamespaceUri "https://jeswr.org/ns/events#"^^xsd:anyURI .
 
@@ -33,6 +33,84 @@
 skos:Concept a owl:Class .
 
 skos:ConceptScheme a owl:Class .
+
+ev:HostingAction a owl:Class ;
+    rdfs:label "Hosting action"@en ;
+    skos:definition "An offer to help host an event, a request to its host, a decision or a record of progress on it. It does not grant access."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endDate ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startDate ;
+            owl:allValuesFrom xsd:dateTime ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:agent ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:object ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:recipient ;
+            owl:allValuesFrom owl:Thing ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:created ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty dcterms:modified ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:agent ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:endDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:object ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:recipient ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:startDate ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty ev:allowedAction ;
+            owl:maxCardinality "5"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:SharedAnswer a owl:Class ;
+    rdfs:label "Shared answer"@en ;
+    skos:definition "The part of a reply a guest chose to share with a particular team of co-hosts."@en ;
+    rdfs:subClassOf [ a owl:Restriction ;
+            owl:onProperty schema:rsvpResponse ;
+            owl:allValuesFrom [ a owl:Class ;
+                    owl:oneOf ( schema:RsvpResponseMaybe schema:RsvpResponseNo schema:RsvpResponseYes ) ] ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:allValuesFrom xsd:string ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:name ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ,
+        [ a owl:Restriction ;
+            owl:onProperty schema:rsvpResponse ;
+            owl:maxCardinality "1"^^xsd:nonNegativeInteger ] ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
 
 schema:Event a owl:Class ;
     rdfs:label "Event"@en ;
@@ -239,6 +317,33 @@ skos:inScheme a owl:ObjectProperty .
 
 skos:topConceptOf a owl:ObjectProperty .
 
+ev:coHost a owl:ObjectProperty ;
+    rdfs:label "co-host"@en ;
+    skos:definition "The WebID of someone the organiser has confirmed as a co-host of this event."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:suggestedGuest a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:label "suggested guest"@en ;
+    skos:definition "The WebID of a person suggested to the organiser as a guest."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:updateAuthor a owl:ObjectProperty , owl:FunctionalProperty ;
+    rdfs:label "update author"@en ;
+    skos:definition "The WebID of the writer of the approved notice on this invitation."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range owl:Thing ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
 schema:agent a owl:ObjectProperty ;
     rdfs:label "agent"@en .
 
@@ -275,6 +380,69 @@ dcterms:modified a owl:DatatypeProperty ;
 
 skos:notation a owl:DatatypeProperty .
 
+ev:actionDay a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "action day"@en ;
+    skos:definition "The local start day of the occurrence this action concerns, in the time zone of the event."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:actionText a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "action text"@en ;
+    skos:definition "Plain text for an event detail, a notice to guests or a record of the decision."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:allowedAction a owl:DatatypeProperty ;
+    rdfs:label "allowed action"@en ;
+    skos:definition "One kind of proposal the co-host may submit to the organiser for review."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:answerDay a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "answer day"@en ;
+    skos:definition "The local start day of the occurrence this shared answer concerns. Without a day the answer covers the event as a whole."@en ;
+    rdfs:domain ev:SharedAnswer ;
+    rdfs:range xsd:date ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:assignmentId a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "assignment identifier"@en ;
+    skos:definition "The identifier of one offer to a particular co-host, retained through the end of their appointment."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:baseVersion a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "base version"@en ;
+    skos:definition "The revision on which this action depends or the condition on an intended write."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:detailField a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "detail field"@en ;
+    skos:definition "Which detail of the event is the subject of an edit."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
 ev:guestKey a owl:DatatypeProperty ;
     rdfs:label "guest key"@en ;
     skos:definition "A hash that identifies a guest who has no WebID, so that their replies can be matched up."@en ;
@@ -293,6 +461,15 @@ ev:guestListVisible a owl:DatatypeProperty ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "event-invitations#1" .
 
+ev:hostUpdate a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "host update"@en ;
+    skos:definition "The most recent notice the organiser has approved for everyone who can read this invitation."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
 ev:onDate a owl:DatatypeProperty , owl:FunctionalProperty ;
     rdfs:label "on date"@en ;
     skos:definition "The one date of a repeating event that a reply is about: the day on which it starts, in the time zone of the event. A reply without one is about every date."@en ;
@@ -301,6 +478,15 @@ ev:onDate a owl:DatatypeProperty , owl:FunctionalProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
     dcterms:created "2026-12-25"^^xsd:date ;
     dcterms:provenance "event-invitations-after-010#1" .
+
+ev:operation a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "operation"@en ;
+    skos:definition "The kind of action being offered, requested or recorded."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
 
 ev:publication a owl:DatatypeProperty ;
     rdfs:label "publication"@en ;
@@ -320,6 +506,15 @@ ev:repeats a owl:DatatypeProperty , owl:FunctionalProperty ;
     dcterms:created "2026-12-25"^^xsd:date ;
     dcterms:provenance "event-invitations-after-010#1" .
 
+ev:requestId a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "request identifier"@en ;
+    skos:definition "The single-use identifier the organiser assigned to this turn."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
 ev:rsvpDeadline a owl:DatatypeProperty ;
     rdfs:label "reply deadline"@en ;
     skos:definition "When guests need to reply by."@en ;
@@ -329,6 +524,24 @@ ev:rsvpDeadline a owl:DatatypeProperty ;
     dcterms:created "2026-12-23"^^xsd:date ;
     dcterms:provenance "event-invitations#1" .
 
+ev:sharedName a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "shared name"@en ;
+    skos:definition "A name the guest chose to show with this answer to the co-hosts of the specified team."@en ;
+    rdfs:domain schema:RsvpAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:sharedWithTeam a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "shared with team"@en ;
+    skos:definition "The team version with which the guest chose to share this answer and the date it concerns. Absence means private."@en ;
+    rdfs:domain schema:RsvpAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
 ev:skippedDate a owl:DatatypeProperty ;
     rdfs:label "skipped date"@en ;
     skos:definition "A day on which a repeating event does not take place, although its rule names it. The day is the one on which that date would have started, in the time zone of the event."@en ;
@@ -337,6 +550,24 @@ ev:skippedDate a owl:DatatypeProperty ;
     rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
     dcterms:created "2026-12-25"^^xsd:date ;
     dcterms:provenance "event-invitations-after-010#1" .
+
+ev:stage a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "stage"@en ;
+    skos:definition "The step reached in carrying out this hosting action."@en ;
+    rdfs:domain ev:HostingAction ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
+
+ev:teamVersion a owl:DatatypeProperty , owl:FunctionalProperty ;
+    rdfs:label "team version"@en ;
+    skos:definition "An opaque identifier for this particular team. A new team gets a new identifier even when the same people return."@en ;
+    rdfs:domain schema:Event ;
+    rdfs:range xsd:string ;
+    rdfs:isDefinedBy <https://jeswr.org/ns/events> ;
+    dcterms:created "2026-12-30"^^xsd:date ;
+    dcterms:provenance "event-invitations-after-020#1" .
 
 ev:timeZone a owl:DatatypeProperty , owl:FunctionalProperty ;
     rdfs:label "time zone"@en ;

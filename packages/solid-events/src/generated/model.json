@@ -11,6 +11,212 @@
   },
   "entities": [
     {
+      "name": "HostingAction",
+      "typeIris": [
+        "https://jeswr.org/ns/events#HostingAction"
+      ],
+      "subject": {
+        "convention": "hash-it"
+      },
+      "fields": [
+        {
+          "name": "created",
+          "predicate": "http://purl.org/dc/terms/created",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "modified",
+          "predicate": "http://purl.org/dc/terms/modified",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "actionDay",
+          "predicate": "https://jeswr.org/ns/events#actionDay",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "actionText",
+          "predicate": "https://jeswr.org/ns/events#actionText",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "allowedActions",
+          "predicate": "https://jeswr.org/ns/events#allowedAction",
+          "kind": "literal",
+          "collection": "set",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 5,
+          "guards": {}
+        },
+        {
+          "name": "assignmentId",
+          "predicate": "https://jeswr.org/ns/events#assignmentId",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "baseVersion",
+          "predicate": "https://jeswr.org/ns/events#baseVersion",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "detailField",
+          "predicate": "https://jeswr.org/ns/events#detailField",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "operation",
+          "predicate": "https://jeswr.org/ns/events#operation",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "requestId",
+          "predicate": "https://jeswr.org/ns/events#requestId",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "stage",
+          "predicate": "https://jeswr.org/ns/events#stage",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "suggestedGuest",
+          "predicate": "https://jeswr.org/ns/events#suggestedGuest",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "actor",
+          "predicate": "https://schema.org/agent",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "endDate",
+          "predicate": "https://schema.org/endDate",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "name",
+          "predicate": "https://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "event",
+          "predicate": "https://schema.org/object",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "recipient",
+          "predicate": "https://schema.org/recipient",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
+          "name": "startDate",
+          "predicate": "https://schema.org/startDate",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#dateTime",
+          "maxCount": 1,
+          "guards": {}
+        }
+      ]
+    },
+    {
+      "name": "SharedAnswer",
+      "typeIris": [
+        "https://jeswr.org/ns/events#SharedAnswer"
+      ],
+      "subject": {
+        "convention": "hash-it"
+      },
+      "fields": [
+        {
+          "name": "answerDay",
+          "predicate": "https://jeswr.org/ns/events#answerDay",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "name",
+          "predicate": "https://schema.org/name",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "response",
+          "predicate": "https://schema.org/rsvpResponse",
+          "kind": "iri",
+          "maxCount": 1,
+          "in": [
+            "https://schema.org/RsvpResponseMaybe",
+            "https://schema.org/RsvpResponseNo",
+            "https://schema.org/RsvpResponseYes"
+          ],
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        }
+      ]
+    },
+    {
       "name": "Event",
       "typeIris": [
         "https://schema.org/Event"
@@ -42,6 +248,16 @@
           }
         },
         {
+          "name": "coHosts",
+          "predicate": "https://jeswr.org/ns/events#coHost",
+          "kind": "iri",
+          "collection": "set",
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
+        },
+        {
           "name": "guestListVisible",
           "predicate": "https://jeswr.org/ns/events#guestListVisible",
           "kind": "literal",
@@ -51,6 +267,14 @@
           "guards": {
             "requiredFailClosed": true
           }
+        },
+        {
+          "name": "hostUpdate",
+          "predicate": "https://jeswr.org/ns/events#hostUpdate",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
         },
         {
           "name": "publication",
@@ -92,12 +316,30 @@
           "guards": {}
         },
         {
+          "name": "teamVersion",
+          "predicate": "https://jeswr.org/ns/events#teamVersion",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
           "name": "timeZone",
           "predicate": "https://jeswr.org/ns/events#timeZone",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
+        },
+        {
+          "name": "updateAuthor",
+          "predicate": "https://jeswr.org/ns/events#updateAuthor",
+          "kind": "iri",
+          "maxCount": 1,
+          "guards": {
+            "iriScheme": "http-https",
+            "iriPattern": "http-https"
+          }
         },
         {
           "name": "visibility",
@@ -309,6 +551,22 @@
           "predicate": "https://jeswr.org/ns/events#onDate",
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#date",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "sharedName",
+          "predicate": "https://jeswr.org/ns/events#sharedName",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
+          "maxCount": 1,
+          "guards": {}
+        },
+        {
+          "name": "sharedWithTeam",
+          "predicate": "https://jeswr.org/ns/events#sharedWithTeam",
+          "kind": "literal",
+          "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
           "guards": {}
         },

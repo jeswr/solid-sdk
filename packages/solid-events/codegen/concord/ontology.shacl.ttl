@@ -13,7 +13,7 @@
 
 <https://jeswr.org/ns/events/shapes> a owl:Ontology ;
     rdfs:label "SHACL shapes derived from Event invitations"@en ;
-    dcterms:source <https://jeswr.org/ns/events/0.2.0> .
+    dcterms:source <https://jeswr.org/ns/events/0.3.0> .
 
 #################################################################
 ### Shapes
@@ -26,6 +26,9 @@ evsh:EventShape a sh:NodeShape ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path schema:address ] ,
+        [ sh:codeIdentifier "coHost" ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path ev:coHost ] ,
         [ sh:codeIdentifier "created" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
@@ -49,6 +52,10 @@ evsh:EventShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:path ev:guestListVisible ] ,
+        [ sh:codeIdentifier "hostUpdate" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:hostUpdate ] ,
         [ sh:codeIdentifier "image" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
@@ -117,10 +124,18 @@ evsh:EventShape a sh:NodeShape ;
             sh:minCount 1 ;
             sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
             sh:path schema:startDate ] ,
+        [ sh:codeIdentifier "teamVersion" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:teamVersion ] ,
         [ sh:codeIdentifier "timeZone" ;
             sh:datatype xsd:string ;
             sh:maxCount 1 ;
             sh:path ev:timeZone ] ,
+        [ sh:codeIdentifier "updateAuthor" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path ev:updateAuthor ] ,
         [ sh:codeIdentifier "url" ;
             sh:maxCount 1 ;
             sh:nodeKind sh:BlankNodeOrIRI ;
@@ -132,6 +147,83 @@ evsh:EventShape a sh:NodeShape ;
             sh:minCount 1 ;
             sh:path ev:visibility ] ;
     sh:targetClass schema:Event .
+
+evsh:HostingActionShape a sh:NodeShape ;
+    sh:codeIdentifier "HostingAction" ;
+    sh:name "Hosting action"@en ;
+    sh:property [ sh:codeIdentifier "actionDay" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path ev:actionDay ] ,
+        [ sh:codeIdentifier "actionText" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:actionText ] ,
+        [ sh:codeIdentifier "agent" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:agent ] ,
+        [ sh:codeIdentifier "allowedAction" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 5 ;
+            sh:path ev:allowedAction ] ,
+        [ sh:codeIdentifier "assignmentId" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:assignmentId ] ,
+        [ sh:codeIdentifier "baseVersion" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:baseVersion ] ,
+        [ sh:codeIdentifier "created" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:created ] ,
+        [ sh:codeIdentifier "detailField" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:detailField ] ,
+        [ sh:codeIdentifier "endDate" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:endDate ] ,
+        [ sh:codeIdentifier "modified" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path dcterms:modified ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "object_" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:object ] ,
+        [ sh:codeIdentifier "operation" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:operation ] ,
+        [ sh:codeIdentifier "recipient" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path schema:recipient ] ,
+        [ sh:codeIdentifier "requestId" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:requestId ] ,
+        [ sh:codeIdentifier "stage" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:stage ] ,
+        [ sh:codeIdentifier "startDate" ;
+            sh:maxCount 1 ;
+            sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
+            sh:path schema:startDate ] ,
+        [ sh:codeIdentifier "suggestedGuest" ;
+            sh:maxCount 1 ;
+            sh:nodeKind sh:BlankNodeOrIRI ;
+            sh:path ev:suggestedGuest ] ;
+    sh:targetClass ev:HostingAction .
 
 evsh:InviteActionShape a sh:NodeShape ;
     sh:codeIdentifier "InviteAction" ;
@@ -215,9 +307,34 @@ evsh:RsvpActionShape a sh:NodeShape ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:path schema:rsvpResponse ] ,
+        [ sh:codeIdentifier "sharedName" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:sharedName ] ,
+        [ sh:codeIdentifier "sharedWithTeam" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path ev:sharedWithTeam ] ,
         [ sh:codeIdentifier "startTime" ;
             sh:maxCount 1 ;
             sh:minCount 1 ;
             sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:dateTimeStamp ] ) ;
             sh:path schema:startTime ] ;
     sh:targetClass schema:RsvpAction .
+
+evsh:SharedAnswerShape a sh:NodeShape ;
+    sh:codeIdentifier "SharedAnswer" ;
+    sh:name "Shared answer"@en ;
+    sh:property [ sh:codeIdentifier "answerDay" ;
+            sh:datatype xsd:date ;
+            sh:maxCount 1 ;
+            sh:path ev:answerDay ] ,
+        [ sh:codeIdentifier "name" ;
+            sh:datatype xsd:string ;
+            sh:maxCount 1 ;
+            sh:path schema:name ] ,
+        [ sh:codeIdentifier "rsvpResponse" ;
+            sh:in ( schema:RsvpResponseMaybe schema:RsvpResponseNo schema:RsvpResponseYes ) ;
+            sh:maxCount 1 ;
+            sh:path schema:rsvpResponse ] ;
+    sh:targetClass ev:SharedAnswer .

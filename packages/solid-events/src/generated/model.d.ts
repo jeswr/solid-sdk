@@ -5,15 +5,113 @@ import type { DataFactory, DatasetCore, Term } from "@rdfjs/types";
 import type { EntityWrapper, ModelManifest, ParseOptions } from "@jeswr/model-runtime";
 import type { Store } from "n3";
 
+export interface HostingActionData {
+  "created"?: Date;
+  "modified"?: Date;
+  "actionDay"?: Date;
+  "actionText"?: string;
+  "allowedActions"?: string[];
+  "assignmentId"?: string;
+  "baseVersion"?: string;
+  "detailField"?: string;
+  "operation"?: string;
+  "requestId"?: string;
+  "stage"?: string;
+  "suggestedGuest"?: string;
+  "actor"?: string;
+  "endDate"?: Date;
+  "name"?: string;
+  "event"?: string;
+  "recipient"?: string;
+  "startDate"?: Date;
+}
+
+export interface HostingActionWrapper extends EntityWrapper {
+  "created"?: Date;
+  "modified"?: Date;
+  "actionDay"?: Date;
+  "actionText"?: string;
+  readonly "allowedActions": Set<string>;
+  "assignmentId"?: string;
+  "baseVersion"?: string;
+  "detailField"?: string;
+  "operation"?: string;
+  "requestId"?: string;
+  "stage"?: string;
+  "suggestedGuest"?: string;
+  "actor"?: string;
+  "endDate"?: Date;
+  "name"?: string;
+  "event"?: string;
+  "recipient"?: string;
+  "startDate"?: Date;
+}
+
+export interface HostingActionEntity {
+  readonly name: "HostingAction";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => HostingActionWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: HostingActionData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): HostingActionData | undefined;
+  serialize(resourceUrl: string, data: HostingActionData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<HostingActionData | undefined>;
+}
+
+export interface SharedAnswerData {
+  "answerDay"?: Date;
+  "name"?: string;
+  "response"?: "https://schema.org/RsvpResponseMaybe" | "https://schema.org/RsvpResponseNo" | "https://schema.org/RsvpResponseYes";
+}
+
+export interface SharedAnswerWrapper extends EntityWrapper {
+  "answerDay"?: Date;
+  "name"?: string;
+  "response"?: "https://schema.org/RsvpResponseMaybe" | "https://schema.org/RsvpResponseNo" | "https://schema.org/RsvpResponseYes";
+}
+
+export interface SharedAnswerEntity {
+  readonly name: "SharedAnswer";
+  readonly typeIri: string;
+  readonly Wrapper: new (
+    term: string | Term,
+    dataset: DatasetCore,
+    factory: DataFactory,
+  ) => SharedAnswerWrapper;
+  subject(resourceUrl: string): string;
+  build(resourceUrl: string, data: SharedAnswerData): Store;
+  parse(resourceUrl: string, dataset: DatasetCore, options?: ParseOptions): SharedAnswerData | undefined;
+  serialize(resourceUrl: string, data: SharedAnswerData): Promise<string>;
+  storeToTurtle(store: Store): Promise<string>;
+  parseDocument(
+    resourceUrl: string,
+    body: string,
+    contentType?: string | null,
+  ): Promise<SharedAnswerData | undefined>;
+}
+
 export interface EventData {
   "created": Date;
   "modified": Date;
+  "coHosts"?: string[];
   "guestListVisible": boolean;
+  "hostUpdate"?: string;
   "publication": "draft" | "published";
   "repeats"?: string;
   "rsvpDeadline"?: Date;
   "skippedDates"?: Date[];
+  "teamVersion"?: string;
   "timeZone"?: string;
+  "updateAuthor"?: string;
   "visibility": "invitees" | "link";
   "address"?: string;
   "description"?: string;
@@ -31,12 +129,16 @@ export interface EventData {
 export interface EventWrapper extends EntityWrapper {
   "created"?: Date;
   "modified"?: Date;
+  readonly "coHosts": Set<string>;
   "guestListVisible"?: boolean;
+  "hostUpdate"?: string;
   "publication"?: "draft" | "published";
   "repeats"?: string;
   "rsvpDeadline"?: Date;
   readonly "skippedDates": Set<Date>;
+  "teamVersion"?: string;
   "timeZone"?: string;
+  "updateAuthor"?: string;
   "visibility"?: "invitees" | "link";
   "address"?: string;
   "description"?: string;
@@ -108,6 +210,8 @@ export interface InviteeEntity {
 export interface RsvpData {
   "guestKey"?: string;
   "onDate"?: Date;
+  "sharedName"?: string;
+  "sharedWithTeam"?: string;
   "additionalGuests": number;
   "agent"?: string;
   "comment"?: string;
@@ -120,6 +224,8 @@ export interface RsvpData {
 export interface RsvpWrapper extends EntityWrapper {
   "guestKey"?: string;
   "onDate"?: Date;
+  "sharedName"?: string;
+  "sharedWithTeam"?: string;
   "additionalGuests"?: number;
   "agent"?: string;
   "comment"?: string;
@@ -155,6 +261,8 @@ export interface GeneratedModel {
   readonly manifest: ModelManifest;
   readonly prefixes: Record<string, string>;
   readonly entities: {
+  readonly HostingAction: HostingActionEntity;
+  readonly SharedAnswer: SharedAnswerEntity;
   readonly Event: EventEntity;
   readonly Invitee: InviteeEntity;
   readonly Rsvp: RsvpEntity;

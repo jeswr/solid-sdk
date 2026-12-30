@@ -11,7 +11,8 @@ pinned in `codegen/concord.json` through
 wrappers, SHACL and hashes live in `src/generated/`; regenerate with `pnpm run codegen --update-lock`.
 The drift test regenerates every artifact and compares its bytes. Never edit generated output.
 
-The public browser entry exports `entities.Event`, `entities.Rsvp`, `entities.Invitee`, their Data
+The public browser entry exports `entities.Event`, `entities.Rsvp`, `entities.Invitee`,
+`entities.HostingAction`, `entities.SharedAnswer`, their Data
 interfaces, domain validation, `summariseRsvps`, invitation/reply I/O and `createEventsRepository`.
 `model.ts` is a thin facade: it exports generated entities and validates cross-field invitation policy.
 It contains no RDF accessors. All RDF build/parse/write operations use generated entities and fetch-rdf.
@@ -40,6 +41,16 @@ validation and date ordering are facade policy because closed admission cannot e
 
 Version 0.2.0 of the ontology added `repeats`, `timeZone` and `skippedDates` to Event and `onDate` to Rsvp. All are
 optional: documents written before it read as they did.
+
+Version 0.3.0 keeps the single organiser and all 33 fields of 0.2.0.
+`coHosts`, `teamVersion`, `hostUpdate` and `updateAuthor` on Event identify the confirmed
+team and the last approved notice. On Rsvp, `sharedWithTeam` and `sharedName` record the
+guest’s separate choice to share with that version of the team. Omission keeps the answer private.
+`HostingAction` represents an offer, request, progress record or decision. `SharedAnswer` holds
+only a voluntary name, answer and day. All 27 additions are optional in SHACL. The generated
+reader can drop an invalid optional value. `checkedHostingRecord` rejects lossy writes.
+The protocol checks the combinations needed for each operation separately. None of these
+fields on its own authorises a read or write.
 
 ## Repeating events
 

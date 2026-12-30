@@ -2,11 +2,17 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 
-import type { EventData, InviteeData, RsvpData } from "./generated/model.js";
+import type {
+  EventData,
+  HostingActionData,
+  InviteeData,
+  RsvpData,
+  SharedAnswerData,
+} from "./generated/model.js";
 import { entities } from "./generated/model.js";
 import { repeatOf, validateRepeat } from "./repeat.js";
 
-export type { EventData, InviteeData, RsvpData };
+export type { EventData, HostingActionData, InviteeData, RsvpData, SharedAnswerData };
 export { entities };
 export const EVENT_STATUS = {
   scheduled: "https://schema.org/EventScheduled",
@@ -140,4 +146,34 @@ export function validateInvitee(invitee: InviteeData): void {
   )
     throw new TypeError("An invitee needs a WebID or name");
   if (invitee.webId) eventDocumentUrl(invitee.webId);
+}
+
+/**
+ * The generator omits invalid optional properties. Hosting requires every
+ * supplied field to survive, including exact WebIDs and each allowed action.
+ */
+export function checkedHostingRecord<T extends HostingActionData | SharedAnswerData>(
+  entity: {
+    build(url: string, data: T): ReturnType<typeof entities.HostingAction.build>;
+    parse(url: string, dataset: ReturnType<typeof entities.HostingAction.build>): T | undefined;
+  },
+  url: string,
+  data: T,
+): T | undefined {
+  const parsed = entity.parse(url, entity.build(url, data));
+  if (!parsed) return;
+  for (const [key, value] of Object.entries(data)) {
+    const actual = parsed[key as keyof T];
+    if (value instanceof Date) {
+      if (!(actual instanceof Date) || +actual !== +value) return;
+    } else if (Array.isArray(value)) {
+      if (
+        !Array.isArray(actual) ||
+        value.length !== actual.length ||
+        value.some((item, i) => item !== actual[i])
+      )
+        return;
+    } else if (actual !== value) return;
+  }
+  return parsed;
 }

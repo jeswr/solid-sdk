@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  checkedHostingRecord,
   entities,
   type HostingActionData,
   RSVP_RESPONSE,
@@ -10,7 +11,7 @@ import {
 import { event, rsvp } from "./fixtures.js";
 
 const url = "https://party.example/events/walk/";
-const doc = url + "index.ttl";
+const doc = `${url}index.ttl`;
 const day = new Date("2027-02-08");
 const helper = "https://helper.example/profile#me";
 
@@ -39,7 +40,7 @@ describe("Event invitations 0.3.0", () => {
     });
     await unchanged(entities.Invitee, "invitee", "invitees/guest-one.ttl", {
       webId: rsvp.agent,
-      event: doc + "#it",
+      event: `${doc}#it`,
     });
     await unchanged(entities.Rsvp, "reply", "rsvps/one.ttl", {
       comment: "Check the train",
@@ -75,7 +76,7 @@ describe("Event invitations 0.3.0", () => {
     const data: HostingActionData = {
       actor: helper,
       recipient: event.organizer,
-      event: doc + "#it",
+      event: `${doc}#it`,
       name: event.name,
       startDate: event.startDate,
       endDate: new Date(+event.startDate + 3600000),
@@ -95,8 +96,9 @@ describe("Event invitations 0.3.0", () => {
     const a = entities.HostingAction;
     expect(await a.parseDocument(doc, await a.serialize(doc, data))).toEqual(data);
     expect(a.parse(doc, a.build(doc, {}))).toEqual({});
+    expect(checkedHostingRecord(a, doc, data)).toEqual(data);
     expect(
-      a.parse(doc, a.build(doc, { allowedActions: ["1", "2", "3", "4", "5", "6"] })),
+      checkedHostingRecord(a, doc, { allowedActions: ["1", "2", "3", "4", "5", "6"] }),
     ).toBeUndefined();
   });
   it("limits a shared row to name, answer and day using the existing RSVP codes", async () => {
@@ -104,8 +106,9 @@ describe("Event invitations 0.3.0", () => {
     const a = entities.SharedAnswer;
     expect(await a.parseDocument(doc, await a.serialize(doc, data))).toEqual(data);
     expect(a.parse(doc, a.build(doc, {}))).toEqual({});
+    expect(checkedHostingRecord(a, doc, data)).toEqual(data);
     expect(
-      a.parse(doc, a.build(doc, { response: "not-a-code" as SharedAnswerData["response"] })),
+      checkedHostingRecord(a, doc, { response: "not-a-code" as SharedAnswerData["response"] }),
     ).toBeUndefined();
   });
 });
