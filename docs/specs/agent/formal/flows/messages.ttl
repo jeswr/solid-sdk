@@ -74,7 +74,7 @@ ans:Offer a ans:DocumentType ; rdfs:label "Offer" ;
 
 kind:describe ans:requiresPart part:header, part:content ;
     ans:optionalPart part:authority ;
-    ans:optionalField awp:want ;
+    ans:optionalField awp:want, awp:presentFields ;
     ans:statedBy c:CORE-M-13 .
 kind:description ans:requiresPart part:header, part:content, part:provenance ;
     ans:requiresField awp:description ;
@@ -96,7 +96,7 @@ kind:accept ans:requiresPart part:header, part:content, part:terms, part:provena
 kind:refuse ans:requiresPart part:header, part:content ;
     ans:optionalPart part:provenance ;
     ans:requiresField awp:ref, awp:reason ;
-    ans:optionalField awp:detail, awp:termsDigest ;
+    ans:optionalField awp:detail, awp:termsDigest, awp:acceptedConfigurations ;
     ans:statedBy c:CORE-M-12 .
 kind:challenge ans:requiresPart part:header, part:content, part:provenance ;
     ans:requiresField awp:ref, awp:reason, awp:needs ;
@@ -121,9 +121,9 @@ kind:receipt ans:requiresPart part:header, part:content ;
     ans:statedBy c:CM-8 .
 kind:unsupported ans:requiresPart part:header, part:content, part:provenance ;
     ans:requiresField awp:ref, awp:reason ;
-    ans:optionalField awp:detail ;
+    ans:optionalField awp:detail, awp:acceptedConfigurations ;
     ans:statedBy c:CORE-M-12 .
 kind:indeterminate ans:requiresPart part:header, part:content, part:provenance ;
     ans:requiresField awp:ref, awp:reason ;
-    ans:optionalField awp:detail ;
+    ans:optionalField awp:detail, awp:acceptedConfigurations ;
     ans:statedBy c:CORE-M-12 .

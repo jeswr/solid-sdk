@@ -91,6 +91,10 @@ ans:refusalReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Refus
     rdfs:comment "The reason code for a message that fails this guard. A guard without one only chooses between transitions." ;
     rdfs:domain ans:Guard ;
     rdfs:range skos:Concept .
+ans:elsewhereReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Elsewhere reason" ;
+    rdfs:comment "The reason code for a message that means this transition, in a state where the transition does not start. Without it the code is protocol-violation." ;
+    rdfs:domain ans:Transition ;
+    rdfs:range skos:Concept .
 ans:statedBy a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Stated by" ;
     rdfs:comment "A numbered clause that states this rule, or part of it." ;
     rdfs:range ans:Clause .

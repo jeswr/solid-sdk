@@ -66,11 +66,15 @@ ev:time-passed a ans:LocalEvent ; rdfs:label "time-passed" ;
 g:same-conversation a ans:Guard ; rdfs:label "same-conversation" ;
     rdfs:comment "The message names this conversation." ;
     ans:refusalReason r:protocol-violation ;
-    ans:statedIn "06-decision-semantics.md: 5.2 Inbound" .
+    ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" .
+g:from-the-peer a ans:Guard ; rdfs:label "from-the-peer" ;
+    rdfs:comment "The message is from the agent that this conversation is with." ;
+    ans:refusalReason r:protocol-violation ;
+    ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" .
 g:not-closed a ans:Guard ; rdfs:label "not-closed" ;
     rdfs:comment "This side has not closed the conversation. A withdrawal that crosses an acceptance is the exception." ;
     ans:refusalReason r:conversation-closed ;
-    ans:statedIn "06-decision-semantics.md: 5.2 Inbound" ;
+    ans:statedIn "06-decision-semantics.md: 5.2 Inbound checks" ;
     ans:statedIn "18-commitments.md: signed-offer-acceptance" .
 g:message-limit a ans:Guard ; rdfs:label "message-limit" ;
     rdfs:comment "The conversation holds fewer messages than the limit this side sets. A withdrawal that crosses an acceptance is the exception." ;
@@ -124,8 +128,6 @@ g:challenge-open a ans:Guard ; rdfs:label "challenge-open" ;
 g:asks-to-replace-delivery a ans:Guard ; rdfs:label "asks-to-replace-delivery" ;
     rdfs:comment "The challenge asks for a claim, and a delivery under the agreement can be replaced." ;
     ans:statedBy c:CORE-M-11 .
-g:asks-about-request a ans:Guard ; rdfs:label "asks-about-request" ;
-    rdfs:comment "The challenge is not about a delivery under the agreement that can be replaced." .
 g:is-withdrawal a ans:Guard ; rdfs:label "is-withdrawal" ;
     rdfs:comment "The refusal carries a digest of terms, so it withdraws an offer." ;
     ans:statedBy c:CM-7 .
@@ -154,6 +156,10 @@ g:under-agreement a ans:Guard ; rdfs:label "under-agreement" ;
     ans:statedBy c:CM-8 .
 g:not-under-agreement a ans:Guard ; rdfs:label "not-under-agreement" ;
     rdfs:comment "The request is made on another basis than an agreement." .
+g:repeats-no-agreed-request a ans:Guard ; rdfs:label "repeats-no-agreed-request" ;
+    rdfs:comment "The challenged request was not made under an agreement." ;
+    ans:refusalReason r:no-agreement ;
+    ans:engineOnly "The engine never takes a challenged request under an agreement again. Document 14 (mandate-signed) says that the request is sent again with the same content, for every request." .
 g:names-agreement a ans:Guard ; rdfs:label "names-agreement" ;
     rdfs:comment "The request names the agreement in force." ;
     ans:refusalReason r:no-agreement ;
@@ -218,7 +224,7 @@ g:holds-neither a ans:Guard ; rdfs:label "holds-neither" ;
 
 g:every-message a ans:Guard ; rdfs:label "every message" ;
     rdfs:comment "The guards that every message must meet, whatever its kind." ;
-    ans:guard g:same-conversation, g:not-closed, g:message-limit, g:configuration-held .
+    ans:guard g:same-conversation, g:from-the-peer, g:not-closed, g:message-limit, g:configuration-held .
 
 # ---- Effects ----
 
@@ -271,7 +277,7 @@ t:propose-first a ans:Transition ; rdfs:label "propose-first" ;
     ans:onKind kind:propose ; ans:direction ans:Sent, ans:Received ;
     ans:from s:open, s:discovering, s:described, s:challenged ;
     ans:to s:negotiating ;
-    ans:guard g:opening-round, g:round-limit, g:same-operation ;
+    ans:guard g:opening-round, g:same-operation ;
     ans:effect e:opens-offer ;
     ans:statedBy c:CM-2 ;
     ans:engineOnly "No text says in which states this kind can be sent. The table of section 4.2 says only what it means." .
@@ -295,7 +301,7 @@ t:challenge-request a ans:Transition ; rdfs:label "challenge-request" ;
     ans:onKind kind:challenge ; ans:direction ans:Sent, ans:Received ;
     ans:from s:open, s:discovering, s:described, s:negotiating, s:awaiting-approval, s:agreed, s:invoked, s:challenged, s:uncertain ;
     ans:to s:challenged ;
-    ans:guard g:asks-about-request, g:names-request, g:challenge-open ;
+    ans:guard g:names-request, g:challenge-open ;
     ans:effect e:opens-challenge ;
     ans:statedBy c:CORE-M-8 ;
     ans:statedBy c:CORE-E-9 .
@@ -316,7 +322,7 @@ t:withdraw-offer a ans:Transition ; rdfs:label "withdraw-offer" ;
     ans:statedIn "18-commitments.md: signed-offer-acceptance" .
 t:withdraw-crossing a ans:Transition ; rdfs:label "withdraw-crossing" ;
     ans:onKind kind:refuse ; ans:direction ans:Received ;
-    ans:from s:open, s:discovering, s:described, s:negotiating, s:awaiting-approval, s:agreed, s:invoked, s:challenged, s:uncertain, s:completed, s:refused, s:unsupported, s:indeterminate, s:failed, s:expired ;
+    ans:from s:negotiating, s:awaiting-approval, s:agreed, s:invoked, s:challenged, s:uncertain, s:completed, s:refused, s:unsupported, s:indeterminate, s:failed, s:expired ;
     ans:to s:refused ;
     ans:guard g:is-withdrawal, g:crosses-acceptance ;
     ans:effect e:drops-agreement ;
@@ -337,7 +343,7 @@ t:refuse-unadmitted a ans:Transition ; rdfs:label "refuse-unadmitted" ;
     ans:statedBy c:CORE-E-9 .
 t:unsupported a ans:Transition ; rdfs:label "unsupported" ;
     ans:onKind kind:unsupported ; ans:direction ans:Sent, ans:Received ;
-    ans:from s:open, s:discovering, s:described, s:negotiating, s:awaiting-approval, s:agreed, s:invoked, s:challenged, s:uncertain ;
+    ans:from s:discovering, s:described, s:negotiating, s:awaiting-approval, s:agreed, s:invoked, s:challenged, s:uncertain ;
     ans:to s:unsupported ;
     ans:guard g:names-message-of-recipient ;
     ans:statedBy c:CORE-M-12 ;
@@ -350,7 +356,7 @@ t:unsupported-unadmitted a ans:Transition ; rdfs:label "unsupported-unadmitted" 
     ans:statedBy c:CORE-E-9 .
 t:indeterminate a ans:Transition ; rdfs:label "indeterminate" ;
     ans:onKind kind:indeterminate ; ans:direction ans:Sent, ans:Received ;
-    ans:from s:open, s:discovering, s:described, s:negotiating, s:awaiting-approval, s:agreed, s:invoked, s:challenged, s:uncertain ;
+    ans:from s:discovering, s:described, s:negotiating, s:awaiting-approval, s:agreed, s:invoked, s:challenged, s:uncertain ;
     ans:to s:indeterminate ;
     ans:guard g:names-message-of-recipient ;
     ans:statedBy c:CORE-M-12 ;
@@ -366,6 +372,7 @@ t:invoke-under-agreement a ans:Transition ; rdfs:label "invoke-under-agreement" 
     ans:from s:agreed, s:uncertain ;
     ans:guard g:under-agreement, g:no-challenge-named, g:names-agreement ;
     ans:effect e:records-request ;
+    ans:elsewhereReason r:no-agreement ;
     ans:statedBy c:CM-8 .
 t:invoke a ans:Transition ; rdfs:label "invoke" ;
     ans:onKind kind:invoke ; ans:direction ans:Sent, ans:Received ;
@@ -379,7 +386,7 @@ t:invoke-again a ans:Transition ; rdfs:label "invoke-again" ;
     ans:onKind kind:invoke ; ans:direction ans:Sent, ans:Received ;
     ans:from s:challenged ;
     ans:to s:invoked ;
-    ans:guard g:not-under-agreement, g:answers-challenge, g:same-request, g:challenge-open ;
+    ans:guard g:repeats-no-agreed-request, g:answers-challenge, g:same-request, g:challenge-open ;
     ans:effect e:records-request ;
     ans:statedBy c:CORE-M-8 ;
     ans:statedIn "14-delegated-authority.md: mandate-signed" .
@@ -387,7 +394,7 @@ t:deliver a ans:Transition ; rdfs:label "deliver" ;
     ans:onKind kind:deliver ; ans:direction ans:Sent, ans:Received ;
     ans:from s:invoked ;
     ans:to s:completed ;
-    ans:guard g:answers-open-request, g:replacement-open, g:same-operation-as-request, g:same-basis-as-request, g:answers-the-invocation ;
+    ans:guard g:answers-open-request, g:same-operation-as-request, g:same-basis-as-request, g:answers-the-invocation ;
     ans:effect e:closes-request ;
     ans:statedBy c:CORE-M-11 .
 t:deliver-under-agreement a ans:Transition ; rdfs:label "deliver-under-agreement" ;
