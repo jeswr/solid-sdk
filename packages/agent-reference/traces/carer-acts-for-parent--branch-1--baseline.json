@@ -76,7 +76,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "statement": "sha-256:e8d74b30faca306506309659efe71376d01c85426e6ca48ba81500c4e2f26fb9"
   },
@@ -784,14 +784,13 @@
       "seq": 16,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -818,14 +817,13 @@
       "seq": 17,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -844,36 +842,21 @@
           "clause": "CORE-OUT-3"
         }
       ],
-      "resolution": {
-        "question": "Is A parent a party I can send An adult child acts for a parent to?",
-        "path": [
-          {
-            "at": "A care provider's own list",
-            "kind": "own-list",
-            "says": "A parent is accepted for An adult child acts for a parent."
-          }
-        ],
-        "answer": "Accepted, for An adult child acts for a parent only."
-      },
       "reason": "recipient-established",
-      "caption": "A parent: Accepted, for An adult child acts for a parent only.",
-      "gateRun": 1,
-      "linked": [
-        "sha-256:a42b396e502f177ad73f16aa4af5390fc3d7aee65fd11ca4cecc01f9735560bc"
-      ]
+      "caption": "A parent's agent is reached through the key pinned when the two were introduced.",
+      "gateRun": 1
     },
     {
       "seq": 18,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -895,14 +878,13 @@
       "seq": 19,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -924,14 +906,13 @@
       "seq": 20,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -953,14 +934,13 @@
       "seq": 21,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -991,14 +971,13 @@
       "seq": 22,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "outbound-gate",
@@ -1017,14 +996,13 @@
       "seq": 23,
       "step": 2,
       "agent": "receiver-agent",
-      "actionDigest": "sha-256:99f72537eb007281f6e8d703df11e8146e79903bd54a1a2f401dc567cdc8ffb6",
+      "actionDigest": "sha-256:b92f18b24b717ca610dcc433c38fca4a6a2261eca7693795f210af90d47f5b88",
       "actionScope": {
         "action": "distribute",
-        "target": "urn:op:carer-acts-for-parent",
-        "operation": "urn:op:carer-acts-for-parent",
+        "target": "urn:awp:send-message",
+        "operation": "urn:awp:send-message",
         "conversation": "urn:awp:engine-carer-acts-for-parent-branch-1:owner-agent:0001",
         "recipient": "urn:fictional:carer-acts-for-parent:subject",
-        "purpose": "urn:purpose:carer-acts-for-parent",
         "evidence": []
       },
       "part": "transport",

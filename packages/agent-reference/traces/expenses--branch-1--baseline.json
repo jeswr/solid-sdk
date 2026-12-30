@@ -83,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
-    "statement": "sha-256:55f8aa45024d3a8fdaa2d9ceaae2230c6bd4f07de7a8308866d0cfc4affbfff8"
+    "statement": "sha-256:6649757fdc93c60739047c4ce5a2406ab256bc943fc29079739029102504ac6b"
   },
   "standIns": [
     {
@@ -263,7 +263,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:09103adc2fc54dd59ec602d50ebe63b9faaf73ad431b65897ebf97aa8694606a"
+        "sha-256:b04891cf8aa03eb406af54fa1736e2c2ca92876e7041832798ec46036c102559"
       ]
     },
     {
@@ -849,7 +849,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:87e43b2b2d74a3437546fc31a8fecc470d2cd62c4c136f439333e540d6717d36"
+        "sha-256:51b5d23fead892ee8045dcf67e463815e0398978cbd8c240924303dafb61f4cb"
       ]
     },
     {
@@ -1348,7 +1348,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fdb6c999b94f85705a68fa7930f71d40757b1e349daa1462dc6a46f2e3651d1e"
+        "sha-256:ffc07ac35c459c328044cd730f36b7d98a30f710fb39fdcc631ee70ac1044a3c"
       ]
     },
     {
@@ -2069,7 +2069,7 @@
           "clause": "CORE-IN-10"
         }
       ],
-      "reason": "indeterminate-policy",
+      "reason": "missing-context",
       "rule": {
         "id": "urn:terms:expense-receipt",
         "text": "Its terms cannot be decided (use for Expenses; share for Expenses)."
@@ -2256,7 +2256,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:e803cab34cd3d92daaf67b9b81c154e3563d6ddfeb679eadfc995984738737ab"
+        "sha-256:5ffdb361f8283321aab6fec8c48ad1c559e44527a703bdda739eaa08509e63f8"
       ]
     },
     {
@@ -2469,7 +2469,7 @@
       "caption": "The gate holds the action and asks The employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:81d25250e42c12930cb2adbe3091814e2886cf761fa7960a2a222760bd13817c"
+        "sha-256:72d870a434c838249533b6f6ccb2bf055795e15f85b081308f706333731f4377"
       ]
     },
     {

@@ -74,6 +74,64 @@ const keptBy = (r: AgentRuntime, conversation: string) => {
 
 describe("another mandate shown later in a conversation", () => {
   it.each([
+    ["withdrawn", "refuse", "refused"],
+    ["unreachable", "indeterminate", "indeterminate"],
+  ] as const)("answers an acceptance with %s status without forming an agreement", async (status, reply, phase) => {
+    const f = await statusFixture();
+    const [sam, bank] = [await f.make("sam"), await f.make("bank")];
+    const proposed = f.first(await f.propose(sam));
+    const accepted = await bank.receive(proposed.wire);
+    f.places.bank = () =>
+      status === "withdrawn" ? f.answer("bank", { withdrawn: true }) : Promise.resolve(undefined);
+    const r = await sam.receive(f.first(accepted).wire);
+    expect([kinds(r), r.phase]).toEqual([[reply], phase]);
+    expect(sam.agreements()).toEqual([]);
+    expect(sam.conversation(required(accepted.conversation))?.agreement).toBeUndefined();
+  });
+
+  it("checks the recorded scope before asking for status after a restart", async () => {
+    const f = await statusFixture();
+    const limited = await second(f, "sam", [APPLY.id]);
+    const sam = await f.make("sam", { representationJws: limited.rep });
+    const bank = await f.make("bank");
+    answerFor(f, "sam", limited.digest, []);
+    const accepted = await bank.receive(f.first(await f.propose(sam)).wire);
+    await sam.receive(f.first(accepted).wire);
+    const conversation = required(accepted.conversation);
+    const sender = await f.make("sam", { representationJws: undefined });
+    const asked = await askUnder(sender, conversation);
+    bank.close();
+    const reopened = await f.make("bank");
+    const before = f.asked.bank.length;
+    const r = await reopened.receive(f.first(asked).wire);
+    expect([kinds(r), r.reason]).toEqual([["refuse"], "representation-out-of-scope"]);
+    expect(f.asked.bank.slice(before)).toEqual([]);
+    expect(f.seen).toEqual(["proposal"]);
+  });
+
+  it("asks about the latest accepted presentation, even if the saved copy is older", async () => {
+    const f = await statusFixture();
+    const { bank, conversation } = await agreed(f);
+    const next = await second(f, "sam", [APPLY.id, ASK.id]);
+    answerFor(f, "sam", next.digest, []);
+    const sam = await f.make("sam", { representationJws: next.rep });
+    const key = `_peerMandate:${conversation}`;
+    const original = structuredClone(domainOf(bank)[key]);
+    expect(kinds(await bank.receive(f.first(await askUnder(sam, conversation)).wire))).toEqual([
+      "deliver",
+    ]);
+    domainOf(bank)[key] = original;
+    const sender = await f.make("sam", { representationJws: undefined });
+    const asked = await askUnder(sender, conversation);
+    answerFor(f, "sam", next.digest, ["second"]);
+    const before = f.asked.bank.length;
+    const r = await bank.receive(f.first(asked).wire);
+    expect([kinds(r), r.reason]).toEqual([["refuse"], "mandate-withdrawn"]);
+    expect(f.asked.bank.slice(before)).toEqual(["https://sam.example/second"]);
+    expect(f.verdicts("bank", "authority").at(-1)).toBe("fail: mandate-withdrawn");
+  });
+
+  it.each([
     ["neither the request nor the agreement", [NOTICE]],
     ["the request and not the agreement", [ASK.id]],
     ["the agreement and not the request", [APPLY.id]],
@@ -90,7 +148,7 @@ describe("another mandate shown later in a conversation", () => {
       if (!askNeedsRepresentation)
         expect([kinds(r), r.reason]).toEqual([["refuse"], "mandate-withdrawn"]);
       // An operation that needs the statement itself does nothing without one that covers it.
-      else expect([kinds(r), r.disposition]).toEqual([[], "rejected"]);
+      else expect([kinds(r), r.phase]).toEqual([["refuse"], "refused"]);
       expect(f.seen).toEqual(["proposal"]);
       // Nor is it kept, so the bank's own later messages rest on the withdrawn one too.
       expect(keptBy(bank, conversation)).toBe(digestOf(f.mandates.sam.mandate));

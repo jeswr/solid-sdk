@@ -16,15 +16,21 @@ import { decodeAdapterJson } from "../wire/inspect.js";
  *   — a missing recipient stays missing context.
  * - Fail closed, no fallback: a missing binary, timeout, non-zero exit, oversized or
  *   unparsable output, or an unexpected protocol/evaluator identity is `indeterminate`.
- *   This engine never consults `@jeswr/solid-odrl`.
+ *   Both engines use the same policy time reader.
  * - Identity: every verdict carries the evaluator crate/version/function the binary reports.
  */
 
-import type { OdrlPolicy, OdrlRule } from "@jeswr/solid-odrl";
+import { couldApply, type OdrlPolicy, type OdrlRule } from "@jeswr/solid-odrl";
 import { DataFactory, type Quad, type Term, Writer } from "n3";
 import { derivedUrn } from "../core/canonical.js";
 import { basename, spawnSync } from "../platform/index.js";
-import type { EngineRequest, EngineVerdict, PolicyEngine } from "./policy-engine.js";
+import {
+  type EngineRequest,
+  type EngineVerdict,
+  type PolicyEngine,
+  requestContext,
+  screenPolicy,
+} from "./policy-engine.js";
 
 const { namedNode, literal, quad, blankNode } = DataFactory;
 const ODRL = "http://www.w3.org/ns/odrl/2/";
@@ -69,8 +75,15 @@ export function odrlPolicyToTurtle(policy: OdrlPolicy, agent: string): string {
   const writer = new Writer({ prefixes: { odrl: ODRL, xsd: XSD } });
   const emit = (rules: readonly OdrlRule[] | undefined, kind: "permission" | "prohibition") => {
     (rules ?? []).forEach((r, i) => {
-      const assignee = r.assignee ?? policy.assignee;
-      if (assignee && assignee !== agent) return; // definite non-match for this subject
+      if (
+        !couldApply(
+          { action: r.action, assignee: r.assignee },
+          policy,
+          { action: r.action, agent },
+          kind,
+        )
+      )
+        return;
       const node = namedNode(policyRuleId(policy, kind, r, i));
       quads.push(quad(p, namedNode(`${ODRL}${kind}`), node));
       quads.push(quad(node, namedNode(`${ODRL}action`), namedNode(`${ODRL}${r.action}`)));
@@ -218,50 +231,71 @@ export function verdictFromResponse(
  * (`cargo build -p sparq-policy --features json-cli --bin sparq-policy-decide`).
  */
 export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number }): PolicyEngine {
-  const binary = options.binary;
+  const { binary } = options;
   const label = basename(binary);
   return {
     id: `sparq-policy decide() via ${SPARQ_DECIDE_API} (${label})`,
     evaluate(policy, request) {
-      let turtle: string;
-      try {
-        turtle = odrlPolicyToTurtle(policy, request.agent);
-      } catch (e) {
-        return {
-          effect: "indeterminate",
-          reason: `policy not serialisable for sparq-policy: ${(e as Error).message}`,
-        };
-      }
-      const run = spawnSync(binary, [], {
-        input: sparqRequest(turtle, request),
-        encoding: "utf8",
-        timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        maxBuffer: MAX_OUTPUT_BYTES,
-        env: {},
-        shell: false,
-        windowsHide: true,
-      });
-      if (run.error)
-        return {
-          effect: "indeterminate",
-          reason: `policy evaluator unavailable (sparq-policy-decide via ${label}): ${run.error.message.slice(0, 200)}`,
-        };
-      // A permit that names no rule carries no matched permission. The mandate check then
-      // refuses it as indeterminate whenever any permission in the policy names approvers or
-      // a limit, because it cannot tell which rule applies.
-      return verdictFromResponse(run.stdout ?? "", run.status, label, (id) => {
-        const matches = (policy.permissions ?? []).filter(
-          (rule, i) => policyRuleId(policy, "permission", rule, i) === id,
-        );
-        const conflicts =
-          (policy.prohibitions ?? []).some(
-            (rule, i) => policyRuleId(policy, "prohibition", rule, i) === id,
-          ) || policy.obligations?.some((rule) => rule?.id === id);
-        const [match] = matches;
-        const assignee = match?.assignee ?? policy.assignee;
-        if (matches.length === 1 && !conflicts && (!assignee || assignee === request.agent))
-          return match;
-      });
+      const screened = screenPolicy(policy, request);
+      if ("verdict" in screened) return screened.verdict;
+      return askSparqPolicy({ ...options, binary }, screened.policy, request);
     },
   };
+}
+
+/**
+ * What the binary itself answers, without this package's own checks of the policy first.
+ * Only for testing a binary. Decisions go through `sparqPolicyEngine`.
+ */
+export function askSparqPolicy(
+  options: { binary: string; timeoutMs?: number },
+  policy: OdrlPolicy,
+  request: EngineRequest,
+): EngineVerdict {
+  const label = basename(options.binary);
+  let turtle: string;
+  try {
+    turtle = odrlPolicyToTurtle(policy, request.agent);
+  } catch (e) {
+    return {
+      effect: "indeterminate",
+      reason: `policy not serialisable for sparq-policy: ${(e as Error).message}`,
+    };
+  }
+  const run = spawnSync(options.binary, [], {
+    input: sparqRequest(turtle, request),
+    encoding: "utf8",
+    timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxBuffer: MAX_OUTPUT_BYTES,
+    env: {},
+    shell: false,
+    windowsHide: true,
+  });
+  if (run.error)
+    return {
+      effect: "indeterminate",
+      reason: `policy evaluator unavailable (sparq-policy-decide via ${label}): ${run.error.message.slice(0, 200)}`,
+    };
+  // A permit that names no rule carries no matched permission. The mandate check then
+  // refuses it as indeterminate whenever any permission in the policy names approvers or
+  // a limit, because it cannot tell which rule applies.
+  return verdictFromResponse(run.stdout ?? "", run.status, label, (id) => {
+    const matches = (policy.permissions ?? []).filter(
+      (rule, i) => policyRuleId(policy, "permission", rule, i) === id,
+    );
+    const conflicts =
+      (policy.prohibitions ?? []).some(
+        (rule, i) => policyRuleId(policy, "prohibition", rule, i) === id,
+      ) || policy.obligations?.some((rule) => rule?.id === id);
+    const [match] = matches;
+    if (
+      match &&
+      matches.length === 1 &&
+      !conflicts &&
+      couldApply(match, policy, requestContext(request), "permission", {
+        now: new Date(request.at),
+      })
+    )
+      return match;
+  });
 }

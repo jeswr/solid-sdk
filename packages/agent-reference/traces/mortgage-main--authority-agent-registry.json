@@ -184,7 +184,7 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "statement": "sha-256:4435bfaa7fc5d447bb292221da1118e3d8066345de865339aa2940f5a8d8407a"
   },
@@ -9022,7 +9022,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:b22e888b7457c4b339e073901733ee0f7b8e546730cbbbd4e422a397440f335e"
+        "sha-256:de37b354d80acf882b213fc06790de0e289b677b8a11a794d3ae88689fb37fbe"
       ]
     },
     {
@@ -9327,7 +9327,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5dd994f626bd518af230de0ca6ac40eec6b4e060c75b142da3be964822d0b0d5"
+        "sha-256:c36f179232d6474b745209b06d7bbc10dc0affba4efdea0d12120a7dfde42cc5"
       ]
     },
     {
@@ -11991,7 +11991,7 @@
       "caption": "The deliver message goes to The fictional lender’s agent.",
       "gateRun": 9,
       "linked": [
-        "sha-256:15fe9bbd45ca97b4aecbf02d95b4e23a291948cb8e53aab5d9ab984a65bc48ba"
+        "sha-256:56f19e837f10926888c46e56f8a8aace9e6cd378b8667636275226a37ece7c3d"
       ]
     },
     {
@@ -12728,7 +12728,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:b3fac5b759b7ce2981320fb57614f747d6d60aee0a3f01dcd2026f097fc49a55"
+        "sha-256:2b8d0b6de4a651ba428f1ed863368a1841a648bc381a0830f8d4ffe505d08129"
       ]
     },
     {
@@ -13381,7 +13381,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:c958d1767742b5394d1082faa9d85e6591b83bf3c0c51cb76e3b2d76444c37df"
+        "sha-256:804c037ec132ae32607c9ce7bd6e4ab3110c46638816c3caf76aa663fa3fb844"
       ]
     },
     {
@@ -13728,7 +13728,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:01772206de0738813ce2f79c1de53d50294cf8e8f3b7b0e85475ce491f26f1b7"
+        "sha-256:a92cef1676f1139bfea30b9a6eaf89b8c5350efd951de2d7a6030e98336f1b2e"
       ]
     },
     {
@@ -14204,7 +14204,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 8,
       "linked": [
-        "sha-256:43e4cc559dc7e757897bac52523e3f0eee7bd526f9ef7e49c541de8cf2c937b5"
+        "sha-256:0c90134a1c26f88237f602c9bf5b8318eb4c1df1913a3536285c9007969395cc"
       ]
     },
     {
@@ -14495,7 +14495,7 @@
       "caption": "The invoke message goes to The fictional lender’s agent.",
       "gateRun": 10,
       "linked": [
-        "sha-256:93680fce0e94ba6be06324e02967715d879c9cbeb21fff59d6e71e81a8caf30c"
+        "sha-256:df65392d80978552a2faefb7cfc8c8ae31aae55debf9ee4f711eb983a11a724f"
       ]
     },
     {
@@ -14908,12 +14908,12 @@
             "type": "AgentRegistration",
             "id": "urn:registration:7f8368bdeb0eb719ce3253d12db88887312f3414631d2e66a7f5b70ddf316423",
             "issuer": "https://agent-register.example/#registry",
-            "request": "urn:registry-query:5",
+            "request": "urn:registry-query:6",
             "issuedAt": "2026-11-13T09:03:00.000Z",
             "validUntil": "2026-11-13T09:04:00.000Z"
           },
-          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjUiLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.FCyuEfETyCUXR3lPdDd8CZwmbAVg8RO_VVUPU8A5fzzT7Pwu2Jn-E-xVi3FXIA2TxoKN7j29q1n6nuNp9VcHCw",
-          "digest": "sha-256:372ea0315dfb620815ac42f77672042bec60435b18b1e737c18613a662d384d4"
+          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjYiLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.QsuacMaoVVBFO9MMVacUY8OrfEFneTaO8tntz4qfKqe4Kb8E4CBqksPUcuqsApMctLYHdimo7DWU9gP6vkjYCA",
+          "digest": "sha-256:bb3b88cbd3c29571de58071d3af9822afe7922172f096c1ad29eb90785376ad8"
         }
       },
       "linked": [
@@ -15003,7 +15003,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 5,
       "linked": [
-        "sha-256:42111474c5fec0db8a2bf925795fbbedbc2b0ad9e16e694a1e6396b7adbebe77"
+        "sha-256:39e2b89b9f510f5757df491ad6201d442a2803a180c5ec73fd4a2312025b27c0"
       ]
     },
     {
@@ -15286,7 +15286,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 4,
       "linked": [
-        "sha-256:24048d77a09897b18a6af0e845e5a8411d5bab6cb4a790293362a7b60e5c77a9"
+        "sha-256:81cd2bdb4462a6988b3c671ef21dfe3d80d56c38accc14b72135d8f23ab24f9a"
       ]
     },
     {
@@ -15781,7 +15781,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 9,
       "linked": [
-        "sha-256:551dd11233b40f7992aeb97a93d43b3ec911c16966d75658a0e03d06a0dd1872"
+        "sha-256:fd16138d41bc2517cd8bf8a4bdc80f6bd27e7a9194c67981bc5f5beeeada697e"
       ]
     },
     {
@@ -16047,7 +16047,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 5,
       "linked": [
-        "sha-256:d650297d6911daef43fd9d928498a91a75ce527e907cb2df16817b81d0060c60"
+        "sha-256:2a3eb4d1a9a7de22d1a2db3c13fa36736dc51d6d78fd8b2a1e2d0148c4a3f92c"
       ]
     },
     {
@@ -16431,7 +16431,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 10,
       "linked": [
-        "sha-256:7da75ca230b33256c824d793956664ad56dbf1a156dd888eba8967ef5ebe7764"
+        "sha-256:45b926c2d047e8e365a9dde0bbbae4e769af5ecf2aade2122c115f663a5a580f"
       ]
     },
     {
@@ -16442,7 +16442,7 @@
       "kind": "record",
       "caption": "226 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:2d6bd7bd6961fce031695e0af5de89710bc9d3c032fc195eaf70a37ceb97f623"
+        "sha-256:8a9a297d6fbd681b3987e5fbba05c8aa402c96c817ddac439321f9ba179e64df"
       ]
     },
     {
@@ -16453,7 +16453,7 @@
       "kind": "record",
       "caption": "118 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:ba1f5b98a051838fa949d84cab6ffec4837478ab04a1cde3607af89f3e464901"
+        "sha-256:f77c7334b5b9c3ae065561111ea6678453ca414fe66cd56098ab3704f80383f1"
       ]
     },
     {
@@ -16475,7 +16475,7 @@
       "kind": "record",
       "caption": "46 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:d9e785c23ce03b1860544c9dddff1addbeb11bd0eae47bde2732494ca1660031"
+        "sha-256:ff2efb3449f811a7d3de4e13a1057135854783ef0dda4ae28193d9ee71fda7dd"
       ]
     },
     {
@@ -16943,7 +16943,7 @@
       "caption": "The invoke message goes to The valuation register’s agent.",
       "gateRun": 11,
       "linked": [
-        "sha-256:3e4b794dece6cd72b2fec083d9f1ffef7ed2565ae82962a5f22fb0b690931795"
+        "sha-256:b38ca0fcd8712987cb20e12f5f7b323aeaa4c9915c274b304b0671b6b257cbfa"
       ]
     },
     {
@@ -17348,12 +17348,12 @@
             "type": "AgentRegistration",
             "id": "urn:registration:7f8368bdeb0eb719ce3253d12db88887312f3414631d2e66a7f5b70ddf316423",
             "issuer": "https://agent-register.example/#registry",
-            "request": "urn:registry-query:6",
+            "request": "urn:registry-query:7",
             "issuedAt": "2026-11-13T09:03:00.000Z",
             "validUntil": "2026-11-13T09:04:00.000Z"
           },
-          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjYiLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.QsuacMaoVVBFO9MMVacUY8OrfEFneTaO8tntz4qfKqe4Kb8E4CBqksPUcuqsApMctLYHdimo7DWU9gP6vkjYCA",
-          "digest": "sha-256:bb3b88cbd3c29571de58071d3af9822afe7922172f096c1ad29eb90785376ad8"
+          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjciLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.6iy-Kf6tp073N8UM2lOtZsrNddQlR9Rt2FVVl5ff3yWvTfKiEW-ym0rPh1mJ1y4BDoEGdfOX530NWrgRhY4lBQ",
+          "digest": "sha-256:c0636e059e05e5344347b3318385cd433e91c41623881ddcb5b591a5dd14660e"
         }
       },
       "linked": [
@@ -18251,7 +18251,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 11,
       "linked": [
-        "sha-256:594e9cd4b9d4f6820cb02d4be958f66555b20b98717e94b27b49884325684fbe"
+        "sha-256:9f45dd06848d477c92f4b86be9d9f503cb4fa47ed780a3d811177a7d7416cf62"
       ]
     },
     {
@@ -18441,7 +18441,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 12,
       "linked": [
-        "sha-256:e54e4447897503508e66b5e407e04c346c5ac2ec1fcf595aef60b85f2f9255d4"
+        "sha-256:71c3bfa922c69a0d022d05e032cf08043cbcd92ffa8e6e71a5a55249d9ee6af1"
       ]
     },
     {
@@ -18631,7 +18631,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 13,
       "linked": [
-        "sha-256:4474f6fbb4edd9b85560809350b575c43e7c5de83bb47ddc0319806cb816cc7b"
+        "sha-256:c7a995dbddafcf7a93ca3a9f9f0c37e023c248e62e752dff3c6ab1dde89854d3"
       ]
     },
     {
@@ -20135,7 +20135,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:9fdbdcb1cc641cb23858be9ee4b50846bd0ca7ac9d0d538ed1a2d7dff4af3e66"
+        "sha-256:fe1db9b982110519f6d81ce9126954473e2ebb30958d9b7b3a21a7fbee07b161"
       ]
     },
     {
@@ -20365,7 +20365,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 12,
       "linked": [
-        "sha-256:fea0c166c446ada7c165b038b86024654b609841cea625b0f5b4b8e1d0bb821a"
+        "sha-256:5dcd4043cc54b6c6a781efa23b3b448ec13630750b3c15064399c3452e361ff9"
       ]
     },
     {
@@ -20654,7 +20654,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 13,
       "linked": [
-        "sha-256:47e0e925b39f814a88f586a9d6041acbf0232c2bde99daa4f5ca830fd72866a9"
+        "sha-256:9f9150436e600fc60423022b5c784cd2c2ebdccaa77803b501b5f346930ac14b"
       ]
     },
     {
@@ -21061,12 +21061,12 @@
             "type": "AgentRegistration",
             "id": "urn:registration:7f8368bdeb0eb719ce3253d12db88887312f3414631d2e66a7f5b70ddf316423",
             "issuer": "https://agent-register.example/#registry",
-            "request": "urn:registry-query:7",
+            "request": "urn:registry-query:8",
             "issuedAt": "2026-11-13T09:03:00.000Z",
             "validUntil": "2026-11-13T09:04:00.000Z"
           },
-          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjciLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.6iy-Kf6tp073N8UM2lOtZsrNddQlR9Rt2FVVl5ff3yWvTfKiEW-ym0rPh1mJ1y4BDoEGdfOX530NWrgRhY4lBQ",
-          "digest": "sha-256:c0636e059e05e5344347b3318385cd433e91c41623881ddcb5b591a5dd14660e"
+          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjgiLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.OXL_9e6D_Buyor7mNUAmc7oKxjm_z3elcXMQYGh8S9pSEpUd-h_OvSdNYnn8_R7cF2WefAicw8vqmPREYk15BA",
+          "digest": "sha-256:cda16fb5c7165ba8579be5ff5924998e5c7ee887bc172f077f46aec122cef96f"
         }
       },
       "linked": [
@@ -21737,7 +21737,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 15,
       "linked": [
-        "sha-256:89643b96e4d10a9bf448f60104f0d94c5a92d8fb50ef5657895de0a1e8e5f867"
+        "sha-256:e889ede7b3048544ef58d0901754633011744f0f289fff7ec26bec72e3ae1a8f"
       ]
     },
     {
@@ -22842,7 +22842,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:9d182e5e3c01294e9847f906be16bd9fe66183caf7fb74e4410f01b267931e6b"
+        "sha-256:c51b880801fadb796afdb07552998f003a15fdc5100af735007734a62bf4cfd5"
       ]
     },
     {
@@ -23850,7 +23850,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:4f4738222cca8f6c31a2a7aa9d361fc1c7c6b5c84364584918caf40fb72d39ed"
+        "sha-256:8f71e63f943d838f78c34e268632f1b85a3dc8a23ad87f42680c27e98800dd2b"
       ]
     },
     {
@@ -25095,7 +25095,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:666bca4b2e4d0e863466159624695c4483e14c085750de3eb7770b10f2882ee9"
+        "sha-256:9e1b899bdb30e6bd63361b8aaab11a15e0ebba02ec2f1a9f3b5cf18b640a83bc"
       ]
     },
     {
@@ -26081,12 +26081,12 @@
             "type": "AgentRegistration",
             "id": "urn:registration:7f8368bdeb0eb719ce3253d12db88887312f3414631d2e66a7f5b70ddf316423",
             "issuer": "https://agent-register.example/#registry",
-            "request": "urn:registry-query:8",
+            "request": "urn:registry-query:9",
             "issuedAt": "2026-11-13T09:03:00.000Z",
             "validUntil": "2026-11-13T09:04:00.000Z"
           },
-          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjgiLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.OXL_9e6D_Buyor7mNUAmc7oKxjm_z3elcXMQYGh8S9pSEpUd-h_OvSdNYnn8_R7cF2WefAicw8vqmPREYk15BA",
-          "digest": "sha-256:cda16fb5c7165ba8579be5ff5924998e5c7ee887bc172f077f46aec122cef96f"
+          "credential": "eyJhbGciOiJFZERTQSIsImtpZCI6IkplMnQxR011NnV2aVRsWXlKY0pfaU9aeTNSalhGb0Nuanl4cEFodkNtRUEiLCJ0eXAiOiJhd3AtYWdlbnQtcmVnaXN0cmF0aW9uK2p3cyJ9.eyJhY3RvciI6Imh0dHBzOi8vYWdlbnRzLmhvc3Rjby5leGFtcGxlL3NhbSNhZ2VudCIsInByaW5jaXBhbCI6Imh0dHBzOi8vc2FtLmV4YW1wbGUvI21lIiwiYWN0b3JLaWQiOiJHam9yZWxsQ2xXNXZPQmZXQzFUVDJidkM5ajBjRHZvSTRnaUxIUDE5RjFvIiwic3RhdHVzIjoiYWN0aXZlIiwib3BlcmF0aW9ucyI6WyJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9tb3J0Z2FnZS1wcmVxdWFsaWZpY2F0aW9uIiwiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3Ajb3AvbW9ydGdhZ2UtcHJvZHVjdC1zZWFyY2giLCJodHRwczovL3czaWQub3JnL2plc3dyL2F3cCNvcC9iYWxhbmNlLXN0YXRlbWVudCIsInVybjpvcDp2YWx1ZXItbG9va3VwIiwidXJuOm9wOnBheW1lbnQtcmVxdWVzdCIsInVybjpvcDpwYWlkLXNlcnZpY2UiLCJ1cm46b3A6cGF5bWVudCJdLCJ0eXBlIjoiQWdlbnRSZWdpc3RyYXRpb24iLCJpZCI6InVybjpyZWdpc3RyYXRpb246N2Y4MzY4YmRlYjBlYjcxOWNlMzI1M2QxMmRiODg4ODczMTJmMzQxNDYzMWQyZTY2YTdmNWI3MGRkZjMxNjQyMyIsImlzc3VlciI6Imh0dHBzOi8vYWdlbnQtcmVnaXN0ZXIuZXhhbXBsZS8jcmVnaXN0cnkiLCJyZXF1ZXN0IjoidXJuOnJlZ2lzdHJ5LXF1ZXJ5OjkiLCJpc3N1ZWRBdCI6IjIwMjYtMTEtMTNUMDk6MDM6MDAuMDAwWiIsInZhbGlkVW50aWwiOiIyMDI2LTExLTEzVDA5OjA0OjAwLjAwMFoifQ.6s-FR-kM5eWcyAl_bdhER1u9DtI8wxIu0jrwXXzI_1bvMpDAQpgvaAN73upzZb1UQ7Aw0wyW9npsnzadD1ZNAw",
+          "digest": "sha-256:862887319b58772d44408374950f12f44e982565f5f26d44bbc1c971418d2ef2"
         }
       },
       "linked": [
@@ -28508,7 +28508,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:87a6e8b5b112853b08117fa0d3c67a6b1aabc68a7726d4704a79431381821de4"
+        "sha-256:1c2678bc46e43252ed8bad55d2d5a129e15531044adcdf4d0e1adf192f70d6a4"
       ]
     },
     {
@@ -29233,7 +29233,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:737dc9cbe714f04d647494100369dcddd7b0fa949f793f48fb58a7bdd3ae8744"
+        "sha-256:9dfa4f6f73b9968efa9c83e28718e11892cec279dce72ceaebcdc0796e5d7285"
       ]
     },
     {
@@ -30840,7 +30840,7 @@
       "gateRun": 18,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:2a4c5500f6feb9f3118fc19cb032794d79119ee7232857d3c2c57625fc253795"
+        "sha-256:fc3f913a971e2f759b14ca760f89d8ef5c09e052f6850e3475b6520024993bf5"
       ]
     }
   ],

@@ -258,9 +258,10 @@ export class GmailProviderAdapter {
     }
     const transport = this.transport;
     const io: TransmissionIo = {
-      send: async () => {
+      send: async (_outbound, lastCheck) => {
         if (checked.sendRefusal) return { outcome: "rejected", detail: checked.sendRefusal };
         try {
+          lastCheck();
           const r = await transport.send({
             raw: checked.raw.toString("base64url"),
             ...(checked.threadId ? { threadId: checked.threadId } : {}),

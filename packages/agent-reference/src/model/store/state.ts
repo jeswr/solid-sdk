@@ -263,6 +263,7 @@ storeModel("RecordedMessage", {
   recordedAt: instant("recordedAt", true),
   envelopeDigest: text("wireEnvelopeDigest", true),
   credentialsAdmitted: field("boolean", "credentialsAdmitted", true),
+  representationIndex: field("integer", "representationIndex", true),
   requestPurpose: iri("recordedRequestPurpose", true),
   performancePending: field("boolean", "performancePending", true),
   settledAccept: iri("settledAccept", true),

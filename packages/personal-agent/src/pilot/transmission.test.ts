@@ -977,3 +977,34 @@ describe("phase-3 review — the generic transmission contract", () => {
     expect(g.sends()).toBe(1);
   });
 });
+
+it("Gmail checks immediately before transport.send after the runtime's first check", async () => {
+  const { alice, bob, clock } = await world();
+  const { propose } = await alicePropose(alice, bob, clock.now());
+  const reviewed = await item(alice, propose, clock.now());
+  const mb = mailbox();
+  const verifier = alice.runtime.outboundVerifier();
+  const transmit = verifier.transmit;
+  verifier.transmit = (req, io) =>
+    transmit(req, {
+      ...io,
+      send: (out, lastCheck) => {
+        clock.advance(Date.parse(out.message.expiresAt) - clock.now().getTime());
+        return io.send(out, lastCheck);
+      },
+    });
+  const gmail = new GmailProviderAdapter(mb.transport, {
+    allowedRecipients: [BOB.email as string],
+    sourceAccount: ALICE.email as string,
+    verifier,
+    dryRun: false,
+  });
+  expect(await gmail.sendReviewed(reviewed)).toMatchObject({
+    status: "refused",
+    reason: expect.stringMatching(/^expired:/),
+  });
+  expect(mb.sends()).toBe(0);
+  expect(alice.runtime.transmissions()).toMatchObject([{ status: "not-sent" }]);
+  alice.runtime.close();
+  bob.runtime.close();
+});

@@ -83,6 +83,22 @@ it("signs one statement in force and updates it when a handler is installed", as
   expect(verifyLedger(f.ledger.entries()).ok).toBe(true);
 });
 
+it("keeps the sent unsupported reply when an opening invokes an unknown operation", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make();
+  const message = f.message(1);
+  message.body.operation = { ...operation, version: "0.2" };
+  const { craftSigned } = await import("../src/scenarios/common.js");
+  const result = await runtime.receive(await craftSigned(f.peer, message));
+  const reply = required(result.outbound[0]);
+  expect(reply.kind).toBe("unsupported");
+  expect(f.store.load().conversations[message.conversation]).toMatchObject({
+    phase: "unsupported",
+    messageCount: 1,
+    history: [{ id: reply.id, kind: "unsupported", direction: "out" }],
+  });
+});
+
 it("stops an unlisted operation and an unlisted effect before consulting mandate rules", async () => {
   const f = await controlsFixture();
   const runtime = await f.make();

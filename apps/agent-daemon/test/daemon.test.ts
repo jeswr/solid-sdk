@@ -2432,7 +2432,13 @@ async function memoryGateFixture(
   );
   const issuerKey = await testKey("daemon-memory:issuer");
   const stored = await readGate(directory);
-  let trust = pinIssuer(introduce(stored.trust, peer.card), memoryIssuer, issuerKey);
+  let trust = pinIssuer(
+    introduce(stored.trust, peer.card, undefined, { now, defaultLifetimeDays: 365 }),
+    memoryIssuer,
+    issuerKey,
+    undefined,
+    { now, defaultLifetimeDays: 365 },
+  );
   if (variant !== "unknown-source") {
     trust = addSourceRule(trust, {
       id: "urn:test:source-rule",

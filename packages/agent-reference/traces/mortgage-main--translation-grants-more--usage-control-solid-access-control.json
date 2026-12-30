@@ -187,7 +187,7 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
     "profile": {
       "id": "mortgage-payment",
@@ -8853,7 +8853,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:163148b35ae850035137c8a785638b9d3c76564751bbf792be530461da7c05f0"
+        "sha-256:882d496c22d458bc03300e9bbb5e1b4f0a1f36c3260933dcfde3c215dedb95d1"
       ]
     },
     {
@@ -9158,7 +9158,7 @@
       "caption": "The deliver message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:a89ede0de79024cc46177ce4c9b668e4383a9b9616ebd4728dc311e56efa4070"
+        "sha-256:f41380ba55ca54be750faf4d80b5ec710564e85c1959c18afe0274f526643a37"
       ]
     },
     {

@@ -304,10 +304,11 @@ export interface RuntimeState {
       envelopeDigest?: string;
       /** Inbound credential bytes are eligible for reuse only after completed admission. */
       credentialsAdmitted?: boolean;
-      /** A verified answer to an acceptance, even after the conversation is compacted. */
-      /** The first final decision on this offer, checkpointed before release. */
+      /** Which presentation passed when the message offered several. */
+      representationIndex?: number;
       requestPurpose?: Iri;
       performancePending?: boolean;
+      /** The first final decision on this offer, checkpointed before release. */
       settledAccept?: Iri;
       settledDigest?: string;
       settledWire?: string;
@@ -315,6 +316,7 @@ export interface RuntimeState {
       settledUsage?: string;
       settledUntil?: string;
       refusalReason?: import("../core/types.js").ReasonCode;
+      /** A verified answer to an acceptance, even after the conversation is compacted. */
       answer?: Iri;
       acceptanceReceipt?: boolean;
     }

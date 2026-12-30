@@ -9,6 +9,7 @@
 import { readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
 import { DirectBus } from "../src/bindings/direct.js";
+import { DirectHttpBinding, DirectHttpTransportError } from "../src/bindings/direct-http.js";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
@@ -1796,6 +1797,44 @@ it.each([
   }
 });
 
+it.each([
+  false,
+  true,
+])("Direct HTTP rechecks a named approval that ends after release (after transport failure: %s)", async (retry) => {
+  const f = await fixture({ invoke: true });
+  const until = "2026-11-13T09:00:01.000Z";
+  try {
+    const out = required((await f.submit({ validUntil: until })).outbound[0]);
+    if (!retry) f.advance(until);
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    const exchange = vi.fn(async () => {
+      f.advance(until);
+      throw new DirectHttpTransportError();
+    });
+    const binding = new DirectHttpBinding(
+      {
+        receive: f.runtime.receive.bind(f.runtime),
+        endpointsFor: () => ["https://peer.example/awp/exchange"],
+        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
+        transmit: f.runtime.transmit.bind(f.runtime),
+      },
+      { exchange },
+    );
+    await expect(binding.send(out)).rejects.toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail: expect.any(String),
+    });
+    expect(exchange).toHaveBeenCalledTimes(retry ? 1 : 0);
+    if (retry)
+      expect(f.runtime.transmissions()).toEqual([
+        expect.objectContaining({ messageId: out.id, status: "uncertain", attempts: 1 }),
+      ]);
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it("refuses a trusted signer who is not named, and keeps the hold usable", async () => {
   const f = await fixture();
   expect(await f.submit({ signer: f.other.identity.party }, f.other.actorKey)).toMatchObject({
@@ -2165,6 +2204,49 @@ it.each([
     vi.restoreAllMocks();
   }
   expect(Object.keys(f.store.load().outbox)).toEqual(before);
+});
+
+it.each([
+  "route expired",
+  "request answered",
+] as const)("last check refuses a named request after %s", async (change) => {
+  const until = "2026-11-13T09:00:01.000Z";
+  const f = await fixture({ webId: true, routeUntil: until });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const dispatch = vi.fn();
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          if (change === "route expired") f.advance(until);
+          else await f.submit();
+          lastCheck();
+          dispatch();
+          return { outcome: "accepted", providerRef: "named-last-check" };
+        },
+      }),
+    ).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail:
+        change === "route expired"
+          ? `No current actor route to named approver: ${person}.`
+          : "The named approval request is no longer required.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(f.runtime.transmissions()).toContainEqual(
+      expect.objectContaining({ messageId: request.messageId, status: "not-sent" }),
+    );
+    if (change === "route expired")
+      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({
+          type: "approval-handoff-held",
+          actionDigest: f.pending.actionDigest,
+        }),
+      );
+  } finally {
+    f.runtime.close();
+  }
 });
 
 it.each([
