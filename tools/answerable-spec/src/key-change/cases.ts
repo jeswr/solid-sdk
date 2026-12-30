@@ -188,9 +188,9 @@ export function judge(c: KeyCase, rule: Rule): string {
     return "unknown-key";
   if (!holders.some((entry) => entry.of === c.sender && entry.covers(c.received)))
     return "sender-key-mismatch";
-  // Inbound mandate: the agent and its key, the dates, and the status.
-  if (mandate.agent !== c.sender) return "representation-invalid";
-  if (rule === "published" && mandate.key !== c.key) return "representation-invalid";
+  // Inbound mandate: the tie to the agent, the dates, and the status, in this order.
+  const bound = rule === "published" ? mandate.key === c.key : mandate.agent === c.sender;
+  if (!bound) return "representation-invalid";
   if (!mandate.covers(c.decided)) return "representation-expired";
   if (status.withdrawn) return "mandate-withdrawn";
   return ACCEPTED;
