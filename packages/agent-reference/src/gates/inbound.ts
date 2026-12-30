@@ -6958,7 +6958,7 @@ export class Admission {
       askMore ? paths : [...paths, ...this.reliedOn],
       !askMore,
     );
-    const unanswered = askMore ? undefined : this.senderAnswerEnded?.();
+    const unanswered = this.senderAnswerEnded?.();
     if (unanswered) {
       const detail = "The principal's answer about the sender ended before admission.";
       this.refuse(unanswered, detail);
