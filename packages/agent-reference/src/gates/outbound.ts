@@ -289,10 +289,17 @@ export type ReleaseRefusal = RefusalDetails &
     | { readonly statusRule: true; readonly reason: MandateStatusFailure }
     | { readonly statusRule?: never; readonly reason?: string }
   );
+export interface PaymentRuleBasis {
+  readonly paymentRule?: Iri;
+  readonly paymentRuleDigest?: string;
+  readonly paymentMatchedRuleDigest?: string;
+}
+
 /** Money reserved for one release. It is held in memory until the runtime next saves its state. */
-export interface PaymentHold {
+export interface PaymentHold extends PaymentRuleBasis {
   /** The decision whose rule the payment is charged to. */
   readonly decision: AuthorisationDecision;
+  readonly paymentRule: Iri;
   /** Put back the totals and the order. Safe to repeat. */
   undo(): void;
   /** Undo, then record why the money was given back. */
@@ -399,7 +406,7 @@ export interface OutboundDeps {
     | undefined;
 }
 
-export interface Release {
+export interface Release extends PaymentRuleBasis {
   readonly outcome: OutboundOutcome;
   readonly verdicts: readonly CheckVerdict[];
   /** The decision the runtime acts on (limits can turn an autonomous permit into an ask). */
@@ -412,7 +419,6 @@ export interface Release {
   readonly paymentBudget?: PaymentTaskBudget;
   readonly ownerApprovalRequired?: boolean;
   readonly designatedApprovalRequired?: boolean;
-  readonly paymentRule?: Iri;
 }
 
 type ActionApproval = { id: Iri; decision: "approve" | "deny"; payment?: PaymentApprovalBinding };
@@ -1542,19 +1548,35 @@ export class OutboundGate {
     };
   }
 
-  /** The same approval rule used for release, named requests, and submitted answers. */
-  actionApprovalRule(
+  /** The rules for approving the action and charging a payment, including any cap exception. */
+  actionRules(
     intent: ActionIntent,
     matched: MatchedMandatePermission | undefined,
     at: string,
     releaseId?: string,
-  ): ApprovalsRule | undefined {
-    const exceeded = this.actionLimits(intent, matched, at, releaseId).paymentExceeded;
-    if (exceeded && matched?.withApproval) return undefined;
-    const exception = this.paymentApprovalException(intent, matched, exceeded, at, releaseId);
-    return exception?.exceeded
-      ? undefined
-      : (exception?.rule?.approvals ?? matched?.rule.approvals);
+  ) {
+    const limits = this.actionLimits(intent, matched, at, releaseId);
+    const exception = this.paymentApprovalException(
+      intent,
+      matched,
+      limits.paymentExceeded,
+      at,
+      releaseId,
+    );
+    const approvalMatch = exception?.rule?.approvals
+      ? { rule: exception.rule, withApproval: true }
+      : matched;
+    const chargedRule = exception?.rule?.limit ? exception.rule : matched?.rule;
+    return {
+      ...limits,
+      exception,
+      approvalMatch,
+      approvalRule:
+        exception?.exceeded || (limits.paymentExceeded && matched?.withApproval)
+          ? undefined
+          : approvalMatch?.rule.approvals,
+      chargedRule,
+    };
   }
 
   private paymentExceedsLimit(
@@ -2426,20 +2448,12 @@ export class OutboundGate {
       limit,
       paymentExceeded,
       text: limitText,
-    } = this.actionLimits(intent, matched, at, releaseId);
-    const exception = this.paymentApprovalException(
-      intent,
-      matched,
-      paymentExceeded,
-      at,
-      releaseId,
-    );
+      exception,
+      chargedRule,
+      approvalMatch,
+    } = this.actionRules(intent, matched, at, releaseId);
     const designatedException = exception?.rule?.approvals;
-    const paymentRule = exception?.rule?.limit ? exception.rule.id : matched?.rule.id;
-    const approvalMatch =
-      designatedException && exception.rule
-        ? { rule: exception.rule, withApproval: true }
-        : matched;
+    const paymentRule = chargedRule?.id;
     const approvals = approvalMatch?.rule.approvals;
     const ownerLimitText = designatedException ? this.exceededLimit(intent) : limitText;
     const emailDecision = !!ctx.email && scope.operation === "urn:op:email";
@@ -3669,6 +3683,10 @@ export class OutboundGate {
     const approvalRequirements = {
       designatedApprovalRequired: !!approvals,
       paymentRule,
+      ...(intent.action === "pay" && {
+        paymentRuleDigest: chargedRule && digestOf([chargedRule, exception?.rule ?? null]),
+        paymentMatchedRuleDigest: matched && digestOf(matched),
+      }),
       ownerApprovalRequired:
         effective.basis === "owner-approval" ||
         !!demanded?.approvedBy ||
