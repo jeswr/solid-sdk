@@ -1022,10 +1022,17 @@ export class Adapter {
         const next = ready(id) && runtime.owedCommitments().find((message) => message.id === id);
         if (next) await this.dispatch([next]);
       }
+      // Only the receipt of the agreement in effect counts, and only while it can still go.
       const receiptOwed = (conversation: string) =>
         runtime
           .owedCommitments()
-          .some((message) => message.kind === "receipt" && message.conversation === conversation);
+          .some(
+            ({ message }) =>
+              message.kind === "receipt" &&
+              message.conversation === conversation &&
+              message.body.activity === runtime.conversation(conversation)?.agreement &&
+              this.time() < Date.parse(message.expiresAt),
+          );
       const retry = runtime
         .agreementMessages()
         .filter(({ state, id }) => state === "retry" && ready(id))

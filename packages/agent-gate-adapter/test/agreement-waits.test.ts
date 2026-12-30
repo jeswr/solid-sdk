@@ -1471,7 +1471,8 @@ test("an answer that its recipient's block held back goes once when the block en
   expect(runtime.waitingAnswers()).toEqual([]);
 });
 
-test("a receipt that failed to go is sent before the work of its agreement", async () => {
+/** Our own offer is accepted, and no message reaches the peer until `reach` is called. */
+async function unreachable() {
   const f = await fixture();
   const { runtime } = f;
   const offered = await runtime.startNegotiation({
@@ -1493,22 +1494,74 @@ test("a receipt that failed to go is sent before the work of its agreement", asy
       if (!route) throw new Error("no route to the peer");
     },
   });
-  const before = f.arrived.length;
   await f.deliver(required(accepted.outbound[0]));
-  // Released, and not yet given to a binding: a poll sends it.
-  await request(runtime, offer.conversation);
   expect(runtime.owedCommitments().map(({ kind }) => kind)).toEqual(["receipt"]);
+  return {
+    f,
+    runtime,
+    conversation: offer.conversation,
+    receipt: required(runtime.owedCommitments()[0]),
+    /** How often a message left since the last call. */
+    tries: () => {
+      const count = tried;
+      tried = 0;
+      return count;
+    },
+    reach: () => {
+      route = true;
+    },
+  };
+}
+
+test("a receipt that failed to go is sent before the work of its agreement", async () => {
+  const { f, runtime, conversation, tries, reach } = await unreachable();
+  const before = f.arrived.length;
+  // Released, and not yet given to a binding: a poll sends it.
+  await request(runtime, conversation);
   expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
   // The receipt fails again, so its work does not go in front of it.
   f.advance(3_600_000);
-  tried = 0;
+  tries();
   await f.adapter.pollApprovals();
-  expect(tried).toBe(1);
+  expect(tries()).toBe(1);
   expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
-  route = true;
+  reach();
   f.advance(3_600_000);
   await f.adapter.pollApprovals();
   expect(f.arrived.slice(before)).toEqual(["receipt", "invoke"]);
+  expect(runtime.agreementMessages()).toEqual([]);
+});
+
+test("a receipt that has expired holds no work back", async () => {
+  const { f, runtime, conversation, receipt, tries, reach } = await unreachable();
+  f.advance(Date.parse(receipt.message.expiresAt) - f.now().getTime() - 1);
+  await request(runtime, conversation);
+  await f.adapter.pollApprovals();
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+  reach();
+  tries();
+  f.advance(1);
+  await f.adapter.pollApprovals();
+  // Only the work left. The peer still has the last word on it.
+  expect(tries()).toBe(1);
+  expect(runtime.agreementMessages()).toEqual([]);
+});
+
+test("the receipt of an earlier agreement holds no work of the present one back", async () => {
+  const { f, runtime, conversation, receipt, tries } = await unreachable();
+  await request(runtime, conversation);
+  const earlier = {
+    ...receipt,
+    message: {
+      ...receipt.message,
+      body: { ...receipt.message.body, activity: "urn:test:earlier-agreement" },
+    },
+  } as OutboundMessage;
+  vi.spyOn(runtime, "owedCommitments").mockReturnValue([earlier]);
+  // The receipt is in its pause, so only the work is tried.
+  tries();
+  await f.adapter.pollApprovals();
+  expect(tries()).toBe(1);
   expect(runtime.agreementMessages()).toEqual([]);
 });
 
