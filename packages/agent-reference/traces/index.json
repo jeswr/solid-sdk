@@ -126,109 +126,6 @@
     "events": 567
   },
   {
-    "file": "mortgage-fee-refusals--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "pay.",
-        "12": "fee-payment-approved.",
-        "13": "provider-receives.",
-        "14": "provider-settles.",
-        "15": "provider-receipt-statement.",
-        "16": "provider-receipt.",
-        "17": "provider-receipt-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 150
-  },
-  {
-    "file": "mortgage-fee-refusals--agreement-expired--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals--agreement-expired",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "agreement-end-passes.",
-        "12": "pay."
-      }
-    },
-    "configuration": "baseline",
-    "events": 85
-  },
-  {
-    "file": "mortgage-fee-refusals--order-repeated--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals--order-repeated",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "pay.",
-        "12": "fee-payment-approved.",
-        "13": "repeat-order."
-      }
-    },
-    "configuration": "baseline",
-    "events": 125
-  },
-  {
-    "file": "mortgage-fee-refusals--receipt-differs--baseline.json",
-    "scenario": {
-      "id": "mortgage-fee-refusals--receipt-differs",
-      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
-      "steps": {
-        "1": "valuation-account-admitted.",
-        "2": "fee-offer.",
-        "3": "fee-offer-arrives.",
-        "4": "fee-accept-approved.",
-        "5": "fee-accept-arrives.",
-        "6": "fee-accept-confirmed.",
-        "7": "fee-invoice.",
-        "8": "fee-invoice-statement.",
-        "9": "fee-invoice-send.",
-        "10": "fee-invoice-arrives.",
-        "11": "pay.",
-        "12": "fee-payment-approved.",
-        "13": "provider-receives.",
-        "14": "provider-settles.",
-        "15": "provider-receipt-statement.",
-        "16": "provider-receipt.",
-        "17": "provider-receipt-arrives."
-      }
-    },
-    "configuration": "baseline",
-    "events": 157
-  },
-  {
     "file": "age-check--baseline.json",
     "scenario": {
       "id": "age-check",
@@ -2679,6 +2576,109 @@
     },
     "configuration": "baseline",
     "events": 13
+  },
+  {
+    "file": "mortgage-fee-refusals--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "provider-receives.",
+        "14": "provider-settles.",
+        "15": "provider-receipt-statement.",
+        "16": "provider-receipt.",
+        "17": "provider-receipt-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 150
+  },
+  {
+    "file": "mortgage-fee-refusals--agreement-expired--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--agreement-expired",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "agreement-end-passes.",
+        "12": "pay."
+      }
+    },
+    "configuration": "baseline",
+    "events": 85
+  },
+  {
+    "file": "mortgage-fee-refusals--order-repeated--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--order-repeated",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "repeat-order."
+      }
+    },
+    "configuration": "baseline",
+    "events": 125
+  },
+  {
+    "file": "mortgage-fee-refusals--receipt-differs--baseline.json",
+    "scenario": {
+      "id": "mortgage-fee-refusals--receipt-differs",
+      "title": "Sam’s agent refuses an expired valuation fee, a repeated order, and a receipt for a different amount: The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
+      "steps": {
+        "1": "valuation-account-admitted.",
+        "2": "fee-offer.",
+        "3": "fee-offer-arrives.",
+        "4": "fee-accept-approved.",
+        "5": "fee-accept-arrives.",
+        "6": "fee-accept-confirmed.",
+        "7": "fee-invoice.",
+        "8": "fee-invoice-statement.",
+        "9": "fee-invoice-send.",
+        "10": "fee-invoice-arrives.",
+        "11": "pay.",
+        "12": "fee-payment-approved.",
+        "13": "provider-receives.",
+        "14": "provider-settles.",
+        "15": "provider-receipt-statement.",
+        "16": "provider-receipt.",
+        "17": "provider-receipt-arrives."
+      }
+    },
+    "configuration": "baseline",
+    "events": 157
   },
   {
     "file": "mortgage-forged-source--baseline.json",
@@ -8468,7 +8468,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 105
+    "events": 106
   },
   {
     "file": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json",
@@ -8916,7 +8916,7 @@
       }
     },
     "configuration": "baseline",
-    "events": 98
+    "events": 99
   },
   {
     "file": "mortgage-stopped--authenticity-data-integrity.json",
@@ -8936,7 +8936,7 @@
       }
     },
     "configuration": "authenticity-data-integrity",
-    "events": 98
+    "events": 99
   },
   {
     "file": "mortgage-task-budget--baseline.json",

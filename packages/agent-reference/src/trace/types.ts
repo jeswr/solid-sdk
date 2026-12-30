@@ -162,6 +162,7 @@ export interface TraceEvent {
     readonly recipient?: string;
     readonly purpose?: string;
     readonly evidence: readonly string[];
+    /** The other terms of the action, without the acceptance, delivery or output that it names. */
     readonly otherParametersDigest?: string;
   };
   readonly effectRelease?: boolean;

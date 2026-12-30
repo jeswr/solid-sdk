@@ -65,7 +65,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:a1ae083b7e14365669dadb9fa6c9ff060e35b85ab2f0ff8d077f884bdc928aaa"
   },
@@ -345,7 +345,7 @@
       "caption": "The propose message goes to Blair’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:704a8cd963b6858913cf4734df790711b64c8a972a7f5456a0612bd21f67cbd3"
+        "sha-256:a0a869922a921bd88ad6ddf1e6772e0383406be0ce2f5694348ad559c4eeb4da"
       ]
     },
     {
@@ -684,6 +684,8 @@
       "kind": "decision",
       "verdict": "ask-principal",
       "outcome": "ask-principal",
+      "messageId": "urn:awp:engine-flat-share-main:alex-agent:0002",
+      "messageDigest": "sha-256:edf58001ea4c7f5d58374e2ec9a4f19c344a932a745b41b515f770250b5beca9",
       "reason": "source-unknown",
       "caption": "The runtime holds the message without showing it to the core.",
       "gateRun": 1,
@@ -699,6 +701,8 @@
       "kind": "ask-principal",
       "reason": "source-unknown",
       "actionDigest": "sha-256:aaa718a08fa972c84bd3d776080c7663bdb6115b5a3894512eb2da43fb0e3123",
+      "messageId": "urn:awp:engine-flat-share-main:alex-agent:0002",
+      "messageDigest": "sha-256:edf58001ea4c7f5d58374e2ec9a4f19c344a932a745b41b515f770250b5beca9",
       "rule": {
         "id": "urn:awp:rule:recipient-trust",
         "text": "The sender's key is in no own list accepted for this purpose."
@@ -994,7 +998,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f7a25ac7936d0ef09bd073cc13f9ffef807d2499cb8b793a3a6ee611124b7c80"
+        "sha-256:aa4f7d4aaef5e9f7f7bd820db93f1175e436b7d84de6c2984861be9bd071569f"
       ]
     },
     {
@@ -1009,7 +1013,7 @@
       "seq": 25,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1050,7 +1054,7 @@
       "seq": 26,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1099,7 +1103,7 @@
       "seq": 27,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1128,7 +1132,7 @@
       "seq": 28,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1157,7 +1161,7 @@
       "seq": 29,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1186,7 +1190,7 @@
       "seq": 30,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1224,7 +1228,7 @@
       "seq": 31,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1243,14 +1247,14 @@
       "caption": "The accept message goes to Alex’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:365a0ac26c757524d8ff16bfe9b496cc7aa3d1612c416699b2b1e9cf71f99978"
+        "sha-256:e1a05d17379b3bb9960e1e0073798fcb7d12a1dff7494643b89e8f0975ac843c"
       ]
     },
     {
       "seq": 32,
       "step": 3,
       "agent": "blair-agent",
-      "actionDigest": "sha-256:8252fb4f9fb155a54a4f4469b406e229e2fb9a83d0fe01ad4b91d557ff8fb7eb",
+      "actionDigest": "sha-256:eae4ad7425b16fcb0899d4a08af968bf77e043bcab87d81624df6d9fe330008f",
       "actionScope": {
         "action": "use",
         "target": "urn:op:flat-share",
@@ -1637,7 +1641,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:192a39676bd727d6e7ec028bddfab31632b1b8dd030a7dfef06b5f11f6b5f246"
+        "sha-256:ecb00cd172d84886737578b3521a5f4c2e01462c44266223d5de0ea6f5ee1a40"
       ]
     },
     {
@@ -1648,7 +1652,7 @@
       "kind": "record",
       "caption": "31 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:5fd263610947e7db241ce448358ace9eefe4cc5bcd1459d2765f9b22b9635418"
+        "sha-256:e1a7111fb9ebec0746a43e9ca6ed8fac355e25928fadf34e5bd902d163429ee4"
       ]
     },
     {
@@ -1659,7 +1663,7 @@
       "kind": "record",
       "caption": "25 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:2e0f3301057cd28b86fe3b00c567fc84efc8b5415b1983e9f75d31ba995c35b6"
+        "sha-256:61cc85c6785133a9166699b08b7ca2ffed4bbecd2c4a776d0c05eb0af4211471"
       ]
     }
   ],

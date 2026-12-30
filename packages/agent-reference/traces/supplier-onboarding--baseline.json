@@ -81,7 +81,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:1e38a5fc0cb46bccc2d01ba837cac6af31fc3b162a37f590544a3bb374b450fe"
   },
@@ -1137,7 +1137,7 @@
       "caption": "The invoke message goes to The buyer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:12d41cc7d10524f595f818f8b21e70c453217ea7d69a7f58f612e763f839561d"
+        "sha-256:b97bd92b6ac8ced1398c61423fe47f7071cc0c612996346b1e41b4eebc3f6ff8"
       ]
     },
     {
@@ -2410,7 +2410,7 @@
       "caption": "The action goes: use the unlabelled resource with The supplier.",
       "gateRun": 1,
       "linked": [
-        "sha-256:602cf5a3f5310fc9a9566ee1488801766fdc8bee2ca4b573a62b5d36ff41cd13"
+        "sha-256:6043905413e879263e9050b9fb44f9b11eda1f5e16129f16b0b5260e086df697"
       ]
     },
     {
@@ -2421,7 +2421,7 @@
       "kind": "record",
       "caption": "44 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:dcd36a932fa663636d7fb9700ee879f88d58ad5a5a85b32db9a00ac5e3516262"
+        "sha-256:900314bfda17bcd4b646e7cb25aa92e27a30777eae228de5e7d0a59ef065913d"
       ]
     }
   ],
