@@ -11,6 +11,7 @@ import {
 } from "@jeswr/site-executor";
 import { type Operation, readSiteModel, SCHEMA, writeSiteModel } from "@jeswr/site-model";
 import { expect, it } from "vitest";
+import { parseForms, signInSignature } from "../src/forms.js";
 import type { RecordedRequest } from "../src/types.js";
 import { type Replayer, verifyOperations } from "../src/verify.js";
 import {
@@ -120,6 +121,9 @@ function fixture() {
     contentType: "application/json",
     ...change,
   });
+  const signInBody =
+    '<form method="post" action="/login_check"><input name="user"><input type="password" name="pw"></form>';
+  const [signInPageForm] = parseForms(signInBody, `${origin}/login`);
   const trace: RecordedRequest[] = [
     // The sign-in page served during the profiler's login, and its form post.
     record(-20, {
@@ -129,8 +133,7 @@ function fixture() {
       resourceType: "document",
       contentType: "text/html",
       cookieNames: [],
-      bodySample:
-        '<form method="post" action="/login_check"><input type="password" name="pw"></form>',
+      bodySample: signInBody,
     }),
     record(-19, {
       phase: "login",
@@ -142,6 +145,7 @@ function fixture() {
       status: 302,
       redirectedTo: `${origin}/`,
       completedAt: -18,
+      ...(signInPageForm ? { signInForm: signInSignature(signInPageForm) } : {}),
     }),
     record(1, { bodySample: JSON.stringify(row("42")) }),
     record(2, {
@@ -1161,6 +1165,28 @@ it("r20 verified login routes need every fetch of the target to be a login docum
   expect(verifiedLoginRoutes([away, probe(1, `${origin}/admin/`, page)], origin, learned)).toEqual(
     [],
   );
+  // Nor when the form that signed in was not kept, or this one says that it does something else.
+  const unkept = signIn.map(({ signInForm: _form, ...r }) => r);
+  expect(
+    verifiedLoginRoutes([...unkept, away, probe(1, `${origin}/admin/`, page)], origin, learned),
+  ).toEqual([]);
+  const resets = loginDocument.body.replace(
+    "<label>",
+    '<input type="hidden" name="op" value="reset"><label>',
+  );
+  const redirected = { status: 302, redirectedTo: `${origin}/login`, bodySample: "" };
+  for (const probes of [
+    [probe(1, `${origin}/admin/`, { ...page, bodySample: resets })],
+    [
+      probe(1, `${origin}/admin/`, redirected),
+      probe(2, `${origin}/login`, {
+        ...page,
+        bodySample: resets,
+        loginRouteHopOf: `${origin}/admin/`,
+      }),
+    ],
+  ])
+    expect(verifiedLoginRoutes(evidence(...probes), origin, learned)).toEqual([]);
   // A second fetch that served something else withdraws it.
   expect(
     verifiedLoginRoutes(

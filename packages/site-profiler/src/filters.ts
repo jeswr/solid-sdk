@@ -4,6 +4,7 @@
 import { htmlControlType } from "@jeswr/site-executor";
 import { attr, descendants, parseHtml } from "./html.js";
 import type { EndpointCandidate } from "./types.js";
+import { isCredentialParam } from "./url-credentials.js";
 import { varName } from "./util.js";
 
 export function addFilterInputs(
@@ -27,6 +28,7 @@ export function addFilterInputs(
       if (
         !name ||
         !/^[\w-]+(?:\[[\w-]+\])*$/.test(name) ||
+        isCredentialParam(name) ||
         !["input", "select"].includes(el.name) ||
         attr(el, "disabled") !== undefined
       )

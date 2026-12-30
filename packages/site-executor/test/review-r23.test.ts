@@ -16,7 +16,12 @@ import {
   refusalEvidence,
   refusalTarget,
 } from "../src/liveness.js";
-import { notFoundSignature } from "../src/response-evidence.js";
+import {
+  jsonFailure,
+  notFoundSignature,
+  reportsSessionEnd,
+  responsePageError,
+} from "../src/response-evidence.js";
 import { secretRedactor } from "../src/secrets.js";
 import { assertSelectionFilters } from "../src/selection.js";
 import { validateWriteResponsePolicy, type WriteResponsePolicy } from "../src/write-response.js";
@@ -24,7 +29,7 @@ import { validateWriteResponsePolicy, type WriteResponsePolicy } from "../src/wr
 const O = "https://shop.test";
 const S = "https://schema.org/";
 const X = "http://www.w3.org/2001/XMLSchema#";
-const FORM = "application/x-www-form-urlencoded";
+const FORM = "application/x-www-form-urlencoded" as const;
 type Fetch = NonNullable<ExecutorOptions["fetch"]>;
 type Csrf = NonNullable<Operation["csrf"]>[number];
 
@@ -196,7 +201,7 @@ describe("the approved session", () => {
     expect(f.writes()).toHaveLength(0);
   });
 
-  it("takes a new preference for no session, also when it is HttpOnly", async () => {
+  it("prepares again when a page set a cookie of any kind", async () => {
     const f = writer(
       { ...post, csrf: [tokenRule()] },
       async (_url, init) =>
@@ -208,14 +213,47 @@ describe("the approved session", () => {
     );
     const result = await f.executor.execute(create);
     expect(result.status, result.error).toBe("done");
-    expect(f.transport).toHaveBeenCalledTimes(2);
+    // The first token belonged to a request with other cookies.
+    expect(f.transport).toHaveBeenCalledTimes(3);
+  });
+
+  it.each<[string, string, Cookie[]]>([
+    ["the same session again", "session=fixture-secret-one; Path=/; Secure", cookies],
+    ["a cookie the model takes a token from", "form=fixture-rotated; Path=/; Secure", cookies],
+    ["a load balancer's cookie", "AWSALB=fixture-rotated; Path=/; Secure", cookies],
+    ["a cookie for another address", "session=fixture-other; Path=/portal; Secure", cookies],
+    [
+      "a renewed cookie for another address",
+      "area=fixture-new; Path=/portal; Secure",
+      [...cookies, cookie("area", "fixture-old", { path: "/portal" })],
+    ],
+  ])("sends the write when preparation only set %s", async (_name, setCookie, jar) => {
+    const gate = createApprovalGate();
+    const f = writer(
+      {
+        ...post,
+        csrf: [
+          tokenRule(),
+          { source: { kind: "cookie", name: "form" }, target: { kind: "header", name: "x-form" } },
+        ],
+      },
+      async (_url, init) =>
+        init?.method === "POST" ? new Response(null, { status: 204 }) : tokenPage(setCookie),
+      [...jar, cookie("form", "fixture-form")],
+      gate,
+    );
+    const first = await f.executor.execute(create);
+    gate.approve(must(first.approval).id);
+    const result = await f.executor.execute(create, { approvalId: must(first.approval).id });
+    expect(result.status, result.error).toBe("done");
+    expect(f.writes()).toHaveLength(1);
   });
 
   it.each([
-    ["the same session again", "session=fixture-secret-one; Path=/; Secure"],
-    ["a request token cookie", "xsrf-token=fixture-rotated; Path=/; Secure"],
-    ["a preference", "theme=dark; Path=/; Secure"],
-  ])("sends the write when preparation only set %s", async (_name, setCookie) => {
+    ["opaque and HttpOnly", "u=fixture-other; Path=/; Secure; HttpOnly"],
+    ["named like a request token", "xsrf-token=fixture-other; Path=/; Secure"],
+    ["named like a preference", "theme=fixture-other; Path=/; Secure"],
+  ])("asks again when preparation added a cookie that is %s", async (_name, setCookie) => {
     const gate = createApprovalGate();
     const f = writer(
       { ...post, csrf: [tokenRule()] },
@@ -226,9 +264,50 @@ describe("the approved session", () => {
     );
     const first = await f.executor.execute(create);
     gate.approve(must(first.approval).id);
-    const result = await f.executor.execute(create, { approvalId: must(first.approval).id });
-    expect(result.status, result.error).toBe("done");
-    expect(f.writes()).toHaveLength(1);
+    const second = await f.executor.execute(create, { approvalId: must(first.approval).id });
+    expect(second.status, second.error).toBe("needs-approval");
+    expect(f.writes()).toHaveLength(0);
+  });
+
+  it("needs a sign-in cookie for a signed-in write, not any cookie", async () => {
+    const run = async (jar: Cookie[], csrf: Csrf[] = []) => {
+      const transport = vi.fn<Fetch>(async () => new Response(null, { status: 204 }));
+      const sessions = new InMemorySessions();
+      sessions.set(O, undefined, { cookies: jar });
+      const result = await createExecutor({
+        model: model([{ ...post, session: "signed-in", csrf }], {
+          login: [{ method: "password", sessionCookies: ["acct"] }],
+        }),
+        sessions,
+        gate: { authorize: async () => ({ kind: "allow" }) },
+        fetch: transport,
+      }).execute(create);
+      return { status: result.status, errorKind: result.errorKind, sent: transport.mock.calls };
+    };
+    const guest = await run([
+      cookie("acct", "first", { path: "/portal" }),
+      cookie("theme", "dark"),
+    ]);
+    expect(guest.errorKind).toBe("no-session");
+    expect(guest.sent).toHaveLength(0);
+    // One cookie may be both the sign-in and the source of the request token.
+    const both = await run(
+      [cookie("acct", "first")],
+      [{ source: { kind: "cookie", name: "acct" }, target: { kind: "form", name: "token" } }],
+    );
+    expect(both.status).toBe("done");
+  });
+
+  it("says so when no sign-in cookie is known", async () => {
+    const f = writer(
+      { ...post, session: "signed-in" },
+      async () => new Response(null, { status: 204 }),
+      [cookie("acct", "first")],
+      { authorize: async () => ({ kind: "allow" }) },
+    );
+    const result = await f.executor.execute(create);
+    expect(result.error).toContain("no cookie is known that signs in");
+    expect(f.writes()).toHaveLength(0);
   });
 
   it("asks again when preparation replaced an account cookie of any name", async () => {
@@ -350,7 +429,7 @@ describe("request token targets", () => {
     ["multipart/form-data", "note\ntitle", "note%0Atitle"],
     ["multipart/form-data", "note\r\ntitle", "note\ntitle"],
     [FORM, "note\ufffdtitle", "note\ud800title"],
-  ])("refuses a token target that names an approved %s field", async (contentType, name, target) => {
+  ] as const)("refuses a token target that names an approved %s field", async (contentType, name, target) => {
     const gate = createApprovalGate();
     const f = writer(
       {
@@ -601,14 +680,15 @@ describe("the session check after a deletion", () => {
     expect(run.listed).toEqual(["session=fixture-secret-one; gate=open", "gate=open"]);
   });
 
-  it("sends the control with the cookies the signed read was sent with", async () => {
+  it("proves nothing when the listing's answer changes the session", async () => {
     // The listing answers any visitor holding the gate cookie, and its answer expires it.
     const run = await deletion((sent) =>
       sent.includes("gate=open")
         ? Response.json(rows, { headers: { "set-cookie": "gate=; Max-Age=0; Path=/" } })
         : toLogin(),
     );
-    expect(run.listed).toEqual(["session=fixture-secret-one; gate=open", "gate=open"]);
+    // Another cookie from here on is another session, so there is no control to send.
+    expect(run.listed).toEqual(["session=fixture-secret-one; gate=open"]);
     expect(run).toMatchObject({ status: "uncertain", committed: 1 });
   });
 
@@ -660,10 +740,10 @@ describe("an update with a separate check", () => {
     ],
     request: { method: "POST", urlTemplate: `${O}/products/update`, contentType: FORM },
   };
-  const run = async (answer: () => Response) => {
+  const run = async (answer: () => Response, more: Operation[] = []) => {
     let saved = false;
     const executor = createExecutor({
-      model: model([update, read]),
+      model: model([update, read, ...more]),
       sessions: new InMemorySessions(),
       gate: { authorize: async () => ({ kind: "allow" }) },
       writeResponses: {
@@ -680,6 +760,7 @@ describe("an update with a separate check", () => {
         },
       },
       fetch: async (_url, init) => {
+        if (String(_url).endsWith("/login")) return html("<h1>Welcome</h1>");
         if (init?.method === "POST") {
           saved = true;
           return answer();
@@ -695,6 +776,21 @@ describe("an update with a separate check", () => {
   it("completes when the check shows the new value", async () => {
     const result = await run(() => Response.json({ success: true }));
     expect(result.outcome?.status, result.error).toBe("completed");
+  });
+  it.each<[string, () => Response]>([
+    ["reports a failure", () => Response.json({ success: false })],
+    [
+      "leads to the sign-in page",
+      () => new Response(null, { status: 302, headers: { location: "/login" } }),
+    ],
+  ])("stays uncertain when the write's answer %s", async (_name, answer) => {
+    const signIn: Operation = {
+      ...post,
+      id: "urn:login",
+      actionType: "https://jeswr.org/ns/site-action#LoginAction",
+      request: { ...post.request, urlTemplate: `${O}/login` },
+    };
+    expect((await run(answer, [signIn])).outcome?.status).toBe("uncertain");
   });
   it("stays uncertain when the write's answer says the session ended", async () => {
     const result = await run(() => Response.json({ sessionExpired: true }));
@@ -888,7 +984,12 @@ function checkout(
     second?: boolean;
     cookies?: Cookie[];
     tokenPage?: () => Response;
+    /** Extra parts of the payment, such as another place for its token. */
+    pay?: Partial<Operation>;
     answer?: (path: string) => Response | undefined;
+    more?: Operation[];
+    /** What is known about the payment's answer. */
+    policy?: WriteResponsePolicy;
   } = {},
 ) {
   const read: Operation = {
@@ -920,6 +1021,7 @@ function checkout(
     inputs: [],
     request: { method: "POST", urlTemplate: `${O}/pay`, contentType: FORM },
     ...(options.tokenPage ? { csrf: [tokenRule()] } : {}),
+    ...options.pay,
   };
   const other: Operation = {
     ...read,
@@ -931,6 +1033,8 @@ function checkout(
   const prepare: Operation = {
     ...pay,
     id: "urn:prepare",
+    actionType: `${S}PayAction`,
+    inputs: [],
     label: "Prepare basket",
     csrf: [],
     effect: "reversible-write",
@@ -962,9 +1066,10 @@ function checkout(
     const sessions = new InMemorySessions();
     if (options.cookies) sessions.set(O, undefined, { cookies: options.cookies });
     const executor = createExecutor({
-      model: model([...reads, pay, prepare], { flows: [flow] }),
+      model: model([...reads, pay, prepare, ...(options.more ?? [])], { flows: [flow] }),
       sessions,
       gate,
+      ...(options.policy ? { writeResponses: { [pay.id]: options.policy } } : {}),
       fetch: transport,
     });
     const first = must((await executor.execute(request)).approval);
@@ -998,23 +1103,79 @@ describe("payment evidence", () => {
     expect(cached.total.error).toContain("cached");
   });
 
-  it("refuses a total that was read in another session", async () => {
-    const page = (setCookie: string) => () =>
-      html('<input name="token" value="fixture-token">', [["set-cookie", setCookie]]);
-    const pay = async (setCookie: string, cookies: Cookie[]) => {
-      const f = checkout({ cookies, tokenPage: page(setCookie) });
-      const run = await f.run(() => Response.json({ items: [order] }));
-      return run.total;
-    };
-    const account = [cookie("acct", "first")];
-    const changed = await pay("acct=second; Path=/; Secure", account);
-    expect(changed.status).toBe("refused");
-    expect(changed.error).toContain("session");
-    expect((await pay("sid=other; Path=/; Secure", account)).status).toBe("refused");
-    for (const harmless of ["acct=first", "xsrf-token=new", "theme=dark"]) {
-      const total = await pay(`${harmless}; Path=/; Secure`, account);
-      expect(total.status, total.error).toBe("needs-approval");
-    }
+  it.each([
+    ["acct=second", 2],
+    ["sid=other", 2],
+    ["theme=dark", 2],
+    ["acct=first", 1],
+    ["AWSALB=new", 1],
+  ])("reads the total in the payment's session before asking: %s", async (set, reads) => {
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () =>
+        html('<input name="token" value="fixture-token">', [
+          ["set-cookie", `${set}; Path=/; Secure`],
+        ]),
+    });
+    let read = 0;
+    const run = await f.run(() =>
+      Response.json({ items: [{ ...order, price: `${20 + ++read}` }] }),
+    );
+    expect(run.total.status, run.total.error).toBe("needs-approval");
+    expect(read).toBe(reads);
+    expect(run.total.approval?.amount).toBe(`${20 + reads}`);
+    f.gate.approve(must(run.total.approval).id);
+  });
+
+  it("refuses to pay when every form changes the session", async () => {
+    let page = 0;
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () =>
+        html('<input name="token" value="fixture-token">', [
+          ["set-cookie", `acct=next-${++page}; Path=/; Secure`],
+        ]),
+    });
+    const { total } = await f.run(() => Response.json({ items: [order] }));
+    expect(total.status).toBe("refused");
+    expect(total.error).toContain("session");
+    expect(page).toBe(2);
+  });
+
+  it("checks each price's session just before it is read again", async () => {
+    const f = checkout({ second: true, cookies: [cookie("acct", "first")] });
+    let set = "";
+    const run = await f.run(
+      () => Response.json({ items: [order] }, { headers: set ? { "set-cookie": set } : {} }),
+      () => Response.json({ items: [order] }),
+    );
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    set = "acct=second; Path=/quote-two; Secure";
+    const before = run.transport.mock.calls.length;
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status).toBe("refused");
+    expect(run.transport.mock.calls.slice(before).map(([url]) => String(url))).toEqual([
+      `${O}/quote`,
+    ]);
+  });
+
+  it("asks once when the total has a new token in its address every time", async () => {
+    let page = 0;
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () => html(`<input name="token" value="fixture-token-${++page}">`),
+      answer: (path) =>
+        path.startsWith("/quote/") ? Response.json({ items: [order] }) : undefined,
+    });
+    f.read.request.urlTemplate = `${O}/quote/{key}`;
+    f.read.csrf = [{ ...tokenRule(), target: { kind: "query", name: "key" } }];
+    const run = await f.run(() => Response.json({}));
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status, paid.error).toBe("done");
+    expect(page).toBe(4);
   });
 
   it.each<[string, Cookie[], string]>([
@@ -1034,9 +1195,19 @@ describe("payment evidence", () => {
       "refused",
     ],
     [
+      "two copies of one session cookie",
+      [cookie("sid", "a"), cookie("sid", "a", { path: "/pay" })],
+      "needs-approval",
+    ],
+    [
       "one session and a preference for one page",
       [cookie("sid", "a"), cookie("seen", "104", { path: "/quote" })],
-      "needs-approval",
+      "refused",
+    ],
+    [
+      "a cookie of any name for the payment alone",
+      [cookie("sid", "a"), cookie("k7", "104", { path: "/pay", httpOnly: true })],
+      "refused",
     ],
   ])("compares the cookies that are sent: %s", async (_name, cookies, status) => {
     const { total } = await checkout({ cookies }).run(() => Response.json({ items: [order] }));
@@ -1074,7 +1245,7 @@ describe("payment evidence", () => {
     expect(run.transport.mock.calls).toHaveLength(calls);
   });
 
-  it("pays when the reads on retry only set a preference", async () => {
+  it("refuses to pay when the reads on retry set a cookie", async () => {
     let set = "";
     const f = checkout({ cookies: [cookie("acct", "first")] });
     const run = await f.run(() =>
@@ -1084,7 +1255,157 @@ describe("payment evidence", () => {
     f.gate.approve(id);
     set = "theme=dark; Path=/; Secure";
     const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status, paid.error).toBe("refused");
+    expect(run.transport.mock.calls.some(([url]) => String(url).endsWith("/pay"))).toBe(false);
+  });
+
+  it("follows no redirect of a total into another session", async () => {
+    let set = "";
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      answer: (path) =>
+        path === "/quote"
+          ? new Response(null, {
+              status: 302,
+              headers: { location: "/quote-b", ...(set ? { "set-cookie": set } : {}) },
+            })
+          : path === "/quote-b"
+            ? Response.json({ items: [order] })
+            : undefined,
+    });
+    const run = await f.run(() => Response.json({}));
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    set = "acct=second; Path=/; Secure";
+    const before = run.transport.mock.calls.length;
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status).toBe("refused");
+    expect(run.transport.mock.calls.slice(before).map(([url]) => String(url))).toEqual([
+      `${O}/quote`,
+    ]);
+  });
+
+  it("refuses a total behind a redirect that starts at an address with a token", async () => {
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () => html('<input name="token" value="fixture-token">'),
+      answer: (path) =>
+        path.startsWith("/quote/")
+          ? new Response(null, { status: 302, headers: { location: "/basket/fixture-token" } })
+          : path.startsWith("/basket/")
+            ? Response.json({ items: [order] })
+            : undefined,
+    });
+    f.read.request.urlTemplate = `${O}/quote/{key}`;
+    f.read.csrf = [{ ...tokenRule(), target: { kind: "query", name: "key" } }];
+    const { total } = await f.run(() => Response.json({}));
+    expect(total.status).toBe("refused");
+    expect(total.error).toContain("redirect");
+  });
+
+  it("does not pay with a cookie that a visitor got after the question", async () => {
+    const check: Operation = {
+      ...item,
+      extraction: {
+        format: "json",
+        itemType: `${S}Order`,
+        idField: `${S}url`,
+        fields: [
+          { property: `${S}url`, path: "/url", datatype: "iri" },
+          { property: `${S}orderNumber`, path: "/id" },
+          { property: `${S}orderStatus`, path: "/state" },
+        ],
+      },
+    };
+    const id = param("id", ["object", "orderNumber"], { default: "104" });
+    let state = "open";
+    const f = checkout({
+      more: [check],
+      pay: {
+        actionType: `${S}UpdateAction`,
+        inputs: [id, param("state", [], { default: "paid" })],
+      },
+      policy: {
+        createdLocationPattern: "/",
+        completionOnly: true,
+        verification: {
+          operation: check.id,
+          bind: { id: { input: "id" } },
+          identityInput: "id",
+          identityPattern: `${O}/products/{id}`,
+          changes: [{ input: "state", property: `${S}orderStatus` }],
+        },
+      },
+      answer: (path) => {
+        if (path === "/pay") state = "paid";
+        return path.startsWith("/products/")
+          ? Response.json(
+              { id: "104", url: `${O}/products/104`, state },
+              { headers: { "set-cookie": "cart=other; Path=/pay; Secure" } },
+            )
+          : undefined;
+      },
+    });
+    f.read.request.urlTemplate = `${O}/quote?state=paid`;
+    const run = await f.run(() => Response.json({ items: [order] }));
+    let result = run.total;
+    expect(result.status, result.error).toBe("needs-approval");
+    for (let i = 0; i < 3 && result.approval; i++) {
+      f.gate.approve(result.approval.id);
+      result = await run.executor.execute(f.request, { approvalId: result.approval.id });
+    }
+    expect(result.status).toBe("refused");
+    expect(run.transport.mock.calls.map(([url]) => String(url))).toContain(`${O}/products/104`);
+    expect(run.transport.mock.calls.some(([url]) => String(url).endsWith("/pay"))).toBe(false);
+  });
+
+  it("does not read the total again when its own address got another cookie", async () => {
+    const f = checkout({ cookies: [cookie("acct", "first")] });
+    const run = await f.run(() => Response.json({ items: [order] }));
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    run.sessions.set(O, undefined, {
+      cookies: [cookie("acct", "first"), cookie("sid", "second", { path: "/quote" })],
+    });
+    const calls = run.transport.mock.calls.length;
+    const paid = await run.executor.execute(f.request, { approvalId: id });
+    expect(paid.status).toBe("refused");
+    expect(paid.error).toContain("session");
+    expect(run.transport.mock.calls).toHaveLength(calls);
+  });
+
+  it("pays when the payment form has a new token every time", async () => {
+    let page = 0;
+    const f = checkout({
+      cookies: [cookie("acct", "first")],
+      tokenPage: () => html(`<input name="token" value="fixture-token-${++page}">`),
+    });
+    const run = await f.run(() => Response.json({ items: [order] }));
+    const { id } = must(run.total.approval);
+    f.gate.approve(id);
+    const paid = await run.executor.execute(f.request, { approvalId: id });
     expect(paid.status, paid.error).toBe("done");
+    const sent = must(run.transport.mock.calls.find(([url]) => String(url).endsWith("/pay")));
+    expect(String(sent[1]?.body)).toBe(`csrf_token=fixture-token-${page}`);
+  });
+
+  it("does not pay when a token in the address brings another cookie", async () => {
+    const f = checkout({
+      cookies: [cookie("acct", "first"), cookie("sid", "second", { path: "/pay/fixture-token" })],
+      tokenPage: () => html('<input name="token" value="fixture-token">'),
+      pay: {
+        request: { method: "POST", urlTemplate: `${O}/pay/{key}`, contentType: FORM },
+        csrf: [{ ...tokenRule(), target: { kind: "query", name: "key" } }],
+      },
+    });
+    const run = await f.run(() => Response.json({ items: [order] }));
+    let result = run.total;
+    for (let i = 0; i < 3 && result.approval; i++) {
+      f.gate.approve(result.approval.id);
+      result = await run.executor.execute(f.request, { approvalId: result.approval.id });
+    }
+    expect(result.status).not.toBe("done");
+    expect(run.transport.mock.calls.some(([url]) => String(url).includes("/pay/"))).toBe(false);
   });
 
   it("reads an empty source again before paying", async () => {
@@ -1230,6 +1551,8 @@ describe("a write without extraction", () => {
       (await writer(post, async () => Response.json(body), [], gate).executor.execute(create))
         .status;
     expect(await run({ success: true, expired: true })).toBe("done");
+    expect(await run({ success: true, expired: true, author: "Example Author" })).toBe("done");
+    expect(await run({ success: true, expired: true, sessions: 3 })).toBe("done");
     expect(await run({ expired: true, loginUrl: "/login" })).toBe("error");
     expect(await run({ expired: true, message: "Please log in" })).toBe("error");
   });
@@ -1281,6 +1604,45 @@ describe("creation evidence", () => {
     expect(existing.outcome?.status).toBe("uncertain");
   });
   it.each([
+    ["shows", "<b>Saved</b><h1>42</h1><p>New lamp</p>", "completed"],
+    [
+      "only holds in a template",
+      "<b>Saved</b><h1>42</h1><template><p>New lamp</p></template>",
+      "uncertain",
+    ],
+    [
+      "reports in a template",
+      "<template><b>Saved</b></template><h1>42</h1><p>New lamp</p>",
+      "uncertain",
+    ],
+  ])("judges a creation by what its page %s", async (_name, body, status) => {
+    const result = await createExecutor({
+      model: model([add]),
+      sessions: new InMemorySessions(),
+      gate: { authorize: async () => ({ kind: "allow" }) },
+      writeResponses: {
+        [add.id]: {
+          createdLocationPattern: "/products/{id}",
+          extraction: {
+            format: "html",
+            itemType: `${S}Product`,
+            fields: [
+              { property: `${S}identifier`, path: "h1" },
+              { property: `${S}name`, path: "p" },
+            ],
+          },
+          inputEvidence: { input: "name", property: `${S}name` },
+          success: { format: "html", selector: "b", value: "Saved" },
+        },
+      },
+      fetch: async (_url, init) =>
+        init?.method === "POST"
+          ? new Response(null, { status: 302, headers: { location: "/products/42" } })
+          : html(body),
+    }).execute(create);
+    expect(result.outcome?.status, result.error).toBe(status);
+  });
+  it.each([
     { input: "sku", property: `${S}identifier` },
     { input: "sku", property: `${S}name` },
   ])("does not accept the submitted identity as success (%j)", async (evidence) => {
@@ -1321,6 +1683,79 @@ it("needs a value that moved to confirm an update", () => {
     false,
   );
   expect(typed("9.0", "10", `${X}decimal`)).toBe(true);
+});
+
+it("does not take another spelling of a constant for a change", () => {
+  const snapshot = (value: string) => ({
+    values: new Map([[`${S}orderQuantity`, [value]]]),
+    collection: false,
+  });
+  const changed = (before: string, after: string, value = "10", datatype?: string) =>
+    effectChangesMatch(
+      { changes: [], constantChanges: [{ property: `${S}orderQuantity`, value }] } as never,
+      snapshot(before),
+      snapshot(after),
+      () => undefined,
+      () => undefined,
+      () => datatype,
+    );
+  expect(changed("10.0", "10")).toBe(false);
+  expect(changed("9", "10")).toBe(true);
+  expect(changed("draft", "published", "published")).toBe(true);
+});
+
+it.each<[string, object, boolean]>([
+  ["beside its words", { notice: { message: "Your session has ended", loginUrl: "/login" } }, true],
+  [
+    "beside the notice",
+    { notice: { message: "Your session has ended" }, loginUrl: "/login" },
+    true,
+  ],
+  ["at the root", { message: "Your session has expired", sign_in_url: "sign-in.php" }, true],
+  ["nowhere", { message: "Your session has expired" }, false],
+  ["nowhere, but a user name", { message: "Your session has expired", login: "example" }, false],
+  ["empty", { message: "Your session has expired", loginUrl: "" }, false],
+])("takes a notice for an ended session by its address to sign in: %s", (_name, answer, ended) => {
+  const body = JSON.stringify(answer);
+  expect(reportsSessionEnd({ body, contentType: "application/json" })).toBe(ended);
+  expect(responsePageError(body, "application/json", false)).toBe(ended);
+  expect(jsonFailure(answer)).toBe(false);
+});
+
+it("takes no evidence from markup that a page never shows", () => {
+  const listing: Extraction = {
+    format: "html",
+    itemPath: "li",
+    itemType: `${S}Product`,
+    fields: [{ property: `${S}name`, path: "span" }],
+  };
+  const signature = (body: string) => livenessSignature(200, "text/html", body, listing);
+  expect(signature("<ul><li><span>Lamp</span></li></ul>")).toBeDefined();
+  expect(signature("<ul><template><li><span>Lamp</span></li></template></ul>")).toBeUndefined();
+  expect(signature("<ul><li><span><template>Lamp</template></span></li></ul>")).toBeUndefined();
+  const missing = (extra: string) =>
+    notFoundSignature(404, "text/html", `<main><h1>Not found</h1>${extra}</main>`);
+  expect(missing("")).toBeDefined();
+  expect(missing("<template><h2>Lamp</h2><p></p></template>")).toEqual(
+    missing("<template></template>"),
+  );
+});
+
+it("leaves the query of an untrusted address out of the observation", async () => {
+  const read = async (link: string) =>
+    (
+      await extract(
+        {
+          format: "json",
+          itemType: `${S}Product`,
+          fields: [{ property: `${S}url`, path: "/url", datatype: "iri", untrusted: true }],
+        },
+        JSON.stringify({ url: link }),
+        { baseUrl: `${O}/items`, redact: (value) => value },
+      )
+    ).turtle;
+  expect(await read(`${O}/files/1?key=fixture-key`)).not.toContain("fixture-key");
+  expect(await read(`${O}/files/1`)).toContain("/files/1");
 });
 
 it("leaves the query of a site's addresses out of the observation", async () => {
@@ -1369,6 +1804,8 @@ it.each([
   "[file](../1#key=fixture-key)",
   "//cdn.shop.test/1?key=fixture-key",
   "download?fixture-key",
+  "https://shop.test/file?'fixture-key'",
+  'Open https://shop.test/file?"fixture-key now',
   "Get download?fixture1key now",
   "sess1on https://shop.test/file?key=prefix%20fixture-key",
 ])("leaves the query of the link in %j out of the observation", async (text) => {
@@ -1388,7 +1825,7 @@ it.each([
 });
 
 it("keeps question marks and hashes in prose", async () => {
-  const text = "Ready?! Is it 3?4 or C# = 5? See part #2.";
+  const text = "Ready? Is it 3 or C# = 5? See part #2. Sure?";
   const out = await extract(
     {
       format: "json",

@@ -12,9 +12,16 @@ it.each([
   ['<div role="alert" aria-invalid="true">Invalid</div>', true],
 ])("r12 records complete-response failure independently of neutral flashes (%s)", async (flash, failed) => {
   const handlers = new Map<string, (event: unknown) => void>();
+  const page = {};
   const context = {
     route: async () => undefined,
-    newPage: async () => ({}),
+    addInitScript: async () => undefined,
+    newPage: async () => page,
+    pages: () => [page],
+    newCDPSession: async () => ({
+      send: async () => ({ targetInfo: { targetId: "page" } }),
+      on: () => undefined,
+    }),
     routeWebSocket: async () => undefined,
     on: (event: string, listener: (value: unknown) => void) => {
       handlers.set(event, listener);
@@ -24,16 +31,17 @@ it.each([
   recorder.phase = "demonstration";
   recorder.demonstration = "delete-example";
   await recorder.attach(context);
+  await context.newPage();
   const request = {
     url: () => "https://shop.test/products",
     method: () => "GET",
     resourceType: () => "document",
+    frame: () => ({ page: () => page }),
     allHeaders: async () => ({}),
     redirectedFrom: () => null,
     postData: () => null,
   } as unknown as Request;
   handlers.get("request")?.(request);
-  await recorder.flush();
   const response = {
     request: () => request,
     status: () => 200,
@@ -42,6 +50,7 @@ it.each([
     body: async () => Buffer.from(`<main>Products</main>${" ".repeat(BODY_LIMIT)}${flash}`),
   } as unknown as Response;
   handlers.get("response")?.(response);
+  handlers.get("requestfinished")?.(request);
   await recorder.flush();
   expect(recorder.trace).toHaveLength(1);
   expect(recorder.trace[0]).toMatchObject({

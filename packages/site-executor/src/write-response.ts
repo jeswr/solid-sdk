@@ -5,7 +5,7 @@
 
 import type { Operation } from "@jeswr/site-model";
 import { type Extraction, responseIdentity, SCHEMA } from "@jeswr/site-model";
-import { attribute, elementText, jsonPointer, parseHtml, selectElement } from "./dom.js";
+import { attribute, jsonPointer, parseHtml } from "./dom.js";
 import { extract } from "./extract.js";
 import {
   AUTHENTICATION_REFUSALS,
@@ -15,6 +15,7 @@ import {
   ROUTED_REFUSALS,
 } from "./liveness.js";
 import { guardUrl } from "./origin.js";
+import { renderedElements, renderedText } from "./rendered.js";
 import {
   createdObjectType,
   landingItemValues,
@@ -346,9 +347,9 @@ export async function verifiedCreatedLocation(
       return undefined;
     }
   } else if (success?.format === "html") {
-    const el = selectElement(success.selector, parseHtml(body));
+    const [el] = renderedElements(success.selector, parseHtml(body));
     if (!el) return undefined;
-    const value = success.attribute ? attribute(el, success.attribute) : elementText(el);
+    const value = success.attribute ? attribute(el, success.attribute) : renderedText(el);
     if (success.value !== undefined && value !== success.value) return undefined;
   }
   const ex = policy.extraction;
@@ -389,7 +390,11 @@ export async function verifiedCreatedLocation(
   if (main?.get(evidence.property)?.length !== 1 || main.get(evidence.property)?.[0] !== submitted)
     return undefined;
   try {
-    const out = await extract(ex, body, { baseUrl: finalUrl.href, redact: (value) => value });
+    const out = await extract(ex, body, {
+      baseUrl: finalUrl.href,
+      redact: (value) => value,
+      rendered: true,
+    });
     const item = out.items[0];
     if (out.truncation.items || out.truncation.values || out.items.length !== 1 || !item)
       return undefined;
@@ -449,7 +454,7 @@ export async function verifiedReadBackItem(
   if (responsePageError(body, extraction.format === "json" ? "application/json" : "text/html"))
     return false;
   try {
-    const out = await extract(extraction, body, { baseUrl, redact });
+    const out = await extract(extraction, body, { baseUrl, redact, rendered: true });
     const item = out.items[0];
     if (out.truncation.items || out.truncation.values || out.items.length !== 1 || !item)
       return false;
@@ -471,7 +476,7 @@ export async function verifiedReadBackItem(
           .map((f) => ({ ...f, untrusted: false })),
       },
       body,
-      { baseUrl, redact },
+      { baseUrl, redact, rendered: true },
     );
     const values = equality.items[0]?.values.get(property);
     return (

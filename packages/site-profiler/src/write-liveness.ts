@@ -21,11 +21,10 @@ import {
   type VerifiedLoginRoute,
 } from "@jeswr/site-executor";
 import { type Operation, SCHEMA, selectionWitnesses } from "@jeswr/site-model";
-import { isCsrfFieldName, parseForms } from "./forms.js";
+import { parseForms, signInSignature } from "./forms.js";
 import { attr, parseHtml, selectAll } from "./html.js";
-import { usernameField } from "./login.js";
 import { matchRequest } from "./templates.js";
-import type { FormInfo, RecordedRequest } from "./types.js";
+import type { RecordedRequest, SignInForm } from "./types.js";
 import { isDangerousLink, sab } from "./util.js";
 import type { Replayer } from "./verify.js";
 import { learnEffectVerification } from "./write-effect.js";
@@ -126,16 +125,6 @@ function routeOf(href: string, origin: string, base?: string): string | undefine
   }
 }
 
-/** Whether a URL is the route's page again: its path and query, with any query added. */
-function samePage(route: string, href: string): boolean {
-  const from = new URL(route);
-  const to = new URL(href);
-  return (
-    from.pathname === to.pathname &&
-    [...from.searchParams].every(([name, value]) => to.searchParams.getAll(name).includes(value))
-  );
-}
-
 /**
  * The learned login operation's targets: the login operation's endpoint and the action target of
  * a sign-in page's password form that the sign-in posted to (each a same-origin origin-plus-path).
@@ -216,98 +205,19 @@ function loginDocumentAnswer(r: RecordedRequest, routes: readonly string[], orig
   );
 }
 
-/** A login document whose every password form posts to one of the learned login targets. */
-function postsToLoginTarget(r: RecordedRequest, targets: readonly string[], origin: string) {
-  const posted = passwordFormTargets(r.bodySample ?? "", r.url, origin);
-  return posted.length > 0 && posted.every((target) => !!target && targets.includes(target));
-}
+/** The forms that the profiler signed in with. */
+const signInForms = (trace: readonly RecordedRequest[]): SignInForm[] =>
+  trace.flatMap((r) => (r.phase === "login" && !r.blocked && r.signInForm ? [r.signInForm] : []));
 
 /**
- * The credential field names of a password form: its username field, its password fields and
- * the hidden fields that fill one of the declared form-key `slots`. Undefined without a username.
- */
-function credentialFields(form: FormInfo, slots: ReadonlySet<string>): string | undefined {
-  const user = usernameField(form);
-  if (!user) return;
-  const names = new Set([
-    user,
-    ...form.fields.filter((f) => f.type === "password").map((f) => f.name),
-    ...form.fields.filter((f) => f.hidden && slots.has(f.name)).map((f) => f.name),
-  ]);
-  return JSON.stringify([...names].sort());
-}
-
-/**
- * The learned login operation's credential field names (owner decision on round 21's decision
- * 2): the username, password and declared form-key fields of each sign-in page's password form
- * that posted to a learned login target. The form-key slots are the login operation's form CSRF
- * targets, or, without a login operation, the sign-in form's hidden anti-forgery fields.
- */
-function learnedCredentialFields(
-  operations: readonly Operation[],
-  trace: readonly RecordedRequest[],
-  origin: string,
-  targets: readonly string[],
-): { fields: Set<string>; slots: Set<string> } {
-  const logins = operations.filter((op) => op.actionType === sab("LoginAction"));
-  const declared = new Set(
-    logins.flatMap((op) =>
-      (op.csrf ?? []).flatMap((rule) => (rule.target.kind === "form" ? [rule.target.name] : [])),
-    ),
-  );
-  const forms = trace
-    .filter(
-      (r) =>
-        r.phase === "login" &&
-        !r.blocked &&
-        r.method === "GET" &&
-        r.status !== undefined &&
-        r.status >= 200 &&
-        r.status < 300 &&
-        /html/i.test(r.contentType ?? "") &&
-        !!r.bodySample &&
-        !r.bodyTruncated &&
-        isLoginDocument(r.bodySample, r.url),
-    )
-    .flatMap((r) => parseForms(r.bodySample ?? "", r.url))
-    .filter((form) => {
-      const target = form.hasPassword ? routeOf(form.action, origin) : undefined;
-      return !!target && targets.includes(target);
-    });
-  const slots = logins.length
-    ? declared
-    : new Set(
-        forms
-          .flatMap((f) => f.fields.filter((x) => x.hidden && isCsrfFieldName(x.name)))
-          .map((x) => x.name),
-      );
-  const fields = new Set<string>();
-  for (const form of forms) {
-    const names = credentialFields(form, slots);
-    if (names) fields.add(names);
-  }
-  // A declared slot the sign-in form lacked still belongs to the learned credential fields.
-  return {
-    fields: new Set(
-      [...fields].map((names) =>
-        JSON.stringify([...new Set([...JSON.parse(names), ...slots])].sort()),
-      ),
-    ),
-    slots,
-  };
-}
-
-/**
- * Whether every password form of a login document served at the redirect target itself is the
- * site's login form: it posts to a learned login target, or (owner decision) it posts to its own
- * URL, its credential field names are exactly the learned login operation's, and every signed-in
- * fetch of that URL redirected away (to another route).
+ * Whether every password form of a page is the form that the profiler signed in with: its method,
+ * field names, what its hidden fields say that it does, and its target. Several forms can share one
+ * address. All of it must match before the signed-in session asks for the page. Without a recorded
+ * form nothing matches.
  */
 function siteLoginForms(
   r: RecordedRequest,
-  targets: readonly string[],
-  learned: { fields: Set<string>; slots: Set<string> },
-  redirectsAway: boolean,
+  signIns: readonly SignInForm[],
   origin: string,
 ): boolean {
   const body = r.bodySample ?? "";
@@ -315,13 +225,18 @@ function siteLoginForms(
   // A password form parseForms could not resolve is never a qualifying form.
   if (!forms.length || forms.length !== passwordFormTargets(body, r.url, origin).length)
     return false;
-  const page = routeOf(r.url, origin);
   return forms.every((form) => {
     const target = routeOf(form.action, origin);
-    if (!target) return false;
-    if (targets.includes(target)) return true;
-    const names = credentialFields(form, learned.slots);
-    return target === page && redirectsAway && !!names && learned.fields.has(names);
+    const { method, fields } = signInSignature(form);
+    return (
+      !!target &&
+      signIns.some(
+        (known) =>
+          known.method === method &&
+          known.fields === fields &&
+          routeOf(known.action, origin) === target,
+      )
+    );
   });
 }
 
@@ -385,7 +300,6 @@ export function verifiedLoginRoutes(
   trace: readonly RecordedRequest[],
   origin: string,
   learned: readonly string[],
-  operations: readonly Operation[] = [],
 ): VerifiedLoginRoute[] {
   const probes = trace.filter(
     (r) =>
@@ -404,11 +318,10 @@ export function verifiedLoginRoutes(
       r.method === "GET" &&
       !r.blocked,
   );
-  const loginTargets = loginPostTargets(operations, trace, origin);
-  const credentials = learnedCredentialFields(operations, trace, origin, loginTargets);
-  // A hop's login document (at an already-learned route) must post to a learned login target.
+  const signIns = signInForms(trace);
+  // A hop's login document (at an already-learned route) must hold the sign-in form too.
   const loginAnswer = (r: RecordedRequest) =>
-    loginDocumentAnswer(r, learned, origin) && postsToLoginTarget(r, loginTargets, origin);
+    loginDocumentAnswer(r, learned, origin) && siteLoginForms(r, signIns, origin);
   const targets = new Map<string, RecordedRequest[]>();
   for (const r of probes) {
     if (r.loginRouteHopOf !== undefined) continue;
@@ -435,18 +348,9 @@ export function verifiedLoginRoutes(
       servedSignedIn(trace, route, learned, origin)
     )
       continue;
-    const redirectsAway = signedIn.every((r) => {
-      if (r.status === undefined || r.status < 300 || r.status >= 400 || !r.redirectedTo)
-        return false;
-      return !!routeOf(r.redirectedTo, origin, r.url) && !samePage(route, r.redirectedTo);
-    });
     let via: string | undefined;
     const ok = fetched.every((r) => {
-      if (
-        loginDocumentAnswer(r, learned, origin) &&
-        siteLoginForms(r, loginTargets, credentials, redirectsAway, origin)
-      )
-        return true;
+      if (loginAnswer(r)) return true;
       if (r.status === undefined || r.status < 300 || r.status >= 400 || !r.redirectedTo)
         return false;
       const hop = exactUrl(r.redirectedTo);
@@ -476,7 +380,7 @@ function livenessLoginRoutes(
   origin: string,
 ): { loginRoutes: string[]; verifiedRoutes: VerifiedLoginRoute[] } {
   const learned = learnedLoginRoutes(operations, trace, origin);
-  const verified = verifiedLoginRoutes(trace, origin, learned, operations);
+  const verified = verifiedLoginRoutes(trace, origin, learned);
   const loginRoutes = [...new Set([...learned, ...verified.map((v) => v.route)])]
     .sort()
     .slice(0, 16);
@@ -795,8 +699,7 @@ export async function probeLivenessReads(
       // fetching it as a credentials-only control (read gate first, no redirect followed except
       // one same-origin hop to an already-learned login route).
       const learned = learnedLoginRoutes(operations, trace, origin);
-      const loginTargets = loginPostTargets(operations, trace, origin);
-      const credentials = learnedCredentialFields(operations, trace, origin, loginTargets);
+      const signIns = signInForms(trace);
       for (const replay of controlReplays(trace, candidate.url)) {
         const target = refusedTo(replay, origin);
         const route = target && routeOf(target, origin, replay.url);
@@ -836,9 +739,7 @@ export async function probeLivenessReads(
           hopsToLogin =
             served.length > 0 &&
             served.every(
-              (r) =>
-                loginDocumentAnswer(r, learned, origin) &&
-                postsToLoginTarget(r, loginTargets, origin),
+              (r) => loginDocumentAnswer(r, learned, origin) && siteLoginForms(r, signIns, origin),
             );
         }
         // Round 21, decision 2: how the signed-in context is served the target. A route the
@@ -852,15 +753,12 @@ export async function probeLivenessReads(
             r.credentialsOnlyControl === true &&
             exactUrl(r.url) === target,
         );
-        // A form for something else, such as a password reset, is not the site's sign-in. Whether
-        // a form that posts to itself is one also depends on the signed-in answer, judged later.
+        // A form for something else, such as a password reset, is not the site's sign-in.
         const loginDocument =
           !!answer &&
           served.length > 0 &&
           served.every(
-            (r) =>
-              loginDocumentAnswer(r, learned, origin) &&
-              siteLoginForms(r, loginTargets, credentials, true, origin),
+            (r) => loginDocumentAnswer(r, learned, origin) && siteLoginForms(r, signIns, origin),
           );
         if (loginDocument || hopsToLogin) {
           const signedIn = authorizer(

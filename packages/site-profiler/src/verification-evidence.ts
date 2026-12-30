@@ -21,7 +21,7 @@ import { isCsrfFieldName, parseForms } from "./forms.js";
 import type { Recorder } from "./recorder.js";
 import { matchRequest } from "./templates.js";
 import type { RecordedRequest } from "./types.js";
-import { isDangerousLink, jsonPointer } from "./util.js";
+import { jsonPointer } from "./util.js";
 
 /** Store bounded field evidence, never the body used to obtain it. */
 export function captureVerificationEvidence(
@@ -186,7 +186,7 @@ export async function fetchVerificationEvidence(
       seen.add(key);
       try {
         const url = guardUrl(sample.url, recorder.siteOrigin);
-        if (isDangerousLink(url.href)) continue;
+        if (recorder.refuses({ method: "GET", url: url.href })) continue;
         if (
           (
             await gate.authorize({

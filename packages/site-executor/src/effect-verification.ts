@@ -1,11 +1,11 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // Runtime evidence for existing resources; flashes never establish an effect.
-import { type Extraction, SCHEMA } from "@jeswr/site-model";
+import { type Extraction, type Parameter, SCHEMA } from "@jeswr/site-model";
 import { jsonPointer } from "./dom.js";
 import { extract } from "./extract.js";
 import { jsonEnvelope, responsePageError } from "./response-evidence.js";
-import { canonicalValue, validateValue } from "./values.js";
+import { canonicalValue, expandIri, validateValue } from "./values.js";
 import { type EffectVerification, readBackIdentityMatches } from "./write-response.js";
 
 export interface EffectSnapshot {
@@ -26,7 +26,7 @@ export async function effectSnapshot(
   const ct = ex.format === "json" ? "application/json" : "text/html";
   if (responsePageError(body, ct, false) || redact(identity) !== identity) return;
   try {
-    const out = await extract(ex, body, { baseUrl: url, redact });
+    const out = await extract(ex, body, { baseUrl: url, redact, rendered: true });
     const item = out.items[0];
     if (!item || out.items.length !== 1 || out.truncation.items || out.truncation.values) return;
     const identityUrls = [
@@ -64,7 +64,7 @@ export async function effectSnapshot(
     const equality = await extract(
       { ...ex, fields: ex.fields.map((field) => ({ ...field, untrusted: false })) },
       body,
-      { baseUrl: url, redact },
+      { baseUrl: url, redact, rendered: true },
     );
     if (equality.truncation.items || equality.truncation.values) return;
     const values = equality.items[0]?.values;
@@ -116,6 +116,8 @@ export function effectChangesMatch(
   after: EffectSnapshot,
   submitted: (input: string) => string | undefined,
   range: (input: string) => string | undefined = () => undefined,
+  /** The datatype of a property as the check reads it. */
+  datatype: (property: string) => string | undefined = () => undefined,
 ): boolean {
   return (
     // A value that was already in place shows nothing about this write: something must move.
@@ -127,15 +129,22 @@ export function effectChangesMatch(
       })),
       ...(declaration.constantChanges ?? []).map((c) => ({
         property: c.property,
-        range: undefined,
-        format: undefined,
+        constant: c.value,
       })),
-    ].some(({ property, range, format }) => {
+    ].some((change) => {
+      const { property } = change;
       const [before, now] = [baseline.values.get(property), after.values.get(property)];
+      const same = (a: string, b: string) =>
+        "constant" in change
+          ? sameConstant(a, b, datatype(property), change.constant)
+          : sameObservedValue(a, b, change.range, change.format);
       return (
-        before?.length !== now?.length ||
-        !!before?.some((value, i) => !sameObservedValue(value, now?.[i] ?? "", range, format))
+        before?.length !== now?.length || !!before?.some((value, i) => !same(value, now?.[i] ?? ""))
       );
+    }) &&
+    (declaration.constantChanges ?? []).every(({ property, value }) => {
+      const values = after.values.get(property);
+      return values?.length === 1 && sameConstant(values[0] ?? "", value, datatype(property));
     }) &&
     declaration.changes.every((change) => {
       const sent = submitted(change.input);
@@ -151,6 +160,41 @@ export function effectChangesMatch(
       );
     })
   );
+}
+
+const NUMERIC =
+  /#(?:decimal|double|float|(?:\w*Integer|integer)|(?:unsigned)?(?:Int|Long|Short|Byte))$/i;
+const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+/** A code such as `010` is text, unless the field is declared as a number. */
+const PLAIN_NUMBER = /^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
+
+/**
+ * Whether two values of a field that takes a fixed value are equal: by the declared datatype, or
+ * as numbers when none is declared and the fixed value is written as one.
+ */
+function sameConstant(a: string, b: string, datatype: string | undefined, fixed = b): boolean {
+  if (a === b) return true;
+  const range = datatype && expandIri(datatype);
+  const float = /#(double|float)$/.exec(range ?? "")?.[1];
+  if (float) {
+    const number = (text: string) => (float === "float" ? Math.fround(+text) : +text);
+    return NUMBER.test(a) && NUMBER.test(b) && number(a) === number(b);
+  }
+  if (range ? !NUMERIC.test(range) : !PLAIN_NUMBER.test(fixed))
+    return !!range && effectValueEquals(b, a, range);
+  if (!NUMBER.test(a) || !NUMBER.test(b)) return false;
+  const decimal: Parameter = {
+    name: "constant",
+    range: "http://www.w3.org/2001/XMLSchema#decimal",
+    path: [],
+    location: "body",
+    required: false,
+  };
+  try {
+    return canonicalValue(decimal, a) === canonicalValue(decimal, b);
+  } catch {
+    return false;
+  }
 }
 
 type ValueFormat = EffectVerification["changes"][number]["format"];

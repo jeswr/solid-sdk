@@ -68,18 +68,37 @@ import { learnWriteResponses } from "./write-responses.js";
 
 const FALLBACK_CHROMIUM = ["/opt/pw-browsers/chromium-1243/chrome-linux64/chrome"];
 
-/** Launch headless Chromium; SAB_CHROMIUM_PATH overrides the executable. */
+// A sandboxed frame in its own process starts before Playwright can stop its requests.
+const ONE_PROCESS = "--disable-site-isolation-trials";
+/** The browsers that were launched with the setting above. */
+const guarded = new WeakSet<Browser>();
+
+/** Launch headless Chromium for profiling; SAB_CHROMIUM_PATH overrides the executable. */
 export async function launchChromium(): Promise<Browser> {
+  const browser = await launch();
+  guarded.add(browser);
+  return browser;
+}
+
+async function launch(): Promise<Browser> {
   const { chromium } = await import("playwright");
   const override = process.env.SAB_CHROMIUM_PATH;
   if (override)
-    return chromium.launch({ headless: true, executablePath: override, args: ["--no-sandbox"] });
+    return chromium.launch({
+      headless: true,
+      executablePath: override,
+      args: ["--no-sandbox", ONE_PROCESS],
+    });
   try {
-    return await chromium.launch({ headless: true });
+    return await chromium.launch({ headless: true, args: [ONE_PROCESS] });
   } catch (err) {
     const fallback = FALLBACK_CHROMIUM.find((p) => existsSync(p));
     if (!fallback) throw err;
-    return chromium.launch({ headless: true, executablePath: fallback, args: ["--no-sandbox"] });
+    return chromium.launch({
+      headless: true,
+      executablePath: fallback,
+      args: ["--no-sandbox", ONE_PROCESS],
+    });
   }
 }
 
@@ -155,6 +174,8 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
   const labeller = options.labeller ?? heuristicLabeller;
   const warnings: string[] = [];
 
+  if (options.browser && !guarded.has(options.browser))
+    throw new Error("Profile with a browser from launchChromium(), or let the profiler launch one");
   const browser = options.browser ?? (await launchChromium());
   const context = await browser.newContext({ serviceWorkers: "block" });
   const cookieSecrets = new Set<string>();
@@ -315,6 +336,12 @@ export async function profileSite(options: ProfileOptions): Promise<ProfileResul
       warnings.push(`guard: blocked ${r.method} ${r.url} during ${r.phase}`);
     for (const redirect of recorder.refusedRedirects)
       warnings.push(`guard: did not follow a redirect to ${redirect}`);
+    if (recorder.popups)
+      warnings.push(
+        `guard: closed ${recorder.popups} ${recorder.popups === 1 ? "page" : "pages"} that the site opened itself; popups are not recorded`,
+      );
+    if (recorder.incomplete)
+      warnings.push("recording is incomplete: some requests were still open when the wait ended");
     if (recorder.otherOrigins.size)
       warnings.push(
         `guard: blocked requests to other sites: ${[...recorder.otherOrigins].sort().join(", ")}`,

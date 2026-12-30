@@ -213,6 +213,70 @@ describe("filter selection approvals", () => {
     } else expect(result.error).toContain("completeness unknown");
   });
   it.each([
+    ["both as asked", "", undefined, undefined, "needs-approval"],
+    ["both redirected", "", "/products-b", "/products-b", "refused"],
+    ["the first redirected", "", "/products-b", undefined, "refused"],
+    ["the next redirected", "", undefined, "/products-c", "refused"],
+    ["another cookie", "sid=other; Path=/products", undefined, undefined, "refused"],
+  ])("compares the answers of both pages: %s", async (_name, set, first, second, status) => {
+    const source = model();
+    const read = required(source.operations[0]);
+    delete read.extraction?.totalPath;
+    for (const name of ["page", "limit"])
+      read.inputs.push({
+        name,
+        ...(name === "page" ? { description: selectionPaginationDescription("page", 1) } : {}),
+        path: [`${sab}${name}`],
+        location: "query",
+        range: "http://www.w3.org/2001/XMLSchema#integer",
+        required: false,
+        default: "1",
+      });
+    const sessions = new InMemorySessions();
+    sessions.set("https://shop.test", undefined, {
+      cookies: [{ name: "acct", value: "first", domain: "shop.test", path: "/" }],
+    });
+    const result = await createExecutor({
+      model: source,
+      gate: createApprovalGate(),
+      sessions,
+      fetch: async (input) => {
+        const url = new URL(String(input));
+        const next = url.searchParams.get("page") === "2";
+        const to = next ? second : first;
+        if (to && url.pathname === "/products")
+          return new Response(null, { status: 302, headers: { location: `${to}${url.search}` } });
+        return Response.json(
+          { items: next ? [] : [row("42")] },
+          { headers: set ? { "set-cookie": set } : {} },
+        );
+      },
+    }).execute(request());
+    expect(result.status, result.error).toBe(status);
+  });
+  it.each([
+    ["{?page,limit}", "needs-approval"],
+    ["{?page}&limit={page}", "refused"],
+  ])("turns only the page between the two requests: %s", async (query, status) => {
+    const source = model();
+    const read = required(source.operations[0]);
+    delete read.extraction?.totalPath;
+    read.request.urlTemplate = `https://shop.test/products${query}&search={search}&excluded=false`;
+    for (const name of ["page", "limit"])
+      read.inputs.push({
+        name,
+        ...(name === "page" ? { description: selectionPaginationDescription("page", 1) } : {}),
+        path: [`${sab}${name}`],
+        location: "query",
+        range: "http://www.w3.org/2001/XMLSchema#integer",
+        required: false,
+        default: "1",
+      });
+    const result = await rig([row("42")], 1, source, []).executor.execute(request());
+    if (status === "refused") expect(result.approval).toBeUndefined();
+    else expect(result.status, result.error).toBe(status);
+  });
+  it.each([
     "status",
     "read-only sort",
     "case",
@@ -454,12 +518,13 @@ describe("filter selection approvals", () => {
     r.gate.approve(a.id);
     expect((await r.executor.execute(request(), { approvalId: a.id })).status).toBe("error");
     expect((await r.sessions.get("https://shop.test"))?.revision).not.toBe(before?.revision);
-    expect(r.calls).toEqual(["GET", "GET", "POST"]);
+    // The first answer starts a session, so the selection is read again in it before the question.
+    expect(r.calls).toEqual(["GET", "GET", "GET", "POST"]);
   });
   it.each([
-    "external vault revision",
-    "resolver credential change",
-  ])("requires new consent after %s", async (change) => {
+    ["external vault revision", "needs-approval"],
+    ["resolver credential change", "refused"],
+  ])("sends nothing on an old consent after %s", async (change, status) => {
     const r = rig();
     r.readCookies("sid=example-session-credential; Path=/; Secure; HttpOnly");
     const a = await approval(r);
@@ -471,10 +536,8 @@ describe("filter selection approvals", () => {
         required(await r.sessions.get("https://shop.test")),
       );
     else r.readCookies("sid=different-session-credential; Path=/; Secure; HttpOnly");
-    expect((await r.executor.execute(request(), { approvalId: a.id })).status).toBe(
-      "needs-approval",
-    );
-    expect(r.calls).toEqual(["GET", "GET"]);
+    expect((await r.executor.execute(request(), { approvalId: a.id })).status).toBe(status);
+    expect(r.calls).toEqual(["GET", "GET", "GET"]);
   });
 });
 

@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import type { Extraction } from "@jeswr/site-model";
 import type { AnyNode, Element } from "domhandler";
-import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
+import { attribute, jsonPointer, parseHtml } from "./dom.js";
 import { isHtmlInputType } from "./html-controls.js";
 import { ancestry, passwordControls, renderedElements, renderedText } from "./rendered.js";
 import {
@@ -514,18 +514,18 @@ export function livenessSignature(
       ];
     } else {
       const doc = parseHtml(body);
-      const roots = extraction.itemPath ? selectElements(extraction.itemPath, doc, ROWS) : [doc];
+      const select = (selector: string, scope: Parameters<typeof renderedElements>[1]) =>
+        renderedElements(selector, scope).slice(0, ROWS);
+      const roots = extraction.itemPath ? select(extraction.itemPath, doc) : [doc];
       const matched = roots.flatMap((root) =>
         extraction.fields.flatMap((field) =>
-          (SELF.has(field.path.trim()) ? [root] : selectElements(field.path, root, ROWS)).filter(
-            (el) => {
-              const value =
-                field.attribute && "attribs" in el
-                  ? attribute(el, field.attribute)
-                  : elementText(el);
-              return value !== undefined && value.trim() !== "";
-            },
-          ),
+          (SELF.has(field.path.trim()) ? [root] : select(field.path, root)).filter((el) => {
+            const value =
+              field.attribute && "attribs" in el
+                ? attribute(el, field.attribute)
+                : renderedText(el);
+            return value !== undefined && value.trim() !== "";
+          }),
         ),
       );
       if (!matched.length) return;

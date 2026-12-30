@@ -236,7 +236,6 @@ describe("Rule W concrete payment coverage", () => {
 
   it.each([
     "header",
-    "query",
     "form",
   ] as const)("W3 allows a unique CSRF token after insertion (%s)", async (kind) => {
     const f = fixture();
@@ -262,9 +261,23 @@ describe("Rule W concrete payment coverage", () => {
     expect(call).toBeDefined();
     if (kind === "header")
       expect(new Headers(call?.[1]?.headers).get("csrf_token")).toBe("secret-value");
-    else if (kind === "query")
-      expect(new URL(String(call?.[0])).searchParams.get("csrf_token")).toBe("secret-value");
     else expect(String(call?.[1]?.body)).toContain("csrf_token=secret-value");
+  });
+
+  it.each([
+    ["query", "csrf_token"],
+    ["form", "checkout_token"],
+    ["form", "token"],
+    ["header", "payment-nonce"],
+  ] as const)("W3 refuses a token that could name a sale (%s %s)", async (kind, name) => {
+    const f = fixture();
+    f.pay.csrf = token(kind, name);
+    f.transport.mockImplementation(async (url) =>
+      Response.json(
+        String(url).endsWith("/token") ? { token: "secret-value" } : { items: [order] },
+      ),
+    );
+    await refuses(f, "could also choose what is paid");
   });
 
   it("W3 refuses CSRF names duplicated in the payment across locations", async () => {
@@ -742,7 +755,7 @@ describe("review r7 — reserved path token coverage", () => {
     "total",
     "both",
     "direct",
-  ])("inventories and exempts decorated path tokens on %s", async (side) => {
+  ])("inventories path tokens and takes them only on the total: %s", async (side) => {
     const f = fixture(side === "direct");
     if (side !== "total") reserve(f.pay, "paymentToken");
     if (side === "total" || side === "both") reserve(f.read, "totalToken");
@@ -766,9 +779,14 @@ describe("review r7 — reserved path token coverage", () => {
     }
     const executor = sessionExecutor(f);
     const approval = await f.start(executor);
+    expect(JSON.stringify(approval)).not.toContain("session-secret-123");
+    if (side !== "total") {
+      expect(approval.status).toBe("refused");
+      expect(approval.error).toContain("could also choose what is paid");
+      return;
+    }
     expect(approval.status, approval.error).toBe("needs-approval");
     expect(approval.approval?.amount).toBe("20");
-    expect(JSON.stringify(approval)).not.toContain("session-secret-123");
     f.gate.approve(approval.approval?.id ?? "");
     const result = await executor.execute(f.request, { approvalId: approval.approval?.id });
     expect(result.status, result.error).toBe("done");
@@ -777,7 +795,6 @@ describe("review r7 — reserved path token coverage", () => {
       new URL(String(url)).pathname.startsWith("/pay"),
     );
     expect(payment).toBeDefined();
-    if (side !== "total") expect(String(payment?.[0])).toContain("/key/session-secret-123");
   });
 
   it.each([
@@ -797,7 +814,7 @@ describe("review r7 — reserved path token coverage", () => {
     const result = await f.start(sessionExecutor(f));
     expect(result.status, result.error).toBe("refused");
     expect(result.error).toMatch(
-      /CSRF target|duplicate wire field|payment sends|basket total sends/,
+      /CSRF target|duplicate wire field|payment sends|basket total sends|could also choose/,
     );
     expect(
       f.transport.mock.calls.some(([url]) => new URL(String(url)).pathname.startsWith("/pay")),

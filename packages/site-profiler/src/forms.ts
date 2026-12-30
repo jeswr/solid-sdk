@@ -3,6 +3,7 @@
 // Step 3: form analysis. Reads every form on a page (method, action, fields, select options, hidden
 // fields) and turns hidden anti-forgery fields and csrf meta tags into CsrfRules. Never submits.
 
+import { createHash } from "node:crypto";
 import { htmlControlType, isHtmlInputType } from "@jeswr/site-executor";
 import type { CsrfRule } from "@jeswr/site-model";
 import {
@@ -15,15 +16,17 @@ import {
   selectAll,
   text,
 } from "./html.js";
-import type { FormField, FormInfo } from "./types.js";
-import { normaliseUrl } from "./util.js";
+import type { FormField, FormInfo, SignInForm } from "./types.js";
+import { nameWords, normaliseUrl } from "./util.js";
 
 const CSRF_NAME =
-  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|nonce|requestverification|form[_-]?key/i;
+  /csrf|xsrf|authenticity|anti-?forgery|_token$|^token$|requestverification|form[_-]?key/i;
 
 export function isCsrfFieldName(name: string): boolean {
   return (
     CSRF_NAME.test(name) ||
+    // As a word: an advertisement can be an `annonce`.
+    nameWords(name).some((word) => /^(?:wp)?nonce$/.test(word)) ||
     CSRF_NAME.test(
       name
         .split(/[[\].]/)
@@ -62,11 +65,25 @@ function labelFor(doc: Document, el: Element): string | undefined {
   return attr(el, "placeholder") ?? attr(el, "aria-label");
 }
 
+/** Whether a control is disabled, by itself or by a fieldset around it. */
+function isDisabled(el: Element): boolean {
+  if (attr(el, "disabled") !== undefined) return true;
+  let inner = el;
+  for (let at = el.parent as Element | null; at?.type === "tag"; at = at.parent as Element | null) {
+    if (at.name === "fieldset" && attr(at, "disabled") !== undefined) {
+      const legend = at.children.find((c) => c.type === "tag" && c.name === "legend");
+      if (legend !== inner) return true;
+    }
+    inner = at;
+  }
+  return false;
+}
+
 function fieldsOf(doc: Document, form: Element): FormField[] {
   const fields: FormField[] = [];
   for (const el of descendants(form)) {
     const name = attr(el, "name");
-    if (!name || attr(el, "disabled") !== undefined) continue;
+    if (!name || isDisabled(el)) continue;
     if (el.name === "input") {
       const type = htmlControlType(el) ?? "text";
       if (["submit", "button", "image", "reset", "file"].includes(type)) continue;
@@ -211,4 +228,23 @@ export function sampleGetUrl(form: FormInfo, word: string): string | undefined {
     else url.searchParams.append(f.name, f.value || word);
   }
   return url.toString();
+}
+
+/**
+ * The signature of a sign-in form. A hidden field counts with its value, such as `op=login`. Only a
+ * form token counts by name, and an empty field or an address, such as the way back, not at all.
+ * A form with another value that changes on every load is never recognised again.
+ */
+export function signInSignature(form: FormInfo): SignInForm {
+  const fields = form.fields.flatMap((f) => {
+    const value = f.value ?? "";
+    if (!f.hidden || isCsrfFieldName(f.name)) return [[f.name]];
+    return !value || /^(?:\/|https?:)/i.test(value) ? [] : [[f.name, value]];
+  });
+  const names = [...new Set(fields.map((field) => JSON.stringify(field)))].sort();
+  return {
+    method: form.method,
+    action: form.action.replace(/#.*$/, ""),
+    fields: createHash("sha256").update(JSON.stringify(names)).digest("hex"),
+  };
 }
