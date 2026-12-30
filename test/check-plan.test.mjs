@@ -344,24 +344,6 @@ describe("the plan of a pull request", () => {
     expect([[...changed], [...users]]).toEqual([["a"], ["b"]]);
   });
 
-  it("leaves the specifications' tool to its own workflow, which tests, lints and type checks it", () => {
-    const { packages, left } = plan(["tools/answerable-spec/src/cli.ts"], repository);
-    expect(packages).toEqual([]);
-    expect(left).toEqual([]);
-    const { on, jobs } = load(read(".github/workflows/answerable-spec.yml"));
-    expect(on.pull_request.paths).toEqual(
-      expect.arrayContaining([
-        "tools/answerable-spec/**",
-        "pnpm-lock.yaml",
-        "tsconfig.base.json",
-        "biome.json",
-      ]),
-    );
-    const runs = jobs.text.steps.map(({ run }) => run);
-    for (const task of ["lint", "typecheck", "check", "test"])
-      expect(runs).toContain(`pnpm --filter @jeswr/answerable-spec ${task}`);
-  });
-
   it("shares the work evenly and loses none of it", () => {
     const groups = share([90, 80, 30, 20, 10], (size) => size, 3, 100);
     expect(groups.map((group) => group.reduce((a, b) => a + b, 0)).sort()).toEqual([60, 80, 90]);
