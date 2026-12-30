@@ -134,7 +134,7 @@ import {
   withinDay,
 } from "./remote";
 import { deliverReport, type Report } from "./report";
-import { findSolidOsChats } from "./solidos";
+import { findSolidOsChats, registerSolidOsChat } from "./solidos";
 import { Typing } from "./typing";
 
 export interface Room {
@@ -162,6 +162,8 @@ export interface Room {
 }
 export interface CreatedRoom extends Room {
   invitations: InvitationDelivery[];
+  /** The room exists but could not be added to the owner's private type index. */
+  registrationFailed?: true;
 }
 /** What this device remembers of a room in another pod, to name it before it is opened again. */
 export interface KnownRoom {
@@ -1557,8 +1559,20 @@ export class ChatClient {
     const room = await this.create(baseSlug, name, members, solidOs);
     if (!solidOs) return this.invited(room, signal);
     this.ownRooms.set(room.url, room);
+    const registered = await registerSolidOsChat(
+      this.sessionFetch,
+      this.storageUrl,
+      this.webId,
+      room.url,
+      this.mode,
+    ).catch(() => false);
     // Give the creator the address to share. The SolidOS pane opens the room subject.
-    return { ...room, members: [...new Set([this.webId, ...members])], invitations: [] };
+    return {
+      ...room,
+      members: [...new Set([this.webId, ...members])],
+      invitations: [],
+      ...(!registered && { registrationFailed: true }),
+    };
   }
   private async create(
     baseSlug: string,

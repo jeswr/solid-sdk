@@ -118,3 +118,100 @@ it("rejects a public class or reserved ACP agent in place of a named person befo
     });
   expect((await pod.fetch(ROOM)).status).toBe(404);
 });
+
+const profile = `${ROOT}profile/card`;
+const prefs = `${ROOT}settings/prefs.ttl`;
+const index = `${ROOT}settings/privateTypeIndex.ttl`;
+const published = `${ROOT}settings/publicTypeIndex.ttl`;
+const types = `@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+<> a solid:TypeIndex, solid:UnlistedDocument.
+<#earlier> solid:forClass <${LONG_CHAT}>; solid:instance <../Old/index.ttl#this>.
+<#other> <https://example.org/annotation> "Don't touch".`;
+async function seeded(target = index, body = types) {
+  const pod = createDemoPod({ root: ROOT });
+  const put = (url: string, data: string) =>
+    pod.fetch(url, { method: "PUT", headers: { "content-type": "text/turtle" }, body: data });
+  await put(
+    profile,
+    `<#me> <${NS.PIM}preferencesFile> <${prefs}>; <${NS.SOLID}publicTypeIndex> <${published}>.`,
+  );
+  await put(prefs, `<${ME}> <${NS.SOLID}privateTypeIndex> <${target}>.`);
+  await put(published, "");
+  await put(target, body);
+  return { pod, put };
+}
+
+it("registers just the new #this in private preferences and preserves untyped links and annotations", async () => {
+  const { pod } = await seeded();
+  const writes: { url: string; method: string; body: unknown }[] = [];
+  const fetch: typeof pod.fetch = async (input, init) => {
+    if (
+      init?.method &&
+      !["GET", "HEAD"].includes(init.method) &&
+      String(input).includes("/settings/")
+    )
+      writes.push({ url: String(input), method: init.method, body: init.body });
+    return pod.fetch(input, init);
+  };
+  const client = new ChatClient(fetch, ROOT, ME, fetch, undefined, false, undefined, "demo");
+  const before = await loadChat(fetch, ROOT, index);
+  const created = await client.createRoom(options);
+  expect(created.registrationFailed).toBeUndefined();
+  expect(writes).toHaveLength(1);
+  expect(writes[0]).toMatchObject({ url: index, method: "PATCH" });
+  expect(String(writes[0]?.body)).not.toContain("earlier");
+  const after = await loadChat(fetch, ROOT, index);
+  for (const quad of before.dataset) expect(after.dataset.has(quad)).toBe(true);
+  expect(after.dataset.size).toBe(before.dataset.size + 3);
+  expect((await client.solidOsChats()).map((room) => room.url)).toEqual([ROOM]);
+});
+
+it("reports a saved room without exposing it through a listed, shared or unverifiable index", async () => {
+  for (const [target, body, mode] of [
+    [published, types, "demo"],
+    [index, types.replace("UnlistedDocument", "ListedDocument"), "demo"],
+    [index, types, "solid"],
+  ] as const) {
+    const { pod } = await seeded(target, body);
+    const client = new ChatClient(
+      pod.fetch,
+      ROOT,
+      ME,
+      pod.fetch,
+      undefined,
+      false,
+      undefined,
+      mode,
+    );
+    const created = await client.createRoom(options);
+    expect(created.registrationFailed).toBe(true);
+    expect((await client.joinedRooms()).map((room) => room.url)).toEqual([ROOM]);
+    expect(await (await pod.fetch(target)).text()).toBe(body);
+  }
+});
+
+it("bootstraps a missing private index without putting the room address on the profile", async () => {
+  const pod = createDemoPod({ root: ROOT });
+  await pod.fetch(profile, {
+    method: "PUT",
+    headers: { "content-type": "text/turtle" },
+    body: '<#me> <http://xmlns.com/foaf/0.1/name> "Alice".',
+  });
+  const fetch: typeof pod.fetch = async (input, init) => {
+    const result = await pod.fetch(input, init);
+    if (init?.method === "HEAD" && String(input) === ROOT)
+      result.headers.set("wac-allow", 'user="read write append control"');
+    return result;
+  };
+  const client = new ChatClient(fetch, ROOT, ME, fetch, undefined, false, undefined, "demo");
+  const created = await client.createRoom(options);
+  expect(created.registrationFailed).toBeUndefined();
+  const card = await loadChat(fetch, ROOT, profile);
+  expect(singleRef(card.dataset, ME, `${NS.PIM}preferencesFile`)).toBe(prefs);
+  expect(card.dataset.size).toBe(2);
+  expect(
+    singleRef((await loadChat(fetch, ROOT, prefs)).dataset, ME, `${NS.SOLID}privateTypeIndex`),
+  ).toBe(index);
+  expect((await client.solidOsChats()).map((room) => room.url)).toEqual([ROOM]);
+  expect((await fetch(published)).status).toBe(404);
+});
