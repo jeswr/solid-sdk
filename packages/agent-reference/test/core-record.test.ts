@@ -199,6 +199,28 @@ describe("a message and the action it carries out", () => {
     for (const problem of expected) expect(found).toContain(problem);
   });
 
+  it("keep a try that was not taken with its own subject", () => {
+    const drafts = [
+      ...sent({ carriesOut }),
+      question("again"),
+      decided("stop", ["again"]),
+      ...allowed(M),
+      entry("result", { result: "not taken" }),
+    ];
+    const found = check(drafts).findings.map(({ problem }) => problem);
+    expect(found).toEqual(expect.arrayContaining(["action-missing", "result-missing"]));
+  });
+
+  it("are two subjects for the gate that takes messages in", () => {
+    const run = { gate: "inbound-gate", id: 1 };
+    const found = check([
+      ...sent({ carriesOut }),
+      question("in", { run }),
+      decided("admit", ["in"], { ...M, run }),
+    ]).findings.map(({ problem }) => problem);
+    expect(found).toEqual(expect.arrayContaining(["run-shared", "question-elsewhere"]));
+  });
+
   it("stay one subject when the same message is sent again", () => {
     expect(problems([...sent({ carriesOut }), ...allowed(M), ...taken(M)])).toEqual([]);
   });

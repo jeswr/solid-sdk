@@ -488,7 +488,7 @@ function carriedActions(record: readonly CoreRecordEntry[]): ReadonlyMap<string,
   const unclear = new Set<string>();
   for (const { kind, subject, carriesOut } of record) {
     const message = subjectKey(subject);
-    // An action taken without a message has only itself.
+    // An entry with one subject has only itself.
     const action = subjectKey(carriesOut) ?? message;
     if (kind !== "action" || !message || !action) continue;
     const other = messages.get(action) ?? message;
@@ -534,7 +534,7 @@ interface About {
   readonly released: Release[];
   readonly results: CoreRecordEntry[];
   /** The outcomes that turned it down and that no result says more about. */
-  turnedDown: number;
+  turnedDown: CoreRecordEntry[];
 }
 interface OwnRun {
   subject?: string;
@@ -626,13 +626,15 @@ export function checkCoreRecord(
     else find(clause, problem, detail, entry);
   };
   const carried = carriedActions(record);
-  const keyOf = ({ subject }: CoreRecordEntry) => {
+  const keyOf = ({ subject, run }: CoreRecordEntry) => {
     const own = subjectKey(subject);
-    return own && (carried.get(own) ?? own);
+    // The join is about sending, so a message that comes in keeps its own subject.
+    if (!own || run?.gate === INBOUND) return own;
+    return carried.get(own) ?? own;
   };
   const subjects = new Map<string, About>();
   const aboutOf = (entry: CoreRecordEntry): About => {
-    const about: About = { evaluations: new Map(), released: [], results: [], turnedDown: 0 };
+    const about: About = { evaluations: new Map(), released: [], results: [], turnedDown: [] };
     const key = keyOf(entry);
     if (key === undefined) return about;
     const known = subjects.get(key) ?? about;
@@ -768,7 +770,7 @@ export function checkCoreRecord(
     }
     const ahead = LETS_THROUGH.has(result);
     const turnsDown = result !== "" && result !== HOLD && !ahead;
-    if (turnsDown) about.turnedDown++;
+    if (turnsDown) about.turnedDown.push(outcome);
     const answer = hold?.reply;
     const denied = answer !== undefined && answer.result !== "approve";
     const closed =
@@ -964,9 +966,15 @@ export function checkCoreRecord(
         missing("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
     } else if (entry.result === NOT_TAKEN) {
-      const free = released.find((own) => !own.action && !own.notTaken);
+      // Its exact subject comes before the one that only the join connects.
+      const exact = (other: CoreRecordEntry) =>
+        subjectKey(other.subject) === subjectKey(entry.subject);
+      const open = released.filter((own) => !own.action && !own.notTaken);
+      const { turnedDown } = about;
+      const stopped = turnedDown.findIndex(exact);
+      const free = open.find(({ go }) => exact(go)) ?? (stopped < 0 ? open[0] : undefined);
       if (free) free.notTaken = true;
-      else if (about.turnedDown) about.turnedDown--;
+      else if (turnedDown.length) turnedDown.splice(Math.max(stopped, 0), 1);
       else predecessor("CORE-R-1", "result-unmatched", nameOf(entry), entry);
     } else {
       // One that names no whole subject has no other place to be reported.

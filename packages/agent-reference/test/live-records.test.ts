@@ -65,7 +65,7 @@ describe("the records that live runs write", () => {
     }
   });
 
-  it("joins each message to the action it carries out", () => {
+  it("leaves only these messages apart from the action they carry out", () => {
     const count = ({ report }: Kept) =>
       report.findings.filter(({ problem }) => NOT_JOINED.has(problem)).length;
     const missing = [...kept].map(([key, own]) => [key, count(own)]).filter(([, n]) => n);
