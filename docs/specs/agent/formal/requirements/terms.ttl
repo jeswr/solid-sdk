@@ -1,0 +1,55 @@
+# AUTHORED-BY Claude Opus 5.6
+# Terms for the tables of ../../50-requirements.md. The shared ones are in ../terms.ttl. DRAFT, NOT
+# PUBLISHED: each may be renamed or removed until a maintainer decides to publish it (MW-1).
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix vs: <http://www.w3.org/2003/06/sw-vocab-status/ns#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ans:RiskClaim a owl:Class ; vs:term_status "unstable" ; rdfs:label "Risk claim" ;
+    rdfs:comment "One thing that the specifications say about a risk of a published list. ans:reliesOnClause names the clauses that carry it." .
+ans:AddedRequirement a owl:Class ; vs:term_status "unstable" ; rdfs:label "Added requirement" ;
+    rdfs:comment "Something that the first draft of the design left open, with the clauses that now state it." .
+ans:RecordedEvent a owl:Class ; vs:term_status "unstable" ; rdfs:label "Recorded event" ;
+    rdfs:comment "One event of a recorded run. What it states has to be what the recording holds at that number." .
+ans:EvidenceStatus a owl:Class ; vs:term_status "unstable" ; rdfs:label "Evidence status" ;
+    rdfs:comment "How much of a claim the recorded runs show." .
+
+ans:Shown a ans:EvidenceStatus ; vs:term_status "unstable" ; rdfs:label "Shown" ;
+    rdfs:comment "A committed trace holds an event that demonstrates the claim." .
+ans:PartlyShown a ans:EvidenceStatus ; vs:term_status "unstable" ; rdfs:label "Partly" ;
+    rdfs:comment "A committed trace holds an event for part of the claim." .
+ans:ByDesign a ans:EvidenceStatus ; vs:term_status "unstable" ; rdfs:label "By design" ;
+    rdfs:comment "The claim is specified, and no committed trace holds an event for it." .
+
+ans:answersRisk a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Answers risk" ;
+    rdfs:comment "The entry of a published list that the claim is about." ;
+    rdfs:domain ans:RiskClaim .
+ans:evidenceStatus a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Evidence status" ;
+    rdfs:comment "How much of the claim the recorded runs show, as the document judges it." ;
+    rdfs:domain ans:RiskClaim ; rdfs:range ans:EvidenceStatus .
+ans:evidenceEvent a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Evidence event" ;
+    rdfs:comment "An event that the document cites beside the claim. Some are cited to say what they do not show, so this link alone does not say that the event shows the claim." ;
+    rdfs:domain ans:RiskClaim ; rdfs:range ans:RecordedEvent .
+ans:traceFile a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Trace file" ;
+    rdfs:comment "The name of a committed trace in packages/agent-reference/traces, without its extension. On a claim it names a whole run that the document cites." ;
+    rdfs:range xsd:string .
+ans:eventNumber a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event number" ;
+    rdfs:comment "The number (seq) of the event in its trace." ;
+    rdfs:domain ans:RecordedEvent ; rdfs:range xsd:integer .
+ans:eventKind a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event kind" ;
+    rdfs:comment "The kind of the event, as the trace names it." ;
+    rdfs:domain ans:RecordedEvent ; rdfs:range xsd:string .
+ans:eventCheck a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event check" ;
+    rdfs:comment "The check that gave the verdict." ; rdfs:domain ans:RecordedEvent .
+ans:eventVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event verdict" ;
+    rdfs:comment "The verdict of a check." ; rdfs:domain ans:RecordedEvent .
+ans:eventReason a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event reason" ;
+    rdfs:comment "The reason code of a check or a decision." ; rdfs:domain ans:RecordedEvent .
+ans:eventOutcome a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Event outcome" ;
+    rdfs:comment "The outcome of a decision." ; rdfs:domain ans:RecordedEvent .
+ans:sameActionAs a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Same action as" ;
+    rdfs:comment "Another event of the same trace that has to carry the same action digest." ;
+    rdfs:domain ans:RecordedEvent ; rdfs:range ans:RecordedEvent .
