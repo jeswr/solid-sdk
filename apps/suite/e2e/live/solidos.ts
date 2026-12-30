@@ -7,9 +7,19 @@ import { completeLogIn, expect, type Person } from "./people";
 const browse = `${SOLIDOS_ORIGIN}/browse.html`;
 
 // mashlib/src/globals.ts exposes solid-logic's public session. Never copy credentials out.
+type NamedNode = { uri: string };
+type Instance = { instance: NamedNode; scope: { label: string; index: NamedNode } };
 type SolidOSWindow = typeof window & {
   panes: { runDataBrowser: (uri: string) => void };
-  SolidLogic: { authSession: { info: { webId: string }; authFetch: typeof fetch } };
+  SolidLogic: {
+    store: { sym: (uri: string) => NamedNode };
+    authSession: { info: { webId: string }; authFetch: typeof fetch };
+    solidLogicSingleton: {
+      typeIndex: {
+        getScopedAppInstances: (kind: NamedNode, user: NamedNode) => Promise<Instance[]>;
+      };
+    };
+  };
 };
 
 /** Start with a fresh context so the server asks who is signing in. */
@@ -80,6 +90,31 @@ export async function makeInSolidOS(
     address,
   );
   return { address, pane };
+}
+
+/** The panes offer this control in Sharing or Settings. Never select the public row. */
+export async function registerPrivately(page: Page) {
+  const row = (name: RegExp) => page.getByRole("row", { name }).getByRole("button");
+  const link = row(/^private link to this/);
+  await expect(link).toHaveText("");
+  await link.click();
+  await expect(link).toHaveText("✓");
+  await expect(row(/^public link to this/)).toHaveText("");
+}
+
+/** Ask SolidOS to follow the WebID, preferences and indexes, as its own panes do. */
+export function findInSolidOS(page: Page, classIri: string) {
+  return page.evaluate(async (iri) => {
+    const { SolidLogic } = window as SolidOSWindow;
+    const { typeIndex } = SolidLogic.solidLogicSingleton;
+    const user = SolidLogic.store.sym(SolidLogic.authSession.info.webId);
+    const found = await typeIndex.getScopedAppInstances(SolidLogic.store.sym(iri), user);
+    return found.map(({ instance, scope }) => ({
+      address: instance.uri,
+      scope: scope.label,
+      index: scope.index.uri,
+    }));
+  }, classIri);
 }
 
 /** Read what reached the pod, independently of the page's cache and its optimistic changes. */
