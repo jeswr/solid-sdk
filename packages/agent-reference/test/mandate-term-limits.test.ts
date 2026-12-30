@@ -991,6 +991,36 @@ describe("a mandate's limits on the terms of an offer", () => {
     expect(run.limitStops()).toHaveLength(stops);
   });
 
+  it.each([
+    ["GBP", "missing-context (purpose)", "missing-context"],
+    ["GBP", "unsupported-term (purpose)", "unsupported-term"],
+    ["GBP", "undecided", "indeterminate-policy"],
+    ["percent", "missing-context (purpose)", "limit-exceeded"],
+  ])("records the exact policy reason unless a limit is exceeded (rate in %s, %s)", async (unit, policy, reason) => {
+    const run = await offer(TERMS, { approval: true });
+    const { runtime } = run.sam;
+    const digest = run.pending()[0]?.actionDigest as string;
+    const narrow = await run.tighter(undefined, { max: 4.5, unit });
+    expect(await runtime.reloadMandate(narrow)).toMatchObject({ ok: true });
+    const decide = runtime["actionDecision"].bind(runtime);
+    vi.spyOn(
+      runtime as unknown as { actionDecision: typeof decide },
+      "actionDecision",
+    ).mockImplementation((...args) => {
+      const { decision, ...rest } = decide(...args);
+      return { ...rest, decision: { ...decision, outcome: "indeterminate", reason: policy } };
+    });
+    const from = run.sam.ledger.entries().length;
+    const ended = await runtime.submitApproval(
+      await run.cast.approval(SAM.name, digest, run.conversation),
+    );
+    expect(ended.outbound.map(({ kind }) => kind)).not.toContain("accept");
+    const stops = rowsOf(run, from).filter(
+      (r) => r.type === "gate-check" && r.check === "mandate" && r.actionDigest === digest,
+    );
+    expect(stops.map((r) => r.reason)).toEqual([reason]);
+  });
+
   it("changes nothing for a mandate that sets no limits", async () => {
     const over = { ...TERMS, rate: { value: 6.1, unit: "percent" } };
     const run = await offer(over, { limits: null });

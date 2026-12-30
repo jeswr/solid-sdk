@@ -2671,20 +2671,21 @@ export class OutboundGate {
       }
     }
     // 1. Mandate. A limit on the offer's terms says more than that no rule allows the action, but
-    // less than that the mandate itself has ended or could not be looked up.
+    // less than that the mandate itself has ended or could not be looked up. A term that can't be
+    // read decides nothing, so it leaves a denial and the policy's exact reason in place (UC-4a).
     const refused = decision.outcome === "deny" || decision.outcome === "indeterminate";
-    const general = [
-      "not-authorised",
-      "indeterminate-policy",
-      "missing-context",
-      "unsupported-term",
-    ].includes(mandateReason(decision));
+    const own = mandateReason(decision);
     const overTerm =
-      this.accepted &&
-      !status &&
-      (!refused || general) &&
-      this.acceptedTermFailure(this.accepted.operation, this.accepted.termsDigest);
-    if (overTerm) {
+      this.accepted && !status
+        ? this.acceptedTermFailure(this.accepted.operation, this.accepted.termsDigest)
+        : undefined;
+    if (
+      overTerm &&
+      (!refused ||
+        own === "indeterminate-policy" ||
+        (overTerm.reason === "limit-exceeded" &&
+          ["not-authorised", "missing-context", "unsupported-term"].includes(own)))
+    ) {
       this.stopOverTerm(verdicts, subject, overTerm);
       return {
         outcome: "stop",
