@@ -9960,6 +9960,9 @@ export class AgentRuntime {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
+      "settlesAgreement",
+      "admittedAnswer",
+      "conversationsWithoutReceipt",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
     const steps = new Set<PropertyKey>([
@@ -18841,6 +18844,32 @@ export class AgentRuntime {
         return [];
       const out = this.outboundFromEntry(entry);
       return this.repeatedCommitment(out.message) ? [out] : [];
+    });
+  }
+
+  /** Whether this message to send is the receipt that settles an agreement, also when it went before. */
+  settlesAgreement(id: Iri): boolean {
+    const entry = this.state.outbox[id];
+    return (
+      entry?.kind === "receipt" && this.repeatedCommitment(this.outboundFromEntry(entry).message)
+    );
+  }
+
+  /** Whether this message came in and was admitted as the final answer to an own acceptance. */
+  admittedAnswer(id: Iri): boolean {
+    return !!this.state.recordMessages[id]?.acceptanceReceipt;
+  }
+
+  /**
+   * The conversations whose present agreement was accepted by the peer, while this side's signed
+   * receipt is not made yet ({@link waitingAnswers}).
+   */
+  conversationsWithoutReceipt(): Iri[] {
+    const waiting = new Set(this.waitingAnswers());
+    if (waiting.size === 0) return [];
+    return Object.values(this.state.conversations).flatMap(({ id, agreement }) => {
+      const acceptance = agreement && this.state.agreements[agreement]?.acceptance;
+      return acceptance && waiting.has(acceptance) ? [id] : [];
     });
   }
 

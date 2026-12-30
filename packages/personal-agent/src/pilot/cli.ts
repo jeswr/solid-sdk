@@ -25,6 +25,7 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { AgreementRetries, afterReceipts } from "@jeswr/agent-reference/runtime/agreement-retries";
+import { profileVersion } from "@jeswr/agent-reference/suites/registry";
 import type { JWK } from "jose";
 import { AVAILABILITY_FILE, readAvailabilityOverlay } from "./availability.js";
 import { rawFromGmailMessage } from "./bindings/email.js";
@@ -153,6 +154,9 @@ Operation (writes reviewed outbound files to --out; sends nothing):
                                               sign (owner key) and submit in one local process
   reconcile --name N --out DIR                (alias: recover) settle uncertain effects,
                                               re-emit outbound items not yet handed off
+  confirm-delivered --name N --id ID --out DIR
+                                              the carrier delivered this receipt; writes the work
+                                              that waited for it (agreement rules 0.2)
   revoke-mandate --name N                     persisted; survives restart
   status    --name N
   verify-ledger --name N
@@ -198,6 +202,9 @@ function need(o: Opts, key: string): string {
   if (!v) throw new Error(`missing --${key}`);
   return v;
 }
+
+/** The versions of `signed-offer-acceptance` that the engine has. */
+const AGREEMENT_RULES: ReadonlySet<string | undefined> = new Set(["0.1", "0.2"]);
 
 function defaultCalendar(timeZone: string): CalendarData {
   return {
@@ -302,6 +309,10 @@ export async function openAgent(
     gates?: Pick<NonNullable<AgentRuntimeOptions["gates"]>, "configuration" | "configurations">;
   } = {},
 ): Promise<OpenAgent> {
+  const { configuration, configurations } = options.gates ?? {};
+  for (const own of [configuration, ...Object.values(configurations ?? {})])
+    if (own && !AGREEMENT_RULES.has(profileVersion(own, "commitments")))
+      throw new Error("the configuration names an unknown version of the agreement rules");
   const stored = await readAgent(root, name);
   const identity = stored.identity as typeof stored.identity & {
     timeZone?: string;
@@ -540,8 +551,13 @@ async function writeAndHandOff(
 ): Promise<string[]> {
   const files = writeOutbound(outDir, items);
   if (items.length === 0) return files;
-  await a.rt.markHandedOff(items.filter((i) => i.status !== "blocked").map((i) => i.id));
-  // An acceptance stays open until its final answer comes, and is written again after a pause.
+  // The work after a receipt needs that receipt first, and a written file does not show that it
+  // arrived. So such a receipt stays open until the supervisor confirms it.
+  await a.rt.markHandedOff(
+    items.filter((i) => i.status !== "blocked" && !a.rt.settlesAgreement(i.id)).map((i) => i.id),
+  );
+  // What stays open is written again after a pause: an acceptance until its final answer comes,
+  // and the receipt for one until it is confirmed.
   for (const { id } of items) a.retries.attempted(id);
   a.retries.prune();
   return files;
@@ -560,6 +576,37 @@ export async function writeReleased(
   await a.retries.release();
   const ready = afterReceipts(a.rt, a.retries.sendable(a.rt.undeliveredOutbound()));
   return writePending(a, outDir, ready, now);
+}
+
+/** The carrier delivered this receipt, so the work that follows it can go. */
+export async function confirmDelivered(a: OpenAgent, id: string): Promise<void> {
+  if (!a.rt.settlesAgreement(id)) throw new Error("no receipt with this id waits for delivery");
+  await a.rt.markHandedOff([id]);
+  a.retries.prune();
+}
+
+/** Take the review files that the supervisor moved to `delivered/`, one for each receipt. */
+export async function takeConfirmations(
+  a: OpenAgent,
+  spool: string,
+  refused: (file: string, error: string) => void,
+): Promise<void> {
+  const from = join(spool, "delivered");
+  const files = readdirSync(from).filter((file) => file.endsWith(".review.json"));
+  for (const file of files.sort().slice(0, 50)) {
+    const path = join(from, file);
+    let to = "rejected";
+    try {
+      if (statSync(path).size > 1024 * 1024) throw new Error("confirmation too large");
+      const { id } = JSON.parse(readFileSync(path, "utf8")) as { id?: unknown };
+      if (typeof id !== "string") throw new Error("the confirmation names no message");
+      await confirmDelivered(a, id);
+      to = "done";
+    } catch (error) {
+      refused(file, (error as Error).message);
+    }
+    renameSync(path, join(spool, to, file));
+  }
 }
 
 /** Finish interrupted work and re-emit anything never handed off (crash recovery). */
@@ -1438,6 +1485,17 @@ async function runCommand(
       }
       return 0;
     }
+    case "confirm-delivered": {
+      const a = await openAgent(root, need(o, "name"), now);
+      try {
+        await confirmDelivered(a, need(o, "id"));
+        const files = await writeReleased(a, need(o, "out"), now);
+        print({ confirmed: need(o, "id"), files, notice: NOT_SENT_NOTICE });
+        return 0;
+      } finally {
+        a.close();
+      }
+    }
     case "configure-service": {
       // Local, reviewed operator configuration: the ONLY place a service endpoint comes from.
       const stored = await readAgent(root, need(o, "name"));
@@ -1613,7 +1671,7 @@ async function serve(
   io: { stdout: (s: string) => void },
   strictParity: boolean,
 ): Promise<number> {
-  for (const sub of ["in", "out", "done", "rejected"])
+  for (const sub of ["in", "out", "delivered", "done", "rejected"])
     mkdirSync(join(spool, sub), { recursive: true });
   const a = await openAgent(root, name, now);
   let stopping = false;
@@ -1677,6 +1735,9 @@ async function serve(
         if (stopping) break;
       }
       try {
+        await takeConfirmations(a, spool, (file, error) =>
+          io.stdout(`${JSON.stringify({ file, error })}\n`),
+        );
         const released = await writeReleased(a, join(spool, "out", `released-${Date.now()}`), now);
         if (released.length > 0) io.stdout(`${JSON.stringify({ released: released.length })}\n`);
       } catch (error) {

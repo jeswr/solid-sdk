@@ -4,7 +4,15 @@
  * kept by the engine, shown as waiting, and offered to the carriers once the agreement is in
  * effect. An acceptance is offered again after a pause, until its final answer comes.
  */
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_ED25519 } from "@jeswr/agent-reference/profile/configurations";
@@ -14,7 +22,7 @@ import type { HandlerContext, OperationHandler } from "@jeswr/agent-reference/ru
 import { Cast, craftSigned, mandateOf } from "@jeswr/agent-reference/scenarios/common";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import { afterEach, expect, it, vi } from "vitest";
-import { main, openAgent, writeReleased } from "./cli.js";
+import { confirmDelivered, main, openAgent, takeConfirmations, writeReleased } from "./cli.js";
 import { AgentHost } from "./host.js";
 
 const operation = { id: "urn:op:fictional-quote", version: "0.1" };
@@ -359,8 +367,62 @@ it("gives work to a carrier only when the receipt that it follows has gone", asy
   expect(readdirSync(early).filter((name) => name.endsWith(".envelope.json"))).toEqual([
     expect.stringContaining("-receipt-"),
   ]);
+  // A written file does not show that the receipt arrived.
+  expect(await listed()).toEqual(["receipt"]);
+  const late = join(f.root, "late");
+  await writeReleased(f.agent, late, f.now);
+  expect(existsSync(late)).toBe(false);
+  await confirmDelivered(f.agent, receipt.id);
   expect(await listed()).toEqual(["invoke"]);
   expect((await f.host.prepare(work.outbound)).map(({ kind }) => kind)).toEqual(["invoke"]);
+});
+
+it("takes the confirmation of a receipt from the spool, and nothing else", async () => {
+  const f = await fixture();
+  const { offer, accepted } = await f.propose();
+  await f.deliver(accepted.wire);
+  await f.step(offer.conversation);
+  for (const name of ["delivered", "done", "rejected"]) mkdirSync(join(f.root, name));
+  const out = join(f.root, "out");
+  await writeReleased(f.agent, out, f.now);
+  const review = required(readdirSync(out).find((name) => name.endsWith(".review.json")));
+  const delivered = join(f.root, "delivered");
+  const step = required(f.host.undelivered().find(({ kind }) => kind === "invoke"));
+  writeFileSync(join(delivered, "a.review.json"), JSON.stringify({ id: step.id }));
+  writeFileSync(join(delivered, "b.review.json"), "no JSON");
+  renameSync(join(out, review), join(delivered, `c-${review}`));
+  const refused = vi.fn();
+  await takeConfirmations(f.agent, f.root, refused);
+  expect(refused.mock.calls.map(([file]) => file)).toEqual(["a.review.json", "b.review.json"]);
+  expect(readdirSync(join(f.root, "done"))).toEqual([`c-${review}`]);
+  expect(readdirSync(join(f.root, "rejected"))).toHaveLength(2);
+  expect(kinds(f.host)).toEqual(["invoke"]);
+  const work = join(f.root, "work");
+  await writeReleased(f.agent, work, f.now);
+  expect(readdirSync(work).some((name) => name.includes("-invoke-"))).toBe(true);
+});
+
+it("keeps work back while the receipt that it follows could not be made", async () => {
+  const f = await fixture();
+  const { offer, accepted } = await f.propose();
+  const seal = vi.spyOn(f.rt["outbound"], "seal").mockImplementationOnce(() => {
+    throw new Error("signing store down");
+  });
+  await f.rt.receive(accepted.wire);
+  seal.mockRestore();
+  expect(f.rt.waitingAnswers()).toEqual([accepted.id]);
+  await f.step(offer.conversation);
+  const { retries } = f.agent;
+  const sendable = () => retries.sendable(f.host.undelivered()).map(({ kind }) => kind);
+  expect(kinds(f.host)).toEqual(["invoke"]);
+  expect(sendable()).toEqual([]);
+  expect(retries.nextDue()).toBeUndefined();
+  await f.host.call(() => f.host.advance());
+  expect(sendable()).toEqual(expect.arrayContaining(["receipt", "invoke"]));
+  expect(retries.nextDue()).toBeUndefined();
+  const receipt = required(f.host.undelivered().find(({ kind }) => kind === "receipt"));
+  await f.host.call(() => f.host.ack([receipt.id]));
+  expect(retries.nextDue()?.kind).toBe("invoke");
 });
 
 it("announces an answer again after a failed send, although the engine no longer lists it", async () => {

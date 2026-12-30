@@ -349,8 +349,14 @@ class EnvelopeCarrier implements AgentExecutor {
         return r;
       });
       const step = report.step;
+      // The peer sends its work once it knows that this side has admitted the receipt, so the
+      // repeat of an admitted one says that it was accepted. A plain `duplicate` leaves it open.
+      const admitted =
+        step?.disposition === "duplicate" &&
+        !!step.messageId &&
+        this.host.agent.rt.admittedAnswer(step.messageId);
       return reply({
-        disposition: step?.disposition ?? "rejected",
+        disposition: admitted ? "accepted" : (step?.disposition ?? "rejected"),
         ...(step?.reason
           ? { reason: step.reason }
           : report.input?.bindingOutcome && report.input.bindingOutcome !== "ok"
@@ -891,10 +897,7 @@ export class A2aDispatcher {
       let outcome: SendOutcome | undefined;
       let result: TransmitResult;
       // A receipt that the peer did not admit has not settled the agreement there.
-      const settles =
-        m.kind === "receipt" &&
-        rt.holdsForAgreement &&
-        rt.owedCommitments().some(({ id }) => id === m.id);
+      const settles = rt.settlesAgreement(m.id);
       try {
         result = await rt.transmit(
           {
@@ -912,12 +915,7 @@ export class A2aDispatcher {
                 fetch: this.baseFetch,
                 lastCheck,
               });
-              if (
-                settles &&
-                outcome.kind === "processed" &&
-                outcome.ack.disposition !== "accepted" &&
-                outcome.ack.disposition !== "duplicate"
-              )
+              if (settles && outcome.kind === "processed" && outcome.ack.disposition !== "accepted")
                 return {
                   outcome: "rejected",
                   detail: `the peer did not admit the receipt: ${outcome.ack.reason ?? outcome.ack.disposition}`,

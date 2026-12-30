@@ -3679,6 +3679,9 @@ describe("inbound trust roots", () => {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
+      "settlesAgreement",
+      "admittedAnswer",
+      "conversationsWithoutReceipt",
     ] as const;
     const unsupported = [
       "reloadMandate",
@@ -3821,6 +3824,9 @@ describe("inbound trust roots", () => {
     expect(runtime.agreementMessages()).toEqual([]);
     expect(runtime.owedCommitments()).toEqual([]);
     expect(runtime.waitingAnswers()).toEqual([]);
+    expect(runtime.conversationsWithoutReceipt()).toEqual([]);
+    expect(runtime.settlesAgreement(f.message().id)).toBe(false);
+    expect(runtime.admittedAnswer(f.message().id)).toBe(false);
     expect(runtime.answeredMessage(f.message().id)).toBeUndefined();
     expect(runtime.messageProgress(f.message().id)).toEqual({ state: "absent" });
   });

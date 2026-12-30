@@ -412,6 +412,90 @@ describe("optional local A2A binding (official @a2a-js/sdk, loopback)", () => {
     });
   }, 120_000);
 
+  it("sends no work after a duplicate that does not say the receipt was admitted", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    let lose = false;
+    const alice = await host(env, "alice", {
+      commitments: "0.2",
+      auto: false,
+      fetch: async (...args) => {
+        const reply = await fetch(...args);
+        if (lose) throw new Error("reply lost");
+        return reply;
+      },
+    });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await bob.dispatcher?.idle();
+    const listed = () => alice.h.undelivered().map(({ id }) => id);
+    const before = listed();
+    const [receipt, work] = before as [string, string];
+    const deliver = vi.spyOn(bob.h, "deliver").mockResolvedValueOnce({
+      step: { disposition: "duplicate", messageId: receipt },
+      outbound: [],
+    } as unknown as Awaited<ReturnType<AgentHost["deliver"]>>);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [],
+      failed: [{ id: receipt, status: "not-sent" }, { status: "held" }],
+    });
+    // Bob admits it now, and his reply is lost.
+    lose = true;
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      failed: [{ id: receipt, status: "uncertain" }, { status: "held" }],
+    });
+    lose = false;
+    // The same receipt again is a duplicate for Bob, and he says that he has admitted it.
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [{ id: receipt, peerDisposition: "accepted" }, { id: work }],
+      failed: [],
+    });
+    expect(deliver).toHaveBeenCalledTimes(4);
+  }, 120_000);
+
+  it("keeps a repeated receipt that the peer refuses for another try", async (ctx) => {
+    await needs("listen")(ctx);
+    const env = await setup();
+    const alice = await host(env, "alice", { commitments: "0.2", auto: false });
+    const bob = await host(env, "bob", { commitments: "0.2" });
+    await queuedPropose(alice);
+    await alice.dispatcher?.dispatch();
+    await until(() => alice.h.undelivered().some((m) => m.kind === "receipt"));
+    await bob.dispatcher?.idle();
+    const accept = bob.h.undelivered().find((m) => m.kind === "accept");
+    const receipt = alice.h.undelivered().find((m) => m.kind === "receipt")?.id;
+    // She takes it for sent, and Bob asks again.
+    await alice.dispatcher?.dispatch();
+    expect(record(alice, receipt as string)?.status).toBe("sent");
+    await alice.h.call(() =>
+      alice.h.deliver({ format: "envelope", data: JSON.stringify(accept?.wire), carrier: "test" }),
+    );
+    const listed = () => alice.h.undelivered().map(({ id }) => id);
+    expect(listed()).toEqual([receipt]);
+    const refused = vi.spyOn(bob.h, "deliver").mockResolvedValueOnce({
+      step: { disposition: "rejected", reason: "bounds-exceeded" },
+      outbound: [],
+    } as unknown as Awaited<ReturnType<AgentHost["deliver"]>>);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [],
+      failed: [{ id: receipt }],
+    });
+    expect(refused).toHaveBeenCalledTimes(1);
+    expect(listed()).toEqual([receipt]);
+    expect(await alice.dispatcher?.dispatch()).toMatchObject({
+      delivered: [{ id: receipt }],
+      failed: [],
+    });
+    expect(listed()).toEqual([]);
+  }, 120_000);
+
+  it("does not start with an unknown version of the agreement rules", async () => {
+    const env = await setup();
+    await expect(host(env, "alice", { commitments: "0.3" })).rejects.toThrow(/unknown version/);
+  });
+
   it("services run without owner private material: separate custody leaves no owner key in any service directory", async (ctx) => {
     await needs("listen")(ctx);
     const env = await setup();

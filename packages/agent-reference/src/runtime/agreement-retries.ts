@@ -20,6 +20,7 @@ type Runtime = Pick<
   | "releaseAgreementMessages"
   | "owedCommitments"
   | "waitingAnswers"
+  | "conversationsWithoutReceipt"
   | "conversation"
   | "releaseAnswers"
   | "recover"
@@ -32,25 +33,24 @@ function dueMessages(runtime: Pick<Runtime, "agreementMessages">): ReadonlySet<s
 }
 
 /**
- * The conversations whose agreement in effect has a receipt that the peer may not have yet. The
- * receipt settles the acceptance also after its own validity, and work that waits too long ends
+ * The conversations whose agreement in effect has a receipt that the peer may not have yet, also
+ * when that receipt could not be made so far. The receipt settles the acceptance also after its own validity, and work that waits too long ends
  * at its own expiry. An earlier agreement's receipt holds no work of the present one back.
  */
 function owedReceipts(
-  runtime: Pick<Runtime, "owedCommitments" | "conversation">,
+  runtime: Pick<Runtime, "owedCommitments" | "conversation" | "conversationsWithoutReceipt">,
   which: (id: string) => boolean = () => true,
 ): ReadonlySet<string> {
-  return new Set(
-    runtime
-      .owedCommitments()
-      .flatMap(({ id, message }) =>
-        message.kind === "receipt" &&
-        message.body.activity === runtime.conversation(message.conversation)?.agreement &&
-        which(id)
-          ? [message.conversation]
-          : [],
-      ),
-  );
+  const owed = runtime
+    .owedCommitments()
+    .flatMap(({ id, message }) =>
+      message.kind === "receipt" &&
+      message.body.activity === runtime.conversation(message.conversation)?.agreement &&
+      which(id)
+        ? [message.conversation]
+        : [],
+    );
+  return new Set([...owed, ...runtime.conversationsWithoutReceipt()]);
 }
 
 /**
@@ -60,7 +60,11 @@ function owedReceipts(
 export function afterReceipts<M extends { id: string; conversation: string }>(
   runtime: Pick<
     Runtime,
-    "holdsForAgreement" | "agreementMessages" | "owedCommitments" | "conversation"
+    | "holdsForAgreement"
+    | "agreementMessages"
+    | "owedCommitments"
+    | "conversation"
+    | "conversationsWithoutReceipt"
   >,
   messages: readonly M[],
 ): M[] {
