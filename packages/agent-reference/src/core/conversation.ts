@@ -95,6 +95,8 @@ export interface ConversationState {
       {
         readonly operation: OperationRef;
         readonly basis: Basis;
+        /** A public request that named no principal. Requests saved earlier don't say so. */
+        readonly named?: false;
         readonly by: Side;
         readonly delivered?: boolean;
         readonly delivery?: Iri;
@@ -592,6 +594,7 @@ export function transition(
           [message.id]: {
             operation: message.body.operation,
             basis,
+            ...(basis.kind === "public" && !message.from.onBehalfOf && { named: false as const }),
             by,
             digest: invocationDigest(message),
           },

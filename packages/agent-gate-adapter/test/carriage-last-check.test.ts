@@ -100,9 +100,18 @@ it("fences the default HTTP exchange after DNS and before transport dispatch", a
 it.each([
   ["an error for an unknown method", 404, { error: { code: -32601, message: "no" } }, "rejected"],
   ["another error", 500, { error: { code: -32603, message: "no" } }, "thrown"],
+  ["an error without a message", 404, { error: { code: -32601 } }, "thrown"],
+  ["an error whose message is no text", 404, { error: { code: -32601, message: 1 } }, "thrown"],
+  ["an error whose code is a text", 404, { error: { code: "-32601", message: "no" } }, "thrown"],
+  [
+    "an error beside an empty result",
+    200,
+    { result: {}, error: { code: -32601, message: "no" } },
+    "thrown",
+  ],
   ["an error for another request", 404, { id: "other", error: { code: -32601 } }, "thrown"],
   ["a result", 500, { result: {} }, "thrown"],
-])("reads %s in an HTTP answer that is not 2xx", async (_name, status, answer, expected) => {
+])("reads %s in an HTTP answer", async (_name, status, answer, expected) => {
   const endpoint = "https://peer.example/a2a";
   const out = {
     id: "urn:message:refused",

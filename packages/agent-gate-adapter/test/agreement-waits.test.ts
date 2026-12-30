@@ -579,8 +579,13 @@ test.each(
   }
   expect(await f.adapter.status(asked.id)).toMatchObject({
     outcome: "go",
-    receipt: { messages: [expect.any(String)] },
+    // After the restart the adapter can't tell whether it arrived.
+    receipt: {
+      messages: [expect.any(String)],
+      delivery: restart ? "unresolved" : "completed",
+    },
   });
+  expect(f.arrived).toEqual(["accept", "receipt"]);
 });
 
 test("a step released just before a crash is sent after the restart", async () => {

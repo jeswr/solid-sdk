@@ -4102,7 +4102,7 @@ it("T12 early steps consume the verified sender's rate budget", async () => {
 });
 
 it("answers an early step that names no principal, and judges it again later", async () => {
-  const f = await pair();
+  const f = await pair(false, undefined, [], { ...quote, purpose: service });
   const change = await f.change();
   const receipt = required((await f.a.receive(change.wire)).outbound[0]);
   const step = required(
@@ -4119,7 +4119,32 @@ it("answers an early step that names no principal, and judges it again later", a
     { message: { kind: "indeterminate", body: { ref: step.id, reason: "missing-context" } } },
   ]);
   await f.b.receive(receipt.wire);
-  expect((await f.b.receive(wire)).disposition).not.toBe("duplicate");
+  // Now it is admitted under the agreement, and it needed no repeat with a principal.
+  expect(await f.b.receive(wire)).toMatchObject({ admitted: true, messageId: step.id });
+  f.a.close();
+  f.b.close();
+});
+
+it("answers an early step that doesn't fit its conversation with what is wrong", async () => {
+  const f = await pair(false, undefined, [], { ...quote, purpose: service });
+  Object.assign(required(f.b["options"].gates), { conversationCheck: true });
+  const change = await f.change();
+  await f.a.receive(change.wire);
+  const step = required(
+    (await f.a.invokeUnderAgreement({ conversation: change.conversation, operation, input: {} }))
+      .outbound[0],
+  );
+  const wire = await craftSigned(f.cast.get(offeror.name), {
+    ...step.message,
+    from: { actor: offeror.actor },
+    body: { ...(step.message.body as object), operation: { id: "urn:op:unknown", version: "1" } },
+  });
+  // Not the provisional answer: waiting for the receipt would not mend it.
+  expect(await f.b.receive(wire)).toMatchObject({
+    disposition: "rejected",
+    reason: "protocol-violation",
+    outbound: [],
+  });
   f.a.close();
   f.b.close();
 });
@@ -7563,6 +7588,68 @@ it("keeps a plan's approval when a second request has the same digest", async ()
   expect(answer.outbound.map((o) => o.kind)).toEqual(["invoke", "invoke"]);
   await a.recover();
   expect(f.execute).toHaveBeenCalledOnce();
+  a.close();
+  f.b.close();
+});
+
+it.each([
+  "self",
+  "peer",
+] as const)("keeps the questions of an agreement when an offer on top of it is withdrawn (%s)", async (by) => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    askStep: true,
+    onAgreement: planWithApproval(),
+  });
+  const ask = required((await f.a.receive((await f.approveAccept()).wire)).pendingApproval);
+  const { store } = required(f.stores.get(offeror.name));
+  const state = store.load();
+  const conv = required(state.conversations[f.conversation]);
+  // An exchange under an agreement can go back to negotiating, after a challenge for example.
+  const offer = by === "self" ? f.offer.id : "urn:test:second-offer";
+  const pending = required(state.pending[ask.actionDigest]);
+  const about = "sha-256:about-the-offer";
+  store.save({
+    ...state,
+    conversations: {
+      ...state.conversations,
+      [f.conversation]: {
+        ...conv,
+        phase: "negotiating",
+        openProposal: { id: offer, termsDigest: f.offerDigest, by, round: 1 },
+      },
+    },
+    pending: {
+      ...state.pending,
+      [about]: {
+        ...pending,
+        actionDigest: about,
+        continuation: { type: "reply", inReplyTo: offer, reply: { type: "none" } },
+      },
+    },
+  });
+  f.a.close();
+  const a = await f.open(offeror);
+  if (by === "self") {
+    expect((await a.withdrawOffer(f.conversation)).outbound).toHaveLength(1);
+  } else {
+    const { id: _id, body: _body, ...rest } = f.offer.message;
+    await a.receive(
+      await craftSigned(f.cast.get(offeree.name), {
+        ...rest,
+        id: "urn:test:withdrawal",
+        kind: "refuse",
+        from: { actor: offeree.actor, onBehalfOf: offeree.party },
+        to: { actor: offeror.actor, party: offeror.party },
+        body: { ref: offer, reason: "status-withdrawn", termsDigest: f.offerDigest },
+      }),
+    );
+  }
+  expect(a.conversation(f.conversation)).toMatchObject({ phase: "agreed" });
+  expect(a.pendingApprovals().map(({ actionDigest }) => actionDigest)).toEqual([ask.actionDigest]);
+  const answer = await a.submitApproval(
+    await f.cast.approval(offeror.name, ask.actionDigest, f.conversation),
+  );
+  expect(answer.outbound.map(({ kind }) => kind)).toEqual(["invoke", "invoke"]);
   a.close();
   f.b.close();
 });

@@ -82,12 +82,16 @@ type Exchange = (endpoint: URL, request: HttpExchange) => Promise<HttpExchange>;
  */
 const notTaken: ReadonlySet<unknown> = new Set([-32600, -32601, -32602]);
 
+/** Whether this is an error object as JSON-RPC defines it. Something else may have made the rest. */
+const rpcError = (error: unknown): error is { code: number; message: string } =>
+  object(error) && Number.isInteger(error.code) && typeof error.message === "string";
+
 /** The error in an answer to our call. An answer without a result counts as one. */
 function answerError(answer: unknown): { taken: boolean } | undefined {
   if (!object(answer)) return undefined;
   const { error, result } = answer;
   if (result !== undefined && (error ?? undefined) === undefined) return undefined;
-  return { taken: result !== undefined || !object(error) || !notTaken.has(error.code) };
+  return { taken: result !== undefined || !rpcError(error) || !notTaken.has(error.code) };
 }
 
 /** `ok` is whether the HTTP status says that the exchange went well. */

@@ -3,7 +3,7 @@
 /** Which mandate a later message rests on, and withdrawals that a peer's principal hands over. */
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
-import { type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
+import { actionDigest, type OwnerMandate, signMandate } from "../src/mechanisms/mandate.js";
 import { signStatement, TYP } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
@@ -866,4 +866,59 @@ it.each([
   expect(result.reason).toBe(reason);
   // The bank asks for its own mandate before it answers, and never for Sam's.
   expect(f.asked.bank).not.toContainEqual(expect.stringContaining("sam"));
+});
+
+it.each([
+  ["nobody", false, undefined],
+  ["a principal", true, "lookup-failed"],
+  ["nobody, in a state that doesn't say so", false, "lookup-failed"],
+] as const)("acts after a public request that named %s before the checks began", async (named, principal, reason) => {
+  const f = await statusFixture({ publicAsk: true });
+  const { actor, party } = f.people.sam;
+  const sign = (n: number, message: object) =>
+    craftSigned(f.cast.get("sam"), {
+      id: `urn:msg:earlier:${n}`,
+      conversation: "urn:conversation:earlier",
+      profile: PILOT_PROFILE,
+      configuration: CONFIG_ED25519,
+      from: { actor },
+      to: { actor: f.people.bank.actor, party: f.people.bank.party },
+      createdAt: f.now().toISOString(),
+      expiresAt: new Date(f.now().getTime() + 60_000).toISOString(),
+      ...message,
+    });
+  const bank = await f.make("bank", OLD);
+  await bank.receive(
+    await sign(1, { kind: "describe", from: { actor, onBehalfOf: party }, body: {} }),
+  );
+  const request = await sign(2, {
+    kind: "invoke",
+    ...(principal && { from: { actor, onBehalfOf: party } }),
+    body: { operation: ASK, input: {}, basis: { kind: "public" } },
+  });
+  expect((await bank.receive(request)).outbound).toHaveLength(1);
+  bank.close();
+  if (named.includes("state")) {
+    const { store } = f.agents.bank;
+    const state = structuredClone(store.load());
+    for (const { requests } of Object.values(state.conversations))
+      for (const saved of Object.values(requests ?? {})) delete (saved as { named?: false }).named;
+    store.save(state);
+  }
+  const checked = await f.make("bank");
+  const { statusAnswers } = checked as unknown as { statusAnswers: MandateStatusGate };
+  statusAnswers.beginTurn();
+  const conversation = "urn:conversation:earlier";
+  const action = {
+    action: "use",
+    operation: ASK.id,
+    target: ASK.id,
+    recipient: party,
+    conversation,
+    parameters: {},
+  } as const;
+  await statusAnswers.readAction(action, conversation);
+  expect(statusAnswers.refusal(actionDigest(action))).toEqual(
+    reason && expect.objectContaining({ reason, party }),
+  );
 });

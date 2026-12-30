@@ -1089,6 +1089,8 @@ type RecordQuestion = RecordWork & {
   messageDigest?: string;
   expiresAt?: string;
   drop?: (reason: string) => void;
+  /** The offer that it is about, if any. */
+  offer?: Iri;
 };
 
 type ApprovalAnswer = Pick<OwnerApproval, "id" | "actionDigest" | "conversation" | "issuedAt"> &
@@ -8321,10 +8323,17 @@ export class AgentRuntime {
     const questions: RecordQuestion[] = [];
     for (const pending of Object.values(this.state.pending)) {
       const { conversation, createdAt, actionDigest } = pending;
+      const cont = pending.continuation as unknown as Continuation;
       questions.push({
         kind: "question",
         conversation,
         actionDigest,
+        offer:
+          cont.type === "reply"
+            ? cont.inReplyTo
+            : cont.type === "release-message"
+              ? this.offerOf(cont.message)
+              : undefined,
         since: createdAt,
         ...this.questionEnd(pending),
         drop: () => this.cancelQuestion(pending, this.now()),
@@ -8338,6 +8347,7 @@ export class AgentRuntime {
         kind: "trust question",
         conversation: hold.message.conversation,
         actionDigest: hold.digest,
+        offer: this.offerOf(hold.message),
         since,
         end: this.recordPolicy
           ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
@@ -8354,6 +8364,7 @@ export class AgentRuntime {
         kind: "question",
         conversation: hold.intent.conversation,
         actionDigest: digest,
+        offer: this.offerOf(this.retainedMessageViews.get(hold.messageId)),
         since,
         end: this.recordPolicy
           ? questionExpiry(this.recordPolicy, since, hold.expiresAt)
@@ -8374,11 +8385,32 @@ export class AgentRuntime {
           kind: "question",
           conversation,
           messageDigest,
+          offer: this.offerOf(
+            [...this.retainedMessageViews.values()].find((msg) => digestOf(msg) === messageDigest),
+          ),
           since: at,
           end: this.recordPolicy && questionExpiry(this.recordPolicy, at),
         });
     }
     return [...questions, ...roles.values()];
+  }
+
+  /** A withdrawn offer takes its own questions along. An agreement under it keeps the others. */
+  private dropOfferQuestions(conversation: Iri, offer: Iri): void {
+    const agreed = this.state.conversations[conversation]?.phase === "agreed";
+    this.dropQuestions(
+      "status-withdrawn",
+      conversation,
+      false,
+      undefined,
+      true,
+      agreed ? offer : undefined,
+    );
+  }
+
+  /** The offer that a held message or a planned answer is about. */
+  private offerOf(message: AnyMessage | undefined): Iri | undefined {
+    return message?.kind === "accept" ? message.body.proposal : message?.inReplyTo;
   }
 
   private dropQuestions(
@@ -8387,6 +8419,7 @@ export class AgentRuntime {
     expiredOnly = false,
     digest?: string,
     closesWithoutAnswer = false,
+    offer?: Iri,
   ): void {
     if (!expiredOnly && !digest && this.hasCommitments02()) {
       // A question dropped for a non-final reason can be asked afresh.
@@ -8397,7 +8430,11 @@ export class AgentRuntime {
         )
           continue;
         const msg = this.retainedMessageViews.get(id);
-        if (msg?.kind === "accept" && this.ownOffer(msg)) {
+        if (
+          msg?.kind === "accept" &&
+          this.ownOffer(msg) &&
+          (!offer || this.offerOf(msg) === offer)
+        ) {
           // The question is closed, but the acceptance still needs an answer by its deadline.
           this.state.seen[id] = { ...seen, disposition: "approval-dropped" };
         }
@@ -8455,6 +8492,7 @@ export class AgentRuntime {
     for (const question of this.questionsForRecord()) {
       if (conversation !== undefined && conversation !== question.conversation) continue;
       if (digest !== undefined && question.actionDigest !== digest) continue;
+      if (offer && question.offer !== offer) continue;
       const expired = !!question.end && !instantBefore(at, question.end);
       if (expiredOnly && !expired) continue;
       this.finishHold(
@@ -11275,6 +11313,7 @@ export class AgentRuntime {
     const existing = this.state.conversations[msg.conversation];
     if (
       existing &&
+      !conversationFailure &&
       this.commitments02(existing.id) &&
       checked.signedBy &&
       existing.peer.actor === msg.from.actor &&
@@ -13556,7 +13595,7 @@ export class AgentRuntime {
       });
     const handler = conv.operation ? this.handlers.get(operationKey(conv.operation)) : undefined;
     if (msg.kind === "refuse" && msg.body.termsDigest !== undefined)
-      this.dropQuestions("status-withdrawn", conv.id, false, undefined, true);
+      this.dropOfferQuestions(conv.id, msg.body.ref);
     else this.dropQuestions(msg.body.reason, conv.id);
     handler?.onClosed?.(this.context(conv, notice ?? msg), msg.kind, msg.body.reason);
     const refusedChange = crossing && msg.kind === "refuse" && msg.body.ref === crossing.acceptance;
@@ -14662,7 +14701,7 @@ export class AgentRuntime {
         },
         {},
       );
-      this.dropQuestions("status-withdrawn", conv.id, false, undefined, true);
+      this.dropOfferQuestions(conv.id, open.id);
       this.persist();
       return this.result("local", {
         conversation: conv.id,
@@ -21367,12 +21406,7 @@ export class AgentRuntime {
             record.type === "organisation-approval"),
       )?.record;
     if (!end) return { kind: "unknown" };
-    const asked = entries[request];
-    const organisation =
-      asked &&
-      (this.getDomain(organisationQuestionKey(asked.seq)) as unknown as
-        | OrganisationQuestion
-        | undefined);
+    const organisation = this.organisationQuestion(entries[request]);
     const expired =
       end.type === "question-dropped" &&
       end.reason === "expired" &&
@@ -21383,6 +21417,16 @@ export class AgentRuntime {
       reason: expired ? "expired" : this.approvalRefusal(approval.issuedAt),
       organisation,
     };
+  }
+
+  /** Who was asked, under the rule of that moment, where the record policy keeps it. */
+  private organisationQuestion(asked: LedgerEntry | undefined): OrganisationQuestion | undefined {
+    return (
+      asked &&
+      (this.getDomain(organisationQuestionKey(asked.seq)) as unknown as
+        | OrganisationQuestion
+        | undefined)
+    );
   }
 
   private approvalRefusal(issuedAt: string) {
@@ -21439,9 +21483,19 @@ export class AgentRuntime {
       this.approvalBeforeStop(answer.issuedAt)
     )
       return;
-    const ended = target?.kind === "ended" ? target.organisation : undefined;
     const pending = this.state.pending[answer.actionDigest];
     const waiting = pending?.conversation === answer.conversation ? pending : undefined;
+    const ended =
+      target?.kind === "ended"
+        ? target.organisation
+        : waiting &&
+          this.organisationQuestion(
+            this.ledger
+              .entries()
+              .findLast(({ record }) =>
+                this.isRequest(record, { actionDigest: waiting.actionDigest }),
+              ),
+          );
     const rule = ended?.rule ?? (waiting && this.namedApprovalRule(waiting, at));
     const conversation = ended?.conversation ?? waiting?.intent.conversation;
     if (!rule || !conversation) return;

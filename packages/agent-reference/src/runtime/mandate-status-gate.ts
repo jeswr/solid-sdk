@@ -239,12 +239,12 @@ export class MandateStatusGate {
     // Before the peer has proposed, asked for, agreed to or delivered anything there is no
     // mandate of theirs to check. After that, one that was not kept cannot be shown to be in
     // force, whichever version of the profile was in use when they did.
-    // Anybody may make a public request, so it relies on no mandate.
+    // Anybody may make a public request. One that named no principal relies on no mandate.
     const relied = conversation?.history.some(
       ({ direction, kind, id }) =>
         direction === "in" &&
         LASTING_KINDS.has(kind) &&
-        !(kind === "invoke" && conversation.requests?.[id]?.basis.kind === "public"),
+        !(kind === "invoke" && conversation.requests?.[id]?.named === false),
     );
     return [
       this.ownNeeded(),

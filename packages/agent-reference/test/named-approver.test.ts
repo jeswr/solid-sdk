@@ -1822,6 +1822,39 @@ it.each([
   expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
 });
 
+it("judges an answer that came too late by the rule of its question", async () => {
+  const changeAt = "2026-11-13T09:00:01.000Z";
+  const time = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    rules: [
+      { ...permission, approvals: namedRule, constraints: time("lt") },
+      {
+        ...permission,
+        id: "urn:rule:later",
+        approvals: { ...namedRule, people: ["urn:other"] },
+        constraints: time("gteq"),
+      },
+    ],
+  });
+  const asked = await f.sign({ id: "urn:approval:asked" });
+  const other = await f.sign({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  f.advance(end);
+  for (const jws of [asked, other])
+    expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
+      disposition: "rejected",
+    });
+  // Only the person who was asked gets a row, although the mandate names someone else by now.
+  expect(
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-refused"),
+  ).toMatchObject([{ id: "urn:approval:asked", issuer: person, reason: "expired" }]);
+});
+
 it("checks the counted answers against the rule that takes over during the effect attempt save", async () => {
   const changeAt = "2026-11-13T09:00:00.001Z";
   const time = (operator: "lt" | "gteq") => [
