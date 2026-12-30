@@ -3684,7 +3684,7 @@ export class OutboundGate {
       designatedApprovalRequired: !!approvals,
       paymentRule,
       ...(intent.action === "pay" && {
-        paymentRuleDigest: chargedRule && digestOf(chargedRule),
+        paymentRuleDigest: chargedRule && digestOf([chargedRule, exception?.rule ?? null]),
         paymentMatchedRuleDigest: matched && digestOf(matched),
       }),
       ownerApprovalRequired:

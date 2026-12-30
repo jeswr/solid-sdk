@@ -16959,8 +16959,8 @@ export class AgentRuntime {
 
   /**
    * The rule that is in force right before the send or the effect decides, with the approvals and
-   * the keys that this step resolved. A payment also has to stay under the rules and limits that it
-   * was reserved under. `queuedReleaseRefusal` looks at the rest of a message.
+   * the keys that this step resolved. A payment also has to stay under the rules, the limits and the
+   * principal's yes that this attempt started with. `queuedReleaseRefusal` looks at the rest of a message.
    */
   private approvalCurrent(
     intent: ActionIntent,
@@ -16996,6 +16996,7 @@ export class AgentRuntime {
           exception ?? null,
           paymentExceeded,
           outcome,
+          this.usableOwnerApproval(intent, at, true)?.id ?? null,
         ]);
       return { rule: approvalRule, outcome, payment };
     };
@@ -17007,7 +17008,9 @@ export class AgentRuntime {
       const now = this.now();
       const { rule, outcome, payment } = read(now, decide(now));
       if (payment !== first.payment) return false;
-      if (effect && outcome !== "permit" && !(outcome === "approval-required" && rule))
+      // The end of an access that was given is never held up by a mandate that ends meanwhile.
+      const judged = effect && !effect.withdrawal;
+      if (judged && outcome !== "permit" && !(outcome === "approval-required" && rule))
         return false;
       if (
         effect?.owner &&
@@ -17015,11 +17018,17 @@ export class AgentRuntime {
       )
         return false;
       if (!rule) return true;
+      // Another rule can need fewer people, so the answers that this step used only have to satisfy it.
+      const replaced = digestOf(rule) !== digestOf(first.rule ?? null);
       const { state, valid } = this.designatedApprovals(intent, rule, now, {
         allowUsed: true,
         actors,
+        ...(replaced && counted.length > 0 && { only: counted }),
       });
-      return state === "pass" && counted.every((id) => valid.some((answer) => answer.id === id));
+      return (
+        state === "pass" &&
+        (replaced || counted.every((id) => valid.some((answer) => answer.id === id)))
+      );
     };
   }
 
@@ -20274,20 +20283,24 @@ export class AgentRuntime {
       submitted,
       actors = this.currentApprovalActors,
       recorded,
+      only,
     }: {
       allowUsed?: boolean;
       submitted?: OrganisationApproval;
       actors?: ResolvedApprovalActors | null;
       /** Judge these answers of an earlier release. Later stops and blocks don't change them. */
       recorded?: readonly OrganisationApproval[];
+      /** Look at these answers alone. */
+      only?: readonly Iri[];
     } = {},
   ) {
     const { conversation } = scope;
     const digest = "answer" in scope ? scope.answer.actionDigest : actionDigest(scope);
     const requester = "answer" in scope ? scope.requester : this.approvalRequester(conversation);
-    const approvals =
+    const given =
       recorded ??
       ("answer" in scope ? [scope.answer] : (this.state.organisationApprovals[digest] ?? []));
+    const approvals = only ? given.filter((approval) => only.includes(approval.id)) : given;
     const gate = this.options.gates;
     const issuer = this.trust.resolver("issuer", undefined, at);
     const requesterParties = rule.distinctFromRequester

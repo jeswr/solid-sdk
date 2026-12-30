@@ -1,4 +1,5 @@
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY Codex GPT-6
 // sst-ans.57 (CORE-E-11, CORE-OUT-10): a stopped agent may still end access that it granted
 // itself, in a gate run of its own, and does nothing else.
 import { beforeAll, expect, it, vi } from "vitest";
@@ -225,6 +226,37 @@ it("ends access the principal asks to end, and nothing the core or a task propos
     expect(w.puts()).toBe(puts + 1);
   });
   expect(gateRunProblems(trace.events)).toEqual([]);
+}, 300_000);
+
+it("ends access on the principal's request when the mandate expires during the effect save", async () => {
+  await run("balance-read", async (w) => {
+    expect(await w.reads()).toBe(200);
+    const store = w.sender["store"];
+    const save = store.save.bind(store);
+    const expiresAt = Date.parse(w.sender["mandate"]!.mandate.validUntil);
+    const puts = w.puts();
+    let crossed = false;
+    using _saving = vi.spyOn(store, "save").mockImplementation((state) => {
+      save(state);
+      if (
+        !crossed &&
+        Object.values(state.effects).some(
+          (effect) => effect.activityType === WITHDRAW_ACCESS && effect.status === "attempting",
+        )
+      ) {
+        crossed = true;
+        w.advance(expiresAt - w.sender["clock"]().getTime());
+      }
+    });
+    await w.sender.withdrawAccess(item);
+    expect(crossed).toBe(true);
+    expect(w.puts()).toBe(puts + 1);
+    expect(await w.reads()).toBe(403);
+    expect(grantOf(w).status).toBe("discharged");
+    expect(w.records()).toContainEqual(
+      expect.objectContaining({ type: "access-withdrawn", reason: "principal" }),
+    );
+  });
 }, 300_000);
 
 it("leaves a grant that is not its own alone, and ends its own beside it", async () => {

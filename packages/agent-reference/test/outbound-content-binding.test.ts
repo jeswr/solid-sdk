@@ -22,7 +22,7 @@ import {
   MAX_PEER_CONTENT_SCOPES,
 } from "../src/gates/common.js";
 import { declaredPurpose } from "../src/gates/outbound.js";
-import { loadMandate, signMandate } from "../src/mechanisms/mandate.js";
+import { loadMandate, signApproval, signMandate } from "../src/mechanisms/mandate.js";
 import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import type { ResourceGrant } from "../src/mechanisms/references.js";
 import { signStatement } from "../src/mechanisms/statements.js";
@@ -2900,11 +2900,16 @@ it("reads the declared release purpose from the body, never from proposed terms"
   expect(declaredPurpose({ terms: { purpose } })).toBeUndefined();
 });
 
-async function heldOverCapPayment(timedException = false) {
+async function heldOverCapPayment(
+  timedException = false,
+  exceptionKind: "limited" | "unlimited" | "owner" = "limited",
+) {
+  const ownerOnly = exceptionKind === "owner";
   const reviewerParty = "urn:party:payment-reviewer";
   const f = await fixture({
     payment: true,
     gates: async (controls) => {
+      if (ownerOnly) return {};
       await controls.cast.add(
         { name: "payment-reviewer", party: reviewerParty, actor: "urn:agent:payment-reviewer" },
         mandateOf("reviewer", []),
@@ -2925,16 +2930,22 @@ async function heldOverCapPayment(timedException = false) {
     limit: { perAction: 10, perPeriod: 5, period: "calendar-month", currency: "GBP" },
     approvals: { count: 1, people: [reviewerParty], distinctFromRequester: false },
   };
+  const rule = {
+    ...base,
+    id: exceptionId,
+    ...(exceptionKind === "limited" && { limit: exception.limit }),
+    ...(!ownerOnly && { approvals: exception.approvals }),
+  };
   const exceptions = timedException
     ? (["lt", "gteq"] as const).map((operator) => ({
-        ...exception,
-        id: operator === "lt" ? exception.id : `${exception.id}-next`,
+        ...rule,
+        id: operator === "lt" ? exceptionId : `${exceptionId}-next`,
         constraints: [
-          ...(exception.constraints ?? []),
+          ...(rule.constraints ?? []),
           { leftOperand: "dateTime" as const, operator, rightOperand: f.nextTick },
         ],
       }))
-    : [exception];
+    : [rule];
   expect(
     await f.runtime.reloadMandate(
       await signMandate(f.receiver.ownerKey, {
@@ -2952,11 +2963,13 @@ async function heldOverCapPayment(timedException = false) {
                     period: "calendar-month",
                     currency: "GBP",
                   },
-                  approvals: {
-                    count: 2,
-                    people: [reviewerParty, sender.party],
-                    distinctFromRequester: false,
-                  },
+                  ...(!ownerOnly && {
+                    approvals: {
+                      count: 2,
+                      people: [reviewerParty, sender.party],
+                      distinctFromRequester: false,
+                    },
+                  }),
                 }
               : rule,
           ),
@@ -2973,6 +2986,21 @@ async function heldOverCapPayment(timedException = false) {
   expect(held.outbound, JSON.stringify(held)).toHaveLength(0);
   expect(held.pendingApproval).toBeDefined();
   const pending = required(f.runtime.pendingApprovals()[0]);
+  if (ownerOnly) {
+    const approval = await signApproval(f.receiver.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:payment-owner",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: pending.conversation,
+      actionDigest: pending.actionDigest,
+      decision: "approve",
+      issuedAt: f.now().toISOString(),
+      validUntil: f.nextTick,
+      payment: required(f.runtime.paymentApprovalBinding(pending.actionDigest)),
+    });
+    return { f, approval, exception, exceptionId };
+  }
   const reviewer = f.cast.get("payment-reviewer");
   const approval = await signStatement(reviewer.actorKey, ORGANISATION_APPROVAL_TYP, {
     type: "OrganisationApproval",
@@ -3021,6 +3049,42 @@ it.each([
   expect(send).toHaveBeenCalledTimes(expired ? 0 : 1);
   saving.mockRestore();
   f.runtime.close();
+});
+
+it("stops a payment when the principal's exact approval ends during the transmission save", async () => {
+  const { f, approval } = await heldOverCapPayment(false, "owner");
+  const rt = f.runtime;
+  try {
+    const approved = await rt.submitApproval(approval);
+    expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
+    const out = required(approved.outbound[0]);
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (!crossed && state.transmissions[out.id]?.status === "attempting") {
+        crossed = true;
+        f.advance(1000);
+      }
+    });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "paid" }));
+    expect(
+      await rt.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "payment-exception",
+          wireDigest: wireDigest(out.wire),
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: "refused", reason: "not-authorised" });
+    expect(crossed).toBe(true);
+    expect(send).not.toHaveBeenCalled();
+    expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+  } finally {
+    rt.close();
+  }
 });
 
 it("stops a payment when its charged rule switches while the send attempt is saved", async () => {
@@ -3166,8 +3230,11 @@ it("stops a payment when its rule ends while the send attempt is saved", async (
   }
 });
 
-it("gives back a payment when the charged rule switches after the delivery row", async () => {
-  const { f, approval, exceptionId } = await heldOverCapPayment(true);
+it.each([
+  ["charged rule", "limited"],
+  ["uncapped approval rule", "unlimited"],
+] as const)("gives back a payment when the %s switches after the delivery row", async (_, kind) => {
+  const { f, approval, exceptionId } = await heldOverCapPayment(true, kind);
   const before = f.store.load();
   const append = f.ledger.append.bind(f.ledger);
   let crossed = false;
@@ -3185,21 +3252,27 @@ it("gives back a payment when the charged rule switches after the delivery row",
     return row;
   });
   try {
-    refused(await f.runtime.submitOrganisationApproval(approval), "approval-mismatch");
+    const { disposition, reason, outbound } = await f.runtime.submitOrganisationApproval(approval);
+    expect({ disposition, reason, outboundCount: outbound.length }).toEqual({
+      disposition: "rejected",
+      reason: "approval-mismatch",
+      outboundCount: 0,
+    });
     expect(crossed).toBe(true);
     const after = f.store.load();
-    expect(after.outbox).toEqual(before.outbox);
     for (const section of moneySections) expect(after[section]).toEqual(before[section]);
     expect(records(f)).toContainEqual(
       expect.objectContaining({
         type: "payment-reserved",
-        rule: `${exceptionId}-next`,
+        rule: kind === "limited" ? `${exceptionId}-next` : paymentRule,
+        amountMinor: 500,
       }),
     );
     expect(records(f)).toContainEqual(
       expect.objectContaining({
         type: "payment-reservation-released",
         reason: "approval-mismatch",
+        amountMinor: 500,
         totalMinor: 0,
       }),
     );

@@ -1743,6 +1743,54 @@ it.each([
   expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
 });
 
+it("checks the counted answers against the rule that takes over during the effect attempt save", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const time = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  for (const [approver, releases] of [
+    ["urn:other", 1],
+    ["urn:third", 0],
+  ] as const) {
+    const f = await fixture({
+      rules: [
+        {
+          ...permission,
+          approvals: { ...namedRule, people: [person, "urn:other"], count: 2 },
+          constraints: time("lt"),
+        },
+        {
+          ...permission,
+          id: "urn:rule:later",
+          approvals: { ...namedRule, people: [approver] },
+          constraints: time("gteq"),
+        },
+      ],
+    });
+    const save = f.store.save.bind(f.store);
+    let crossed = false;
+    using _saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+      save(state);
+      if (!crossed && state.effects[`${conversation}:effect`]?.status === "attempting") {
+        crossed = true;
+        f.advance(changeAt);
+      }
+    });
+    try {
+      expect((await f.submit()).disposition).toBe("pending-approval");
+      expect(crossed).toBe(false);
+      await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+      expect(crossed).toBe(true);
+      expect(f.released(), `Releases when ${approver} is required`).toBe(releases);
+      expect(f.runtime.effectStates()).toMatchObject([
+        { attempts: 1, conclusion: releases ? "completed" : "not-executed" },
+      ]);
+    } finally {
+      f.runtime.close();
+    }
+  }
+});
+
 it("stops an effect when an answer it counted ends while the attempt is saved", async () => {
   const f = await fixture({
     peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
