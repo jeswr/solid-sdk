@@ -21,6 +21,7 @@ import type {
   RecordedRequest,
   ScriptCall,
 } from "./types.js";
+import { isCredentialParam } from "./url-credentials.js";
 import {
   isHtmlType,
   isJsonType,
@@ -231,6 +232,7 @@ export function clusterRequests(
   for (const r of requests) {
     if (
       r.blocked ||
+      r.failed ||
       r.postDataTruncated ||
       r.postDataUnsupported ||
       r.resourceType === "replay-anonymous"
@@ -371,6 +373,8 @@ export function clusterRequests(
         fixed.set(k, vals[0] as string);
         continue;
       }
+      // A credential in an address is never something to ask for or keep as an example.
+      if (isCredentialParam(k)) continue;
       // Cache-busters are transport noise rather than planner inputs.
       if (/^_+$/.test(k)) continue;
       params.push({
@@ -476,6 +480,7 @@ export function candidateFromScriptCall(call: ScriptCall): EndpointCandidate | u
   const queryVars: string[] = [];
   for (const pair of queryPart.split("&").filter(Boolean)) {
     const [k = "", v = ""] = pair.split("=");
+    if (isCredentialParam(k)) continue;
     if (/^\{[^}]+\}$/.test(v)) {
       queryVars.push(varName(k));
       params.push({ name: varName(k), location: "query", examples: [], required: true });
@@ -518,7 +523,13 @@ export function candidateFromForm(form: FormInfo, pageTemplate: string): Endpoin
   const action = new URL(form.action);
   const fixedQuery = form.method === "POST" ? action.search : "";
   const params: CandidateParam[] = form.fields
-    .filter((f) => !(f.hidden && isCsrfFieldName(f.name)))
+    .filter(
+      (f) =>
+        !(
+          (f.hidden && isCsrfFieldName(f.name)) ||
+          (form.method === "GET" && isCredentialParam(f.name))
+        ),
+    )
     .map((f) => {
       const p: CandidateParam = {
         name: varName(f.name),

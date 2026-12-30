@@ -12,6 +12,7 @@ import {
   jsonEnvelope,
   jsonFailure,
   jsonRootFailure,
+  reportsSessionEnd,
 } from "@jeswr/site-executor";
 import type { CsrfRule, Operation, RequestTemplate } from "@jeswr/site-model";
 import { applyExtraction } from "./extraction.js";
@@ -20,7 +21,7 @@ import { attr, attrValue, parseHtml, selectAll } from "./html.js";
 import type { Recorder } from "./recorder.js";
 import { matchRequest } from "./templates.js";
 import type { RecordedRequest } from "./types.js";
-import { expandTemplate, jsonPointer } from "./util.js";
+import { expandTemplate, jsonPointer, tryJson } from "./util.js";
 
 export interface ReplayResponse {
   status: number;
@@ -201,6 +202,25 @@ export async function verifyOperations(
   return { operations: out, warnings };
 }
 
+/**
+ * True when an answer says itself, whatever its status and media type, that a sign-in is missing:
+ * an authentication challenge, a sign-in page or an ended-session notice.
+ */
+function asksForSignIn(response: ReplayResponse, url: string): boolean {
+  return (
+    response.authenticationFailure === true ||
+    reportsSessionEnd(response) ||
+    parseForms(response.body, url).some((f) => f.hasPassword)
+  );
+}
+
+/** True when an answer holds no signed-in data, also for a failure that has another cause. */
+function deniesAccess(response: ReplayResponse, url: string): boolean {
+  if (asksForSignIn(response, url)) return true;
+  const doc = tryJson(response.body);
+  return doc !== undefined && (jsonRootFailure(doc) || jsonFailure(doc));
+}
+
 /** The first candidate that answers 200 signed in and redirects or refuses signed out. */
 export async function findProbeUrl(
   candidates: string[],
@@ -209,16 +229,14 @@ export async function findProbeUrl(
   for (const url of candidates) {
     const anon = await replayer.get(url, { signedIn: false }).catch(() => undefined);
     if (!anon) continue;
-    const loginPage =
-      /<form\b/i.test(anon.body) && parseForms(anon.body, url).some((f) => f.hasPassword);
     const refused =
-      loginPage ||
+      asksForSignIn(anon, url) ||
       (anon.status >= 300 && anon.status < 400) ||
       anon.status === 401 ||
       anon.status === 403;
     if (!refused) continue;
     const auth = await replayer.get(url, { signedIn: true }).catch(() => undefined);
-    if (ok(auth) && auth && !parseForms(auth.body, url).some((f) => f.hasPassword)) return url;
+    if (auth && ok(auth) && !deniesAccess(auth, url)) return url;
   }
   return undefined;
 }
@@ -234,6 +252,10 @@ export function playwrightReplayer(
   phase: "probe" | "verify",
   loginEvidence: () => CookieSecretContext = () => ({}),
 ): Replayer {
+  /** Checked on the address that is about to be sent. */
+  const mustNotChange = (url: string) => {
+    if (recorder.refusesOwn(url)) throw new Error("The address may change something");
+  };
   return {
     async get(
       url,
@@ -252,6 +274,7 @@ export function playwrightReplayer(
       recorder.phase = phase;
       try {
         url = guardUrl(url, recorder.siteOrigin).href;
+        recorder.rememberUrl(url);
         let res: ReplayResponse;
         let authenticationContext: string;
         let keptCookieNames: string[] = [];
@@ -273,6 +296,7 @@ export function playwrightReplayer(
                 recorder.siteOrigin,
               ).href;
               await authorize?.(sourceUrl);
+              mustNotChange(sourceUrl);
               const response = await context.request.get(sourceUrl, {
                 maxRedirects: 0,
                 timeout: 5000,
@@ -316,6 +340,7 @@ export function playwrightReplayer(
             await context.cookies(url),
           );
           await authorize?.(url);
+          mustNotChange(url);
           const r = await context.request.get(url, {
             headers: requestHeaders,
             maxRedirects: 0,
@@ -365,6 +390,7 @@ export function playwrightReplayer(
           if (kept.length)
             sent.set("cookie", kept.map((cookie) => `${cookie.name}=${cookie.value}`).join("; "));
           await authorize?.(url);
+          mustNotChange(url);
           const r = await fetch(url, {
             headers: sent,
             redirect: "manual",
@@ -420,22 +446,17 @@ export function playwrightReplayer(
 
 /** A login page or JSON redirect/error envelope is not a successful data read, even with HTTP 200. */
 export function readable(op: Operation, response: ReplayResponse | undefined): boolean {
-  if (!ok(response) || !response || response.authenticationFailure) return false;
-  if (
-    /html/i.test(response.contentType ?? "") &&
-    parseForms(response.body, "https://fixture.test/").some((f) => f.hasPassword)
-  )
-    return false;
+  if (!ok(response) || !response || deniesAccess(response, "https://fixture.test/")) return false;
+  // A JSON notice is no page, even when it is labelled as one.
+  if (op.extraction?.format === "html" && /^\s*[[{]/.test(response.body)) {
+    const doc = tryJson(response.body);
+    if (doc !== null && typeof doc === "object") return false;
+  }
   if (op.extraction?.format === "json") {
     if (response.contentType && !/json/i.test(response.contentType)) return false;
     try {
       const doc: unknown = JSON.parse(response.body);
-      if (
-        jsonRootFailure(doc) ||
-        jsonFailure(doc) ||
-        jsonEnvelope(doc, op.extraction.itemPath).failed
-      )
-        return false;
+      if (jsonEnvelope(doc, op.extraction.itemPath).failed) return false;
     } catch {
       return false;
     }

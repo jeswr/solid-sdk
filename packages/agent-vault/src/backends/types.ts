@@ -24,7 +24,8 @@ export interface SecretBackend {
   find(siteOrigin: string): Promise<SecretRef[]>;
   read(ref: string, purpose: "login"): Promise<Secret<LoginItem>>;
   save(item: Secret<LoginItem>): Promise<SecretRef>;
-  totp?(ref: string): Promise<Secret<string>>;
+  /** A current code for `site`; refuses an item that isn't for that site, as `read` is checked. */
+  totp?(ref: string, site: string): Promise<Secret<string>>;
 }
 export interface SecretAccess {
   site: string;

@@ -85,11 +85,13 @@ export {
   type AnonymousAnswer,
   AUTHENTICATION_REFUSALS,
   type AuthenticationRefusal,
+  addressesLoginRoute,
   authenticationRefusal,
   isLoginDocument,
   type LivenessRead,
   type LivenessSignature,
   livenessSignature,
+  loginRoute,
   matchesLivenessSignature,
   type RefusalEvidence,
   ROUTED_REFUSALS,
@@ -107,6 +109,7 @@ export {
   type Target,
 } from "./match.js";
 export { describeUrl, guardUrl, isLoopbackHost, OriginError, siteOrigin } from "./origin.js";
+export { passwordControls } from "./rendered.js";
 export {
   authenticationText,
   createdObjectType,
@@ -116,6 +119,7 @@ export {
   jsonRootFailure,
   landingItemValues,
   notFoundSignature,
+  reportsSessionEnd,
   responseFlash,
   responsePageError,
   sentInputValue,
@@ -148,6 +152,7 @@ export { effectiveWireFields } from "./wire.js";
 export {
   type EffectVerification,
   matchesCreatedIdentity,
+  provesCreation,
   readBackIdentityMatches,
   requiresEffectVerification,
   verifiedReadBackItem,

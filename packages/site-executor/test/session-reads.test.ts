@@ -252,6 +252,8 @@ it("r11 refuses a route-only 302 created identity without replaying the POST", a
   const op = operation("create");
   op.actionType = "https://schema.org/CreateAction";
   op.effect = "irreversible-write";
+  // The session cookie covers /portal only, and a signed-in write needs it.
+  op.session = "none";
   op.request = { method: "POST", urlTemplate: `${origin}/products/save` };
   op.csrf = undefined;
   op.extraction = undefined;

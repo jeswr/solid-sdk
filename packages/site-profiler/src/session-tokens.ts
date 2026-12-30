@@ -12,13 +12,29 @@ import {
 } from "@jeswr/site-executor";
 import type { CsrfSource } from "@jeswr/site-model";
 import { isCsrfFieldName } from "./forms.js";
-import { attr, attrValue, descendants, parseHtml, selectAll } from "./html.js";
+import { attr, attrValue, descendants, parseHtml, selectAll, text } from "./html.js";
 import { scriptCredentialSecrets } from "./scripts.js";
 import type { RecordedRequest } from "./types.js";
+import { isCredentialParam } from "./url-credentials.js";
 
 export type SessionTokens = ReadonlyMap<string, CsrfSource>;
 const opaque = (v: string) =>
   v.length >= 16 && v.length <= 256 && /^[A-Za-z0-9_-]+$/.test(v) && /[a-z]/i.test(v);
+
+/** The values that a text area or a select holds in its content. */
+function controlTexts(el: ReturnType<typeof descendants>[number]): string[] {
+  if (el.name === "textarea")
+    return [
+      el.children
+        .map((child) => ("data" in child ? child.data : ""))
+        .join("")
+        .trim(),
+    ];
+  if (el.name !== "select") return [];
+  return descendants(el)
+    .filter((option) => option.name === "option")
+    .map((option) => attr(option, "value") ?? text(option));
+}
 
 // AUTHORED-BY Codex GPT-6.1-Sol
 /** Explicit credentials qualify on their first use. Unsupported script sources are secrets only. */
@@ -114,9 +130,16 @@ export function discoverCredentialSources(
       if (el.name === "script")
         scriptSecrets(el.children.map((child) => ("data" in child ? child.data : "")).join(""));
       const name = attr(el, "name") ?? "";
+      if (isCredentialParam(name))
+        for (const text of controlTexts(el)) registerSecret(secrets, text);
       const value = attr(el, el.name === "meta" ? "content" : "value");
       if (!value) continue;
-      if (isHtmlInputType(el, "password")) registerSecret(secrets, value);
+      if (
+        isHtmlInputType(el, "password") ||
+        // A control that no request has sent yet, whatever hides it.
+        (["input", "select", "textarea", "button"].includes(el.name) && isCredentialParam(name))
+      )
+        registerSecret(secrets, value);
       if (!credentialName(name)) continue;
       if (el.name === "meta") {
         tokens.set(value, { kind: "meta", urlTemplate: page.url, name });
@@ -171,6 +194,7 @@ export function discoverSessionTokens(
       sources.set(c.value, { kind: "cookie", name: c.name });
   const counts = new Map<string, number>();
   for (const r of requests) {
+    if (r.failed) continue;
     const u = new URL(r.url);
     const values = new Set([
       ...u.pathname.split("/").map((v) => {

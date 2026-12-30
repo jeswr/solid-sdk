@@ -132,6 +132,7 @@ it.each([
   await vi.waitFor(() => expect(h.native.mock.calls.at(-1)![0].type).toBe(stage), {
     timeout: 2500,
   });
+  if (stage === 'capture') expect(a.view.sent).toBe(true);
   a.cancel();
   b.load();
   await vi.advanceTimersByTimeAsync(0);
@@ -143,7 +144,8 @@ it.each([
       : { type: 'capture' },
   );
   await phase(b, 'ready');
-  expect(a.view.phase).toBe('cancelled');
+  // What has left for the vault can't be cancelled.
+  expect(a.view.phase).toBe(stage === 'beginLogin' ? 'cancelled' : 'shared');
   expect(h.browser.permissions.remove).toHaveBeenCalledTimes(1);
   verified(h);
 });
@@ -209,7 +211,7 @@ it.each([
   b.start();
   b.load();
   await vi.advanceTimersByTimeAsync(0);
-  expect(a.view.phase).toBe('cancelled');
+  expect(a.view.phase).toBe(stage === 'review' ? 'cancelled' : 'cleaning');
   expect(b.view.phase).toBe('busy');
   expect(b.view.message).toBe('Finishing the previous sharing.');
   const c = h.popup();
@@ -223,7 +225,7 @@ it.each([
   await phase(b, 'ready');
   verified(h);
   expect(h.browser.permissions.remove).toHaveBeenCalledTimes(removals);
-  expect(a.view.phase).toBe('cancelled');
+  expect(a.view.phase).toBe(stage === 'review' ? 'cancelled' : 'shared');
   await confirming(h, b);
   expect(h.state.cookies).toBe(true);
   b.confirm();

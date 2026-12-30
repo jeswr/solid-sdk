@@ -78,7 +78,7 @@ bindings. Multiple matching credentials refuse with `ambiguous`; the host must b
 ## Secret backends and permission
 
 `SecretBackend` supplies `id`, `find(siteOrigin)`, `read(ref, 'login')`, `save(Secret<LoginItem>)`
-and optional `totp(ref)`. Save-capable adapters declare `profiles`. These are **trusted host
+and optional `totp(ref, site)`, which must refuse an item for another site. Save-capable adapters declare `profiles`. These are **trusted host
 adapters**; direct calls are intended for explicit provisioning, and do not apply UI policy.
 Normal browser access goes through `AgentVault`, which checks `PermissionPolicy` before every
 backend secret read, TOTP read and save. Do not expose adapters, policy, sessions or callbacks
@@ -149,7 +149,7 @@ paths. `domainGroups: ['shop.test']` explicitly permits that domain and its subd
 preserving scheme and port. It is an operator-vetted registrable-domain rule; this package
 has no public-suffix list and never guesses a registrable domain from the last two labels.
 Do not configure public suffixes or domains shared with untrusted tenants. `read` binds a
-credential to the item's first URL origin. Automated login accepts a differing origin only
+credential to the origin of the item's primary URL, or of its first one if none is marked. Automated login accepts a differing origin only
 when the selected adapter's `allowsOrigin` confirms the explicit trusted domain group. A
 matching secondary URL with an unrelated primary URL still refuses. Local matching is always
 exact origin.
@@ -257,12 +257,13 @@ await profiles.putRoute({ account: 'alex-shop', profile: 'personal',
   site: 'https://shop.test', method: 'passkey', probeUrl: 'https://shop.test/session' });
 ```
 
-Build with Node 24, load `apps/extension/dist` unpacked, and read its ID from
+Build with Node 24, load `apps/extension/dist-agent` unpacked, and read its ID from
 `chrome://extensions`. Generate a host pinned to that ID (the checked-in manifest key
 currently gives `bicabcdahgfbkgmlidjpmiadmjlppikk`):
 
 ```sh
 pnpm turbo run build --filter=@jeswr/agent-vault --filter=@jeswr/app-extension
+pnpm --filter @jeswr/app-extension run build:agent
 node packages/agent-vault/scripts/native-manifest.mjs \
   --extension-id bicabcdahgfbkgmlidjpmiadmjlppikk \
   --store-dir /absolute/private/agent-store \
@@ -326,6 +327,11 @@ copy a device-bound session, or satisfy a fresh passkey/2FA challenge. When the 
 the session stale, the person signs in on that site and explicitly shares again. A successful
 capture acknowledges storage, not a successful site authentication probe.
 
+A review stands for the cookies that were read and for the page that was open. A changed cookie, a
+reload, another address or two minutes end it. Cancel works until the sign-in leaves for the vault.
+If the vault then gives no clear answer, the popup says that the sign-in may have been shared. A
+restarted worker that finds a cookie prompt from before waits a minute before anyone can share.
+
 The protocol uses UTF-8 JSON preceded by a native-endian unsigned 32-bit byte length, with
 a stricter **1 MiB per message in both directions**. Requests and responses are strict schemas
 from `@jeswr/agent-vault/browser`; errors contain fixed codes and responses never contain
@@ -350,7 +356,7 @@ Every accepted native capture atomically stores `origin: "browser-capture"` on i
 session and appends a pending **New sign-in from browser** entry. The host can call
 `sessions.listPendingBrowserSignIns(site, account)` for each `profiles.accounts()` entry.
 It returns only entry ID, site, account, label, origin, status and capture time; no cookies
-or tokens. Entries survive restart, later captures, login resets and revocation. A future
+or tokens. The latest 20 are kept, because each new sign-in replaces the one before it. Entries survive restart, later captures, login resets and revocation. A future
 agent approval UI can show this list. Pending is a notification status: it does not add an
 approval gate to current session use.
 

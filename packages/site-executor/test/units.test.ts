@@ -456,13 +456,11 @@ describe("gate helpers", () => {
       amount: "20",
       currency: "GBP",
     });
-    expect(
-      moneyFields(
-        actionRequest(
-          `[] a schema:BuyAction ; schema:price "cheap" ; schema:priceCurrency "pounds" .`,
-        ),
-      ),
-    ).toEqual({});
+    // A claim that cannot be interpreted is a limit that would be lost.
+    for (const claim of ['schema:price "cheap"', 'schema:priceCurrency "pounds"'])
+      expect(() => moneyFields(actionRequest(`[] a schema:BuyAction ; ${claim} .`))).toThrow(
+        "cannot be interpreted",
+      );
   });
 
   it("quotes summary values, escapes control/bidi characters and marks truncation", () => {

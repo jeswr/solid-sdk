@@ -18,7 +18,15 @@ import {
   jsonValue,
   RDF,
 } from "./values.js";
-import { csrfFieldName, effectiveWireFields, type WireField } from "./wire.js";
+import {
+  csrfFieldName,
+  effectiveWireFields,
+  isPlainFormToken,
+  jsonBodyType,
+  sameWireValue,
+  type WireField,
+  withoutTokenValues,
+} from "./wire.js";
 
 export class MoneyRefusal extends BindingError {}
 
@@ -52,6 +60,8 @@ export interface MoneyRead {
   sources?: Record<string, string[]>;
   truncation?: { items: boolean; values: boolean };
   compiled?: CompiledRequest;
+  /** The answer came from a cache. */
+  stale?: boolean;
 }
 export interface MoneyWrite {
   step: number;
@@ -267,6 +277,7 @@ export function factsMoney(
   const refusal = totalRequired
     ? "needs one fresh basket total"
     : "needs one unambiguous product price";
+  const sources: number[] = [];
   for (const read of window) {
     const ex = read.operation.extraction;
     const couldSupplyMoneyOrIdentity =
@@ -287,6 +298,10 @@ export function factsMoney(
         ));
     if (couldSupplyMoneyOrIdentity && (read.truncation?.items || read.truncation?.values))
       throw new MoneyRefusal(`${refusal}: incomplete extracted money or identity evidence`);
+    if (couldSupplyMoneyOrIdentity) sources.push(read.step);
+    // Also when it holds no record: a fresh answer could disagree with the others.
+    if (couldSupplyMoneyOrIdentity && read.stale)
+      throw new MoneyRefusal(`${refusal}: the site's price evidence is cached`);
   }
   const candidates = window.flatMap((read) =>
     read.items.flatMap((item, index) => {
@@ -424,7 +439,6 @@ export function factsMoney(
     records.push({
       step: read.step,
       operation: read.operation.id,
-      url: read.url,
       item: index,
       ...(item.iri ? { iri: item.iri } : {}),
       amounts,
@@ -434,8 +448,10 @@ export function factsMoney(
       ),
       inputs: { ...read.values },
       sources: { ...read.sources },
-      wire: effectiveWireFields(
+      // A token is new for every reading; Rule W checks the request with its value.
+      ...withoutTokenValues(
         read.compiled ?? compileOperation(read.operation, read.values ?? {}, origin),
+        read.url,
       ),
     });
   }
@@ -444,7 +460,8 @@ export function factsMoney(
   return {
     amount: [...allAmounts][0] as string,
     currency: [...allCurrencies][0] as string,
-    revalidate: [...new Set(records.map((r) => r.step))],
+    // Also the sources without a record: a later answer could disagree.
+    revalidate: [...new Set([...records.map((r) => r.step), ...sources])].sort((a, b) => a - b),
     binding: { quantity, records },
   };
 }
@@ -465,6 +482,11 @@ function assertWireConfiguration(
     return result;
   };
   const sent = unique(effectiveWireFields(payment.compiled));
+  const [paidBody, quotedBody] = [payment.compiled, total?.compiled].map((compiled) =>
+    compiled ? jsonBodyType(compiled) : undefined,
+  );
+  if (paidBody && quotedBody && paidBody !== quotedBody)
+    throw new MoneyRefusal("payment sends another kind of body than the basket total");
   const quoted = total
     ? unique(
         effectiveWireFields(
@@ -527,11 +549,15 @@ function assertWireConfiguration(
     const field = sent.get(name);
     if (!field || quoted.has(name) || exempt.has(name))
       throw new MoneyRefusal(`CSRF target ${name} collides with a checked wire field`);
+    // A key in the address, or under another name, can choose what gets paid.
+    if (rule.target.kind === "query" || !isPlainFormToken(rule.target.name))
+      throw new MoneyRefusal(`payment token ${name} could also choose what is paid`);
     exempt.add(name);
   }
   for (const field of sent.values()) {
     if (exempt.has(field.name)) continue;
-    if (total && quoted.get(field.name)?.value === field.value) continue;
+    const covered = quoted.get(field.name);
+    if (covered && sameWireValue(covered, field)) continue;
     throw new MoneyRefusal(`payment sends ${field.name}, which the basket total did not cover`);
   }
   if (total) {
@@ -579,13 +605,15 @@ function assertWireConfiguration(
         /* A transformed identity is an ordinary field and must be covered. */
       }
     }
-    for (const field of quoted.values())
+    for (const field of quoted.values()) {
+      const covered = sent.get(field.name);
       if (
         !field.sessionToken &&
         !totalIds.has(field.name) &&
-        sent.get(field.name)?.value !== field.value
+        !(covered && sameWireValue(covered, field))
       )
         throw new MoneyRefusal(`basket total sends ${field.name}, which the payment did not cover`);
+    }
   }
 }
 

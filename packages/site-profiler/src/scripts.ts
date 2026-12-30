@@ -451,13 +451,47 @@ export interface ScriptAnalysis {
 /** Analyse one script. `scriptUrl` resolves relative URLs; only calls on its origin are kept. */
 export const SCRIPT_SIZE_LIMIT = 512 * 1024;
 
-function parseScript(source: string): N {
-  const opts = { ecmaVersion: "latest" as const, locations: true, allowHashBang: true };
+function parseScript(source: string, comments: string[] = []): N {
+  const opts = {
+    onComment: (_block: boolean, text: string) => {
+      comments.push(text);
+    },
+    ecmaVersion: "latest" as const,
+    locations: true,
+    allowHashBang: true,
+    // An event handler's text is the body of a function.
+    allowReturnOutsideFunction: true,
+  };
   try {
     return parse(source, { ...opts, sourceType: "script" }) as unknown as N;
   } catch {
+    comments.length = 0;
     return parse(source, { ...opts, sourceType: "module" }) as unknown as N;
   }
+}
+
+/** Stands for the parts of a template literal that only the running script knows. */
+export const UNKNOWN_PART = "profiler0unknown0part";
+
+/** The texts and comments that a script holds, or undefined when it can't be parsed. */
+export function scriptTexts(source: string): { texts: string[]; comments: string[] } | undefined {
+  const texts: string[] = [];
+  const comments: string[] = [];
+  try {
+    if (Buffer.byteLength(source, "utf8") > SCRIPT_SIZE_LIMIT) return undefined;
+    walk(parseScript(source, comments), (node) => {
+      if (node.type === "Literal" && typeof node.value === "string") texts.push(node.value);
+      if (node.type !== "TemplateLiteral") return;
+      const parts = list(node, "quasis").map((quasi) => {
+        const { cooked, raw } = quasi.value as { cooked?: string | null; raw: string };
+        return cooked ?? raw;
+      });
+      texts.push(parts.join(UNKNOWN_PART));
+    });
+  } catch {
+    return undefined;
+  }
+  return { texts, comments };
 }
 
 /** Credential literals are evidence only: the contract cannot replay script variables. */
@@ -716,19 +750,23 @@ export function analyseScript(source: string, scriptUrl: string): ScriptAnalysis
 export function analyseScripts(
   requests: readonly RecordedRequest[],
 ): ScriptAnalysis & { skipped: number } {
-  const seen = new Set<string>();
+  const read = new Set<string>();
+  const omitted = new Set<string>();
   const calls: ScriptCall[] = [];
-  let skipped = 0;
   for (const request of requests) {
-    if (request.resourceType !== "script" || !request.bodySample || seen.has(request.url)) continue;
-    seen.add(request.url);
-    if (request.bodyTruncated) {
-      skipped++;
-      continue;
+    if (request.resourceType !== "script" || read.has(request.url)) continue;
+    if (!request.bodySample && !request.bodyTruncated) continue;
+    const result =
+      request.bodySample && !request.bodyTruncated
+        ? analyseScript(request.bodySample, request.url)
+        : undefined;
+    // A later answer from the same address may be a script that can be read.
+    if (!result || result.error) omitted.add(request.url);
+    else {
+      read.add(request.url);
+      calls.push(...result.calls);
     }
-    const result = analyseScript(request.bodySample, request.url);
-    if (result.error) skipped++;
-    calls.push(...result.calls);
   }
+  const skipped = [...omitted].filter((url) => !read.has(url)).length;
   return { calls, skipped };
 }

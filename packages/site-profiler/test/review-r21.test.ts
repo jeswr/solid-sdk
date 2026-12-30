@@ -16,6 +16,7 @@ import {
 } from "@jeswr/site-executor";
 import { type Operation, readSiteModel, SCHEMA, writeSiteModel } from "@jeswr/site-model";
 import { afterEach, expect, it, vi } from "vitest";
+import { parseForms, signInSignature } from "../src/forms.js";
 import { Recorder } from "../src/recorder.js";
 import type { RecordedRequest } from "../src/types.js";
 import { playwrightReplayer, verifyOperations } from "../src/verify.js";
@@ -138,6 +139,10 @@ function fixture(signIn: SignIn = shopSignIn) {
     contentType: "application/json",
     ...change,
   });
+  const signInBody =
+    signIn.body ??
+    `<form method="post" action="${signIn.action}"><input name="user"><input type="password" name="pw"></form>`;
+  const [signInPageForm] = parseForms(signInBody, `${origin}${signIn.page}`);
   const trace: RecordedRequest[] = [
     // The sign-in page served during the profiler's login, and its form post.
     record(-20, {
@@ -147,9 +152,7 @@ function fixture(signIn: SignIn = shopSignIn) {
       resourceType: "document",
       contentType: "text/html",
       cookieNames: [],
-      bodySample:
-        signIn.body ??
-        `<form method="post" action="${signIn.action}"><input name="user"><input type="password" name="pw"></form>`,
+      bodySample: signInBody,
     }),
     record(-19, {
       phase: "login",
@@ -162,6 +165,7 @@ function fixture(signIn: SignIn = shopSignIn) {
       redirectedTo: `${origin}/`,
       setCookieNames: signIn.setCookies,
       completedAt: -18,
+      ...(signInPageForm ? { signInForm: signInSignature(signInPageForm) } : {}),
     }),
     record(1, { bodySample: JSON.stringify(row("42")) }),
     record(2, {
@@ -455,7 +459,7 @@ it.each<[Gatekeeper, string, boolean]>([
   }
 });
 
-it("r21 learns no liveness read without login evidence: no control is sent", async () => {
+it("r21 learns no liveness read without login evidence: no write is sent", async () => {
   const f = fixture({ ...shopSignIn, setCookies: [] });
   const learned = await learn(
     f,
@@ -481,8 +485,9 @@ it("r21 learns no liveness read without login evidence: no control is sent", asy
     ),
     [{ name: "session", value: "fixture-secret-session", httpOnly: true }],
   );
-  expect(run.outcome).toBe("uncertain");
-  expect(run.committed).toBe(1);
+  // No cookie is known to sign in, so the signed-in write stays home.
+  expect(run.outcome).toBe("failed");
+  expect(run.committed).toBe(0);
 });
 
 // ---------------------------------------------------------------- honest sites complete
@@ -604,23 +609,18 @@ it("r21 the honest Magento-style admin completes through a verified login route"
 });
 
 // ---------------------------------------------------------------- decision 2 (routes)
-// Owner decision: a self-posting form counts as the site's login form when its credential field
-// names (username, password, declared form-key slot) are the learned login's and the signed-in
-// fetch of the page redirects away. This is the real Magento shape (`action=""`).
+// Decided by Claude on 2026-12-30: a form that posts to its own page is not the learned one, even
+// when its fields are the same. Only the learned target counts, so the session goes nowhere else.
 it.each<[string, string]>([
   ["an empty action", ""],
   ["a self-referencing action", "/admin/admin/"],
-])("r21 a self-posting sign-in page with %s, the learned field names and a signed-in redirect is verified", async (_name, action) => {
+])("r21 a sign-in page with %s is not asked for with the session", async (_name, action) => {
   const f = fixture(adminSignIn);
   const learned = await learn(f, adminJar, adminServer(f, action));
-  expect(learned.anonymous).toEqual({
-    refusal: "login-envelope",
-    loginRoutes: [`${origin}/admin`, `${origin}/admin/admin/`],
-    route: `${origin}/admin/admin/`,
-    verifiedRoutes: [{ route: `${origin}/admin/admin/`, url: `${origin}/admin/admin/` }],
-  });
-  const run = await adminRun(f, learned);
-  expect(run.outcome).toBe("completed");
+  expect(learned.log).toContain("control /admin/admin/ [form_key; mage-cache-sessid]");
+  expect(learned.log.filter((l) => l.startsWith("signed-in /admin/admin/"))).toEqual([]);
+  expect(learned.anonymous).toBeUndefined();
+  expect((await adminRun(f, learned)).outcome).toBe("uncertain");
 });
 
 const signedInLoginPage: Answer = { status: 200, contentType: "text/html", body: adminLogin("") };
@@ -769,7 +769,7 @@ it("r21 a signed-in page of the target route anywhere in the trace withdraws a v
     status: 200,
     contentType: "text/html",
     bodySample:
-      '<form method="post" action="/login_check"><input type="password" name="pw"></form>',
+      '<form method="post" action="/login_check"><input name="user"><input type="password" name="pw"></form>',
   });
   const away = at(61, { loginRouteProbe: true, status: 302, redirectedTo: `${origin}/dashboard` });
   const page = {
@@ -871,5 +871,81 @@ it("r22 a control served a login document at the redirect target still sends the
   );
   expect(learned.anonymous?.verifiedRoutes).toEqual([
     { route: `${origin}/account/signin`, url: `${origin}/account/signin` },
+  ]);
+});
+
+// ---------------------------------------------------------------- round 23
+const signInForm = (action: string) =>
+  `<main><h1>Sign in</h1><form method="post" action="${action}"><input name="user"><input type="password" name="pw"><button>Sign in</button></form></main>`;
+
+it("r23 learns and matches the query that selects the sign-in page", async () => {
+  const login = "/index.php?route=login";
+  const signIn: SignIn = { ...shopSignIn, page: login, action: login, post: login };
+  const serve = (target: string, body: string) => {
+    const f = fixture(signIn);
+    const page = { status: 200, contentType: "text/html", body };
+    return learn(
+      f,
+      sessionJar(),
+      redirectingServer(f, target, () => page),
+    );
+  };
+  const honest = await serve(`${login}&next=%2Fstores%2Fmain%2Flisting`, signInForm(login));
+  expect(honest.anonymous).toMatchObject({
+    refusal: "login-redirect",
+    route: `${origin}/index.php?route=login`,
+    loginRoutes: [`${origin}/index.php?route=login`],
+  });
+  const consent = await serve(
+    "/index.php?route=consent",
+    "<main><h1>Cookies</h1><p>Choose what we may store.</p></main>",
+  );
+  expect(consent.log).toContain("control /index.php?route=consent []");
+  expect(consent.anonymous).toBeUndefined();
+});
+
+it.each<[string, Answer | undefined]>([
+  ["an ordinary page", { status: 200, contentType: "text/html", body: "<main>Welcome</main>" }],
+  ["a refusal", { status: 403, contentType: "text/html", body: "" }],
+  ["nothing, because the gate denies it", undefined],
+])("r23 a hop answered by %s sends no signed-in fetch", async (_name, answer) => {
+  const f = fixture({ ...shopSignIn, page: "/login" });
+  const gate: Gate = {
+    authorize: async (request) =>
+      !answer && request.digest.includes(`${origin}/login"`)
+        ? { kind: "deny", reason: "Not this one" }
+        : { kind: "allow" },
+  };
+  const site = redirectingServer(f, "/account/signin", () => ({
+    status: 302,
+    body: "",
+    location: "/login",
+  }));
+  const learned = await learn(
+    f,
+    sessionJar(),
+    (url, cookies) => (url.pathname === "/login" && answer ? answer : site(url, cookies)),
+    gate,
+  );
+  expect(learned.log).toContain("control /account/signin []");
+  expect(learned.log.filter((line) => line.startsWith("signed-in /account/signin"))).toEqual([]);
+  expect(learned.anonymous).toBeUndefined();
+});
+
+it("r23 a hop answered by the sign-in page still sends the signed-in fetch", async () => {
+  const f = fixture({ ...shopSignIn, page: "/login" });
+  const site = redirectingServer(f, "/account/signin", (_url, cookies) => ({
+    status: 302,
+    body: "",
+    location: cookies ? "/account" : "/login",
+  }));
+  const learned = await learn(f, sessionJar(), (url, cookies) =>
+    url.pathname === "/login"
+      ? { status: 200, contentType: "text/html", body: signInForm("/login_check") }
+      : site(url, cookies),
+  );
+  expect(learned.log).toContain("signed-in /account/signin [session]");
+  expect(learned.anonymous?.verifiedRoutes).toEqual([
+    { route: `${origin}/account/signin`, url: `${origin}/account/signin`, via: `${origin}/login` },
   ]);
 });

@@ -3,9 +3,16 @@
 import { createHash } from "node:crypto";
 import type { Extraction } from "@jeswr/site-model";
 import type { AnyNode, Element } from "domhandler";
-import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
+import { attribute, jsonPointer, parseHtml } from "./dom.js";
 import { isHtmlInputType } from "./html-controls.js";
-import { isMessageKey, jsonEnvelope, responsePageError } from "./response-evidence.js";
+import { ancestry, passwordControls, renderedElements, renderedText } from "./rendered.js";
+import {
+  flaggedEnvelope,
+  isMessageKey,
+  jsonEnvelope,
+  keyName,
+  responsePageError,
+} from "./response-evidence.js";
 
 /** Status, media type and opaque structure of a learned read's success response. */
 export interface LivenessSignature {
@@ -93,7 +100,47 @@ const refusalWords = (text: string): boolean =>
       .trim(),
   );
 
-/** The learned login route (origin plus path) a same-origin URL leads to, if any. */
+/** Parameter names that commonly carry the way back after sign-in. */
+const RETURN_NAMES =
+  /^(?:next|back|backurl|continue|continueto|dest|destination|from|goto|camefrom|ref|referer|referrer|return|returnto|returnur[il]|redirect|redirectto|redirectur[il]|targeturl|callbackurl)$/;
+const isAddress = (value: string) => /^(?:\/|https?:\/\/)/i.test(value);
+
+/**
+ * The login route a URL names: origin, path and the query parameters that select the page,
+ * sorted. A site may serve every page from one path (`/index.php?route=login`), so the query
+ * counts. Only a way back is left out: an address in a parameter with a usual return name, or
+ * the address of the page that was `requested`.
+ */
+export function loginRoute(url: URL, requested?: string): string {
+  const wayBack = (name: string, value: string): boolean => {
+    if (!isAddress(value)) return false;
+    if (RETURN_NAMES.test(keyName(name))) return true;
+    if (requested === undefined) return false;
+    try {
+      const from = new URL(requested);
+      const to = new URL(value, from);
+      // Its query too: a site may serve the sign-in page and the list from one path.
+      return (
+        to.origin === from.origin && to.pathname === from.pathname && to.search === from.search
+      );
+    } catch {
+      return false;
+    }
+  };
+  const query = new URLSearchParams(
+    [...url.searchParams].filter(([name, value]) => !wayBack(name, value)),
+  );
+  query.sort();
+  const search = query.toString();
+  return `${url.origin}${url.pathname}${search ? `?${search}` : ""}`;
+}
+
+/** True when `url`, reached from the page that was `requested`, names exactly `route`. */
+export function addressesLoginRoute(route: string, url: URL, requested?: string): boolean {
+  return loginRoute(url, requested) === route;
+}
+
+/** The learned login route a same-origin URL leads to, if any. */
 function matchedLoginRoute(
   target: string,
   base: string,
@@ -103,14 +150,8 @@ function matchedLoginRoute(
   try {
     const url = new URL(target, base);
     if (url.origin !== origin) return;
-    return loginRoutes.find((route) => {
-      try {
-        const learned = new URL(route);
-        return learned.origin === origin && learned.pathname === url.pathname;
-      } catch {
-        return false;
-      }
-    });
+    const reached = loginRoute(url, base);
+    return loginRoutes.find((route) => route === reached);
   } catch {
     return;
   }
@@ -125,22 +166,12 @@ const isJson = (contentType: string | undefined, body: string) =>
 const CHROME_TAGS = new Set(["header", "nav", "footer", "aside", "menu"]);
 const CHROME_ROLES =
   /(?:^|\s)(?:banner|navigation|contentinfo|complementary|menu|menubar|toolbar)(?:\s|$)/i;
-const NON_RENDERED = new Set(["head", "script", "style", "template", "noscript"]);
-const isElement = (node: AnyNode | null): node is Element =>
-  !!node && "name" in node && "attribs" in node;
-function ancestry(node: AnyNode, test: (el: Element) => boolean): boolean {
-  for (let at: AnyNode | null = node; at; at = at.parent)
-    if (isElement(at) && test(at)) return true;
-  return false;
-}
 const inChrome = (node: AnyNode) =>
   ancestry(
     node,
     (el) =>
       CHROME_TAGS.has(el.name.toLowerCase()) || CHROME_ROLES.test(attribute(el, "role") ?? ""),
   );
-const nonRendered = (node: AnyNode) =>
-  ancestry(node, (el) => NON_RENDERED.has(el.name.toLowerCase()));
 const within = (outer: AnyNode, node: AnyNode) => ancestry(node, (el) => el === outer);
 
 /**
@@ -153,21 +184,18 @@ function loginRegions(
   loginRoutes: readonly string[],
   origin: string,
 ): Element[] {
-  const forms = selectElements("form", doc).filter(
+  const forms = renderedElements("form", doc).filter(
     (form) =>
-      !nonRendered(form) &&
-      (selectElements("input", form).some((el) => isHtmlInputType(el, "password")) ||
-        (() => {
-          const action = attribute(form, "action");
-          return (
-            !!action?.trim() && matchedLoginRoute(action, url, loginRoutes, origin) !== undefined
-          );
-        })()),
+      passwordControls(form).length > 0 ||
+      (() => {
+        const action = attribute(form, "action");
+        return (
+          !!action?.trim() && matchedLoginRoute(action, url, loginRoutes, origin) !== undefined
+        );
+      })(),
   );
-  const loose = selectElements("input", doc).filter(
+  const loose = passwordControls(doc).filter(
     (el) =>
-      isHtmlInputType(el, "password") &&
-      !nonRendered(el) &&
       !forms.some((form) => within(form, el)) &&
       !ancestry(el, (a) => a.name.toLowerCase() === "form"),
   );
@@ -196,14 +224,11 @@ export function isLoginDocument(
   const regions = loginRegions(doc, url, loginRoutes, origin);
   const primary = regions.filter((region) => !inChrome(region));
   if (!primary.length) return false;
-  const mains = selectElements("main, [role=main]", doc).filter((el) => !nonRendered(el));
+  const mains = renderedElements("main, [role=main]", doc);
   if (mains.length && !primary.some((region) => mains.some((main) => within(main, region))))
     return false;
-  const rows = selectElements(ROW_SELECTOR, doc).filter(
-    (el) =>
-      !nonRendered(el) &&
-      !inChrome(el) &&
-      !regions.some((region) => within(region, el) || within(el, region)),
+  const rows = renderedElements(ROW_SELECTOR, doc).filter(
+    (el) => !inChrome(el) && !regions.some((region) => within(region, el) || within(el, region)),
   );
   const item = (el: Element) => {
     const name = el.name.toLowerCase();
@@ -212,7 +237,7 @@ export function isLoginDocument(
       el.attribs.itemscope !== undefined ||
       el.attribs.itemtype !== undefined ||
       /^(?:row|article)$/i.test(attribute(el, "role")?.trim() ?? "") ||
-      (name === "tr" && selectElements("td", el).length > 0)
+      (name === "tr" && renderedElements("td", el).length > 0)
     );
   };
   if (rows.some(item)) return false;
@@ -266,50 +291,30 @@ function refusalText(
   }
   if (!isHtml(contentType, body)) return false;
   const doc = parseHtml(body);
-  const title = selectElements("title", doc).some((el) => refusalWords(elementText(el)));
-  const headings = selectElements("h1, h2, h3, h4, h5, h6, [role=heading]", doc).some(
-    (el) => !nonRendered(el) && !inChrome(el) && refusalWords(elementText(el)),
+  const title = renderedElements("title", doc).some((el) => refusalWords(renderedText(el)));
+  const headings = renderedElements("h1, h2, h3, h4, h5, h6, [role=heading]", doc).some(
+    (el) => !inChrome(el) && refusalWords(renderedText(el)),
   );
   const form = loginRegions(doc, answer.url, loginRoutes, origin)
     .filter((region) => region.name.toLowerCase() === "form" && !inChrome(region))
     .some((region) =>
-      selectElements("label, legend, button, input", region).some((el) =>
+      renderedElements("label, legend, button, input", region).some((el) =>
         el.name.toLowerCase() === "input"
           ? (isHtmlInputType(el, "submit") || isHtmlInputType(el, "button")) &&
             refusalWords(attribute(el, "value") ?? "")
-          : refusalWords(elementText(el)),
+          : refusalWords(renderedText(el)),
       ),
     );
   return title || headings || form;
 }
 
-const FLAG_TRUE =
-  /^(?:ajaxexpired|expired|sessionexpired|sessiontimeout|sessiontimedout|authrequired|authenticationrequired|loginrequired|requireslogin|requiresauthentication|needslogin|unauthenticated|notauthenticated|reauthenticate|relogin)$/;
-const FLAG_FALSE = /^(?:authenticated|isauthenticated|loggedin|isloggedin|signedin|issignedin)$/;
 const REDIRECT_KEY =
   /^(?:ajaxredirect|redirect|redirecturl|redirecturi|redirectto|loginurl|loginuri|loginredirect|location)$/;
-const keyName = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, "");
-const truthy = (v: unknown) =>
-  v === true || v === 1 || (typeof v === "string" && /^(?:1|true|yes)$/i.test(v.trim()));
-const falsy = (v: unknown) =>
-  v === false || v === 0 || (typeof v === "string" && /^(?:0|false|no)$/i.test(v.trim()));
 
-/** The redirect values of a JSON envelope carrying an explicit expiry/authentication flag. */
+/** The redirect values of a flagged JSON envelope. */
 function envelopeRedirects(answer: AnonymousAnswer): string[] | undefined {
-  if (!isJson(answer.contentType, answer.body)) return;
-  let doc: unknown;
-  try {
-    doc = JSON.parse(answer.body);
-  } catch {
-    return;
-  }
-  if (!doc || typeof doc !== "object" || Array.isArray(doc)) return;
-  const entries = Object.entries(doc).map(([key, value]) => [keyName(key), value] as const);
-  const flagged = entries.some(
-    ([key, value]) =>
-      (FLAG_TRUE.test(key) && truthy(value)) || (FLAG_FALSE.test(key) && falsy(value)),
-  );
-  if (!flagged) return;
+  const entries = flaggedEnvelope(answer);
+  if (!entries) return;
   const redirects = entries.filter(([key]) => REDIRECT_KEY.test(key)).map(([, value]) => value);
   if (!redirects.length || redirects.some((value) => typeof value !== "string" || !value.trim()))
     return;
@@ -339,7 +344,7 @@ function loginEnvelope(
 /**
  * Where a refused answer sends the visitor, before any login route is known: the Location of
  * a redirect, or the redirect value of a flagged login envelope (all its redirect values must
- * resolve to one origin plus path). Only a same-origin URL (fragment removed) is returned, so
+ * name one route, see `loginRoute`). Only a same-origin URL (fragment removed) is returned, so
  * the profiler can verify it as a login route by fetching it as a credentials-only control.
  */
 export function refusalTarget(answer: AnonymousAnswer, origin: string): string | undefined {
@@ -356,7 +361,7 @@ export function refusalTarget(answer: AnonymousAnswer, origin: string): string |
   try {
     const urls = values.map((value) => new URL(value, answer.url));
     if (urls.some((url) => url.origin !== origin)) return;
-    if (new Set(urls.map((url) => url.pathname)).size !== 1) return;
+    if (new Set(urls.map((url) => loginRoute(url, answer.url))).size !== 1) return;
     const [first] = urls;
     if (!first) return;
     first.hash = "";
@@ -370,11 +375,13 @@ export function refusalTarget(answer: AnonymousAnswer, origin: string): string |
  * Positive evidence that a redirect target is a login route: the profiler fetched `url`
  * as a credentials-only control (read gate first) and the answer, or the answer of one
  * same-origin hop `via` an already-learned login route, was a login document. `route` is the
- * target's origin plus path.
+ * target's `loginRoute`.
  */
 export interface VerifiedLoginRoute {
   route: string;
   url: string;
+  /** The read that was refused: an address of it in `url` is only the way back. */
+  requested?: string;
   via?: string;
 }
 
@@ -507,18 +514,18 @@ export function livenessSignature(
       ];
     } else {
       const doc = parseHtml(body);
-      const roots = extraction.itemPath ? selectElements(extraction.itemPath, doc, ROWS) : [doc];
+      const select = (selector: string, scope: Parameters<typeof renderedElements>[1]) =>
+        renderedElements(selector, scope).slice(0, ROWS);
+      const roots = extraction.itemPath ? select(extraction.itemPath, doc) : [doc];
       const matched = roots.flatMap((root) =>
         extraction.fields.flatMap((field) =>
-          (SELF.has(field.path.trim()) ? [root] : selectElements(field.path, root, ROWS)).filter(
-            (el) => {
-              const value =
-                field.attribute && "attribs" in el
-                  ? attribute(el, field.attribute)
-                  : elementText(el);
-              return value !== undefined && value.trim() !== "";
-            },
-          ),
+          (SELF.has(field.path.trim()) ? [root] : select(field.path, root)).filter((el) => {
+            const value =
+              field.attribute && "attribs" in el
+                ? attribute(el, field.attribute)
+                : renderedText(el);
+            return value !== undefined && value.trim() !== "";
+          }),
         ),
       );
       if (!matched.length) return;

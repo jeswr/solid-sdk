@@ -58,7 +58,7 @@ export function normaliseUrl(href: string, base?: string): string | undefined {
 const SESSION_END = /log[-_ ]?out|sign[-_ ]?out|log[-_ ]?off|unsubscribe/;
 
 /** Decoded query names and values; malformed escapes stay as written. */
-function queryWords(url: string): string {
+function queryPairs(url: string): string[][] {
   const query = url.split("#")[0]?.split("?").slice(1).join("?") ?? "";
   const decode = (part: string) => {
     try {
@@ -67,17 +67,40 @@ function queryWords(url: string): string {
       return part;
     }
   };
-  return query
-    .split(/[&;]/)
-    .flatMap((pair) => pair.split("=").map(decode))
+  return query.split(/[&;]/).map((pair) => {
+    const [name = "", ...value] = pair.split("=");
+    return [decode(name), decode(value.join("="))];
+  });
+}
+
+const CHANGE =
+  /log-?out|sign-?out|logoff|unsubscribe|\bdelete\b|\bremove\b|\bcancel\b|destroy|\b(?:save|create|update|enable|disable|flush|refresh|reset|reindex|reorder|duplicate|send|run|execute|truncate|drop)\b/;
+/** A query field that names what the address does. */
+const DISPATCH =
+  /^(?:actions?|act|do|op|operation|cmd|command|task|mode|method|func|function|event|route)$/;
+/** The first word of a field that only chooses what a list shows, such as `filter[action]`. */
+const FILTER = /^(?:filters?|where|search|query|facets?)$/;
+/** Names that say so themselves, also when they have a value, such as `?delete=4`. */
+const CHANGE_NAME = /^(?:delete|remove|cancel|destroy|unsubscribe|truncate|drop)$/;
+
+/** What a query says that its address does. A search for "delete" says nothing. */
+function dispatched(url: string): string {
+  return queryPairs(url)
+    .flatMap(([name = "", value = ""]) => {
+      const parts = nameWords(name);
+      if (FILTER.test(parts[0] ?? "")) return [];
+      if (parts.some((part) => DISPATCH.test(part))) return [name, value];
+      return !value || parts.some((part) => CHANGE_NAME.test(part)) ? [name] : [];
+    })
     .join(" ");
 }
 
 /**
  * Links a crawler must never follow: they change state even though they are GETs on bad sites.
  * The path (and link text) is checked for any state-changing word; the query string's decoded
- * names and values only for session-ending words (round 22: `?route=account/logout`,
- * `?action=logout`, `?logout=1`, `?signout`), so a search for "delete" stays a search.
+ * names and values for session-ending words (round 22: `?route=account/logout`,
+ * `?action=logout`, `?logout=1`, `?signout`), and for the others only where the query says what it
+ * does, so a search for "delete" stays a search.
  */
 export function isDangerousLink(url: string, text = ""): boolean {
   let path = url.split("?")[0] ?? url;
@@ -86,13 +109,22 @@ export function isDangerousLink(url: string, text = ""): boolean {
   } catch {
     /* templates and malformed links still get classified */
   }
-  const words = (value: string) => value.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
-  if (SESSION_END.test(words(queryWords(url)))) return true;
-  const hay = words(`${path} ${text}`);
-  return /log-?out|sign-?out|logoff|unsubscribe|\bdelete\b|\bremove\b|\bcancel\b|destroy|\b(?:save|create|update|enable|disable|flush|refresh|reset|reindex|reorder|duplicate|send|run|execute|truncate|drop)\b/.test(
-    hay,
-  );
+  const words = (value: string) =>
+    value
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replaceAll("_", " ")
+      .toLowerCase();
+  if (SESSION_END.test(words(queryPairs(url).flat().join(" ")))) return true;
+  return CHANGE.test(words(`${path} ${text}`)) || CHANGE.test(words(dispatched(url)));
 }
+
+/** The lower-case words of a field's name, split at punctuation and camel-case humps. */
+export const nameWords = (name: string): string[] =>
+  name
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SKU = /^(?=[A-Z0-9-]*\d)[A-Z0-9]+(?:-[A-Z0-9]+)+$/;

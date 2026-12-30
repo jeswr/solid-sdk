@@ -11,9 +11,20 @@ import type { Browser, Page } from "playwright";
 export type Phase = "login" | "crawl" | "probe" | "demonstration" | "verify";
 
 /** One request the profiler saw, with credentials removed. */
+/** What tells a sign-in form from another password form; it holds no value of a field. */
+export interface SignInForm {
+  method: string;
+  /** The address that it posts to. */
+  action: string;
+  /** Digest of its field names and of what its hidden fields say that it does. */
+  fields: string;
+}
+
 export interface RecordedRequest {
   seq: number;
   phase: Phase;
+  /** On the request that signed in: what the form it came from looks like. */
+  signInForm?: SignInForm;
   /** Name of the demonstration running when this was recorded. */
   demonstration?: string;
   method: string;
@@ -87,12 +98,16 @@ export interface RecordedRequest {
    */
   loginRouteProbe?: boolean;
   loginRouteHopOf?: string;
+  /** True when the transport failed before the whole answer arrived; there is no status then. */
+  failed?: boolean;
   /** True when the profiler's guard refused to send it (a non-GET outside demonstrations and login). */
   blocked?: boolean;
 }
 
 /** A field of an HTML form. */
 export interface FormField {
+  /** The form's id, for a control that stands outside the form and names it. */
+  owner?: string;
   name: string;
   /** input type, or 'select' / 'textarea'. */
   type: string;

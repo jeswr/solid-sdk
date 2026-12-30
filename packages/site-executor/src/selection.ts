@@ -13,7 +13,13 @@ import type { CompiledRequest } from "./compile.js";
 import type { ExtractedItem, ExtractOutput } from "./extract.js";
 import { canonicalJson } from "./gate.js";
 import { BindingError, expandIri } from "./values.js";
-import { csrfFieldName, effectiveWireFields } from "./wire.js";
+import {
+  csrfFieldName,
+  effectiveWireFields,
+  sameWireValue,
+  type WireField,
+  withoutTokenValues,
+} from "./wire.js";
 
 /** Paging/sorting exemptions must correspond to declared model parameters. */
 export function pagingKind(name: string): "page" | "offset" | "limit" | "sort" | undefined {
@@ -57,6 +63,45 @@ export function nextSelectionPage(
   return Number.isSafeInteger(next) ? { ...values, [p.name]: String(next) } : undefined;
 }
 
+/**
+ * Whether two requests for a list are the same but for the declared field that turns the page. It
+ * occurs once in each, with the declared start in the first and the calculated next value in the other.
+ */
+export function differsOnlyInPage(
+  first: CompiledRequest | undefined,
+  next: CompiledRequest | undefined,
+  turn: { name: string; from: string | undefined; to: string | undefined },
+): boolean {
+  if (!first || !next) return false;
+  const [a, b] = [first, next].map((c) => withoutTokenValues(c, c.url.href).wire) as [
+    WireField[],
+    WireField[],
+  ];
+  const changed = a.flatMap((field, i) => {
+    const other = b[i];
+    return other && field.name === other.name && sameWireValue(field, other)
+      ? []
+      : [{ field, other }];
+  });
+  const turns = (field: WireField) =>
+    field.location === "query" &&
+    field.name === decodeURIComponent(turn.name) &&
+    ["page", "offset"].includes(pagingKind(field.name) ?? "");
+  return (
+    a.length === b.length &&
+    a.filter(turns).length === 1 &&
+    b.filter(turns).length === 1 &&
+    changed.length === 1 &&
+    changed.every(
+      ({ field, other }) =>
+        turns(field) &&
+        field.name === other?.name &&
+        field.value === turn.from &&
+        other.value === turn.to,
+    )
+  );
+}
+
 /** Compare the actual selectors, including fixed fields and optional read defaults. */
 export function assertSelectionFilters(
   read: CompiledRequest | undefined,
@@ -86,10 +131,18 @@ export function assertSelectionFilters(
         const paging = operation.inputs.some(
           (p) => decodeURIComponent(p.name) === name && pagingKind(p.name),
         );
-        return field.location !== "header" && !token && !paging ? [[name, field.value]] : [];
+        return field.location !== "header" && !token && !paging ? [{ ...field, name }] : [];
       })
-      .sort((a, b) => canonicalJson(a).localeCompare(canonicalJson(b)));
-  if (canonicalJson(filters(read, readOperation)) !== canonicalJson(filters(write, writeOperation)))
+      .sort((a, b) => key(a).localeCompare(key(b)));
+  const key = (field: WireField) => canonicalJson([field.name, field.value]);
+  const [sent, expected] = [filters(write, writeOperation), filters(read, readOperation)];
+  if (
+    sent.length !== expected.length ||
+    sent.some((field, i) => {
+      const other = expected[i] as WireField;
+      return field.name !== other.name || !sameWireValue(field, other);
+    })
+  )
     throw new SelectionRefusal("selection read and write wire filters differ");
 }
 

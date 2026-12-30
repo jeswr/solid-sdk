@@ -722,7 +722,8 @@ Every popup posts `requesting` with its lease ID before calling Chrome. A `reque
 from an expired, invalidated, unknown or second acquisition contests the admitted lease:
 the worker immediately revokes cookies, fails sharing with **Another sharing started. Try again.**,
 and runs cleanup with the sixty-second abandoned-prompt fence. A foreign request received
-while idle also starts this fence. Every foreign request gets sixty seconds from when the
+while idle also starts this fence. The deadline is kept in session storage, so a restarted
+worker waits only for the rest of it. Every foreign request gets sixty seconds from when the
 worker observes it, including requests received near the end of an existing fence. Admission
 waits for every deadline and verified cookie absence, so a later request cannot inherit an
 older prompt's nearly expired fence. It never reads cookies or
@@ -739,7 +740,8 @@ In a sub-second race Chrome may still show the cookies prompt after authorizatio
 but nothing is read or sent and the grant is removed.
 Click **Share this sign-in with my agent** to confirm. The worker verifies this lease's cookie
 grant and the current tab and host access again, reads a fresh exact-origin snapshot, and
-sends it only if its count still matches the review. From confirmation through native dispatch,
+sends it only if it holds the same cookies as the review: every field counts, except when a
+lasting cookie ends. The page must also be the reviewed one and not be loading. From confirmation through native dispatch,
 any tab activation, lease-tab URL change, window focus change or permission change latches the
 lease invalid, even if the original tab or access is restored. Every pending step checks that
 latch when it resumes, and dispatch checks it immediately before sending. Nothing is sent to the page.
@@ -751,10 +753,13 @@ may still open Chrome's prompt, but its `requesting` contests sharing instead of
 to the admitted popup.
 Success, failure, Cancel, timeout and popup port disconnect all enter worker-owned
 cleanup: remove only `cookies`, verify absence, then release the lease. Host grants never
-change. Cancel marks the lease cancelled immediately; permission removal, absence verification
+change. After a failed or cancelled sharing, Review can start again as soon as the absence is
+verified. Cancel marks the lease cancelled immediately; permission removal, absence verification
 and marker writes retain the lease and mutex through a bounded cleanup attempt. Other
 popups show **Finishing the previous sharing** meanwhile. Cancellation is final even if an
-older async step completes afterward. A cancelled permission prompt waits for its result only
+older async step completes afterward. Once the sign-in is on its way to the vault, Cancel is
+disabled, because only the vault knows the outcome. If the vault or the worker goes away then, the
+popup says that the sign-in may have been shared. A cancelled permission prompt waits for its result only
 until disconnect or lease timeout. If the popup disconnects or the lease expires while the
 prompt is unsettled, the worker takes over in an orphaned cleanup state: it immediately removes
 `cookies` and verifies absence, then keeps the lease fence for sixty seconds from that event.
@@ -779,14 +784,16 @@ arriving after the window are removed by the global startup/onAdded rule.
 Cleanup results belong to each lease: a failed earlier removal never skips a newer lease's
 cleanup. Cancellation can interrupt non-mutating checks; failed or timed-out cleanup keeps
 admission fenced until a successful bounded retry verifies absence.
-Every browser API wait in the queue uses the same ten-second timeout helper, including tab
+A question whether cookie access is there gets two seconds; without an answer it is removed.
+Every other browser API wait in the queue uses the same ten-second timeout helper, including tab
 and focused-window lookups, permission checks, storage and native host setup/replies. A hung
 operation fails closed and releases the queue with an error or actionable recovery warning.
 Disconnecting a popup cancels its pending queue work. Late results cannot resume a timed-out
 or disconnected operation.
 Only a small display marker (`agentCaptureCleanup: true`) is stored in `chrome.storage.local`
-while removal is in progress or has failed; it is cleared after verified absence. No ownership
-metadata or session-storage fallback is needed. The marker contains no cookie values and never
+while removal is in progress or has failed; it is cleared after verified absence. The worker also
+keeps in `chrome.storage.session` until when an open cookie prompt may still be answered
+(`agentCapturePrompt`). It is written before a popup may ask; if that fails, nobody may ask. The marker contains no cookie values and never
 controls whether cleanup runs. An already dispatched Chrome prompt can still grant access
 after its lease expires; its grant is removed because there is no current acquiring lease.
 A replacement worker removes any surviving grant at start, even if session storage was cleared

@@ -16,6 +16,10 @@ const accounts: OpAccount[] = [
     auth: { mode: "service", token: async () => new Secret(serviceToken) },
   },
 ];
+/** Answers a request for a code with `stdout`, and one for the list with the item. */
+const otpRunner =
+  (stdout: string, found: object = item()) =>
+  async (r: RunRequest) => ({ stdout: r.argv.includes("list") ? JSON.stringify([found]) : stdout });
 const item = (id = "item-a", url = SITE) => ({
   id,
   category: "LOGIN",
@@ -113,16 +117,46 @@ describe("1Password CLI adapter", () => {
     "123456",
     '"12345678"',
   ])("obtains OTP from stdout: %s", async (stdout) => {
-    const b = new OnePasswordCliBackend({ accounts, runner: async () => ({ stdout }) });
-    expect(await (await b.totp("family/item-a")).use((v) => /^\d{6,8}$/.test(v))).toBe(true);
+    const b = new OnePasswordCliBackend({ accounts, runner: otpRunner(stdout) });
+    expect(await (await b.totp("family/item-a", SITE)).use((v) => /^\d{6,8}$/.test(v))).toBe(true);
   });
   it.each([
     "bogus",
     '"not-code"',
     '{"password":"fixture-password-secret"}',
   ])("refuses malformed OTP without diagnostics", async (stdout) => {
-    const b = new OnePasswordCliBackend({ accounts, runner: async () => ({ stdout }) });
-    await expect(b.totp("family/item-a")).rejects.toThrow("Vault invalid");
+    const b = new OnePasswordCliBackend({ accounts, runner: otpRunner(stdout) });
+    await expect(b.totp("family/item-a", SITE)).rejects.toThrow("Vault invalid");
+  });
+  it("gives a code only for the item's own site or its domain group", async () => {
+    const urls = [
+      { href: "https://other.test" },
+      { href: "https://login.shop.test", primary: true },
+    ];
+    const runner = vi.fn(otpRunner("123456", { ...item(), urls }));
+    const code = (site: string, domainGroups: string[] = []) =>
+      new OnePasswordCliBackend({ accounts, runner, domainGroups }).totp("family/item-a", site);
+    await expect(code("https://other.test")).rejects.toThrow("Vault invalid");
+    await expect(code(SITE)).rejects.toThrow("Vault invalid");
+    expect(runner.mock.calls.some(([r]) => r.argv.includes("--otp"))).toBe(false);
+    expect(await (await code("https://login.shop.test")).use((c) => c)).toBe("123456");
+    expect(await (await code(SITE, ["shop.test"])).use((c) => c)).toBe("123456");
+  });
+  it.each([
+    ["site", { urls: [{ href: "https://other.test" }] }],
+    ["version", { version: 2 }],
+  ])("gives no code when the item's %s changed meanwhile", async (_name, change) => {
+    let asked = false;
+    const runner = async (r: RunRequest) => {
+      if (!r.argv.includes("list")) {
+        asked = true;
+        return { stdout: "123456" };
+      }
+      return { stdout: JSON.stringify([{ ...item(), version: 1, ...(asked ? change : {}) }]) };
+    };
+    const b = new OnePasswordCliBackend({ accounts, runner });
+    await expect(b.totp("family/item-a", SITE)).rejects.toThrow("Vault invalid");
+    expect(asked).toBe(true);
   });
   it("refuses cross-account refs, unexpected returned IDs and unrelated updates", async () => {
     const runner = vi.fn(async () => ({

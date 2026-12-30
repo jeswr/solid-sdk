@@ -64,11 +64,15 @@ const fieldSchema = z.object({
 });
 const itemSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}$/),
+  version: z.number().optional(),
   category: z.string().optional(),
   vault: z.object({ id: z.string().optional(), name: z.string().optional() }).optional(),
-  urls: z.array(z.object({ href: z.string() })).optional(),
+  urls: z.array(z.object({ href: z.string(), primary: z.boolean().optional() })).optional(),
   fields: z.array(fieldSchema).optional(),
 });
+/** The site that an item's credentials are for. Its other addresses only help to find it. */
+const itemSite = (item: z.infer<typeof itemSchema>): string =>
+  new URL((item.urls?.find((u) => u.primary) ?? item.urls?.[0])?.href ?? "").origin;
 export class OnePasswordCliBackend implements SecretBackend {
   readonly id: string;
   get profiles(): readonly string[] {
@@ -153,16 +157,18 @@ export class OnePasswordCliBackend implements SecretBackend {
       return false;
     }
   }
+  async #items(a: OpAccount): Promise<z.infer<typeof itemSchema>[]> {
+    return parse(
+      z.array(itemSchema),
+      JSON.parse(await this.#run(a, ["item", "list", "--categories", "Login"])),
+    );
+  }
   find(site: string): Promise<SecretRef[]> {
     return boundary(async () => {
       const target = origin(site);
       const refs: SecretRef[] = [];
       for (const a of this.#accounts) {
-        const items = parse(
-          z.array(itemSchema),
-          JSON.parse(await this.#run(a, ["item", "list", "--categories", "Login"])),
-        );
-        for (const item of items)
+        for (const item of await this.#items(a))
           if (item.urls?.some((u) => this.#matches(target, u.href)))
             refs.push(this.#ref(a, item.id));
       }
@@ -180,7 +186,7 @@ export class OnePasswordCliBackend implements SecretBackend {
         item.fields?.find((f) => f.id === name || f.purpose?.toLowerCase() === name)?.value;
       return new Secret(
         parse(loginSchema, {
-          site: new URL(item.urls?.[0]?.href ?? "").origin,
+          site: itemSite(item),
           ref,
           title: "Login",
           username: field("username"),
@@ -189,9 +195,16 @@ export class OnePasswordCliBackend implements SecretBackend {
       );
     });
   }
-  totp(ref: string): Promise<Secret<string>> {
+  totp(ref: string, site: string): Promise<Secret<string>> {
     return boundary(async () => {
       const { account: a, id } = this.#select(ref);
+      const read = async () => {
+        const item = (await this.#items(a)).find((item) => item.id === id);
+        if (!item) throw new VaultError("invalid");
+        return { site: itemSite(item), version: item.version };
+      };
+      const before = await read();
+      if (!this.allowsOrigin(site, before.site)) throw new VaultError("invalid");
       // op's --otp returns a code on stdout (JSON string or plain digit output, depending on CLI release).
       const raw = (await this.#run(a, ["item", "get", id, "--otp"])).trim();
       let code: unknown;
@@ -201,6 +214,10 @@ export class OnePasswordCliBackend implements SecretBackend {
         code = raw;
       }
       if (typeof code === "number") code = raw;
+      // The item may have been edited meanwhile, and the code be another site's.
+      const after = await read();
+      if (after.site !== before.site || after.version !== before.version)
+        throw new VaultError("invalid");
       return new Secret(parse(z.string().regex(/^\d{6,8}$/), code));
     });
   }

@@ -6,6 +6,7 @@ import {
   nativeRequestSchema,
   nativeResponseSchema,
 } from '@jeswr/agent-vault/browser';
+import { VaultRefusal } from '../shared/agent-capture';
 import { installAgentCapture } from './agent-capture';
 
 /** The worker owns one native port, keeping the vault's scheduler alive after the popup closes. */
@@ -17,7 +18,7 @@ export function installNativeVaultBridge(browser = chrome): void {
     {
       type: string;
       resolve: (value: NativeResult) => void;
-      reject: () => void;
+      reject: (refused?: boolean) => void;
       timer: ReturnType<typeof setTimeout>;
     }
   >();
@@ -34,7 +35,8 @@ export function installNativeVaultBridge(browser = chrome): void {
   const request = (input: unknown): Promise<NativeResult> =>
     new Promise((resolve, reject) => {
       const id = ++nextId;
-      const fail = () => reject(new Error('Agent vault unavailable.'));
+      const failure = 'Agent vault unavailable.';
+      const fail = () => reject(new VaultRefusal(failure));
       if (!input || typeof input !== 'object' || pending.size >= 16) return fail();
       const checked = nativeRequestSchema.safeParse({ ...input, id });
       if (
@@ -62,7 +64,8 @@ export function installNativeVaultBridge(browser = chrome): void {
             clearTimeout(waiting.timer);
             if (response.data.ok && response.data.result.type === waiting.type)
               waiting.resolve(response.data.result);
-            else waiting.reject();
+            // The host may have written the record before it became "unavailable".
+            else waiting.reject(!response.data.ok && response.data.error !== 'unavailable');
           });
           connected.onDisconnect.addListener(() => {
             // Read and discard Chrome's diagnostic; it may contain paths to the host executable.
@@ -73,13 +76,14 @@ export function installNativeVaultBridge(browser = chrome): void {
         pending.set(id, {
           type: checked.data.type,
           resolve,
-          reject: fail,
+          reject: (refused) => (refused ? fail() : reject(new Error(failure))),
           timer: setTimeout(disconnect, 30000),
         });
         port.postMessage(checked.data);
       } catch {
-        disconnect();
+        // It never left.
         fail();
+        disconnect();
       }
     });
   // No generic popup-to-native proxy: all capture capabilities belong to the lease machine.

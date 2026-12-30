@@ -9,7 +9,9 @@ import type { AnyNode, Element } from "domhandler";
 import { DataFactory, type Quad_Object, Writer } from "n3";
 import { displayDateTime, displayDecimal } from "./display-values.js";
 import { attribute, elementText, jsonPointer, parseHtml, selectElements } from "./dom.js";
+import { renderedElements, renderedText } from "./rendered.js";
 import { jsonEnvelope } from "./response-evidence.js";
+import { normaliseSecretText } from "./secrets.js";
 import { expandIri, RDF, XSD } from "./values.js";
 
 const { namedNode, literal, blankNode } = DataFactory;
@@ -31,6 +33,8 @@ interface RawValue {
 export interface ExtractOptions {
   baseUrl: string;
   redact: (text: string) => string;
+  /** Read only what the page shows: the values are evidence that something happened. */
+  rendered?: boolean;
   maxItems?: number;
   maxValueLength?: number;
   maxValuesPerField?: number;
@@ -87,12 +91,17 @@ function jsonRaw(value: unknown, max: number): RawValue[] {
   return out;
 }
 const SELF = new Set(["", ".", ":scope"]);
-function htmlRaw(item: AnyNode, rule: FieldRule, max: number): RawValue[] {
-  const els = SELF.has(rule.path.trim()) ? [item] : selectElements(rule.path, item, max + 1);
+function htmlRaw(item: AnyNode, rule: FieldRule, max: number, rendered: boolean): RawValue[] {
+  const els = SELF.has(rule.path.trim())
+    ? [item]
+    : rendered
+      ? renderedElements(rule.path, item)
+      : selectElements(rule.path, item, max + 1);
+  const shown = rendered ? renderedText : elementText;
   if (els.length > max) throw new ExtractionError("per-field value limit exceeded");
   const out: RawValue[] = [];
   for (const el of els) {
-    const v = rule.attribute ? attribute(el as Element, rule.attribute) : elementText(el);
+    const v = rule.attribute ? attribute(el as Element, rule.attribute) : shown(el);
     if (v !== undefined && v.trim() !== "") out.push({ lexical: rule.attribute ? v.trim() : v });
   }
   return out;
@@ -105,6 +114,28 @@ function resolveIri(value: string, base: string): string | undefined {
     return undefined;
   }
 }
+/**
+ * Addresses leave the executor without their query: a signed-in response can carry an access
+ * key there that no session value matches. Later steps still bind the whole address.
+ */
+function publicIri(iri: string): string | undefined {
+  const url = new URL(iri);
+  if (url.search || url.username || url.password) return undefined;
+  if (url.hash.includes("=")) url.hash = "";
+  return url.href;
+}
+/**
+ * Whether a text may hold a private address: one with a query or with credentials. A question mark
+ * counts unless a space or the end follows it, whatever stands around it, and so does a fragment
+ * with a named value. An address may hold tabs and line breaks, which its reader drops.
+ */
+const holdsPrivateAddress = (text: string): boolean =>
+  /[?#%&@\\]/.test(text) &&
+  [text, normaliseSecretText(text)].some(
+    (form) =>
+      /\?(?! |$)|#[^ ]*=/.test(form) ||
+      /(?:https?:|[\\/]{2})[\\/]*[^\\/?# ]*@/i.test(form.replace(/[\t\r\n]/g, "")),
+  );
 function findIdRule(extraction: Extraction): FieldRule | undefined {
   if (!extraction.idField) return undefined;
   const wanted = expandIri(extraction.idField);
@@ -123,6 +154,7 @@ function rawItems(
   onTotal: (value: unknown, count: number) => void,
   onEnvelope: (keys: string[][] | undefined) => void,
   onCollection: (state: NonNullable<ExtractOutput["collectionState"]>) => void,
+  rendered: boolean,
 ): Map<FieldRule, RawValue[]>[] {
   let roots: unknown[];
   if (extraction.format === "json") {
@@ -171,7 +203,11 @@ function rawItems(
           : [root].slice(0, maxItems);
   } else {
     const doc = parseHtml(body);
-    roots = extraction.itemPath ? selectElements(extraction.itemPath, doc, maxItems + 1) : [doc];
+    roots = !extraction.itemPath
+      ? [doc]
+      : rendered
+        ? renderedElements(extraction.itemPath, doc)
+        : selectElements(extraction.itemPath, doc, maxItems + 1);
     if (extraction.totalPath !== undefined) {
       const totals = selectElements(extraction.totalPath, doc, 2);
       if (totals.length !== 1) throw new ExtractionError("total selector must match one value");
@@ -187,7 +223,8 @@ function rawItems(
     return new Map(
       extraction.fields.map((rule) => {
         let values: RawValue[];
-        if (extraction.format === "html") values = htmlRaw(item as AnyNode, rule, maxField);
+        if (extraction.format === "html")
+          values = htmlRaw(item as AnyNode, rule, maxField, rendered);
         else {
           let value: unknown;
           try {
@@ -261,6 +298,7 @@ export async function extract(
     (state) => {
       collectionState = state;
     },
+    options.rendered === true,
   );
   const extraType =
     extraction.itemType === `${SCHEMA}Thing`
@@ -386,7 +424,8 @@ export async function extract(
     }
     retained.forEach((raw, index) => {
       const id = idRule ? raw.get(idRule)?.[0]?.lexical : undefined;
-      const iri = id === undefined ? undefined : resolveIri(id, options.baseUrl);
+      const full = id === undefined ? undefined : resolveIri(id, options.baseUrl);
+      const iri = full && redactor(full) === full ? publicIri(full) : undefined;
       const subject = iri && redactor(iri) === iri ? namedNode(iri) : blankNode(`item${index}`);
       addQuad(subject, namedNode(`${RDF}type`), namedNode(expandIri(extraction.itemType)));
       if (extraType)
@@ -394,9 +433,16 @@ export async function extract(
       for (const [rule, values] of raw) {
         for (const v of values) {
           let object: Quad_Object;
+          // Cutting the link out could leave a part of it, so the whole value stays out.
+          const address =
+            rule.datatype === "iri" ? resolveIri(v.lexical, options.baseUrl) : undefined;
+          if (rule.untrusted || rule.datatype !== "iri") {
+            if (holdsPrivateAddress(v.lexical) || (address && publicIri(address) !== address))
+              continue;
+          }
           if (rule.untrusted) object = literal(redact(v.lexical));
           else if (rule.datatype === "iri") {
-            const value = resolveIri(v.lexical, options.baseUrl);
+            const value = address && publicIri(address);
             if (!value) continue;
             object =
               redactor(value) === value && value.length <= maxLen

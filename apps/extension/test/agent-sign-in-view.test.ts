@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, expect, it, vi } from 'vitest';
 import { CAPTURE_CLEANUP_KEY } from '../src/background/agent-capture-cleanup';
 import { mountAgentSignIn } from '../src/popup/agent-sign-in-view';
-import { captureHarness, deferred, phase, reviewing, site } from './agent-capture-fixture';
+import { captureHarness, cookie, deferred, phase, reviewing, site } from './agent-capture-fixture';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -298,14 +298,16 @@ it('cancel during cleanup stays terminal when permission removal completes', asy
   f.h.browser.permissions.remove.mockImplementationOnce(() => cleanup.promise);
   f.button('confirm').click();
   await phase(f.p, 'cleaning');
+  // The sign-in has been shared by now.
+  expect(f.button('cancel').disabled).toBe(true);
   f.button('cancel').click();
-  expect(f.text()).toBe('Sharing cancelled.');
+  expect(f.text()).toBe('Sign-in shared.');
   f.h.state.cookies = false;
   cleanup.resolve(true);
   await vi.waitFor(() =>
     expect(f.h.browser.permissions.contains).toHaveBeenLastCalledWith({ permissions: ['cookies'] }),
   );
-  expect(f.text()).toBe('Sharing cancelled.');
+  expect(f.text()).toBe('Sign-in shared.');
   expect(f.button('confirm').disabled).toBe(true);
   expect(f.root.querySelector<HTMLElement>('#agent-preview')!.hidden).toBe(true);
   expect(f.h.state).toEqual(f.h.before);
@@ -329,14 +331,16 @@ it.each([
     await phase(f.p, 'sending');
   } else await vi.waitFor(() => expect(nativeTypes(f)).toContain('beginLogin'), { timeout: 2500 });
   f.button('cancel').click();
-  expect(f.text()).toBe('Sharing cancelled.');
+  const sent = stage === 'sending';
+  expect(f.text()).toBe(sent ? 'Sent. Waiting for your vault…' : 'Sharing cancelled.');
   reply.resolve(
     stage === 'beginLogin'
       ? { type: 'beginLogin', token: '00000000-0000-4000-8000-000000000001' }
       : { type: 'capture' },
   );
   await vi.waitFor(() => expect(f.h.state.cookies).toBe(false));
-  expect(f.text()).toBe('Sharing cancelled.');
+  if (sent) await phase(f.p, 'shared');
+  expect(f.text()).toBe(sent ? 'Sign-in shared.' : 'Sharing cancelled.');
   expect(f.button('confirm').disabled).toBe(true);
 });
 it('renders a second popup rejection without requesting permission or contacting the native host', async () => {
@@ -521,6 +525,35 @@ it('disconnect reports failure and cannot request from a stale permission view',
   expect(f.text()).toContain('Sharing disconnected');
   f.button('review').click();
   expect(f.h.browser.permissions.request).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['before the vault answers', 'sending', /may have been shared/],
+  ['while it cleans up', 'cleaning', /^Sign-in shared/],
+] as const)('says what is known when the worker stops %s', async (_name, stage, message) => {
+  const f = fixture();
+  f.mount();
+  await f.review();
+  if (stage === 'sending') f.h.native.mockImplementationOnce(() => new Promise(() => {}));
+  else f.h.browser.permissions.remove.mockImplementation(() => new Promise(() => {}));
+  f.button('confirm').click();
+  await phase(f.p, stage);
+  f.p.client.disconnect();
+  expect(f.text()).toMatch(message);
+  expect(f.button('review').disabled).toBe(true);
+});
+
+it('offers a new review after a failed one, with the same persona', async () => {
+  const f = fixture();
+  f.mount();
+  await f.review();
+  f.h.browser.cookies.getAll.mockResolvedValue([{ ...cookie(), value: 'fixture-other-secret' }]);
+  f.button('confirm').click();
+  await phase(f.p, 'failed');
+  expect(f.text()).toContain('sign-in changed');
+  expect(f.button('review').disabled).toBe(false);
+  f.button('review').click();
+  await phase(f.p, 'permission');
 });
 
 it.each([

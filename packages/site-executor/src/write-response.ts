@@ -5,17 +5,24 @@
 
 import type { Operation } from "@jeswr/site-model";
 import { type Extraction, responseIdentity, SCHEMA } from "@jeswr/site-model";
-import { attribute, elementText, jsonPointer, parseHtml, selectElement } from "./dom.js";
+import { attribute, jsonPointer, parseHtml } from "./dom.js";
 import { extract } from "./extract.js";
-import { AUTHENTICATION_REFUSALS, type LivenessRead, ROUTED_REFUSALS } from "./liveness.js";
+import {
+  AUTHENTICATION_REFUSALS,
+  addressesLoginRoute,
+  type LivenessRead,
+  loginRoute,
+  ROUTED_REFUSALS,
+} from "./liveness.js";
 import { guardUrl } from "./origin.js";
+import { renderedElements, renderedText } from "./rendered.js";
 import {
   createdObjectType,
   landingItemValues,
   responsePageError,
   sentInputValue,
 } from "./response-evidence.js";
-import { BindingError } from "./values.js";
+import { BindingError, expandIri, ID_PROPERTIES } from "./values.js";
 import type { WitnessedScopeConstant } from "./verification-context.js";
 
 export interface EffectVerification {
@@ -185,11 +192,10 @@ export function validateWriteResponsePolicy(policy: WriteResponsePolicy, origin:
         } catch {
           throw new BindingError("invalid liveness read");
         }
-        if (`${url.origin}${url.pathname}` !== route)
-          throw new BindingError("invalid liveness read");
+        if (loginRoute(url) !== route) throw new BindingError("invalid liveness read");
       }
       // Verified routes: each is a learned route, never the site root, whose evidence URL has
-      // that origin and path; a hop leads to another learned route.
+      // addresses it; a hop leads to another learned route.
       const verified = anonymous.verifiedRoutes;
       if (verified !== undefined) {
         if (!Array.isArray(verified) || verified.length > 16)
@@ -206,13 +212,17 @@ export function validateWriteResponsePolicy(policy: WriteResponsePolicy, origin:
               throw new BindingError("invalid liveness read");
             const url = guardUrl(entry.url, origin);
             // A verified redirect target is never the site root (round 21, decision 2).
-            if (`${url.origin}${url.pathname}` !== entry.route || url.pathname === "/")
+            if (
+              (entry.requested !== undefined && typeof entry.requested !== "string") ||
+              !addressesLoginRoute(entry.route, url, entry.requested) ||
+              url.pathname === "/"
+            )
               throw new BindingError("invalid liveness read");
             if (entry.via !== undefined) {
               if (typeof entry.via !== "string") throw new BindingError("invalid liveness read");
               const via = guardUrl(entry.via, origin);
-              const hop = `${via.origin}${via.pathname}`;
-              if (hop === entry.route || !anonymous.loginRoutes.includes(hop))
+              const hop = anonymous.loginRoutes.find((r) => addressesLoginRoute(r, via, url.href));
+              if (hop === undefined || hop === entry.route)
                 throw new BindingError("invalid liveness read");
             }
           } catch {
@@ -246,6 +256,31 @@ function readBackIdentityUrl(pattern: string, identity: string, origin: string):
   const url = guardUrl(pattern.replace("{id}", encodeURIComponent(identity)), origin);
   if (url.search || url.hash) throw new BindingError("invalid read-back identity pattern");
   return url.href;
+}
+
+const IDENTITY_PROPERTIES = new Set([
+  ...ID_PROPERTIES,
+  `${SCHEMA}orderNumber`,
+  `${SCHEMA}url`,
+  "@id",
+]);
+/**
+ * Whether a submitted value can show that a new item was created. An identity cannot: a site
+ * that declines a duplicate leads to the existing item, which has the submitted identity too.
+ */
+export function provesCreation(
+  operation: Operation,
+  evidence: { input: string; property: string },
+  submitted: string,
+  identity: string,
+): boolean {
+  const input = operation.inputs.find((p) => p.name === evidence.input);
+  return (
+    !!input &&
+    submitted !== identity &&
+    !IDENTITY_PROPERTIES.has(expandIri(evidence.property)) &&
+    !IDENTITY_PROPERTIES.has(expandIri(input.path.at(-1) ?? ""))
+  );
 }
 
 /** A permalink alias must retain the learned resource route and its on-origin identity. */
@@ -312,9 +347,9 @@ export async function verifiedCreatedLocation(
       return undefined;
     }
   } else if (success?.format === "html") {
-    const el = selectElement(success.selector, parseHtml(body));
+    const [el] = renderedElements(success.selector, parseHtml(body));
     if (!el) return undefined;
-    const value = success.attribute ? attribute(el, success.attribute) : elementText(el);
+    const value = success.attribute ? attribute(el, success.attribute) : renderedText(el);
     if (success.value !== undefined && value !== success.value) return undefined;
   }
   const ex = policy.extraction;
@@ -344,21 +379,22 @@ export async function verifiedCreatedLocation(
     !evidence
   )
     return undefined;
+  const submitted = sentInputValue(operation, inputs, evidence.input, origin);
+  if (!submitted || !provesCreation(operation, evidence, submitted, identity.identifier))
+    return undefined;
   if (policy.readBack) return (await readBack?.(identity.identifier)) ? first.href : undefined;
   if (!ex) return undefined;
   const main = landingItemValues(ex, body);
-  const submitted = sentInputValue(operation, inputs, evidence.input, origin);
   // Equality is allowed for untrusted prose only as this narrow success check; it
   // does not make that field trusted or available for later flow bindings.
-  if (
-    !main ||
-    !submitted ||
-    main.get(evidence.property)?.length !== 1 ||
-    main.get(evidence.property)?.[0] !== submitted
-  )
+  if (main?.get(evidence.property)?.length !== 1 || main.get(evidence.property)?.[0] !== submitted)
     return undefined;
   try {
-    const out = await extract(ex, body, { baseUrl: finalUrl.href, redact: (value) => value });
+    const out = await extract(ex, body, {
+      baseUrl: finalUrl.href,
+      redact: (value) => value,
+      rendered: true,
+    });
     const item = out.items[0];
     if (out.truncation.items || out.truncation.values || out.items.length !== 1 || !item)
       return undefined;
@@ -418,7 +454,7 @@ export async function verifiedReadBackItem(
   if (responsePageError(body, extraction.format === "json" ? "application/json" : "text/html"))
     return false;
   try {
-    const out = await extract(extraction, body, { baseUrl, redact });
+    const out = await extract(extraction, body, { baseUrl, redact, rendered: true });
     const item = out.items[0];
     if (out.truncation.items || out.truncation.values || out.items.length !== 1 || !item)
       return false;
@@ -440,7 +476,7 @@ export async function verifiedReadBackItem(
           .map((f) => ({ ...f, untrusted: false })),
       },
       body,
-      { baseUrl, redact },
+      { baseUrl, redact, rendered: true },
     );
     const values = equality.items[0]?.values.get(property);
     return (

@@ -31,13 +31,11 @@ function restored(h: Harness) {
 const types = (h: Harness) => h.native.mock.calls.map(([r]) => r.type);
 
 describe('global idle cookie cleanup', () => {
-  it('arms without an ownership marker or session storage', async () => {
+  it('arms without an ownership marker', async () => {
     const h = captureHarness();
-    h.browser.storage.session.set.mockRejectedValue(new Error('fixture-secret'));
     h.browser.storage.local.set.mockRejectedValue(new Error('fixture-secret'));
     const a = await reviewing(h);
     expect(a.view.armedLease).toBe(a.view.lease);
-    expect(h.browser.storage.session.set).not.toHaveBeenCalled();
     expect(h.browser.storage.local.set).not.toHaveBeenCalled();
     a.cancel();
     await vi.waitFor(() => expect(h.state.cookies).toBe(false));

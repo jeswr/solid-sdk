@@ -9,8 +9,24 @@ export interface WireField {
   name: string;
   value: string;
   location: "query" | "path" | "header" | "body";
+  /** The JSON type of a JSON body member; other surfaces carry text only. */
+  type?: "string" | "number" | "boolean" | "null" | "object";
   /** A decorated reserved path slot, never a planner input. */
   sessionToken?: true;
+}
+
+const jsonType = (value: unknown): NonNullable<WireField["type"]> =>
+  value === null ? "null" : (typeof value as NonNullable<WireField["type"]>);
+
+/** Equal values of the same JSON type. A surface without types compares by its text. */
+export function sameWireValue(a: WireField, b: WireField): boolean {
+  return a.value === b.value && (!a.type || !b.type || a.type === b.type);
+}
+
+/** The kind of a whole JSON body; undefined for any other body. */
+export function jsonBodyType(compiled: CompiledRequest): string | undefined {
+  if (compiled.body?.kind !== "json") return;
+  return Array.isArray(compiled.body.value) ? "array" : jsonType(compiled.body.value);
 }
 
 const pointerPart = (name: string): string => name.replaceAll("~", "~0").replaceAll("/", "~1");
@@ -19,10 +35,68 @@ export function csrfFieldName(compiled: CompiledRequest, rule: CsrfRule): string
   const name =
     rule.target.kind === "form" && compiled.body?.kind === "json"
       ? `/${pointerPart(rule.target.name)}`
-      : rule.target.kind === "form" && compiled.body?.kind === "multipart"
-        ? normaliseFormFieldName(rule.target.name, true)
+      : rule.target.kind === "form"
+        ? normaliseFormFieldName(rule.target.name, compiled.body?.kind === "multipart")
         : rule.target.name;
   return rule.target.kind === "header" ? name.toLowerCase() : name;
+}
+
+/** The names that frameworks give only to form tokens; `token` or a nonce can also name a sale. */
+const PLAIN_FORM_TOKEN =
+  /csrf|xsrf|authenticity_?token|anti-?forgery|requestverificationtoken|^form[_-]?key$|^_token$|^_wpnonce$|^woocommerce-[a-z-]+-nonce$/i;
+
+const lastPart = (name: string): string =>
+  name
+    .split(/[[\]./]/)
+    .filter(Boolean)
+    .at(-1) ?? "";
+
+/** Whether a field's name can't mean anything but a form token, such as a checkout's key. */
+export const isPlainFormToken = (name: string): boolean => PLAIN_FORM_TOKEN.test(lastPart(name));
+
+const tokenLocation = (compiled: CompiledRequest, rule: CsrfRule): WireField["location"] =>
+  rule.target.kind === "header"
+    ? "header"
+    : rule.target.kind === "form"
+      ? "body"
+      : compiled.pathTokens?.names.includes(rule.target.name)
+        ? "path"
+        : "query";
+
+const carriesToken = (compiled: CompiledRequest, field: WireField): boolean =>
+  !!field.sessionToken ||
+  compiled.csrf.some(
+    (rule) =>
+      field.location === tokenLocation(compiled, rule) &&
+      field.name === csrfFieldName(compiled, rule),
+  );
+
+/** The request's fields and address with each token's place in it instead of its value. */
+export function withoutTokenValues(
+  compiled: CompiledRequest,
+  address: string,
+): { url: string; wire: WireField[] } {
+  const wire = effectiveWireFields(compiled);
+  const tokens = wire.filter((field) => carriesToken(compiled, field));
+  const url = new URL(address);
+  for (const { location, name, value } of tokens) {
+    if (location === "query" && url.searchParams.has(name)) url.searchParams.set(name, "{token}");
+    if (location === "path")
+      url.pathname = url.pathname
+        .split("/")
+        .map((part) => {
+          try {
+            return decodeURIComponent(part) === value ? "{token}" : part;
+          } catch {
+            return part;
+          }
+        })
+        .join("/");
+  }
+  return {
+    url: url.href,
+    wire: wire.map((field) => (tokens.includes(field) ? { ...field, value: "" } : field)),
+  };
 }
 
 /** Session/vault headers are attached by send(), so never appear in this inventory. */
@@ -47,12 +121,15 @@ export function effectiveWireFields(compiled: CompiledRequest): WireField[] {
   }
   if (compiled.body?.kind === "json") {
     const walk = (node: unknown, pointer: string): void => {
-      if (pointer !== "" || node === null || typeof node !== "object")
-        add(
-          pointer,
-          node !== null && typeof node === "object" ? canonicalJson(node) : String(node),
-          "body",
-        );
+      // An empty list has no members that would show it. An empty object says nothing, as no body.
+      const empty = Array.isArray(node) && !node.length;
+      if (pointer !== "" || node === null || typeof node !== "object" || empty)
+        fields.push({
+          name: pointer,
+          value: node !== null && typeof node === "object" ? canonicalJson(node) : String(node),
+          location: "body",
+          type: jsonType(node),
+        });
       if (node !== null && typeof node === "object")
         for (const [name, value] of Object.entries(node))
           walk(value, `${pointer}/${pointerPart(name)}`);
@@ -67,14 +144,7 @@ export function effectiveWireFields(compiled: CompiledRequest): WireField[] {
 export function transmittedCsrfSecrets(compiled: CompiledRequest): string[] {
   const fields = effectiveWireFields(compiled);
   return compiled.csrf.flatMap((rule) => {
-    const location =
-      rule.target.kind === "header"
-        ? "header"
-        : rule.target.kind === "form"
-          ? "body"
-          : compiled.pathTokens?.names.includes(rule.target.name)
-            ? "path"
-            : "query";
+    const location = tokenLocation(compiled, rule);
     return fields
       .filter(
         (field) => field.location === location && field.name === csrfFieldName(compiled, rule),

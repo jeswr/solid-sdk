@@ -249,7 +249,11 @@ it("validates the pinned route of a liveness read", () => {
       route: `${origin}/admin/`,
       verifiedRoutes: [
         { route: `${origin}/admin/`, url: `${origin}/admin/` },
-        { route: `${origin}/admin/`, url: `${origin}/admin/?next=1`, via: `${origin}/login` },
+        {
+          route: `${origin}/admin/`,
+          url: `${origin}/admin/?next=%2Fitems`,
+          via: `${origin}/login`,
+        },
       ],
     },
   ])
@@ -721,15 +725,13 @@ it.each<[string, Cookie]>([
   ]);
 });
 
-it("sends no control without login evidence: no declared cookie, login cookie or session header", async () => {
+it("sends no signed-in write without login evidence: no declared cookie, login cookie or session header", async () => {
   const run = await deleteItem(sessionGated, {
     cookies: [{ name: "session", value: "fixture-secret-session", httpOnly: true }],
     sessionCookies: [],
   });
-  expect(run.outcome).toBe("uncertain");
-  expect(run.committed).toBe(1);
-  // The credentialed liveness read ran; the control, which would drop nothing, was never sent.
-  expect(run.listed.map((w) => w.cookie)).toEqual(["session=fixture-secret-session"]);
+  expect(run.outcome).toBe("failed");
+  expect(run.committed).toBe(0);
 });
 
 it.each<[string, Parameters<typeof deleteItem>[1]]>([
@@ -828,15 +830,12 @@ it("keeps a CSRF cookie the host declared for redaction in the control, and drop
   ]);
 });
 
-it("drops nothing for a cookie only the redaction list declares: no control, Uncertain", async () => {
-  const site = (wire: Wire) =>
-    /(?:^|; )sid_x=fixture-secret-session/.test(wire.cookie) ? Response.json(liveRows) : toLogin();
-  const run = await deleteItem(site, {
+it("takes a cookie only the redaction list declares for no login evidence: nothing is sent", async () => {
+  const run = await deleteItem(sessionGated, {
     cookies: [{ name: "sid_x", value: "fixture-secret-session" }],
     sessionCookies: [],
     credentialContext: { declaredNames: ["sid_x"] },
   });
-  expect(run.outcome).toBe("uncertain");
-  expect(run.committed).toBe(1);
-  expect(run.listed.map((w) => w.cookie)).toEqual(["sid_x=fixture-secret-session"]);
+  expect(run.outcome).toBe("failed");
+  expect(run.committed).toBe(0);
 });
