@@ -1,14 +1,23 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { parseRdf } from "@jeswr/fetch-rdf";
 import { assertWithinPodScope, createPodScopedFetch } from "@jeswr/guarded-fetch";
+import { containedResources } from "@jeswr/ldp-container";
 import { ACP, checkOwnerOnly, createOwnerOnlySweep } from "@jeswr/pod-access";
 import {
+  LDP,
   type PolicyEvidence,
   publicHttpsUrl,
   publicTransport,
   readPolicyEvidence,
   verifyStorageOwner,
 } from "@jeswr/pod-access/requests-solid";
-import { isGrantableTarget, type RoleGrant, readGrants, setGrants } from "@jeswr/pod-access/roles";
+import {
+  isGrantableTarget,
+  type RoleGrant,
+  readGrants,
+  sealAccess,
+  setGrants,
+} from "@jeswr/pod-access/roles";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { eventStorage } from "./access.js";
 import type { EventsRepositoryOptions } from "./repository.js";
@@ -248,6 +257,69 @@ function ownFile({ url, etag, control, policyEtag, model }: PolicyEvidence): Hos
   return { url, etag, control, policyEtag: strong(policyEtag), model };
 }
 
+function sameFile(given: HostedFile, actual: HostedFile) {
+  requireAccess(
+    given.url === actual.url &&
+      given.control === actual.control &&
+      given.model === actual.model &&
+      given.etag === actual.etag &&
+      given.policyEtag === actual.policyEtag,
+    "The file or its permissions changed",
+  );
+}
+
+// Require the complete selection, including modes which have no corresponding
+// role. A resource editor is never a manager and a reply writer gets only Append.
+function otherAccounts(proof: PolicyEvidence, owner: string, modes: string) {
+  requireAccess(!proof.sealed && !proof.securing && proof.policyEtag !== null);
+  if (proof.url.endsWith("/")) privateModes(proof.members, owner);
+  const others: string[] = [];
+  for (const row of proof.resource) {
+    requireAccess(row.agent.type === "webid");
+    if (row.agent.id === owner) continue;
+    requireAccess(row.modes.join(" ") === modes, "Unexpected hosted event permissions");
+    others.push(account(row.agent.id));
+  }
+  return others.sort();
+}
+
+type GuestList = GuestRights["guests"];
+function sameGuests(expected: GuestList, actual: GuestList) {
+  const left = new Map(actual.map(({ webId, role }) => [webId, role]));
+  requireAccess(expected.length === left.size);
+  for (const { webId, role } of expected)
+    requireAccess(left.get(webId) === role && left.delete(webId), "The guest list changed");
+}
+
+function sameAudience(expected: GuestRights, actual: GuestRights) {
+  sameFile(expected.invitation, actual.invitation);
+  sameFile(expected.replies, actual.replies);
+  sameGuests(expected.guests, actual.guests);
+}
+
+function outstanding(pending: readonly HostingWrite[], target: string, control: string) {
+  const versions = new Set<string>();
+  for (const write of pending) {
+    if (!write.grant || (write.target !== target && write.url !== control)) continue;
+    requireAccess(write.target === target && write.url === control && write.method === "PUT");
+    versions.add(strong(write.ifMatch));
+  }
+  return versions;
+}
+function confirmClosed(
+  pending: readonly HostingWrite[],
+  target: string,
+  model: Model,
+  proof?: PolicyEvidence,
+) {
+  const versions = outstanding(pending, target, target + suffixFor(model));
+  if (proof)
+    requireAccess(
+      proof.sealed && !proof.securing && !versions.has(strong(proof.policyEtag)),
+      "Finish removal",
+    );
+}
+
 function privateName(paths: HostingPaths, url: string) {
   return (
     (url.startsWith(paths.invitees) &&
@@ -323,6 +395,67 @@ function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof glob
   };
 }
 
+// All snapshots are bounded before buffering or cloning. A request file may be
+// arbitrarily large. Never read it while revoking its writer.
+async function turtleBody(response: Response, limit: number) {
+  requireAccess(
+    response.status === 200 &&
+      /^text\/turtle\s*(;|$)/i.test(response.headers.get("content-type") ?? ""),
+  );
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  let length = 0;
+  let text = "";
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      length += value.byteLength;
+      requireAccess(length <= limit, "Hosted file is too large");
+      text += decoder.decode(value, { stream: true });
+    }
+  } finally {
+    await reader.cancel();
+  }
+}
+
+async function emptyFile(io: typeof fetch, proof: Pick<HostedFile, "url" | "etag">) {
+  const response = await io(proof.url);
+  requireAccess(
+    response.headers.get("etag") === proof.etag && !(await turtleBody(response, 1024)).trim(),
+    "Expected the same empty file",
+  );
+}
+
+// A skipped, non-canonical or paged member is not proof of an empty folder.
+async function list(io: typeof fetch, url: string, allowed: ReadonlySet<string>) {
+  const response = await io(url);
+  const etag = strong(response.headers.get("etag"));
+  requireAccess(
+    !response.headers.has("content-range") && !/\bnext\b/i.test(response.headers.get("link") ?? ""),
+  );
+  const raw = await turtleBody(response, 2 * 1024 * 1024);
+  const dataset = await parseRdf(raw, "text/turtle", { baseIRI: url, maxQuads: 50_000 });
+  const members = containedResources(dataset, url);
+  let count = 0;
+  for (const q of dataset) {
+    if (q.predicate.value !== LDP.contains) continue;
+    requireAccess(q.subject.value === url && q.graph.termType === "DefaultGraph");
+    count++;
+  }
+  requireAccess(count === members.length && count <= 2048);
+  const present = new Set<string>();
+  for (const member of members) {
+    requireAccess(
+      member.termType === "NamedNode" && allowed.has(member.id),
+      "Another file is in the hosted event folder",
+    );
+    present.add(member.id);
+  }
+  return { present, etag };
+}
+
 // Share duplicate HEADs and control reads only inside one read-only observation.
 // Never carry a response over a write, an account check or a separate decision.
 function readSet(io: typeof fetch): typeof fetch {
@@ -331,7 +464,10 @@ function readSet(io: typeof fetch): typeof fetch {
     const key = `${init?.method ?? "GET"} ${String(input)}`;
     let answer = answers.get(key);
     if (!answer) {
-      answer = io(input, init);
+      answer = io(input, init).then(async (response) => {
+        if (init?.method === "HEAD" || !response.ok) return response;
+        return new Response(await turtleBody(response, 1_048_576), { headers: response.headers });
+      });
       answers.set(key, answer);
     }
     return (await answer).clone();
@@ -465,7 +601,7 @@ async function observation(
     for (let folder = parent(url); folder !== storageRoot; folder = parent(folder))
       await privateResource(folder);
   }
-  return { model, evidence, privateResource, parents };
+  return { model, evidence, privateResource, parents, fetch };
 }
 type Observation = Awaited<ReturnType<typeof observation>>;
 
@@ -500,15 +636,21 @@ export function createHostingAccess(
 
   // A create-only PUT reserves an empty name. Prove inheritance before the
   // reservation and again before installing an independent manager-only policy.
-  async function reserve(url: string, guard: HostingGuard, sharedParent = false) {
+  async function reserve(url: string, guard: HostingGuard, resume = false) {
     const view = await inspect();
     await view.parents(url);
     const head = await io(url, { method: "HEAD" });
-    if (sharedParent && head.ok) return view.privateResource(url);
-    requireAccess(head.status === 404, "That name is already in use or unavailable");
     const control = url + suffixFor(view.model);
-    requireAccess((await io(control)).status === 404, "That name already has access rules");
-    await changeFile(io, guard, { target: url, url, method: "PUT", ifMatch: null });
+    if (resume && head.ok) {
+      const actual = await view.privateResource(url);
+      if (actual.policyEtag) return actual;
+      if (url.endsWith("/")) await list(io, url, new Set());
+      else await emptyFile(io, actual);
+    } else {
+      requireAccess(head.status === 404, "That name is already in use or unavailable");
+      requireAccess((await io(control)).status === 404, "That name already has access rules");
+      await changeFile(io, guard, { target: url, url, method: "PUT", ifMatch: null });
+    }
     const current = await inspect();
     await current.parents(url);
     const inherited = await current.privateResource(url);
@@ -519,7 +661,7 @@ export function createHostingAccess(
       kind: url.endsWith("/") ? ("folder" as const) : ("resource" as const),
       fetch: conditional(io, effect, guard),
     };
-    const expected = await readGrants(url, roles);
+    const expected = await readGrants(url, { ...roles, fetch: current.fetch });
     const result = await setGrants([url], [named(owner, "manager")], {
       ...roles,
       expected,
@@ -532,35 +674,413 @@ export function createHostingAccess(
     requireAccess(proof.policyEtag && !proof.sealed && !proof.securing);
     return proof;
   }
+  // A response may have been lost at any create. Only finish the exact prefix
+  // of this reservation, with no guests, assignments or replies. If both files
+  // exist, return their current versions for the caller to compare with its log.
   async function prepareEvent(guard: HostingGuard) {
     await reserve(parent(paths.base), guard, true);
     await reserve(paths.base, guard, true);
-    for (const url of [paths.folder, paths.hosting, paths.invitees, paths.replies])
-      await reserve(url, guard);
-    const invitation = ownFile(await reserve(eventUrl, guard));
-    const log = ownFile(await reserve(paths.log, guard));
+    const ordered = [
+      paths.folder,
+      paths.hosting,
+      paths.invitees,
+      paths.replies,
+      eventUrl,
+      paths.log,
+    ];
+    const existing = new Set<string>();
+    if ((await io(paths.folder, { method: "HEAD" })).ok) {
+      const view = await inspect();
+      await view.parents(paths.folder);
+      existing.add(paths.folder);
+      for (const folder of [paths.folder, paths.hosting, paths.invitees, paths.replies]) {
+        if (!existing.has(folder)) continue;
+        const proof = await view.privateResource(folder);
+        const children = new Set(ordered.filter((entry) => parent(entry) === folder));
+        const { present, etag } = await list(io, folder, children);
+        requireAccess(proof.etag === etag);
+        for (const entry of present) existing.add(entry);
+      }
+      requireAccess(
+        ordered.slice(0, existing.size).every((url) => existing.has(url)),
+        "Couldn't confirm the unfinished draft",
+      );
+      if (existing.has(eventUrl) && !existing.has(paths.log))
+        await emptyFile(io, await view.privateResource(eventUrl));
+    }
+    for (const url of ordered) await reserve(url, guard, existing.has(url));
+    const final = await inspect();
+    await final.parents(paths.log);
+    const invitation = ownFile(await final.privateResource(eventUrl));
+    const log = ownFile(await final.privateResource(paths.log));
     return { invitation, log };
   }
   async function preparePrivate(url: string, guard: HostingGuard) {
     requireAccess(privateName(paths, url));
     return ownFile(await reserve(url, guard));
   }
+
+  async function guestView(view: Observation): Promise<GuestRights> {
+    await view.parents(eventUrl);
+    await view.privateResource(paths.hosting);
+    await view.privateResource(paths.log);
+    await view.privateResource(paths.invitees);
+    const invitation = await view.evidence(eventUrl);
+    const replies = await view.evidence(paths.replies);
+    const readers = otherAccounts(invitation, owner, "read");
+    const writers = new Set(otherAccounts(replies, owner, "append"));
+    const guests = readers.map((webId) => ({
+      webId,
+      role: writers.delete(webId) ? ("commenter" as const) : ("viewer" as const),
+    }));
+    requireAccess(!writers.size, "Unexpected reply access");
+    return { invitation: ownFile(invitation), replies: ownFile(replies), guests };
+  }
+  async function guestRights() {
+    return guestView(await inspect());
+  }
+
+  async function setGuestRights(
+    webId: string,
+    role: GuestRole | null,
+    expected: GuestRights,
+    guard: HostingGuard,
+    pending: readonly HostingWrite[] = [],
+  ) {
+    requireAccess(
+      account(webId) !== owner && (role === null || role === "viewer" || role === "commenter"),
+    );
+    const given: GuestRights = {
+      invitation: { ...expected.invitation },
+      replies: { ...expected.replies },
+      guests: expected.guests.map((guest) => ({ ...guest })),
+    };
+    const saved = pending.map((write) => ({ ...write }));
+    let view = await inspect();
+    let current = await guestView(view);
+    sameAudience(given, current);
+    const selection = new Map(current.guests.map((g) => [g.webId, g.role]));
+    const old = selection.get(webId);
+    const widening = role !== null && (!old || (old === "viewer" && role === "commenter"));
+    requireAccess(!widening || !saved.length, "Finish withdrawal before granting access");
+    const blocked = {
+      invitation: outstanding(saved, eventUrl, current.invitation.control),
+      replies: outstanding(saved, paths.replies, current.replies.control),
+    };
+
+    // Each transition changes at most one document. The role engine reads the
+    // same two policies as the raw proof, then compares its entire version token.
+    async function transition(which: "invitation" | "replies", next: GuestRole | null) {
+      const file = current[which];
+      const changed = (selection.get(webId) ?? null) !== next;
+      if (!changed && !blocked[which].has(file.policyEtag)) return;
+      const effect: HostingWrite = {
+        method: "PUT",
+        target: file.url,
+        url: file.control,
+        ifMatch: file.policyEtag,
+        ...(widening && next && { grant: next }),
+      };
+      if (changed) {
+        if (next === null) selection.delete(webId);
+        else selection.set(webId, next);
+        const options = {
+          ...roleOptions(view.model),
+          kind: "document" as const,
+          commentsContainer: paths.replies,
+        };
+        const before = await readGrants(eventUrl, { ...options, fetch: view.fetch });
+        const grants = [
+          named(owner, "manager"),
+          ...Array.from(selection, ([id, role]) => named(id, role)),
+        ];
+        const result = await setGrants([eventUrl], grants, {
+          ...options,
+          expected: before,
+          fetch: conditional(io, effect, guard),
+        });
+        if (result.failed.length) throw result.failed[0]?.error;
+      } else {
+        // An old conditional grant is still possible even though absent now.
+        // Replace only this policy, preserving the verified graph verbatim.
+        // A server retaining its ETag cannot confirm withdrawal.
+        const response = await view.fetch(file.control);
+        requireAccess(response.headers.get("etag") === file.policyEtag);
+        await changeFile(io, guard, effect, await turtleBody(response, 1_048_576));
+      }
+
+      view = await inspect();
+      const actual = await guestView(view);
+      sameGuests(
+        Array.from(selection, ([webId, role]) => ({ webId, role })),
+        actual.guests,
+      );
+      const other = which === "invitation" ? "replies" : "invitation";
+      sameFile(current[other], actual[other]);
+      requireAccess(
+        current.invitation.etag === actual.invitation.etag &&
+          file.policyEtag !== actual[which].policyEtag &&
+          !blocked[which].has(actual[which].policyEtag),
+        "Check guest access again",
+      );
+      current = actual;
+    }
+    if (widening) {
+      if (!old) await transition("invitation", "viewer");
+      if (role === "commenter") await transition("replies", "commenter");
+    } else {
+      // An in-flight Append must be invalidated before dropping Read.
+      await transition(
+        "replies",
+        old === "commenter" && role !== "commenter" ? "viewer" : (old ?? null),
+      );
+      await transition("invitation", role);
+    }
+    return current;
+  }
+
   async function checkPrivate(url: string) {
     requireAccess(inLayout(paths, url));
     const view = await inspect();
-    await view.parents(url);
+    // A guest can append directly to the collection, never to a stored answer.
+    if (replyName(paths, url)) await guestView(view);
+    else await view.parents(url);
     const proof = await view.privateResource(url);
     if (url.startsWith(paths.invitees) && url !== paths.invitees && view.model === "acp")
       ownFile(proof);
     return proof.etag;
   }
+  // This instance can make the offer only once, with the two versions returned
+  // by its own reservation. Recovery on another device can only close it.
+  const offers = new Map<string, AssignmentRights>();
   async function prepareAssignment(id: string, guard: HostingGuard) {
     const assignment = paths.assignment(id);
     await reserve(assignment.folder, guard);
     const brief = ownFile(await reserve(assignment.brief, guard));
     const request = ownFile(await reserve(assignment.request, guard));
+    offers.set(id, { brief: { ...brief }, request: { ...request } });
     return { brief, request };
   }
+
+  async function assignmentState(id: string, webId: string, phase: "empty" | "request" | "live") {
+    requireAccess(account(webId) !== owner);
+    const assignment = paths.assignment(id);
+    const view = await inspect();
+    await view.parents(assignment.brief);
+    requireAccess(
+      !(await guestView(view)).guests.some((guest) => guest.webId === webId),
+      "An invited guest can't also be a co-host",
+    );
+    const brief = await view.evidence(assignment.brief);
+    const request = await view.evidence(assignment.request);
+    const reader = otherAccounts(brief, owner, "read");
+    const writer = otherAccounts(request, owner, "append read write");
+    if (phase === "live") requireAccess(reader.length === 1 && reader[0] === webId);
+    else {
+      await view.privateResource(brief.url);
+      await emptyFile(io, brief);
+    }
+    if (phase !== "empty") requireAccess(writer.length === 1 && writer[0] === webId);
+    else {
+      await view.privateResource(request.url);
+      await emptyFile(io, request);
+    }
+    return { brief, request };
+  }
+  async function assignmentRights(id: string, webId: string) {
+    const { brief, request } = await assignmentState(id, webId, "live");
+    return { brief: ownFile(brief), request: ownFile(request) };
+  }
+  async function assignmentPolicy(
+    proof: PolicyEvidence,
+    guard: HostingGuard,
+    grant?: { webId: string; role: "editor" | "viewer" },
+  ) {
+    const { url, control, policyEtag, model, version } = proof;
+    const effect: HostingWrite = {
+      target: url,
+      url: control,
+      method: "PUT",
+      ifMatch: policyEtag,
+      ...(grant && { grant: grant.role }),
+    };
+    const selection = [named(owner, "manager")];
+    if (grant) selection.push(named(grant.webId, grant.role));
+    const result = await setGrants([url], selection, {
+      ...roleOptions(model),
+      expected: { [url]: version },
+      ownOnly: true,
+      securing: !grant,
+      fetch: conditional(io, effect, guard),
+    });
+    if (result.failed.length) throw result.failed[0]?.error;
+  }
+  async function grantAssignment(
+    id: string,
+    webId: string,
+    expected: AssignmentRights,
+    guard: HostingGuard,
+  ) {
+    const receipt = offers.get(id);
+    requireAccess(receipt, "Use a fresh co-host invitation");
+    offers.delete(id);
+    sameFile(receipt.brief, expected.brief);
+    sameFile(receipt.request, expected.request);
+    const before = await assignmentState(id, webId, "empty");
+    sameFile(receipt.brief, ownFile(before.brief));
+    sameFile(receipt.request, ownFile(before.request));
+    await assignmentPolicy(before.request, guard, { webId, role: "editor" });
+    const after = await assignmentState(id, webId, "request");
+    sameFile(receipt.brief, ownFile(after.brief));
+    requireAccess(
+      receipt.request.policyEtag !== after.request.policyEtag &&
+        receipt.request.etag === after.request.etag,
+    );
+    await assignmentPolicy(after.brief, guard, { webId, role: "viewer" });
+    const granted = await assignmentRights(id, webId);
+    requireAccess(
+      receipt.brief.policyEtag !== granted.brief.policyEtag &&
+        receipt.brief.etag === granted.brief.etag &&
+        granted.request.policyEtag === after.request.policyEtag,
+    );
+    return granted;
+  }
+
+  async function exists(url: string, model: Model) {
+    const head = await io(url, { method: "HEAD" });
+    if (head.ok) return true;
+    // Absence alone says nothing about the surviving authority at the old name.
+    requireAccess(
+      head.status === 404 && (await io(url + suffixFor(model))).status === 404,
+      "Couldn't verify removal",
+    );
+    return false;
+  }
+  async function closing(url: string) {
+    const view = await inspect();
+    const folder = parent(url);
+    await view.parents(folder);
+    const directory = await exists(folder, view.model);
+    if (directory) await view.privateResource(folder);
+    if (!(await exists(url, view.model))) return { view };
+    requireAccess(directory);
+    return { view, proof: await view.evidence(url) };
+  }
+  async function privateAssignment(view: Observation, proof: PolicyEvidence) {
+    // A named ACR can itself carry the SDK's seal. The generic checker rejects
+    // metadata on that node. Only readPolicyEvidence verifies the exact marker,
+    // checks the remaining closed CSS graph and accounts for every ancestor.
+    // All parents have independently passed checkOwnerOnly in this observation.
+    if (proof.model === "acp" && (proof.sealed || proof.securing)) {
+      privateModes(proof.resource, owner);
+      strong(proof.policyEtag);
+    } else await view.privateResource(proof.url);
+  }
+  async function revoke(url: string, guard: HostingGuard) {
+    const { view, proof } = await closing(url);
+    if (!proof) return;
+    if (!proof.sealed && !proof.securing) {
+      await assignmentPolicy(proof, guard);
+      return proof.policyEtag;
+    }
+    // A previous attempt already narrowed the policy. A mark by itself proves
+    // nothing. Verify before proceeding even if that attempt lost its response.
+    await privateAssignment(view, proof);
+  }
+  async function clearAndSeal(
+    url: string,
+    guard: HostingGuard,
+    replaced: readonly (string | null)[],
+  ) {
+    const { view, proof } = await closing(url);
+    if (!proof) return;
+    await privateAssignment(view, proof);
+    requireAccess(!replaced.includes(proof.policyEtag), "The old policy version is still live");
+    if (proof.sealed) return;
+    requireAccess(proof.securing);
+    const previous = ownFile(proof);
+    await changeFile(io, guard, { method: "PUT", target: url, url, ifMatch: previous.etag });
+    const checked = await inspect();
+    await checked.parents(url);
+    const cleared = await checked.evidence(url);
+    await privateAssignment(checked, cleared);
+    requireAccess(
+      cleared.securing &&
+        cleared.policyEtag === previous.policyEtag &&
+        cleared.etag !== previous.etag,
+    );
+    await emptyFile(io, cleared);
+    const effect: HostingWrite = {
+      method: "PUT",
+      target: url,
+      url: previous.control,
+      ifMatch: previous.policyEtag,
+    };
+    await sealAccess(url, { ...roleOptions(cleared.model), fetch: conditional(io, effect, guard) });
+    return previous.policyEtag;
+  }
+  async function confirmFile(
+    url: string,
+    pending: readonly HostingWrite[],
+    replaced: readonly (string | null)[] = [],
+  ) {
+    const { view, proof } = await closing(url);
+    confirmClosed(pending, url, view.model, proof);
+    if (proof) {
+      requireAccess(!replaced.includes(proof.policyEtag), "The old policy version is still live");
+      await privateAssignment(view, proof);
+      await emptyFile(io, proof);
+    }
+  }
+  async function checkRetired(id: string, pending: readonly HostingWrite[] = []) {
+    const { brief, request } = paths.assignment(id);
+    const saved = pending.map((entry) => ({ ...entry }));
+    for (const url of [brief, request]) await confirmFile(url, saved);
+  }
+  async function retireAssignment(
+    id: string,
+    guard: HostingGuard,
+    pending: readonly HostingWrite[] = [],
+  ) {
+    const { brief, request } = paths.assignment(id);
+    offers.delete(id);
+    const saved = pending.map((entry) => ({ ...entry }));
+    // Try both withdrawals before reading back content. Failure on one file
+    // must neither leave the other untouched nor be reported as success.
+    const failures = new Map<string, unknown>();
+    const narrowed = new Map<string, (string | null)[]>();
+    for (const url of [brief, request]) {
+      try {
+        const replaced = await revoke(url, guard);
+        narrowed.set(url, replaced === undefined ? [] : [replaced]);
+      } catch (cause) {
+        failures.set(url, cause);
+      }
+    }
+    for (const [url, versions] of narrowed) {
+      try {
+        const replaced = await clearAndSeal(url, guard, versions);
+        if (replaced !== undefined) versions.push(replaced);
+      } catch (cause) {
+        failures.set(url, cause);
+      }
+    }
+    for (const [url, versions] of narrowed) {
+      if (failures.has(url)) continue;
+      try {
+        await confirmFile(url, saved, versions);
+      } catch (cause) {
+        failures.set(url, cause);
+      }
+    }
+    if (failures.size) {
+      const remaining = [...failures.keys()].map((url) =>
+        url === brief ? "briefing access" : "request access",
+      );
+      throw new AggregateError(failures.values(), `Finish removal of ${remaining.join(" and ")}`);
+    }
+  }
+
   const unavailable = async (): Promise<never> => {
     throw new Error("Hosted events unavailable");
   };
@@ -570,13 +1090,13 @@ export function createHostingAccess(
     preparePrivate,
     checkPrivate,
     register: unavailable,
-    guestRights: unavailable,
-    setGuestRights: unavailable,
+    guestRights,
+    setGuestRights,
     prepareAssignment,
-    grantAssignment: unavailable,
-    assignmentRights: unavailable,
-    retireAssignment: unavailable,
-    checkRetired: unavailable,
+    grantAssignment,
+    assignmentRights,
+    retireAssignment,
+    checkRetired,
     deleteHostedEvent: unavailable,
   });
 }
