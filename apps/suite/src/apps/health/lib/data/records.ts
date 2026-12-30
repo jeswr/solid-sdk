@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
-import { HEALTH, HealthSchedule, parseSchedules } from "@jeswr/solid-health";
+import { HEALTH, HealthSchedule, type ParsedSchedule, parseSchedules } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import {
@@ -73,6 +73,16 @@ class ScheduleFields extends TermWrapper {
     );
     return stored?.termType === "Literal" ? stored.value : undefined;
   }
+  has(key: "supersededAt" | "doseRule"): boolean {
+    return (
+      SetFrom.subjectPredicate(
+        this,
+        `https://jeswr.org/ns/profiles/health#${key}`,
+        TermAs.term,
+        TermFrom.itself,
+      ).size > 0
+    );
+  }
   /** Forgets the time, and not when the schedule changed. */
   clear(): void {
     for (const key of ["startTime", "repeatFrequency", "scheduleTimezone"] satisfies ScheduleKey[])
@@ -94,6 +104,7 @@ export interface PastSchedule extends CalendarRule {
   timeZone: string;
   times: string[];
   until: Date;
+  scheduleChanged?: Date | undefined;
 }
 export interface ClinicalRecord extends CalendarRule {
   past?: PastSchedule[] | undefined;
@@ -263,42 +274,69 @@ export function scheduleChange(
     ((!ruleText(next) && next.frequency !== "weekly") || previous.date === next.date);
   return same ? previous.scheduleChanged : now;
 }
-function previousTimes(iri: string, document: HealthDocument) {
+const onDate = (date?: Date) => date?.toISOString().slice(0, 10);
+interface LinkedTime {
+  part: Term;
+  fields: ScheduleFields;
+  slot: ParsedSchedule | undefined;
+}
+
+/** The link and cutoff identify history even when another writer chose different fragment names. */
+function previousTimes(links: LinkedTime[]) {
   const groups = new Map<number, PastSchedule>();
-  for (const slot of parseSchedules(document)) {
-    if (
-      !slot.id.startsWith(`${iri}-past-`) ||
-      !slot.supersededAt ||
-      !slot.firstDay ||
-      !slot.timeZone
-    )
-      continue;
+  for (const { slot } of links) {
+    if (!slot?.supersededAt || !slot.firstDay || !slot.timeZone) return undefined;
     const until = slot.supersededAt;
-    const version = groups.get(+until) ?? {
-      ...(slot.doseRule ? readRule(slot.doseRule) : { frequency: frequencyOf(slot.repeat ?? "") }),
-      date: slot.firstDay.toISOString().slice(0, 10),
-      endDate: slot.lastDay?.toISOString().slice(0, 10),
-      times: [] as string[],
+    const rule = slot.doseRule
+      ? readRule(slot.doseRule)
+      : { frequency: frequencyOf(slot.repeat ?? "") };
+    const date = onDate(slot.firstDay) as string;
+    const endDate = onDate(slot.lastDay);
+    const version: PastSchedule = groups.get(+until) ?? {
+      ...rule,
+      date,
+      endDate,
+      times: [],
       timeZone: slot.timeZone,
       until,
+      scheduleChanged: slot.modified,
     };
-    if (slot.time) version.times.push(slot.time);
+    if (
+      rule.frequency === "other" ||
+      version.frequency !== rule.frequency ||
+      ruleText(version) !== ruleText(rule) ||
+      version.date !== date ||
+      version.endDate !== endDate ||
+      version.timeZone !== slot.timeZone ||
+      version.scheduleChanged?.getTime() !== slot.modified?.getTime()
+    )
+      return undefined;
+    if (slot.time && !version.times.includes(slot.time)) version.times.push(slot.time);
     groups.set(+until, version);
   }
-  return [...groups.values()].sort((a, b) => +a.until - +b.until);
+  return [...groups.values()]
+    .sort((a, b) => +a.until - +b.until)
+    .map((version) => ({ ...version, times: version.times.sort() }));
 }
+
 function describe(iri: string, document: HealthDocument) {
   const fields = new RecordFields(iri, document, DataFactory);
   const repeat = fields.text("repeatFrequency") ?? "";
   const parts = [...fields.parts];
-  const past = parts.some((p) => p.value.startsWith(`${iri}-past-`))
-    ? previousTimes(iri, document)
-    : [];
-  const schedules = parts
-    .filter((p) => !p.value.startsWith(`${iri}-past-`))
+  const model = new Map(
+    parts.length ? parseSchedules(document).map((slot) => [slot.id, slot]) : [],
+  );
+  const links = parts
     .filter((part) => part.termType !== "Literal")
-    .map((part) => ({ part, fields: new ScheduleFields(part, document, DataFactory) }))
+    .map((part) => ({
+      part,
+      fields: new ScheduleFields(part, document, DataFactory),
+      slot: model.get(part.value),
+    }))
     .filter((schedule) => schedule.fields.types.has(HEALTH.Schedule));
+  const archived = links.filter((link) => link.fields.has("supersededAt"));
+  const past = previousTimes(archived);
+  const schedules = links.filter((link) => !archived.includes(link));
   // Health's own, once it stored any with a time, say it all. Another app's may serve another end.
   const own = schedules.filter(({ part }) => part.value.startsWith(scheduleIri(iri)));
   const read = own.some((schedule) => schedule.fields.text("startTime")) ? own : schedules;
@@ -309,30 +347,51 @@ function describe(iri: string, document: HealthDocument) {
   });
   const { times, mixed, followed } = storedTimes(
     repeating(fields),
-    read.map(({ part, fields }) => {
+    read.map(({ fields, slot }) => {
       const row = repeating(fields);
-      if (part.value.startsWith(scheduleIri(iri))) {
-        const rule = new HealthSchedule(part, document, DataFactory).doseRule;
-        if (rule) row.repeatFrequency = `RRULE:${rule}`;
-      }
+      // An older client changing a calendar to daily or weekly overwrites the
+      // explicit repeat on the parent and parts but leaves the old rule behind.
+      if (slot?.doseRule) row.repeatFrequency = `RRULE:${slot.doseRule}`;
       return row;
     }),
   );
-  const rule: CalendarRule = mixed
-    ? { frequency: "other" }
-    : followed && repeat.startsWith("RRULE:")
-      ? readRule(repeat.slice(6))
-      : { frequency: frequencyOf(repeat) };
-  const changed = new ScheduleFields(scheduleIri(iri), document, DataFactory).modified;
+  const calendar = repeat.startsWith("RRULE:");
+  const timed = read.filter(({ fields }) => fields.text("startTime") !== undefined);
+  const date = fields.text("startDate") || (followed && onDate(timed[0]?.slot?.firstDay)) || "";
+  const endDate = fields.text("endDate") || (followed && onDate(timed[0]?.slot?.lastDay)) || "";
+  // All linked times of a calendar must agree before any can be offered.
+  const conflict =
+    (calendar && read.some(({ fields, slot }) => !slot && fields.has("doseRule"))) ||
+    (followed &&
+      timed.some(
+        ({ slot }) =>
+          (calendar && !slot?.doseRule) ||
+          (slot?.firstDay && onDate(slot.firstDay) !== date) ||
+          (slot?.lastDay && onDate(slot.lastDay) !== endDate) ||
+          onDate(slot?.firstDay) !== onDate(timed[0]?.slot?.firstDay) ||
+          onDate(slot?.lastDay) !== onDate(timed[0]?.slot?.lastDay),
+      ));
+  const rule: CalendarRule =
+    mixed || conflict || !past
+      ? { frequency: "other" }
+      : followed && calendar
+        ? readRule(repeat.slice(6))
+        : { frequency: frequencyOf(repeat) };
+  const primary =
+    read.find(({ part }) => part.value === scheduleIri(iri)) ??
+    read.find(({ slot }) => slot?.modified);
+  const changed = primary?.slot?.modified ?? primary?.fields.modified;
   return {
     fields,
     repeat,
     ...rule,
-    past,
+    past: past ?? [],
     times,
     // What a new schedule replaces. One that another app keeps for something else isn't Health's.
     schedules: (followed ? read : own).map(({ part }) => part),
-    date: fields.text("startDate") ?? "",
+    unresolved: past ? [] : archived.map(({ part }) => part),
+    date,
+    endDate,
     scheduleChanged: changed && Number.isFinite(changed.getTime()) ? changed : undefined,
     reminders: [...fields.reminders].flatMap((reminder) => {
       const at = new Reminder(reminder, document, DataFactory).at;
@@ -355,6 +414,7 @@ export function clinicalRecord(
     weekdays,
     past,
     date,
+    endDate,
     times,
     scheduleChanged,
     reminders,
@@ -368,7 +428,7 @@ export function clinicalRecord(
     note: fields.note ?? "",
     dose: fields.text("text") ?? "",
     date,
-    endDate: fields.text("endDate") ?? "",
+    endDate,
     frequency,
     ...(weekdays ? { weekdays } : {}),
     ...(interval ? { interval } : {}),
@@ -492,19 +552,31 @@ export async function saveRecord(
           fields.parts.add(part);
         });
     }
-    const due = rule || input.times.length > 1 ? input.times : [];
+    // With archived daily or weekly times an older reader needs a timed
+    // primary link, otherwise it can offer a discontinued time again.
+    const due =
+      rule || input.times.length > 1 || (legacyRepeat(input) && (prior.past || ruleText(prior)))
+        ? input.times
+        : [];
     const own = due.map((_, index) => scheduleIri(iri, index));
+    // Only an explicit choice of a replacement schedule gets here. Leave
+    // unreadable historical subjects in the file without using them as times.
+    for (const part of previous.unresolved) fields.parts.delete(part);
     const replaced = previous.schedules.filter((part) => !own.includes(part.value));
     for (const part of [...replaced, ...own.map((name) => DataFactory.namedNode(name))]) {
+      if (!part.value.startsWith(scheduleIri(iri))) {
+        fields.parts.delete(part);
+        continue;
+      }
       const time = due[own.indexOf(part.value)];
       const schedule = new ScheduleFields(part, document, DataFactory);
       schedule.clear();
-      if (part.value.startsWith(scheduleIri(iri)))
-        Object.assign(new HealthSchedule(part, document, DataFactory), {
-          doseRule: undefined,
-          firstDay: undefined,
-          lastDay: undefined,
-        });
+      Object.assign(new HealthSchedule(part, document, DataFactory), {
+        supersededAt: undefined,
+        doseRule: undefined,
+        firstDay: undefined,
+        lastDay: undefined,
+      });
       if (time) {
         const model = new HealthSchedule(part, document, DataFactory).mark();
         model.time = time;
