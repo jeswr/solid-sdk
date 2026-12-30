@@ -23,6 +23,9 @@ number is unchanged. Version 0.1 is not affected.
 
 Revised 29 December 2026: `mandate-signed` 0.2 says what a date with no time zone means.
 
+Revised 30 December 2026: `mandate-signed` 0.2 says that a receipt is not judged by a status
+answer.
+
 **Question: may this agent do this for this person?**
 
 ## What this layer decides
@@ -178,6 +181,10 @@ gives `indeterminate` (`lookup-failed`).
   for a mandate with each message still does: when the one shown does not cover it, the message
   fails, whatever the earlier mandate says. Either way, the
   mandate MUST name the key that signed the message (AU-3).
+- *Receipts.* A receipt, or another message with no lasting effect, is not judged by a status
+  answer: its receiver need not ask for one, and an answer that has expired since does not
+  matter. Only a verified withdrawal that the receiver has kept makes it fail, and that
+  withdrawal counts for good.
 
 **The status key.** AU-7a asks for a new answer for each action with lasting effect, and the
 principal is not always there to sign one. A passkey, for example, signs only when its owner is
