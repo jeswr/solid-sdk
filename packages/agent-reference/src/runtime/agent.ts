@@ -19199,14 +19199,7 @@ export class AgentRuntime {
     if (io.sendRefusal !== undefined)
       return { result: this.refuseTransmission(req, "wire-mismatch", io.sendRefusal) };
     const entry = provisional ?? this.state.outbox[req.messageId];
-    // The peer needs a commitment however often it was tried before.
-    const unlimited =
-      resend && entry && this.repeatedCommitment(this.outboundFromEntry(entry).message);
-    const refusal = await this.transmissionRefusal(
-      req,
-      unlimited ? Number.POSITIVE_INFINITY : io.maxAttempts,
-      entry,
-    );
+    const refusal = await this.transmissionRefusal(req, io.maxAttempts, entry);
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
     const checked = provisional ?? this.state.outbox[req.messageId];
     const approvalCurrent = checked && this.approvalAtSend(checked);
@@ -19667,7 +19660,8 @@ export class AgentRuntime {
       ];
     }
     const attempts = this.state.transmissions[req.messageId]?.attempts ?? 0;
-    if (attempts >= maxAttempts)
+    // The peer needs a commitment however often it was tried before.
+    if (attempts >= maxAttempts && !this.repeatedCommitment(message))
       return ["attempt-limit", `${attempts} provider attempts already made`];
     return undefined;
   }

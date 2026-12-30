@@ -1535,19 +1535,44 @@ test("a receipt that failed to go is sent before the work of its agreement", asy
   expect(runtime.agreementMessages()).toEqual([]);
 });
 
-test("a receipt that has expired holds no work back", async () => {
+test("a receipt goes before the work also after its own expiry", async () => {
   const { f, runtime, conversation, receipt, tries, reach } = await unreachable();
+  const before = f.arrived.length;
   f.advance(Date.parse(receipt.message.expiresAt) - f.now().getTime() - 1);
   await request(runtime, conversation);
   await f.adapter.pollApprovals();
   expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+  // The receipt has expired and is in its pause. The work still waits for it.
   reach();
   tries();
   f.advance(1);
   await f.adapter.pollApprovals();
-  // Only the work left. The peer still has the last word on it.
-  expect(tries()).toBe(1);
+  expect(tries()).toBe(0);
+  expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+  f.advance(120_000);
+  await f.adapter.pollApprovals();
+  expect(f.arrived.slice(before)).toEqual(["receipt", "invoke"]);
   expect(runtime.agreementMessages()).toEqual([]);
+});
+
+test("work whose receipt never gets through ends at its own expiry", async () => {
+  const { f, runtime, conversation, tries } = await unreachable();
+  const before = f.arrived.length;
+  await request(runtime, conversation);
+  const [work] = runtime.agreementMessages();
+  if (work?.state !== "due") throw new Error("The work is not listed as due");
+  for (let poll = 0; poll < 4; poll++) {
+    f.advance(3_600_000);
+    tries();
+    await f.adapter.pollApprovals();
+    // Only the receipt, however often it failed before.
+    expect(tries()).toBe(1);
+    expect(runtime.agreementMessages()).toMatchObject([{ state: "due" }]);
+  }
+  f.advance(Date.parse(work.message.message.expiresAt) - f.now().getTime());
+  await f.adapter.pollApprovals();
+  expect(runtime.agreementMessages()).toEqual([]);
+  expect(f.arrived.slice(before)).toEqual([]);
 });
 
 test("the receipt of an earlier agreement holds no work of the present one back", async () => {
