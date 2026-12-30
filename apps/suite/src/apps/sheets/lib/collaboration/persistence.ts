@@ -837,7 +837,16 @@ export class WorkbookCollaboration {
       this.skippedUpdates ? undefined : confirmed,
       (copy) => this.missingTabs(copy),
     );
-    if (local) this.recover(snapshot, local);
+    if (local) {
+      if (Object.prototype.toString.call(local.previous) === "[object ArrayBuffer]") {
+        try {
+          this.countReceived(new Uint8Array(local.previous as ArrayBuffer));
+        } catch {
+          // A damaged acknowledgement must not hide a recoverable import.
+        }
+      }
+      this.recover(snapshot, local);
+    }
   }
 
   private recover(

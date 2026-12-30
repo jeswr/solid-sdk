@@ -67,7 +67,10 @@ export async function showUnsentEdits(
         return false;
       const state = encodeStateAsUpdate(copy);
       if (doc) applyUpdate(doc, state, origin);
-      return { state, missing };
+      // Missing members can include words confirmed on an earlier visit. Only
+      // the local log acknowledgement is evidence, never the incoming file.
+      const previous: unknown = confirmed ? undefined : await mirror.get("confirmed");
+      return { state, missing, previous };
     } finally {
       await mirror.destroy();
     }

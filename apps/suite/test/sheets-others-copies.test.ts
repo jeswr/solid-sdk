@@ -90,12 +90,14 @@ async function shared(change: (snapshot: Snapshot) => Snapshot = (it) => it) {
       body: JSON.stringify(change(stored)),
     });
   }
-  const access = { writes: true, says: true, log: true };
+  const access = { writes: true, says: true, log: true, list: true };
   const writes: string[] = [];
   const bob = createDemoPod({ root: BOB.storageUrl, seed: [] });
   const fetchAsBob: typeof fetch = async (input, init) => {
     if (String(input).startsWith(BOB.storageUrl)) return bob.fetch(input, init);
     const method = init?.method ?? "GET";
+    if (!access.list && method === "GET" && /\/collab\/[^/]+\/$/.test(String(input)))
+      return new Response(null, { status: 403 });
     if (!access.log && method === "GET" && /\/collab\/[^/]+\/\d[^/]*$/.test(String(input)))
       return new Response(null, { status: 403 });
     if (!["GET", "HEAD"].includes(method)) {
@@ -1619,4 +1621,60 @@ it("waits for the pending flag before clearing another person's workbook", async
   doc.destroy();
   expect(await clearSentCopy(BOB.webId, here.book.container)).toBe(false);
   expect(await names()).toContain(name);
+});
+
+it("counts earlier confirmed edits when some log entries cannot be read on reopening", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = await here.collaborate(service, opened.snapshot);
+  const data = sheetStates(writer.doc).get("data");
+  if (!data) throw new Error("Missing sheet");
+  const { rowIds, colIds } = axes(data);
+  const first = `${rowIds[0]}|${colIds[0]}`;
+  cells(data).set(first, { v: "Confirmed", t: 1 });
+  await writer.flush();
+  here.access.writes = false;
+  write(writer, "Kept");
+  await expect(writer.flush()).rejects.toMatchObject({ status: 403 });
+  await writer.destroy().catch(() => {});
+
+  here.access.log = false;
+  const viewer = (await service.collaborate?.(
+    opened.container,
+    opened.snapshot,
+    true,
+    true,
+  )) as WorkbookCollaboration;
+  try {
+    expect(viewer.skippedUpdates).toBeGreaterThan(0);
+    expect(viewer.unsent).toBe(true);
+    const copy = viewer.snapshotForCopy(opened.snapshot);
+    expect(JSON.stringify(copy)).toContain("Kept");
+    expect(JSON.stringify(copy)).not.toContain("Confirmed");
+    expect(viewer.copiedEdits().included(copy)).toBe(false);
+  } finally {
+    await viewer.destroy();
+  }
+});
+
+it("keeps an unplaced sheet when the viewer can only read the file and an acknowledgement is damaged", async () => {
+  const { here } = await strandedSheet();
+  here.access.list = false;
+  const { service, opened } = await here.visit();
+  const name = workbookMirrorName(BOB.webId, opened.container, opened.snapshot.id as string);
+  const mirror = await openLocalMirror(name, new Doc());
+  await mirror.set("confirmed", new Uint8Array([255]).buffer);
+  await mirror.destroy();
+  const viewer = (await service.collaborate?.(
+    opened.container,
+    opened.snapshot,
+    true,
+    true,
+  )) as WorkbookCollaboration;
+  try {
+    expect(viewer.unsent).toBe(true);
+    expect(viewer.recoveredSnapshot?.sheetOrder).toEqual(["data", "other"]);
+  } finally {
+    await viewer.destroy();
+  }
 });
