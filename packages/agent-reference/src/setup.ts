@@ -62,7 +62,12 @@ import {
 import { AWP, PROV, SCHEMA } from "./profile/vocabulary.js";
 import { fsyncDir } from "./store/state.js";
 import { loadRoots, type RootStoreData } from "./trust/roots/entry.js";
-import { decodeLocalStoreUtf8, readLocalStoreFile, readLocalStoreRdf } from "./wire/store-quads.js";
+import {
+  decodeLocalStoreUtf8,
+  LOCAL_TURTLE_QUADS,
+  readLocalStoreFile,
+  readLocalStoreRdf,
+} from "./wire/store-quads.js";
 
 type IntroductionKey = Pick<PinnedKey, "kid" | "alg" | "publicJwk" | "validUntil">;
 
@@ -624,11 +629,14 @@ export async function readRootsFile(dir: string, principal: Iri): Promise<RootSt
 /** Atomically replace the trust roots of an agent. The old trust file is not touched. */
 export async function writeRootsFile(dir: string, data: RootStoreData): Promise<void> {
   const roots = loadRoots(data, data.principal);
-  const text = await serialize([...rootsGraph(roots)], {
+  const quads = [...rootsGraph(roots)];
+  // The reader has limits of its own. Whatever does not pass them must not replace a good file.
+  if (quads.length > LOCAL_TURTLE_QUADS)
+    throw new Error("these trust roots are too many to be read again, so they are not saved");
+  const text = await serialize(quads, {
     format: "text/turtle",
     prefixes: { awp: AWP, schema: SCHEMA },
   });
-  // The reader has limits of its own. Whatever does not pass them must not replace a good file.
   try {
     const saved = decodeLocalStoreUtf8(Buffer.from(text, "utf8"));
     if (canonicalJson(parseRoots(saved)) !== canonicalJson(roots))

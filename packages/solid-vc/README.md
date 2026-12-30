@@ -121,7 +121,8 @@ generic boolean with no explanation. Neither function throws on what a credentia
 - **The owner still lets the key be used.** `resolveWebIdKey` and `createWebIdKeyResolver` refuse a
   key whose `sec:revoked` or `sec:expiration` has been reached, is repeated or is not an
   `xsd:dateTime`, in the key's document or the WebID's. Their `now` option checks as of an earlier
-  moment.
+  moment. `readWebIdKey` keeps the same rules for a caller that brings its own `fetch`. A browser
+  bundle that uses only that function leaves the Node-only guarded fetch out.
 
 A policy IRI alone does not bind mutable policy content. For authorization that depends on policy
 contents, pass `policyContent` when issuing and `presentedResources` when verifying. The digest is

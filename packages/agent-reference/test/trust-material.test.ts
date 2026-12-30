@@ -288,7 +288,7 @@ describe("the trust roots", () => {
       root({ root: `https://register-${n}.example/`, claimTypes }),
     );
     expect(loadRoots(roots(...many), owner).roots).toHaveLength(700);
-    await expect(writeRootsFile(dir, roots(...many))).rejects.toThrow(/could not be read again/);
+    await expect(writeRootsFile(dir, roots(...many))).rejects.toThrow(/too many to be read again/);
     expect(read("trust-roots.ttl")).toBe(kept);
     expect(readdirSync(dir)).toEqual(["trust-roots.ttl"]);
   });
