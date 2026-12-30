@@ -1298,8 +1298,10 @@ async function stored(pod: HostingPod, custom: Partial<EventData> = {}) {
   return { invitationEtag, logEtag: pod.get(pod.paths.log).etag };
 }
 function typeIndex(pod: HostingPod) {
-  const storage = createSolidBackend({ root: storageRoot, fetch: pod.fetch });
-  return createTypeIndex({ storage, features: storage.features, profile: host, fetch: pod.fetch });
+  const fetch: typeof globalThis.fetch = (input, init) =>
+    pod.fetch(input, { ...init, cache: "no-store", redirect: "error" });
+  const storage = createSolidBackend({ root: storageRoot, fetch });
+  return createTypeIndex({ storage, features: storage.features, profile: host, fetch });
 }
 async function registrations(pod: HostingPod) {
   return typeIndex(pod).findRegistrations(entities.Event.typeIri, { sources: ["private"] });
