@@ -9,7 +9,7 @@
  * `bookmark:hasTopic` → free-text tags (one literal per tag). This is exactly
  * the shape the read-only typed-view card already renders
  * (`src/lib/typed-views/bookmark-view.ts`), so CRUD-created bookmarks light up
- * the same card under "My data" and are re-readable by SolidOS's bookmark pane.
+ * the same card under "My data" and use the vocabulary of SolidOS chat.
  *
  * Mirrors `contacts.ts`: a typed `@rdfjs/wrapper` doc, a pure parse/build pair,
  * a `StoreConfig`, and a store factory (house rule: never hand-build quads).
@@ -22,6 +22,8 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
+  TermFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
@@ -37,6 +39,7 @@ export const BOOKMARK_CLASS = `${BOOKMARK}Bookmark`;
 /** Container slug under the pod root. */
 export const BOOKMARKS_SLUG = "bookmarks/";
 
+const SCHEMA = "http://schema.org/";
 const PREFIXES = { bookmark: BOOKMARK, dct: DCT } as const;
 
 /** A bookmark as the UI works with it (plain, serialisable). */
@@ -79,6 +82,14 @@ export class BookmarkDoc extends TermWrapper {
   set description(v: string | undefined) {
     OptionalAs.object(this, `${DCT}description`, v, LiteralFrom.string);
   }
+  terms(predicate: string) {
+    return SetFrom.subjectPredicate(this, predicate, TermAs.term, TermFrom.itself);
+  }
+  tagLabels(): string[] {
+    return [...this.terms(`${BOOKMARK}hasTopic`)]
+      .filter((term) => term.termType === "Literal")
+      .map((term) => term.value);
+  }
   /** `bookmark:hasTopic` — zero or more free-text topic literals (tags). */
   get topics(): Set<string> {
     return SetFrom.subjectPredicate(this, `${BOOKMARK}hasTopic`, LiteralAs.string, LiteralFrom.string);
@@ -116,7 +127,7 @@ export function parseBookmark(
     title: doc.title ?? "",
     url: doc.recalls ?? "",
     description: doc.description,
-    tags: normaliseTags([...doc.topics].sort((a, b) => a.localeCompare(b))),
+    tags: normaliseTags(doc.tagLabels().sort((a, b) => a.localeCompare(b))),
   };
 }
 
@@ -131,6 +142,42 @@ export function buildBookmark(itemUrl: string, bookmark: Bookmark): Store {
   return store;
 }
 
+/** Change only the values shown by this editor. A Suite bookmark can carry both
+ * vocabularies, a maker, other topics and private notes in the same document. */
+const editBookmark: NonNullable<StoreConfig<Bookmark>["edit"]> = (url, next, dataset, current) => {
+  const doc = new BookmarkDoc(`${url}#it`, dataset, DataFactory);
+  const suite = doc.types.has("https://jeswr.org/ns/bookmark#Bookmark") ||
+    doc.types.has("https://w3id.org/jeswr/bookmark#Bookmark");
+  for (const field of ["title", "description"] as const) {
+    if (current[field] === next[field]) continue;
+    const terms = doc.terms(`${DCT}${field}`);
+    const old = [...terms].find((term) => term.termType === "Literal" && term.value === current[field]);
+    if (old) terms.delete(old);
+    const value = next[field];
+    const language = old?.termType === "Literal" ? old.language : undefined;
+    if (value) terms.add(DataFactory.literal(value, language || undefined));
+  }
+  if (current.url !== next.url) {
+    for (const predicate of [`${BOOKMARK}recalls`, ...(suite ? [`${SCHEMA}url`] : [])]) {
+      const terms = doc.terms(predicate);
+      if (terms.size > 1) throw new Error("This bookmark has more than one address.");
+      terms.clear();
+      if (next.url) terms.add(DataFactory.namedNode(next.url));
+    }
+  }
+  const tags = normaliseTags(next.tags);
+  for (const predicate of [`${BOOKMARK}hasTopic`, ...(suite ? [`${SCHEMA}keywords`] : [])]) {
+    const terms = doc.terms(predicate);
+    for (const term of [...terms]) {
+      if (term.termType === "Literal" && current.tags.includes(term.value) && !tags.includes(term.value))
+        terms.delete(term);
+    }
+    for (const tag of tags) {
+      if (!current.tags.includes(tag)) terms.add(DataFactory.literal(tag));
+    }
+  }
+};
+
 /** The store config — wires the typed parse/build into the shared CRUD. */
 export const BOOKMARKS_CONFIG: StoreConfig<Bookmark> = {
   containerSlug: BOOKMARKS_SLUG,
@@ -138,6 +185,7 @@ export const BOOKMARKS_CONFIG: StoreConfig<Bookmark> = {
   prefixes: PREFIXES,
   parse: parseBookmark,
   build: buildBookmark,
+  edit: editBookmark,
 };
 
 /** Build a Bookmarks store bound to the active pod + WebID. */
