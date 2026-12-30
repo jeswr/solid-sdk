@@ -748,3 +748,59 @@ it("follows the public file without attaching this account's waiting edits", asy
     pendingSaves.drop(book.container, reader.webId);
   }
 });
+
+it("rechecks access against the active workbook and follows its shared title", async () => {
+  const { book, options } = await setup();
+  const reader = createWorkbookService({ ...options, podRoot: "https://pod.example/reader/" });
+  context.service = reader;
+  const held = pendingSaves.acquire(reader, { ...book, account: true });
+  held.schedule(() => snapshot("Local value"));
+  const latest = {
+    ...book,
+    account: true as const,
+    readOnly: true,
+    metadata: { ...book.metadata, title: "Shared name" },
+  };
+  const open = vi.spyOn(reader, "openShared").mockResolvedValue(latest);
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(state.metadata?.title).toBe("Shared name");
+    });
+    expect(state.workbook?.metadata.title).toBe("Hook");
+    expect(state.privateVersions).toHaveLength(1);
+    open.mockResolvedValue({ ...latest, readOnly: false });
+    await act(async () => expect(await state.checkAccess()).toBe(true));
+    expect(state.readOnly).toBe(true);
+    expect(state.sharedView?.readOnly).toBe(false);
+    const finish = state.discardAfterCopy();
+    await act(async () => {
+      expect(finish()).toBe(true);
+      expect(await state.checkAccess()).toBe(true);
+    });
+    expect(state.readOnly).toBe(false);
+    expect(state.sharedView).toBeUndefined();
+    expect(state.status).toBe("saved");
+    await expect(state.checkAccess()).resolves.toBe(false);
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(book.container, reader.webId);
+  }
+});
+
+it("ignores a delayed access check after leaving a reader", async () => {
+  const { book, options } = await setup();
+  const reader = createWorkbookService({ ...options, podRoot: "https://pod.example/reader/" });
+  context.service = reader;
+  const latest = { ...book, account: true as const, readOnly: true };
+  const open = vi.spyOn(reader, "openShared").mockResolvedValue(latest);
+  const editor = await mount(h(Editor, { container: book.container }));
+  const slow = Promise.withResolvers<OpenedWorkbook>();
+  open.mockReturnValueOnce(slow.promise);
+  const checking = state.checkAccess();
+  await editor.unmount();
+  slow.resolve({ ...latest, readOnly: false });
+  await expect(checking).resolves.toBe(false);
+  await expect(state.checkAccess()).resolves.toBe(false);
+});

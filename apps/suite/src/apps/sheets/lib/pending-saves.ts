@@ -452,6 +452,15 @@ export function createPendingSaves() {
       discard() {
         snapshotCurrent = false;
         keptVersion = undefined;
+        if (opened.readOnly && opened.account) {
+          // Once the copy is safe the grid still belongs to a reader. Even
+          // a remount before the next access check must open the shared file.
+          opened = { ...(viewing ?? opened), readOnly: true, account: true };
+          viewing = undefined;
+          local = opened.snapshot;
+          read = () => local;
+          title = storedTitle = opened.metadata.title;
+        }
         queue.reset();
         releaseIdle();
       },

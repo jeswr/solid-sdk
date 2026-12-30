@@ -390,6 +390,8 @@ const fakeMount: MountEngine = async (_host, options) => {
     dispose: vi.fn(),
     exportCsv: () => "",
     activeSheet: () => ({ id: "data", name: "Data" }),
+    selectedCell: () => ({ sheetId: "data", cell: "C5" }),
+    selectCell: vi.fn(),
     importCsv: () => ({ status: "imported" }),
   };
   return Object.assign(engine, {
@@ -1131,6 +1133,7 @@ it.each([
     expect(copy.container.startsWith(BOB.storageUrl)).toBe(true);
     expect(JSON.stringify(copy.snapshot)).toContain("Bob's last words");
     const editorLog = mocks.mount.mock.calls[mounts]?.[1].collaboration as WorkbookCollaboration;
+    expect((await grid(mounts)).selectCell).toHaveBeenCalledWith({ sheetId: "data", cell: "C5" });
     expect(editorLog.readOnly).toBe(false);
     expect(editorLog.unsent).toBe(false);
     expect(shown(editorLog)).not.toContain("Bob's last words");

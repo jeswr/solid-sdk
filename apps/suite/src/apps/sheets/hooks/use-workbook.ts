@@ -182,12 +182,13 @@ export function useWorkbook(container: string) {
   };
   const { grantShared } = service;
   const version = writer.current?.keptVersion;
+  const sharedView = !own && !stranded ? writer.current?.sharedView : undefined;
   return {
     workbook,
     readOnly: workbook?.readOnly === true,
     /** When the copy on screen was stored, while the pod's workbook can't be reached. */
     offlineCopy,
-    metadata: workbook?.metadata,
+    metadata: (sharedView ?? workbook)?.metadata,
     version: workbook?.version,
     error,
     status,
@@ -223,6 +224,19 @@ export function useWorkbook(container: string) {
       };
     },
     retryOpen: () => setAttempt((value) => value + 1),
+    /** Keep the panels mounted while a reader asks about a new grant. */
+    async checkAccess() {
+      const entry = writer.current;
+      if (!entry?.workbook.readOnly) return false;
+      const latest = await open();
+      if (entry !== writer.current || !entry.workbook.readOnly || !latest.account) return false;
+      if (entry.dirty) entry.setReadOnly(true, latest);
+      else {
+        entry.reset(latest);
+        entry.setOnline(navigator.onLine);
+      }
+      return true;
+    },
     /** Whether the workbook belongs to someone else. */
     shared: !own,
     /** Editing was possible on this visit and no longer is; unsaved edits are kept on screen. */
@@ -231,7 +245,9 @@ export function useWorkbook(container: string) {
     isUnsaved: () => writer.current?.dirty === true,
     /** The edits on screen can't be saved here any more, and the edit log would undo them. */
     stranded,
-    sharedView: !own && !stranded ? writer.current?.sharedView : undefined,
+    sharedView,
+    copiedVersion: (key: string) =>
+      setVersions((items) => items.filter((version) => version.key !== key)),
     privateVersions: version
       ? [version, ...versions.filter((saved) => saved.key !== version.key)]
       : versions,

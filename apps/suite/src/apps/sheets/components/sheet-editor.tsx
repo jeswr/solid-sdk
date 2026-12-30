@@ -64,6 +64,7 @@ import { answerSource } from "../lib/answer-source";
 import type { SaveStatus } from "../lib/autosave";
 import { copiedVersion, type PrivateVersion } from "../lib/collaboration/device-copies";
 import type { WorkbookCollaboration } from "../lib/collaboration/persistence";
+import type { CellAnchor } from "../lib/comments/selector";
 import {
   PrivateWorkbookError,
   type SheetEngine,
@@ -462,8 +463,8 @@ function Grid({
       unsubscribeSkipped?.();
       unsubscribeRefused?.();
       if (window.__sheetsEngine === engine) delete window.__sheetsEngine;
-      engineRef.current = null;
       onReady(null);
+      engineRef.current = null;
       engine?.dispose();
       void collaboration?.destroy().catch(() => {});
     };
@@ -549,10 +550,31 @@ export function SheetEditor({ container }: { container: string }) {
   const [chartEngine, setChartEngine] = useState<SheetEngine | null>(null);
   const [collaboration, setCollaboration] = useState<WorkbookCollaboration>();
   const presence = collaboration?.presenceLog;
-  const onReady = useCallback((ready: SheetEngine | null, log?: WorkbookCollaboration) => {
-    setChartEngine(ready);
-    setCollaboration(log);
-  }, []);
+  const mountedId = useRef<string | undefined>(undefined);
+  const place = useRef<
+    | { service: typeof service; container: string; id: string | undefined; cell: CellAnchor }
+    | undefined
+  >(undefined);
+  const onReady = useCallback(
+    (ready: SheetEngine | null, log?: WorkbookCollaboration) => {
+      if (!ready) {
+        const cell = engine.current?.selectedCell?.();
+        if (cell) place.current = { service, container, id: mountedId.current, cell };
+      } else {
+        const last = place.current;
+        if (
+          last?.service === service &&
+          last.container === container &&
+          last.id === mountedId.current
+        )
+          ready.selectCell?.(last.cell);
+        place.current = undefined;
+      }
+      setChartEngine(ready);
+      setCollaboration(log);
+    },
+    [service, container],
+  );
   const [answers, setAnswers] =
     useState<
       Pick<ComponentProps<typeof FormAnswersDialog>, "session" | "engine" | "initialFile">
@@ -586,7 +608,6 @@ export function SheetEditor({ container }: { container: string }) {
   const [busy, setBusy] = useState(false);
   const [returnConflictFocus, setReturnConflictFocus] = useState(false);
   const [grid, setGrid] = useState<{ container: string; revision: number }>();
-  const mountedId = useRef<string | undefined>(undefined);
   const mountedLog = useRef(false);
   const [storedId, setStoredId] = useState<string>();
   // Edits from an earlier visit are on screen, and this workbook no longer takes them.
@@ -914,6 +935,10 @@ export function SheetEditor({ container }: { container: string }) {
         </SheetsLoadError>
       </AppFrame>
     );
+  const checkAccess = async () => {
+    if (await state.checkAccess())
+      setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
+  };
   const saveCopy = (name: string, leaving = false, resume = false, version?: PrivateVersion) =>
     action(async () => {
       if (!engine.current) return;
@@ -929,9 +954,9 @@ export function SheetEditor({ container }: { container: string }) {
           : undefined;
       const copy = await copying;
       if (held && account)
-        await copiedVersion(account, container, held).catch(() =>
-          toast.info("Copy saved. The original version is still on this device."),
-        );
+        await copiedVersion(account, container, held)
+          .then(() => state.copiedVersion(held.key))
+          .catch(() => toast.info("Copy saved. The original version is still on this device."));
       const cleared = await release;
       if (engine.current !== current) return;
       if (cleared === false) {
@@ -946,7 +971,7 @@ export function SheetEditor({ container }: { container: string }) {
       }
       if (resume) {
         toast.success(`Saved as ${name} in your spreadsheets.`);
-        state.retryOpen();
+        await checkAccess();
       } else router.push(workbookHref(copy.container));
     });
   const locked = state.readOnly || commentsLoading;
@@ -1326,7 +1351,7 @@ export function SheetEditor({ container }: { container: string }) {
                   disabled={offline || busy || !chartEngine}
                   onClick={() => {
                     if (resumeAfterCopy) void saveCopy(`${title} (my copy)`, true, true);
-                    else state.retryOpen();
+                    else void action(checkAccess);
                   }}
                 >
                   {resumeAfterCopy ? "Keep a copy and edit here" : "Check access"}
@@ -1518,7 +1543,7 @@ export function SheetEditor({ container }: { container: string }) {
                 <ChartWorkspace
                   key={chartRevision}
                   engine={chartEngine}
-                  snapshot={state.workbook.snapshot}
+                  snapshot={(state.sharedView ?? state.workbook).snapshot}
                   readOnly={locked || viewingHistory}
                   open={panel === "charts"}
                   onClose={() => {
