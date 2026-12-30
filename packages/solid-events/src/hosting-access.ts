@@ -847,16 +847,21 @@ export function createHostingAccess(
     if (!proof) return;
     if (!proof.sealed && !proof.securing) {
       await assignmentPolicy(proof, guard);
-      return;
+      return proof.policyEtag;
     }
     // A previous attempt already narrowed the policy. A mark by itself proves
     // nothing. Verify before proceeding even if that attempt lost its response.
     await privateAssignment(view, proof);
   }
-  async function clearAndSeal(url: string, guard: HostingGuard) {
+  async function clearAndSeal(
+    url: string,
+    guard: HostingGuard,
+    replaced: readonly (string | null)[],
+  ) {
     const { view, proof } = await closing(url);
     if (!proof) return;
     await privateAssignment(view, proof);
+    requireAccess(!replaced.includes(proof.policyEtag), "The old policy version is still live");
     if (proof.sealed) return;
     requireAccess(proof.securing);
     const previous = ownFile(proof);
@@ -878,18 +883,25 @@ export function createHostingAccess(
       ifMatch: previous.policyEtag,
     };
     await sealAccess(url, { ...roleOptions(cleared.model), fetch: conditional(io, effect, guard) });
+    return previous.policyEtag;
+  }
+  async function confirmFile(
+    url: string,
+    pending: readonly HostingWrite[],
+    replaced: readonly (string | null)[] = [],
+  ) {
+    const { view, proof } = await closing(url);
+    confirmClosed(pending, url, view.model, proof);
+    if (proof) {
+      requireAccess(!replaced.includes(proof.policyEtag), "The old policy version is still live");
+      await privateAssignment(view, proof);
+      await emptyFile(io, proof);
+    }
   }
   async function checkRetired(id: string, pending: readonly HostingWrite[] = []) {
     const { brief, request } = paths.assignment(id);
     const saved = pending.map((entry) => ({ ...entry }));
-    for (const url of [brief, request]) {
-      const { view, proof } = await closing(url);
-      confirmClosed(saved, url, view.model, proof);
-      if (proof) {
-        await privateAssignment(view, proof);
-        await emptyFile(io, proof);
-      }
-    }
+    for (const url of [brief, request]) await confirmFile(url, saved);
   }
   async function retireAssignment(
     id: string,
@@ -901,25 +913,38 @@ export function createHostingAccess(
     const saved = pending.map((entry) => ({ ...entry }));
     // Try both withdrawals before reading back content. Failure on one file
     // must neither leave the other untouched nor be reported as success.
-    const failures: unknown[] = [];
-    const narrowed: string[] = [];
+    const failures = new Map<string, unknown>();
+    const narrowed = new Map<string, (string | null)[]>();
     for (const url of [brief, request]) {
       try {
-        await revoke(url, guard);
-        narrowed.push(url);
+        const replaced = await revoke(url, guard);
+        narrowed.set(url, replaced === undefined ? [] : [replaced]);
       } catch (cause) {
-        failures.push(cause);
+        failures.set(url, cause);
       }
     }
-    for (const url of narrowed) {
+    for (const [url, versions] of narrowed) {
       try {
-        await clearAndSeal(url, guard);
+        const replaced = await clearAndSeal(url, guard, versions);
+        if (replaced !== undefined) versions.push(replaced);
       } catch (cause) {
-        failures.push(cause);
+        failures.set(url, cause);
       }
     }
-    if (failures.length) throw new AggregateError(failures, "Finish removal");
-    await checkRetired(id, saved);
+    for (const [url, versions] of narrowed) {
+      if (failures.has(url)) continue;
+      try {
+        await confirmFile(url, saved, versions);
+      } catch (cause) {
+        failures.set(url, cause);
+      }
+    }
+    if (failures.size) {
+      const remaining = [...failures.keys()].map((url) =>
+        url === brief ? "briefing access" : "request access",
+      );
+      throw new AggregateError(failures.values(), `Finish removal of ${remaining.join(" and ")}`);
+    }
   }
 
   const unavailable = async (): Promise<never> => {
