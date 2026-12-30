@@ -1,0 +1,354 @@
+// AUTHORED-BY Claude Opus 5.6
+import { parseRdfSync } from "@jeswr/fetch-rdf";
+import { describe, expect, it } from "vitest";
+import { openContext } from "../../src/context.ts";
+import type { Context } from "../../src/model.ts";
+import { FORMAL } from "../../src/names.ts";
+import part from "../../src/parts/figures.ts";
+import { inspect } from "../../src/run.ts";
+
+const FLOW = `${FORMAL}/figures/mortgage-flow.ttl`;
+const APPLICATION = `${FORMAL}/figures/mortgage-application.ttl`;
+const ACCEPTANCE = `${FORMAL}/figures/mortgage-acceptance.ttl`;
+const APPROVAL = `${FORMAL}/figures/approval.ttl`;
+
+/** Without the graphs, which are parsed when they are first read. */
+const pick = ({ read, list, exists }: Context) => ({ read, list, exists });
+
+/** What the part says after one change to one file, which has to be possible exactly once. */
+async function faultsWith(path: string, before: string, now: string) {
+  const source = openContext().read(path);
+  expect(source.split(before)).toHaveLength(2);
+  const changed = openContext(undefined, { [path]: source.replace(before, () => now) });
+  // The figures need these two folders. Parsing every graph for each test would take a minute.
+  const data = parseRdfSync("");
+  for (const file of changed.list(`${FORMAL}/{flows,figures}/*.ttl`))
+    data.addQuads([...parseRdfSync(changed.read(file))]);
+  return (await inspect([part], { ...pick(changed), data, shapes: data })).findings;
+}
+
+const part_ = (name: string, rest = "") =>
+  `[ a ans:StepPart ; ans:messagePart part:${name}${rest} ]`;
+
+describe("a flow is refused", () => {
+  it.each<[string, string, string, string, string]>([
+    [
+      "when a required part is missing",
+      `        ${part_("terms", " ; ans:drawnFrom :mandate")},\n`,
+      "",
+      'lacks the part "Terms"',
+      "invoke",
+    ],
+    [
+      "when a part does not belong to the kind",
+      `${part_("content")},\n        ${part_("evidence", " ; ans:carries :balance")}`,
+      `${part_("content")},\n        ${part_("carriage")}, ${part_("evidence", " ; ans:carries :balance")}`,
+      'has the part "Carriage"',
+      "invoke",
+    ],
+    [
+      "when a document travels in the wrong part",
+      "part:evidence ; ans:carries :balance",
+      "part:authority ; ans:carries :balance",
+      'carries "Balance statement" in the part "Authority"',
+      "CORE-M-6",
+    ],
+    [
+      "when a message is signed with a key of someone else",
+      "ans:kind kind:invoke ;\n    ans:signingKey :agents-key",
+      "ans:kind kind:invoke ;\n    ans:signingKey :lenders-key",
+      "is signed with a key that is not one of Sam's agent",
+      "CORE-M-1",
+    ],
+    [
+      "when a document is signed with a key of someone else",
+      "ans:issuer :bank ; ans:signingKey :banks-key",
+      "ans:issuer :bank ; ans:signingKey :agents-key",
+      "is signed with a key that is not one of Chase",
+      "CORE-D-2",
+    ],
+    [
+      "when the issuer may not sign that kind of document",
+      "ans:issuer :bank ; ans:signingKey :banks-key",
+      "ans:issuer :sam ; ans:signingKey :sams-key",
+      "is signed by Sam, who is no source",
+      "CORE-M-6",
+    ],
+    [
+      "when the issuer takes no part in the flow",
+      "ans:issuer :bank ; ans:signingKey :banks-key",
+      "ans:issuer :somebody ; ans:signingKey :banks-key",
+      "comes from someone who is not in the flow",
+      "CORE-M-6",
+    ],
+    [
+      "when a document has no known type",
+      "ans:documentType ans:Statement",
+      "ans:documentType ans:Rumor",
+      'The document "Balance statement" has no known type',
+      "",
+    ],
+    [
+      "when a document names something that is not there",
+      "ans:refersTo :sam ",
+      "ans:refersTo :nobody ",
+      "names nobody, which is not in the flow",
+      "",
+    ],
+    [
+      "when a mandate is from someone the agent does not act for",
+      "ans:namesAgent :sams-agent ;",
+      "ans:namesAgent :lenders-agent ;",
+      "for whom Rocket Mortgage's agent does not act",
+      "AU-2",
+    ],
+    [
+      "when a mandate names no agent",
+      "ans:namesAgent :sams-agent ;",
+      "",
+      "does not name one agent",
+      "AU-3",
+    ],
+    [
+      "when a mandate names no key under the published rule",
+      "    ans:assumesProposal <https://answerableagents.org/ns/proposal/mandate-names-agent> ;\n",
+      "",
+      "does not name the key of the agent",
+      "AU-3",
+    ],
+    [
+      "when a mandate names a key under the proposed rule",
+      "ans:namesAgent :sams-agent ;",
+      "ans:namesAgent :sams-agent ; ans:namesKey :agents-key ;",
+      "names a key, although",
+      "",
+    ],
+    [
+      "when an approval names two actions",
+      "ans:namesAction :accept ;",
+      "ans:namesAction :accept, :apply ;",
+      "names 2 actions",
+      "CORE-E-7",
+    ],
+    [
+      "when an approval is for another action than was asked",
+      "ans:namesAction :accept ;",
+      "ans:namesAction :apply ;",
+      "is for another action than the one that was asked about",
+      "CORE-E-7",
+    ],
+    [
+      "when the approver said no",
+      "ans:approved true",
+      "ans:approved false",
+      "in no step in which the approver says yes",
+      "CORE-E-7",
+    ],
+    [
+      "when nobody asked for the approval",
+      ":ask-sam :sam-approves",
+      ":sam-approves",
+      "answers no request for this action",
+      "CORE-E-14",
+    ],
+    [
+      "when the approval comes after the action",
+      ":ask-sam :sam-approves :accept",
+      ":accept :ask-sam :sam-approves",
+      "comes before its approval",
+      "CORE-E-7",
+    ],
+    [
+      "when a message answers one that comes later",
+      ":apply :look-up-bank :check-bank-key :offer :ask-sam :sam-approves :accept",
+      ":apply :look-up-bank :check-bank-key :ask-sam :sam-approves :accept :offer",
+      "answers a message that was not sent before it",
+      "CORE-M-11",
+    ],
+    [
+      "when the proof of a message does not cover its offer",
+      "ans:issuer :lenders-agent ; ans:signingKey :lenders-key",
+      "ans:issuer :sams-agent ; ans:signingKey :agents-key",
+      "that its own proof does not cover",
+      "CM-2",
+    ],
+    [
+      "when the kind of a message is unknown",
+      "ans:kind kind:invoke",
+      "ans:kind kind:shout",
+      "has no known kind of message",
+      "CORE-M-7",
+    ],
+    [
+      "when a message has no recipient in the flow",
+      "ans:recipient :lenders-agent ; ans:kind kind:invoke",
+      "ans:recipient :nobody ; ans:kind kind:invoke",
+      "is addressed to someone who is not in the flow",
+      "CORE-M-2",
+    ],
+    [
+      "when a message goes to its own sender",
+      "ans:recipient :lenders-agent ; ans:kind kind:invoke",
+      "ans:recipient :sams-agent ; ans:kind kind:invoke",
+      "is sent to its own sender",
+      "CORE-M-2",
+    ],
+  ])("%s", async (_, before, now, what, clause) => {
+    const findings = await faultsWith(FLOW, before, now);
+    const found = findings.filter((finding) => finding.what.includes(what));
+    expect(found.map((finding) => finding.where)).toContain(
+      "https://answerableagents.org/ns/flow/mortgage",
+    );
+    // The figures of that flow are refused with it.
+    expect(found.map((finding) => finding.where)).toContain(
+      "https://answerableagents.org/ns/figure/mortgage-application",
+    );
+    if (/^[A-Z]/.test(clause)) expect(found[0]?.what).toContain(clause);
+  });
+
+  it("when its published mandate is bound to a key of another agent", async () => {
+    const path = `${FORMAL}/flows/approval-of-one-action.ttl`;
+    const findings = await faultsWith(path, "ans:namesKey :agent-key", "ans:namesKey :team-key");
+    expect(findings.map((finding) => finding.what).join()).toContain(
+      "names a key that is not one of The operations team's agent (AU-3)",
+    );
+  });
+});
+
+describe("a figure is refused", () => {
+  it.each<[string, string, string, string, string]>([
+    [
+      "when it shows something that is not in the flow",
+      APPLICATION,
+      "ans:depictionOf m:fibo",
+      "ans:depictionOf m:dictionary",
+      "shows dictionary, which is not in the flow",
+    ],
+    [
+      "when it shows a thing twice",
+      APPLICATION,
+      "ans:depictionOf m:fibo",
+      "ans:depictionOf m:bank",
+      "shows bank twice",
+    ],
+    [
+      "when it has words for an arrow that the flow does not support",
+      APPLICATION,
+      "ans:arrowFrom m:sam ; ans:arrowTo m:sams-key",
+      "ans:arrowFrom m:bank ; ans:arrowTo m:sams-key",
+      "and the flow states no such thing",
+    ],
+    [
+      "when it leaves out a statement that the flow does not make",
+      APPLICATION,
+      "ans:arrowFrom m:balance ; ans:arrowTo m:sam ",
+      "ans:arrowFrom m:balance ; ans:arrowTo m:lender ",
+      "and the flow states no such thing",
+    ],
+    [
+      "when it hides a part of the message",
+      APPLICATION,
+      `[ ans:messagePart part:terms ; ans:words "For this mortgage only" ],`,
+      "",
+      'leaves out the part "Terms"',
+    ],
+    [
+      "when it shows a part that the message lacks",
+      ACCEPTANCE,
+      "None: no new claim of fact",
+      "Chase's statement",
+      'shows a part "Evidence" that the message lacks',
+    ],
+    [
+      "when it gives two signers one color",
+      APPLICATION,
+      `ans:color "magenta"`,
+      `ans:color "blue"`,
+      "both sign and have one color",
+    ],
+    [
+      "when it prints an identifier that is not the entity's",
+      APPLICATION,
+      "LEI 7H6GLXDRUGQFU57RNE97",
+      "LEI 7H6GLXDRUGQFU57RNE98",
+      "which is none of the identifiers in the flow (ID-1)",
+    ],
+    [
+      "when it names an icon that does not exist",
+      APPLICATION,
+      `ans:icon "globe"`,
+      `ans:icon "planet"`,
+      'the icon "planet"',
+    ],
+    [
+      "when it names a color that does not exist",
+      APPLICATION,
+      `ans:color "magenta"`,
+      `ans:color "pink"`,
+      'the color "pink"',
+    ],
+    [
+      "when it gives no reason for an arrow outside the specifications",
+      ACCEPTANCE,
+      `rdfs:comment "The commitments`,
+      `rdfs:seeAlso "The commitments`,
+      "without two ends and a reason",
+    ],
+    [
+      "when it draws no message of its flow",
+      APPLICATION,
+      "ans:drawsMessage m:apply",
+      "ans:drawsMessage m:look-up-bank",
+      "is not a message of its flow",
+    ],
+    [
+      "when its flow does not exist",
+      APPROVAL,
+      "ns/flow/approval-of-one-action> ;",
+      "ns/flow/other> ;",
+      "draws a flow that no graph describes",
+    ],
+    [
+      "when two things touch",
+      APPLICATION,
+      "m:lender ; ans:atX 452",
+      "m:lender ; ans:atX 300",
+      '"NMLS" touch',
+    ],
+    [
+      "when a text does not fit its box",
+      APPLICATION,
+      "Apply to borrow $380,000",
+      "Apply to borrow $380,000 for a house",
+      "is wider than its box",
+    ],
+    [
+      "when something stands outside the canvas",
+      APPLICATION,
+      "m:bank ; ans:atX 694",
+      "m:bank ; ans:atX 780",
+      "partly outside the canvas",
+    ],
+  ])("%s", async (_, path, before, now, what) => {
+    const findings = await faultsWith(path, before, now);
+    expect(findings.map((finding) => finding.what).join("\n")).toContain(what);
+  });
+
+  it("when a document has no signer in the figure", async () => {
+    const source = openContext().read(APPLICATION);
+    const issuer = source.split("\n").find((line) => line.includes("m:lei-issuer ;")) as string;
+    const findings = await faultsWith(APPLICATION, issuer, "");
+    expect(findings.map((finding) => finding.what)).toContain(
+      'it shows "vLEI credential" and not who signed it (CORE-M-6)',
+    );
+  });
+
+  it("when a sequence leaves out someone who acts", async () => {
+    const source = openContext().read(APPROVAL);
+    const agent = source.split("\n").find((line) => line.includes("flow:agent ;")) as string;
+    const findings = await faultsWith(APPROVAL, agent, "");
+    expect(findings.map((finding) => finding.what).join()).toContain(
+      "leaves out The operations team's agent, who takes part in a step (CORE-M-10)",
+    );
+  });
+});

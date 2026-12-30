@@ -332,6 +332,8 @@ function messageScene(
   for (const id of things(flow))
     if (!shown.has(id) && !flow.steps.some((one) => one.id === id))
       omitted.push(`${words.get(id)}`);
+  // Finding the way for the arrows takes most of the time, and a faulty figure isn't published.
+  if (faults.length) return undefined;
   const layout = layoutScene(nodes, arrows, figure.height);
   return { layout: { ...layout, width: 800 }, said, omitted, optional };
 }
