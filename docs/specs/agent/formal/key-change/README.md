@@ -1,7 +1,7 @@
 <!-- AUTHORED-BY Claude Opus 5.6 -->
 # Proposal: a mandate names the agent, not its key
 
-30 December 2026, second version. **A proposal that waits for the maintainer. No published text
+30 December 2026, third version. **A proposal that waits for the maintainer. No published text
 requires it.** The changed wording is in a pull request of its own.
 
 ## The problem
@@ -23,9 +23,11 @@ sender of the message is the agent that the mandate names. All other checks stay
 ## What each rule gives
 
 The table is generated from [`cases.ttl`](cases.ttl), for actions with lasting effect. The tool works
-out every result from the facts of the case, and checks that the evidence may be used at that time.
-Only the binding to the agent, the dates and the withdrawal are compared. Every other check is taken
-to pass.
+out every result from the facts of the case. It checks the order of the stated times, the stated time
+until which the answer about keys may be used, and that the status answer was made for this decision.
+That the evidence is authentic, that the status answer has not expired, that the time of reuse is
+within its limit, and that the receiver knows of nothing newer are assumptions of each case. Only the
+binding to the agent, the dates and the withdrawal are compared. Every other check is taken to pass.
 
 The last column names a theorem in [`KeyChange.lean`](../lean/Answerable/KeyChange.lean) about the
 same situation. The theorems hold for the model that the file describes, with signatures assumed to
@@ -37,7 +39,7 @@ work. They say nothing about running code, and give no reason codes.
 | 1 | The agent sends a message signed with its old key. | Accepted | Accepted | `change_witness` |
 | 2 | The agent sends a message signed with its new key, under the same mandate. | Refused: `representation-invalid` | Accepted | `change_witness` |
 | 3 | A message signed with the old key arrives after the change, at a receiver that knows of the change. | Refused: `unknown-key` | Refused: `unknown-key` | `late_old_key_refused` |
-| 4 | The agent sends a new message with the same request, signed with its new key. | Refused: `representation-invalid` | Accepted | `late_witness` |
+| 4 | The agent asks for the same thing in a new message, with a new message identifier, signed with its new key. Any approval that this message needs is there. | Refused: `representation-invalid` | Accepted | `late_witness` |
 | 5 | A message arrives before the change and is held for a person. It is taken up again after the change, while its own time window is open and the mandate is in force. | Accepted | Accepted | `late_witness` |
 | 6 | The same, but the mandate was withdrawn while the message was held. | Refused: `mandate-withdrawn` | Refused: `mandate-withdrawn` | `late_witness` |
 | 7 | Another agent shows a copy of the mandate under its own name. | Refused: `representation-invalid` | Refused: `representation-invalid` | `copied_witness` |
@@ -45,13 +47,13 @@ work. They say nothing about running code, and give no reason codes.
 | 9 | An intruder shows a copy, and the identity source told the receiver that the intruder's key is the agent's. | Refused: `representation-invalid` | **Accepted, and is not the agent** | `wrong_key_lets_another_in` |
 | 10 | Somebody else can also use the agent's new key, which is rightly the agent's. | Refused: `representation-invalid` | **Accepted, and is not the agent** | `shared_key_lets_another_in` |
 | 11 | A thief uses the agent's key, and nobody has noticed. | **Accepted, and is not the agent** | **Accepted, and is not the agent** | `stolen_key_works_at_first` |
-| 12 | The same, after the principal withdrew the mandate. | Refused: `mandate-withdrawn` | Refused: `mandate-withdrawn` | `new_mandate_too_early` |
+| 12 | The same, after the principal withdrew the mandate. | Refused: `mandate-withdrawn` | Refused: `mandate-withdrawn` | `new_mandate_for_old_name` |
 | 13 | A message signed by the thief arrived before the receiver blocked the key, and is decided after. | Refused: `unknown-key` | Refused: `unknown-key` | `blocked_key_refused` |
 | 14 | The key was ended and the mandate was not withdrawn. The thief writes to a receiver that may still use an answer from before. | **Accepted, and is not the agent** | **Accepted, and is not the agent** | `how_soon_example` |
-| 15 | The same, at a receiver that has asked again since. | Refused: `unknown-key` | Refused: `unknown-key` | `how_soon_example` |
-| 16 | The first mandate was withdrawn, and a second one was signed at once. The thief shows it to a receiver that may still use an answer from before. | Refused: `representation-invalid` | **Accepted, and is not the agent** | `new_mandate_too_early` |
-| 17 | The second mandate is made available only after the time of reuse has passed. No receiver may use an answer from before any more. | Refused: `unknown-key` | Refused: `unknown-key` | `after_wait_witness` |
-| 18 | The agent uses its new key under the mandate that was signed after the wait. | Accepted | Accepted | `after_wait_witness` |
+| 15 | The same, at a receiver that has got a newer answer since. | Refused: `unknown-key` | Refused: `unknown-key` | `how_soon_example` |
+| 16 | The first mandate was withdrawn, and a second one names the same identifier. The thief shows it to a receiver that may still use an answer from before. | Refused: `representation-invalid` | **Accepted, and is not the agent** | `new_mandate_for_old_name` |
+| 17 | The second mandate names a new identifier. The thief shows it to the same receiver, under the old identifier. | Refused: `representation-invalid` | Refused: `representation-invalid` | `new_name_witness` |
+| 18 | The agent sends a message under its new identifier, with the mandate that names it. | Accepted | Accepted | `new_name_witness` |
 <!-- /generated:key-change-cases -->
 
 ## What it costs
@@ -67,18 +69,20 @@ can use it. So these can use every mandate that names the agent:
   or its domain name;
 - whoever shares one of its keys (case 10). A signature does not show which of two holders made it.
 
-**After a theft the agent has to wait.** Today a new mandate that names a new key shuts the thief out
-by itself. Under the proposed rule it does not, at a receiver that may still use an older answer about
-keys (case 16). So the new mandate is made available only when the time that the identity profile
-states has passed (case 17). Until then the agent has no mandate, and the principal signs again. An
-ordinary change of key costs neither.
+**After a theft the agent gets a new identifier.** Today a new mandate that names a new key shuts the
+thief out by itself. Under the proposed rule a new mandate for the same identifier does not, at a
+receiver whose older answer still gives the stolen key (case 16). So the new mandate names a new
+identifier. The stolen key is not a key of that identifier, so the thief gains nothing from the new
+mandate, whatever a receiver still believes about the old one (case 17, `new_name_refuses_stolen_key`).
+Nobody has to wait (case 18). The others have to get to know the agent under its new identifier, and
+its open conversations end. An ordinary change of key costs none of this.
 
 | Threat | What changes |
 |---|---|
 | TH-4 | Taking over the agent's identifier also gives the use of its mandates |
 | TH-7 | An older answer about the agent's keys lets an ended key go on using a mandate |
 | TH-11 | Nothing. The sender's key is looked up for integrity already, and the mandate adds no address |
-| TH-38 | An ordinary change of key no longer ends the mandate, so it no longer stops a thief who has the old key by itself. A new mandate has to wait |
+| TH-38 | An ordinary change of key no longer ends the mandate, so it no longer stops a thief who has the old key by itself. A new mandate has to name a new identifier |
 
 ## How a stolen key is stopped
 
@@ -88,12 +92,14 @@ ordinary change of key costs neither.
 | **The key ends in the identity profile** | Whoever may change the agent's keys | As soon as the receiver has learned of it, and at the latest when the time of reuse that the profile states has passed |
 | **The receiver blocks the key** | The receiver's own principal | At once, also for messages that arrived earlier and are not decided |
 
-Withdrawal is the fastest way that reaches every receiver that checks status. The key has to end too,
-because a later mandate would otherwise be open to the thief.
+Somebody who is not told stays exposed: a principal or issuer that does not hear of the theft, and a
+receiver that still holds a usable answer from just before the withdrawal. No way undoes what was done
+before.
 
 ## Who may change the keys
 
-Only whoever controls the identifier, or the register that answers for it. A signature with one of
+Only whoever controls the identifier, the register that answers for it, or a receiver's own principal
+for that receiver. A signature with one of
 the agent's own signing keys is not enough. Otherwise a thief could add a key of their own, and
 ending the stolen one would not help (`stolen_key_brings_in_another`). The draft
 [21 Trust roots](../../21-trust-roots.md) accepts a statement signed with an earlier key as evidence of
@@ -104,23 +110,25 @@ a change (TA-18), so the change of wording corrects it for agents.
 The status key must not be a key of the agent, because the agent could then hide its own withdrawal.
 With keys that change, that has to hold for every key the agent has or has had. Looking only at the
 present ones lets an earlier key through (`status_key_witness`). A receiver can compare only the keys
-it knows of, so the comparison finds a known reuse and no more. The holder of the status key must
-therefore not be able to sign as the agent at all.
+it knows of, so the comparison finds a known reuse and no more. Whoever can
+answer for status must therefore not be able to sign as the agent at all. That includes the mandate's
+own signing key, which can answer too.
 
 ## Where it changes
 
 - **14 Delegated authority:** AU-3, and in `mandate-signed` the opening, a part on the agent and its
-  keys, the rule for later messages and the status key. `mandate-credential` follows it.
+  keys, a part on a stolen key, the rule for later messages and the status key. `mandate-credential` follows it.
 - **12 Identity:** ID-4 says who may change keys and how long an ended key can still be used.
   `pinned-key` answers both for an agent.
 - **21 Trust roots:** TA-18, for an agent.
+- **06 Decision Semantics:** the words "names another key" in CORE-IN-9.
 - **07 Threat model:** TH-4, TH-7, TH-38 and ASM-15. **22:** one more gap of version 0.1.
 - **Versions.** It fits in version 0.2 of `mandate-signed`, `mandate-credential` and `pinned-key`,
   because the registry describes none of them yet. Version 0.1 of each keeps its text. So
   `baseline/0.1`, which selects version 0.1, does not change. A configuration can select the new rule
   only together with an identity profile that answers both questions of ID-4.
-- **Later, in changes of their own:** the engine and its recorded traces, the row on ASI03 in
-  50 Requirements, and the words "names another key" in CORE-IN-9.
+- **Later, in changes of their own:** the engine and its recorded traces, and the row on ASI03 in
+  50 Requirements.
 
 ## Decided by Claude
 
@@ -128,7 +136,8 @@ Each is part of what the maintainer is asked to accept.
 
 - **The mandate states no key for the agent**, instead of allowing an optional one. One checker could
   read an extra key as a limit and another could ignore it.
-- **After a theft, the mandates are withdrawn and new ones wait.** This adds nothing to the status
-  answer. An option for later is a status answer that stops one key and leaves the mandate in force
-  for the others. It would save the wait, and every receiver would have to remember stopped keys.
-- **An identifier is not passed on to another agent** while a mandate that names it can still be used.
+- **After a theft, the mandates are withdrawn and new ones name a new identifier.** The other way was
+  to keep the identifier and wait until the old key can count at no receiver. Nobody can say for every
+  receiver when that is. An option for later is a status answer that stops one key and leaves the
+  mandate in force for the others. Every receiver would then have to remember stopped keys.
+- **An identifier is never passed on to another agent.**
