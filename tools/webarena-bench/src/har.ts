@@ -45,6 +45,8 @@ const isSecretField = (key: string) =>
 type IsSecret = (key: string, value: unknown) => boolean;
 
 function jsonSecrets(value: unknown, isSecret: IsSecret): unknown {
+  if ((typeof value === "string" || typeof value === "number") && isSecret("", String(value)))
+    return redacted;
   if (Array.isArray(value)) return value.map((v) => jsonSecrets(v, isSecret));
   if (value && typeof value === "object")
     return Object.fromEntries(
@@ -56,7 +58,7 @@ function jsonSecrets(value: unknown, isSecret: IsSecret): unknown {
   return value;
 }
 function bodyText(text: string, mime: string, isSecret: IsSecret): string {
-  if (mime.includes("application/json")) {
+  if (/[/+]json\b/i.test(mime)) {
     try {
       return JSON.stringify(jsonSecrets(JSON.parse(text), isSecret));
     } catch {
@@ -80,7 +82,7 @@ function bodyText(text: string, mime: string, isSecret: IsSecret): string {
   return text.replace(/<(?:input|meta)\b[^>]*>/gi, (tag) => {
     const el = parseHtmlTag(tag);
     const name = el ? (htmlAttribute(el, "name") ?? "") : "";
-    const value = el ? htmlAttribute(el, "value") : undefined;
+    const value = el ? htmlAttribute(el, el.name === "meta" ? "content" : "value") : undefined;
     return isSecret(name, value) || (el !== undefined && isHtmlInputType(el, "password"))
       ? tag.replace(
           /\b(value|content)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)/gi,

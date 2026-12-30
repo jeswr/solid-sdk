@@ -49,16 +49,12 @@ function itemIris(input: PlannerInput): Set<string> {
 
 function compact(turtle: string, items: Set<string>): string {
   const clean = mapLiterals(turtle, (value) => plainText(value, items));
-  return (
-    clean
-      .replace(/^@prefix[^\n]*\n/gm, "")
-      .replace(/<([^<>]+)>/g, (_match, iri: string) =>
-        items.has(iri) ? `<${iri}>` : "[IRI omitted]",
-      )
-      // The label of an operation can be the site's own words.
-      .replace(/(\bsab:target "(?:[^"\\]|\\.)*")(?!\^)/g, "$1^^sab:UntrustedText")
-      .trim()
-  );
+  return clean
+    .replace(/^@prefix[^\n]*\n/gm, "")
+    .replace(/<([^<>]+)>/g, (_match, iri: string) =>
+      items.has(iri) ? `<${iri}>` : "[IRI omitted]",
+    )
+    .trim();
 }
 
 /** The actual bytes CLI planners receive: compact RDF, no page markup or endpoint URLs. */

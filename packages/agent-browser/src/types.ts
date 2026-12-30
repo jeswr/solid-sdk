@@ -45,6 +45,8 @@ export interface TaskExecutor extends Executor {
   reject?(id: string): boolean;
   /** Host-side redaction; never sent to the planner. */
   redact?(text: string): string;
+  /** Whether a text holds a registered secret anywhere, also inside a longer word. */
+  holdsSecret?(text: string): boolean;
   /** Rebuild with a learned model while retaining all host executor configuration. */
   withModel?(
     model: SiteModel,

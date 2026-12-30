@@ -5,6 +5,7 @@ import { type CredentialContext, createTaskExecutor } from "../session.js";
 import type { Approver, TaskExecutor, TraceStep } from "../types.js";
 import { BrowserDriver, BrowserDriverError, type BrowserDriverOptions } from "./driver.js";
 import { type LearnFallbackOptions, type LearningResult, learnFallback } from "./learn.js";
+import { asksForMoney } from "./payment.js";
 import { type FallbackHistory, type FallbackPlanner, maskedBrowserAction } from "./planner.js";
 import { fallbackReceipt } from "./receipt.js";
 
@@ -43,8 +44,8 @@ export interface FallbackResult extends LearningResult {
   result: ExecutionResult;
   executor?: TaskExecutor;
   approvals: NonNullable<TraceStep["approvals"]>;
-  /** What an operation learned from a sent write would send, by that write's fingerprint. */
-  learnedFingerprints?: ReadonlyMap<string, string>;
+  /** How an operation would send the same write, by that write's own fingerprint. */
+  otherFingerprints?: ReadonlyMap<string, readonly string[]>;
   refreshError?: string;
 }
 export interface Fallback {
@@ -79,6 +80,23 @@ export function createFallback(options: FallbackOptions): Fallback {
     throw new Error("Invalid fallback step bound.");
   return {
     async run(input) {
+      // The browser makes no payment, so it could never finish this task.
+      if (asksForMoney(input.request.types))
+        return {
+          model: input.model,
+          executor: input.executor,
+          proposed: [],
+          rejected: [],
+          observations: [],
+          approvals: [],
+          result: {
+            status: "no-path",
+            committed: [],
+            observations: [],
+            requests: 0,
+            error: "The fallback browser can't check a price, so it makes no payment.",
+          },
+        };
       const driver = await BrowserDriver.create({
         ...options,
         site: input.model.site,
@@ -223,7 +241,7 @@ export function createFallback(options: FallbackOptions): Fallback {
         result,
         executor,
         approvals: driver.approvals,
-        learnedFingerprints: driver.learnedFingerprints,
+        otherFingerprints: driver.otherFingerprints,
         ...(driver.refreshError ? { refreshError: driver.refreshError } : {}),
       };
     },

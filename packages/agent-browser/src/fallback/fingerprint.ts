@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
 import { type CompiledRequest, compileOperation, requestFingerprint } from "@jeswr/site-executor";
-import { type Operation, SCHEMA } from "@jeswr/site-model";
+import { type CsrfRule, type Operation, SCHEMA } from "@jeswr/site-model";
 import {
   type EndpointCandidate,
   type FormInfo,
@@ -9,30 +9,32 @@ import {
   type RecordedRequest,
   type SessionTokens,
 } from "@jeswr/site-profiler";
+import { decoded } from "./known.js";
 import { buildWireOperation, wireCandidates } from "./wire.js";
 
 export interface WireWrite {
   candidate: EndpointCandidate;
   /** What is sent, without its verified session and CSRF tokens. */
   fingerprint: string;
-  /** What an operation learned from it would send: without a cache-buster, for example. */
-  learned: string;
+  /**
+   * How operations would send the same: one learned from it, without a cache-buster for example,
+   * and each known one that it can be, which has its own names for the places of tokens.
+   */
+  others: string[];
 }
 
 /** Read the request as the executor compiles one, before it adds tokens. Nothing else is left out. */
 function wireFingerprint(
   request: RecordedRequest,
-  candidate: EndpointCandidate,
-  known: readonly Operation[],
+  { urlTemplate, targets }: { urlTemplate: string; targets: readonly CsrfRule["target"][] },
 ): string {
   const url = new URL(request.url);
-  const targets = [...candidate.csrf, ...known.flatMap((op) => op.csrf ?? [])].map((r) => r.target);
-  const template = new URL(candidate.urlTemplate.replace(/\{[?&][^}]*\}/g, "")).pathname;
-  const slots = decodeURIComponent(template).split("/");
+  const template = new URL(urlTemplate.replace(/\{[?&#][^}]*\}/g, ""), url.origin).pathname;
+  const slots = decoded(template).split("/");
   for (const target of targets)
     if (target.kind === "query") {
       const at = slots.indexOf(`{${target.name}}`);
-      if (at < 0) url.searchParams.delete(decodeURIComponent(target.name));
+      if (at < 0) url.searchParams.delete(decoded(target.name));
       else {
         // As the executor names a slot whose token is still to come.
         const path = url.pathname.split("/");
@@ -41,7 +43,7 @@ function wireFingerprint(
       }
     }
   const tokens = new Set(
-    targets.flatMap((t) => (t.kind === "form" ? [t.name, decodeURIComponent(t.name)] : [])),
+    targets.flatMap((t) => (t.kind === "form" ? [t.name, decoded(t.name)] : [])),
   );
   const contentType = request.requestHeaders["content-type"] ?? "";
   let body: CompiledRequest["body"];
@@ -100,7 +102,18 @@ export function browserWrite(
   if (!values) throw new Error("Unsupported browser write.");
   return {
     candidate,
-    fingerprint: wireFingerprint(request, candidate, known),
-    learned: requestFingerprint(compileOperation(operation, values, origin)),
+    fingerprint: wireFingerprint(request, {
+      urlTemplate: candidate.urlTemplate,
+      targets: candidate.csrf.map((rule) => rule.target),
+    }),
+    others: [
+      requestFingerprint(compileOperation(operation, values, origin)),
+      ...known.map((op) =>
+        wireFingerprint(request, {
+          urlTemplate: op.request.urlTemplate,
+          targets: (op.csrf ?? []).map((rule) => rule.target),
+        }),
+      ),
+    ],
   };
 }

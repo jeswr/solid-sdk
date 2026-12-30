@@ -2,6 +2,7 @@
 // The fallback browser can't prove what a payment costs, so it takes none and learns none.
 import { type Operation, SCHEMA } from "@jeswr/site-model";
 import { type EndpointCandidate, heuristicLabeller } from "@jeswr/site-profiler";
+import { decoded } from "./known.js";
 
 const MONEY_ACTION =
   /^(?:Buy|Order|Pay|PreOrder|Donate|Tip|Rent|Trade|MoneyTransfer|Invest)Action$/;
@@ -29,7 +30,7 @@ export async function maybePayment(write: {
   const url = new URL(candidate.samples.at(-1)?.url ?? candidate.urlTemplate);
   return (
     labels.some((label) => PAY_WORDS.test(words(label)) || PRICE.test(label)) ||
-    PAY_WORDS.test(words(decodeURI(url.pathname + url.search))) ||
+    PAY_WORDS.test(words(decoded(url.pathname + url.search))) ||
     names.some((name) => PAY_FIELD.test(words(name)))
   );
 }

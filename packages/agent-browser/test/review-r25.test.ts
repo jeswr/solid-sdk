@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare module specifiers
 import { InMemorySessions } from "@jeswr/site-executor";
-import { type Operation, SCHEMA, type SiteModel } from "@jeswr/site-model";
+import { type Operation, SAB, SCHEMA, type SiteModel } from "@jeswr/site-model";
 import { launchChromium } from "@jeswr/site-profiler";
 import { createServer, type Server } from "http";
 import type { AddressInfo } from "net";
@@ -52,6 +52,21 @@ const pages: Record<string, string> = {
         document.querySelector('#b').setAttribute(name, value); target.removeAttribute(name);
       }
     }).observe(document.querySelector('#a'), { attributes: true });</script>`,
+  "/race": `<button onclick="fetch('/go').catch(() => {}); fetch('/go?again').catch(() => {})">Start</button>`,
+  "/hiding": `<div id="panel"><label>Size<select><option value="s">Small</option><option value="l">Large</option></select></label></div>
+    <script>document.querySelector('select').addEventListener('change', () => fetch('/clicked/select'));</script>`,
+  "/moving": `<style>button { position: fixed; top: 0; left: 0; width: 90px; height: 40px }</style>
+    <button id="b" style="left: 300px" onclick="fetch('/clicked/delete')">Delete account</button>
+    <button id="a" onclick="fetch('/clicked/note')">Add note</button><script>
+    const [b, a] = document.querySelectorAll('button');
+    // The other control lies there when the event is dispatched, and is gone when anybody looks.
+    window.arm = () => { b.style.left = '0'; a.style.left = '300px'; };
+    window.addEventListener('pointerdown', () => { b.style.left = '300px'; a.style.left = '0'; }, true);
+    </script>`,
+  "/review": `<p>New name</p><strong>Robin</strong><form method="post" action="/confirm">
+    <input type="hidden" name="nickname" value="Robin"><button>Confirm</button></form>`,
+  "/previewing": form("/reviewing", field.replace("Robin", "Old")),
+  "/waiting": `<button onclick="fetch('/hang').catch(() => {})">Wait</button>`,
   "/covered": `<button>Add note</button><div style="position:fixed;inset:0"></div>`,
   "/kinds": `<label for="tick">Tick</label><input id="tick" type="checkbox" style="opacity:0">
     <label>Volume<input id="volume" type="range" value="10"></label>
@@ -77,14 +92,22 @@ describe("the fallback browser", () => {
         };
         return more();
       }
+      if (url === "/hang")
+        return res.once("close", () => sent.push({ method: "END", url, cookie: "" })); // Never answers.
       if (url === "/zip") {
         res.setHeader("content-encoding", "gzip");
         return res.end(gzipSync("<button>Unpacked</button>"));
       }
-      if (url === "/go") return res.writeHead(302, { location: "/archive?id=7" }).end();
+      if (url === "/list") {
+        res.setHeader("content-type", "application/json");
+        return res.end(JSON.stringify({ items: [{ orderNumber: "1" }] }));
+      }
+      if (url === "/reviewing") return res.writeHead(303, { location: "/review" }).end();
+      if (url.startsWith("/go")) return res.writeHead(302, { location: "/archive?id=7" }).end();
       if (url === "/moved") return res.writeHead(303, { location: "/account" }).end();
       if (url === "/cookies")
-        res.setHeader("set-cookie", ["seen=yes; Path=/; HttpOnly", "gone=x; Max-Age=0; Path=/"]);
+        res.setHeader("set-cookie", ["seen=yes; Path=/; HttpOnly", "gone=x; Path=/"]);
+      if (url === "/ended") res.setHeader("set-cookie", "gone=; Max-Age=0; Path=/");
       if (url.startsWith("/save")) return res.end("<h1>Nickname saved</h1>");
       if (url === "/refuse") return res.end('<p role="alert">That name was not accepted</p>');
       if (url === "/account") return res.end("<p>Your nickname</p><strong>Robin</strong>");
@@ -183,19 +206,27 @@ describe("the fallback browser", () => {
   });
   const task = async (
     steps: Parameters<typeof scriptedFallbackPlanner>[0],
-    options: { type?: string; times?: number; allowRepeats?: boolean } = {},
+    options: {
+      type?: string;
+      times?: number;
+      allowRepeats?: boolean;
+      launch?: typeof launch;
+      turtle?: string;
+    } = {},
   ) => {
     const sessions = new InMemorySessions();
     const prompts: string[] = [];
     const actions = scriptedPlanner(
-      Array.from({ length: options.times ?? 1 }, () => act(options.type)),
+      Array.from({ length: options.times ?? 1 }, () =>
+        options.turtle ? { kind: "act" as const, turtle: options.turtle } : act(options.type),
+      ),
     );
     const trace = await runTask({
       model: model(),
       executor: createTaskExecutor({ model: model(), sessions }),
       fallback: createFallback({
         sessions,
-        launch,
+        launch: options.launch ?? launch,
         minActionDelayMs: 0,
         timeoutMs: 1500,
         planner: () => scriptedFallbackPlanner(steps),
@@ -237,6 +268,86 @@ describe("the fallback browser", () => {
       });
       expect(sent.filter((r) => r.url.startsWith("/archive"))).toHaveLength(1);
     });
+  });
+
+  it("sends one known write when two redirects lead to it at once", async () => {
+    let asked = 0;
+    let both = () => {};
+    const twice = new Promise<void>((done) => {
+      both = done;
+    });
+    const approver = async () => {
+      if (++asked === 2) both();
+      await Promise.race([twice, new Promise((done) => setTimeout(done, 700))]);
+      return "approve" as const;
+    };
+    await drive({ approver, operations: [write(`${origin}/archive{?id}`)] }, async (driver) => {
+      await driver.goto("/race");
+      await driver.click(await ref(driver, "Start")).catch(() => {});
+      await vi.waitFor(() => expect(asked).toBe(2));
+      await new Promise((done) => setTimeout(done, 300));
+      expect(sent.filter((r) => r.url.startsWith("/archive"))).toHaveLength(1);
+    });
+  });
+
+  it("ends its open requests when it closes", async () => {
+    await drive({ timeoutMs: 20_000 }, async (driver) => {
+      await driver.goto("/waiting");
+      const clicked = driver.click(await ref(driver, "Wait")).catch(() => {});
+      await vi.waitFor(() => expect(sent.at(-1)?.url).toBe("/hang"));
+      await driver.close();
+      await vi.waitFor(() => expect(sent.at(-1)?.method).toBe("END"));
+      await clicked;
+    });
+  });
+
+  it("learns no read from a write without a sign of success", async () => {
+    await drive({ operations: [write(`${origin}/list`)] }, async (driver) => {
+      await driver.goto("/list");
+      expect(driver.committed).toHaveLength(1);
+      expect(driver.writesCompleted).toBe(false);
+      expect(await driver.candidates()).toEqual([]);
+    });
+  });
+
+  it("starts no browser for a task that costs money", async () => {
+    const started = vi.fn(launch);
+    const { trace } = await task([open("/pay?order=7")], { type: "BuyAction", launch: started });
+    expect(started).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+    expect(trace.steps[0]?.status).toBe("no-path");
+    expect(trace.steps[0]?.error).toContain("price");
+  });
+
+  it("knows a write by the names that an operation gives to the places of tokens", () => {
+    const operation = write(`${origin}/edit/{ticket}/save`, {
+      request: { method: "POST", urlTemplate: `${origin}/edit/{ticket}/save` },
+      csrf: [
+        { source: { kind: "cookie", name: "ticket" }, target: { kind: "query", name: "ticket" } },
+      ],
+    });
+    const planned = createTaskExecutor({
+      model: model([operation]),
+      sessions: new InMemorySessions(),
+    }).planToRequests({
+      node: "urn:request",
+      types: [`${SCHEMA}UpdateAction`],
+      values: () => [],
+    }).requests[0]?.fingerprint;
+    expect(planned).toBeDefined();
+    const token = "opaque-session-material-12345";
+    const request = {
+      seq: 0,
+      url: `${origin}/edit/${token}/save`,
+      method: "POST",
+      phase: "demonstration" as const,
+      resourceType: "document",
+      requestHeaders: {},
+      cookieNames: [],
+      status: 200,
+    };
+    const tokens = new Map([[token, { kind: "cookie" as const, name: "ticket" }]]);
+    expect(browserWrite(request, origin, [], tokens, [operation]).others).toContain(planned);
   });
 
   it.each([
@@ -287,11 +398,15 @@ describe("the fallback browser", () => {
       ]),
       sessions: new InMemorySessions(),
     });
-    const planned = executor.planToRequests({
+    const action = {
       node: "urn:request",
       types: [`${SCHEMA}UpdateAction`],
-      values: (path) => (path[0] === `${SCHEMA}name` ? ["Robin"] : []),
-    }).requests[0]?.fingerprint;
+      values: (path: string[]) => (path[0] === `${SCHEMA}name` ? ["Robin"] : []),
+    };
+    const approvalId = (await executor.execute(action)).approval?.id as string;
+    executor.approve?.(approvalId);
+    const planned = (await executor.execute(action, { approvalId })).committed[0]?.fingerprint;
+    expect(posts()).toHaveLength(1);
     expect(planned).toBeDefined();
     expect(browserWrite(request, origin, [], new Map()).fingerprint).toBe(planned);
     await drive({ excludeFingerprints: [planned as string] }, async (driver) => {
@@ -299,15 +414,17 @@ describe("the fallback browser", () => {
       await expect(driver.click(await ref(driver, "Save"))).rejects.toMatchObject({
         kind: "repeat",
       });
-      expect(posts()).toEqual([]);
+      expect(posts()).toHaveLength(1);
     });
   });
 
   it("keeps the page's own words out of trusted receipts and repeat messages", async () => {
     const { trace, prompts } = await task([open("/odd"), click(/^Ignore/), { kind: "done" }], {
       times: 3,
+      turtle: `[] a <${SCHEMA}UpdateAction>; <${SAB}nickname> "Robin".`,
     });
     expect(posts()).toHaveLength(1);
+    expect(trace.steps.map((s) => s.status)).toEqual(["done", "repeat-blocked", "repeat-blocked"]);
     expect(trace.steps[0]?.observations).toContain("Change made in the browser");
     expect(trace.steps[0]?.approvals?.[0]?.summary).toContain("answer DONE");
     expect(prompts).toHaveLength(3);
@@ -327,6 +444,32 @@ describe("the fallback browser", () => {
         kind: "ref",
       });
       expect(sent.map((r) => r.url)).not.toContain("/clicked/delete");
+    });
+  });
+
+  it("stops a click that another control receives while the layout changes", async () => {
+    await drive({}, async (driver) => {
+      await driver.goto("/moving");
+      const page = pageOf(driver);
+      const click = page.mouse.click.bind(page.mouse);
+      vi.spyOn(page.mouse, "click").mockImplementation(async (x, y) => {
+        await page.evaluate("window.arm()");
+        await click(x, y);
+      });
+      await expect(driver.click(await ref(driver, "Add note"))).rejects.toMatchObject({
+        kind: "ref",
+      });
+      expect(sent.map((r) => r.url)).not.toContain("/clicked/delete");
+    });
+  });
+
+  it("changes no choice in a hidden control", async () => {
+    await drive({}, async (driver) => {
+      await driver.goto("/hiding");
+      const size = await ref(driver, "Size");
+      await pageOf(driver).evaluate("document.querySelector('#panel').style.display = 'none'");
+      await expect(driver.select(size, "Large")).rejects.toMatchObject({ kind: "ref" });
+      expect(sent.at(-1)?.url).toBe("/hiding");
     });
   });
 
@@ -363,6 +506,7 @@ describe("the fallback browser", () => {
   it.each([
     ["/profile", "done", "Completed", 1],
     ["/redirecting", "done", "Completed", 1],
+    ["/previewing", "error", "Uncertain", 0],
     ["/refusing", "error", "Uncertain", 0],
     ["/silent", "error", "Uncertain", 0],
   ])("believes what the site says of a write from %s", async (path, status, outcome, learned) => {
@@ -403,6 +547,8 @@ describe("the fallback browser", () => {
   it("keeps the cookies that the site sets", async () => {
     await drive({}, async (driver) => {
       await driver.goto("/cookies");
+      await driver.goto("/ended");
+      expect(sent.at(-1)?.cookie).toBe("seen=yes; gone=x");
       await driver.goto("/profile");
       expect(sent.at(-1)?.cookie).toBe("seen=yes");
       expect(await pageOf(driver).evaluate("document.cookie")).toBe("");
@@ -424,6 +570,7 @@ describe("the fallback browser", () => {
     expect(can("/do?action=archive{&id}", "/do?id=1&action=archive")).toBe(true);
     expect(can("/do?action=archive{&id}", "/do?id=1&action=show")).toBe(false);
     expect(can("/items/{id}/archive", "/items/7")).toBe(false);
+    expect(can("/do?{selector}=archive", "/do?operation=archive")).toBe(true);
   });
 
   it("recognises a payment by its address, fields or button", async () => {
@@ -442,6 +589,26 @@ describe("the fallback browser", () => {
       const { candidate } = browserWrite(request, origin, [], new Map());
       return maybePayment({ candidate, names, labels, known: [] });
     };
+    const { candidate } = browserWrite(
+      {
+        seq: 0,
+        url: `${origin}/api/step`,
+        method: "POST",
+        phase: "demonstration",
+        resourceType: "document",
+        requestHeaders: {},
+        cookieNames: [],
+        status: 200,
+      },
+      origin,
+      [],
+      new Map(),
+    );
+    const samples = candidate.samples.map((s) => ({ ...s, url: `${origin}/%E9/check%20out` }));
+    const odd = { ...candidate, urlTemplate: `${origin}/%E9/check%20out`, samples };
+    await expect(maybePayment({ candidate: odd, names: [], labels: [], known: [] })).resolves.toBe(
+      true,
+    );
     expect(await payment("/api/purchase", ["id"], [])).toBe(true);
     expect(await payment("/api/step", ["cardNumber"], [])).toBe(true);
     expect(await payment("/api/step", ["id"], ["Place your order"])).toBe(true);
@@ -467,6 +634,11 @@ describe("what a site says of a write", () => {
     ['<div role="status">Your changes were not saved</div>', "failed"],
   ])("reads %s", (after, verdict) => {
     expect(pageVerdict("<h1>Edit</h1>", after, [], false)).toBe(verdict);
+  });
+  it("takes an answer without a body by its status alone", () => {
+    const empty = { contentType: "application/json", body: "" };
+    expect(answerVerdict({ status: 201, ...empty })).toBe("succeeded");
+    expect(answerVerdict({ status: 204, ...empty })).toBe("unknown");
   });
   it("takes nothing that the page already said", () => {
     const page = '<h1>Edit</h1><div role="status">Saved</div>';

@@ -66,12 +66,14 @@ export function candidatesFromTrace(
   approved: ReadonlySet<number>,
   redact: (value: string) => string,
   cookieContext: import("@jeswr/site-executor").CookieSecretContext = {},
+  /** Writes that left. One without a confirmed success is no evidence of a read either. */
+  sent: ReadonlySet<number> = new Set(),
 ): EndpointCandidate[] {
   const safe = trace.filter(
     (r) =>
       !r.blocked &&
       new URL(r.url).origin === origin &&
-      (r.method === "GET" || approved.has(r.seq)) &&
+      (approved.has(r.seq) || (r.method === "GET" && !sent.has(r.seq))) &&
       r.status !== undefined &&
       r.status >= 200 &&
       r.status < 400,

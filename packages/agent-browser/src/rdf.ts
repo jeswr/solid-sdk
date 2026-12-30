@@ -76,12 +76,23 @@ export function observationParts(turtle: string): { trusted: Quad[]; untrusted: 
   }
 }
 
+/** The label of an operation can be the site's own words, though its receipt is the executor's. */
+const markLabel = (q: Quad): Quad =>
+  q.predicate.value === `${PREFIXES.sab}target` && q.object.termType === "Literal"
+    ? DataFactory.quad(
+        q.subject,
+        q.predicate,
+        DataFactory.literal(q.object.value, DataFactory.namedNode(untrustedType)),
+        q.graph,
+      )
+    : q;
+
 /** Receipts first, then the last step's trusted facts, then earlier steps and third-party text. */
 export function orderObservations(turtles: readonly string[]): string {
   // Parse separately so identically named blank nodes from different responses cannot merge.
   const graphs = turtles.map((turtle) => {
     try {
-      return splitQuads(readQuads(turtle), false);
+      return splitQuads(readQuads(turtle).map(markLabel), false);
     } catch {
       return { trusted: [], untrusted: [] };
     }

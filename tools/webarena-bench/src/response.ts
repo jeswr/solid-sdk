@@ -103,7 +103,7 @@ export function mapResponse(type: TaskType, trace: TaskTrace): FinalAgentRespons
   );
   if (
     type === "MUTATE" &&
-    (writes.some((step) => step.outcome === "uncertain") ||
+    (trace.steps.some((step) => step.outcome === "uncertain") ||
       (writes.length > 0 && writes.at(-1)?.status !== "done"))
   )
     return errorResponse(type, "A change did not complete; success is unverified.");

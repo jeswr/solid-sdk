@@ -48,7 +48,7 @@ function pathLabel(path: string[]): string {
 }
 
 /** JSON strings can't hold a quote that ends them, so no text can leave its marker. */
-const untrusted = (...texts: string[]) =>
+export const untrusted = (...texts: string[]) =>
   `untrusted(${texts.map((text) => JSON.stringify(text)).join("|")})`;
 
 function inputLabel(p: Parameter): string {

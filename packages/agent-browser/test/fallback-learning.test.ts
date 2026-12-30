@@ -185,7 +185,7 @@ it("browser fingerprints equal executor fingerprints for typed form lexicals and
     bodySample: undefined,
   });
   const tokens = new Map([[token, { kind: "cookie" as const, name: "sid" }]]);
-  const fingerprint = browserWrite(write, origin, form, tokens).learned;
+  const fingerprint = browserWrite(write, origin, form, tokens).others[0];
   // The same operation learned from the full recorded run, with the CSRF page as evidence.
   const source = entry(0, {
     url: `${origin}/address`,

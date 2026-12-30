@@ -13,7 +13,7 @@ export {
   isSchemaActionType,
   parseActionRequest,
 } from "./action-request.js";
-export { compactIri, renderCatalogue, shortName } from "./catalogue.js";
+export { compactIri, renderCatalogue, shortName, untrusted } from "./catalogue.js";
 export { SiteModelError } from "./errors.js";
 export { endpointItemType } from "./item-types.js";
 export { jsonLdToQuads } from "./jsonld.js";

@@ -1,13 +1,15 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { Operation } from "@jeswr/site-model";
 
-const decoded = (text: string) => {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
-};
+/** Decodes what can be decoded, and leaves the rest as it was sent. */
+export const decoded = (text: string) =>
+  text.replace(/(?:%[\da-f]{2})+/gi, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Whether a request can be one of this operation: what its template leaves open may be anything. */
@@ -34,7 +36,9 @@ export function canBeOperation(operation: Operation, method: string, href: strin
     );
   const path = (text: string) => text.replace(/\/+$/, "") || "/";
   if (!pattern(path(known.pathname), "[^/]*").test(decoded(path(url.pathname)))) return false;
-  return [...known.searchParams].every(([name, value]) =>
+  // A name that the template leaves open rules nothing out.
+  const fixed = [...known.searchParams].filter(([name]) => !name.includes("~sab~"));
+  return fixed.every(([name, value]) =>
     url.searchParams.getAll(name).some((sent) => pattern(value, ".*").test(sent)),
   );
 }

@@ -55,6 +55,8 @@ function jsonVerdict(value: unknown, depth = 0): Verdict {
 
 /** What one answer says itself. */
 export function answerVerdict({ status, contentType, body, toScript }: WriteAnswer): Verdict {
+  // An answer without a body, whatever its declared type, says only what its status says.
+  if (status < 400 && !body.trim()) return status === 201 ? "succeeded" : "unknown";
   if (status >= 400 || responsePageError(body, contentType, false)) return "failed";
   if (/json/i.test(contentType ?? "") || /^\s*[[{]/.test(body)) {
     try {
@@ -99,22 +101,20 @@ function notices(html: string): {
   headings: Set<string>;
   page: string;
   values: Set<string>;
+  controls: Set<string>;
 } {
   const doc = parseHtml(html);
   const texts = (selector: string) => new Set(selectAll(doc, selector).map(textOf).filter(Boolean));
-  const values = selectAll(
-    doc,
-    "input, option[selected], textarea, p, td, dd, li, span, strong, b, address",
-  )
-    .map((el) =>
-      el.name === "input" || el.name === "option" ? (el.attribs.value ?? "") : textOf(el),
-    )
-    .map((value) => value.trim());
+  const values = selectAll(doc, "p, td, dd, li, span, strong, b, address").map(textOf);
+  const controls = selectAll(doc, "input, option, textarea").map((el) =>
+    (el.name === "textarea" ? textOf(el) : (el.attribs.value ?? "")).trim(),
+  );
   return {
     notices: texts(NOTICE),
     headings: texts(HEADING),
     page: textOf(doc as unknown as Node),
     values: new Set(values),
+    controls: new Set(controls),
   };
 }
 
@@ -144,6 +144,8 @@ export function pageVerdict(
   const values = sent.map((value) => value.trim()).filter((value) => value.length >= 3);
   return redirected &&
     values.length > 0 &&
+    // A form that holds a value again can still be waiting for the person to confirm it.
+    !values.some((value) => now.controls.has(value)) &&
     values.every((value) => now.values.has(value)) &&
     values.some((value) => !old.values.has(value))
     ? "succeeded"

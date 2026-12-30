@@ -46,22 +46,35 @@ const POINT = `async function() {
   return {};
 }`;
 
+/** In the page and visible, as a person needs it. */
+const SEEN = `(() => {
+  const { width, height } = this.getBoundingClientRect();
+  return this.isConnected && this.ownerDocument === document && width > 0 && height > 0 &&
+    getComputedStyle(this).visibility === 'visible';
+})()`;
+
 const EVENTS = "['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']";
 const GUARD = `function() {
-  const hits = ${HITS};
   const state = { clicked: false, missed: false };
+  // From outside a closed shadow root, the path of an event ends at the host.
+  const root = this.getRootNode();
+  let outer = this;
+  while (outer.getRootNode().host) outer = outer.getRootNode().host;
   const check = event => {
     if (!event.isTrusted) return;
-    if (this.isConnected && hits(this, event.clientX, event.clientY)) {
-      state.clicked ||= event.type === 'click';
+    const path = event.composedPath();
+    const inside = event.currentTarget !== window;
+    const wanted = inside || outer === this ? [this, ...(this.labels || [])] : [outer];
+    if (this.isConnected && wanted.some(node => path.includes(node))) {
+      state.clicked ||= inside && event.type === 'click';
       return;
     }
     state.missed = true;
     event.preventDefault();
     event.stopImmediatePropagation();
   };
-  for (const type of ${EVENTS}) window.addEventListener(type, check, true);
-  this.sabGuard = { state, stop: () => { for (const type of ${EVENTS}) window.removeEventListener(type, check, true); } };
+  for (const type of ${EVENTS}) for (const at of [window, root]) at.addEventListener(type, check, true);
+  this.sabGuard = { state, stop: () => { for (const type of ${EVENTS}) for (const at of [window, root]) at.removeEventListener(type, check, true); } };
 }`;
 
 /** A real mouse click that reaches the node, or nothing. */
@@ -94,7 +107,7 @@ export async function clickNode(
 }
 
 const PREPARE = `function() {
-  if (!this.isConnected || this.ownerDocument !== document || !this.getClientRects().length ||
+  if (!${SEEN} ||
     this.matches(':disabled') || this.readOnly) return false;
   if (this instanceof HTMLTextAreaElement) { this.focus(); this.select(); return true; }
   if (this instanceof HTMLInputElement) {
@@ -140,7 +153,7 @@ export function selectNode(cdp: CDPSession, objectId: string, value: string): Pr
     cdp,
     objectId,
     `function(wanted) {
-      if (!(this instanceof HTMLSelectElement) || !this.isConnected || this.ownerDocument !== document ||
+      if (!(this instanceof HTMLSelectElement) || !${SEEN} ||
         this.matches(':disabled')) return false;
       const options = [...this.options].filter(o => !o.disabled);
       const option = options.find(o => o.value === wanted) || options.find(o => o.label === wanted);

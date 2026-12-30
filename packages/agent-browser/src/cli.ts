@@ -17,6 +17,11 @@ export interface CliPlannerOptions {
   onSubmit?: (promptTokensEstimate: number) => void;
 }
 
+interface Submission {
+  signal: AbortSignal | undefined;
+  submitted: () => void;
+}
+
 /** No shell interpolation, inherited login only; stdout/stderr are never forwarded to the host. */
 async function invoke(
   bin: string,
@@ -24,9 +29,10 @@ async function invoke(
   stdin: string,
   cwd: string,
   timeoutMs: number,
-  signal?: AbortSignal,
+  { signal, submitted }: Submission,
 ): Promise<string> {
   signal?.throwIfAborted();
+  submitted();
   return new Promise((resolve, reject) => {
     const child = spawn(bin, args, {
       cwd,
@@ -91,19 +97,22 @@ async function invoke(
 function cliPlanner(
   timeoutMs: number,
   { signal, onSubmit }: CliPlannerOptions,
-  run: (input: PlannerInput, cwd: string) => Promise<string>,
+  run: (input: PlannerInput, cwd: string, submission: Submission) => Promise<string>,
 ): Planner {
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new Error("Invalid CLI timeout.");
   return {
     async next(input): Promise<PlannerOutput> {
       // Empty working directory prevents project pages, instructions and repo files entering context.
       const cwd = await mkdtemp(join(tmpdir(), "agent-browser-planner-"));
+      const submission: Submission = {
+        signal,
+        submitted: () => onSubmit?.(Math.ceil(promptFor(input).length / 4)),
+      };
       try {
         for (let attempt = 0; attempt < 2; attempt++) {
           signal?.throwIfAborted();
-          onSubmit?.(Math.ceil(promptFor(input).length / 4));
           try {
-            return parsePlannerReply(await run(input, cwd));
+            return parsePlannerReply(await run(input, cwd, submission));
           } catch {
             if (attempt === 1) throw new Error("Planner CLI failed after one retry.");
           }
@@ -120,7 +129,7 @@ export function claudeCliPlanner(
   options: { model: string; bin?: string } & CliPlannerOptions,
 ): Planner {
   const timeoutMs = options.timeoutMs ?? 60_000;
-  return cliPlanner(timeoutMs, options, async (input, cwd) => {
+  return cliPlanner(timeoutMs, options, async (input, cwd, submission) => {
     // Installed --help: --tools "" is the definitive switch disabling the built-in tool set.
     const output = await invoke(
       options.bin ?? "claude",
@@ -145,7 +154,7 @@ export function claudeCliPlanner(
       promptFor(input).slice(PLANNER_SYSTEM.length).trimStart(),
       cwd,
       timeoutMs,
-      options.signal,
+      submission,
     );
     const parsed: unknown = JSON.parse(output);
     if (
@@ -165,7 +174,7 @@ export function codexCliPlanner(
   options: { model: string } & CliPlannerOptions = { model: "gpt-6.1-sol" },
 ): Planner {
   const timeoutMs = options.timeoutMs ?? 60_000;
-  return cliPlanner(timeoutMs, options, async (input, cwd) => {
+  return cliPlanner(timeoutMs, options, async (input, cwd, submission) => {
     const finalPath = join(cwd, "final.txt");
     await rm(finalPath, { force: true });
     // The supplied login wrapper owns authentication; this package never reads or copies auth files.
@@ -205,7 +214,7 @@ export function codexCliPlanner(
       promptFor(input),
       cwd,
       timeoutMs,
-      options.signal,
+      submission,
     );
     if ((await stat(finalPath)).size > OUTPUT_LIMIT)
       throw new Error("Planner final message exceeded its limit.");

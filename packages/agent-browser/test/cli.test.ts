@@ -152,6 +152,22 @@ describe("opt-in CLI planners without calling a model", () => {
     expect(submitted).toHaveLength(3);
   });
 
+  it("counts no Codex submission that it was stopped from starting", async () => {
+    const controller = new AbortController();
+    const submitted = vi.fn();
+    const planner = codexCliPlanner({
+      model: "fictional-model",
+      signal: controller.signal,
+      onSubmit: submitted,
+    });
+    vi.spyOn(controller.signal, "throwIfAborted").mockImplementationOnce(() => {
+      controller.abort(); // Right after the first look.
+    });
+    await expect(planner.next(input)).rejects.toThrow();
+    expect(spawn).not.toHaveBeenCalled();
+    expect(submitted).not.toHaveBeenCalled();
+  });
+
   it("rejects error JSON, nonzero exits and repeated protocol errors", async () => {
     spawn.mockImplementation((_bin: string, args: string[]) =>
       childProcess('{"result":"ANSWER: secret","is_error":true}', args),

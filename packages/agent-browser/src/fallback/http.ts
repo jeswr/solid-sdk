@@ -14,6 +14,7 @@ export type Send = (request: {
   method: string;
   headers: Record<string, string>;
   body: string;
+  signal: AbortSignal;
 }) => Promise<SiteAnswer | "too-large">;
 
 /** Headers of one connection, or of the bytes as they were sent. */
@@ -34,12 +35,13 @@ export function siteSender(site: { loopback: boolean; timeoutMs: number; maxByte
     timeoutMs: site.timeoutMs,
     maxBytes: site.maxBytes,
   });
-  return async ({ url, method, headers, body }) => {
+  return async ({ url, method, headers, body, signal }) => {
     try {
       const response = await guarded(url, {
         method,
         headers: without(Object.entries(headers)),
         redirect: "manual",
+        signal,
         ...(method === "GET" || method === "HEAD" ? {} : { body }),
       });
       return {

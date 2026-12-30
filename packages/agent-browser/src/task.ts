@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Codex GPT-6
 import type { ExecutionResult } from "@jeswr/site-executor";
-import { parseActionRequest, renderCatalogue } from "@jeswr/site-model";
+import { parseActionRequest, renderCatalogue, untrusted } from "@jeswr/site-model";
 import { fallbackReceipt } from "./fallback/receipt.js";
 import { budgetHistory, plainText, promptFor } from "./planner.js";
 import { orderObservations, readQuads, writeQuads } from "./rdf.js";
@@ -211,11 +211,11 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
         if (result.committed.length) step.effect = "irreversible-write";
         // Retain commitments before reading/adopting any auxiliary learning output.
         remember(result);
-        // The learned operation leaves out what only that one request needed.
+        // An operation can send the same write in its own way.
         for (const { fingerprint } of result.committed) {
-          const learned = fallback.learnedFingerprints?.get(fingerprint);
-          if (learned !== undefined && !retryAllowed.has(fingerprint))
-            completed.set(learned, `the action of step ${current}`);
+          if (retryAllowed.has(fingerprint)) continue;
+          for (const other of fallback.otherFingerprints?.get(fingerprint) ?? [])
+            completed.set(other, `the action of step ${current}`);
         }
         model = fallback.model;
         executor = fallback.executor ?? executor;
@@ -305,7 +305,7 @@ export async function runTask(options: RunTaskOptions): Promise<TaskTrace> {
       if (result.missing?.length)
         step.error = `Missing required inputs: ${plainText(redact(result.missing.join(", ")))}`;
       if (result.candidates?.length)
-        step.error = `Ambiguous action: ${plainText(redact(result.candidates.join(", ")))}`;
+        step.error = `Ambiguous action: ${plainText(redact(untrusted(...result.candidates)))}`;
       history.push({
         request: step.request,
         status: step.status,

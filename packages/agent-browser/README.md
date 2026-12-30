@@ -99,7 +99,7 @@ Parsing, execution and planner failures become history text, so the next call ca
 
 Labels and option values in the catalogue can be the site's own words, so they stand inside
 `untrusted("...")`. A blocked repeat names the earlier write by its step, not by its label,
-and the prompt types the `sab:target` of a receipt as `sab:UntrustedText`.
+and the `sab:target` of a receipt is typed `sab:UntrustedText` in observations.
 
 `promptFor(input)` renders the fixed system instructions and input. Vocabulary prefixes
 are written as CURIEs without URL declarations; the planner can omit their declarations
@@ -233,16 +233,23 @@ sees the site, form/button label and field names, with no password values. Only 
 issues a grant for that exact concrete request and browser step; it is consumed once.
 A denied request is aborted. A numeric spending limit cannot approve an unknown write.
 `allowRepeats` lets the same write be sent again in one run, each time with its own approval.
-The fallback browser can't check a price, so it refuses a write that looks like a payment or
-that serves an action that costs money, such as `BuyAction`, and it never learns one.
+The fallback browser can't check a price, so it refuses a write that looks like a payment and
+never learns one. For an action that costs money, such as `BuyAction`, it doesn't start at all.
 Clicks, fills and choices act on the very node that the ref stands for. A node that was replaced,
-moved away or covered is refused with kind `ref`.
+moved away or covered is refused with kind `ref`. The guard of a click stands on `window`, where a
+listener that the page added earlier still runs first.
 A write counts as completed only when the site says so: a JSON success flag or state, a 201,
 a new notice or heading of success, or a page after the redirect that shows the new values.
-Without such a sign the receipt is Uncertain, the write is not learned, and it stays blocked.
+A form that still holds the values is no such sign, because it can wait for a confirmation.
+Without a sign the receipt is Uncertain, the write is not learned, and it stays blocked.
 Sites that confirm a change in another way or in another language therefore end as Uncertain.
 Requests go through `@jeswr/guarded-fetch`. A site must use HTTPS on a public address, unless it
-runs on this machine; one on a private network is refused.
+runs on this machine; one on a private network is refused. The requests carry Node's `Sec-Fetch`
+headers and don't use a proxy of the launched browser, so a site that needs either can't be used.
+The cookies of an answer that breaks off or is too large are lost, which can end the session.
+Cookies are saved for the site's own host alone. One that a site set for a wider domain, and later
+ends, can stay in the session until the next sign-in.
+Two addresses that differ only in `@` and `%40` count as the same write, so the second is blocked.
 `maxRequests` (500 by default) and `maxResponseBytes` (5 MiB) bound one browser run.
 Sent writes retain executor-compatible fingerprints and Completed/Uncertain RDF receipts,
 so task repeat blocking also covers fallback writes and failures after submission.

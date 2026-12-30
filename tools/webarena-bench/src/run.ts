@@ -150,7 +150,11 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
         for (const url of startPages) {
           // Starting-page identity is observed through a real GET. No HTML enters planner context,
           // and an address with a secret in it is left out whole.
-          const safe = redact(url) === url && har.redact(url) === url && !/redacted/i.test(url);
+          const safe =
+            !executor.holdsSecret?.(url) &&
+            redact(url) === url &&
+            har.redact(url) === url &&
+            !/redacted/i.test(url);
           history.push({
             request: "",
             status: "done",

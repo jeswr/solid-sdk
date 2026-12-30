@@ -50,6 +50,7 @@ export function combineExecutors(executors: TaskExecutor[]): TaskExecutor {
     approve: (id) => owners.get(id)?.approve?.(id) ?? false,
     reject: (id) => owners.get(id)?.reject?.(id) ?? false,
     redact: (value) => executors.reduce((out, executor) => executor.redact?.(out) ?? out, value),
+    holdsSecret: (value) => executors.some((executor) => executor.holdsSecret?.(value)),
     async execute(request, options) {
       const choice = options?.approvalId
         ? { executor: owners.get(options.approvalId) }

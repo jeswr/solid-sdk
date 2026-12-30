@@ -234,7 +234,9 @@ describe("review r8 — transmitted token redaction", () => {
     f.assertClean(finishApproval);
     const error = await f.resume(finishApproval);
     expect(error.status).toBe("error");
-    expect(error.error).toContain("Finish [redacted]");
+    // The id names the operation; the label is the site's own words.
+    expect(error.error).toContain("(urn:finish) failed");
+    expect(error.error).not.toContain("Finish ");
     f.assertClean(error);
   });
 

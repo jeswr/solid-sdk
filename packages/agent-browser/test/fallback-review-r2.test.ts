@@ -119,7 +119,8 @@ describe("fallback review r2 wire properties", () => {
       requestHeaders: { "content-type": type as string },
       postData: body,
     });
-    const fingerprint = browserWrite(wire, origin, parseForms(current, origin), new Map()).learned;
+    const fingerprint = browserWrite(wire, origin, parseForms(current, origin), new Map())
+      .others[0] as string;
     // A second request with different types cannot alter this request's learned types.
     const other = { ...wire, seq: 2, postData: type?.includes("json") ? '{"x":2}' : "x=2" };
     const candidates = candidatesFromTrace(

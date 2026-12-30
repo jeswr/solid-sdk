@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Planner, PlannerInput, TraceStep } from "@jeswr/agent-browser";
 import { type Operation, SCHEMA } from "@jeswr/site-model";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { captureHar } from "../src/har.js";
 import { mapResponse } from "../src/response.js";
 import { runBenchmark } from "../src/run.js";
@@ -60,8 +60,10 @@ const html = (body = "<p>Page</p>", headers: Record<string, string> = {}) =>
   new Response(body, { headers: { "Content-Type": "text/html", ...headers } });
 
 describe("the benchmark harness", () => {
-  it("gives the planner the start page, without an address that holds session material", async () => {
-    const secret = "q7w2k9r4t6y1p8";
+  it.each([
+    "q7w2k9r4t6y1p8",
+    "q7w2k9",
+  ])("gives the planner no start address that holds session material: %s", async (secret) => {
     const prompts: PlannerInput[] = [];
     const planner: Planner = {
       async next(input) {
@@ -74,7 +76,10 @@ describe("the benchmark harness", () => {
       if (pathname !== "/") return html();
       return new Response(null, {
         status: 302,
-        headers: { Location: `/s/${secret}/home`, "Set-Cookie": `sid=${secret}; Path=/` },
+        headers: {
+          Location: `/s/x${secret}y/home`,
+          "Set-Cookie": `sid=${secret}; Path=/; HttpOnly`,
+        },
       });
     }, planner);
     await run(async () => html(), planner);
@@ -86,9 +91,9 @@ describe("the benchmark harness", () => {
 
   it("ends an action with the task, even when the transport never answers", async () => {
     const began = performance.now();
+    const waiting = vi.fn(() => new Promise<Response>(() => {}));
     const { metrics } = await run(
-      (input) =>
-        new Request(input).url.endsWith("/list") ? new Promise(() => {}) : Promise.resolve(html()),
+      (input) => (new Request(input).url.endsWith("/list") ? waiting() : Promise.resolve(html())),
       {
         async next() {
           await new Promise((done) => setTimeout(done, 1000)); // Most of the time goes to planning.
@@ -97,6 +102,7 @@ describe("the benchmark harness", () => {
       },
       1400,
     );
+    expect(waiting).toHaveBeenCalledTimes(1);
     expect(performance.now() - began).toBeLessThan(2000);
     expect(metrics?.outcome).toBe("timeout");
   });
@@ -117,6 +123,19 @@ describe("the benchmark harness", () => {
     await post("application/x-www-form-urlencoded", `user=robin&field7=${password}`);
     await post("application/json", JSON.stringify({ user: "robin", nested: [{ x: password }] }));
     await post("application/x-www-form-urlencoded", "userPassword=other77&user=robin");
+    for (const [type, body] of [
+      ["application/json", JSON.stringify({ echo: [password] })],
+      ["application/problem+json", JSON.stringify({ detail: password })],
+      ["text/html", `<meta name="entry" content="${password}">`],
+    ] as const) {
+      const other = captureHar(
+        async () => new Response(body, { headers: { "Content-Type": type } }),
+        undefined,
+        [password],
+      );
+      await other.transport("https://shop.test/");
+      expect(JSON.stringify(other.har()), type).not.toContain(password);
+    }
     const saved = JSON.stringify(recorder.har());
     expect(saved).not.toContain(password);
     expect(saved).not.toContain("other77");
@@ -143,6 +162,13 @@ describe("the benchmark harness", () => {
     const read = { effect: "read" as const };
     const write = { effect: "irreversible-write" as const };
     expect(status({ ...write, status: "error", outcome: "uncertain" }, read)).toBe("UNKNOWN_ERROR");
+    expect(
+      status(
+        { ...write, outcome: "completed" },
+        { ...write, status: "repeat-blocked", outcome: "uncertain" },
+        read,
+      ),
+    ).toBe("UNKNOWN_ERROR");
     expect(status({ ...write, status: "refused" }, read)).toBe("UNKNOWN_ERROR");
     expect(status({ ...write, outcome: "completed" }, read)).toBe("SUCCESS");
     expect(status({ ...write, status: "refused" }, { ...write, outcome: "completed" })).toBe(

@@ -7,6 +7,7 @@ import {
   createApprovalGate,
   createExecutor,
   type ExecutorOptions,
+  normaliseSecretText,
   registerCookieSecrets,
   registerSecret,
   type SessionProvider,
@@ -224,6 +225,14 @@ export function createTaskExecutor(
     approve: gate.approve,
     reject: gate.reject,
     redact: (text) => redact(values, text),
+    holdsSecret: (text) => {
+      const plain = [text, normaliseSecretText(text)];
+      return [...values].some((secret) =>
+        [secret, normaliseSecretText(secret)].some(
+          (form) => form !== "" && plain.some((t) => t.includes(form)),
+        ),
+      );
+    },
     withModel: (model, context = credentialContext) =>
       createTaskExecutor({ ...options, credentialContext: context, model }),
     async execute(request, opts) {

@@ -187,8 +187,11 @@ export class BrowserDriver {
   private submitter: { formIndex?: number; formLabel: string; label: string } | undefined;
   private readonly sent: SentWrite[] = [];
   private readonly send: Send;
-  /** What an operation learned from a sent write would send, by the fingerprint of that write. */
-  readonly learnedFingerprints = new Map<string, string>();
+  /** How an operation would send the same write, by the fingerprint of what was sent. */
+  readonly otherFingerprints = new Map<string, readonly string[]>();
+  /** Every write that left, whatever became of it. None may be sent again as a read. */
+  private readonly sentSeqs = new Set<number>();
+  private readonly stopSending = new AbortController();
   private lastAction: number | undefined;
   private failure: BrowserDriverError | undefined;
   private closed = false;
@@ -590,7 +593,7 @@ export class BrowserDriver {
           ...discoverSessionTokens(pages, cookies, this.recorder.trace, this.cookieContext()),
           ...credentials.tokens,
         ]);
-        const { candidate, fingerprint, learned } = browserWrite(
+        const { candidate, fingerprint, others } = browserWrite(
           { ...wire, seq: -1, phase: "demonstration", postData: raw || undefined },
           this.origin,
           this.forms,
@@ -609,16 +612,14 @@ export class BrowserDriver {
           await stop("guard", "The fallback browser can't check a price, so it makes no payment.");
           return;
         }
-        const same = [fingerprint, learned];
-        if (
+        const same = [fingerprint, ...others];
+        const repeated = () =>
           same.some((value) => this.options.excludeFingerprints?.includes(value)) ||
           (!this.options.allowRepeats &&
-            this.committed.some(
-              (w) =>
-                same.includes(w.fingerprint) ||
-                same.includes(this.learnedFingerprints.get(w.fingerprint) ?? ""),
-            ))
-        ) {
+            this.committed.some(({ fingerprint: sent }) =>
+              [sent, ...(this.otherFingerprints.get(sent) ?? [])].some((v) => same.includes(v)),
+            ));
+        if (repeated()) {
           await stop("repeat", "This write already committed in this task.");
           return;
         }
@@ -695,10 +696,16 @@ export class BrowserDriver {
           await stop("guard", "The page or pending request changed during approval.");
           return;
         }
+        // Another request can have sent the same write while this one waited for its answer.
+        if (repeated()) {
+          await stop("repeat", "This write already committed in this task.");
+          return;
+        }
         // The planner reads this label as a fact, so nothing of the page's own may be in it.
         write = { target: { ...target, label: "Change made in the browser" }, fingerprint };
         this.committed.push(write);
-        this.learnedFingerprints.set(fingerprint, learned);
+        this.otherFingerprints.set(fingerprint, others);
+        if (entry) this.sentSeqs.add(entry.seq);
         const values = this.visibleValues(requestedUrl, raw, headers["content-type"]);
         writes.push({ write, entry, step, values, redirected: false, verdict: "unknown" });
         this.sent.push(...writes.slice(-1));
@@ -710,7 +717,13 @@ export class BrowserDriver {
       }
       // No await between the final grant check, commitment registration and dispatch.
       this.requests++;
-      const response = await this.send({ url, method, body: raw, headers });
+      const response = await this.send({
+        url,
+        method,
+        body: raw,
+        headers,
+        signal: this.stopSending.signal,
+      });
       if (response === "too-large") {
         await stop("limit", "An answer of the site was too large.");
         return;
@@ -1293,6 +1306,7 @@ export class BrowserDriver {
         this.approved,
         (value) => this.redact(value),
         this.cookieContext(),
+        this.sentSeqs,
       );
     if (this.closed) throw new Error("Learning evidence was not finalized before closing.");
     await this.recorder.flush();
@@ -1310,6 +1324,7 @@ export class BrowserDriver {
       this.approved,
       (value) => this.redact(value),
       this.cookieContext(),
+      this.sentSeqs,
     );
     return structuredClone(this.learnedCandidates);
   }
@@ -1321,6 +1336,7 @@ export class BrowserDriver {
 
   private async finishClose(): Promise<void> {
     this.closed = true;
+    this.stopSending.abort();
     if (this.context) {
       try {
         if (this.page && !this.page.isClosed()) await this.rememberLiveSecrets();
