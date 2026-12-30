@@ -46,11 +46,8 @@ for (const name of ["mortgage-main", "mortgage-core"])
     }
   }, 180_000);
 
-it.each([
-  [CONFIG_AUTHENTICITY_DI, "compact", false],
-  [CONFIG_AUTHENTICITY_DI, "document", true],
-  [CONFIG_ED25519, "compact", true],
-])("under %s a %s message counts live and from the record: %s", async (configuration, form, counts) => {
+/** One message of Alice, as a compact JWS and as a signed document. */
+async function bothForms(configuration: string) {
   const at = "2026-11-13T09:00:00.000Z";
   const cast = new Cast(() => new Date(at));
   const alice = { name: "alice", party: "https://alice.example/#me", actor: "urn:alice:agent" };
@@ -79,20 +76,44 @@ it.each([
     created: at,
     verificationMethod: `urn:awp:key:${key.kid}`,
   });
-  const wire = form === "compact" ? compact : packet;
-  const { runtime: receiver } = await cast.runtime("bob", [], [], [configuration]);
-  expect(await receiver.receive(wire)).toMatchObject(
+  const wire = (form: string) => (form === "compact" ? compact : packet);
+  const proof = (form: string) => (form === "compact" ? compact.jws : encodeMessageProof(packet));
+  return { at, cast, id: parsed.message.id, compact, packet, wire, proof };
+}
+
+const forms: [string, string, boolean][] = [
+  [CONFIG_AUTHENTICITY_DI, "compact", false],
+  [CONFIG_AUTHENTICITY_DI, "document", true],
+  [CONFIG_ED25519, "compact", true],
+];
+
+it.each(forms)("under %s a %s message is admitted: %s", async (configuration, form, counts) => {
+  const f = await bothForms(configuration);
+  const { runtime } = await f.cast.runtime("bob", [], [], [configuration]);
+  expect(await runtime.receive(f.wire(form))).toMatchObject(
     counts
       ? { disposition: "accepted" }
       : { disposition: "rejected", reason: "configuration-mismatch" },
   );
-  const proof = form === "compact" ? compact.jws : encodeMessageProof(packet);
-  const read = await verifyRecordedMessage(proof, await TrustStore.load(cast.trust.get("bob")), at);
-  expect(read?.message.id).toBe(counts ? parsed.message.id : undefined);
-  const { runtime: own } = await cast.runtime("alice", [], [], [configuration]);
-  expect((await own.selfCheck(wire)).ok).toBe(counts);
-  const verified = await own
+});
+
+it.each(
+  forms,
+)("under %s a %s message counts in the record: %s", async (configuration, form, counts) => {
+  const f = await bothForms(configuration);
+  const trust = await TrustStore.load(f.cast.trust.get("bob"));
+  const read = await verifyRecordedMessage(f.proof(form), trust, f.at);
+  expect(read?.message.id).toBe(counts ? f.id : undefined);
+});
+
+it.each(
+  forms,
+)("under %s a %s message passes the sender's own checks: %s", async (configuration, form, counts) => {
+  const f = await bothForms(configuration);
+  const { runtime } = await f.cast.runtime("alice", [], [], [configuration]);
+  expect((await runtime.selfCheck(f.wire(form))).ok).toBe(counts);
+  const verified = await runtime
     .outboundVerifier()
-    .verifyOwnEnvelope(form === "compact" ? compact.jws : packet);
+    .verifyOwnEnvelope(form === "compact" ? f.compact.jws : f.packet);
   expect(verified.ok).toBe(counts);
 });
