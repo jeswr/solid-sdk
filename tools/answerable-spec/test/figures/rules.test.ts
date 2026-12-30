@@ -187,18 +187,18 @@ describe("a flow is refused", () => {
       "AU-3",
     ],
     [
-      "when a mandate names no key under the published rule",
-      "    ans:assumesProposal <https://answerableagents.org/ns/proposal/mandate-names-agent> ;\n",
+      "when a mandate names no key under version 0.1",
+      "    ans:followsLaterRule <https://answerableagents.org/ns/later-rule/mandate-names-agent> ;\n",
       "",
       "does not name the key of the agent",
       "AU-3",
     ],
     [
-      "when a mandate names a key under the proposed rule",
+      "when a mandate names a key under version 0.2",
       "ans:namesAgent :sams-agent ;",
       "ans:namesAgent :sams-agent ; ans:namesKey :agents-key ;",
       "names a key, although",
-      "",
+      "AU-3",
     ],
     [
       "when an approval names an action that was not asked about",

@@ -1,8 +1,9 @@
 <!-- AUTHORED-BY Claude Opus 5.6 -->
-# Proposal: a mandate names the agent, not its key
+# A mandate names the agent, not its key
 
-30 December 2026, third version. **A proposal that waits for the maintainer. No published text
-requires it.** The changed wording is in a pull request of its own.
+30 December 2026. **The maintainer accepted this change on that day.** It is the wording of version 0.2
+of `mandate-signed`, `mandate-credential` and `pinned-key`, which the registry does not describe yet.
+Below, "published rule" is the rule of version 0.1 and "proposed rule" is the rule of version 0.2.
 
 ## The problem
 
@@ -136,7 +137,7 @@ verify a withdrawal can still be misled.
 
 ## Decided by Claude
 
-Each is part of what the maintainer is asked to accept.
+Each is part of what the maintainer accepted.
 
 - **The mandate states no key for the agent**, instead of allowing an optional one. One checker could
   read an extra key as a limit and another could ignore it.
