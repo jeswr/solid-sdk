@@ -1,0 +1,105 @@
+# AUTHORED-BY Claude Opus 5.6
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:AU-1 a ans:Clause;
+    ans:clauseId "AU-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:informative;
+    ans:text "The mandate. What is signed: which actions, for which purposes, with which\n  parties or kinds of party, within which limits, from when until when, which actions\n  need approval first, and who may give it: the principal, or a designated approver named\n  as a person or as a role in an organization. In ODRL's words the principal is the assigner and the\n  agent is the assignee.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:StoredMandateShape;
+    ans:proseOnlyBecause "The shape requires a policy for what the agent may do alone and one for what needs approval. The purposes, parties, limits, period and approvers inside those policies are not checked.".
+
+c:AU-2 a ans:Clause;
+    ans:clauseId "AU-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:informative;
+    ans:text "Who can grant. Whose signature makes a mandate effective, and how the receiver\n  ties that signature to the principal.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a signature makes a mandate effective depends on evidence that ties its key to the principal, which the profile names in prose.".
+
+c:AU-3 a ans:Clause;
+    ans:clauseId "AU-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:MUST;
+    ans:text "Binding to the agent. How the mandate is tied to the agent, so that a copied\n  mandate is useless to another agent. A mandate that a principal signs MUST name the agent by its\n  identifier, and not by a key. The identity profile in force says which keys that identifier\n  has, and when (ID-2, ID-4). A grant that a server issues again for each new key MAY be bound to\n  the key instead. A profile MUST say what stops a stolen key of the agent from being used with a\n  mandate, and how soon.";
+    dcterms:references c:ID-2, c:ID-4;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "No shape or rule checks yet that a mandate names the agent by its identifier. Which keys that identifier has comes from the identity profile, and what stops a stolen key is said by each profile. The cases in formal/key-change/ work out examples.".
+
+c:AU-4 a ans:Clause;
+    ans:clauseId "AU-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:informative;
+    ans:text "Approval and its strength. How the mandate records the way the principal\n  approved it, and the levels of approval the profile can express.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The levels of approval are set by each profile and are not a published scheme.".
+
+c:AU-5 a ans:Clause;
+    ans:clauseId "AU-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:informative;
+    ans:text "Asking for more. How a receiver states the level it requires for an action, and\n  how an agent obtains and presents a stronger approval.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:weak-approval;
+    ans:proseOnlyBecause "The rule gives the verdict and the reply. How the receiver states the level and how a stronger approval is obtained and presented stay with the profile.".
+
+c:AU-6 a ans:Clause;
+    ans:clauseId "AU-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:informative;
+    ans:text "Passing it on. Whether an agent can delegate further, and the rule that what is\n  passed on is never wider than what is held (CORE-S-3). Each link in a chain is named.";
+    dcterms:references c:CORE-S-3;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That what is passed on is never wider than what is held needs a comparison of two policies, which the graph does not define.".
+
+c:AU-7 a ans:Clause;
+    ans:clauseId "AU-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:informative;
+    ans:text "Status. How a mandate is suspended or withdrawn, how a receiver checks, and how\n  fresh the answer must be (CORE-S-1).";
+    dcterms:references c:CORE-S-1;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mandate-status, awp:MandateStatusAnswerRecordShape;
+    ans:proseOnlyBecause "The linked rule and shape cover status freshness, verdicts and recorded answer fields. The signed profile's fetch and signing-key rules, its refusal when the status key is the agent's key, and its choice of which mandate governs a later message remain in the profile prose.".
+
+c:AU-7a a ans:Clause;
+    ans:clauseId "AU-7a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "How fresh. A status answer states the time it was made. Unless a profile\n  states a stricter rule, these hold. For an action with lasting effect, a status answer\n  is fresh only when it was made at or after the time the checker began to decide that\n  action: for a receiver, the time it received the message; for an agent's own gate, the\n  time the action was proposed. An earlier answer MUST NOT be used for it (CORE-S-2). It\n  is also used only while it is valid: the action MUST be decided before the time the\n  answer states it expires. When an action is held, for an approval or for any other\n  reason, the status MUST be fetched again when the action resumes, and the answer used\n  is one made at or after the time it resumed. For\n  anything else, an answer MAY be used again until the earliest of the time it states it\n  expires, the end of the mandate, and the end of the conversation it was fetched in.\n  Every status answer MUST be verified and MUST state when it expires (CORE-K-2). An\n  answer that states no expiry, or whose expiry has passed, is not used for any\n  decision: it gives `indeterminate` (`lookup-failed`). A status that cannot be fetched\n  or verified when a fresh answer is needed gives `indeterminate` (`lookup-failed`),\n  never a pass. A status of withdrawn gives a failure with `mandate-withdrawn`, and so\n  does a status of suspended for as long as it lasts.";
+    dcterms:references c:CORE-K-2, c:CORE-S-2, reason:lookup-failed, reason:mandate-withdrawn;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:mandate-status, rule:mandate-status-unusable, rule:mandate-status-withdrawn, awp:MandateStatusAnswerRecordShape;
+    ans:proseOnlyBecause "When an answer is fresh is stated in the comment of the rule: it compares the time of the answer with the time the check began, which a trace does not carry.".
+
+c:AU-8 a ans:Clause;
+    ans:clauseId "AU-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/authority/0.5>;
+    ans:section "What a delegated authority profile must define";
+    ans:level level:informative;
+    ans:text "What it reveals. What a receiver learns about the principal from the mandate\n  beyond what the action needs.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a receiver learns beyond what the action needs is a judgement about each profile.".

@@ -78,12 +78,22 @@ code none of its clauses prints. It lists the codes that stand only in the text.
   `ans:excludesVersion` name published versions, so that a tool can decide them against what a
   configuration selects. When neither decides, the answer is unknown, and never yes.
 
-## The overview tables
+## The tables of documents 00, 01 and 06
 
 [`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)
-says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) compares that
-with the table of checks in document 00, and the layers and kinds of message of document 01
-with the published vocabularies. It writes nothing.
+says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) writes the
+table of checks in document 00 from it, and the tables of inbound and outbound checks in document 06
+from [`formal/answerable-decision-semantics.ttl`](../../docs/specs/agent/formal/answerable-decision-semantics.ttl).
+The table of layers in document 01 has its words from the published vocabulary and its order from the
+first file. The kinds of message are only compared, because their definitions have no code in backticks.
+
+## The profile tables
+
+[`formal/profiles/tables.ttl`](../../docs/specs/agent/formal/profiles/tables.ttl) says what each profile
+builds on and how mature that is. The rest of a row comes from the published profile vocabulary. The
+part [`profiles`](src/parts/profiles.ts) writes the table of each document that has an
+`ans:SpecTable` there, and compares the rows of the other documents with the RDF. The tables of
+document 18 are only compared, because an open change edits that document.
 
 ## The proofs
 

@@ -76,12 +76,14 @@ Outbound disclosure (am I sending what was asked for, in the form asked for).
 
 ## Profiles
 
+<!-- generated:profiles-13 from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
 |---|---|---|---|---|---|
 | `fixed-vocabulary` | Fixed vocabulary | Baseline | Versioned RDF vocabularies | Standard | `https://answerableagents.org/ns/profile/meaning/fixed-vocabulary` |
 | `registry-lookup` | Registry lookup | Sketch | A term and mapping registry | This work | `https://answerableagents.org/ns/profile/meaning/registry-lookup` |
 | `negotiated` | Negotiated | Sketch | A deliberation platform for standards | Research | `https://answerableagents.org/ns/profile/meaning/negotiated` |
 | `plain-language-upgrade` | Plain language, then upgrade | Sketch | | Research | `https://answerableagents.org/ns/profile/meaning/plain-language-upgrade` |
+<!-- /generated:profiles-13 -->
 
 ### `fixed-vocabulary`
 

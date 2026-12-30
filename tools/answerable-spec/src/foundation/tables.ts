@@ -7,12 +7,15 @@ export interface Table {
   file: string;
   header: string;
   rows: string[];
-  /** True when the graph gives the order of the rows too. */
-  ordered: boolean;
+  /**
+   * The id of its block, when the graph gives the whole table in its order and letter for letter.
+   * Then it is written into the document. A table without one is only compared with it.
+   */
+  block?: string;
 }
 
 /**
- * The tables of the overview and of Answerable Core whose content is in RDF, each row as the
+ * The tables of documents 00, 01 and 06 whose content is in RDF, each row as the
  * document prints it.
  */
 export function foundationTables(data: Store): Table[] {
@@ -31,41 +34,56 @@ export function foundationTables(data: Store): Table[] {
   const code = (subject: string) => `\`${one(subject, `${SKOS}notation`)}\``;
   const label = (subject: string) => one(subject, `${SKOS}prefLabel`);
 
+  /** The checks of a gate in order. The second part of a check has no row of its own. */
+  const checks = (side: string) =>
+    list(`${NS}checks/${side}`, `${ANS}checkOrder`).filter(
+      (check) => values(check, `${ANS}secondPartOf`).length === 0,
+    );
   const checkRows = ["Inbound", "Outbound"].flatMap((side) =>
-    list(`${NS}checks/${side.toLowerCase()}`, `${ANS}checkOrder`)
-      .filter((check) => values(check, `${ANS}secondPartOf`).length === 0)
-      .map((check, index) => {
-        // The table shortens the name of the layer "Accountability and redress".
-        const names = list(check, `${ANS}drawsOn`).map((layer) =>
-          label(layer).replace(" and redress", ""),
-        );
-        const layers = names.join(", ");
-        const name = one(check, `${ANS}checkName`);
-        return row([
-          `${side} ${index + 1}. ${name}`,
-          layers.charAt(0) + layers.slice(1).toLowerCase(),
-        ]);
-      }),
+    checks(side.toLowerCase()).map((check, index) => {
+      // The table shortens the name of the layer "Accountability and redress".
+      const names = list(check, `${ANS}drawsOn`).map((layer) =>
+        label(layer).replace(" and redress", ""),
+      );
+      const layers = names.join(", ");
+      const name = one(check, `${ANS}checkName`);
+      return row([
+        `${side} ${index + 1}. ${name}`,
+        layers.charAt(0) + layers.slice(1).toLowerCase(),
+      ]);
+    }),
   );
+  const questions = (side: string): Table => ({
+    name: `${side} checks`,
+    file: `${SPECS}/06-decision-semantics.md`,
+    header: "| # | Check | Question |",
+    rows: checks(side).map((check, index) =>
+      row([`${index + 1}`, one(check, `${ANS}checkName`), one(check, `${ANS}question`)]),
+    ),
+    block: `${side}-checks`,
+  });
   const members = (scheme: string) =>
     data.getSubjects(`${SKOS}topConceptOf`, `${NS}${scheme}`, null).map((term) => term.value);
 
   return [
+    questions("inbound"),
+    questions("outbound"),
     {
       name: "checks and layers",
       file: `${SPECS}/00-overview.md`,
       header: "| Check | Layers it mainly draws on |",
       rows: checkRows,
-      ordered: true,
+      block: "checks-and-layers",
     },
     {
       name: "layers",
       file: `${SPECS}/01-core.md`,
       header: "| Layer | Identifier | Question |",
-      rows: members("layers").map((layer) =>
-        row([label(layer), code(layer), one(layer, `${SKOS}definition`)]),
+      // A published layer that the list leaves out comes last, so that it isn't lost.
+      rows: [...new Set([...list(`${NS}table/layers`, `${ANS}rows`), ...members("layers")])].map(
+        (layer) => row([label(layer), code(layer), one(layer, `${SKOS}definition`)]),
       ),
-      ordered: false,
+      block: "layers",
     },
     {
       name: "kinds of message",
@@ -75,10 +93,13 @@ export function foundationTables(data: Store): Table[] {
       rows: members("message-kinds").map((kind) =>
         row([code(kind), one(kind, `${SKOS}definition`).replace(/\.$/, "")]),
       ),
-      ordered: false,
     },
   ];
 }
+
+/** A whole table, as its document prints it. */
+export const printTable = ({ header, rows }: Table) =>
+  [header, header.replace(/[^|]+/g, "---"), ...rows].join("\n");
 
 /** The rows below a header, or none when the document has no such table. */
 export function printedRows(markdown: string, header: string): string[] {
