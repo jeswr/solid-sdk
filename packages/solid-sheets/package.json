@@ -30,7 +30,7 @@
   "scripts": {
     "build": "pnpm -w exec tsc -p packages/solid-sheets/tsconfig.build.json && node scripts/copy-generated.mjs",
     "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated",
+    "codegen": "node node_modules/@jeswr/concord-models/src/cli.ts federation-codegen --out src/generated",
     "lint": "pnpm -w exec biome check packages/solid-sheets/src packages/solid-sheets/scripts packages/solid-sheets/test packages/solid-sheets/codegen/codegen.config.json packages/solid-sheets/package.json",
     "typecheck": "pnpm -w exec tsc -p packages/solid-sheets/tsconfig.json --noEmit",
     "test": "pnpm -w exec vitest run --root packages/solid-sheets"

@@ -60,7 +60,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/ontology.ttl --shapes codegen/shapes.ttl --config codegen/codegen.config.json --out src/generated"
+    "codegen": "node node_modules/@jeswr/concord-models/src/cli.ts federation-codegen --out src/generated"
   },
   "dependencies": {
     "@jeswr/fetch-rdf": "workspace:*",

@@ -24,7 +24,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-generated.mjs",
-    "codegen": "node node_modules/@jeswr/federation-codegen/dist/cli.js gen --ontology codegen/concord/ontology.ttl --shapes codegen/shapes.ttl --config codegen.config.json --out src/generated",
+    "codegen": "node node_modules/@jeswr/concord-models/src/cli.ts federation-codegen --out src/generated",
     "concord": "node node_modules/@jeswr/concord-models/src/cli.ts",
     "lint": "biome check src test scripts package.json codegen.config.json vitest.config.ts",
     "typecheck": "tsc --noEmit",
