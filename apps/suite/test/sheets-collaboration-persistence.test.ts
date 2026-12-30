@@ -1947,3 +1947,31 @@ it("stops log repair after an edit is too large for the server", async () => {
   expect(append).toHaveBeenCalledOnce();
   expect(locked).toHaveBeenCalledOnce();
 });
+
+it("reports interruptions to a reader and clears the notice when checks resume", async () => {
+  const t = transport();
+  const currency = vi.fn(async () => "current" as const);
+  const store = new t.FakeStore();
+  const log = new WorkbookCollaboration(container, t.fetch, true, store, undefined, {
+    workbook: container,
+    currency,
+  });
+  await log.open(snapshot);
+  const notice = vi.fn();
+  const detach = log.onReadStatus(notice);
+  try {
+    expect(notice).toHaveBeenLastCalledWith(true);
+    currency.mockRejectedValueOnce(new TypeError("offline"));
+    await log.sync(true);
+    expect(notice).toHaveBeenLastCalledWith(false);
+    store.failRead = true;
+    await expect(log.sync(true)).rejects.toThrow("Unavailable");
+    expect(notice).toHaveBeenLastCalledWith(false);
+    store.failRead = false;
+    await log.sync(true);
+    expect(notice).toHaveBeenLastCalledWith(true);
+  } finally {
+    detach();
+    await log.destroy();
+  }
+});

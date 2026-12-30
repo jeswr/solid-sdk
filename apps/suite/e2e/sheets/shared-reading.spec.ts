@@ -126,3 +126,26 @@ test("two tabs keep only the refused words when a reader reloads", async ({
   await expect(tab(page, "Sheet2")).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem("sheets-refusals"))).toBe("1");
 });
+
+test("a reader can reload the shared view after an interrupted read", async ({ page }, info) => {
+  const container = await open(page);
+  await page.evaluate((url) => {
+    const id = window.__sheetsEngine?.snapshot().id;
+    if (typeof id !== "string") throw new Error("Expected a workbook");
+    sessionStorage.setItem("sheets-refused-list", `${url}collab/${encodeURIComponent(id)}/`);
+    sessionStorage.setItem("sheets-read-only", url);
+  }, container);
+  await page.reload();
+  await waitForEngine(page, false);
+  const message = page.getByText("This view may be out of date", { exact: false });
+  await expect(message).toBeVisible();
+  await expect.poll(() => csv(page)).toBe("12\r\n18");
+  await accessible(page, info, "recovery-interrupted");
+  await reviewReader(page, "interrupted");
+  await page.evaluate(() => sessionStorage.removeItem("sheets-refused-list"));
+  await page.getByRole("button", { name: "Reload", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await expect(message).toHaveCount(0);
+  await waitForEngine(page, false);
+  await expect.poll(() => csv(page)).toBe("12\r\n18");
+});

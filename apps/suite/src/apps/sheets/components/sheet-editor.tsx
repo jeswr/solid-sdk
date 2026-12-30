@@ -549,6 +549,11 @@ export function SheetEditor({ container }: { container: string }) {
     useState<Pick<ComponentProps<typeof CellHistory>, "place" | "sheetName" | "now">>();
   const [chartEngine, setChartEngine] = useState<SheetEngine | null>(null);
   const [collaboration, setCollaboration] = useState<WorkbookCollaboration>();
+  const [currentReads, setCurrentReads] = useState(true);
+  useEffect(() => {
+    setCurrentReads(true);
+    return collaboration?.onReadStatus?.(setCurrentReads);
+  }, [collaboration]);
   const presence = collaboration?.presenceLog;
   const mountedId = useRef<string | undefined>(undefined);
   const place = useRef<
@@ -939,6 +944,7 @@ export function SheetEditor({ container }: { container: string }) {
     if (await state.checkAccess())
       setGrid((current) => ({ container, revision: (current?.revision ?? 0) + 1 }));
   };
+  const outdated = state.readOnly && !state.offlineCopy && (state.outdated || !currentReads);
   const saveCopy = (name: string, leaving = false, resume = false, version?: PrivateVersion) =>
     action(async () => {
       if (!engine.current) return;
@@ -1336,6 +1342,19 @@ export function SheetEditor({ container }: { container: string }) {
             state.shared && state.workbook ? { host: new URL(container).host, owner } : undefined
           }
         >
+          {outdated && (
+            <div className="sht-access-actions">
+              <p>This view may be out of date. Some changes couldn’t be loaded.</p>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || offline || refreshing}
+                onClick={() => void action(checkAccess)}
+              >
+                Reload
+              </Button>
+            </div>
+          )}
           {onlyHere && <p>Only this tab has your changes. Keep a copy before you close it.</p>}
           {viewOnly !== "own" && (
             <div className="sht-access-actions">
@@ -1344,7 +1363,7 @@ export function SheetEditor({ container }: { container: string }) {
                   Open with your account
                 </Button>
               )}
-              {state.shared && state.workbook?.account && (
+              {state.shared && state.workbook?.account && (!outdated || resumeAfterCopy) && (
                 <Button
                   size="sm"
                   variant="outline"

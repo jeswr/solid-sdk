@@ -51,6 +51,7 @@ export function createPendingSaves() {
     // last agreed: they differ once a save has merged somebody else's changes.
     let seen = initial.snapshot;
     let behind = false;
+    let outdated = false;
     // A refused save keeps its original file, validator and edit together. A later
     // read must never advance that validator or replace the value waiting for retry.
     let viewing: OpenedWorkbook | undefined;
@@ -283,14 +284,23 @@ export function createPendingSaves() {
       get behind() {
         return behind;
       },
+      /** A reader could not load or display a revision the watcher found. */
+      get outdated() {
+        return outdated;
+      },
       /** Show them: `show` puts the merged workbook on screen and returns what it then reads. */
       catchUp(show: (snapshot: Snapshot, revision: string) => Snapshot) {
         if (!behind) return;
         if (viewing) {
-          const shown = show(viewing.snapshot, viewing.version.snapshotEtag);
-          if (!queue.dirty) {
-            local = shown;
-            seen = local;
+          try {
+            const shown = show(viewing.snapshot, viewing.version.snapshotEtag);
+            if (!queue.dirty) {
+              local = shown;
+              seen = local;
+            }
+          } catch {
+            // The reader can reopen the shared file without touching their edit.
+            outdated = true;
           }
           behind = false;
           publish();
@@ -328,21 +338,27 @@ export function createPendingSaves() {
           theirs = await service.latest(initial.container, held);
           if (refreshing !== request) return;
         } catch (error) {
-          if (
-            refreshing === request &&
-            opened === before &&
-            !dropped &&
-            error instanceof WorkbookNotFoundError &&
-            !queue.dirty
-          ) {
-            opened = { ...opened, readOnly: true };
-            publish();
+          if (refreshing === request && opened === before && !dropped) {
+            if (error instanceof WorkbookNotFoundError && !queue.dirty)
+              opened = { ...opened, readOnly: true };
+            if (opened.readOnly) {
+              outdated = true;
+              publish();
+            }
           }
           return;
         } finally {
           if (refreshing === request) refreshing = undefined;
         }
-        if (dropped || opened !== before || theirs.snapshot.id !== opened.snapshot.id) return;
+        if (dropped || opened !== before) return;
+        if (theirs.snapshot.id !== (viewing ?? opened).snapshot.id) {
+          if (opened.readOnly) {
+            outdated = true;
+            publish();
+          }
+          return;
+        }
+        outdated = false;
         if (held && queue.dirty) {
           viewing = theirs;
           behind = true;
@@ -424,7 +440,11 @@ export function createPendingSaves() {
       setReadOnly(readOnly = true, shared?: OpenedWorkbook) {
         if (!readOnly && !opened.readOnly) return;
         if (readOnly && !opened.readOnly && queue.dirty) keepLocal();
-        if (shared) viewing = shared;
+        if (shared) {
+          viewing = shared;
+          outdated = false;
+          behind = false;
+        }
         opened = { ...opened, readOnly };
         if (!readOnly) {
           edit = Symbol();
@@ -451,6 +471,7 @@ export function createPendingSaves() {
         viewing = undefined;
         keptVersion = undefined;
         opened = next;
+        outdated = false;
         seen = next.snapshot;
         behind = false;
         title = next.metadata.title;

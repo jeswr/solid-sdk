@@ -132,6 +132,9 @@ export class WorkbookCollaboration {
   /** Not even reading is allowed any more, so there is nothing left to look for. */
   private readRefusal: Error | undefined;
   private readonly refusedListeners = new Set<() => void>();
+  private readonly readListeners = new Set<(current: boolean) => void>();
+  // A successful file check says nothing about missing log members and vice versa.
+  private readonly interrupted = new Set<string>();
   private listRefusal: SolidStoreError | undefined;
   private failureVersion = 0;
   private syncing: Promise<unknown> = Promise.resolve();
@@ -397,8 +400,11 @@ export class WorkbookCollaboration {
     store.listUpdateUrls = async (options) => {
       try {
         if (this.listRefusal) throw this.listRefusal;
-        return await listUpdates(options);
+        const result = await listUpdates(options);
+        this.readStatus("listing", true);
+        return result;
       } catch (error) {
+        this.readStatus("listing", false);
         if (listingRefused(error)) {
           this.presence.abort();
           if (error.status === 403) {
@@ -442,7 +448,23 @@ export class WorkbookCollaboration {
     });
   }
 
+  private readStatus(part: "file" | "listing" | "cells" | "skipped", current: boolean) {
+    const wasCurrent = this.interrupted.size === 0;
+    if (current) this.interrupted.delete(part);
+    else this.interrupted.add(part);
+    const nowCurrent = this.interrupted.size === 0;
+    if (wasCurrent !== nowCurrent) for (const listener of this.readListeners) listener(nowCurrent);
+  }
+
+  /** Whether this reader is still receiving all parts of the workbook. */
+  onReadStatus(listener: (current: boolean) => void) {
+    this.readListeners.add(listener);
+    listener(!this.interrupted.size);
+    return () => void this.readListeners.delete(listener);
+  }
+
   private skipped(cause: Error) {
+    this.readStatus("skipped", false);
     this.presence.abort();
     ++this.skippedUpdates;
     this.skipCause ??= cause;
@@ -614,7 +636,9 @@ export class WorkbookCollaboration {
   private async checkCurrent() {
     try {
       await this.assertCurrent();
+      this.readStatus("file", true);
     } catch (error) {
+      this.readStatus("file", false);
       if (this.retired && error === this.retired) return;
       // isCurrent could not be answered: keep working, a later check will decide.
     }
@@ -638,7 +662,13 @@ export class WorkbookCollaboration {
   private async pull() {
     const failureVersion = this.failureVersion;
     this.readPending.clear();
-    await this.provider.sync();
+    try {
+      await this.provider.sync();
+      this.readStatus("cells", failureVersion === this.failureVersion);
+    } catch (error) {
+      this.readStatus("cells", false);
+      throw error;
+    }
     this.promoteReads(failureVersion);
   }
 

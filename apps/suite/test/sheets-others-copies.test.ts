@@ -392,7 +392,7 @@ const fakeMount: MountEngine = async (_host, options) => {
     dispose: vi.fn(),
     exportCsv: () => "",
     activeSheet: () => ({ id: "data", name: "Data" }),
-    selectedCell: () => ({ sheetId: "data", cell: "C5" }),
+    selectedCell: () => ({ sheetId: "data", cell: "C5", deleted: false }),
     selectCell: vi.fn(),
     importCsv: () => ({ status: "imported" }),
   };
@@ -1135,7 +1135,11 @@ it.each([
     expect(copy.container.startsWith(BOB.storageUrl)).toBe(true);
     expect(JSON.stringify(copy.snapshot)).toContain("Bob's last words");
     const editorLog = mocks.mount.mock.calls[mounts]?.[1].collaboration as WorkbookCollaboration;
-    expect((await grid(mounts)).selectCell).toHaveBeenCalledWith({ sheetId: "data", cell: "C5" });
+    expect((await grid(mounts)).selectCell).toHaveBeenCalledWith({
+      sheetId: "data",
+      cell: "C5",
+      deleted: false,
+    });
     expect(editorLog.readOnly).toBe(false);
     expect(editorLog.unsent).toBe(false);
     expect(shown(editorLog)).not.toContain("Bob's last words");
@@ -1676,5 +1680,56 @@ it("keeps an unplaced sheet when the viewer can only read the file and an acknow
     expect(viewer.recoveredSnapshot?.sheetOrder).toEqual(["data", "other"]);
   } finally {
     await viewer.destroy();
+  }
+});
+
+it("lets a reader reload a partially available log without releasing an unsaved version", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const writer = pendingSaves.acquire(service, opened);
+  const local = {
+    ...opened.snapshot,
+    charts: { version: 2, entries: [{ title: "Device chart" }] },
+  };
+  writer.schedule(() => local);
+  here.access.writes = false;
+  await writer.flush();
+  here.access.list = false;
+  const editor = await openEditor(here);
+  try {
+    await vi.waitFor(() =>
+      expect(editor.host.textContent).toContain("This view may be out of date"),
+    );
+    const reload = labelled("Reload");
+    if (!reload) throw new Error("Expected Reload");
+    here.access.list = true;
+    await click(reload);
+    await act(() => vi.waitFor(() => expect(mocks.mount).toHaveBeenCalledTimes(2)));
+    expect(editor.host.textContent).not.toContain("This view may be out of date");
+    expect(writer.workbook.snapshot).toEqual(local);
+    expect(writer.dirty).toBe(true);
+    expect(mocks.mount.mock.calls[1]?.[1].snapshot.charts).toBeUndefined();
+    expect(labelled("Keep my changes as a copy")).toBeDefined();
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(opened.container, service.webId);
+  }
+});
+
+it("offers a reload on a live reader when the right to read the log changes", async () => {
+  const here = await shared();
+  await strand(here);
+  const editor = await openEditor(here);
+  try {
+    const viewer = mocks.mount.mock.calls[0]?.[1].collaboration as WorkbookCollaboration;
+    expect(labelled("Reload")).toBeUndefined();
+    here.access.list = false;
+    await act(async () => {
+      await viewer.sync(true);
+    });
+    expect(labelled("Reload")).toBeDefined();
+    expect(labelled("Keep my changes as a copy")).toBeDefined();
+  } finally {
+    await editor.unmount();
   }
 });

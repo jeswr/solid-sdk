@@ -231,7 +231,12 @@ export function useWorkbook(container: string) {
       const entry = writer.current;
       if (!entry?.workbook.readOnly) return false;
       const latest = await open();
-      if (entry !== writer.current || !entry.workbook.readOnly || !latest.account) return false;
+      if (
+        entry !== writer.current ||
+        !entry.workbook.readOnly ||
+        (entry.workbook.account && !latest.account)
+      )
+        return false;
       if (entry.dirty) entry.setReadOnly(true, latest);
       else {
         entry.reset(latest);
@@ -257,6 +262,7 @@ export function useWorkbook(container: string) {
     refuse: () => writer.current?.setReadOnly(true),
     /** Someone else's save is on the pod but not on screen: call `catchUp` when it suits. */
     behind,
+    outdated: writer.current?.outdated,
     catchUp: (show: (snapshot: Snapshot, revision: string) => Snapshot) =>
       writer.current?.catchUp(show),
     /** Someone else may have saved the workbook. */

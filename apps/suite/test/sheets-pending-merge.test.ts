@@ -350,3 +350,54 @@ it.each([
   expect(f.save).toHaveBeenCalledTimes(2);
   expect(f.entry.dirty).toBe(false);
 });
+
+it("marks a reader behind an unreadable revision until the next complete read", async () => {
+  const f = setup();
+  f.entry.schedule(() => snap("stay here"));
+  f.entry.setReadOnly();
+  f.latest.mockRejectedValueOnce(new Error("offline"));
+  await f.entry.refresh('"7"');
+  expect(f.entry.outdated).toBe(true);
+  expect(f.entry.workbook.snapshot).toEqual(snap("stay here"));
+  await f.entry.refresh('"7"');
+  expect(f.entry.outdated).toBe(false);
+  f.entry.catchUp(() => {
+    throw new Error("Unreadable resource");
+  });
+  expect(f.entry.outdated).toBe(true);
+  expect(f.entry.behind).toBe(false);
+  expect(f.entry.dirty).toBe(true);
+  f.entry.setReadOnly(true, book("reloaded", '"8"'));
+  expect(f.entry.outdated).toBe(false);
+  expect(f.entry.sharedView?.snapshot).toEqual(snap("reloaded"));
+  expect(f.entry.workbook.snapshot).toEqual(snap("stay here"));
+});
+
+it("keeps the last reader and indicates a replacement until reopening the right log", async () => {
+  const f = setup();
+  f.entry.setReadOnly();
+  const next = book("next", '"2"', { snapshot: { id: "new" } });
+  f.latest.mockResolvedValueOnce(next);
+  await f.entry.refresh('"2"');
+  expect(f.entry.outdated).toBe(true);
+  expect(f.entry.workbook.snapshot).toEqual(snap("first"));
+  f.entry.reset(next);
+  expect(f.entry.outdated).toBe(false);
+  expect(f.entry.workbook.snapshot).toEqual(next.snapshot);
+});
+
+it("follows a reloaded reader's new instance while the original file remains recoverable", async () => {
+  const f = setup();
+  f.entry.schedule(() => snap("held"));
+  const next = book("", '"2"', { readOnly: true, snapshot: { id: "new" } });
+  f.entry.setReadOnly(true, next);
+  const updated = { id: "new", value: "later" };
+  f.latest.mockResolvedValueOnce(book("", '"3"', { readOnly: true, snapshot: updated }));
+  await f.entry.refresh('"3"');
+  const show = vi.fn((data: Snapshot) => data);
+  f.entry.catchUp(show);
+  expect(show).toHaveBeenCalledWith(updated, '"3"');
+  expect(f.entry.outdated).toBe(false);
+  expect(f.entry.workbook.snapshot).toEqual(snap("held"));
+  expect(f.entry.workbook.version.snapshotEtag).toBe('"1"');
+});

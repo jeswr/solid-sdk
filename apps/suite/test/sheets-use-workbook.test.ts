@@ -842,3 +842,22 @@ it("pauses the shared writer as soon as access is known, even while device stora
     pendingSaves.drop(book.container, reader.webId);
   }
 });
+
+it("reloads an anonymous reader without joining an account or unlocking the editor", async () => {
+  const { book, options } = await setup();
+  const reader = createWorkbookService({
+    ...options,
+    publicFetch: options.fetch,
+    podRoot: "https://pod.example/reader/",
+  });
+  context.service = reader;
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    await act(async () => expect(await state.checkAccess()).toBe(true));
+    expect(state.workbook?.account).toBeUndefined();
+    expect(state.readOnly).toBe(true);
+    expect(state.isUnsaved()).toBe(false);
+  } finally {
+    await editor.unmount();
+  }
+});

@@ -272,6 +272,11 @@ reply. The editor never folds a reader's private cells into the live grid.
   their threads across grid changes. A new comment needs a fresh cell selection when the
   grid it started on has been replaced.
 
+When a revision, log listing or individual update cannot be read, the reader warns that
+the view may be out of date. **Reload** opens the shared workbook again without clearing
+the held edit. After a restore, the grid follows the new instance and keeps the old one
+separate. An interrupted connection can recover through the normal checks.
+
 **Check access** asks again with the account already authorised for this workbook. Once Write
 returns, **Keep a copy and edit here** saves the private work before reopening the shared
 file for fresh edits. Opening a shared workbook never gives permission to publish a refused
