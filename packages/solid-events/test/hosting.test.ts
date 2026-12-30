@@ -3,9 +3,21 @@ import { expect, it, vi } from "vitest";
 import { createHostingRepository } from "../src/hosting.js";
 import { hostingContact, openBriefing, sendProposal } from "../src/hosting-brief.js";
 import { event } from "./fixtures.js";
-import { factory, guest, helper, makePod, owner, root, second } from "./hosting-pod.js";
+import {
+  createHostingAccess,
+  factory,
+  guest,
+  helper,
+  makePod,
+  owner,
+  root,
+  second,
+} from "./decision-pod.js";
 
-vi.mock("../src/hosting-access.js", () => import("./hosting-pod.js"));
+vi.mock(import("../src/hosting-access.js"), async (original) => ({
+  ...(await original()),
+  createHostingAccess: (...args) => createHostingAccess(...args),
+}));
 
 async function setup() {
   const pod = makePod(),
@@ -308,3 +320,230 @@ it("retains deletion authority through interruption, refuses unknown replies, ne
   expect(files.has(paths.log)).toBe(false);
   expect(registrations).toEqual([]);
 });
+it.each([
+  "editor",
+  "viewer",
+] as const)("removal takes priority over a delayed %s offer grant and blocks the old URL after rejoining", async (grant) => {
+  const pod = await setup(),
+    { repo, hooks, retired, assignments, abandoned } = pod;
+  const card = await pod.publish();
+  const pause = pausePoint(),
+    resume = pausePoint();
+  hooks.before = async (w) => {
+    if (w.grant === grant) {
+      pause.resolve();
+      await resume.promise;
+    }
+  };
+  const offering = repo.change(card, { operation: "offer", webId: helper, duties: ["edit"] });
+  await pause.promise;
+  try {
+    const current = await repo.open(card.url);
+    const a = current.log.assignments[0];
+    if (!a) throw Error("No assignment");
+    expect(current.log.pending?.writes.some((w) => w.grant === grant)).toBe(true);
+    const ended = await repo.change(current, { operation: "remove", assignmentId: a.id });
+    expect(retired.has(a.id)).toBe(true);
+    expect(abandoned.some((w) => w.grant === grant)).toBe(true);
+    resume.resolve();
+    await expect(offering).rejects.toThrow();
+    expect(assignments.has(a.id)).toBe(false);
+    const newer = await repo.change(ended, { operation: "offer", webId: helper, duties: ["edit"] });
+    expect(newer.log.assignments.find((v) => v.stage === "offered")?.id).not.toBe(a.id);
+  } finally {
+    resume.resolve();
+    await offering.catch(() => undefined);
+  }
+});
+it.each([
+  "viewer",
+  "commenter",
+] as const)("a late guest %s grant cannot land after interrupted publication is withdrawn", async (grant) => {
+  const { repo, draft, hooks, guests, abandoned } = await setup();
+  const card = await repo.change(draft, { operation: "guest", suggestedGuest: guest });
+  let stopped = false;
+  hooks.before = async (w) => {
+    if (w.grant === grant && !stopped) {
+      stopped = true;
+      const updated = await repo.recover(await repo.open(card.url));
+      expect(updated?.log.event.publication).toBe("draft");
+    }
+  };
+  await expect(repo.change(card, { operation: "publish" })).rejects.toThrow();
+  expect(stopped).toBe(true);
+  expect(abandoned.some((w) => w.grant === grant)).toBe(true);
+  expect(guests.size).toBe(0);
+  expect((await repo.open(card.url)).log.pending).toBeUndefined();
+});
+it("honours a decline that arrived during activation without clearing the live file", async () => {
+  const { repo, offer, hooks, paths, options } = await setup();
+  const { open, send, review } = await offer();
+  await send({ operation: "accept" });
+  const waiting = await open();
+  hooks.before = async (w) => {
+    if (w.url === paths.eventUrl) {
+      hooks.before = undefined;
+      await sendProposal(options.fetch, waiting, factory, { operation: "decline" }, true);
+    }
+  };
+  const card = await repo.decide(await review(), { approve: true });
+  expect(card.log.event.coHosts).toEqual([helper]);
+  const departure = await review();
+  expect(departure.request.operation).toBe("decline");
+  expect(departure.before.actionText).toBe("Co-host");
+  await expect(repo.decide(departure, { approve: false })).rejects.toThrow();
+  const ended = await repo.decide(departure, { approve: true });
+  expect(ended.log.event.coHosts).toBeUndefined();
+});
+it("removal beats an undecided edit and preserves the first valid decision", async () => {
+  const { repo, active } = await setup();
+  const { card, a, send, review } = await active();
+  await send({ operation: "edit", detailField: "name", actionText: "Superseded" });
+  const shown = await review();
+  const closed = await repo.change(card, { operation: "remove", assignmentId: a.id });
+  await expect(repo.decide(shown, { approve: true })).rejects.toThrow();
+  expect(closed.log.event.name).toBe(event.name);
+  expect(closed.log.history.at(-1)?.operation).toBe("remove");
+});
+it("reconciles a recorded edit and still removes a co-host if briefing access changed before sync", async () => {
+  const { repo, active, assignments } = await setup();
+  const { a, send, review, card } = await active();
+  await send({ operation: "edit", detailField: "name", actionText: "Accepted" });
+  const proposal = await review();
+  const pod = await repo.open(card.url);
+  expect(pod.log.event.name).toBe(event.name);
+  const action = repo.decide(proposal, { approve: true });
+  await action;
+  assignments.delete(a.id);
+  const edited = await repo.open(card.url);
+  await expect(
+    repo.change(edited, { operation: "edit", detailField: "description", actionText: "Recorded" }),
+  ).rejects.toThrow();
+  const partial = await repo.open(card.url);
+  expect(partial.log.pending?.phase).toBe("sync");
+  const closed = await repo.change(partial, { operation: "remove", assignmentId: a.id });
+  expect(closed.log.event.coHosts).toBeUndefined();
+  expect(closed.log.event.description).toBe("Recorded");
+  expect(closed.log.history.slice(-2).map((d) => d.operation)).toEqual(["edit", "remove"]);
+});
+it("requires a fresh explicit choice to repair a missing guest grant and refuses unexpected readers", async () => {
+  const { repo, guests, publish } = await setup();
+  const card = await publish();
+  guests.delete(guest);
+  expect(await repo.missingGuests(card)).toEqual([guest]);
+  await expect(repo.change(card, { operation: "repair", webId: guest })).rejects.toThrow();
+  await expect(
+    repo.change(card, { operation: "offer", webId: helper, duties: ["edit"] }),
+  ).rejects.toThrow();
+  expect(guests.size).toBe(0);
+  const fixed = await repo.change(
+    card,
+    { operation: "repair", webId: guest },
+    { webId: guest, grants: true },
+  );
+  expect([...guests]).toEqual([[guest, "commenter"]]);
+  expect(await repo.missingGuests(fixed)).toEqual([]);
+  guests.set(second, "viewer");
+  await expect(repo.missingGuests(fixed)).rejects.toThrow();
+  await expect(
+    repo.change(fixed, { operation: "repair", webId: guest }, { webId: guest, grants: true }),
+  ).rejects.toThrow();
+});
+it("checks the exact model, control address, policy versions, event body and session before consuming the request", async () => {
+  const { repo, active, hooks, changes, files, paths } = await setup();
+  const { contact, send, review } = await active();
+  await send({ operation: "notice", actionText: "See you there" });
+  const shown = await review();
+  const before = changes.length;
+  for (const change of [
+    { control: "https://elsewhere.example/policy" },
+    { model: "acp" },
+    { policyEtag: '"new"' },
+  ]) {
+    hooks.policy = (f) => {
+      if (f.url === contact.request) Object.assign(f, change);
+    };
+    await expect(repo.decide(shown, { approve: true })).rejects.toThrow();
+  }
+  hooks.policy = undefined;
+  const file = files.get(paths.eventUrl);
+  if (!file) throw Error("No event");
+  const body = file.text;
+  file.text = body.replace("Lantern supper", "A new name");
+  await expect(repo.decide(shown, { approve: true })).rejects.toThrow();
+  file.text = body;
+  hooks.session = () => {
+    throw Error("Signed out");
+  };
+  await expect(repo.decide(shown, { approve: true })).rejects.toThrow("Signed out");
+  expect(changes.length).toBe(before);
+});
+it.each([
+  "brief",
+  "event",
+  "remove",
+  "cancel",
+  "guest",
+  "drop",
+] as const)("recovers a lost response and immediate outage at %s without duplicates or replay", async (step) => {
+  const pod = await setup(),
+    { repo, active, hooks, paths, guests, changes } = pod;
+  const { card, a, contact } = await active();
+  let tripped = false;
+  hooks.after = (w) => {
+    if (
+      (step === "brief" && w.url === contact.brief) ||
+      (step === "event" && w.url === paths.eventUrl) ||
+      (step === "remove" && w.target === contact.brief) ||
+      (step === "cancel" && w.target === paths.replies) ||
+      (step === "guest" && w.grant === "viewer") ||
+      (step === "drop" && w.method === "DELETE")
+    ) {
+      if (!tripped) {
+        tripped = true;
+        hooks.session = () => {
+          throw Error("offline");
+        };
+        throw Error("lost response");
+      }
+    }
+  };
+  const before = changes.length;
+  const operation =
+    step === "brief" || step === "event"
+      ? ({ operation: "edit", detailField: "name", actionText: "New evening" } as const)
+      : step === "cancel"
+        ? ({ operation: "cancel" } as const)
+        : step === "remove"
+          ? ({ operation: "remove", assignmentId: a.id } as const)
+          : step === "guest"
+            ? ({ operation: "guest", suggestedGuest: second } as const)
+            : ({ operation: "drop", webId: guest } as const);
+  await expect(
+    repo.change(card, operation, { cancel: true, webId: second, grants: true }),
+  ).rejects.toThrow();
+  expect(tripped).toBe(true);
+  hooks.session = undefined;
+  const lost = await repo.open(card.url);
+  expect(lost.log.pending).toBeDefined();
+  const fixed = await repo.recover(lost);
+  if (!fixed) throw Error("Lost event");
+  expect(fixed.log.pending).toBeUndefined();
+  expect(fixed.log.history.length).toBe(card.log.history.length + 1);
+  if (step === "brief" || step === "event") expect(fixed.log.event.name).toBe("New evening");
+  if (step === "cancel" || step === "remove") expect(fixed.log.event.coHosts).toBeUndefined();
+  if (step === "cancel") expect(guests.get(guest)).toBe("viewer");
+  if (step === "drop") expect(guests.size).toBe(0);
+  if (step === "guest") {
+    expect([...guests]).toEqual([[guest, "commenter"]]);
+    expect(changes.slice(before).filter((w) => w.grant)).toHaveLength(1);
+    expect(fixed.log.history.at(-1)?.outcome).toBe("stopped");
+  }
+});
+function pausePoint() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}

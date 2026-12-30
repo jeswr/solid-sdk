@@ -179,12 +179,3 @@ it("keeps the competing request on a conflict and handles a step down across act
     actionText: "Other tab",
   });
 });
-
-// Use the interface first. The access suite exercises the real path parser.
-vi.mock("../src/hosting-access.js", () => ({
-  hostedTarget: (value: string) =>
-    value === brief
-      ? { storageRoot: "https://host.example/", eventId, eventUrl: url, assignmentId }
-      : undefined,
-  hostingPaths: () => ({ eventUrl: url, assignment: () => ({ brief, request }) }),
-}));

@@ -204,13 +204,41 @@ export function createHostingRepository(options: HostOptions) {
       const s = store(expected.url);
       const card = await s.read(expected);
       if (input.operation === "remove") {
-        ensure(!card.log.pending, "Finish the current change before removing this co-host.");
+        const previous = card.log.pending;
+        if (previous) {
+          if (
+            previous.decision.operation === "offer" &&
+            previous.decision.assignmentId === input.assignmentId &&
+            previous.phase !== "sync"
+          )
+            return execute(s, card, true);
+          // In sync, the effect and its new version are already in the log.
+          // A broken briefing must never block revocation of that very file.
+          ensure(
+            previous.phase === "sync",
+            "Finish the recorded change before removing this co-host.",
+          );
+          card.log.history.push(previous.decision);
+          delete card.log.pending;
+        }
         await s.verifyEvent(card.log);
-      } else await s.snapshot(card, input.operation === "repair" ? input.webId : undefined);
+      } else {
+        const rights = await s.snapshot(
+          card,
+          ["repair", "drop", "withdraw"].includes(input.operation),
+        );
+        if (input.operation === "repair")
+          check(s.verifyGuests(card.log, rights, true).includes(input.webId));
+      }
       makePlan(s, card, input, choice);
       await s.record(card);
       return execute(s, card);
     });
+  }
+  async function missingGuests(shown: HostView) {
+    const s = store(shown.url);
+    const card = await s.read(shown);
+    return s.verifyGuests(card.log, await s.snapshot(card, true), true);
   }
   async function preview(shown: HostView, assignmentId: string) {
     const s = store(shown.url);
@@ -260,6 +288,17 @@ export function createHostingRepository(options: HostOptions) {
     }
     return [...all, ...log.history];
   }
-  return { list, open, create, change, preview, decide, recover, delete: removeEvent, history };
+  return {
+    list,
+    open,
+    create,
+    change,
+    missingGuests,
+    preview,
+    decide,
+    recover,
+    delete: removeEvent,
+    history,
+  };
 }
 export type HostingRepository = ReturnType<typeof createHostingRepository>;

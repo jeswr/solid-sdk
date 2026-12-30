@@ -208,16 +208,17 @@ export class OwnerStore {
     check(rights.invitation.url === this.url && rights.replies.url === this.paths.replies);
     return rights;
   }
-  verifyGuests(log: HostingLog, rights: GuestRights, ignore?: string) {
-    const who = (w: string) => w !== ignore;
-    const expected =
-      log.event.publication === "draft" ? [] : log.guests.map((g) => g.data.webId).filter(who);
-    const actual = rights.guests.filter((g) => who(g.webId));
+  verifyGuests(log: HostingLog, rights: GuestRights, allowMissing = false) {
+    const expected = log.event.publication === "draft" ? [] : log.guests.map((g) => g.data.webId);
+    const actual = rights.guests;
     const role = log.event.eventStatus === EVENT_STATUS.scheduled ? "commenter" : "viewer";
+    check(new Set(actual.map((g) => g.webId)).size === actual.length);
     check(
-      expected.length === actual.length &&
-        expected.every((w) => actual.some((g) => g.webId === w && g.role === role)),
+      actual.every((g) => expected.includes(g.webId) && (g.role === role || g.role === "viewer")),
     );
+    const missing = expected.filter((w) => !actual.some((g) => g.webId === w && g.role === role));
+    check(!missing.length || allowMissing);
+    return missing;
   }
   async members(folder: string) {
     const { dataset } = await getHostingFile(this.fetch, folder, "log");
@@ -252,14 +253,14 @@ export class OwnerStore {
         entities.Event.build(this.url, log.event).equals(event.dataset),
     );
   }
-  async snapshot(card: HostView, missing?: string) {
+  async snapshot(card: HostView, allowMissing = false) {
     const { log } = card;
     ensure(!log.pending, "Finish the previous change first.");
     ensure(log.assignments.every((a) => live(a) || a.stage === "ended"));
     await this.verifyEvent(log);
     const rights = await this.rights(log);
     check(rights.invitation.etag === log.eventEtag);
-    this.verifyGuests(log, rights, missing);
+    this.verifyGuests(log, rights, allowMissing);
     await this.verifyList(log.guests);
     await this.current(card);
     return rights;

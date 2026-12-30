@@ -4,13 +4,8 @@
 import { createRequire } from "node:module";
 import { buildListingDataset } from "@jeswr/ldp-container";
 import type { DataFactory } from "@rdfjs/types";
-import type {
-  GuestRole,
-  HostedFile,
-  HostingAccess,
-  HostingPaths,
-  HostingWrite,
-} from "../src/hosting-access.js";
+import type { GuestRole, HostedFile, HostingAccess, HostingWrite } from "../src/hosting-access.js";
+import { hostingPaths } from "../src/hosting-access.js";
 import { entities } from "../src/model.js";
 
 const n3 = createRequire(import.meta.resolve("@jeswr/model-runtime"))("n3") as typeof import("n3");
@@ -26,38 +21,6 @@ export function createHostingAccess({ fetch }: { fetch: typeof globalThis.fetch 
   if (!access || access.paths.eventUrl !== url) throw Error("Other event");
   return access;
 }
-export function hostingPaths(storageRoot: string, eventId: string): HostingPaths {
-  const base = `${storageRoot}hosted/events/`,
-    folder = `${base + eventId}/`,
-    hosting = `${folder}hosting/`;
-  return {
-    base,
-    folder,
-    hosting,
-    eventUrl: `${folder}index.ttl`,
-    log: `${hosting}owner.ttl`,
-    invitees: `${folder}invitees/`,
-    replies: `${folder}rsvps/`,
-    assignment(id) {
-      const folder = `${hosting + id}/`;
-      return { folder, brief: `${folder}brief.ttl`, request: `${folder}request.ttl` };
-    },
-  };
-}
-export function hostedTarget(url: string) {
-  const match =
-    /^(https:\/\/[^/]+\/)hosted\/events\/([a-z0-9-]+)\/(?:index.ttl|hosting\/([a-z0-9-]+)\/brief.ttl)$/.exec(
-      url,
-    );
-  if (!match?.[1] || !match[2]) return;
-  return {
-    storageRoot: match[1],
-    eventId: match[2],
-    eventUrl: hostingPaths(match[1], match[2]).eventUrl,
-    assignmentId: match[3],
-  };
-}
-
 export function makePod() {
   const id = crypto.randomUUID(),
     paths = hostingPaths(root, id),
@@ -224,6 +187,8 @@ export function makePod() {
       if (role !== "commenter" && guests.get(webId) === "commenter")
         await update(expected.replies, "viewer");
       if (!role && guests.has(webId)) await update(expected.invitation, null);
+      for (const w of pending ?? [])
+        if (w.grant && policies.get(w.target) === w.ifMatch) policies.set(w.target, tag());
       return access.guestRights();
     },
     async prepareAssignment(id, guard) {

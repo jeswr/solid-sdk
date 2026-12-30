@@ -149,11 +149,9 @@ async function grant(store: OwnerStore, card: HostView, plan: HostingPlan, etag:
   const list = plan.decision.operation === "publish" ? guests : plan.guest ? [plan.guest] : [];
   let rights = await store.rights(log);
   check(rights.invitation.etag === etag);
-  store.verifyGuests(
-    log,
-    rights,
-    plan.decision.operation === "repair" ? plan.guest?.data.webId : undefined,
-  );
+  const repairing = plan.decision.operation === "repair";
+  const missing = store.verifyGuests(log, rights, repairing);
+  if (repairing) check(plan.guest && missing.includes(plan.guest.data.webId));
   for (const guest of list) {
     check(rights.invitation.etag === etag);
     rights = await store.access.setGuestRights(
@@ -248,13 +246,13 @@ async function finish(store: OwnerStore, card: HostView, plan: HostingPlan) {
   await store.verifyEvent(log);
   const rights = await store.rights(log);
   check(rights.invitation.etag === log.eventEtag);
-  store.verifyGuests(
+  const missing = store.verifyGuests(
     log,
     rights,
-    plan.decision.operation === "repair" && plan.decision.outcome === "stopped"
-      ? plan.guest?.data.webId
-      : undefined,
+    ["repair", "remove", "leave", "decline", "drop"].includes(plan.decision.operation),
   );
+  if (plan.decision.operation === "repair" && plan.decision.outcome === "applied")
+    check(plan.guest && !missing.includes(plan.guest.data.webId));
   await store.verifyList(log.guests);
   for (const a of log.assignments) {
     if (live(a)) await writeBriefing(store, card, a);
