@@ -289,6 +289,7 @@ storeModel("RecordedMessage", {
   settledAccept: iri("settledAccept", true),
   settledDigest: text("settledDigest", true),
   settledWire: text("settledWire", true),
+  settledDocument: text("settledDocument", true),
   settledConfiguration: iri("settledConfiguration", true),
   settledUsage: text("settledUsage", true),
   settledUntil: instant("settledUntil", true),

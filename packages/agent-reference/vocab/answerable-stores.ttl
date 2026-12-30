@@ -1310,6 +1310,10 @@ awp:settledWire a rdf:Property; rdfs:label "acceptance wire digest";
     rdfs:comment "The digest of the acceptance as received.";
     rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
 
+awp:settledDocument a rdf:Property; rdfs:label "acceptance document digest";
+    rdfs:comment "The digest of the protected document of the acceptance, without its proof.";
+    rdfs:domain awp:RecordedMessage; rdfs:range xsd:string .
+
 awp:settledConfiguration a rdf:Property; rdfs:label "acceptance configuration";
     rdfs:comment "The configuration used to admit or refuse the acceptance.";
     rdfs:domain awp:RecordedMessage; rdfs:range rdfs:Resource .

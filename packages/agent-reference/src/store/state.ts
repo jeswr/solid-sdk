@@ -326,6 +326,7 @@ export interface RuntimeState {
       settledAccept?: Iri;
       settledDigest?: string;
       settledWire?: string;
+      settledDocument?: string;
       settledConfiguration?: string;
       settledUsage?: string;
       settledUntil?: string;

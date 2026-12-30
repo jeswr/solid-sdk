@@ -475,6 +475,7 @@ import {
 import {
   encodeMessageProof,
   type RecordedMessageRestore,
+  recordedPacket,
   verifyRecordedMessage,
 } from "../wire/recorded-message.js";
 import { receiveCarriage } from "./carriage-gate.js";
@@ -1451,8 +1452,7 @@ export class AgentRuntime {
     )
       this.ledger.takeBack(savedHead);
     this.committedHead = this.ledger.head();
-    for (const [id, seen] of Object.entries(this.state.seen))
-      if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
+    this.indexDeliveries();
     if (!options.gates?.trustRoots) {
       this.state.auditApprovalProofs ??= {};
       this.state.emailChallenges ??= {};
@@ -3381,7 +3381,7 @@ export class AgentRuntime {
     gate: InboundGate,
     binding: string | undefined,
     options: {
-      replay?: SeenEntry;
+      replay?: Pick<SeenEntry, "senderKid">;
       digest?: string;
       held?: ConfigurationHold;
       frameDigest?: () => string | undefined;
@@ -3467,6 +3467,18 @@ export class AgentRuntime {
     );
   }
 
+  /** The protected document of a settled acceptance. One that was held is read from the record. */
+  private async settledDocument(
+    offer: RuntimeState["recordMessages"][string],
+    accept: Message<"accept">,
+  ) {
+    if (offer.settledDocument) return offer.settledDocument;
+    const proof = this.state.recordMessages[accept.id]?.jws;
+    const packet = proof && recordedPacket(proof);
+    // Without either, only the same bytes are known to be the same delivery.
+    return (packet && (await this.admittedDocumentDigest(accept, packet))) || null;
+  }
+
   private usageControl(wireId: string): SeenEntry["usageControl"] {
     const { gates } = this.options;
     const configuration = activeConfiguration(gates, wireId);
@@ -3482,6 +3494,14 @@ export class AgentRuntime {
   private liveReplay(id: string, now: number): SeenEntry | undefined {
     const seen = this.state.seen[id];
     if (seen && Date.parse(seen.expiresAt) + this.limits.maxClockSkewMs >= now) return seen;
+  }
+
+  private indexDeliveries() {
+    this.seenByWireDigest.clear();
+    for (const { settledWire, settledAccept } of Object.values(this.state.recordMessages))
+      if (settledWire && settledAccept) this.seenByWireDigest.set(settledWire, settledAccept);
+    for (const [id, seen] of Object.entries(this.state.seen))
+      if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
   }
 
   private settlement(accept: string) {
@@ -3508,7 +3528,14 @@ export class AgentRuntime {
     );
   }
 
-  private decideOffer(msg: Message<"accept">, refusalReason?: ReasonCode, wire?: WireMessage) {
+  private decideOffer(
+    msg: Message<"accept">,
+    refusalReason?: ReasonCode,
+    wire?: WireMessage,
+    delivery: Pick<SeenEntry, "wireDigest" | "documentDigest"> | undefined = this.state.seen[
+      msg.id
+    ],
+  ) {
     const offer = this.state.recordMessages[msg.body.proposal]!;
     offer.settledAccept = msg.id;
     offer.settledDigest = digestOf(msg);
@@ -3516,7 +3543,8 @@ export class AgentRuntime {
     if (wire) {
       offer.settledWire = this.inbound.replayDigest(wire);
       this.rememberInbound(msg, wire, this.now());
-    } else if (seen?.wireDigest) offer.settledWire = seen.wireDigest;
+    } else if (delivery?.wireDigest) offer.settledWire = delivery.wireDigest;
+    if (delivery?.documentDigest) offer.settledDocument = delivery.documentDigest;
     if (seen?.usageControl) {
       offer.settledUsage = digestOf(seen.usageControl);
       offer.settledConfiguration = msg.configuration;
@@ -3539,6 +3567,8 @@ export class AgentRuntime {
       }
     }
     this.forgetReplay(msg.id);
+    // Its repeat is still a duplicate for the limits on a sender.
+    if (offer.settledWire) this.seenByWireDigest.set(offer.settledWire, msg.id);
     this.persist();
     return offer;
   }
@@ -10460,7 +10490,10 @@ export class AgentRuntime {
             ? this.inbound.replayDigest(recovered)
             : undefined;
           const id = digest ? this.seenByWireDigest.get(digest) : undefined;
-          const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
+          const replay = id
+            ? (this.liveReplay(id, this.clock().getTime()) ??
+              (this.settlement(id) && { senderKid: this.inbound.senderHint(recovered).kid }))
+            : undefined;
           replayId = replay ? id : undefined;
           return this.preflightSender(recovered, this.inbound, meta.binding, {
             replay,
@@ -10716,13 +10749,7 @@ export class AgentRuntime {
       admission.failIntegrity("replay-conflict", "message id still belongs to an admitted request");
       this.reject("replay-conflict", "message id still belongs to an admitted request");
     }
-    if (
-      seen &&
-      (!sameDelivery(seen, replayIdentity) ||
-        (this.commitments02(msg.conversation) &&
-          msg.kind === "accept" &&
-          seen.wireDigest !== receivedWireDigest))
-    ) {
+    if (seen && !sameDelivery(seen, replayIdentity)) {
       admission.failIntegrity("replay-conflict", "message id reused with different content");
       this.reject("replay-conflict", "message id reused with different content");
     }
@@ -10745,7 +10772,7 @@ export class AgentRuntime {
       this.recordBlockedSender(this.inbound, blocked);
       return this.result("rejected", { reason: "not-authorised", outbound: [] });
     };
-    const ownOffer = checked.ok && signedBy && msg.kind === "accept" && this.ownOffer(msg);
+    const ownOffer = signedBy && msg.kind === "accept" && this.ownOffer(msg);
     if ((seen || ownOffer) && senderBlocked) {
       if (ownOffer) {
         for (const [id, hold] of Object.entries(this.state.trustHolds))
@@ -10792,7 +10819,8 @@ export class AgentRuntime {
         if (
           !ownOffer ||
           offer.settledDigest !== msgDigest ||
-          offer.settledWire !== receivedWireDigest
+          (offer.settledWire !== receivedWireDigest &&
+            (await this.settledDocument(offer, msg)) !== admittedDocumentDigest)
         ) {
           admission.failIntegrity("replay-conflict", "message id reused with different content");
           this.reject("replay-conflict", "message id reused with different content");
@@ -10911,6 +10939,8 @@ export class AgentRuntime {
     }
     if (!checked.ok) {
       admission.failIntegrity(checked.reason, checked.detail);
+      const settled = await this.refuseAcceptanceConfiguration(msg, admission, replayIdentity);
+      if (settled) return settled;
       return this.refuseConfiguration(
         msg,
         signedBy?.party ?? signedBy?.subject,
@@ -11745,9 +11775,7 @@ export class AgentRuntime {
     }
     this.state = state;
     this.inboundWindows = undefined;
-    this.seenByWireDigest.clear();
-    for (const [id, seen] of Object.entries(state.seen))
-      if (seen.wireDigest) this.seenByWireDigest.set(seen.wireDigest, id);
+    this.indexDeliveries();
     publish?.();
     for (const present of trace) present();
     this.flushContinuity();
@@ -12315,12 +12343,16 @@ export class AgentRuntime {
     });
   }
 
-  private refuseConfigurationStepDown(
+  private async refuseConfigurationStepDown(
     msg: AnyMessage,
     ingress: ConfigurationIngress,
     party?: Iri,
     previous?: string,
   ): Promise<StepResult> {
+    const settled =
+      !ingress.settlement &&
+      (await this.refuseAcceptanceConfiguration(msg, ingress.admission, ingress.replay));
+    if (settled) return settled;
     if (!ingress.settlement)
       return this.refuseConfiguration(msg, party, msg.configuration, previous, ingress.replay);
     const reason = "unsupported-configuration";
@@ -12329,7 +12361,33 @@ export class AgentRuntime {
       "The offered configuration is outside the receiver’s acceptance policy.",
     );
     this.persist();
-    return Promise.resolve(this.result("rejected", { reason, outbound: [] }));
+    return this.result("rejected", { reason, outbound: [] });
+  }
+
+  /** A verified acceptance of an own offer gets its one final answer, also for this reason. */
+  private async refuseAcceptanceConfiguration(
+    msg: AnyMessage,
+    admission: ConfigurationIngress["admission"],
+    replay: ConfigurationIngress["replay"],
+  ): Promise<StepResult | undefined> {
+    if (
+      msg.kind !== "accept" ||
+      !this.ownOffer(msg) ||
+      this.state.recordMessages[msg.body.proposal]?.settledAccept
+    )
+      return;
+    // A stop decides nothing. The acceptor sends its message again until it has the answer.
+    if (this.stopped && !this.state.configurationRefusals?.[digestOf(msg)])
+      return this.result("pending-approval", { reason: "missing-context", outbound: [] });
+    const reason = "unsupported-configuration";
+    admission.refuse(
+      reason,
+      "The offered configuration is outside the receiver’s acceptance policy.",
+    );
+    if (!this.state.conversations[msg.conversation]) this.restoreClosedOffer(msg);
+    const { outbound } = await this.releaseAnswer(this.decideOffer(msg, reason, undefined, replay));
+    this.persist();
+    return this.result("rejected", { reason, outbound });
   }
 
   private async refuseConfiguration(
@@ -25822,6 +25880,7 @@ export class AgentRuntime {
       )
         continue;
       if (offer.answer) delete this.state.outbox[offer.answer];
+      if (offer.settledWire) this.seenByWireDigest.delete(offer.settledWire);
       delete this.state.recordMessages[id];
       this.retainedMessageViews.delete(id);
     }

@@ -7288,3 +7288,130 @@ it("repeats a delivery that was approved together with its acceptance", async ()
   f.a.close();
   f.b.close();
 });
+
+const weaker = (f: Awaited<ReturnType<typeof fixture>>) => {
+  f.a["state"].strongestConfigurations = {
+    [offeree.party]: { configuration: CONFIG_QUERY, lastSeenAt: f.now().toISOString() },
+  };
+};
+
+it("answers an acceptance in a refused configuration with one signed refusal", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  weaker(f);
+  const first = await f.a.receive(accept.wire);
+  expect(first).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
+  const refusal = required(first.outbound[0]);
+  expect(refusal.message).toMatchObject({
+    kind: "refuse",
+    body: { ref: accept.id, reason: "unsupported-configuration" },
+  });
+  expect((await f.a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual([refusal.wire]);
+  f.a.close();
+  const a = await f.open(offeror);
+  // The decision stands, also when the configuration would be accepted now.
+  a["state"].strongestConfigurations = {};
+  expect((await a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual([refusal.wire]);
+  expect((await f.b.receive(refusal.wire)).disposition).toBe("accepted");
+  expect(f.b.agreementsHoldingRecord()).toEqual([]);
+  a.close();
+  f.b.close();
+});
+
+it("does not decide on an acceptance in a refused configuration while stopped", async () => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  weaker(f);
+  const instruct = (action: "stop" | "resume", sequence: number) =>
+    signPrincipalInstruction(f.cast.get(offeror.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeror.actor,
+      issuer: offeror.party,
+      action,
+      sequence,
+      issuedAt: f.now().toISOString(),
+      validUntil: new Date(f.now().getTime() + 3600000).toISOString(),
+    });
+  await f.a.stop(await instruct("stop", 1));
+  expect(await f.a.receive(accept.wire)).toMatchObject({ outbound: [] });
+  expect(f.a["state"].recordMessages[f.offer.id]?.settledAccept).toBeUndefined();
+  await f.a.resume(await instruct("resume", 2));
+  expect((await f.a.receive(accept.wire)).outbound.map((o) => o.kind)).toEqual(["refuse"]);
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  false,
+  true,
+])("answers the repeat of a settled acceptance in a full sender window, restarted %s", async (restarted) => {
+  const f = await fixture(quote, undefined, false, true);
+  const accept = await f.approveAccept();
+  const limit = (runtime: AgentRuntime) =>
+    Object.defineProperty(runtime, "limits", {
+      value: { ...DEFAULT_LIMITS, maxMessagesPerSenderWindow: 1 },
+    });
+  let a = limit(f.a);
+  const receipt = required((await a.receive(accept.wire)).outbound[0]);
+  if (restarted) {
+    a.close();
+    a = limit(await f.open(offeror));
+  }
+  expect((await a.receive(accept.wire)).outbound[0]?.wire).toEqual(receipt.wire);
+  // Repeats have their own limit.
+  expect(await a.receive(accept.wire)).toMatchObject({ reason: "bounds-exceeded", outbound: [] });
+  a.close();
+  f.b.close();
+});
+
+it.each([
+  "settled",
+  "held",
+  "held, then declined",
+  "waiting",
+])("takes the same document in other whitespace as one delivery: %s", async (state) => {
+  const f = await fixture(quote, undefined, false, true, true, { configurationApproval: true });
+  const accept = await f.approveAccept();
+  if (state.startsWith("held")) weaker(f);
+  if (state === "waiting")
+    vi.spyOn(f.a["inbound"], "checkRepresentation").mockResolvedValue({
+      type: "representation-assessment",
+      evaluator: offeror.actor,
+      actor: offeree.actor,
+      party: offeree.party,
+      operation: operation.id,
+      at: f.now().toISOString(),
+      outcome: "unresolved",
+      reason: "approval-required",
+      deciderRole: "urn:test:role",
+    });
+  const first = await f.a.receive(accept.wire);
+  if (!("jsonld" in accept.wire)) throw new Error("Expected RDF");
+  const spaced = {
+    ...accept.wire,
+    jsonld: JSON.stringify(JSON.parse(accept.wire.jsonld), undefined, 2),
+  };
+  let answer = first.outbound[0];
+  if (state === "held" || state === "waiting") {
+    expect(first.disposition).toBe("pending-approval");
+    expect((await f.a.receive(spaced)).disposition).toBe("pending-approval");
+  } else {
+    if (state !== "settled") {
+      const digest = required(first.pendingApproval).actionDigest;
+      const denied = await f.a.submitApproval(
+        await f.cast.approval(offeror.name, digest, f.conversation, "deny"),
+      );
+      answer = denied.outbound[0];
+    }
+    expect((await f.a.receive(spaced)).outbound.map((o) => o.wire)).toEqual([
+      required(answer).wire,
+    ]);
+    const other = await craftSigned(f.cast.get(offeree.name), {
+      ...accept.message,
+      expiresAt: new Date(Date.parse(accept.message.expiresAt) - 1000).toISOString(),
+    });
+    expect(await f.a.receive(other)).toMatchObject({ reason: "replay-conflict", outbound: [] });
+  }
+  f.a.close();
+  f.b.close();
+});
