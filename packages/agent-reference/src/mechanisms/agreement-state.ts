@@ -23,7 +23,7 @@ export type AgreementState =
 interface FormedAgreement {
   readonly expiresAt?: string;
   state: AgreementState;
-  /** An end that was recorded while the settlement was pending. */
+  /** An end that was recorded before the agreement was settled or replaced. */
   end?: Extract<AgreementState, { status: "ended" }>;
   readonly conversation: string | undefined;
   readonly termsDigest: string | undefined;
@@ -192,7 +192,7 @@ export class RecordedAgreements {
           if (record.type === "agreement-voided") this.#clearPending(formed);
           // The settlement still decides which agreement was made, so the end is kept beside it.
           else if (
-            wasPending &&
+            (wasPending || ("at" in formed.state && instantBefore(at, formed.state.at))) &&
             !formed.end &&
             (!formed.expiresAt || instantBefore(at, formed.expiresAt))
           )
@@ -266,10 +266,14 @@ export class RecordedAgreements {
     const pending = this.#pending.get(formed);
     if (pending) return { status: "pending", acceptDigest: pending.acceptDigest };
     const { state, end, expiresAt } = formed;
-    if (end && state.status === "in-effect") return end;
-    if (expiresAt && state.status === "in-effect" && at && !instantBefore(at, expiresAt))
-      return { status: "expired", at: expiresAt };
-    return state;
+    if (state.status === "void") return state;
+    const over = expiresAt && at && !instantBefore(at, expiresAt);
+    // The first end counts. A replacement that settles later still names the successor.
+    let first: Extract<AgreementState, { at: string }> | undefined =
+      "at" in state ? state : undefined;
+    for (const other of [end, over ? { status: "expired" as const, at: expiresAt } : undefined])
+      if (other && (!first || instantBefore(other.at, first.at))) first = other;
+    return first ?? state;
   }
 
   state(name: string, conversation?: string): AgreementState | undefined {

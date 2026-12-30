@@ -749,6 +749,80 @@ describe("the period of an entry", () => {
     expect(state("expired")).toEqual({ status: "expired", at: day(2) });
   });
 
+  it.each([
+    { first: "a recorded end", ended: 4, effective: 5, state: { status: "ended", how: "done" } },
+    { first: "its own end date", expires: 4, effective: 5, state: { status: "expired" } },
+    { first: "the replacement", ended: 5, effective: 4, state: undefined },
+    { first: "the replacement", ended: 5, expires: 5, effective: 4, state: undefined },
+  ])("ends a replaced agreement when $first comes first (%$)", ({
+    ended,
+    expires,
+    effective,
+    state,
+  }) => {
+    const change = (from: string, to: string) => ({
+      agreement: `urn:test:${to}`,
+      conversation: conversation(to),
+      replaces: [digestOf(from)],
+      acceptDigest: `accept ${to}`,
+    });
+    const formed = (name: string, expiresAt?: string) => ({
+      type: "agreement",
+      id: `urn:test:${name}`,
+      conversation: conversation(name),
+      termsDigest: digestOf(name),
+      ...(expiresAt && { expiresAt }),
+    });
+    const { ledger } = fill(new MemoryLedger(), [
+      [formed("first", expires === undefined ? undefined : day(expires)), 1],
+      [formed("second"), 3],
+      [{ type: "agreement-pending", ...change("first", "second") }, 3],
+      ...(ended === undefined
+        ? []
+        : [
+            [
+              {
+                type: "agreement-ended",
+                agreement: "urn:test:first",
+                conversation: conversation("first"),
+                condition: "done",
+              },
+              ended,
+            ] as Row,
+          ]),
+      [
+        {
+          type: "agreement-settled",
+          ...change("first", "second"),
+          effectiveAt: day(effective),
+        },
+        6,
+      ],
+    ]);
+    const fold = new RecordedAgreements([]).read(ledger, day(7));
+    expect(fold.state(digestOf("first"), conversation("first"))).toEqual({
+      ...(state ?? { status: "replaced", by: digestOf("second") }),
+      at: day(4),
+    });
+    // What names the agreement is kept from that first end on.
+    expect(fold.keep(digestOf("first"))).toEqual({ start: Date.parse(day(4)), held: false });
+    expect(fold.state(digestOf("second"), conversation("second"))).toEqual({
+      status: "in-effect",
+    });
+    // A later settlement that names both still points to the agreement that took over.
+    const again = {
+      ...change("first", "third"),
+      replaces: [digestOf("first"), digestOf("second")],
+    };
+    ledger.append(formed("third"), day(8));
+    ledger.append({ type: "agreement-pending", ...again }, day(8));
+    ledger.append({ type: "agreement-settled", ...again, effectiveAt: day(8) }, day(9));
+    fold.read(ledger, day(9));
+    expect(fold.state(digestOf("first"), conversation("first"))).toEqual(
+      state ? { ...state, at: day(4) } : { status: "replaced", by: digestOf("third"), at: day(4) },
+    );
+  });
+
   it.each(["memory", "file"])("refreshes the %s fold after a fork and prefix removal", (kind) => {
     const ledger =
       kind === "file"

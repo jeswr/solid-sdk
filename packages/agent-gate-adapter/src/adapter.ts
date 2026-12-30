@@ -1752,12 +1752,6 @@ export class Adapter {
     const marker = this.marker(markerName);
     if (marker?.state === "submitted")
       return refuse("removed an answer that was already submitted");
-    if (marker?.state === "in-flight" && this.recorded(jws)) {
-      // The engine recorded this answer before the process stopped; the record settles it.
-      this.mark(markerName, digest, "submitted");
-      this.removeShared(claim, name, notices);
-      return;
-    }
     const ids = [...this.awaiting]
       .filter(([, link]) => link.digest === digest && link.from === from)
       .map(([proposal]) => proposal);
@@ -1790,6 +1784,11 @@ export class Adapter {
     if (!step) return uncertain("the submission failed");
     if (!this.committed()?.settled) return uncertain("the engine's record is not saved");
     if (this.isPending(digest) && this.occurrence(digest) === from) {
+      // The hold takes the same answer again: only a lookup failed, and nothing was sent.
+      if (step.reason === "lookup-failed" && step.outbound.length === 0) {
+        notices.condition(`${name}: a lookup failed; the answer is kept and retried`);
+        return;
+      }
       // The engine returned with its state saved and the same hold still waiting: a refusal.
       this.mark(markerName, digest, "submitted");
       notices.push(

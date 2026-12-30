@@ -2166,123 +2166,6 @@ it.each([
   expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
 });
 
-it("judges an answer that came too late by the rule of its question", async () => {
-  const changeAt = "2026-11-13T09:00:01.000Z";
-  const time = (operator: "lt" | "gteq") => [
-    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
-  ];
-  const f = await fixture({
-    recordPolicy: { period: "P30D" },
-    rules: [
-      { ...permission, approvals: namedRule, constraints: time("lt") },
-      {
-        ...permission,
-        id: "urn:rule:later",
-        approvals: { ...namedRule, people: ["urn:other"] },
-        constraints: time("gteq"),
-      },
-    ],
-  });
-  const asked = await f.sign({ id: "urn:approval:asked" });
-  const other = await f.sign({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
-  f.advance(end);
-  for (const jws of [asked, other])
-    expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
-      disposition: "rejected",
-    });
-  // Only the person who was asked gets a row, although the mandate names someone else by now.
-  expect(
-    f.ledger
-      .entries()
-      .map(({ record }) => record)
-      .filter(({ type }) => type === "approval-refused"),
-  ).toMatchObject([{ id: "urn:approval:asked", issuer: person, reason: "expired" }]);
-  expect(f.runtime.pendingApprovals()).toHaveLength(1);
-  expect(
-    f.trace
-      .events()
-      .flatMap(({ caption }) =>
-        caption?.startsWith("The signed approval is refused") ? [caption] : [],
-      ),
-  ).toEqual(["The signed approval is refused because it has expired. The question is still open."]);
-});
-
-it.each([
-  "during the first question",
-  "between the questions",
-  "when one ended and the other began",
-  "before a question that is no longer in the record",
-] as const)("judges an expired answer by the one question it can be about (signed %s)", async (when) => {
-  const over = "2026-12-14T09:00:00.000Z";
-  const time = (operator: "lt" | "gteq") => [
-    { leftOperand: "dateTime" as const, operator, rightOperand: over },
-  ];
-  const f = await fixture({
-    recordPolicy: { period: "P30D" },
-    rules: [
-      { ...permission, approvals: namedRule, constraints: time("lt") },
-      {
-        ...permission,
-        id: "urn:rule:later",
-        approvals: { ...namedRule, people: ["urn:other"] },
-        constraints: time("gteq"),
-      },
-    ],
-  });
-  const signedAt = {
-    "during the first question": "2026-11-20T09:00:00.000Z",
-    "between the questions": "2026-12-14T10:00:00.000Z",
-    "when one ended and the other began": over,
-    "before a question that is no longer in the record": "2026-11-20T09:00:00.000Z",
-  }[when];
-  const answers = [
-    await f.sign({ id: "urn:approval:first", issuedAt: signedAt, validUntil: later(signedAt) }),
-    await f.sign(
-      {
-        id: "urn:approval:other",
-        signer: "urn:other",
-        issuedAt: signedAt,
-        validUntil: later(signedAt),
-      },
-      f.other.actorKey,
-    ),
-  ];
-  f.advance(over);
-  await f.runtime.removeExpiredRecord();
-  if (when !== "when one ended and the other began") f.advance("2026-12-14T12:00:00.000Z");
-  // The same action is asked about again, and by now the rule names someone else.
-  delete f.runtime["state"].tasks[conversation];
-  await f.propose(conversation, f.runtime, undefined, conversation, "urn:effect:again");
-  expect(f.runtime.pendingApprovals()).toMatchObject([
-    { conversation, actionDigest: f.pending.actionDigest },
-  ]);
-  const requests = () =>
-    f.ledger.entries().filter(({ record }) => record.type === "approval-requested");
-  expect(requests()).toHaveLength(2);
-  if (when === "before a question that is no longer in the record") {
-    const first = required(requests()[0]).seq;
-    const entries = f.ledger.entries.bind(f.ledger);
-    vi.spyOn(f.ledger, "entries").mockImplementation(() =>
-      entries().filter(({ seq }) => seq !== first),
-    );
-  }
-  const { rule: asked } = required(requests()[0]).record;
-  f.advance("2026-12-15T09:00:00.000Z");
-  for (const jws of answers)
-    expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
-      disposition: "rejected",
-      outbound: [],
-    });
-  const rows = f.ledger.entries().map(({ record }) => record);
-  vi.restoreAllMocks();
-  expect(rows.filter(({ type }) => type === "approval-refused")).toMatchObject(
-    when === "during the first question"
-      ? [{ id: "urn:approval:first", issuer: person, reason: "expired", rule: asked }]
-      : [],
-  );
-  expect(f.runtime.pendingApprovals()).toHaveLength(1);
-});
-
 it("checks the counted answers against the rule that takes over during the effect attempt save", async () => {
   const changeAt = "2026-11-13T09:00:00.001Z";
   const time = (operator: "lt" | "gteq") => [
@@ -3539,38 +3422,21 @@ it("asks no named approver about a question that has ended (sst-ans.417)", async
 it.each([
   undefined,
   { period: "P30D" },
-])("records why a late answer of an approver was refused, once (policy %s)", async (recordPolicy) => {
+])("takes a fresh answer after one that had expired (policy %s)", async (recordPolicy) => {
   const f = await fixture({ recordPolicy });
   const answer = await f.sign({ id: "urn:approval:slow" });
-  const foreign = await f.sign({ id: "urn:approval:foreign" }, f.other.actorKey);
   f.advance(end);
-  for (const jws of [answer, foreign, answer])
-    expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
-      disposition: "rejected",
-      reason: "approval-denied",
-    });
-  expect(
-    f.ledger
-      .entries()
-      .map(({ record }) => record)
-      .filter(({ type }) => type === "approval-refused"),
-  ).toEqual([
-    expect.objectContaining({
-      id: "urn:approval:slow",
-      issuer: person,
-      reason: "expired",
-      actionDigest: f.pending.actionDigest,
-    }),
-  ]);
+  expect(await f.runtime.submitOrganisationApproval(answer)).toMatchObject({
+    disposition: "rejected",
+    reason: "approval-denied",
+    outbound: [],
+  });
+  expect(f.ledger.entries().map(({ record }) => record.type)).not.toContain("approval-refused");
   expect(f.released()).toBe(0);
-  // A fresh answer to the same question still counts.
-  expect(
-    (
-      await f.submit({
-        id: "urn:approval:fresh",
-        issuedAt: end,
-        validUntil: "2026-11-13T11:00:00.000Z",
-      })
-    ).disposition,
-  ).toBe("accepted");
+  const fresh = await f.submit({
+    id: "urn:approval:fresh",
+    issuedAt: end,
+    validUntil: "2026-11-13T11:00:00.000Z",
+  });
+  expect(fresh.disposition).toBe("accepted");
 });

@@ -127,6 +127,8 @@ async function harness(existing?: { root: string; engine: Engine }) {
     binding?: { approval?: string; intentDigest?: string };
     /** Put that binding in a row of its own before the release row, as for an invocation. */
     ownRow?: boolean;
+    /** A lookup that the engine needs fails. It records the answer, and its hold goes on. */
+    lookupFails?: boolean;
     /** A last check stops the next release after its row was written, for this reason. */
     abort?: string;
   } = {};
@@ -161,7 +163,7 @@ async function harness(existing?: { root: string; engine: Engine }) {
       const conversation = pending.get(held);
       if (!conversation || decision === "forged")
         return { disposition: "rejected", reason: "approval-denied", decisions: [], outbound: [] };
-      pending.delete(held);
+      if (!hooks.lookupFails) pending.delete(held);
       record({
         type: "approval",
         id: payload.id,
@@ -169,6 +171,10 @@ async function harness(existing?: { root: string; engine: Engine }) {
         decision: decision === "deny" ? "deny" : "approve",
         proofDigest: digestOf(jws),
       });
+      if (hooks.lookupFails) {
+        commit();
+        return { disposition: "rejected", reason: "lookup-failed", decisions: [], outbound: [] };
+      }
       const released = `urn:fixture:released:${held.slice(-4)}`;
       if (decision === "undecided") throw new Error("simulated failure after consumption");
       if (decision !== "deny" && decision !== "refused-after")
@@ -954,6 +960,46 @@ test("a submission that throws keeps the answer and submits it again", async () 
   expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
   expect(h.submitted).toEqual([D1]);
   expect(h.claimed()).toEqual([]);
+});
+
+test.each([
+  ["while the adapter runs", false],
+  ["after a restart", true],
+])("an answer whose lookup failed is kept and submitted again %s", async (_name, restart) => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1);
+  h.hooks.lookupFails = true;
+  const kept = [`${D1}.answer.jws: a lookup failed; the answer is kept and retried`];
+  expect(await h.adapter.pollApprovals()).toEqual(kept);
+  expect(await h.adapter.status(asked.id)).toEqual(asked);
+  expect(h.claimed()).toHaveLength(1);
+  // The approval row alone settles nothing while the same hold waits.
+  const next = restart ? await harness({ root: h.root, engine: h.engine }) : h;
+  next.hooks.lookupFails = true;
+  expect(await next.adapter.pollApprovals()).toEqual(kept);
+  expect(next.claimed()).toHaveLength(1);
+  next.hooks.lookupFails = false;
+  expect(await next.adapter.status(asked.id)).toMatchObject({ outcome: "go" });
+  expect(next.sent).toEqual([`urn:fixture:released:${D1.slice(-4)}`]);
+  expect(next.claimed()).toEqual([]);
+  // The next poll retires what was kept for the settled answer.
+  expect(await next.adapter.pollApprovals()).toEqual([]);
+  expect(readdirSync(join(next.stateDir, "answers"))).toEqual([]);
+});
+
+test("an answer whose lookup failed is retired when its hold closes", async () => {
+  const h = await harness();
+  const asked = await h.adapter.propose("hold", { digest: D1, prompt: "May I send it?" });
+  h.approve(D1);
+  h.hooks.lookupFails = true;
+  await h.adapter.pollApprovals();
+  expect(h.claimed()).toHaveLength(1);
+  h.pending.delete(D1);
+  expect(await h.adapter.status(asked.id)).toMatchObject({ outcome: "stop" });
+  expect(h.claimed()).toEqual([]);
+  expect(h.submitted).toEqual([D1]);
+  expect(h.sent).toEqual([]);
 });
 
 test("a record that does not verify against the saved checkpoint is never read", async () => {
