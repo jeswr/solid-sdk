@@ -1856,6 +1856,12 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp#RecordedOfferTermsShape",
+    "message": "http://www.w3.org/ns/shacl#pattern: unknown pattern; no reviewed closed guard"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp/shapes/v1#85c64e083740f915cd966e42b61ce0aa838c3735cf47c0583c4f46bd5e276f8f-AgreementRecord-operation",
     "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
   },
