@@ -72,6 +72,9 @@ import {
 import { buildEvent, parseEvent } from "./picture.js";
 import type { Reply } from "./summary.js";
 
+// Hosted invitations have their own repository and never use the ordinary sharing path.
+export * from "./hosting-access.js";
+
 const INVITATION_BYTES = 2 * 1024 * 1024;
 const REPLY_BYTES = 64 * 1024;
 const REPLY_LIST_BYTES = 2 * 1024 * 1024;
