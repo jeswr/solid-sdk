@@ -61,7 +61,7 @@ class Reader {
     const data = entity.parse(iri, this.dataset, { scope: this.scope });
     if (data === undefined) {
       throw new SiteModelError(
-        `<${iri}> is not a valid ${name}: it is untyped, or a required field is missing or malformed`,
+        `<${iri}> is not a valid ${name}: it is untyped, a field is missing or malformed, or its fields don't belong together`,
       );
     }
     return data as DataOf<N>;
@@ -130,33 +130,28 @@ class Reader {
 
   csrfSource(iri: string): CsrfSource {
     const s = this.node("CsrfSource", iri);
-    const need = (value: string | undefined, field: string): string => {
-      if (value === undefined) {
-        throw new SiteModelError(`CSRF source <${iri}> of kind ${s.kind} needs ${field}`);
-      }
-      return value;
-    };
+    // The generated model has checked that the fields of the kind are there (sh:xone).
     switch (s.kind) {
       case "cookie":
-        return { kind: "cookie", name: need(s.name, "schema:name") };
+        return { kind: "cookie", name: s.name as string };
       case "html":
         return {
           kind: "html",
-          urlTemplate: need(s.urlTemplate, "schema:urlTemplate"),
-          selector: need(s.selector, "sab:selector"),
-          attribute: need(s.attribute, "sab:attribute"),
+          urlTemplate: s.urlTemplate as string,
+          selector: s.selector as string,
+          attribute: s.attribute as string,
         };
       case "json":
         return {
           kind: "json",
-          urlTemplate: need(s.urlTemplate, "schema:urlTemplate"),
-          pointer: need(s.pointer, "sab:pointer"),
+          urlTemplate: s.urlTemplate as string,
+          pointer: s.pointer as string,
         };
       default:
         return {
           kind: "meta",
-          urlTemplate: need(s.urlTemplate, "schema:urlTemplate"),
-          name: need(s.name, "schema:name"),
+          urlTemplate: s.urlTemplate as string,
+          name: s.name as string,
         };
     }
   }
@@ -207,8 +202,6 @@ class Reader {
         throw new SiteModelError(`<${iri}> repeats the name "${name}"`);
       if (!(kinds as readonly string[]).includes(kind))
         throw new SiteModelError(`<${iri}> can't be a binding of kind ${kind} here`);
-      if ((kind === "identity") !== (bound === undefined))
-        throw new SiteModelError(`<${iri}> of kind ${kind} has a wrong or missing schema:value`);
       Object.defineProperty(record, name, {
         value: kind === "identity" ? { identity: true } : { [kind]: bound },
         enumerable: true,
@@ -268,8 +261,6 @@ class Reader {
         prefix !== undefined && suffix !== undefined && scale !== undefined
           ? { prefix, suffix, scale }
           : undefined;
-      if (format === undefined && (prefix ?? suffix ?? scale) !== undefined)
-        throw new SiteModelError(`<${change.iri}> states only a part of its number format`);
       return {
         input,
         property,
@@ -316,9 +307,7 @@ class Reader {
         ...(attribute === undefined ? {} : { attribute }),
         ...(expected === undefined ? {} : { value: expected }),
       };
-    if (expected === undefined || attribute !== undefined)
-      throw new SiteModelError(`JSON success marker <${iri}> needs a value and no attribute`);
-    return { format, path, value: expected };
+    return { format, path, value: expected as string };
   }
 
   responsePolicy(iri: string): ResponsePolicy {

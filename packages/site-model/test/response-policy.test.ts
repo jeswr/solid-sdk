@@ -6,6 +6,7 @@ import env from "@zazuko/env-node";
 import { Parser, Writer } from "n3";
 import SHACLValidator from "rdf-validate-shacl";
 import { describe, expect, it } from "vitest";
+import { entities } from "../src/generated/model.js";
 import {
   canonicalSiteModel,
   type EffectCheck,
@@ -20,6 +21,8 @@ import {
 } from "../src/index.js";
 import { addToCart, checkout, model, S, search, viewProduct, X } from "./fixtures.js";
 
+const DONE = "https://jeswr.org/ns/site-action#Completed";
+const PAID = "https://jeswr.org/ns/site-action#Payment";
 const HASH = "ab".repeat(32);
 
 const created: ResponsePolicy = {
@@ -215,9 +218,25 @@ describe("a stored policy that says something else is refused", () => {
   it.each<[string, string | RegExp, string, RegExp]>([
     ["an unknown refusal", '"login-redirect"', '"logged-out"', /not a valid Refusal/],
     ["a session check without its refusal", /\n\s*sab:refusal <[^>]*>;/, "", /not a valid Session/],
-    ["an identity with a value", '"identity"', '"identity"; schema:value "7"', /schema:value/],
-    ["an input without a name", 'schema:value "sku"', 'sab:format "x"', /schema:value/],
-    ["half a number format", /\n\s*sab:numberSuffix "";/, "", /part of its number format/],
+    [
+      "an identity with a value",
+      '"identity"',
+      '"identity"; schema:value "7"',
+      /not a valid ResponseBinding/,
+    ],
+    [
+      "an input without a name",
+      'schema:value "sku"',
+      'sab:format "x"',
+      /not a valid ResponseBinding/,
+    ],
+    ["half a number format", /\n\s*sab:numberSuffix "";/, "", /not a valid InputChange/],
+    [
+      "a success marker of the other kind",
+      'sab:format "html";\n    sab:selectorPath ".flash"',
+      'sab:format "json";\n    sab:selectorPath ".flash"',
+      /not a valid SuccessMarker/,
+    ],
     ["a missing item that answers 200", /sab:statusCode 404/, "sab:statusCode 200", /404 or 410/],
   ])("%s", async (_name, from, to, message) => {
     const read = await edit(from, to);
@@ -350,5 +369,31 @@ describe("normative shapes", () => {
       .filter((iri) => iri.startsWith("https://jeswr.org/ns/site-action#"));
     expect(used.filter((iri) => !defined.has(iri))).toEqual([]);
     expect(new Writer().quadsToString(quads)).toContain(X);
+  });
+});
+
+describe("the generated model checks what belongs together", () => {
+  it.each<[string, Parameters<typeof entities.ActionOutcome.build>[1]]>([
+    ["a paid outcome without its amount", { status: DONE, effect: PAID, target: "Pay" }],
+    [
+      "a paid outcome without a currency code",
+      { status: DONE, effect: PAID, target: "Pay", amount: 20, currency: "pounds" },
+    ],
+  ])("refuses %s", (_name, data) => {
+    expect(() => entities.ActionOutcome.build("https://shop.test/outcome", data)).toThrow(
+      TypeError,
+    );
+  });
+
+  it("writes a paid outcome that is complete", () => {
+    const data = {
+      status: DONE,
+      effect: PAID,
+      target: "Pay",
+      amount: 20,
+      currency: "GBP",
+    } as const;
+    const store = entities.ActionOutcome.build("https://shop.test/outcome", data);
+    expect(entities.ActionOutcome.parse("https://shop.test/outcome", store)).toMatchObject(data);
   });
 });

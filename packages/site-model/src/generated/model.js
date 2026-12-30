@@ -24,6 +24,78 @@ const manifest = {
       "typeIris": [
         "https://jeswr.org/ns/site-action#ActionOutcome"
       ],
+      "invariants": [
+        {
+          "shape": "https://jeswr.org/ns/site-action/codegen-shapes#de77b9b1f1d4589817e541d62ff836026073243631dd0f187b7429eb8bcae047-ActionOutcomeShape",
+          "severity": "Violation",
+          "expression": {
+            "op": "or",
+            "expressions": [
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#status",
+                    "where": {
+                      "terms": [
+                        {
+                          "kind": "iri",
+                          "value": "https://jeswr.org/ns/site-action#Failed"
+                        },
+                        {
+                          "kind": "iri",
+                          "value": "https://jeswr.org/ns/site-action#Uncertain"
+                        }
+                      ]
+                    },
+                    "every": true,
+                    "min": 1
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#effect",
+                    "where": {
+                      "terms": [
+                        {
+                          "kind": "iri",
+                          "value": "https://jeswr.org/ns/site-action#ReversibleWrite"
+                        },
+                        {
+                          "kind": "iri",
+                          "value": "https://jeswr.org/ns/site-action#IrreversibleWrite"
+                        }
+                      ]
+                    },
+                    "every": true,
+                    "min": 1
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/price",
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/priceCurrency",
+                    "min": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
       "subject": {
         "convention": "self"
       },
@@ -85,7 +157,9 @@ const manifest = {
           "kind": "literal",
           "datatype": "http://www.w3.org/2001/XMLSchema#string",
           "maxCount": 1,
-          "guards": {}
+          "guards": {
+            "stringPattern": "upper-alpha-3"
+          }
         },
         {
           "name": "result",
@@ -197,6 +271,113 @@ const manifest = {
       "name": "CsrfSource",
       "typeIris": [
         "https://jeswr.org/ns/site-action#CsrfSource"
+      ],
+      "invariants": [
+        {
+          "shape": "https://jeswr.org/ns/site-action/codegen-shapes#0e230623afe19b2c5df6993a4d2f7966650415f8d7375685e16de77969e8a1e9-CsrfSourceShape",
+          "severity": "Violation",
+          "expression": {
+            "op": "xone",
+            "expressions": [
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "hasValue",
+                    "path": "https://jeswr.org/ns/site-action#sourceKind",
+                    "term": {
+                      "kind": "literal",
+                      "value": "cookie",
+                      "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                    }
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/name",
+                    "min": 1
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "hasValue",
+                    "path": "https://jeswr.org/ns/site-action#sourceKind",
+                    "term": {
+                      "kind": "literal",
+                      "value": "html",
+                      "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                    }
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#attribute",
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#selector",
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/urlTemplate",
+                    "min": 1
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "hasValue",
+                    "path": "https://jeswr.org/ns/site-action#sourceKind",
+                    "term": {
+                      "kind": "literal",
+                      "value": "json",
+                      "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                    }
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#pointer",
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/urlTemplate",
+                    "min": 1
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "hasValue",
+                    "path": "https://jeswr.org/ns/site-action#sourceKind",
+                    "term": {
+                      "kind": "literal",
+                      "value": "meta",
+                      "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                    }
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/name",
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/urlTemplate",
+                    "min": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
       ],
       "subject": {
         "convention": "self"
@@ -732,6 +913,57 @@ const manifest = {
       "name": "InputChange",
       "typeIris": [
         "https://jeswr.org/ns/site-action#InputChange"
+      ],
+      "invariants": [
+        {
+          "shape": "https://jeswr.org/ns/site-action/codegen-shapes#3b89e3552d19df8ae6ee8e82341dd7a82b535c97b1a0736debc492fa026cd870-InputChangeShape",
+          "severity": "Violation",
+          "expression": {
+            "op": "xone",
+            "expressions": [
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#numberPrefix",
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#numberScale",
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#numberSuffix",
+                    "min": 1
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#numberPrefix",
+                    "max": 0
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#numberScale",
+                    "max": 0
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#numberSuffix",
+                    "max": 0
+                  }
+                ]
+              }
+            ]
+          }
+        }
       ],
       "subject": {
         "convention": "self"
@@ -1340,6 +1572,66 @@ const manifest = {
       "typeIris": [
         "https://jeswr.org/ns/site-action#ResponseBinding"
       ],
+      "invariants": [
+        {
+          "shape": "https://jeswr.org/ns/site-action/codegen-shapes#40f004443e7731b795e12967d0c9e84a0564083b3bb3f1072a8828821720cc02-ResponseBindingShape",
+          "severity": "Violation",
+          "expression": {
+            "op": "xone",
+            "expressions": [
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "hasValue",
+                    "path": "https://jeswr.org/ns/site-action#bindingKind",
+                    "term": {
+                      "kind": "literal",
+                      "value": "identity",
+                      "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                    }
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/value",
+                    "max": 0
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#bindingKind",
+                    "where": {
+                      "terms": [
+                        {
+                          "kind": "literal",
+                          "value": "input",
+                          "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                        },
+                        {
+                          "kind": "literal",
+                          "value": "value",
+                          "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                        }
+                      ]
+                    },
+                    "every": true,
+                    "min": 1
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/value",
+                    "min": 1
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
       "subject": {
         "convention": "self"
       },
@@ -1688,6 +1980,55 @@ const manifest = {
       "name": "SuccessMarker",
       "typeIris": [
         "https://jeswr.org/ns/site-action#SuccessMarker"
+      ],
+      "invariants": [
+        {
+          "shape": "https://jeswr.org/ns/site-action/codegen-shapes#3a8bb78121d939f3b29ebb6ee44f3daff4d05f85aa77e598674660a365975ebb-SuccessMarkerShape",
+          "severity": "Violation",
+          "expression": {
+            "op": "xone",
+            "expressions": [
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "hasValue",
+                    "path": "https://jeswr.org/ns/site-action#format",
+                    "term": {
+                      "kind": "literal",
+                      "value": "json",
+                      "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                    }
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://jeswr.org/ns/site-action#attribute",
+                    "max": 0
+                  },
+                  {
+                    "op": "values",
+                    "path": "https://schema.org/value",
+                    "min": 1
+                  }
+                ]
+              },
+              {
+                "op": "and",
+                "expressions": [
+                  {
+                    "op": "hasValue",
+                    "path": "https://jeswr.org/ns/site-action#format",
+                    "term": {
+                      "kind": "literal",
+                      "value": "html",
+                      "datatype": "http://www.w3.org/2001/XMLSchema#string"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
       ],
       "subject": {
         "convention": "self"
