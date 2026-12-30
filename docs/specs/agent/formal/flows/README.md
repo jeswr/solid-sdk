@@ -75,6 +75,11 @@ within its time, and the digest of the exact terms. Nothing in this folder prove
   stronger approval of the mandate, the answers of the approvers, and the digests and approvals of
   the actions that were approved, in the run of the gate that released them.
 
+Where a recording does not settle a question, the tool says "not checked", which is no fault and no
+match: what a challenge asks for when more than one check asked for more, whether a receipt
+acknowledges an acceptance when the recording does not say it, a receipt about something that the
+tool does not know, and which action was the second one of an approval.
+
 It does not judge the messages that a gate refused. It judges no deadline in a recorded run: the
 recordings have the time when a message was made, not when it was admitted, and not the deadline of
 an offer. A flow has no clock, and its messages arrive and are admitted at once. The five flows show
