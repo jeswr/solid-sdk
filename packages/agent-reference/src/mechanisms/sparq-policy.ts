@@ -231,59 +231,70 @@ export function verdictFromResponse(
  * (`cargo build -p sparq-policy --features json-cli --bin sparq-policy-decide`).
  */
 export function sparqPolicyEngine(options: { binary: string; timeoutMs?: number }): PolicyEngine {
-  const binary = options.binary;
-  const label = basename(binary);
+  const label = basename(options.binary);
   return {
     id: `sparq-policy decide() via ${SPARQ_DECIDE_API} (${label})`,
     evaluate(policy, request) {
       const screened = screenPolicy(policy, request);
       if ("verdict" in screened) return screened.verdict;
-      policy = screened.policy;
-      let turtle: string;
-      try {
-        turtle = odrlPolicyToTurtle(policy, request.agent);
-      } catch (e) {
-        return {
-          effect: "indeterminate",
-          reason: `policy not serialisable for sparq-policy: ${(e as Error).message}`,
-        };
-      }
-      const run = spawnSync(binary, [], {
-        input: sparqRequest(turtle, request),
-        encoding: "utf8",
-        timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-        maxBuffer: MAX_OUTPUT_BYTES,
-        env: {},
-        shell: false,
-        windowsHide: true,
-      });
-      if (run.error)
-        return {
-          effect: "indeterminate",
-          reason: `policy evaluator unavailable (sparq-policy-decide via ${label}): ${run.error.message.slice(0, 200)}`,
-        };
-      // A permit that names no rule carries no matched permission. The mandate check then
-      // refuses it as indeterminate whenever any permission in the policy names approvers or
-      // a limit, because it cannot tell which rule applies.
-      return verdictFromResponse(run.stdout ?? "", run.status, label, (id) => {
-        const matches = (policy.permissions ?? []).filter(
-          (rule, i) => policyRuleId(policy, "permission", rule, i) === id,
-        );
-        const conflicts =
-          (policy.prohibitions ?? []).some(
-            (rule, i) => policyRuleId(policy, "prohibition", rule, i) === id,
-          ) || policy.obligations?.some((rule) => rule?.id === id);
-        const [match] = matches;
-        if (
-          match &&
-          matches.length === 1 &&
-          !conflicts &&
-          couldApply(match, policy, requestContext(request), "permission", {
-            now: new Date(request.at),
-          })
-        )
-          return match;
-      });
+      return askSparqPolicy(options, screened.policy, request);
     },
   };
+}
+
+/**
+ * What the binary itself answers, without this package's own checks of the policy first.
+ * Only for testing a binary. Decisions go through `sparqPolicyEngine`.
+ */
+export function askSparqPolicy(
+  options: { binary: string; timeoutMs?: number },
+  policy: OdrlPolicy,
+  request: EngineRequest,
+): EngineVerdict {
+  const label = basename(options.binary);
+  let turtle: string;
+  try {
+    turtle = odrlPolicyToTurtle(policy, request.agent);
+  } catch (e) {
+    return {
+      effect: "indeterminate",
+      reason: `policy not serialisable for sparq-policy: ${(e as Error).message}`,
+    };
+  }
+  const run = spawnSync(options.binary, [], {
+    input: sparqRequest(turtle, request),
+    encoding: "utf8",
+    timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxBuffer: MAX_OUTPUT_BYTES,
+    env: {},
+    shell: false,
+    windowsHide: true,
+  });
+  if (run.error)
+    return {
+      effect: "indeterminate",
+      reason: `policy evaluator unavailable (sparq-policy-decide via ${label}): ${run.error.message.slice(0, 200)}`,
+    };
+  // A permit that names no rule carries no matched permission. The mandate check then
+  // refuses it as indeterminate whenever any permission in the policy names approvers or
+  // a limit, because it cannot tell which rule applies.
+  return verdictFromResponse(run.stdout ?? "", run.status, label, (id) => {
+    const matches = (policy.permissions ?? []).filter(
+      (rule, i) => policyRuleId(policy, "permission", rule, i) === id,
+    );
+    const conflicts =
+      (policy.prohibitions ?? []).some(
+        (rule, i) => policyRuleId(policy, "prohibition", rule, i) === id,
+      ) || policy.obligations?.some((rule) => rule?.id === id);
+    const [match] = matches;
+    if (
+      match &&
+      matches.length === 1 &&
+      !conflicts &&
+      couldApply(match, policy, requestContext(request), "permission", {
+        now: new Date(request.at),
+      })
+    )
+      return match;
+  });
 }

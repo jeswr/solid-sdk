@@ -94,7 +94,11 @@ export {
   SOLID_ODRL_MODULE,
   solidOdrlEngine,
 } from "./mechanisms/policy-engine.js";
-export { odrlPolicyToTurtle, sparqPolicyEngine } from "./mechanisms/sparq-policy.js";
+export {
+  askSparqPolicy,
+  odrlPolicyToTurtle,
+  sparqPolicyEngine,
+} from "./mechanisms/sparq-policy.js";
 export { signStatement, TYP, verifyStatement } from "./mechanisms/statements.js";
 export {
   type PinnedKey,
