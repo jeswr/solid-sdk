@@ -117,6 +117,15 @@ export interface OutboxEntry {
    * under the mandate). Provider transmission re-authorises exactly this intent.
    */
   readonly intent?: ActionIntent;
+  /** The scope and action approvals used to decide what the message carries. */
+  readonly conveyance?: {
+    readonly purpose?: Iri;
+    readonly retentionDays?: number;
+    readonly operation?: Iri;
+    readonly opening?: Pick<ActionIntent, "operation" | "purpose" | "target">;
+    readonly ownerApproval?: Iri;
+    readonly namedApprovals?: readonly Iri[];
+  };
   /** The mandate this message was sent under. It must still stand before the message is sent again. */
   readonly mandate?: Omit<MandateRevocation, "at"> & { readonly validUntil: string };
   /** The action digest of the approval that let a held message go. */

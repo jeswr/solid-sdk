@@ -1636,11 +1636,11 @@ it.each([
   await f.b.transmit(transmitRequest(change), io);
   expect(send).toHaveBeenCalledTimes(1);
   const engine = f.b as unknown as {
-    approvalAtSend(...args: unknown[]): (() => boolean) | undefined;
+    approvalAtSend(...args: unknown[]): { current: () => boolean; actors: null } | undefined;
     state: { conversations: Record<string, { peerAcknowledgedAgreement?: string }> };
   };
   vi.spyOn(engine, "approvalAtSend").mockImplementation(() => {
-    if (event === "approval") return () => false;
+    if (event === "approval") return { current: () => false, actors: null };
     const conversation = required(engine.state.conversations[change.conversation]);
     const agreement = (change.message as Message<"accept">).body.agreement;
     engine.state.conversations[change.conversation] = {
@@ -4858,6 +4858,59 @@ it("reports the final receipt save failure even when its release ending needs a 
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+it("answers a settled acceptance after another message with its identifier", async () => {
+  const f = await fixture(quote, undefined, false, true, true, { mixed: true });
+  try {
+    const accept = await f.approveAccept();
+    const { store } = required(f.stores.get(offeror.name));
+    const savedOffer = () => store.load().recordMessages[f.offer.id];
+    const seal = vi.spyOn(f.a["outbound"], "seal").mockImplementationOnce(() => {
+      throw new Error("signing store down");
+    });
+    try {
+      expect((await f.a.receive(accept.wire)).outbound).toEqual([]);
+    } finally {
+      seal.mockRestore();
+    }
+    expect(savedOffer()).toMatchObject({ settledAccept: accept.id });
+    expect(savedOffer()?.answer).toBeUndefined();
+
+    const other = f.cast.get(f.other.name);
+    const conversation = "urn:test:other-conversation";
+    const proposal = f.offer.message as Message<"propose">;
+    const request = await craftSigned(other, {
+      ...proposal,
+      id: accept.id,
+      conversation,
+      from: { actor: f.other.actor, onBehalfOf: f.other.party },
+      to: { actor: offeror.actor, party: offeror.party },
+      evidence: [{ role: "representation", format: "jws-compact", value: other.representationJws }],
+      body: { ...proposal.body, termsDigest: digestOf("different terms") },
+    });
+    const result = await f.a.receive(request);
+    expect(result).toMatchObject({
+      disposition: "rejected",
+      reason: "replay-conflict",
+      outbound: [],
+    });
+    expect(savedOffer()?.answer).toBeUndefined();
+
+    const { outbound } = await f.a.recover();
+    expect(outbound).toHaveLength(1);
+    const receipt = required(outbound[0]);
+    expect(receipt.message).toMatchObject({
+      kind: "receipt",
+      conversation: f.conversation,
+      inReplyTo: accept.id,
+      body: { ref: digestOf(accept.message), outcome: "completed" },
+    });
+    expect(savedOffer()?.answer).toBe(receipt.id);
+  } finally {
+    f.a.close();
+    f.b.close();
   }
 });
 
