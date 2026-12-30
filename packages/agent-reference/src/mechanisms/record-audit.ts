@@ -162,9 +162,14 @@ export async function auditReleases(
     }
     if (record.type === "authorisation-decision") {
       decisions.set(entry.seq, entry);
-      // Keep message evidence until the gate decides. A later authorisation
-      // cannot establish which action the earlier message released.
-      pending = message ? undefined : entry;
+      // Keep message evidence until the gate decides. A later authorisation cannot establish
+      // which action the earlier message released. One that permits the same action again, as a
+      // payment's reservation does, leaves the decision that the message names in place.
+      const again =
+        typeof message?.record.releaseDecision === "number" &&
+        record.outcome === "permit" &&
+        record.actionDigest === pending?.record.actionDigest;
+      if (!again) pending = message ? undefined : entry;
     }
     if (record.type === "message-out") {
       if (typeof record.releaseDecision === "number")

@@ -629,6 +629,34 @@ describe("record audit", () => {
     expect(report.unjudged).toEqual([expect.objectContaining({ seq: entries.at(-1)?.seq })]);
   });
 
+  it.each([
+    ["the same action", decision("use"), true],
+    ["the same action, refused", decision("use", { outcome: "deny" }), false],
+    ["another action", decision("transfer"), false],
+  ])("judges a release by the decision that its message names, after a row for %s", async (_name, later, judged) => {
+    const digest = actionDigest(intent("use"));
+    const named = {
+      ...message,
+      actionId: `urn:awp:action:${digest}`,
+      actionDigest: digest,
+      releaseDecision: 1,
+    };
+    const entries = ledger(decision("use"), check, named, later, {
+      ...go,
+      messageId: message.id,
+    });
+    expect(entries[0]?.seq).toBe(1);
+    const report = await audit(entries, evaluate);
+    expect(report.judged).toHaveLength(judged ? 1 : 0);
+    expect(report.unjudged).toHaveLength(judged ? 0 : 1);
+    expect(report.outside).toEqual([]);
+    if (judged)
+      expect(report.judged[0]).toMatchObject({
+        verdict: "inside",
+        decision: { seq: entries[0]?.seq },
+      });
+  });
+
   it("judges the next gate run after an ambiguous release", async () => {
     const entries = ledger(
       decision("transfer"),

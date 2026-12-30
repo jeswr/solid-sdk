@@ -1097,6 +1097,21 @@ it("names the rule in force when the delivery row of a relayed message is writte
   expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
 });
 
+it("judges a payment that was made without a record mirror", async () => {
+  const f = await fixture({ payment: true });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  released(await f.send(evidence), evidence);
+  expect(ledgerTypes(f)).toContain("payment-reserved");
+  // The message that opened the conversation, and the payment.
+  expect(await f.runtime.auditRecord()).toMatchObject({
+    ok: true,
+    judged: 2,
+    inside: 2,
+    unjudged: 0,
+    outside: [],
+  });
+});
+
 it.each([
   ["relayed", false],
   ["not relayed", true],
