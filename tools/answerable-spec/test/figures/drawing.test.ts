@@ -1,8 +1,10 @@
 // AUTHORED-BY Claude Opus 5.6
+import { DOMParser } from "@xmldom/xmldom";
 import { describe, expect, it } from "vitest";
 import { openContext } from "../../src/context.ts";
+import { ICONS, type IconName } from "../../src/figures/icons.ts";
 import { crossesRect, type Port, type Rect, route, segments } from "../../src/figures/route.ts";
-import { arrow, svg, text } from "../../src/figures/svg.ts";
+import { arrow, icon, svg, text } from "../../src/figures/svg.ts";
 import { textWidth, wrap } from "../../src/figures/text.ts";
 import { FORMAL } from "../../src/names.ts";
 
@@ -51,7 +53,28 @@ describe("text", () => {
   });
 });
 
+/** A browser refuses to open a file with any of these faults by itself. */
+function parseXml(source: string) {
+  const onError = (_: string, message: string) => {
+    throw new Error(message);
+  };
+  return new DOMParser({ onError }).parseFromString(source, "image/svg+xml");
+}
+
 describe("the files", () => {
+  const context = openContext();
+  it.each(context.list(`${FORMAL}/figures/drawn/*.svg`))("%s is well-formed XML", (file) => {
+    expect(parseXml(context.read(file)).documentElement?.tagName).toBe("svg");
+  });
+
+  it("are well-formed with every icon", () => {
+    const names = Object.keys(ICONS) as IconName[];
+    const body = names.map((name) => icon(name, { x: 0, y: 0 }, 24, "blue")).join("");
+    const file = svg({ body, width: 10, height: 10, title: "T", description: "D" }, "print");
+    expect(parseXml(file).documentElement?.tagName).toBe("svg");
+    expect(() => parseXml(file.replace(/ xmlns:c2pa="[^"]*"/, ""))).toThrow("prefix");
+  });
+
   it("escape what the graph says", () => {
     expect(text(0, 0, `<a href="x">&`, { size: 14 })).toContain(
       "&lt;a href=&quot;x&quot;&gt;&amp;",

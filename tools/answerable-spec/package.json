@@ -28,6 +28,7 @@
     "@biomejs/biome": "^2.5.1",
     "@types/n3": "^1.26.1",
     "@types/node": "^25.9.2",
+    "@xmldom/xmldom": "^0.9.12",
     "typescript": "^6.0.3",
     "vitest": "^4.1.12"
   }
