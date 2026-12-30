@@ -170,15 +170,10 @@ class Merge {
       // Each person chooses their own hidden rows: theirs are kept in the file, not shown here.
       if (name === FILTERS) this.adopted = seen;
       if (value === undefined) return [];
-      // Reuse even a JSON string's original quoting and spacing when unchanged.
+      // A scalar always comes from one side intact. Only a new object or
+      // list needs encoding. Preserve the original spelling of anything else.
       const untouched = [local, remote].find((entry) => same(value, parse(entry?.data)))?.data;
-      return [
-        {
-          ...extra,
-          name,
-          data: untouched ?? (typeof value === "string" ? value : JSON.stringify(value)),
-        },
-      ];
+      return [{ ...extra, name, data: untouched ?? JSON.stringify(value) }];
     });
   }
 

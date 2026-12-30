@@ -227,6 +227,31 @@ it("lets a newer revision overtake a delayed read and ignores the old response",
   f.detach();
 });
 
+it("keeps the newer reader current when a superseded read fails", async () => {
+  const f = setup();
+  f.entry.setReadOnly();
+  const late = Promise.withResolvers<OpenedWorkbook>();
+  f.latest
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(book("new", '"3"', { readOnly: true }));
+  const first = f.entry.refresh('"2"');
+  await f.entry.refresh('"3"');
+  late.reject(new WorkbookNotFoundError(container));
+  await first;
+  expect(f.entry.outdated).toBe(false);
+  f.entry.catchUp((next) => next);
+  expect(f.entry.workbook.snapshot).toEqual(snap("new"));
+});
+
+it("leaves an editor on its own log until the replacement is opened", async () => {
+  const f = setup();
+  f.latest.mockResolvedValueOnce(book("", '"2"', { snapshot: { id: "different" } }));
+  await f.entry.refresh('"2"');
+  expect(f.entry.workbook.snapshot).toEqual(snap("first"));
+  expect(f.entry.outdated).toBe(false);
+  expect(f.merge).not.toHaveBeenCalled();
+});
+
 it("leaves a replacement and a changed access decision to the next open", async () => {
   const f = setup();
   f.entry.schedule(() => snap("kept"));

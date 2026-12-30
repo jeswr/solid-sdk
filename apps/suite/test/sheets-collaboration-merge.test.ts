@@ -392,11 +392,12 @@ it("keeps resource metadata and original text while merging independent edits", 
   const edited = { ...item, data: '{ "a": 2 }' };
   const fresh = { ...item, config: { labels: true, enabled: true } };
   const imported = { name: "MORE_PLUGIN", data: '"plain text"', version: 5 };
+  const opaque = { name: "TEXT_PLUGIN", data: "a string outside JSON" };
   const result = merged(
     book({ resources: [item] }),
     book({ resources: [edited] }),
-    book({ resources: [fresh, imported] }),
+    book({ resources: [fresh, imported, opaque] }),
   );
-  expect(result.snapshot.resources).toEqual([{ ...fresh, data: edited.data }, imported]);
+  expect(result.snapshot.resources).toEqual([{ ...fresh, data: edited.data }, imported, opaque]);
   expect(result.adopted).toBe(true);
 });

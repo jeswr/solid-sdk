@@ -839,6 +839,11 @@ it("pauses the shared writer as soon as access is known, even while device stora
     list.mockResolvedValueOnce([current, other]);
     const reopened = await mount(h(Editor, { container: book.container }));
     expect(state.privateVersions).toEqual([current, other]);
+    const copiedWords = state.discardAfterCopy();
+    await act(() => {
+      expect(copiedWords()).toBe(true);
+    });
+    expect(state.privateVersions).toEqual([current, other]);
     await act(() => state.copiedVersion(other.key));
     expect(state.privateVersions).toEqual([current]);
     await reopened.unmount();
