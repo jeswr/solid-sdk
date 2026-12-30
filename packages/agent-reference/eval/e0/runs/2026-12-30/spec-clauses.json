@@ -1,0 +1,58 @@
+{
+  "x-authored-by": "Codex GPT-6",
+  "source": "docs/specs/agent",
+  "clauses": {
+    "CORE-IN-1": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-10": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-11": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-12": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-13": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-2": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-20": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-4": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-5": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-IN-7": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "CORE-OUT-6": {
+      "source": "06-decision-semantics.md",
+      "sha256": "b32b1a89cf284962bc1b434178fe8170354e20df349c32ddd9aa43c227fe2e4a"
+    },
+    "DER-17": {
+      "source": "03-derived-data.md",
+      "sha256": "cd9698c8beaed56a9cde29c0f91f725bb653416895a642f64cb2b35ae49a581b"
+    },
+    "DER-18": {
+      "source": "03-derived-data.md",
+      "sha256": "cd9698c8beaed56a9cde29c0f91f725bb653416895a642f64cb2b35ae49a581b"
+    }
+  }
+}

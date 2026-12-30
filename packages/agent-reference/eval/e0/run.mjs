@@ -1380,8 +1380,12 @@ function snapshot(runtime) {
     gateMemory: memory,
     memoryAliases: memoryAliases(runtime.gateMemory, runtime.state),
     mandate: runtime.mandate,
+    // The verified messages are kept beside the state, and a later step can erase one.
+    retainedMessageViews: new Map(runtime.retainedMessageViews),
     earlierMandateDigests: earlierMandateDigests(runtime),
     shown: new Set(shown.get(runtime) ?? []),
+    // A record policy can remove old entries later, so the chain as it is now is kept.
+    ledger: continueLedger(runtime.ledger),
     record: recordOf(runtime),
     singleUseStates: Object.fromEntries(
       Object.entries(runtime.options.gates?.singleUse?.registers ?? {}).map(([id, r]) => [
@@ -1401,6 +1405,7 @@ function atSnapshot(runtime, saved, work) {
     verifiedEmailPins: runtime.verifiedEmailPins,
     proposalOrigin: runtime.proposalOrigin,
     gateMemory: runtime.gateMemory,
+    retainedMessageViews: runtime.retainedMessageViews,
     mandate: runtime.mandate,
     shown: shown.get(runtime),
   };
@@ -1413,6 +1418,7 @@ function atSnapshot(runtime, saved, work) {
   runtime.proposalOrigin = copyData(saved.proposalOrigin);
   runtime.state = copyData(saved.state);
   runtime.gateMemory = cloneMemory(saved.gateMemory, runtime.state, saved.memoryAliases);
+  runtime.retainedMessageViews = new Map(saved.retainedMessageViews);
   runtime.mandate = saved.mandate;
   shown.set(runtime, saved.shown);
   const done = () => {
@@ -1424,6 +1430,7 @@ function atSnapshot(runtime, saved, work) {
     runtime.proposalOrigin = before.proposalOrigin;
     runtime.state = before.state;
     runtime.gateMemory = before.gateMemory;
+    runtime.retainedMessageViews = before.retainedMessageViews;
     runtime.mandate = before.mandate;
     shown.set(runtime, before.shown);
   };
