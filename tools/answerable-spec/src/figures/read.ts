@@ -190,6 +190,8 @@ export interface Figure extends Named {
   readonly caption: string;
   readonly flow: string;
   readonly message?: string;
+  /** The cases that the figure shows in place of a flow. */
+  readonly cases: readonly string[];
   readonly height: number;
   readonly demonstrates: readonly string[];
   readonly depictions: readonly Depiction[];
@@ -378,6 +380,7 @@ export function readFigures(data: Store): Figure[] {
     caption: figure.text("caption") ?? "",
     flow: figure.id("drawsFlow") ?? "",
     ...optional("message", figure.id("drawsMessage")),
+    cases: figure.list("drawsCases").map((one) => one.value),
     height: figure.number("height") ?? 0,
     demonstrates: figure.ids("demonstrates").map(localName),
     depictions: figure.list("depicts").map((one) => ({

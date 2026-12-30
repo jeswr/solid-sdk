@@ -1,0 +1,12 @@
+# AUTHORED-BY Claude Opus 5.6
+# Cases of ../key-change/cases.ttl, under the published and the proposed rule.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix k: <https://answerableagents.org/ns/key-change/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://answerableagents.org/ns/figure/stolen-key> a ans:Figure ;
+    rdfs:label "When somebody else has a key" ;
+    ans:caption "A key gets into the wrong hands. Under the proposed rule the principal can stop that one key, and the agent goes on with its new one. Under the published rule the principal has to withdraw the whole mandate. The last case shows what the proposed rule costs: whoever can change what the receiver knows about the keys of the agent can use its mandate." ;
+    ans:drawsCases ( k:case-9 k:case-10 k:case-11 k:case-12 k:case-8 ) ;
+    ans:demonstrates c:AU-3, c:ID-2, c:ID-4, c:ID-5 .
