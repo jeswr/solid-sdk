@@ -4,7 +4,8 @@ import Answerable.G1Needs
 
 /-! # G-3: runs that meet it, and why each rule and assumption is needed
 
-Party 5 is an accepted source. `world` accepts a claim for 10 units of time, lets a person choose to
+Party 5 is an accepted source, except about party 3. An action on object 8 depends on a claim of kind 1
+about party 4. `world` accepts a claim for 10 units of time, lets a person choose to
 rely on claims of kind 7, and can't keep duty 99. -/
 
 namespace Answerable.G3Needs
@@ -12,7 +13,7 @@ open G4Needs (goes asked)
 open G1Needs (outright byMandate approvedB approvedB_complete)
 
 def claim : Claim :=
-  { source := 5, kind := 1, value := 42, madeAt := 0,
+  { source := 5, kind := 1, about := 4, value := 42, madeAt := 0,
     terms := { recipients := [2, 5], purposes := [1], duties := [] } }
 def says (c : Claim) (p : Party := 5) (k : Key := 5) : List (Event Action) :=
   [.sign p k (.claim c), .verify c.source k (.claim c)]
@@ -32,9 +33,10 @@ theorem content_not_vacuous :
 theorem not_vouched {env : Env Action} {h : Run Action} {c : Claim} {p : Purpose}
     (n : (!(h.any fun e => match e.ev with
         | .sign q _ s => decide (q = c.source) && decide (s = .claim c) | _ => false)
-      || !env.accepts c.source c.kind p || !env.canKeep c.terms.duties) = true) : ¬ Vouched env h c p := by
-  rintro ⟨⟨t, k, m⟩, a, d⟩
-  simp only [a, d, Bool.not_true, Bool.or_false, Bool.not_eq_true', List.any_eq_false] at n
+      || !env.accepts c.source c.kind c.about p || !env.canKeep c.terms.duties
+      || !decide (p ∈ c.terms.purposes)) = true) : ¬ Vouched env h c p := by
+  rintro ⟨⟨t, k, m⟩, a, d, u⟩
+  simp only [a, d, u, decide_true, Bool.not_true, Bool.or_false, Bool.not_eq_true', List.any_eq_false] at n
   simpa using n _ m
 
 theorem breaks_claim {R : Rules} {but : List Asm} (env : Env Action) (es : List (Event Action))
@@ -115,12 +117,28 @@ theorem support_not_vacuous :
   ⟨by decide, allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide),
     _, 15, List.suffix_refl _⟩
 
+/-- A payment for order 8, which depends on a claim of kind 1 about party 4. -/
+def order8 (rests : List Claim) : Action := { pay with object := 8, rests := rests }
+def mandate8 : Mandate :=
+  { outright with grants := [{ grantPay with object := some 8, outright := true }] }
+
+/-- It goes out on that claim. It doesn't on a claim about somebody else, though the source is accepted
+and the claim is admitted. Nor is a claim admitted when the source isn't accepted about its subject. -/
+theorem subject_counts :
+    let other := { claim with about := 6 }
+    follows world {} (runOf (given mandate8 ++ says claim ++ [.admit claim 1]
+        ++ goes (byMandate 1 (order8 [claim]) mandate8))) = true
+      ∧ follows world {} (runOf (given mandate8 ++ says other ++ [.admit other 1]
+        ++ goes (byMandate 1 (order8 [other]) mandate8))) = false
+      ∧ follows world {} (runOf (says { claim with about := 3 }
+        ++ [.admit { claim with about := 3 } 1])) = false := by decide
+
 theorem breaks_support {R : Rules} {but : List Asm} (env : Env Action) (t : Time) (x : Act Action)
     (b : Bool) (h : Run Action) (c : Claim) (hc : c ∈ x.action.rests)
     (f : follows env R (⟨t, .act x b⟩ :: h) = true) (a : AllBut but env (⟨t, .act x b⟩ :: h))
     (nv : ¬ (Vouched env h c x.action.purpose ∧ FreshAt env t c))
     (np : ¬ ChosenByPerson env h t c x.action) : Breaks G3Support R but :=
-  ⟨env, _, f, a, fun g => (g h t x b (List.suffix_refl _) c hc).elim nv np⟩
+  ⟨env, _, f, a, fun g => ((g h t x b (List.suffix_refl _)).2 c hc).elim nv np⟩
 
 /-- The claim isn't of a kind that a person may choose to rely on. -/
 theorem no_choice {env : Env Action} {h : Run Action} {t : Time} {c : Claim} {a : Action}
@@ -165,6 +183,13 @@ theorem support_needs_support : Breaks G3Support { support := false } [] :=
     (runOf (given outright ++ [.decide (resting claim)])) claim (by decide) (by decide)
     (allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide))
     (fun v => not_vouched (by decide) v.1) (no_choice rfl)
+/-- The payment names no claim, though it depends on one. -/
+theorem support_needs_needed : Breaks G3Support { needed := false } [] :=
+  let x := byMandate 1 (order8 []) mandate8
+  ⟨world, ⟨3, .act x true⟩ :: runOf (given mandate8 ++ [.decide x]), by decide,
+    allBut_of_check (fun _ => world_clock) (fun _ => world_digest) (by decide) (by decide), fun g => by
+      obtain ⟨c, m, _⟩ := (g _ 3 x true (List.suffix_refl _)).1 (fun _ e => by cases e) (1, 4) (by decide)
+      cases m⟩
 theorem support_needs_endAccess : Breaks G3Support { endAccess := false } [] :=
   let x := { G1Needs.unshare with action := { G1Needs.unshare.action with rests := [claim] } }
   breaks_support world 1 x true (runOf [.decide x]) claim (by decide) (by decide)

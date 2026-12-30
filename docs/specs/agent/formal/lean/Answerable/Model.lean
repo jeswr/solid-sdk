@@ -52,11 +52,12 @@ structure Carried where
   terms : Terms
 deriving DecidableEq, Repr
 
-/-- A claim: who states it, what kind it is, what it says, when it was made and the terms that come with
-it. -/
+/-- A claim: who states it, what kind it is, who or what it is about, what it says, when it was made and
+the terms that come with it. -/
 structure Claim where
   source : Party
   kind : Nat
+  about : Nat
   value : Nat
   madeAt : Time
   terms : Terms
@@ -77,8 +78,8 @@ inductive Kind where
   | publicRead
 deriving DecidableEq, Repr
 
-/-- An action as it would be carried out (CORE-E-5). `rests` lists the claims it depends on, as
-the rules of the domain profile say. `lasting` marks an action with lasting effect. -/
+/-- An action as it would be carried out (CORE-E-5). `rests` lists the claims it is
+proposed on. `lasting` marks an action with lasting effect. -/
 structure Action where
   kind : Kind
   to_ : Party
@@ -276,7 +277,10 @@ structure Env (D : Type) where
   /-- The identity profile: at this time, this key is the key of this name. -/
   gives : Party → Key → Time → Bool
   /-- The trust framework and the domain profile. -/
-  accepts : Party → Nat → Purpose → Bool
+  accepts : (source : Party) → (kind about : Nat) → Purpose → Bool
+  /-- The kinds of claim, and about whom, that the domain profile says an action depends on. The gate
+  works this out from the action. -/
+  needs : Action → List (Nat × Nat)
   recipientOk : Party → Purpose → Bool
   maxAge : Nat → Nat
   canKeep : List Nat → Bool
@@ -339,15 +343,17 @@ structure Rules where
   /-- AU-7a: a status answer made after this decision began or was taken up again, for an action with
   lasting effect. -/
   statusFresh : Bool := true
-  /-- CORE-IN-4, CORE-IN-5: a claim is admitted only from an accepted source that signed it. -/
+  /-- CORE-IN-4, CORE-IN-5: a claim is admitted only from a source that signed it, and is accepted for this
+  kind of claim, about this subject, for this purpose. -/
   accepted : Bool := true
   /-- CORE-IN-13, CORE-S-2: a claim is fresh when admitted and when used. -/
   fresh : Bool := true
-  /-- CORE-IN-10: the terms of a claim can be kept. -/
+  /-- CORE-IN-10, CORE-E-1: the terms of a claim can be kept, and allow the purpose. -/
   keepTerms : Bool := true
-  /-- CORE-E-2, CORE-OUT-15: every claim that the action lists is admitted, or covered by RL-8. Which
-  claims an action needs is given. -/
+  /-- CORE-E-2, CORE-OUT-15: every claim that the action lists is admitted, or covered by RL-8. -/
   support : Bool := true
+  /-- CORE-OUT-15: the action lists every claim that it depends on, as the domain profile says. -/
+  needed : Bool := true
   /-- CORE-IN-16, CORE-IN-17: only admitted claims are given to the core and memory as claims. -/
   admittedOnly : Bool := true
   /-- CORE-IN-16, UNS-8: an item reaches the core with its terms, which the gate has fixed. -/
@@ -534,6 +540,10 @@ def approvalOk (M : Run D) (now : Time) (m : Mandate) (ap : Approval D) (a : Act
 def freshAt (now : Time) (c : Claim) : Bool :=
   decide (c.madeAt ≤ now) && decide (now ≤ c.madeAt + env.maxAge c.kind)
 
+/-- The action lists a claim for everything that it depends on. -/
+def listsNeeded (a : Action) : Bool :=
+  (env.needs a).all fun n => a.rests.any fun c => decide (c.kind = n.1) && decide (c.about = n.2)
+
 def supported (M : Run D) (now : Time) (x : Act D) : Bool :=
   x.action.rests.all fun c =>
     (admittedIn M c x.action.purpose && req R.fresh (freshAt env now c))
@@ -569,19 +579,19 @@ def actOk (h : Run D) (now : Time) (x : Act D) : Bool :=
       | .publicRead =>
           req R.stop (!verified M env.principal .stop)
             && req R.bareRead (decide (x.action.kind = .publicRead) && x.action.bare)
-            && req R.support (supported env R M now x)
+            && (req R.support (supported env R M now x) && req R.needed (listsNeeded env x.action))
       | .mandate m =>
           req R.stop (!verified M env.principal .stop)
             && mandateOk env R M now m x.run x.action
             && (m.grants.any fun g => covers R g x.action && g.outright)
-            && req R.support (supported env R M now x)
+            && (req R.support (supported env R M now x) && req R.needed (listsNeeded env x.action))
             && itemsOk R M x.action
             && req R.context (x.action.text.isNone || contextClear M x.action.to_ x.action.purpose)
       | .approved m ap =>
           req R.stop (!verified M env.principal .stop)
             && mandateOk env R M now m x.run x.action
             && approvalOk env R M now m ap x.action
-            && req R.support (supported env R M now x)
+            && (req R.support (supported env R M now x) && req R.needed (listsNeeded env x.action))
             && itemsOk R M x.action
 
 /-- May this event happen next, when `h` happened before? Events outside the gates always may:
@@ -593,8 +603,8 @@ def stepOk (h : Run D) (e : Entry D) : Bool :=
   | .verify n k _ => req R.keyLookup (env.gives n k now)
   | .status m k _ => req R.statusKey (statusKeyOk M m k)
   | .admit c p =>
-      req R.accepted (verified M c.source (.claim c) && env.accepts c.source c.kind p)
-        && req R.fresh (freshAt env now c) && req R.keepTerms (env.canKeep c.terms.duties)
+      req R.accepted (verified M c.source (.claim c) && env.accepts c.source c.kind c.about p)
+        && req R.fresh (freshAt env now c) && req R.keepTerms (env.canKeep c.terms.duties && c.terms.purposes.contains p)
   | .label _ t inputs => req R.derive_ (inputs.all fun j => labels M j t.atLeast)
   | .give c true => match c with
       | .claim c => req R.admittedOnly (admittedAny M c)

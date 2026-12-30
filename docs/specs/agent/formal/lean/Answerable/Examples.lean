@@ -171,7 +171,8 @@ def world : Env Action where
   digest := id
   clock := id
   gives n k _ := decide (n = k)
-  accepts n _ _ := decide (n = 5)
+  accepts n _ s _ := decide (n = 5) && decide (s ≠ 3)
+  needs a := if a.object = 8 then [(1, 4)] else []
   recipientOk n _ := decide (n ≠ 3)
   maxAge _ := 10
   canKeep ds := !ds.contains 99

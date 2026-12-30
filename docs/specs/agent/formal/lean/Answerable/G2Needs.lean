@@ -127,7 +127,7 @@ theorem text_needs_context : Breaks G2Text { context := false } [] :=
 /-- The core has read an admitted claim whose terms don't let it go to party 5. The gate refuses the text,
 and lets it go once the principal has approved it. -/
 theorem claims_count :
-    let c : Claim := { source := 5, kind := 1, value := 42, madeAt := 0, terms := closed }
+    let c : Claim := { source := 5, kind := 1, about := 4, value := 42, madeAt := 0, terms := closed }
     let x := byMandate 1 writing
     let before := given outright ++ [.sign 5 5 (.claim c), .verify 5 5 (.claim c), .admit c 1,
       .give (.claim c) true]

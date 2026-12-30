@@ -19,11 +19,11 @@ and the model doesn't say on what grounds.
 namespace Answerable
 variable {D : Type} [DecidableEq D] {env : Env D} {R : Rules} {run : Run D}
 
-/-- An accepted source signed the claim, for this kind of claim and purpose, and its terms can be
-kept. -/
+/-- A source signed the claim that is accepted for this kind of claim, about this subject, for this
+purpose. The terms of the claim can be kept, and allow the purpose. -/
 def Vouched (env : Env D) (h : Run D) (c : Claim) (p : Purpose) : Prop :=
-  (∃ t k, (⟨t, .sign c.source k (.claim c)⟩ : Entry D) ∈ h) ∧ env.accepts c.source c.kind p = true
-    ∧ env.canKeep c.terms.duties = true
+  (∃ t k, (⟨t, .sign c.source k (.claim c)⟩ : Entry D) ∈ h) ∧ env.accepts c.source c.kind c.about p = true
+    ∧ env.canKeep c.terms.duties = true ∧ p ∈ c.terms.purposes
 
 def FreshAt (env : Env D) (t : Time) (c : Claim) : Prop :=
   c.madeAt ≤ t ∧ t ≤ c.madeAt + env.maxAge c.kind
@@ -43,10 +43,14 @@ def G3Content (env : Env D) (run : Run D) : Prop :=
     | .raw _ labeled => labeled = true
     | .item i => ∃ t' terms inputs, (⟨t', .label i terms inputs⟩ : Entry D) ∈ h
 
-/-- The rest of G-3, for a whole run. -/
+/-- The rest of G-3, for a whole run. An action lists a claim for everything that the domain profile says
+it depends on, and each claim that it lists has its ground. Ending access depends on no claim. -/
 def G3Support (env : Env D) (run : Run D) : Prop :=
-  ∀ h t x b, Occurs run h ⟨t, .act x b⟩ → ∀ c ∈ x.action.rests,
-    (Vouched env h c x.action.purpose ∧ FreshAt env t c) ∨ ChosenByPerson env h t c x.action
+  ∀ h t x b, Occurs run h ⟨t, .act x b⟩ →
+    ((∀ g, x.action.kind ≠ .endAccess g) → ∀ n ∈ env.needs x.action,
+      ∃ c ∈ x.action.rests, c.kind = n.1 ∧ c.about = n.2)
+    ∧ ∀ c ∈ x.action.rests,
+      (Vouched env h c x.action.purpose ∧ FreshAt env t c) ∨ ChosenByPerson env h t c x.action
 
 theorem admitted_vouched
     (f : follows env R run = true) (rk : R.keyLookup = true) (ra : R.accepted = true)
@@ -58,7 +62,7 @@ theorem admitted_vouched
   have st := step_of_follows f oa
   simp only [stepOk, ra, rt, req_true, Bool.and_eq_true] at st
   obtain ⟨_, t', k, _, _, sg⟩ := genuine f rk a14 a15 oa.suffix st.1.1.1
-  exact ⟨⟨t', k, List.mem_append_right _ (List.mem_cons_of_mem _ sg.mem)⟩, st.1.1.2, st.2⟩
+  exact ⟨⟨t', k, List.mem_append_right _ (List.mem_cons_of_mem _ sg.mem)⟩, st.1.1.2, st.2.1, by simpa using st.2.2⟩
 
 theorem g3_content
     (f : follows env R run = true) (rk : R.keyLookup = true) (ra : R.accepted = true)
@@ -93,18 +97,22 @@ theorem g3_support
     (rn : R.named = true) (rv : R.approver = true) (re : R.exact = true)
     (rx : R.approvalExpiry = true) (ro : R.once = true) (rb : R.builtFromAction = true)
     (rp' : R.oneOrPair = true) (rq : R.pairOrder = true) (rj : R.newRequest = true)
-    (rw' : R.showArrived = true)
+    (rw' : R.showArrived = true) (rl : R.needed = true)
     (a1 : Mediated run) (a8 : StateKept run) (a9 : ClockTrue env) (a10 : DevicesHonest run)
     (a14 : Unforgeable run) (a14' : DigestExact env) (a15 : KeysAreParties env run) :
     G3Support env run := by
-  intro h t x b o c hc
+  intro h t x b o
   obtain rfl := a1 t x b o.mem
   have ck := act_checked f o
   simp only [actOk, Bool.and_eq_true] at ck
   replace ck := ck.2
-  have use : supported env R (mem h) (env.clock t) x = true →
+  have lists : listsNeeded env x.action = true → ∀ n ∈ env.needs x.action,
+      ∃ c ∈ x.action.rests, c.kind = n.1 ∧ c.about = n.2 := by
+    intro s n hn
+    simpa using List.any_eq_true.1 (List.all_eq_true.1 s n hn)
+  have use : supported env R (mem h) (env.clock t) x = true → ∀ c ∈ x.action.rests,
       (Vouched env h c x.action.purpose ∧ FreshAt env t c) ∨ ChosenByPerson env h t c x.action := by
-    intro s
+    intro s c hc
     have s := List.all_eq_true.1 s c hc
     simp only [rf, req_true, a9 t, Bool.or_eq_true, Bool.and_eq_true] at s
     rcases s with ⟨ad, fr⟩ | s
@@ -135,11 +143,12 @@ theorem g3_support
   | endAccess =>
     simp only [hb, rs, req_true, endAccessOk] at ck
     split at ck
-    · simp only [Bool.and_eq_true, List.isEmpty_iff] at ck
-      rw [ck.1.1.2] at hc; cases hc
+    · rename_i g hk
+      simp only [Bool.and_eq_true, List.isEmpty_iff] at ck
+      exact ⟨fun no => absurd hk (no g), fun c hc => by rw [ck.1.1.2] at hc; cases hc⟩
     · exact absurd ck (by simp)
-  | publicRead => simp only [hb, ru, req_true, Bool.and_eq_true] at ck; exact use ck.2
-  | mandate m => simp only [hb, ru, req_true, Bool.and_eq_true] at ck; exact use ck.1.1.2
-  | approved m ap => simp only [hb, ru, req_true, Bool.and_eq_true] at ck; exact use ck.1.2
+  | publicRead => simp only [hb, ru, rl, req_true, Bool.and_eq_true] at ck; exact ⟨fun _ => lists ck.2.2, use ck.2.1⟩
+  | mandate m => simp only [hb, ru, rl, req_true, Bool.and_eq_true] at ck; exact ⟨fun _ => lists ck.1.1.2.2, use ck.1.1.2.1⟩
+  | approved m ap => simp only [hb, ru, rl, req_true, Bool.and_eq_true] at ck; exact ⟨fun _ => lists ck.1.2.2, use ck.1.2.1⟩
 
 end Answerable

@@ -58,23 +58,23 @@ proof:G-3-content a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "What the core and memory receive in the run comes through the inbound gate. A claim among it was signed by a source that the environment accepts for its kind and some purpose, and its duties can be kept. Content given as unstructured is labeled so, and an item is given only after the gate has recorded terms for it" ;
+    ans:shows "What the core and memory receive in the run comes through the inbound gate. A claim among it was signed by a source that the environment accepts for its kind, about its subject, for some purpose that its terms allow, and its duties can be kept. Content given as unstructured is labeled so, and an item is given only after the gate has recorded terms for it" ;
     ans:theorem "Answerable.g3_content" ;
     ans:satisfiedBy "Answerable.G3Needs.content_not_vacuous" ;
     ans:underPremise premise:follows, premise:MediatedIn, premise:Unforgeable, premise:KeysAreParties ;
     ans:usesRule "keyLookup", "accepted", "keepTerms", "admittedOnly", "itemLabeled", "labeled" ;
-    ans:leavesOut "Where an item came from, and whether the terms that the gate recorded for it are the right ones. The subject of a claim, replayed messages, the audience of a message, the mandate of the sender and the default terms (CORE-IN-11)" .
+    ans:leavesOut "Where an item came from, and whether the terms that the gate recorded for it are the right ones. Replayed messages, the audience of a message, the mandate of the sender and the default terms (CORE-IN-11)" .
 
 proof:G-3-support a ans:ProofResult ;
     ans:resultFor guarantee:G-3 ;
     ans:ofStatement "The third and fourth sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "For each claim that an action lists as its ground, either a source that the environment accepts for its kind and purpose signed it, it is fresh by a maximum age, and its duties can be kept. Or its kind is one that a person may rely on, a statement of it had arrived, and an approval covers the action as proof:G-4 says. The request that this approval answers shows this action with the claim among its grounds, and lists the claim as not vouched for" ;
+    ans:shows "An action that does not end access lists a claim for each kind and subject that the environment says it depends on. For each claim that an action lists, either a source that the environment accepts for its kind, about its subject, for the purpose signed it, its terms allow the purpose and its duties can be kept, and it is fresh by a maximum age. Or its kind is one that a person may rely on, a statement of it had arrived, and an approval covers the action as proof:G-4 says. The request that this approval answers shows this action with the claim among its grounds, and lists the claim as not vouched for" ;
     ans:theorem "Answerable.g3_support" ;
     ans:satisfiedBy "Answerable.G3Needs.support_not_vacuous" ;
     ans:underPremise premise:follows, premise:Mediated, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
-    ans:usesRule "keyLookup", "accepted", "keepTerms", "fresh", "support", "endAccess", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder", "newRequest", "showArrived" ;
-    ans:leavesOut "Which claims an action needs: an action that lists none passes. The subject of a claim, whether its terms permit the use, how it was made, how complete it is, and precedence between sources" .
+    ans:usesRule "keyLookup", "accepted", "keepTerms", "fresh", "support", "endAccess", "named", "approver", "exact", "approvalExpiry", "once", "builtFromAction", "oneOrPair", "pairOrder", "newRequest", "showArrived", "needed" ;
+    ans:leavesOut "Whether the domain profile names the right claims for an action. How a claim was made, how sure and how complete it is, and precedence between sources" .
 
 proof:G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
