@@ -1,6 +1,6 @@
 // AUTHORED-BY Codex GPT-6.3-Astra
 // AUTHORED-BY Codex GPT-6
-import { policyFromRdf } from "@jeswr/solid-odrl";
+import { type OdrlConstraint, policyFromRdf, policyInstantMilliseconds } from "@jeswr/solid-odrl";
 import { canonicalize } from "@jeswr/suite-vocab";
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { Container } from "@solid/object";
@@ -20,7 +20,7 @@ import {
 } from "./http.js";
 import { values } from "./rdf.js";
 import { requestedResources } from "./resources.js";
-import { ACCM, DCT, DPV, FOAF, LDP, ODRL, RDF } from "./vocab.js";
+import { ACCM, DCT, DPV, FOAF, LDP, ODRL, RDF, XSD } from "./vocab.js";
 
 export type RequestMode = "read" | "write" | "append";
 export type RequestStatus = "pending" | "approving" | "approved" | "denied";
@@ -137,6 +137,18 @@ function ambiguousOffer(dataset: DatasetCore): boolean {
   return false;
 }
 
+// Check every boundary before the permission contributes a mode, target or assignee.
+function invalidTime({ leftOperand, datatype, rightOperand }: OdrlConstraint): boolean {
+  if (
+    leftOperand !== "dateTime" &&
+    datatype !== XSD.dateTime &&
+    datatype !== "http://www.w3.org/2001/XMLSchema#date"
+  )
+    return false;
+  const values = Array.isArray(rightOperand) ? rightOperand : [rightOperand];
+  return values.some((value) => !Number.isFinite(policyInstantMilliseconds(value)));
+}
+
 /** The lenient foreign-RDF projection from access-manager, with explicit work limits. */
 export function project(id: string, dataset: DatasetCore, etag: string | null): ParsedRequest {
   const unreadable: ParsedRequest = {
@@ -158,6 +170,11 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
     let expiresAt: string | undefined;
     let requestedDuration: string | undefined;
     for (const rule of policy.permissions ?? []) {
+      if (
+        rule.constraints?.some(invalidTime) ||
+        rule.duties?.some((duty) => duty.constraints?.some(invalidTime))
+      )
+        continue;
       const assignee = rule.assignee ?? policy.assignee;
       if (assignee !== undefined) assignees.add(assignee);
       const mode = ACTIONS[rule.action];
@@ -183,10 +200,15 @@ export function project(id: string, dataset: DatasetCore, etag: string | null): 
         }
         if (
           constraint.leftOperand === "dateTime" &&
-          (constraint.operator === "lt" || constraint.operator === "lteq") &&
-          typeof constraint.rightOperand === "string"
-        )
+          (constraint.operator === "lt" || constraint.operator === "lteq")
+        ) {
+          if (
+            typeof constraint.rightOperand !== "string" ||
+            !Number.isFinite(policyInstantMilliseconds(constraint.rightOperand))
+          )
+            return unreadable;
           expiresAt = constraint.rightOperand;
+        }
       }
     }
     // One request, one recipient: rules naming different assignees cannot be merged into one grant.

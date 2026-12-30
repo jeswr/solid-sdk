@@ -1,3 +1,4 @@
+<!-- AUTHORED-BY Codex GPT-6 -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge) -->
 <!-- AUTHORED-BY Codex GPT-6.1-Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
@@ -311,11 +312,15 @@ match the configured WebIDs when the daemon starts.
 - `awp gate init --owner-dir <dir>` creates the actor key and a deny-all reference
   mandate after confirmation. Keep the owner signing key outside the gate
   directory. The executor independently enforces the owner's VC mandate.
-- `awp gate pin <card.json>` displays the public thumbprints and notice for
+- `awp gate pin <card.json> [--default-lifetime-days <days>]` displays the public thumbprints, expiries and notice for
   comparison with the peer through a separate trusted channel. Stop the daemon
   before pinning because the command takes its process lease after confirmation.
   The pin API also takes a per-gate lease and merges each confirmed card into
   the latest trust store. The operator's pins supply the counterparty verification keys.
+  Give a positive whole number of days if either key lacks `validUntil`. Each pin
+  expires at the earlier of the key's stated expiry and the end of that period,
+  counted from the start of the review. Pin older cards again if their stored
+  entries lack an expiry. The programmatic option is `defaultLifetimeDays`.
 - `awp gate mandate <mandate.jws>` installs the reference mandate after verifying
   its `awp-mandate+jws` proof against the pinned owner key and checking the actor,
   validity and revocation. Stop the daemon first so the command can acquire its
@@ -507,12 +512,13 @@ scope; no acceptance outlives it.
   A register's answer makes the party it named a source only within the receive that looked it
   up, and only when the purpose the engine relies on the claim for (an agreement's purpose
   before the message's own) is the register's `purpose` and the kind of claim is one of its
-  `claimTypes`, exactly as written. The operator's own source rules answer first. A question
-  with no purpose, an expired answer, one that a later signed answer ended for that kind of
-  claim, or a chain through a blocked root or register accepts nothing. The register says what
-  kinds of claim the party may state, not about whom. This does not yet admit a statement that
-  a register-only sender signs itself: the engine verifies statements only with pinned keys, so
-  its source check fails `unknown-key` before the resolver is asked. A
+  `claimTypes`, exactly as written. The operator's own source rules answer first. An entry
+  for that source and kind stands even when it refuses the claim. A question with no purpose,
+  an expired answer, one that a later signed answer ended for that kind of claim, or a chain
+  through a blocked root or register accepts nothing. The register says what kinds of claim
+  the party may state, not about whom. Under the same conditions the engine can use the
+  register's key to verify a statement the verified sender signs itself. The sender must be
+  the issuer and any named subject, and must sign with the key that verified the message. A
   register acceptance answers a recipient question only within its receive and for the
   operations the operator listed (`operations`), never for a registered role. Outbound, an
   intent with a task that is not a reply to the verified sender, to a party neither pinned

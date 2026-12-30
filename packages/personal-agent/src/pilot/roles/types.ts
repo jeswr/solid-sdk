@@ -15,6 +15,7 @@ import type { TrustStoreData } from "../mechanisms/trust.js";
 import type { AgentRuntime, OutboundMessage } from "../runtime/agent.js";
 import type { DisclosureCheck, EffectAdapter, OperationHandler } from "../runtime/operations.js";
 import type { ProcessedOutbound } from "../service.js";
+import type { PinOptions } from "../setup.js";
 
 export type Json = Record<string, unknown>;
 
@@ -91,6 +92,7 @@ export interface OwnerStatementKind {
 export interface RoleInitInput {
   readonly trust: TrustStoreData;
   readonly now: Date;
+  readonly defaultLifetimeDays?: PinOptions["defaultLifetimeDays"];
   readonly options: Readonly<Record<string, string | undefined>>;
 }
 

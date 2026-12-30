@@ -70,9 +70,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:ae6c4f11be0a14ef0643ad3c1f93141eb6ee62801b8c1c77b1b787bbb19947f3"
+    "statement": "sha-256:f9a648e2e03b8489b75ff3fe0a0b8ba28e298e990ad31bca0006ac1f34583858"
   },
   "standIns": [
     {
@@ -318,7 +318,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2d089f9818a9661fff0a313736fdb59c61f3900d933ca82c8328b2c49dc5d67c"
+        "sha-256:4356389e8d6a81a680a5476a3f100def57e995bbfb96b094b85c24766cc91981"
       ]
     },
     {
@@ -575,7 +575,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -583,8 +583,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -643,7 +643,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cddacd679b1e234d1aa29fbb1af16e99f900b8ed9ab64e2113a2ffee4386e8c9"
+        "sha-256:7f484597200a218a2b34a0a0a9679ea7ad2458eb8f0dfbdae9a3340e8b5915eb"
       ]
     },
     {
@@ -855,7 +855,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:336eaf2f93b0c11d0973fab93a4594f83ae85763c9a212d214ff0d142bd9f85b"
+        "sha-256:795b796932803dc2b7fee365e3d8a0fd8ce7f4081d1be48a3261f41cc0e0e400"
       ]
     },
     {
@@ -1932,7 +1932,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1940,8 +1940,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -2000,7 +2000,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e3b6655eb1c927160eb70b8439bf09d0a77d0cb2c7efb9f79372b03ff6cf4600"
+        "sha-256:f000b9076c608309bc4ca462e92df011732ab491a0b7b2af35480a2a3a227e64"
       ]
     },
     {
@@ -2291,7 +2291,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:5672a0be517ba4609e0da2985f9f56b26986eb1c50a5c104186e10e891593ddb"
+        "sha-256:0bbf1a070556d1979f43b45f635648457a8ee08075ab891dbf4f09ba40d79a1b"
       ]
     },
     {
@@ -2737,7 +2737,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6987a6c6214c673c70b696c50a78f0fce17421405adf0f78f8ec83cd4a0f7ec6"
+        "sha-256:a916f174ae3324abd17c51e5019d595ebc6cf8bfcc54c4d58a80b45cd0f71639"
       ]
     },
     {
@@ -3020,7 +3020,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:e7a9e27bf76f179c7fc4c2833a89ea52ccce024471fdba1703b9637580821107"
+        "sha-256:8391672acd60d6a70fb4a189ee5682f928535eae5e34a36c0f9193891a13eb00"
       ]
     },
     {

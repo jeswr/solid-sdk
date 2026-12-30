@@ -8,6 +8,7 @@ import { DataFactory, type Store } from "n3";
 import { digestBytes, digestOf, isIri, scopedUrn } from "../core/canonical.js";
 import { BoundsError } from "../core/limits.js";
 import { instantAtOrBefore } from "../core/schema.js";
+import { closesHold, closesWaitingQuestion } from "../gates/ruled-out.js";
 import { mandateSchema, type OwnerMandate } from "../mechanisms/mandate.js";
 import { TYP } from "../mechanisms/statements.js";
 import { attachmentGraph, attachmentGraphs, materializeAttachments } from "../model/attachments.js";
@@ -283,15 +284,17 @@ export function witnessedDecision(
       comparisonOutcome(decision.outcome) === comparisonOutcome(witness.outcome) &&
       (witness.check === undefined
         ? decision.reason === witness.reason &&
-          ((witness.outcome === "refuse" &&
-            decision.part === "inbound-gate" &&
-            decision.outcome === "refuse") ||
-            // No check decides a denial, so the principal's own answer about this action must show.
-            (witness.outcome === "stop" &&
-              witness.reason === "approval-denied" &&
-              decision.part === "outbound-gate" &&
-              decision.outcome === "stop" &&
-              latestReply(run, decision)?.approvalDecision === "deny"))
+          (closesHold(witness.reason) || witness.reason === "approval-denied"
+            ? closesWaitingQuestion(
+                run.events.filter((e) => e.seq < decision.seq),
+                decision,
+              ) &&
+              (witness.reason !== "approval-denied" ||
+                decision.part === "inbound-gate" ||
+                latestReply(run, decision)?.approvalDecision === "deny")
+            : witness.outcome === "refuse" &&
+              decision.part === "inbound-gate" &&
+              decision.outcome === "refuse")
         : witnessCheck(run, decision, witness)) &&
       (witness.outcome !== "go" ||
         decision.outcome !== "admit" ||
@@ -1498,7 +1501,11 @@ function deniedAsk(
     denial.part !== "outbound-gate" ||
     denial.outcome !== "stop" ||
     denial.reason !== "approval-denied" ||
-    !denial.actionDigest
+    !denial.actionDigest ||
+    !closesWaitingQuestion(
+      branch.events.filter((e) => e.seq < denial.seq),
+      denial,
+    )
   )
     return undefined;
   const reply = latestReply(branch, denial);

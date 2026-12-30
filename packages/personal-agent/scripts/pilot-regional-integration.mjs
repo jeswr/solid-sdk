@@ -169,7 +169,15 @@ const textOf = (d) =>
 
 /** init + card; optional carriage config; returns init JSON. */
 async function provision(name, initArgs, carriage) {
-  const r = await cli(["init", "--name", name, "--owner-dir", OWNERS, ...initArgs]);
+  const r = await cli([
+    "init",
+    "--default-lifetime-days=365",
+    "--name",
+    name,
+    "--owner-dir",
+    OWNERS,
+    ...initArgs,
+  ]);
   if (r.code !== 0) throw new Error(`init ${name}: ${r.stderr}`);
   writeFileSync(join(work, `${name}.card.json`), (await cli(["card", "--name", name])).stdout);
   if (carriage === "public") {
@@ -208,6 +216,7 @@ async function pinCard(ids, who, peer) {
     join(work, `${peer}.card.json`),
     `--party-kid=${ids[peer].partyKid}`,
     `--actor-kid=${ids[peer].actorKid}`,
+    "--default-lifetime-days=365",
   ]);
   if (p.code !== 0) throw new Error(`pin ${who}→${peer}: ${p.stderr}`);
 }

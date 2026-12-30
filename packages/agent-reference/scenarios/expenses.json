@@ -1247,7 +1247,7 @@
           "kind": "check",
           "check": "terms",
           "verdict": "indeterminate",
-          "reason": "indeterminate-policy"
+          "reason": "missing-context"
         },
         {
           "agent": "business-agent",
@@ -1529,7 +1529,7 @@
       "kind": "check",
       "check": "terms",
       "verdict": "indeterminate",
-      "reason": "indeterminate-policy"
+      "reason": "missing-context"
     },
     {
       "agent": "business-agent",
@@ -2304,8 +2304,8 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
-      "reason": "no-action"
+      "verdict": "pass",
+      "reason": "authority-valid"
     },
     {
       "agent": "business-agent",

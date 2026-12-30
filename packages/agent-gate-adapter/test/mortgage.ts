@@ -135,11 +135,15 @@ export async function mortgageFixture({
     }),
   ]);
   const trustWith = async (local: typeof applicant, peer: typeof lender, isApplicant: boolean) => {
+    const options = { now, defaultLifetimeDays: 365 };
     let data = introduce(
       local.trust,
       isApplicant ? { ...peer.card, endpoints: [endpoint] } : peer.card,
+      undefined,
+      options,
     );
-    data = pinIssuer(pinIssuer(data, PAYWELL, paywell), HARBOUR, harbour);
+    data = pinIssuer(data, PAYWELL, paywell, undefined, options);
+    data = pinIssuer(data, HARBOUR, harbour, undefined, options);
     const validUntil = "2027-01-01T00:00:00Z";
     return TrustStore.load({
       ...data,
@@ -450,7 +454,10 @@ export async function mortgageFixture({
     decision: "approve" | "deny" = "approve",
   ) {
     const pending = await approvalRequest(approvals, id, applicantActor);
-    expect(pending?.request.text).toMatch(/May I share them\?/);
+    // One question covers accepting the offer and the delivery it needs (CORE-E-7).
+    expect(pending?.request.text).toMatch(
+      /^May I accept the offer from North Bank\? .* I would then deliver .* to North Bank for /,
+    );
     if (!pending) throw new Error("No approval request");
     recorder.step(3);
     const nonce = uuid(++approvalSequence).slice("urn:uuid:".length);

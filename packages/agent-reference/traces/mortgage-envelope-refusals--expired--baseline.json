@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:7b35cdd67714200dc3fb1d1d49c4eae5ec6f9634f9ee86d6126dc80e02c215f1"
   },
@@ -371,7 +371,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:006a56e215b02d16ab283b970043649cb728818f0f8284e78adf3e345fcaa430"
+        "sha-256:60c72a56373757889e1c53704833b1b32bc37bbf802717e4273f758b94a7eb30"
       ]
     },
     {

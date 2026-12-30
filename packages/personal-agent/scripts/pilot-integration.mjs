@@ -294,6 +294,7 @@ async function personalWorkflow() {
     join(work, "bob.card.json"),
     `--party-kid=${ib.json.partyKid}`,
     `--actor-kid=${ib.json.actorKid}`,
+    "--default-lifetime-days=365",
   ]);
   await cli([
     "pin",
@@ -303,6 +304,7 @@ async function personalWorkflow() {
     join(work, "alice.card.json"),
     `--party-kid=${ia.json.partyKid}`,
     `--actor-kid=${ia.json.actorKid}`,
+    "--default-lifetime-days=365",
   ]);
   const spoolA = join(work, "spool-alice");
   const spoolB = join(work, "spool-bob");

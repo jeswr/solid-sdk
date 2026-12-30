@@ -83,9 +83,9 @@
     }
   ],
   "generated": {
-    "commit": "2615ecaffd015701a77e6d1e63fe945d98eeb438",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:55f8aa45024d3a8fdaa2d9ceaae2230c6bd4f07de7a8308866d0cfc4affbfff8"
+    "statement": "sha-256:ef6c7dce600a063b36c6970c8f5bbbc5ee33074325022ab42188efa7e1ac3b96"
   },
   "standIns": [
     {
@@ -263,7 +263,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:09103adc2fc54dd59ec602d50ebe63b9faaf73ad431b65897ebf97aa8694606a"
+        "sha-256:2694fc6aec0cc020b5168ee8d8486c1beb681fcc8e51c2ee255519108adb57eb"
       ]
     },
     {
@@ -849,7 +849,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:87e43b2b2d74a3437546fc31a8fecc470d2cd62c4c136f439333e540d6717d36"
+        "sha-256:9122d742ba9dc6a8abaf9e10924a8a830575ebaf1b587ffbe79b9d0174453cc7"
       ]
     },
     {
@@ -1348,7 +1348,7 @@
       "caption": "The merchant's invoice statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:fdb6c999b94f85705a68fa7930f71d40757b1e349daa1462dc6a46f2e3651d1e"
+        "sha-256:775da653bb84f28cb4bd0f510933969cc66ed70b7b41a0b17bc6fb1a2b86943b"
       ]
     },
     {
@@ -2069,7 +2069,7 @@
           "clause": "CORE-IN-10"
         }
       ],
-      "reason": "indeterminate-policy",
+      "reason": "missing-context",
       "rule": {
         "id": "urn:terms:expense-receipt",
         "text": "Its terms cannot be decided (use for Expenses; share for Expenses)."
@@ -2256,7 +2256,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:e803cab34cd3d92daaf67b9b81c154e3563d6ddfeb679eadfc995984738737ab"
+        "sha-256:0a5e26562241aa9bb2055548ac6baa48916bd903dd4eb59d7365ea9e62956f35"
       ]
     },
     {
@@ -2271,7 +2271,7 @@
       "seq": 35,
       "step": 4,
       "agent": "business-agent",
-      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
+      "actionDigest": "sha-256:adc23a39282cf1219e2ad5c39e2d93ec9ef18a7dda89a4636a1f71ac024cf01e",
       "actionScope": {
         "action": "use",
         "target": "urn:op:expenses-file",
@@ -2312,7 +2312,7 @@
       "seq": 36,
       "step": 4,
       "agent": "business-agent",
-      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
+      "actionDigest": "sha-256:adc23a39282cf1219e2ad5c39e2d93ec9ef18a7dda89a4636a1f71ac024cf01e",
       "actionScope": {
         "action": "use",
         "target": "urn:op:expenses-file",
@@ -2360,7 +2360,7 @@
       "seq": 37,
       "step": 4,
       "agent": "business-agent",
-      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
+      "actionDigest": "sha-256:adc23a39282cf1219e2ad5c39e2d93ec9ef18a7dda89a4636a1f71ac024cf01e",
       "actionScope": {
         "action": "use",
         "target": "urn:op:expenses-file",
@@ -2389,7 +2389,7 @@
       "seq": 38,
       "step": 4,
       "agent": "business-agent",
-      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
+      "actionDigest": "sha-256:adc23a39282cf1219e2ad5c39e2d93ec9ef18a7dda89a4636a1f71ac024cf01e",
       "actionScope": {
         "action": "use",
         "target": "urn:op:expenses-file",
@@ -2418,7 +2418,7 @@
       "seq": 39,
       "step": 4,
       "agent": "business-agent",
-      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
+      "actionDigest": "sha-256:adc23a39282cf1219e2ad5c39e2d93ec9ef18a7dda89a4636a1f71ac024cf01e",
       "actionScope": {
         "action": "use",
         "target": "urn:op:expenses-file",
@@ -2451,7 +2451,7 @@
       "seq": 40,
       "step": 4,
       "agent": "business-agent",
-      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
+      "actionDigest": "sha-256:adc23a39282cf1219e2ad5c39e2d93ec9ef18a7dda89a4636a1f71ac024cf01e",
       "actionScope": {
         "action": "use",
         "target": "urn:op:expenses-file",
@@ -2469,7 +2469,7 @@
       "caption": "The gate holds the action and asks The employer.",
       "gateRun": 1,
       "linked": [
-        "sha-256:81d25250e42c12930cb2adbe3091814e2886cf761fa7960a2a222760bd13817c"
+        "sha-256:8d043455151cb96b331ad37e5d27fa5063589a8e5bf0b218ee24987378f570e3"
       ]
     },
     {
@@ -2478,10 +2478,10 @@
       "agent": "business-agent",
       "part": "principal",
       "kind": "ask-principal",
-      "actionDigest": "sha-256:911dcb2154f7276da28eb66b3a7b7314ede2ba761575e44d9b9e9d0eb62f9ed9",
+      "actionDigest": "sha-256:adc23a39282cf1219e2ad5c39e2d93ec9ef18a7dda89a4636a1f71ac024cf01e",
       "chat": {
         "who": "agent",
-        "text": "May I accept Reimburse the merchant receipt from The employee for 75.00 GBP?"
+        "text": "May I accept the offer from The employee? Terms are service Reimburse the merchant receipt, compensation (amount 75.00 GBP and payee The employee), valid from 2026-11-13T09:00:00.000Z, valid until 2026-11-20T09:00:00.000Z, purpose Expenses and receipt The merchant's invoice statement. This commitment exceeds the principal's GBP 50 limit."
       },
       "caption": "The employer is asked to approve this exact action; the approval will be bound to its digest.",
       "rule": {

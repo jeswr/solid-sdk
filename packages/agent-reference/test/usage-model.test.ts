@@ -15,6 +15,7 @@ import { FixedUsageModel } from "../src/standins/usage-model.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import type { TraceEventInput } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 const at = "2026-11-13T09:00:00.000Z";
 const item = "urn:test:balance",
@@ -224,8 +225,8 @@ it("runs the mortgage with a narrowing model and confines it; a forced yes canno
       replacedBy: "A fixed stand-in played the model in this run.",
     });
     for (const event of trace.events)
-      expect(`${event.caption} ${event.rule?.text ?? ""} ${event.chat?.text ?? ""}`).not.toMatch(
-        /https?:\/\/|urn:|did:/,
-      );
+      expect(
+        `${event.caption} ${event.rule?.text ?? ""} ${withoutExactTerms(event.chat?.text)}`,
+      ).not.toMatch(/https?:\/\/|urn:|did:/);
   }
 }, 180000);
