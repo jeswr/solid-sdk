@@ -1121,7 +1121,7 @@ it("lists a sealed step that a later change overtakes, and an expired one as rea
   });
   expect(listed(f.b)).toEqual([{ id: queued.id, state: "waiting" }]);
   f.advance(Date.parse(queued.message.expiresAt) - f.now().getTime());
-  expect(listed(f.b)).toEqual([{ id: queued.id, state: "due" }]);
+  expect(listed(f.b)).toEqual([{ id: queued.id, state: "retry" }]);
   expect((await f.b.transmit(transmitRequest(queued), { send })).status).toBe("refused");
   expect(f.b.agreementMessages()).toEqual([]);
   expect(send).not.toHaveBeenCalled();
@@ -1289,6 +1289,57 @@ it("repeats an acceptance and its answer after they were sent, and no other mess
   f.b.close();
 });
 
+it.each([
+  "approval",
+  "answer",
+] as const)("checks a repeated acceptance again right before its send (%s)", async (event) => {
+  const f = await pair();
+  const change = await f.change();
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const io = { idempotentResend: true as const, send };
+  await f.b.transmit(transmitRequest(change), io);
+  expect(send).toHaveBeenCalledTimes(1);
+  const engine = f.b as unknown as {
+    approvalAtSend(...args: unknown[]): (() => boolean) | undefined;
+    state: { conversations: Record<string, { peerAcknowledgedAgreement?: string }> };
+  };
+  vi.spyOn(engine, "approvalAtSend").mockImplementation(() => {
+    if (event === "approval") return () => false;
+    const conversation = required(engine.state.conversations[change.conversation]);
+    const agreement = (change.message as Message<"accept">).body.agreement;
+    engine.state.conversations[change.conversation] = {
+      ...conversation,
+      peerAcknowledgedAgreement: agreement,
+    };
+    return undefined;
+  });
+  expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject(
+    event === "approval"
+      ? { status: "refused", reason: "not-authorised" }
+      : { status: "duplicate" },
+  );
+  expect(send).toHaveBeenCalledTimes(1);
+  f.a.close();
+  f.b.close();
+});
+
+it("lists an acceptance until its final answer comes, and that answer until it is delivered", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const owed = (runtime: AgentRuntime) => runtime.owedCommitments().map(({ id }) => id);
+  await f.b.transmit(transmitRequest(change), { send });
+  expect(owed(f.b)).toEqual([change.id]);
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  expect(owed(f.a)).toContain(receipt.id);
+  await f.a.transmit(transmitRequest(receipt), { send });
+  expect(owed(f.a)).not.toContain(receipt.id);
+  await f.b.receive(receipt.wire);
+  expect(owed(f.b)).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
 it("does not repeat an uncertain step, and repeats one that a stop of the process cut off", async () => {
   const f = await pair();
   const lost = required((await f.step(f.conversation)).outbound[0]);
@@ -1320,7 +1371,10 @@ it("does not repeat an uncertain step, and repeats one that a stop of the proces
   b.close();
 });
 
-it("ends a due step with an earlier attempt when it expires during a stop", async () => {
+it.each([
+  "a binding",
+  "the host",
+] as const)("ends a due step with an earlier attempt when it expires during a stop (%s)", async (by) => {
   const f = await pair();
   const step = required((await f.step(f.conversation)).outbound[0]);
   const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
@@ -1343,10 +1397,13 @@ it("ends a due step with an earlier attempt when it expires during a stop", asyn
     }),
   );
   f.advance(Date.parse(step.message.expiresAt) - f.now().getTime());
-  expect(await b.transmit(transmitRequest(step), { send })).toMatchObject({
-    status: "refused",
-    reason: "expired",
-  });
+  expect(b.agreementMessages()).toMatchObject([{ id: step.id, state: "retry", expired: true }]);
+  if (by === "a binding")
+    expect(await b.transmit(transmitRequest(step), { send, notReady: "no tools" })).toMatchObject({
+      status: "refused",
+      reason: "expired",
+    });
+  else await b.releaseAgreementMessages([step.id]);
   expect(b.agreementMessages()).toEqual([]);
   // The earlier attempt may have arrived.
   expect(b.messageProgress(step.id)).toEqual({ state: "unconfirmed" });

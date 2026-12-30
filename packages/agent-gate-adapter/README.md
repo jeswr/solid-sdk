@@ -281,11 +281,16 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   answer when the acceptance comes again). The receiving agent drops a second copy.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
   verified record shows what became of a message, for example after the record was pruned.
+  An outcome that was read from them before stays as it is.
 
 The engine saves these messages with its own state, so they survive a restart. At start-up
 the adapter first ties them to their proposals and then goes on with them. A proposal that
 was cut off while its operation ran is followed too, but it is never `completed`, because
 the operation may have made something that the adapter did not see.
+
+An acceptance without its final answer, and a final answer that was not delivered, are sent
+again when the adapter checks for answers, with the same growing pause as below, until the
+engine no longer lists them.
 
 One case is not covered: when the process stops after an offer is saved and before it is sent,
 the offer is not sent after the restart. No agreement depends on it yet, so make it again.
@@ -297,7 +302,7 @@ comes between that check and the send. During a stop by the principal they are n
 the message stays with the engine.
 
 On a host that accepts both versions, each message and proposal follows the version of its own
-configuration.
+configuration. One operation must make messages of one version only.
 
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

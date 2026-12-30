@@ -850,7 +850,8 @@ export class Adapter {
         // An earlier send can still have lost its reply, so its exchange stays as it was.
         if (replies === "duplicate") continue;
         for (const reply of replies) queue.push(...(await this.accept(reply)).outbound);
-        this.closeExchange(message.id, this.owners.get(message.id));
+        // No reply to a repeat does not show that the first send had none.
+        this.closeExchange(message.id, replies.length > 0 ? this.owners.get(message.id) : opened);
       } catch {
         // While the engine keeps the message, nothing of its exchange has been lost.
         if (this.kept(message.id)) this.closeExchange(message.id, opened);
@@ -921,18 +922,23 @@ export class Adapter {
   }
 
   /**
-   * The message that this approval released and that the engine keeps. This is only for a question
-   * that named no message, and only when it can be no other.
+   * The message that this approval let through and that the engine keeps for its agreement. This is
+   * only for a question that named no message, and only when it can be no other. One that is
+   * released already is on the record of the hold that released it.
    */
   private approvedAndKept(id: string, digest: string): string[] {
-    const kept = this.options.runtime
-      .agreementMessages()
-      .filter(({ approval, id: message }) => {
-        const owners = this.owners.get(message);
-        return approval === digest && (!owners || owners.has(id));
-      })
-      .map(({ id: message }) => message);
-    return kept.length === 1 ? kept : [];
+    const { runtime } = this.options;
+    const kept = runtime.agreementMessages().filter(({ approval, id: message }) => {
+      const owners = this.owners.get(message);
+      const progress = runtime.messageProgress(message);
+      return (
+        approval === digest &&
+        (!owners || owners.has(id)) &&
+        progress.state === "kept" &&
+        !progress.released
+      );
+    });
+    return kept.length === 1 ? kept.map(({ id: message }) => message) : [];
   }
 
   /** At start-up: complete the agreement work that the last process left open. */
@@ -941,9 +947,10 @@ export class Adapter {
     if (!runtime.holdsForAgreement) return;
     // Tie the answers and the messages to their proposals before anything is sent.
     this.reconcile(this.pendingNotices);
-    const retry = runtime.agreementMessages().filter(({ state }) => state === "retry");
     // During a stop the engine tries none of them, and only ends the expired ones below.
-    if (!runtime.principalControl().stopped) for (const { id } of retry) this.attempted(id);
+    if (!runtime.principalControl().stopped)
+      for (const { id, state } of runtime.agreementMessages())
+        if (state === "retry") this.attempted(id);
     const { outbound } = await runtime.recover();
     for (const { id } of outbound) this.tries.delete(id);
     await this.dispatch(outbound);
@@ -960,25 +967,39 @@ export class Adapter {
     const { runtime } = this.options;
     if (!runtime.holdsForAgreement) return;
     const ready = (id: string) => this.time() >= (this.tries.get(id)?.next ?? 0);
-    const retry = runtime
-      .agreementMessages()
-      .filter(({ state, id }) => state === "retry" && ready(id))
-      .map(({ id }) => id);
-    if (retry.length > 0) {
-      for (const id of retry) this.attempted(id);
-      const { outbound } = await runtime.releaseAgreementMessages(retry);
-      for (const { id } of outbound) this.tries.delete(id);
-      await this.dispatch(outbound);
-    }
-    for (;;) {
-      // Read again each time: a reply can release more messages, or replace the agreement.
-      const next = runtime
+    // What expired ends now, whatever the pause, the peer or the principal's stop.
+    const expired = runtime.agreementMessages().filter((m) => m.state === "retry" && m.expired);
+    if (expired.length > 0) await runtime.releaseAgreementMessages(expired.map(({ id }) => id));
+    if (!runtime.principalControl().stopped) {
+      const retry = runtime
         .agreementMessages()
-        .find((message) => message.state === "due" && ready(message.id));
-      if (next?.state !== "due") break;
-      await this.dispatch([next.message]);
+        .filter(({ state, id }) => state === "retry" && ready(id))
+        .map(({ id }) => id);
+      if (retry.length > 0) {
+        for (const id of retry) this.attempted(id);
+        const { outbound } = await runtime.releaseAgreementMessages(retry);
+        for (const { id } of outbound) this.tries.delete(id);
+        await this.dispatch(outbound);
+      }
+      for (;;) {
+        // Read again each time: a reply can release more messages, or replace the agreement.
+        const next = runtime
+          .agreementMessages()
+          .find((message) => message.state === "due" && ready(message.id));
+        if (next?.state !== "due") break;
+        await this.dispatch([next.message]);
+      }
+      const owed = runtime.owedCommitments().map(({ id }) => id);
+      for (const id of owed) {
+        // The reply to an earlier one can have settled this one.
+        const next = ready(id) && runtime.owedCommitments().find((message) => message.id === id);
+        if (next) await this.dispatch([next]);
+      }
     }
-    const kept = new Set(this.keptMessages());
+    const kept = new Set([
+      ...this.keptMessages(),
+      ...runtime.owedCommitments().map(({ id }) => id),
+    ]);
     for (const id of this.tries.keys()) if (!kept.has(id)) this.tries.delete(id);
     if (this.following.size === 0) return;
     await this.publishApprovals();
@@ -1349,6 +1370,8 @@ export class Adapter {
     evidence: Evidence,
     messages: readonly string[],
     otherwise: string,
+    /** The process stopped before this was settled, so more may have been made than is known. */
+    interrupted = false,
   ): Outcome | undefined {
     const status = this.readStatus(id);
     if (!status || !(status.members || this.under02(status.conversation))) return undefined;
@@ -1357,13 +1380,19 @@ export class Adapter {
     const asked = (status.members ?? []).filter(
       (member) => member.question === question && member.state !== "stopped",
     );
-    const found =
-      asked.length > 0 ? [] : [...released, ...messages, ...this.approvedAndKept(id, question)];
+    // What the approval led to in the same plan is the proposal's own too.
+    const found = [
+      ...messages,
+      ...(asked.length > 0 ? [] : released),
+      ...(asked.length === 0 && evidence.kind === "unreleased"
+        ? this.approvedAndKept(id, question)
+        : []),
+    ];
     const members = this.withMembers(status.members, found);
     if (members.length === 0) return undefined;
     // The message went on after the answer, or it waits, also for another question.
     const goes =
-      found.length > 0 ||
+      (asked.length === 0 && found.length > 0) ||
       asked.some((member) => {
         const { state } = this.standing(member);
         return released.includes(member.id) || (state !== "stopped" && state !== "lost");
@@ -1374,7 +1403,15 @@ export class Adapter {
         : evidence.kind === "refused"
           ? evidence.reason
           : otherwise;
-    return this.settle(id, { ...unlinked, members }, goes ? undefined : { question, reason });
+    const exchanging =
+      goes && interrupted
+        ? [...new Set([...(status.exchanging ?? []), "interrupted"])]
+        : status.exchanging;
+    return this.settle(
+      id,
+      { ...unlinked, members, exchanging },
+      goes ? undefined : { question, reason },
+    );
   }
 
   /**
@@ -1517,7 +1554,7 @@ export class Adapter {
           : evidence.kind === "unreleased"
             ? "not-authorised"
             : "approval-not-pending";
-      if (this.answered(id, link.digest, evidence, [], otherwise)) continue;
+      if (this.answered(id, link.digest, evidence, [], otherwise, true)) continue;
       // A later hold is followed only on the live path, where the engine reports it as the
       // continuation of that submission. Here it cannot be proved, so the proposal stops.
       this.saveStatus(
@@ -1768,8 +1805,11 @@ export class Adapter {
           }
           continue;
         }
-        const kept = waitsForAgreement(result) ? [result.messageId] : [];
-        if (this.answered(id, digest, evidence, kept, this.stopReason(result))) continue;
+        const made = [
+          ...(waitsForAgreement(result) ? [result.messageId] : []),
+          ...(evidence.kind === "released" ? result.outbound.map((message) => message.id) : []),
+        ];
+        if (this.answered(id, digest, evidence, made, this.stopReason(result))) continue;
         this.save(
           conversation,
           (evidence.kind === "released" ? this.heldOutcome(id, held) : undefined) ??

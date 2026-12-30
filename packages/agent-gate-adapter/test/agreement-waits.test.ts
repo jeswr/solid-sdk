@@ -34,7 +34,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "os";
 import { join } from "path";
 import { afterEach, expect, test, vi } from "vitest";
-import { Adapter, type Operation, trackCheckpoint } from "../src/adapter.js";
+import { Adapter, type Carriage, type Operation, trackCheckpoint } from "../src/adapter.js";
 import { approvalRequest } from "../src/approvals.js";
 import { answerRequest } from "../src/approve.js";
 import { DIRECT_BINDING, directCarriage, peerCarriage } from "../src/carriage.js";
@@ -299,6 +299,10 @@ async function fixture({ ask = false, version = "0.2" }: { ask?: boolean; versio
     async answer(id: string, decision: "approve" | "deny" = "approve") {
       const request = required(await approvalRequest(approvals, id, agent.actorKey));
       await answerRequest(approvals, request, agent.ownerKey, decision, now());
+    },
+    /** From now on the answers to repeated messages arrive. */
+    answerRepeats: () => {
+      loseRepeats = false;
     },
     /** The supplier's signed refusal of an acceptance, in place of its receipt. */
     refuse: async (receipt: OutboundMessage) =>
@@ -590,7 +594,7 @@ test.each([
     vi.spyOn(f.runtime, "principalControl").mockReturnValueOnce({ ...running, stopped: true });
     await expect(carry(f.runtime, step)).rejects.toThrow("did not complete");
     expect(methods).toEqual([]);
-  } else if (failing) await expect(carry(f.runtime, step)).rejects.toThrow("connection refused");
+  } else if (failing) await expect(carry(f.runtime, step)).rejects.toThrow("did not complete");
   else expect(await carry(f.runtime, step)).toBe("waiting");
   failing = false;
   expect(methods).not.toContain("tools/call");
@@ -789,6 +793,91 @@ test("an acceptance that was sent goes again when the process stopped before its
   });
 });
 
+test("an acceptance without its final answer goes again while the adapter runs", async () => {
+  const f = await fixture();
+  const { conversation } = await f.replace();
+  const proposed = await f.adapter.propose("step", { conversation });
+  const repeats = () => f.arrived.filter((kind) => kind === "duplicate").length;
+  await f.adapter.pollApprovals();
+  expect(repeats()).toBe(0);
+  f.advance(30_000);
+  for (let i = 0; i < 3; i++) await f.adapter.pollApprovals();
+  expect(repeats()).toBe(1);
+  // The pause has doubled.
+  f.advance(30_000);
+  await f.adapter.pollApprovals();
+  expect(repeats()).toBe(1);
+  f.answerRepeats();
+  f.advance(30_000);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "completed" },
+  });
+  expect(repeats()).toBe(2);
+  f.advance(3_600_000);
+  await f.adapter.pollApprovals();
+  expect(repeats()).toBe(2);
+});
+
+type Internals = {
+  options: { carry: Carriage };
+  dispatch(out: OutboundMessage[]): Promise<unknown>;
+  answered(...args: unknown[]): unknown;
+};
+
+test("a due step ends at its expiry even when its carriage always fails first", async () => {
+  const f = await fixture();
+  const { options } = f.adapter as unknown as Internals;
+  options.carry = async () => {
+    throw new Error("the peer's tools could not be read");
+  };
+  const proposed = await f.adapter.propose("step", { conversation: f.first.conversation });
+  expect(proposed).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
+  f.advance(366 * 86_400_000);
+  expect(await f.adapter.status(proposed.id)).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "unresolved" },
+  });
+  expect(f.runtime.agreementMessages()).toEqual([]);
+});
+
+test("a refused question takes no message of another hold of the same action", async () => {
+  const f = await fixture();
+  const { conversation } = await f.replace();
+  const { id } = await f.adapter.propose("step", { conversation });
+  const [kept] = f.runtime.agreementMessages();
+  const other = { ...required(kept), id: "urn:uuid:other", approval: "sha-256:other" };
+  vi.spyOn(f.runtime, "agreementMessages").mockReturnValue([other]);
+  vi.spyOn(f.runtime, "messageProgress").mockReturnValue({ state: "kept", released: false });
+  const adapter = f.adapter as unknown as Internals;
+  const file = join(f.directory, "proposals", id);
+  const members = () =>
+    JSON.parse(readFileSync(file, "utf8")).members.map((member: { id: string }) => member.id);
+  adapter.answered(id, other.approval, { kind: "declined" }, [], "not-authorised");
+  expect(members()).not.toContain(other.id);
+  adapter.answered(id, other.approval, { kind: "unreleased" }, [], "not-authorised");
+  expect(members()).toContain(other.id);
+});
+
+test("what an approval leads to in the same plan belongs to the proposal", async () => {
+  const f = await fixture({ ask: true });
+  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  await f.answer(asked.requestId);
+  const submit = f.runtime.submitApproval.bind(f.runtime);
+  vi.spyOn(f.runtime, "submitApproval").mockImplementation(async (jws) => {
+    const result = await submit(jws);
+    const change = await f.offer({ ...quote, replaces: [f.digest] });
+    const more = await f.runtime.receive(carriageBytes(change.wire), { binding: DIRECT_BINDING });
+    f.lose("accept");
+    return { ...result, outbound: [...result.outbound, ...more.outbound] };
+  });
+  // The change overtakes the approved step, and both messages count.
+  const outcome = await f.adapter.status(asked.id);
+  expect(outcome).toMatchObject({ outcome: "go", receipt: { delivery: "waiting" } });
+  if (outcome.outcome === "go") expect(outcome.receipt.messages).toHaveLength(2);
+});
+
 test("a step whose reply was never read is not completed, also when it comes up again", async () => {
   const f = await fixture();
   const receive = vi
@@ -809,6 +898,10 @@ test("a step whose reply was never read is not completed, also when it comes up 
     again,
   ]);
   expect(f.arrived.filter((kind) => kind === "invoke")).toHaveLength(1);
+  // A repeat that the peer answers with nothing does not show that no reply was lost.
+  const adapter = f.adapter as unknown as Internals;
+  adapter.options.carry = async () => [];
+  await adapter.dispatch([again]);
   expect(await f.adapter.status(proposed.id)).toMatchObject({
     outcome: "go",
     receipt: { delivery: "unresolved" },

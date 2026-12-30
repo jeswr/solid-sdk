@@ -165,7 +165,13 @@ export function peerCarriage(
         return "waiting";
       // During a stop the peer is not contacted at all, also when a resume comes right after.
       if (runtime.principalControl().stopped) notReady = "The peer's tools are not known yet.";
-      else await discover(route.token);
+      else
+        try {
+          await discover(route.token);
+        } catch (error) {
+          if (!holds) throw error;
+          notReady = "The peer's tools could not be read.";
+        }
     }
     const result = await runtime.transmit(
       {
