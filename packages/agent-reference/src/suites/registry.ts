@@ -132,8 +132,8 @@ const CHECKS_VERSIONS: readonly string[] = [
   "https://answerableagents.org/ns/vocab/checks/0.1",
   CHECKS_WITH_CONVERSATION,
 ];
-/** Any way of naming a version of the list of checks, also a short or an unknown one. */
-const CHECKS_LIST = /(^|[/:#])checks([/@#]|$)/;
+/** Any way of naming a version of our list of checks, also a short or an unknown one. */
+const CHECKS_LIST = /^(https?:\/\/answerableagents\.org\/ns\/(vocab\/)?)?checks([/@#:]|$)/;
 
 export function profileVersion(
   configuration: Pick<Configuration, "versions"> | undefined,

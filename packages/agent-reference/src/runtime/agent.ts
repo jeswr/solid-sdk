@@ -10857,18 +10857,31 @@ export class AgentRuntime {
     }
     if (ownOffer && msg.kind === "accept") {
       const offer = this.state.recordMessages[msg.body.proposal]!;
+      const conversationCheck = hasConversationCheck(this.options.gates, msg.configuration);
+      const offered =
+        this.state.outbox[msg.body.proposal]?.message ??
+        this.retainedMessageViews.get(msg.body.proposal);
+      const otherTerms =
+        conversationCheck &&
+        offered?.kind === "propose" &&
+        offered.body.termsDigest !== msg.body.termsDigest;
       const reason = offer.settledAccept
         ? offer.refusalReason
           ? "conversation-closed"
           : "protocol-violation"
         : this.acceptanceWaiting(msg)
-          ? "missing-context"
+          ? otherTerms
+            ? "terms-digest-mismatch"
+            : "missing-context"
           : undefined;
       if (reason) {
-        const detail = "The offer already has an acceptance.";
+        const detail =
+          reason === "terms-digest-mismatch"
+            ? "The terms digest differs from that of the offer."
+            : "The offer already has an acceptance.";
         admission.passIntegrity(checked);
-        // The message fits while the first acceptance still waits for its answer.
-        if (hasConversationCheck(this.options.gates, msg.configuration))
+        // The message fits while the first acceptance of the same terms still waits.
+        if (conversationCheck)
           this.conversationVerdict(reason === "missing-context" ? undefined : { reason, detail });
         admission.refuse(reason, detail);
         const temporary = !this.state.conversations[msg.conversation];
@@ -10939,7 +10952,7 @@ export class AgentRuntime {
       this.persist();
     };
     const { trustHolds, configurationHolds } = this.state;
-    const conversationFailure = this.gateConversation(msg);
+    const conversationFailure = this.gateConversation(msg, !senderBlocked);
     if (senderBlocked) {
       if (conversationFailure) {
         closeHolds(trustHolds, configurationHolds);
@@ -12492,6 +12505,9 @@ export class AgentRuntime {
 
   /** Evaluate exchange state under the opt-in check list before consulting a source. */
   private checkConversation(msg: AnyMessage) {
+    // It goes to the approver's inbox. Its conversation is that of the waiting action, which the
+    // approver may hold with another peer, or closed.
+    if (msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id) return;
     const prior = this.state.conversations[msg.conversation];
     const opening = opensConversation(msg);
     const fail = (reason: ReasonCode, detail: string) => ({ reason, detail });
@@ -12524,12 +12540,8 @@ export class AgentRuntime {
       return fail("conversation-closed", "The conversation has ended.");
     const operation = interactionOperation(msg);
     const handler = operation && this.handlers.get(operationKey(operation));
-    // Every agent receives a request for a named person's approval, without a handler.
-    const namedApproval =
-      msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id;
     if (
       operation &&
-      !namedApproval &&
       (!handler ||
         (msg.kind === "invoke" && !handler.onInvoke) ||
         (msg.kind === "propose" &&
@@ -12570,13 +12582,18 @@ export class AgentRuntime {
       return fail("protocol-violation", "The referenced message is absent.");
   }
 
-  private gateConversation(msg: AnyMessage) {
+  /** `answers` is whether a message that does not fit may get a reply. */
+  private gateConversation(msg: AnyMessage, answers: boolean) {
     if (
       !hasConversationCheck(this.options.gates, msg.configuration) ||
       !this.options.accepted.includes(msg.configuration)
     )
       return;
     const failure = this.checkConversation(msg);
+    // The reply to an opening needs room for its conversation. A full agent refuses for that
+    // reason alone, so that the check gives one verdict.
+    if (failure && answers && !this.state.conversations[msg.conversation])
+      if (this.answersMisfit(msg, failure.reason)) this.guardCapacity();
     this.conversationVerdict(failure);
     return failure;
   }
@@ -12590,19 +12607,28 @@ export class AgentRuntime {
     );
   }
 
+  /** As in `dispatch`, a signed opening that breaks the protocol gets one refusal. */
+  private answersMisfit(msg: AnyMessage, reason: ReasonCode): boolean {
+    return (
+      reason === "unsupported-operation" ||
+      (reason === "terms-digest-mismatch" && msg.kind === "propose") ||
+      (reason === "protocol-violation" && this.signedOpening(msg))
+    );
+  }
+
+  private signedOpening(msg: AnyMessage): boolean {
+    return (
+      !this.state.conversations[msg.conversation] && opensConversation(msg) && !!msg.from.actor
+    );
+  }
+
   private async refuseConversation(
     msg: AnyMessage,
     { reason, detail }: { reason: ReasonCode; detail: string },
   ) {
     const current = this.state.conversations[msg.conversation];
-    // As in dispatch, a signed opening that breaks the protocol gets one refusal.
-    const opening = !current && msg.kind === "propose" && !!msg.from.actor;
-    if (
-      reason !== "unsupported-operation" &&
-      !(reason === "terms-digest-mismatch" && msg.kind === "propose") &&
-      !(reason === "protocol-violation" && opening)
-    )
-      this.reject(reason, detail);
+    const opening = this.signedOpening(msg);
+    if (!this.answersMisfit(msg, reason)) this.reject(reason, detail);
     const conv = current ?? this.createResponder(msg);
     // As in dispatch, the candidate is used for the reply without admitting the message.
     const candidate = this.inboundTransition(conv, msg, undefined);

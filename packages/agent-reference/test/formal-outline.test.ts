@@ -79,6 +79,13 @@ describe("CF-7 gate runs", () => {
       expect(
         checkOutline([first, { ...closed, verdict }, refused], model).map(({ kind }) => kind),
       ).toContain("verdict-check");
+    // The limit is on `conversation` alone, so a settlement check keeps all its verdicts.
+    const unsettled = check("receipt", "indeterminate", "lookup-failed");
+    expect(
+      checkOutline([first, unsettled, { ...decision("fail"), reason: "lookup-failed" }], model).map(
+        ({ kind }) => kind,
+      ),
+    ).not.toContain("verdict-check");
     expect(checkOutline([first, closed, ...rest, decision("pass")], model)).toMatchObject([
       { kind: "outcome-conflict" },
     ]);

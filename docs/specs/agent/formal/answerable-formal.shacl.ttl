@@ -136,7 +136,13 @@ ans:GateShape a sh:NodeShape ;
                 # One row of the outcome table for each allowed outcome.
                 [ sh:path ( ans:outcomeRow ans:outcome ) ; sh:equals ans:allowedOutcome ],
                 [ sh:path ans:outcomeRow ; sh:node ans:OutcomeRowShape ],
-                [ sh:path ans:verdictRestriction ; sh:node ans:RestrictionShape ] .
+                [ sh:path ans:verdictRestriction ; sh:node ans:RestrictionShape ],
+                [ sh:path ans:verdictLimit ; sh:node ans:LimitShape ] .
+ans:LimitShape a sh:NodeShape ;
+    sh:property [ sh:path ans:atCheck ; sh:minCount 1 ; sh:maxCount 1 ;
+                  sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness
+                          check:mandate check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ],
+                [ sh:path ans:verdict ; sh:minCount 1 ] .
 ans:OutcomeRowShape a sh:NodeShape ;
     sh:property [ sh:path skos:prefLabel ; sh:minCount 1 ; sh:maxCount 1 ],
                 [ sh:path ans:outcome ; sh:minCount 1 ; sh:maxCount 1 ],

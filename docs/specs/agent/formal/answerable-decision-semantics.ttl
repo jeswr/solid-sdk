@@ -88,8 +88,11 @@ ans:allowedVerdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Allo
 ans:verdictRestriction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict restriction" ;
     rdfs:comment "A verdict that this gate allows only at the named checks, under the named clauses." ;
     rdfs:domain ans:Gate .
+ans:verdictLimit a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict limit" ;
+    rdfs:comment "A check of this gate, with the only verdicts that it gives." ;
+    rdfs:domain ans:Gate .
 ans:verdict a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Verdict" ;
-    rdfs:comment "The verdict a restriction is about." ;
+    rdfs:comment "The verdict a restriction is about, or a verdict that a limit leaves." ;
     rdfs:range skos:Concept .
 ans:endsRun a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Ends run" ;
     rdfs:comment "True when the restricted verdict ends the gate run: no later check runs." ;
@@ -259,14 +262,8 @@ gate:inbound a ans:Gate ;
     ans:allowedVerdict v:pass, v:fail, v:ask-more, v:ask-principal, v:indeterminate, v:not-applicable ;
     ans:verdictRestriction [ ans:verdict v:ask-principal ; ans:atCheck check:source, check:authority ;
         ans:allowedBy c:CORE-IN-19, c:CORE-IN-22 ; ans:endsRun true ] ;
-    # Section 5.2 gives the check conversation pass and fail only, so the others leave it out.
-    ans:verdictRestriction
-        [ ans:verdict v:ask-more ; ans:atCheck check:integrity, check:source, check:authority, check:terms, check:fitness ;
-          ans:allowedBy c:CORE-C-1c ; ans:endsRun false ],
-        [ ans:verdict v:indeterminate ; ans:atCheck check:integrity, check:source, check:authority, check:terms, check:fitness ;
-          ans:allowedBy c:CORE-C-1c ; ans:endsRun false ],
-        [ ans:verdict v:not-applicable ; ans:atCheck check:integrity, check:source, check:authority, check:terms, check:fitness ;
-          ans:allowedBy c:CORE-C-1c ; ans:endsRun false ] ;
+    # Section 5.2 gives the check conversation pass and fail only.
+    ans:verdictLimit [ ans:atCheck check:conversation ; ans:verdict v:pass, v:fail ] ;
     ans:allowedOutcome o:admit, o:ask-more, o:refuse, o:ask-principal ;
     ans:outcomeRow
         [ skos:prefLabel "Admit" ; ans:outcome o:admit ; ans:hold false ; ans:allowedBy c:CORE-C-2 ],

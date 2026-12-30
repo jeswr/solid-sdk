@@ -410,8 +410,12 @@ it.each([
   runtime.close();
 });
 
-it("answers an opening proposal that names an earlier offer as before", async () => {
-  const replies = [];
+/** What a receiver does with one message that opens nothing it can use, by check list. */
+async function misfits(
+  message: (f: Awaited<ReturnType<typeof controlsFixture>>) => object,
+  full = false,
+) {
+  const results = [];
   for (const version of ["0.1", "0.2"]) {
     const f = await controlsFixture();
     const runtime = await f.make({
@@ -423,32 +427,72 @@ it("answers an opening proposal that names an earlier offer as before", async ()
           onProposal: () => ({ type: "none" }),
         },
       ],
+      ...(full ? { limits: { maxOpenConversations: 1 } } : {}),
     });
-    const terms = {};
-    const { outbound, ...result } = await runtime.receive(
-      await craftSigned(f.peer, {
-        ...f.message(1),
-        kind: "propose",
-        body: { operation, terms, termsDigest: digestOf(terms), round: 1, counters: "urn:absent" },
-      }),
-    );
+    if (full)
+      runtime["state"].conversations["urn:test:only"] = openConversation({
+        id: "urn:test:only",
+        role: "responder",
+        peer: { actor: "urn:test:another-actor" },
+        at: f.now().toISOString(),
+      });
+    const {
+      outbound,
+      detail: _,
+      ...result
+    } = await runtime.receive(await craftSigned(f.peer, { ...f.message(1), ...message(f) }));
     // The explanation in words stays local under 0.2, as with every other refusal of this check.
-    replies.push([
-      result,
-      outbound.map(({ kind, message }) => [kind, { ...message.body, detail: undefined }]),
+    const replies = outbound.map(({ kind, message }) => [
+      kind,
+      { ...message.body, detail: undefined },
     ]);
-    expect(outbound).toHaveLength(1);
-    const checks = f.trace.events().filter(({ check }) => check === "conversation");
-    expect(checks.map(({ verdict, reason }) => [verdict, reason])).toEqual(
-      version === "0.2" ? [["fail", "protocol-violation"]] : [],
-    );
+    const verdicts = f.trace
+      .events()
+      .filter(({ check }) => check === "conversation")
+      .map(({ verdict, reason }) => [verdict, reason]);
+    results.push({ result, replies, verdicts });
     runtime.close();
   }
-  expect(replies[0]).toMatchObject([
-    { reason: "protocol-violation", phase: "refused" },
-    [["refuse", { reason: "protocol-violation" }]],
-  ]);
-  expect(replies[1]).toEqual(replies[0]);
+  const [before, now] = results as [(typeof results)[0], (typeof results)[0]];
+  expect([now.result, now.replies]).toEqual([before.result, before.replies]);
+  return { ...now, before: before.verdicts };
+}
+const proposal = (round: number, terms = {}, more = {}) => ({
+  kind: "propose",
+  body: { operation, terms, termsDigest: digestOf(terms), round, ...more },
+});
+
+it("answers an opening proposal that names an earlier offer as before", async () => {
+  const { result, replies, verdicts, before } = await misfits(() =>
+    proposal(1, {}, { counters: "urn:absent" }),
+  );
+  expect(result).toMatchObject({ reason: "protocol-violation", phase: "refused" });
+  expect(replies).toMatchObject([["refuse", { reason: "protocol-violation" }]]);
+  expect([before, verdicts]).toEqual([[], [["fail", "protocol-violation"]]]);
+});
+
+it("gives a later round without a conversation no reply, as before", async () => {
+  const { replies, verdicts } = await misfits(() => proposal(2, {}, { counters: "urn:absent" }));
+  expect(replies).toEqual([]);
+  expect(verdicts).toEqual([["fail", "protocol-violation"]]);
+});
+
+it("refuses an opening invocation that answers an absent challenge, as before", async () => {
+  const { replies, verdicts } = await misfits((f) => ({
+    body: { ...f.message(1).body, challenge: { id: "urn:absent", nonce: "urn:absent-nonce" } },
+  }));
+  expect(replies).toMatchObject([["refuse", { reason: "protocol-violation" }]]);
+  expect(verdicts).toEqual([["fail", "protocol-violation"]]);
+});
+
+it.each([
+  ["an earlier offer", () => proposal(1, {}, { counters: "urn:absent" })],
+  ["another digest", () => proposal(1, {}, { termsDigest: digestOf({ other: 1 }) })],
+])("gives one verdict for a misfit when no conversation is free (%s)", async (_, message) => {
+  const { result, replies, verdicts } = await misfits(message, true);
+  expect(result).toMatchObject({ reason: "capacity" });
+  expect(replies).toEqual([]);
+  expect(verdicts).toEqual([["fail", "capacity"]]);
 });
 
 it("keeps an active conversation open past its original idle deadline", async () => {

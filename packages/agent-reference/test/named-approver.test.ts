@@ -11,6 +11,7 @@ import { expect, it, vi } from "vitest";
 import { DirectBus } from "../src/bindings/direct.js";
 import { DirectHttpBinding, DirectHttpTransportError } from "../src/bindings/direct-http.js";
 import { digestOf } from "../src/core/canonical.js";
+import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
 import type { JsonObject } from "../src/core/types.js";
@@ -749,10 +750,17 @@ it("checks that a request for a named approval fits its conversation (CORE-C-4)"
     gates: { conversationCheck: true },
   });
   const [request] = await f.runtime.pendingNamedApprovalRequests();
-  expect(await reviewer.receive(f.store.load().outbox[request!.messageId]!.wire)).toMatchObject({
-    disposition: "accepted",
-    admitted: true,
+  // The approver may hold the conversation of the waiting action with another peer, or closed.
+  const wire = f.store.load().outbox[request!.messageId]!.wire;
+  const conversation = f.store.load().outbox[request!.messageId]!.message!.conversation;
+  const other = openConversation({
+    id: conversation,
+    role: "responder",
+    peer: { actor: "urn:test:another-actor" },
+    at: new Date(0).toISOString(),
   });
+  reviewer["state"].conversations[conversation] = { ...other, phase: "completed" };
+  expect(await reviewer.receive(wire)).toMatchObject({ disposition: "accepted", admitted: true });
   expect(ledger.entries().map(({ record }) => record)).toContainEqual(
     expect.objectContaining({
       type: "gate-check",

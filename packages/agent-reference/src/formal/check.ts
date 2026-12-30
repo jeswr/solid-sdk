@@ -129,6 +129,11 @@ export function phaseOf(gate: Gate, check: string, earlier: readonly string[]) {
   return found;
 }
 
+/** Whether the limit on this check, if there is one, has the verdict. */
+function canGive(gate: Gate, check: string, verdict: string) {
+  return gate.limits.every((limit) => limit.check !== check || limit.verdicts.includes(verdict));
+}
+
 /** How many checks of the numbered order have their turn up to and including this one. A check
  * without a number, such as `conversation`, follows the checks of the earlier phases. */
 function placeOf(gate: Gate, check: string) {
@@ -203,7 +208,10 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
       const restriction = gate.restrictions.find((r) => r.verdict === verdict);
       if (!verdict || !gate.verdicts.includes(verdict))
         report("verdict-direction", `${check} ${verdict}`);
-      else if (restriction && !restriction.checks.includes(String(check)))
+      else if (
+        (restriction && !restriction.checks.includes(String(check))) ||
+        !canGive(gate, String(check), verdict)
+      )
         report("verdict-check", `${check} ${verdict}`);
       if (run.barrier) report(run.barrier, String(check));
       if (gate.requiresPass && check === gate.requiresPass && verdict !== "pass")
@@ -307,7 +315,9 @@ function enumerate(model: Semantics, direction: Direction, visit: (checks: Obser
     gate.verdicts
       .filter((verdict) => {
         const restriction = gate.restrictions.find((r) => r.verdict === verdict);
-        return !restriction || restriction.checks.includes(check);
+        return (
+          (!restriction || restriction.checks.includes(check)) && canGive(gate, check, verdict)
+        );
       })
       .flatMap((verdict) => {
         const open = conditionsFor(model, direction, verdict);

@@ -99,7 +99,8 @@ Each gate concept carries `ans:checkOrder` (the order of first verdicts, as the 
 outbound `fitness` records the support part of the mandate check in phase 1, and inbound
 `conversation` has a place between `integrity` and `source`), its allowed
 verdicts, verdict restrictions (inbound `ask-principal` only at `source` and `authority`,
-where it ends the run; outbound `ask-more` only at `fitness`), its allowed outcomes and one
+where it ends the run; outbound `ask-more` only at `fitness`), verdict limits (`conversation` gives only `pass` and
+`fail`, §5.2), its allowed outcomes and one
 `ans:outcomeRow` per row of the outcome table of §5.1 (version 0.2), with its hold flag and
 the clauses that allow it. The verdict-to-result mapping follows `skos:broader` in the
 registry. The [SHACL shapes](answerable-formal.shacl.ttl) validate the union of both formal

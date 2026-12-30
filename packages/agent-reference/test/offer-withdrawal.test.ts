@@ -4089,6 +4089,18 @@ it("records whether another acceptance fits the conversation (CORE-C-4)", async 
     body: { reason: "missing-context" },
   });
   expect(verdicts(f).slice(before)).toEqual([["pass", "fits-conversation"]]);
+
+  // An acceptance of other terms is wrong whatever becomes of the first one.
+  const wrong = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    id: "urn:test:wrong-accept",
+    body: { ...accept.message.body, termsDigest: digestOf({ other: true }) },
+  } as typeof accept.message);
+  expect((await f.a.receive(wrong)).outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { reason: "terms-digest-mismatch" },
+  });
+  expect(verdicts(f).slice(before + 1)).toEqual([["fail", "terms-digest-mismatch"]]);
 });
 
 // AUTHORED-BY Codex GPT-6.2 Sol
