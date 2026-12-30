@@ -92,9 +92,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:79e977c288b6a7e08722c1ca3a95e9faaa2ec98697097feea4da13a52629382c"
+    "statement": "sha-256:15caeb50425eb43e6e2f305f43bf566b4b74e99982df4e920b1b3951a9ffd054"
   },
   "standIns": [
     {
@@ -352,7 +352,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:daa1f4687adf5e0263e74b2b245232a3fc2a61187548adc61bb29f0fc22033d6"
+        "sha-256:f9cd2683c3eeec4b6fa7211bded71dce512309c6ab64615d1c3fc77bd8875cb2"
       ]
     },
     {
@@ -609,7 +609,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -617,8 +617,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -677,7 +677,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3d8d265738bdf0123d60252913a9e258b4fd9727fdf681bd654717bc3a14ec1a"
+        "sha-256:6f9332d6079c76aad71474566516d862436b1d7b699907c9b6e782bdf847cdf4"
       ]
     },
     {
@@ -889,7 +889,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:a628cba71e9f28a4052ae4af950cfec9df84b7a1b5e0ccf1cb7549ff2c6be2f9"
+        "sha-256:75b9336be19d134cd57341470629cec40ae15bc115e8a45338d100cf45bf1b3f"
       ]
     },
     {
@@ -1966,7 +1966,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1974,8 +1974,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -2034,7 +2034,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:35704d2b9e0da8fc952230c89cc0dd903acd7613c44c041431ca0052b9ce5e1d"
+        "sha-256:96164018a5b1541e596b5e50bd9d6f7f404cbc3f31cb31ac90b5b5d05cc40bc2"
       ]
     },
     {
@@ -2325,7 +2325,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:3e53da18c3241dffed0e21aaf06d6397ae4d54e3792c63276611ba3034e2f730"
+        "sha-256:281914aca0d39a6f87d37d7f5c7239de1ea197886672c50a27c1ec5ae2388509"
       ]
     },
     {
@@ -2771,7 +2771,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:47345083a0209a5c8da918b5c69292700fb2d536ccb1b28e9cfa5337d0e6fd25"
+        "sha-256:421196cbd57bcd2b6da880ee636a1eccada6516175586ae98f5e33d6c1f09cf8"
       ]
     },
     {
@@ -3054,7 +3054,7 @@
       "caption": "The propose message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:fecef2a9960925a3c5af9e4830196520324973067dacf53456d9100279985d2a"
+        "sha-256:40c804b8bce164df237dbb57fd1dd40578542170f329e1f6b3810be394359ec1"
       ]
     },
     {
@@ -3451,7 +3451,7 @@
       "caption": "The fictional payroll provider's income gross monthly series statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:6b6fc8dbf6c53a6a61e7abf89d5959f26add25f83cdc6f4067eb85786d5c2610"
+        "sha-256:20380f6e8a7a5badedd2fabb4bd917d1966572afeadd61d7d6a1feee82966211"
       ]
     },
     {
@@ -3688,7 +3688,7 @@
       "caption": "Sam’s fictional bank's deposit balance statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:a285b85fc28be0b129870ab2f0b9bfffa2205d967f64b44662df48c877cbcacc"
+        "sha-256:bf26a42e5206748082ed7dde5455b8e537cbbea85fc8ffc6548606fb2ff83066"
       ]
     },
     {
@@ -4130,7 +4130,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:108f31037322a98d90ba97dcb58b2372a0b22c90219dd4b201d8495037471c09"
+        "sha-256:f876c7a9db51d9513c1be060b664d5ca879754a36d3a9570fc540ea92376fbea"
       ]
     },
     {
@@ -4145,7 +4145,7 @@
       "seq": 81,
       "step": 6,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "actionScope": {
         "action": "distribute",
         "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
@@ -4190,7 +4190,7 @@
       "seq": 82,
       "step": 6,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "actionScope": {
         "action": "distribute",
         "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
@@ -4256,7 +4256,7 @@
       "seq": 83,
       "step": 6,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "actionScope": {
         "action": "distribute",
         "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
@@ -4293,7 +4293,7 @@
       "seq": 84,
       "step": 6,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "actionScope": {
         "action": "distribute",
         "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
@@ -4333,7 +4333,7 @@
       "seq": 85,
       "step": 6,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "actionScope": {
         "action": "distribute",
         "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
@@ -4373,7 +4373,7 @@
       "seq": 86,
       "step": 6,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "actionScope": {
         "action": "distribute",
         "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
@@ -4413,7 +4413,7 @@
       "seq": 87,
       "step": 6,
       "agent": "sams-agent",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "actionScope": {
         "action": "distribute",
         "target": "https://w3id.org/jeswr/awp#op/evidence-disclosure",
@@ -4435,7 +4435,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f1f92317805497f1b268095fadf15f17827c305f107176d80dedd42f0d260ddd"
+        "sha-256:8fc8fa30f8bf5d32d5f46a68509642b5d666ebb33ab9429eb3199d98b4f683f0"
       ]
     },
     {
@@ -4444,10 +4444,10 @@
       "agent": "sams-agent",
       "part": "principal",
       "kind": "ask-principal",
-      "actionDigest": "sha-256:09d677c01966d5131a751131b73c0bdfb546148943d8079a121653c6c75ef3b6",
+      "actionDigest": "sha-256:818ab3b7e5353f66407078fc1bd2fd9f92e48a3e8f81d12a3a09c6dce4ee094f",
       "chat": {
         "who": "agent",
-        "text": "The fictional lender asks for two of your statements: Sam’s fictional bank's deposit balance statement (deposit.balance) and The fictional payroll provider's income gross monthly series statement (income.gross.monthly-series). They would use them for Credit Assessment, keep them for 60 days and pass them on only to the unlabelled resource. May I share them?"
+        "text": "May I accept the offer from The fictional lender? Terms are model https://w3id.org/jeswr/awp#model/mortgage-evidence-monthly-series, model version 0.1, application model https://w3id.org/jeswr/awp#model/mortgage-application, property price 450000, loan amount 380000, currency USD, applicant Sam, the fictional applicant and synthetic true, application id urn:awp:domain-item:b198be2c6762def0e0ed1902bbf80cb2, evidence request claim type income.gross.monthly-series, period months 12 and currency USD and claim type deposit.balance, period months 1 and currency USD, purpose Credit Assessment, recipients The fictional lender, passed on only to recipient https://underwriter.example/#org, purpose Credit Assessment and fields annualGrossIncome and depositBalance, kept at most 60 days, never for https://w3id.org/dpv#Marketing, fee amount 0 and synthetic true. I would then deliver Sam’s fictional bank's deposit balance statement (deposit.balance) and The fictional payroll provider's income gross monthly series statement (income.gross.monthly-series) to The fictional lender for Credit Assessment. Structured values are {\"evidenceCount\":2,\"provenance\":\"relayed-source-statements\"}. Sam, the fictional applicant's mandate lets the agent distribute the unlabelled resource for Credit Assessment with The fictional lender or the unlabelled resource, after Sam, the fictional applicant approves."
       },
       "caption": "Sam, the fictional applicant is asked to approve this exact action; the approval will be bound to its digest.",
       "rule": {
@@ -4691,7 +4691,7 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 3,
       "linked": [
-        "sha-256:25330ec9dcf507c480cda57231274dfa9d67540a43a1e088931526f854a49068"
+        "sha-256:716f90de0feee5de6b7a1e2f5bab5b542c07842301650d6c3b94ce41d423f561"
       ]
     },
     {
@@ -4949,7 +4949,7 @@
       "gateRun": 5,
       "segmentEnd": "payment",
       "linked": [
-        "sha-256:c89f27c6458c2cd755ab41a8f2921ae568ba351419c1f2e4318435438a79b751"
+        "sha-256:60fae60aaaec0f9deaf9297a234e8635ca1ef3102405eeab856921b854b6ae43"
       ]
     }
   ],

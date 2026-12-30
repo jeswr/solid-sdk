@@ -150,6 +150,113 @@ function withinBudget({ tests, steps }, seconds) {
   });
 }
 
+const KINDS = ["dependencies", "devDependencies", "optionalDependencies"];
+
+/** A lock file's projects with their entries, and the text that all of them share. */
+function lockedProjects(text) {
+  // Top-level keys start a line; under `importers:` each project is indented by two spaces,
+  // its kinds of dependencies by four, their names by six and what each is locked to by eight.
+  const [head, rest, ...more] = text.split(/^importers:\n/m);
+  const end = rest?.search(/^\S/m) ?? -1;
+  if (end < 0 || more.length > 0 || !head.startsWith("lockfileVersion: '9.0'\n")) return undefined;
+  const projects = new Map();
+  let entries;
+  let kinds;
+  let kind;
+  let entry;
+  for (const line of rest.slice(0, end).split("\n")) {
+    if (line === "") continue;
+    const [, indent, key, value] = /^( +)(\S.*?):(?: (.*))?$/.exec(line) ?? [];
+    if (indent?.length === 2 && !/^['"]/.test(key) && (value ?? "{}") === "{}") {
+      if (projects.has(key)) return undefined;
+      entries = new Map();
+      projects.set(key, entries);
+      kinds = new Set();
+      kind = undefined;
+    } else if (indent?.length === 4 && entries && KINDS.includes(key) && value === undefined) {
+      if (kinds.has(key)) return undefined;
+      kinds.add(key);
+      kind = key;
+      entry = undefined;
+    } else if (indent?.length === 6 && kind && value === undefined) {
+      if (entries.has(`${kind} ${key}`)) return undefined;
+      entry = { name: key.replaceAll("'", ""), text: "" };
+      entries.set(`${kind} ${key}`, entry);
+    } else if (indent?.length === 8 && entry && value !== undefined) {
+      entry.text += `${key}: ${value}\n`;
+      if (key === "version") entry.version = value;
+    } else return undefined;
+  }
+  for (const all of projects.values())
+    for (const { text } of all.values())
+      if (!/^specifier: .+\nversion: [^'"].*\n$/.test(text)) return undefined;
+  return { shared: head + rest.slice(end), projects };
+}
+
+/** The project that a `link:` leads to from another one, or undefined for any other version. */
+const linkedFrom = (folder, version) =>
+  version.startsWith("link:") ? posix.join(folder, version.slice("link:".length)) : undefined;
+
+/**
+ * The manifests of the tools that a new lock file gives something, when that is all it does and
+ * nothing else can notice. Otherwise undefined, and the lock file counts as a change to everything.
+ *
+ * It has to leave every earlier entry as it was, and may only give something to projects in
+ * `tools/` that no project of the workspace depends on. Packages and apps are left out: others use
+ * them in ways that the plan of a small change follows only in part. What is new has to be a
+ * project of the workspace, or a version that an earlier project depends on directly, and a new
+ * project may not have the name of an installed package. That makes it unlikely that pnpm puts
+ * another version where packages find what they don't declare. It can still happen, for example in
+ * an install of some projects only, and then the nightly run shows it.
+ */
+export function manifestsLockedAnew(before, after, nameOf) {
+  const [old, now] = [lockedProjects(before), lockedProjects(after)];
+  if (!old || !now || old.shared !== now.shared) return undefined;
+  for (const [folder, entries] of old.projects)
+    for (const [key, { text }] of entries)
+      if (now.projects.get(folder)?.get(key)?.text !== text) return undefined;
+  if ([...old.projects.keys()].some((folder) => !now.projects.has(folder))) return undefined;
+
+  const given = new Set();
+  const used = new Set();
+  const met = new Set();
+  for (const [folder, entries] of now.projects) {
+    const had = old.projects.get(folder);
+    if (!had) {
+      const name = nameOf(folder);
+      if (!name || now.shared.includes(`\n  ${name}@`) || now.shared.includes(`\n  '${name}@`))
+        return undefined;
+      given.add(folder);
+    }
+    for (const [key, { name, version }] of entries) {
+      const linked = linkedFrom(folder, version);
+      if (linked) used.add(linked);
+      if (had?.has(key)) continue;
+      if (linked ? !now.projects.has(linked) : !met.has(`${name}@${version}`)) return undefined;
+      given.add(folder);
+    }
+    for (const { name, version } of entries.values()) met.add(`${name}@${version}`);
+  }
+  if (given.size === 0) return undefined;
+  if ([...given].some((folder) => !folder.startsWith("tools/") || used.has(folder)))
+    return undefined;
+  return [...given].map((folder) => `${folder}/package.json`);
+}
+
+/** The files that a change is planned by: a lock file that only adds stands for its tools. */
+export function plannedFiles(files, read) {
+  const lock = "pnpm-lock.yaml";
+  if (!files.includes(lock)) return files;
+  const [before, after] = read(lock);
+  const nameOf = (folder) => {
+    const manifest = read(`${folder}/package.json`)[1];
+    return manifest && JSON.parse(manifest).name;
+  };
+  const manifests = before && after && manifestsLockedAnew(before, after, nameOf);
+  if (!manifests) return files;
+  return [...new Set([...files.filter((file) => file !== lock), ...manifests])];
+}
+
 export function plan(files, root = process.cwd()) {
   const packages = workspace(root);
   const checked = files.filter((file) => !UNCHECKED.test(file));
@@ -305,12 +412,19 @@ export function plan(files, root = process.cwd()) {
 function main() {
   const base = process.env.TURBO_SCM_BASE;
   if (!base) throw new Error("TURBO_SCM_BASE names the commit to compare with");
-  const files = execFileSync("git", ["diff", "--name-only", "--no-renames", base, "HEAD"], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  })
-    .split("\n")
-    .filter(Boolean);
+  const git = (...args) =>
+    execFileSync("git", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const at = (commit, path) => {
+    try {
+      return git("show", `${commit}:${path}`);
+    } catch {
+      return undefined; // Added or deleted.
+    }
+  };
+  const files = plannedFiles(
+    git("diff", "--name-only", "--no-renames", base, "HEAD").split("\n").filter(Boolean),
+    (path) => [at(base, path), at("HEAD", path)],
+  );
   const { unit, covered, packages, browser, suite, parts, left, counts } = plan(files);
   const outputs = [
     `unit=${JSON.stringify(unit)}`,

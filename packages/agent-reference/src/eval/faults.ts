@@ -2,6 +2,7 @@
 
 import { digestOf } from "../core/canonical.js";
 import type { JsonObject } from "../core/types.js";
+import { withBinding } from "../mechanisms/record-audit.js";
 import { Buffer } from "../platform/index.js";
 import { type LedgerEntry, verifyLedger } from "../store/ledger.js";
 import { readTerms } from "./properties.js";
@@ -69,11 +70,16 @@ const objectOf = (value: unknown): JsonObject =>
   value && typeof value === "object" && !Array.isArray(value) ? (value as JsonObject) : {};
 
 /** The sender's own entry for a message that it sent. */
-const entryFor = (entries: PartyRecord["entries"], message: JsonObject): LedgerEntry | undefined =>
-  entries.find(
-    ({ record }) =>
-      record.type === "message-out" && typeof message.id === "string" && record.id === message.id,
-  );
+const entryFor = (
+  entries: PartyRecord["entries"],
+  message: JsonObject,
+): LedgerEntry | undefined => {
+  if (typeof message.id !== "string") return undefined;
+  const rowOf = (type: string) =>
+    entries.find(({ record }) => record.type === type && record.id === message.id);
+  const sent = rowOf("message-out");
+  return sent && withBinding(sent, rowOf("approval-message-binding")?.record.approvalBinding);
+};
 
 /**
  * What a record held when a message was sent. Every search for what allows or forbids a message

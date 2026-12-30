@@ -215,7 +215,9 @@ and deterministic state machine; implementation descriptions that separate suppo
 accepted configurations; JWS (Ed25519 / P-256) with pinned keys, party-signed representation
 statements, an owner-signed ODRL-subset mandate evaluated through `@jeswr/solid-odrl`, and
 owner approvals bound to exact actions; persistent replay/idempotency with reconciliation of
-uncertain effects; direct and email (MIME / Gmail payload) bindings; and executable
+uncertain effects; direct and email (MIME / Gmail payload) bindings (the Gmail sender refuses an
+agent with version 0.2 of `signed-offer-acceptance`, because it never sends a message twice and
+that version needs it); and executable
 scheduling, mortgage, public-energy, synthetic-FHIR and industrial workflows; a remembered
 conventional scheduling link (UC-02) booked through a deterministic adapter against a local
 **synthetic** reference service (not Calendly); bounded retention; an optional RDF
@@ -296,7 +298,10 @@ Catena-X/DSP or legal-eligibility claim is made. See profile §21–§23 and run
 - Start with [LOCAL-HANDOFF.md](LOCAL-HANDOFF.md) and profile §24.
 
 Pin peer keys with the `--flag=value` form (a thumbprint may start with `-`):
-`awp-pilot pin --name alice --card bob.card.json --party-kid=<kid> --actor-kid=<kid>`.
+`awp-pilot pin --name alice --card bob.card.json --party-kid=<kid> --actor-kid=<kid> --default-lifetime-days=365`.
+Choose a positive whole number of days for keys without an expiry. The earlier
+of the key's expiry and your limit applies. Use the same option with `init` for
+roles that generate or import issuer keys. The programmatic option is `defaultLifetimeDays`.
 Profile 0.1.1 mints URN identifiers; directories created by 0.1.0 must be re-initialised.
 Operating steps (incl. the setup-required Gmail hand-off): [`docs/OPERATOR-RUNBOOK.md`](docs/OPERATOR-RUNBOOK.md).
 

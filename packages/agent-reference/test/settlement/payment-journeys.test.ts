@@ -14,6 +14,7 @@ import { RdfOrderSuite } from "../../src/settlement/rdf-order.js";
 import { scenarioRegistry } from "../../src/suites/scenario.js";
 import { outlineOf, type TraceFile } from "../../src/trace/types.js";
 import { paymentObjects, readPaymentObjects } from "../../src/wire/payment.js";
+import { withoutExactTerms } from "../helpers/chat.js";
 
 function required<T>(value: T | undefined): T {
   if (value === undefined) throw new Error("Missing payment fixture value");
@@ -86,7 +87,7 @@ describe("separately keyed signed payment journeys", () => {
     for (const event of main.events) {
       expect(event.caption).not.toMatch(/https?:\/\/|urn:/);
       expect(event.rule?.text ?? "").not.toMatch(/https?:\/\/|urn:/);
-      expect(event.chat?.text ?? "").not.toMatch(/https?:\/\/|urn:/);
+      expect(withoutExactTerms(event.chat?.text)).not.toMatch(/https?:\/\/|urn:/);
       if (event.packet)
         for (const view of Object.values(event.packet.layers))
           expect(view.summary).not.toMatch(/https?:\/\/|urn:/);
@@ -326,6 +327,10 @@ it("runs the five inbound checks before refusing a genuinely provider-signed mis
   expect(failed).toBeGreaterThan(0);
   const refusal = required(trace.events[failed]);
   expect(refusal.contextReason).toBe("evidence-invalid");
+  const reply = trace.events
+    .slice(failed)
+    .find((e) => e.kind === "message-out" && e.packet?.kind === "refuse");
+  expect(reply?.packet?.layers.content.raw).toMatchObject({ reason: "evidence-invalid" });
   expect(outlineOf({ events: [refusal] })[0]?.reason).toBe("evidence-invalid");
   const before = trace.events
     .slice(0, failed)

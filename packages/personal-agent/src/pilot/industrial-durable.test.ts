@@ -68,7 +68,16 @@ async function provision() {
   };
   const init: Record<string, Record<string, unknown>> = {};
   const add = async (name: Name, args: string[]) => {
-    init[name] = await cli(["init", "--name", name, "--owner-dir", owners, ...args, ...common]);
+    init[name] = await cli([
+      "init",
+      "--default-lifetime-days=365",
+      "--name",
+      name,
+      "--owner-dir",
+      owners,
+      ...args,
+      ...common,
+    ]);
   };
   await add("alpine-planner", ["--role", "industrial-planner", "--owner-name", "alpine"]);
   await add("alpine-authority", ["--role", "industrial-authority", "--owner-name", "alpine"]);
@@ -120,6 +129,7 @@ async function provision() {
       join(root, `${peer}.card.json`),
       `--party-kid=${String(init[peer]?.partyKid)}`,
       `--actor-kid=${String(init[peer]?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
   const both = async (a: Name, b: Name) => {

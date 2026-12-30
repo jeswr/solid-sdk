@@ -8,11 +8,13 @@ import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { copyData } from "../src/model/copy.js";
-import { alternativeWireId, CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { alternativeWireId, CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import type { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
+import { wireDigest } from "../src/runtime/transmission.js";
 import { craftSigned, mandateOf } from "../src/scenarios/common.js";
 import type { TraceRecorder } from "../src/trace/recorder.js";
+import { deferred } from "./helpers/deferred.js";
 import {
   controlsFixture,
   operation,
@@ -635,6 +637,85 @@ it("keeps the sender hold when the row for its pin cannot be written (sst-ans.18
   writes.mockRestore();
   expect(await held.submit()).toMatchObject({ reason: "approval-required" });
   expect(runtime["state"].trustPins).toHaveLength(1);
+  expect(
+    f.ledger
+      .entries()
+      .filter(({ record }) => record.type === "trust-pinned" && record.requestId === held.id),
+  ).toEqual([
+    expect.objectContaining({
+      record: expect.objectContaining({
+        approval: expect.any(String),
+        messageDigest: expect.any(String),
+        configuration: expect.any(String),
+      }),
+    }),
+  ]);
+});
+
+it("keeps the waiting conversation's configuration through another conversation's send check", async () => {
+  const f = await controlsFixture();
+  const ready = deferred();
+  const finish = deferred();
+  const configurations: (string | undefined)[] = [];
+  let lastCheck: (() => void) | undefined;
+  let check: (() => void) | undefined;
+  const runtime = await f.make({
+    gates: {
+      recordMirror: {
+        async flush() {
+          if (check) {
+            const send = check;
+            check = undefined;
+            configurations.push(runtime["carriage"]);
+            send();
+            configurations.push(runtime["carriage"]);
+          }
+          return true;
+        },
+      },
+    },
+  });
+  const first = required((await f.start(runtime)).outbound[0]);
+  const sending = runtime.transmit(
+    {
+      messageId: first.id,
+      binding: "test",
+      externalId: "first",
+      wireDigest: wireDigest(first.wire),
+    },
+    {
+      async send(_, fence) {
+        lastCheck = fence;
+        ready.resolve();
+        await finish.promise;
+        return { outcome: "accepted", providerRef: "first" };
+      },
+    },
+  );
+  try {
+    await Promise.race([
+      ready.promise,
+      sending.then((result) => {
+        throw new Error(`First send ended as ${result.status}`);
+      }),
+    ]);
+    check = required(lastCheck);
+    const second = await runtime.startInvocation({
+      peer: sender,
+      operation,
+      input: {},
+      basis: { kind: "public" },
+      models: [],
+      configuration: CONFIG_PUBLIC,
+      discover: false,
+    });
+    expect(second.outbound).toMatchObject([{ message: { configuration: CONFIG_PUBLIC } }]);
+    expect(configurations).toEqual([CONFIG_PUBLIC, CONFIG_PUBLIC]);
+  } finally {
+    finish.resolve();
+    expect((await sending).status).toBe("sent");
+    runtime.close();
+  }
 });
 
 describe("a reply given again to an identical retry (CORE-IN-2a)", () => {

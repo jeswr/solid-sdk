@@ -67,9 +67,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:cd63b29f19b40ebfa50a75cbb244f092f6dbf6bab3d814a7d322765fda4e5b43"
+    "statement": "sha-256:fea2f0b9dfe5b69722a642f8925b4e1c43027de108d6b98a862d36d0aa2595da"
   },
   "standIns": [
     {
@@ -239,7 +239,7 @@
       "caption": "The tenant's unstructured content statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:cba0a72e539f575b5b26536777b54b7fe031e14e094b82e5819655944560c6d6"
+        "sha-256:3113eadb60df7688e5dfe83933c0c626a7f3fb53c851305699bea5f4901b9396"
       ]
     },
     {
@@ -663,7 +663,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:b3b0085a9bb0d02837d5fe2cf136e6ccd79770ccc352f18fa5de928d2476cece"
+        "sha-256:f5147867b2dabadf3fcb298f5156be6476f6d8f5b8991895c2d40c5f6c615792"
       ]
     },
     {
@@ -1266,7 +1266,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f945d0d65083b421e8202f74b0480e9901c2c0894482a9fa3adb8c6bb01aad79"
+        "sha-256:799241638a82c20bb2db3f9e60430c8b07529ad9b6a1dd9d754ae185f7f9c6e3"
       ]
     },
     {
@@ -1708,7 +1708,7 @@
       "caption": "The invoke message goes to The landlord’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:76cfb5a40b1f72fab3cf5e3a0c82e29981b6acee35f0d6dbe0d4146a86893157"
+        "sha-256:b9ebd9fe09a7e2dbf514e2b103df05d8182236fee73bd0fba8715f3d3038c24c"
       ]
     },
     {
@@ -2311,7 +2311,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:25f475b2495221c9d3f9e34bde93c6daf098c56f4c5327e01a5a1f679a15ddb1"
+        "sha-256:32026fffe40be803a584a06c17050018c67792e0634b1de21daf77eb842c25ed"
       ]
     },
     {
@@ -2858,7 +2858,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:610fc411aa7e8e1b26485f8c1d0fd7b81d181c8345b995562d5ad2e88281977f"
+        "sha-256:5680be1a9e4b008d60113997fcb7702fa208e27a4726bf20bcbf47cc2022a215"
       ]
     },
     {
@@ -2875,7 +2875,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The tenant for Repair request?\nThank you for the report. An inspector will visit on Tuesday 17 November at 10:00."
+        "text": "May I send this exact text to The tenant for Repair request?\n\nProposed text:\n> Thank you for the report. An inspector will visit on Tuesday 17 November at 10:00.\n\nIt goes with text/plain (urn:awp:engine-repair-reply-main:receiver-agent:0001). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:626dece3bb9ccce4fcf5ab6ae65f16f1ba0103bb79e4dfc651ac98da77b65e70."
     },
@@ -3486,7 +3486,7 @@
       "caption": "The deliver message goes to The tenant’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4afbb06441c43a0eb206d348d32d7eb87df184d2b0f6b058d695e3d079f4739e"
+        "sha-256:2fcdceca90866b2b2099f2e44864a066ef13c7e05e2004d50da3645fe6da0fdc"
       ]
     },
     {
@@ -3830,7 +3830,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -3838,8 +3838,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 2
     },
     {
@@ -3898,7 +3898,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 2,
       "linked": [
-        "sha-256:077e4b29db77250869d68d567cc9ae348bf8ea17101e391945c91b2ba4926601"
+        "sha-256:8e9479f46853d0c41b198da236ec76f50dbf45fb11e6e779bbeff9962dd1c1b6"
       ]
     },
     {

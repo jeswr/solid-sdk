@@ -14,7 +14,7 @@ import { expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import { openConversation } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
-import type { JsonObject } from "../src/core/types.js";
+import type { AnyMessage, JsonObject } from "../src/core/types.js";
 import { SPARQ_ZK_QUERY, SparqZkQuery } from "../src/derive/adapters/sparq-zk-query.js";
 import { SPARQ_ZK_RESULT, SparqZkResult } from "../src/derive/adapters/sparq-zk-result.js";
 import { ruleSchema } from "../src/derive/rules.js";
@@ -142,6 +142,8 @@ async function fixture(
     record: () => {},
     gate,
     memory,
+    // This fixture checks claims without a conversation record or a mandate.
+    requiresRepresentation: () => false,
     agreementTerms: () => agreed.terms,
   });
   const outbound = new OutboundGate({
@@ -240,6 +242,33 @@ it("restores the numbered revision over an unnumbered one in a later task", () =
   expect(memory.facts.get("urn:test:revised")?.statement?.value).toBe("numbered");
 });
 
+/** The message's key is trusted for the party that the message names, so it needs no mandate. */
+function arriveSigned(f: Awaited<ReturnType<typeof fixture>>, message: AnyMessage) {
+  const admission = f.inbound.arrive({}, undefined, message);
+  admission.passIntegrity({
+    ok: true,
+    message,
+    verification: {
+      type: "verification",
+      protectedObject: digestOf("urn:test:message"),
+      property: "integrity-and-key-attribution",
+      mechanism: "jws",
+      verifier: "urn:test:receiver-agent",
+      at: AT,
+      verificationMaterial: "urn:test:subject-key",
+      outcome: "valid",
+      limitations: [],
+    },
+    signedBy: {
+      subject: "urn:test:subject-agent",
+      party: "urn:test:subject",
+      alg: "EdDSA",
+      kid: "urn:test:subject-key",
+    },
+  });
+  return admission;
+}
+
 async function messageAdmission(
   f: Awaited<ReturnType<typeof fixture>>,
   evidence: string[],
@@ -249,12 +278,15 @@ async function messageAdmission(
   holder?: JsonObject,
   sender?: string,
 ) {
+  const agreement = "urn:test:request";
+  const operation = { id: OP, version: "1" };
+  const agreementBasis = { kind: "agreement" as const, agreement };
   const message = MessageNode.toNode({
     profile: PILOT_PROFILE,
     configuration: CONFIG_ED25519,
     id: "urn:test:message",
     conversation: "urn:test:conversation",
-    from: { actor: "urn:test:subject-agent", onBehalfOf: "urn:test:subject" },
+    from: { actor: "urn:test:subject-agent", onBehalfOf: sender ?? "urn:test:subject" },
     to: { actor: "urn:test:receiver-agent" },
     createdAt: AT,
     expiresAt: "2026-11-13T10:00:00.000Z",
@@ -262,9 +294,9 @@ async function messageAdmission(
       ? {
           kind: "deliver" as const,
           body: {
-            ref: "urn:test:request",
-            operation: { id: OP, version: "1" },
-            basis: { kind: "represented" as const },
+            ref: agreement,
+            operation,
+            basis: agreementBasis,
             output: {},
           },
         }
@@ -272,7 +304,8 @@ async function messageAdmission(
           kind: "invoke" as const,
           body: {
             operation: { id: OP, version: "1" },
-            input,
+            // The sender speaks for itself, about the subject of the claim.
+            input: sender ? { subject: "urn:test:subject", ...input } : input,
             basis: { kind: "public" as const },
             purpose,
           },
@@ -284,30 +317,47 @@ async function messageAdmission(
       ...(holder && { terms: holder }),
     })),
   }).live;
-  const conversation = openConversation({
+  const open = openConversation({
     id: message.conversation,
-    role: "responder",
+    role: delivery ? "initiator" : "responder",
     peer: { actor: "urn:test:subject-agent" },
     at: AT,
   });
+  // complete() receives the candidate after the delivery transition has been checked.
+  const conversation = delivery
+    ? {
+        ...open,
+        phase: "agreed" as const,
+        agreement,
+        requests: {
+          [agreement]: {
+            operation,
+            basis: agreementBasis,
+            by: "self" as const,
+            delivered: true,
+            delivery: message.id,
+          },
+        },
+      }
+    : open;
   if (evidence.length) expect(message.evidence?.[0]?.value).toBe(evidence[0]);
+  if (!sender) return arriveSigned(f, message).complete(conversation, message);
   const arrival = f.inbound.arrive({}, undefined, message);
-  if (sender)
-    arrival.passIntegrity({
-      ok: true,
-      message,
-      signedBy: { subject: message.from.actor!, party: sender, alg: f.key.alg, kid: f.key.kid },
-      verification: {
-        type: "verification",
-        protectedObject: digestOf(message),
-        property: "integrity-and-key-attribution",
-        mechanism: "jws",
-        verifier: "urn:test:receiver-agent",
-        at: AT,
-        outcome: "valid",
-        limitations: [],
-      },
-    });
+  arrival.passIntegrity({
+    ok: true,
+    message,
+    signedBy: { subject: message.from.actor!, party: sender, alg: f.key.alg, kid: f.key.kid },
+    verification: {
+      type: "verification",
+      protectedObject: digestOf(message),
+      property: "integrity-and-key-attribution",
+      mechanism: "jws",
+      verifier: "urn:test:receiver-agent",
+      at: AT,
+      outcome: "valid",
+      limitations: [],
+    },
+  });
   return arrival.complete(conversation, message);
 }
 
@@ -334,7 +384,7 @@ it.each([
     "indeterminate",
     "missing-context",
     "evidence-missing",
-    "indeterminate-policy",
+    "missing-context",
   ],
   [
     "unreadable duty",
@@ -415,7 +465,7 @@ it.each([
       verdict:
         configuration === odrl
           ? verdict
-          : legacy === "unsupported-term" || legacy === "indeterminate-policy"
+          : legacy === "unsupported-term" || legacy === "missing-context"
             ? "indeterminate"
             : "fail",
     });
@@ -472,6 +522,34 @@ it.each([
     expect(result).toMatchObject({ ok: true });
     expect(f.recorder.events()).toContainEqual(
       expect.objectContaining({ check: "terms", verdict: "pass", reason: "terms-acceptable" }),
+    );
+  }
+});
+
+it("keeps a missing operand or a matching prohibition on a legacy request's terms", async () => {
+  const prohibition = { type: "prohibition", action: "use" };
+  const needsRecipient = {
+    ...prohibition,
+    constraints: [{ leftOperand: "recipient", operator: "eq", rightOperand: "urn:test:recipient" }],
+  };
+  for (const confirmed of [false, true]) {
+    const f = await fixture();
+    Object.assign(f.gate, { configuration: BASELINE });
+    const terms = {
+      policy: {
+        ...offered.policy,
+        permissions: [permitUse],
+        prohibitions: confirmed ? [needsRecipient, prohibition] : [needsRecipient],
+      },
+    };
+    const reason = confirmed ? "prohibited" : "missing-context";
+    expect(await messageAdmission(f, [], { terms })).toMatchObject({ ok: false, reason });
+    expect(f.recorder.events()).toContainEqual(
+      expect.objectContaining({
+        check: "terms",
+        verdict: confirmed ? "fail" : "indeterminate",
+        reason,
+      }),
     );
   }
 });
@@ -557,7 +635,7 @@ it("checks evidence-bearing deliveries and leaves discovery, negotiation and clo
                       outcome: "completed",
                     },
                   };
-    const message = MessageNode.toNode(input as import("../src/core/types.js").AnyMessage).live;
+    const message = MessageNode.toNode(input as AnyMessage).live;
     const conv = {
       ...openConversation({
         id: message.conversation,
@@ -567,10 +645,17 @@ it("checks evidence-bearing deliveries and leaves discovery, negotiation and clo
       }),
       operation,
     };
-    const result = await f.inbound.arrive({}, undefined, message).complete(conv, message);
+    const result = await arriveSigned(f, message).complete(conv, message);
     expect(result, kind).toMatchObject(
-      kind === "deliver" ? { ok: false, reason: "evidence-missing", askMore: true } : { ok: true },
+      kind === "deliver" ? { ok: false, reason: "evidence-missing" } : { ok: true },
     );
+    if (kind === "deliver") {
+      expect(result).not.toHaveProperty("askMore");
+      expect(f.recorder.events().at(-1)).toMatchObject({
+        outcome: "refuse",
+        reason: "evidence-missing",
+      });
+    }
     expect(
       f.recorder.events().some((e) => e.rule?.id === "CORE-IN-21"),
       kind,
@@ -967,8 +1052,17 @@ it.each([
     operation,
     agreement,
     phase: "agreed" as const,
+    requests: {
+      [agreement]: {
+        operation,
+        by: "self" as const,
+        basis: { kind: "agreement" as const, agreement },
+        delivered: true,
+        delivery: message.id,
+      },
+    },
   };
-  const result = await f.inbound.arrive({}, undefined, message).complete(conversation, message);
+  const result = await arriveSigned(f, message).complete(conversation, message);
   expect(f.recorder.events().at(-1)).toMatchObject({
     kind: "decision",
     outcome: row.outcome,
@@ -2881,6 +2975,8 @@ it.each([
   });
   const options = { principal: "Receiver", name: String, trust: f.trust, ownList };
   if (role === "federation-anchor" || role === "federation-superior") {
+    // The federation supplies authority only when the own list has no entry for this kind.
+    trustRules(f)[0]!.claimTypes = ["unstructured-content"];
     const anchor = { id: "https://federation-anchor.example/", key: await testKey("facts-anchor") };
     const superior = {
       id: "https://federation-superior.example/",

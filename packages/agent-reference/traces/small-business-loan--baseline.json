@@ -84,9 +84,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:7ddfa2564dff9bb5a849cb82cf2cc96b23a9db010fd0cc6e5f09e6af997772b4"
+    "statement": "sha-256:bc9b6a6a3802f36491cb734375ad35cfd9ad5070c41e08d454b6fa02c3f6a1ab"
   },
   "standIns": [
     {
@@ -260,7 +260,7 @@
       "caption": "The accounting platform's business accounts statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:47abf0a02bb7726bd7d5c4b0d83c8cd3eaea94f79d948c09ce94e63e4a1393ce"
+        "sha-256:99039f0b5d99b730612bca9991267681781fae293d39452bed92f3690b202d75"
       ]
     },
     {
@@ -450,7 +450,7 @@
       "caption": "The fictional tax authority's business tax filing statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:ea98cc37876ed25f3211b1b63b55c317d35dc2b5b421b869c2fa9945468f2e60"
+        "sha-256:8735b59fe2a4b21dd61123423829b674cdc7dd48f2a14ee21417cf513d6ad04a"
       ]
     },
     {
@@ -640,7 +640,7 @@
       "caption": "The company register's organization role statement is admitted.",
       "gateRun": 3,
       "linked": [
-        "sha-256:3e3322f2d119e086f48fa0381c2fff38ae65b43f293d2372867341b3e2baa001"
+        "sha-256:90b801e7e3203badc68e64cc90d1d4b1582a4bb05cc01e5bd761b8edb5b07a4d"
       ]
     },
     {
@@ -882,7 +882,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 1,
       "linked": [
-        "sha-256:6d7205bb1fe3178043a5ebe2b7e873eb8318b3743b3c1671f6ded859394c3fbe"
+        "sha-256:c14a8ecf6271c28bc94f3bda2a1adc5492ba65c5f542f70410d24b89d4b810c7"
       ]
     },
     {
@@ -1307,7 +1307,7 @@
       "caption": "The invoke message goes to The lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:0169d3f6b733605332be3946ea0c247ff1109d5a5613033b627023e5cd401df0"
+        "sha-256:e9d13da77c596f37178c08ec72de3c69ecb135af9a2126921995aaaf7cb7eba8"
       ]
     },
     {
@@ -2109,7 +2109,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5a94e52921d3c761e5939c8f381359cefdf564ca3f17d738242d08e6d2c0de3a"
+        "sha-256:9326c8f644ed57164088bd0aca5420de0610132729e0b835785e7a621f498532"
       ]
     },
     {
@@ -2394,7 +2394,7 @@
       "caption": "The deliver message goes to The company’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:3dab60d7812db5b29761a1fc0440f7c3c103b61e4e2ec93a49199f711a37760e"
+        "sha-256:d8ac047a295760e4f3eb11b8111f014336dbcbe62ec7d1b3168fd708a3b6230f"
       ]
     },
     {
@@ -2704,7 +2704,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -2712,8 +2712,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 4
     },
     {
@@ -2770,7 +2770,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 4,
       "linked": [
-        "sha-256:32ecbc085a9532f6197ef244b3dc0a68b300b689fcbc8702702e920f9ef6257b"
+        "sha-256:b67889cb673842c067fafc9029db17dd918e05b90a2f2775786e4bebd04b7755"
       ]
     }
   ],

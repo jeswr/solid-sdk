@@ -14,6 +14,7 @@
   },
   "createdAt": "2026-11-13T09:02:00.000Z",
   "expiresAt": "2026-11-13T15:02:00.000Z",
+  "inReplyTo": "urn:awp:engine-mortgage-core-main:sam-agent:0006",
   "body": {
     "id": "urn:awp:n:E8pKcdyfeQcFUJcnee0C92bvWPIU3LFDFU9HqFh7_k8"
   },
@@ -318,6 +319,6 @@
     "verificationMethod": "urn:awp:verification-method:ifAsMvFydwVNnIbzlBPc6pPmgujO5o-h2owLw_CzdqQ",
     "proofPurpose": "assertionMethod",
     "created": "2026-11-13T09:02:00.000Z",
-    "proofValue": "z2umw6kujcGvJKVWKMsA6W57nshdnQgxDRyNismme9pVoRTi3NrfB55rx7YGc1XJWADUP4DGuaqKT1fAzkmgDhpaD"
+    "proofValue": "z1LBQabtE1NYnhBeKwaoogqHkzRz8WpmF36gtC5ebg1iXvvxSLCJ6xZ5c2VMnMZuPJ43tmEZvV1TduMjz4bKfYr6"
   }
 }

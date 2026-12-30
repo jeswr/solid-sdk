@@ -1,0 +1,91 @@
+# AUTHORED-BY Claude Opus 5.6
+# Flow: A request brings its evidence. The trace benefit-claim--baseline recorded it. DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix : <https://answerableagents.org/ns/flow/request-with-evidence/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://answerableagents.org/ns/flow/request-with-evidence> a ans:Flow ;
+    rdfs:label "A request brings its evidence" ;
+    rdfs:comment "A person claims a benefit. Their agent sends the request with a statement from each source that the office needs, and the office confirms that the claim has arrived." ;
+    ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:recordedIn "benefit-claim--baseline" ;
+    ans:shows c:CORE-M-5, c:CORE-M-6 ;
+    ans:entity :claimant, :claimants-agent, :office, :offices-agent, :employer, :landlord, :household-register ;
+    ans:steps ( :claim :received ) .
+
+:claimant a ans:Entity ; rdfs:label "The claimant" ;
+    ans:role ans:Principal ;
+    ans:identifier <urn:fictional:benefit-claim:owner> ;
+    ans:key :claimant-key .
+:claimants-agent a ans:Entity ; rdfs:label "The claimant's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <urn:fictional:benefit-claim:owner-agent:actor> ;
+    ans:key :claimants-agent-key ; ans:actsFor :claimant ;
+    ans:traceAgent "owner-agent" .
+:office a ans:Entity ; rdfs:label "The benefits office" ;
+    ans:role ans:Principal ;
+    ans:identifier <urn:fictional:benefit-claim:receiver> ;
+    ans:key :office-key .
+:offices-agent a ans:Entity ; rdfs:label "The office's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <urn:fictional:benefit-claim:receiver-agent:actor> ;
+    ans:key :offices-agent-key ; ans:actsFor :office ;
+    ans:traceAgent "receiver-agent" .
+:employer a ans:Entity ; rdfs:label "The employer" ;
+    ans:role ans:Source ;
+    ans:identifier <urn:fictional:benefit-claim:employer> ;
+    ans:key :employer-key .
+:landlord a ans:Entity ; rdfs:label "The landlord" ;
+    ans:role ans:Source ;
+    ans:identifier <urn:fictional:benefit-claim:landlord> ;
+    ans:key :landlord-key .
+:household-register a ans:Entity ; rdfs:label "The household register" ;
+    ans:role ans:Source ;
+    ans:identifier <urn:fictional:benefit-claim:household-register> ;
+    ans:key :household-register-key .
+:claimant-key a ans:Key ; rdfs:label "Key of the claimant" .
+:claimants-agent-key a ans:Key ; rdfs:label "Key of the claimant's agent" .
+:office-key a ans:Key ; rdfs:label "Key of the benefits office" .
+:offices-agent-key a ans:Key ; rdfs:label "Key of the office's agent" .
+:employer-key a ans:Key ; rdfs:label "Key of the employer" .
+:landlord-key a ans:Key ; rdfs:label "Key of the landlord" .
+:household-register-key a ans:Key ; rdfs:label "Key of the household register" .
+
+:mandate a ans:Document ; rdfs:label "The claimant's mandate" ;
+    rdfs:comment "The agent may claim this benefit and send these statements for it." ;
+    ans:documentType ans:Mandate ; ans:issuer :claimant ; ans:signingKey :claimant-key ;
+    ans:namesAgent :claimants-agent ;
+    ans:namesKey :claimants-agent-key .
+:income a ans:Document ; rdfs:label "Statement of income" ;
+    rdfs:comment "What the claimant earns." ;
+    ans:documentType ans:Statement ; ans:issuer :employer ; ans:signingKey :employer-key ;
+    ans:refersTo :claimant .
+:rent a ans:Document ; rdfs:label "Statement of rent" ;
+    rdfs:comment "What the claimant pays for the home." ;
+    ans:documentType ans:Statement ; ans:issuer :landlord ; ans:signingKey :landlord-key ;
+    ans:refersTo :claimant .
+:household a ans:Document ; rdfs:label "Statement of the household" ;
+    rdfs:comment "Who lives in the home." ;
+    ans:documentType ans:Statement ; ans:issuer :household-register ; ans:signingKey :household-register-key ;
+    ans:refersTo :claimant .
+
+:claim a ans:MessageStep ; rdfs:label "I claim this benefit, and here is what you need" ;
+    ans:sender :claimants-agent ; ans:recipient :offices-agent ; ans:kind kind:invoke ;
+    ans:signingKey :claimants-agent-key ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :mandate ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:evidence ; ans:carries :income, :rent, :household ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :income, :rent, :household ],
+        [ ans:messagePart part:provenance ; ans:drawnFrom :income, :rent, :household ] .
+:received a ans:MessageStep ; rdfs:label "Your claim has arrived" ;
+    ans:sender :offices-agent ; ans:recipient :claimants-agent ; ans:kind kind:deliver ;
+    ans:signingKey :offices-agent-key ; ans:inReplyTo :claim ;
+    ans:names :claim ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:content ],
+        [ ans:messagePart part:terms ],
+        [ ans:messagePart part:provenance ] .

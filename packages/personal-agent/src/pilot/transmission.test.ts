@@ -204,6 +204,23 @@ describe("review item 1 — authorisation and expiry are re-decided at transmiss
     }
   });
 
+  it("refuses an agent whose agreement rules send a message twice", async () => {
+    const { alice, bob, clock } = await world();
+    const { propose } = await alicePropose(alice, bob, clock.now());
+    const mb = mailbox();
+    const gmail = new GmailProviderAdapter(mb.transport, {
+      allowedRecipients: [BOB.email as string],
+      sourceAccount: ALICE.email as string,
+      verifier: { ...alice.runtime.outboundVerifier(), holdsForAgreement: true },
+      dryRun: false,
+    });
+    expect(await gmail.sendReviewed(await item(alice, propose, clock.now()))).toMatchObject({
+      status: "refused",
+      reason: expect.stringContaining("signed-offer-acceptance"),
+    });
+    expect(mb.sends()).toBe(0);
+  });
+
   it("reproduction: a propose prepared before revocation is not transmitted after it", async () => {
     const { alice, bob, clock } = await world();
     const { propose } = await alicePropose(alice, bob, clock.now());
@@ -976,4 +993,35 @@ describe("phase-3 review — the generic transmission contract", () => {
     }
     expect(g.sends()).toBe(1);
   });
+});
+
+it("Gmail checks immediately before transport.send after the runtime's first check", async () => {
+  const { alice, bob, clock } = await world();
+  const { propose } = await alicePropose(alice, bob, clock.now());
+  const reviewed = await item(alice, propose, clock.now());
+  const mb = mailbox();
+  const verifier = alice.runtime.outboundVerifier();
+  const transmit = verifier.transmit;
+  verifier.transmit = (req, io) =>
+    transmit(req, {
+      ...io,
+      send: (out, lastCheck) => {
+        clock.advance(Date.parse(out.message.expiresAt) - clock.now().getTime());
+        return io.send(out, lastCheck);
+      },
+    });
+  const gmail = new GmailProviderAdapter(mb.transport, {
+    allowedRecipients: [BOB.email as string],
+    sourceAccount: ALICE.email as string,
+    verifier,
+    dryRun: false,
+  });
+  expect(await gmail.sendReviewed(reviewed)).toMatchObject({
+    status: "refused",
+    reason: expect.stringMatching(/^expired:/),
+  });
+  expect(mb.sends()).toBe(0);
+  expect(alice.runtime.transmissions()).toMatchObject([{ status: "not-sent" }]);
+  alice.runtime.close();
+  bob.runtime.close();
 });

@@ -10,6 +10,7 @@ import { signCompact } from "../src/mechanisms/jws.js";
 import { alternativeWireId, configurationById } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
 import { didWebUrl, FictionalDidDirectory } from "../src/standins/did.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 it("resolves only the fictional web method and refuses changed or expired keys", async () => {
   const key = await testKey("did-actor"),
@@ -70,7 +71,7 @@ it("runs the DID mortgage and refuses a separately signed unlisted method", asyn
   expect(actors.every((id) => id.startsWith("did:web:"))).toBe(true);
   for (const trace of [main.trace, failure.trace])
     for (const e of trace.events)
-      expect(`${e.caption} ${e.rule?.text ?? ""} ${e.chat?.text ?? ""}`).not.toMatch(
+      expect(`${e.caption} ${e.rule?.text ?? ""} ${withoutExactTerms(e.chat?.text)}`).not.toMatch(
         /https?:\/\/|urn:|did:/,
       );
 }, 180000);

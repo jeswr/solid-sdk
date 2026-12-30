@@ -369,17 +369,10 @@ it("holds an acceptance over an objection, and records no agreement", async () =
     .events()
     .filter((e) => e.part === "inbound-gate" && e.kind === "decision");
   expect(decisions).toMatchObject([{ outcome: "ask-principal", reason: "approval-required" }]);
-  // The hold saves that the message arrived, and nothing of what it would change.
-  const saved = runtime.conversation(offer.conversation)!;
-  const { history, ...rest } = saved;
-  expect(history).toEqual([
-    ...before.history,
-    { direction: "in", kind: "accept", id: expect.any(String), phaseAfter: "negotiating" },
-  ]);
-  expect({ ...rest, history: before.history }).toEqual({
-    ...before,
-    messageCount: before.messageCount + 1,
-    updatedAt: saved.updatedAt,
+  // The arrival is in the record and replay set. The acceptance is still outside the conversation.
+  expect(runtime.conversation(offer.conversation)).toEqual(before);
+  expect(f.store.load().seen["urn:msg:catalogue:1"]).toMatchObject({
+    disposition: "pending-approval",
   });
   expect(before).toMatchObject({
     configuration: CONFIG_ENTRY_EMAIL,

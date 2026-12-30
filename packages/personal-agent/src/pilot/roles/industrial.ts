@@ -308,13 +308,14 @@ export const INDUSTRIAL_PROVIDER_ROLE: RoleDefinition = {
       "issuer public cards, comma-separated: the programme issuer (`synthetic-industrial`) and Alpine's authorisation issuer (`issuer-card --name <industrial-authority>`)",
     model: "VALUE 'current' (default) or 'old': the EquipmentHealth version this endpoint offers",
   },
-  async init({ trust, now, options }) {
+  async init({ trust, now, options, defaultLifetimeDays }) {
     if (!options.issuers)
       throw new Error("industrial-provider init needs --role-input issuers=FILE[,FILE]");
     let next: TrustStoreData = pinIssuersFromFiles(
       trust,
       options.issuers,
       "issuer pinned at the telemetry provider's provisioning",
+      { now: () => now, defaultLifetimeDays },
     );
     for (const rule of providerSourceRules(horizon(now))) next = addSourceRule(next, rule);
     const file = providerFile.parse({ version: 1, model: options.model ?? "current" });
@@ -395,13 +396,16 @@ export const INDUSTRIAL_CONTRACTING_ROLE: RoleDefinition = {
     membership: "participant credential file (`synthetic-industrial`)",
     issuers: "public issuer anchors for received access authorisations",
   },
-  async init({ trust, now, options }) {
+  async init({ trust, now, options, defaultLifetimeDays }) {
     if (!options.membership)
       throw new Error("industrial-contracting init needs --role-input membership=FILE");
     const file = membershipFile.parse(JSON.parse(readFileSync(options.membership, "utf8")));
     if (file.subject !== NORDWERK) throw new Error("the credential is about another organisation");
     let next = options.issuers
-      ? pinIssuersFromFiles(trust, options.issuers, "reviewed authorisation issuer")
+      ? pinIssuersFromFiles(trust, options.issuers, "reviewed authorisation issuer", {
+          now: () => now,
+          defaultLifetimeDays,
+        })
       : trust;
     for (const rule of recipientSourceRules(horizon(now))) next = addSourceRule(next, rule);
     return { trust: next, files: { [MEMBERSHIP_FILE]: file } };
