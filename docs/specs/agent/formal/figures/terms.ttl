@@ -95,6 +95,10 @@ ans:drawsMessage a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Draws 
     rdfs:comment "The one message that the figure shows with everything that comes together in it. A figure without this property shows the steps of the flow in order." ;
     rdfs:domain ans:Figure ;
     rdfs:range ans:MessageStep .
+ans:drawsCases a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Draws cases" ;
+    rdfs:comment "The cases of a change of key that the figure shows, one in each row, in place of a flow." ;
+    rdfs:domain ans:Figure ;
+    rdfs:range rdf:List .
 ans:demonstrates a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Demonstrates" ;
     rdfs:comment "A clause that the figure shows." ;
     rdfs:domain ans:Figure ;

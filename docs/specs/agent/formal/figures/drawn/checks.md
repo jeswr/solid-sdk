@@ -2,8 +2,9 @@
 # What the tool checks of a flow
 
 The tool also checks the parts of each kind of message, where each type of document can travel, and
-that the steps can happen in their order for both sides. A flow says who does what in which order. It
-holds no message, so nothing here replaces the checks of an agent.
+that the steps can happen in their order for both sides. That order comes from the model of the
+conversation in `formal/flows/`, which is a draft and not yet checked against the specification.
+A flow holds no message, so nothing here replaces the checks of an agent.
 
 | Clause | Checked | Not checked |
 |---|---|---|
