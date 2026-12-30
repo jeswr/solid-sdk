@@ -404,6 +404,19 @@ describe("the fallback browser", () => {
       status: 200,
     };
     expect(browserWrite(request, origin, [], new Map(), [operation]).others).toContain(planned);
+    // The executor fills no slot with such a name, so the field is one of the page's own.
+    const literal = structuredClone(operation);
+    literal.csrf = [
+      {
+        source: { kind: "cookie", name: "ticket" },
+        target: { kind: "form", name: "row[{row-id}][csrf]" },
+      },
+    ];
+    const others = (postData: string) =>
+      browserWrite({ ...request, postData }, origin, [], new Map(), [literal]).others.at(-1);
+    expect(others("name=Robin&row%5B%7Brow-id%7D%5D%5Bcsrf%5D=one")).toBe(
+      others("name=Robin&row%5B%7Brow-id%7D%5D%5Bcsrf%5D=two"),
+    );
   });
 
   it("registers no write when the browser closes during the approval", async () => {
@@ -739,13 +752,18 @@ describe("what a site says of a write", () => {
     expect(answerVerdict({ status: 204, ...empty })).toBe("unknown");
   });
   it.each([
+    ["<select><option>Sam</option></select>", "succeeded"],
+    [
+      "<select><optgroup disabled><option>Sam</option></optgroup><option>Robin</option></select>",
+      "unknown",
+    ],
     ["<select><option>Robin</option></select>", "unknown"],
     ["<select><option>Sam</option><option selected>Robin</option></select>", "unknown"],
     ['<select><option value="Robin" selected>R</option></select>', "unknown"],
-    ['<select multiple><option value="Robin">R</option></select>', "succeeded"],
-    ['<select><option selected>Sam</option><option value="Robin">R</option></select>', "succeeded"],
-    ['<select><option disabled value="Robin">R</option><option>Sam</option></select>', "succeeded"],
-  ])("counts what a form holds, and not what it offers: %s", (control, verdict) => {
+    ['<select multiple><option value="Robin">R</option></select>', "unknown"],
+    ['<select><option selected>Sam</option><option value="Robin">R</option></select>', "unknown"],
+    ['<select><option disabled value="Robin">R</option><option>Sam</option></select>', "unknown"],
+  ])("takes no value as proof that a form still holds or offers: %s", (control, verdict) => {
     const after = `<p>New name</p><strong>Robin</strong><form>${control}</form>`;
     expect(pageVerdict("<p>Old name</p>", after, ["Robin"], true)).toBe(verdict);
   });

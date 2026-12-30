@@ -1,5 +1,13 @@
 // AUTHORED-BY Claude Opus 5.5
-import { htmlAttribute, isHtmlInputType, parseHtmlTag } from "@jeswr/site-executor";
+import { holdsSecret } from "@jeswr/agent-browser";
+import {
+  type CookieSecretContext,
+  htmlAttribute,
+  isHtmlInputType,
+  parseHtmlTag,
+  parseSetCookie,
+  registerCookieSecrets,
+} from "@jeswr/site-executor";
 import type { Transport } from "./types.js";
 
 type Pair = { name: string; value: string };
@@ -51,7 +59,7 @@ function jsonSecrets(value: unknown, isSecret: IsSecret): unknown {
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value).map(([k, v]) => [
-        k,
+        isSecret("", k) ? redacted : k,
         isSecret(k, v) ? redacted : jsonSecrets(v, isSecret),
       ]),
     );
@@ -77,9 +85,17 @@ function bodyText(text: string, mime: string, isSecret: IsSecret): string {
       (whole, prefix: string, key: string, value: string) =>
         isSecret(key, value) ? `${prefix}${redacted}` : whole,
     );
-  // HTML must retain its DOM/text evidence; strip only credential-bearing input values.
+  // HTML must retain its DOM/text evidence; strip only credential-bearing attribute values.
   // Control types follow the shared HTML classifier (type="PASSWORD", unquoted values).
-  return text.replace(/<(?:input|meta)\b[^>]*>/gi, (tag) => {
+  return text.replace(/<[a-z](?:"[^"]*"|'[^']*'|[^'">])*>|<[a-z][^>]*>/gi, (whole) => {
+    const tag = whole.replace(
+      /(\s[^\s"'<>/=]+\s*=\s*)("[^"]*"|'[^']*'|[^\s"'=<>`]+)/g,
+      (attribute, name: string, quoted: string) =>
+        isSecret("", quoted.replace(/^(["'])([\s\S]*)\1$/, "$2"))
+          ? `${name}"${redacted}"`
+          : attribute,
+    );
+    if (!/^<(?:input|meta)\b/i.test(tag)) return tag;
     const el = parseHtmlTag(tag);
     const name = el ? (htmlAttribute(el, "name") ?? "") : "";
     const value = el ? htmlAttribute(el, el.name === "meta" ? "content" : "value") : undefined;
@@ -93,9 +109,14 @@ function bodyText(text: string, mime: string, isSecret: IsSecret): string {
 }
 function safeUrl(value: string, isSecret: IsSecret): string {
   const url = new URL(value, "http://relative.invalid");
-  for (const key of new Set(url.searchParams.keys()))
-    if (url.searchParams.getAll(key).some((v) => isSecret(key, v)))
-      url.searchParams.set(key, redacted);
+  if ([...url.searchParams].some(([key, v]) => isSecret(key, v) || isSecret("", key)))
+    url.search = new URLSearchParams(
+      [...url.searchParams].map(([key, v]) => [
+        isSecret("", key) ? redacted : key,
+        isSecret(key, v) ? redacted : v,
+      ]),
+    ).toString();
+  if (url.hash && isSecret("", url.hash.slice(1))) url.hash = redacted;
   url.pathname = url.pathname
     .split("/")
     .map((part) => (part && isSecret("", part) ? redacted : part))
@@ -181,7 +202,8 @@ function withoutSecrets(entry: HarEntry, isSecret: IsSecret): HarEntry {
       name,
       value: /^(?:location|referer)$/.test(name)
         ? safeUrl(value, isSecret)
-        : isSecret("", value)
+        : // Its own rule has treated each cookie, and keeps the ones that may be seen.
+          name !== "cookie" && isSecret("", value)
           ? redacted
           : value,
     }));
@@ -214,8 +236,11 @@ export function captureHar(
   transport: Transport,
   signal?: AbortSignal,
   sensitiveValues: string[] = [],
+  cookieContext: CookieSecretContext = {},
 ) {
   const entries: HarEntry[] = [];
+  /** The cookies that the site set, even in an answer that the executor never got. */
+  const cookieValues = new Set<string>();
   // A field that holds the password is known by its value, whatever its name or length.
   const isSecret: IsSecret = (key, value) =>
     isSecretField(key) || (typeof value === "string" && sensitiveValues.includes(value));
@@ -298,6 +323,11 @@ export function captureHar(
       combined.throwIfAborted();
       const response = await transport(request, { signal: combined, redirect: "manual" });
       remember(response.headers);
+      for (const line of response.headers.getSetCookie()) {
+        const cookie = parseSetCookie(line, new URL(request.url), new Date());
+        if (cookie && !visibleCookies.has(cookie.name))
+          registerCookieSecrets(cookieValues, cookie, cookieContext);
+      }
       entry.timings.wait = performance.now() - started;
       entry.response.status = response.status;
       entry.response.statusText = response.statusText;
@@ -339,14 +369,17 @@ export function captureHar(
     transport: recorded,
     entries,
     redact: (text: string) => redactKnown(text) as string,
-    /** `holdsSecret` is the executor's own, which knows the cookies of the session too. */
-    har: (holdsSecret: (text: string) => boolean = () => false) => ({
+    /** `isPrivate` is the executor's own check, which knows more than the cookies of the site. */
+    har: (isPrivate: (text: string) => boolean = () => false) => ({
       log: {
         version: "1.2",
         creator: { name: "@jeswr/webarena-bench", version: "0.1.0" },
         entries: redactKnown(
           entries.map((entry) =>
-            withoutSecrets(entry, (_key, v) => typeof v === "string" && holdsSecret(v)),
+            withoutSecrets(
+              entry,
+              (_key, v) => typeof v === "string" && (holdsSecret(cookieValues, v) || isPrivate(v)),
+            ),
           ),
         ) as HarEntry[],
       },

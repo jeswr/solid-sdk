@@ -241,7 +241,8 @@ listener that the page added earlier still runs first. For a control in a closed
 see only that the click reached the component.
 A write counts as completed only when the site says so: a JSON success flag or state, a 201,
 a new notice or heading of success, or a page after the redirect that shows the new values.
-A form that still holds the values is no such sign, because it can wait for a confirmation.
+A page whose form still holds one of the values, or offers it as an option, is no such sign, because
+it can wait for a confirmation.
 Without a sign the receipt is Uncertain, the write is not learned, and it stays blocked.
 Sites that confirm a change in another way or in another language therefore end as Uncertain.
 Requests go through `@jeswr/guarded-fetch`. A site must use HTTPS on a public address, unless it
@@ -251,6 +252,7 @@ The cookies of an answer that breaks off or is too large are lost, which can end
 Cookies are saved for the site's own host alone. One that a site set for a wider domain, and later
 ends, can stay in the session until the next sign-in.
 Two addresses that differ only in `@` and `%40` count as the same write, so the second is blocked.
+The same goes for two writes that differ only in the row number in the name of their token field.
 `maxRequests` (500 by default) and `maxResponseBytes` (5 MiB) bound one browser run.
 Sent writes retain executor-compatible fingerprints and Completed/Uncertain RDF receipts,
 so task repeat blocking also covers fallback writes and failures after submission.

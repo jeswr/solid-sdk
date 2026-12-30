@@ -10,6 +10,7 @@ export {
   type CompiledRequest,
   compileOperation,
   fillJsonTemplate,
+  INNER_PLACEHOLDER,
   requestFingerprint,
 } from "./compile.js";
 export {

@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Planner, PlannerInput, TraceStep } from "@jeswr/agent-browser";
+import { holdsSecret } from "@jeswr/agent-browser";
 import { type Operation, SCHEMA } from "@jeswr/site-model";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { captureHar } from "../src/har.js";
@@ -128,6 +129,43 @@ describe("the benchmark harness", () => {
     expect(har).not.toContain("abc123");
   });
 
+  it("knows a private value with a plus and a space in the form's own spelling", () => {
+    const secrets = new Set(["ab+c d9"]);
+    expect(holdsSecret(secrets, "/home?q=xab%2Bc+d9y")).toBe(true);
+    expect(holdsSecret(secrets, "/home?q=ab%2Bc")).toBe(false);
+  });
+
+  it("saves no short cookie of an answer that breaks off, wherever it stands", async () => {
+    const recorder = captureHar(async (input) => {
+      const { pathname } = new URL(new Request(input).url);
+      if (pathname !== "/broken")
+        return html('<a href="/next?abc123=1" title=xabc123>Robin</a><p>Welcome</p>');
+      return new Response(new ReadableStream({ start: (c) => c.error(new Error("cut")) }), {
+        status: 302,
+        headers: {
+          Location: "/next?abc123=1#abc123",
+          "Set-Cookie": "sid=abc123; Path=/; HttpOnly",
+        },
+      });
+    });
+    await expect(recorder.transport("https://shop.test/broken")).rejects.toThrow();
+    await recorder.transport("https://shop.test/next?abc123=1#abc123");
+    const saved = JSON.stringify(recorder.har());
+    expect(saved).not.toContain("abc123");
+    expect(saved).toContain("Robin");
+    expect(saved).toContain("/next");
+  });
+
+  it("keeps the messages of the shop in the cookies that it saves", async () => {
+    const recorder = captureHar(async () => html());
+    await recorder.transport("https://shop.test/", {
+      headers: { Cookie: "sid=abc123; mage-messages=item-was-added" },
+    });
+    const saved = JSON.stringify(recorder.har((text) => text.includes("item-was-added")));
+    expect(saved).toContain("sid=[redacted]; mage-messages=item-was-added");
+    expect(saved).not.toContain("abc123");
+  });
+
   it("ends an action with the task, even when the transport never answers", async () => {
     const began = performance.now();
     const waiting = vi.fn(() => new Promise<Response>(() => {}));
@@ -211,6 +249,8 @@ describe("the benchmark harness", () => {
     const failed = trace('{"status":"NOT_FOUND_ERROR"}');
     failed.steps.push(step({ ...write, status: "error", outcome: "uncertain" }));
     expect(mapResponse("MUTATE", failed).status).toBe("UNKNOWN_ERROR");
+    for (const text of ['{"status":"ODD"}', '{"status":"SUCCESS","task_type":"NAVIGATE"}'])
+      expect(mapResponse("MUTATE", { ...failed, text }).status).toBe("UNKNOWN_ERROR");
     expect(status({ ...write, status: "refused" }, read)).toBe("UNKNOWN_ERROR");
     expect(status({ ...write, outcome: "completed" }, read)).toBe("SUCCESS");
     expect(status({ ...write, status: "refused" }, { ...write, outcome: "completed" })).toBe(

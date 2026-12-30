@@ -82,6 +82,22 @@ function redact(values: Set<string>, text: string): string {
   return secretRedactor(values)(text);
 }
 
+/** Whether a text holds one of these secrets anywhere, also inside a longer word. */
+export function holdsSecret(secrets: ReadonlySet<string>, text: string): boolean {
+  const plain = [
+    text,
+    normaliseSecretText(text),
+    // A form sends a space as "+", and a plus of its own as "%2B".
+    normaliseSecretText(text, true),
+    normaliseSecretText(text.replaceAll("+", " ")),
+  ];
+  return [...secrets].some((secret) =>
+    [secret, normaliseSecretText(secret)].some(
+      (form) => form !== "" && plain.some((t) => t.includes(form)),
+    ),
+  );
+}
+
 function cookieContext(
   model: SiteModel,
   context: CookieSecretContext | undefined,
@@ -225,15 +241,7 @@ export function createTaskExecutor(
     approve: gate.approve,
     reject: gate.reject,
     redact: (text) => redact(values, text),
-    holdsSecret: (text) => {
-      // A form sends a space as "+".
-      const plain = [text, normaliseSecretText(text), normaliseSecretText(text, true)];
-      return [...values].some((secret) =>
-        [secret, normaliseSecretText(secret)].some(
-          (form) => form !== "" && plain.some((t) => t.includes(form)),
-        ),
-      );
-    },
+    holdsSecret: (text) => holdsSecret(values, text),
     withModel: (model, context = credentialContext) =>
       createTaskExecutor({ ...options, credentialContext: context, model }),
     async execute(request, opts) {

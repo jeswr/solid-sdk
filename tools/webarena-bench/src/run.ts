@@ -89,6 +89,16 @@ export async function runBenchmark(options: RunOptions): Promise<TaskMetrics[]> 
       options.transport ?? fetch,
       deadline.controller.signal,
       task.sites.flatMap((site) => config.sites[site].login?.password ?? []),
+      {
+        declaredNames: task.sites.flatMap((site) => [
+          ...(models[site]?.login?.flatMap((route) => route.sessionCookies ?? []) ?? []),
+          ...(models[site]?.operations.flatMap(
+            (op) =>
+              op.csrf?.flatMap(({ source }) => (source.kind === "cookie" ? [source.name] : [])) ??
+              [],
+          ) ?? []),
+        ]),
+      },
     );
     let trace: TaskTrace | undefined;
     let error: string | undefined;

@@ -101,7 +101,8 @@ export interface CompileOptions {
 const SENTINEL = "\u0000sab-var:";
 const BARE_PLACEHOLDER = /^\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}/;
 const WHOLE_PLACEHOLDER = /^\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}$/;
-const INNER_PLACEHOLDER = /\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}/g;
+/** A slot inside a longer text, such as the name of a form field. */
+export const INNER_PLACEHOLDER = /\{([A-Za-z0-9_]+(?:\.[A-Za-z0-9_]+)*)\}/g;
 
 /** Replace bare (unquoted) `{var}` placeholders with sentinel strings so the template parses as JSON. */
 function protectBarePlaceholders(template: string): string {

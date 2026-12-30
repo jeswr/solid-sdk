@@ -1,6 +1,11 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
-import { type CompiledRequest, compileOperation, requestFingerprint } from "@jeswr/site-executor";
+import {
+  type CompiledRequest,
+  compileOperation,
+  INNER_PLACEHOLDER,
+  requestFingerprint,
+} from "@jeswr/site-executor";
 import { type CsrfRule, type Operation, SCHEMA } from "@jeswr/site-model";
 import {
   type EndpointCandidate,
@@ -31,7 +36,7 @@ function wireFingerprint(
   // The executor fills a slot in the name of a field with a number.
   const named = (names: readonly string[]) => {
     const patterns = names.map((name) => {
-      const parts = name.split(/\{[^{}]*\}/).map(escaped);
+      const parts = name.replace(INNER_PLACEHOLDER, "\0").split("\0").map(escaped);
       return new RegExp(`^${parts.join("\\d+")}$`);
     });
     return (name: string) => patterns.some((pattern) => pattern.test(name));

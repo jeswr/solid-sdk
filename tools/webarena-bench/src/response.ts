@@ -77,6 +77,9 @@ export function mapResponse(type: TaskType, trace: TaskTrace): FinalAgentRespons
       type,
       trace.outcome === "ask" ? "Agent requested clarification." : "Task step limit reached.",
     );
+  // Whatever the agent says, nobody knows whether this change was made.
+  if (type === "MUTATE" && trace.steps.some((step) => step.outcome === "uncertain"))
+    return errorResponse(type, "A change may not have completed; success is unverified.");
   const value = answerValue(trace.text ?? "");
   const envelope =
     value && typeof value === "object" && !Array.isArray(value) && "status" in value
@@ -87,9 +90,6 @@ export function mapResponse(type: TaskType, trace: TaskTrace): FinalAgentRespons
   const status = envelope ? String(envelope.status).toUpperCase() : "SUCCESS";
   if (!STATUSES.some((s) => s === status))
     return errorResponse(type, "Invalid final status.", "DATA_VALIDATION_ERROR");
-  // Whatever the agent says, nobody knows whether this change was made.
-  if (type === "MUTATE" && trace.steps.some((step) => step.outcome === "uncertain"))
-    return errorResponse(type, "A change may not have completed; success is unverified.");
   if (status !== "SUCCESS")
     return errorResponse(
       type,

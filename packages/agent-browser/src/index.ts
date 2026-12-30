@@ -15,6 +15,7 @@ export {
   createTaskExecutor,
   type ExecutorFetch,
   type ExecutorFetchOptions,
+  holdsSecret,
   loginWithPassword,
 } from "./session.js";
 export { runTask } from "./task.js";

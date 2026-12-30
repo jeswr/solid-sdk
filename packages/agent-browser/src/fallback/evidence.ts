@@ -106,15 +106,8 @@ function notices(html: string): {
   const doc = parseHtml(html);
   const texts = (selector: string) => new Set(selectAll(doc, selector).map(textOf).filter(Boolean));
   const values = selectAll(doc, "p, td, dd, li, span, strong, b, address").map(textOf);
-  const chosen = selectAll(doc, "select").flatMap((select) => {
-    const options = selectAll(select, "option");
-    const marked = options.filter((option) => option.attribs.selected !== undefined);
-    if (select.attribs.multiple !== undefined) return marked;
-    // Without a mark, the browser takes the first option that it can.
-    const first = options.find((option) => option.attribs.disabled === undefined);
-    return [marked.at(-1) ?? first ?? options[0]].filter((option) => option !== undefined);
-  });
-  const controls = [...selectAll(doc, "input, textarea"), ...chosen].map((el) =>
+  // Each option counts, chosen or not: a script can choose one without a mark in the HTML.
+  const controls = selectAll(doc, "input, option, textarea").map((el) =>
     (el.name === "textarea"
       ? textOf(el)
       : (el.attribs.value ?? (el.name === "option" ? textOf(el) : ""))
