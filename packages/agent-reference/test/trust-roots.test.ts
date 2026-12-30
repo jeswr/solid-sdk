@@ -1761,8 +1761,10 @@ describe("what one lookup does to the answers before it", () => {
   };
   const gone = { saved: false, reused: false };
   const both = { saved: true, reused: true };
-  /** The admitted fact stays, and a new use has to ask again. */
+  /** The kept path stands, and a new use has to ask again. */
   const asks = { saved: true, reused: false };
+  /** Neither can be used until every earlier route has answered again. */
+  const waits = { saved: false, reused: false };
 
   it("ends an answer when a refresh finds another acceptance and not the actor", async () => {
     const w = await world(sector(), acceptedRoot());
@@ -1913,9 +1915,13 @@ describe("what one lookup does to the answers before it", () => {
     expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
       "indeterminate lookup-failed",
     );
-    expect(await still()).toEqual(asks);
+    expect(await still()).toEqual(waits);
     // No later route may stand in for the one that is down (TA-10).
     expect(brief(await resolver.resolve(question))).toBe("indeterminate lookup-failed");
+    w.web.outage(WEB.body, undefined);
+    w.web.present(WEB.fourth, WEB.bank, []);
+    expect(brief(await resolver.resolve(question))).toBe("pass");
+    expect(await still()).toEqual(both);
   });
 
   it("ends an answer when the only key of a later register is blocked behind an outage", async () => {
@@ -1958,6 +1964,8 @@ describe("what one lookup does to the answers before it", () => {
       "indeterminate lookup-failed",
     );
     w.web.outage(WEB.body, undefined);
+    w.accept(sector(), third);
+    await resolver.resolve({ ...question, askAgain: true });
     expect((await still()).saved).toBe(true);
   });
 
@@ -2104,7 +2112,7 @@ describe("what one lookup does to the answers before it", () => {
 
   it.each([
     // Only the second route covers the purpose of the earlier answer.
-    ["limited", "down", asks],
+    ["limited", "down", waits],
     ["down", "limited", both],
   ] as const)("judges an answer by its own earlier route when the first is %s and the second %s", async (first, second, expected) => {
     const purposes = [PURPOSE, savings];
@@ -2164,10 +2172,51 @@ describe("what one lookup does to the answers before it", () => {
         "indeterminate lookup-failed",
       );
       // An answer of a route after the one that is down waits until that one is back (TA-10).
-      expect(await still()).toEqual(down === WEB.body && why === "down" ? asks : both);
+      expect(await still()).toEqual(down === WEB.body && why === "down" ? waits : both);
       w.web.outage(down, undefined);
       expect(brief(await resolver.resolve(question))).toBe("pass");
       expect(await still()).toEqual(both);
     }
+  });
+
+  it("lets a kept path stand again only when a lookup has asked every earlier route", async () => {
+    const w = await world(sector(), acceptedRoot());
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    const again = { ...question, askAgain: true };
+    w.web.outage(WEB.body, "down");
+    await resolver.resolve(again);
+    expect((await still()).saved).toBe(false);
+    // A fetch limit says nothing about the route that was down.
+    w.web.outage(WEB.body, "limited");
+    await resolver.resolve(again);
+    expect((await still()).saved).toBe(false);
+    w.web.outage(WEB.body, undefined);
+    expect(brief(await resolver.resolve(again))).toBe("pass");
+    expect(await still()).toEqual(both);
+  });
+
+  it.each([
+    ["the reply", "bank"],
+    ["the reply that names the register", "register"],
+  ] as const)("doesn't count an earlier acceptance when %s ends during the lookup", async (_, about) => {
+    const w = await world(sector(), acceptedRoot());
+    const { resolver, still } = await warm(w, w.ask("bank", { subject: WEB.bank }));
+    await w.says("body", about, { expiresAt: later(START, 30) });
+    const begin = w.web.begin.bind(w.web);
+    vi.spyOn(w.web, "begin").mockImplementationOnce((sender) => {
+      const lookup = begin(sender);
+      return {
+        ...lookup,
+        async replies(issuer, party) {
+          const replies = await lookup.replies(issuer, party);
+          if (issuer === (about === "bank" ? WEB.body : WEB.register)) w.pass(60);
+          return replies;
+        },
+      };
+    });
+    await resolver.resolve(w.ask("bank", { subject: WEB.robin }));
+    expect(w.at).toBe(later(START, 60));
+    expect(await still()).toEqual(waits);
   });
 });

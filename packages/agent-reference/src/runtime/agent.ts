@@ -2644,6 +2644,7 @@ export class AgentRuntime {
     if (roots) {
       rt.flushContinuity();
       rt.inbound.restoreRootCredentials(rt.state.rootEvidence?.credentials);
+      rt.inbound.roots!.restoreWaiting(rt.state.rootEvidence?.waiting ?? []);
     }
     // Use first load as the last-seen time for undated legacy entries.
     const configurationMemory = rt.state.strongestConfigurations;
@@ -12071,7 +12072,7 @@ export class AgentRuntime {
     if (!evidence?.pendingContinuity || this.ended) return;
     this.inbound.roots!.saveContinuity(evidence.pendingContinuity);
     delete evidence.pendingContinuity;
-    if (!evidence.credentials && !evidence.mandates && !evidence.senders)
+    if (!evidence.credentials && !evidence.mandates && !evidence.senders && !evidence.waiting)
       delete this.state.rootEvidence;
   }
 
@@ -12098,9 +12099,18 @@ export class AgentRuntime {
       for (const [id, mandate] of Object.entries(mandates))
         if (!mandate.ended && mandatePaths(mandate).some((path) => roots.endReason(path, true)))
           mandates[id] = { ...mandate, ended: true };
+    this.keepWaitingPaths(saved);
     this.saveSnapshot(saved);
     if (this.hasRecordMirror) this.savedState = saved;
     roots.savedEnds();
+  }
+
+  private keepWaitingPaths(state: RuntimeState): void {
+    const names = this.inbound.roots!.waiting();
+    if (!names.length && !state.rootEvidence?.waiting) return;
+    const { waiting: _, ...evidence } = state.rootEvidence ?? {};
+    state.rootEvidence = { ...evidence, ...(names.length && { waiting: names }) };
+    if (!Object.keys(state.rootEvidence).length) delete state.rootEvidence;
   }
 
   /** Include path ends in the step's own checkpoint. */
@@ -12119,6 +12129,7 @@ export class AgentRuntime {
       }
       state.rootEvidence = { ...state.rootEvidence, mandates: saved };
     }
+    this.keepWaitingPaths(state);
     return memory;
   }
 

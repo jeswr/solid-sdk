@@ -1179,11 +1179,31 @@ describe("retained issuer answers", () => {
       world.web.outage(WEB.register, "down");
     }
     expect((await ask(action)).verdict).toBe(state === "accepted" ? "pass" : "indeterminate");
-    expect(roots.current(saved).verdict).toBe("pass");
-    // During the outage the saved path stands, and a new question waits for the earlier route.
+    expect(roots.current(saved)).toMatchObject(
+      state === "accepted" ? { verdict: "pass" } : { reason: "lookup-failed" },
+    );
+    expect(roots.current(saved).ended).toBeUndefined();
+    // During the outage the saved path and a new question wait for the earlier route.
     const next = await ask(question);
     if (state === "accepted") expect(next.reused).toBeDefined();
     else expect(next).toMatchObject({ verdict: "indeterminate", reason: "lookup-failed" });
+  });
+
+  it("keeps a saved path waiting for the earlier route after a restart", async () => {
+    const { world, ask, question, f, restarted } = await laterPath();
+    world.web.outage(WEB.body, "down");
+    expect((await ask({ ...question, askAgain: true })).reason).toBe("lookup-failed");
+    await restarted.receive(await f.signed(f.message(2)));
+    const reopened = await f.make();
+    const roots = required(reopened["inbound"].roots);
+    const saved = required(reopened["gateMemory"].facts.get("urn:claim:one")?.issuerAnswer);
+    expect(roots.current(saved)).toMatchObject({ reason: "lookup-failed" });
+    expect(roots.current(saved).ended).toBeUndefined();
+    world.web.outage(WEB.body, undefined);
+    await roots.issuer({ ...question, askAgain: true }, WEB.bank);
+    expect(roots.current(saved).verdict).toBe("pass");
+    await reopened.receive(await f.signed(f.message(3)));
+    expect(f.store.load().rootEvidence?.waiting).toBeUndefined();
   });
 
   it("ends a saved path on a newer signed withdrawal learned for another question", async () => {
@@ -2051,6 +2071,33 @@ describe("trust roots for mandates", () => {
       reason: "lookup-failed",
     });
     expect(f.store.load().rootEvidence?.mandates?.[next.conversation]?.ended).toBe(true);
+  });
+
+  it("asks again about a saved mandate that waits for an earlier register", async () => {
+    const world = await TrustWorld.create();
+    const f = await chainFixture(world);
+    const scope = { actions: [operation.id], claimTypes: [CLAIM, "balance"] };
+    world.accept(bankRoot, acceptedRoot({ ...scope, root: WEB.body }), acceptedRoot(scope));
+    await world.web.reply(WEB.robin, world.reply("root", "robin"));
+    expect(await f.runtime.receive(f.wire)).toMatchObject({ admitted: true });
+    const { conversation } = f.invocation([]);
+    const roots = required(f.runtime["inbound"].roots);
+    const saved = required(f.runtime["state"].rootEvidence?.mandates?.[conversation]);
+    const path = required(saved.support.find(({ question }) => question.party === WEB.robin));
+    world.web.outage(WEB.body, "down");
+    await roots.issuer({ ...path.question, askAgain: true }, WEB.robin);
+    expect(roots.current(path)).toMatchObject({ reason: "lookup-failed" });
+    const send = async (runtime: typeof f.runtime, sequence: number) =>
+      runtime.receive(await f.signed({ ...f.invocation([], sequence), conversation }));
+    expect(await send(f.runtime, 2)).toMatchObject({ reason: "lookup-failed" });
+    const restarted = await f.make();
+    expect(await send(restarted, 3)).toMatchObject({ reason: "lookup-failed" });
+    world.web.outage(WEB.body, undefined);
+    // The mandate holds again. Only the conversation has no place for a second request.
+    expect(await send(restarted, 4)).toMatchObject({ reason: "protocol-violation" });
+    const state = f.store.load().rootEvidence;
+    expect(state?.waiting).toBeUndefined();
+    expect(state?.mandates?.[conversation]?.ended).toBeUndefined();
   });
 
   it("refuses another message after a saved mandate signer is blocked", async () => {

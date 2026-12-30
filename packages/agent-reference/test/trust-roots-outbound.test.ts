@@ -878,6 +878,35 @@ describe("outbound trust roots", () => {
     expect((await (await f.make()).recover()).outbound).toEqual(result.outbound);
   });
 
+  it("asks again about an admitted fact that waits for an earlier register", async () => {
+    const f = await fixture();
+    const w = f.world;
+    w.accept(direct, { ...root, root: WEB.body, approval: "urn:approval:sector-body" }, root);
+    const item = await statement(w);
+    f.onInvoke.mockImplementation((ctx) => ({
+      type: "deliver",
+      output: {},
+      evidence: [item],
+      intent: f.handler.intentForInvoke!(ctx, {}),
+    }));
+    const first = await f.runtime.receive(await f.wire([item]));
+    expect(first.outbound).toHaveLength(1);
+    w.web.outage(WEB.body, "down");
+    // The recipient's own route comes before the one that is down.
+    const again = w.ask("bank", { role: "issuer", askAgain: true });
+    const roots = required(f.runtime["inbound"].roots);
+    expect((await roots.issuer(again, WEB.bank)).result.reason).toBe("lookup-failed");
+    const waits = { admitted: true, outbound: [], reason: "lookup-failed" };
+    const next = async (agent: typeof f.runtime, number: number) =>
+      agent.receive(await f.wire([], undefined, undefined, { number }));
+    expect(await next(f.runtime, 2)).toMatchObject(waits);
+    const reopened = await f.make();
+    expect(await next(reopened, 3)).toMatchObject(waits);
+    w.web.outage(WEB.body, undefined);
+    expect((await next(reopened, 4)).outbound).toHaveLength(1);
+    expect(f.store.load().rootEvidence?.waiting).toBeUndefined();
+  });
+
   it.each([
     "sent",
     "refused",

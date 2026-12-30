@@ -91,6 +91,9 @@ export interface Observations {
   readonly methods: Map<string, readonly DocumentKey[]>;
 }
 
+/** What a lookup says about an earlier answer. No word: it learned nothing about it. */
+export type Displaced = "ended" | "suspended" | "stands" | undefined;
+
 /** The part of a path that an accepted answer rests on. The routes before it had no entry. */
 const accepted = (path: readonly RootStep[]) =>
   path.slice(
@@ -149,12 +152,12 @@ export class RootCache {
   /** A document can change, or an issuer can stop serving a reply, whatever its signing time. */
   observe(
     pending: Observations,
-    displaced: (answer: RootResolution, entry?: AcceptedRoot) => "ended" | "suspended" | undefined,
+    displaced: (answer: RootResolution, entry?: AcceptedRoot) => Displaced,
     invalidate?: (
       changed: (
         result: RootResolution,
         entry: AcceptedRoot,
-      ) => "method-changed" | "route-changed" | undefined,
+      ) => "method-changed" | "route-changed" | Exclude<Displaced, "ended">,
     ) => void,
   ): void {
     const steps = ({ authority, identity }: RootResolution) => {
@@ -203,13 +206,9 @@ export class RootCache {
     for (const [name, entry] of this.#entries) {
       const change = changed(entry.found.resolution, entry.found.entry);
       if (change === "suspended") this.#entries.set(name, { ...entry, suspended: true });
-      else if (change) this.#entries.delete(name);
+      else if (change && change !== "stands") this.#entries.delete(name);
     }
-    invalidate?.((result, entry) => {
-      const change = changed(result, entry);
-      // An outage says nothing about a fact that was already admitted.
-      return change === "suspended" ? undefined : change;
-    });
+    invalidate?.(changed);
   }
 
   get size(): number {

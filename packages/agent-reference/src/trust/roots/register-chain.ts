@@ -229,6 +229,8 @@ const endedBy = ({ why, limited }: NonNullable<Observation["stopped"]>) => ({
 export function decideRoute(
   { root, registers, authenticated, stopped }: Observation,
   question: Question,
+  /** Judge what the lookup saw at this later time: a reply that ended since is not current. */
+  at?: string,
 ) {
   // Without the root, the route says the same about every question.
   if (!authenticated) return stopped ? endedBy(stopped) : ({ found: "down" } as const);
@@ -247,7 +249,11 @@ export function decideRoute(
       const end = stopAt(issuer, delegation?.evidence);
       return end ?? ({ found: "missing", delegation } as const);
     }
-    const { replies, received, incomplete } = batch;
+    const { received } = batch;
+    const replies = at
+      ? batch.replies.filter(({ expiresAt }) => instantBefore(at, expiresAt))
+      : batch.replies;
+    const incomplete = batch.incomplete || replies.length < batch.replies.length;
     if (!covers(received, question)) return { found: "absent" } as const;
     // A word about the party itself goes before a word about who else to ask.
     const relevant = replies.filter((reply) => bears(reply, question));

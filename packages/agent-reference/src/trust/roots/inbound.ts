@@ -492,6 +492,38 @@ export class InboundRootResolver {
     return validIssuerAnswer(bound, question.actions.length > 0) ? bound : undefined;
   }
 
+  /** The saved paths that wait because an earlier route was down, for the next checkpoint. */
+  waiting() {
+    return this.resolver.waiting();
+  }
+
+  restoreWaiting(names: readonly string[]) {
+    this.resolver.restoreWaiting(names);
+  }
+
+  waits({ result, retained, support }: Answer): boolean {
+    return (
+      (!!retained && this.resolver.waits(result, retained)) ||
+      !!support?.some((path) => this.waits(path))
+    );
+  }
+
+  /**
+   * Ask again about the saved paths that wait, before anything rests on them (TA-10). A lookup that
+   * finds the earlier route up again lets them stand, and one that doesn't leaves them waiting.
+   */
+  async askWaiting(answers: Iterable<Answer>, sender: Iri, lookups: { take(): boolean }) {
+    const asked = new Set<string>();
+    for (const answer of answers)
+      for (const { question, result, retained } of [answer, ...(answer.support ?? [])]) {
+        const name = digestOf(question);
+        if (!retained || !this.resolver.waits(result, retained) || asked.has(name)) continue;
+        asked.add(name);
+        if (!lookups.take()) return;
+        await this.issuer({ ...question, askAgain: true }, sender);
+      }
+  }
+
   get hasUnsavedEnds() {
     return this.resolver.hasUnsavedEnds;
   }

@@ -5753,6 +5753,7 @@ export class Admission {
       if (roots.blockedOwner(kid, now)) return "prohibited";
       if (!this.deps.trust.resolver("party", undefined, now)(kid)) return "unknown-key";
     }
+    await roots.askWaiting(mandatePaths(saved), sender.identifier, this.lookups!);
     for (const path of mandatePaths(saved)) {
       const result = roots.current(path);
       if (result.verdict !== "pass") return result.reason ?? "lookup-failed";

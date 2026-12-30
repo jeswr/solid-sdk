@@ -11,7 +11,7 @@ import { assessSourceRules } from "../../mechanisms/trust.js";
 import { type TrustPolicy, vetoOf } from "../material.js";
 import { type AnswerInUse, SignedAnswers, stillBacked } from "../signed-answers.js";
 import { afterRoute, type RouteWord, routesFor } from "./authority.js";
-import { namesOf, type Observations, RootCache, type Usable } from "./cache.js";
+import { type Displaced, namesOf, type Observations, RootCache, type Usable } from "./cache.js";
 import {
   type Continuity,
   type FoundKey,
@@ -87,6 +87,8 @@ export class RootResolver {
   #scope?: string;
   #queue = Promise.resolve();
   readonly #unsavedEnds = new Map<Digest, PathEnd>();
+  readonly #waiting = new Set<Digest>();
+  #unsavedWaits = false;
   /** The one change that the principal accepted, for the evaluation that holds this result. */
   readonly #approvedChanges = new WeakMap<RootResolution, UnexplainedChange>();
   readonly #verifiedChanges = new WeakMap<RootResolution, ReadonlyMap<FoundKey, VerifiedChange>>();
@@ -235,12 +237,16 @@ export class RootResolver {
         ((changed) => {
           for (const { result, retained } of retainedPaths()) {
             if (this.#ended.has(retained)) continue;
+            const change = changed(result, retained.root);
+            const known = change === "suspended" || change === "stands";
             const ended =
-              changed(result, retained.root) ??
+              (known ? undefined : change) ??
               (this.#answers.left(retained.backing) !== retained.backing
                 ? "route-changed"
                 : undefined);
             if (ended) this.#end(result, retained, ended);
+            // TA-10: what was admitted by a later route waits as well, until it is asked again.
+            else if (known) this.#wait(result, retained, change === "suspended");
           }
         }),
     );
@@ -386,12 +392,40 @@ export class RootResolver {
     this.#unsavedEnds.set(digestOf([result, path]), how);
   }
 
+  #wait(result: RootResolution, path: RetainedPath, waits: boolean) {
+    if (!waits && !this.#waiting.size) return;
+    const name = digestOf([result, path]);
+    if (this.#waiting.has(name) === waits) return;
+    if (waits) this.#waiting.add(name);
+    else this.#waiting.delete(name);
+    this.#unsavedWaits = true;
+  }
+
+  /** Whether an earlier route was down when this path was last asked about (TA-10). */
+  waits(result: RootResolution, path: RetainedPath): boolean {
+    return this.#waiting.size > 0 && this.#waiting.has(digestOf([result, path]));
+  }
+
+  /** The saved paths that wait. They wait after a restart too. */
+  waiting(): Digest[] {
+    if (!this.#waiting.size) return [];
+    const names = new Set<Digest>();
+    for (const { result, retained } of this.retained?.() ?? [])
+      names.add(digestOf([result, retained]));
+    return [...this.#waiting].filter((name) => names.has(name));
+  }
+
+  restoreWaiting(names: readonly string[]) {
+    for (const name of names) this.#waiting.add(name as Digest);
+  }
+
   get hasUnsavedEnds() {
-    return this.#unsavedEnds.size > 0;
+    return this.#unsavedEnds.size > 0 || this.#unsavedWaits;
   }
 
   savedEnds() {
     this.#unsavedEnds.clear();
+    this.#unsavedWaits = false;
   }
 
   endReason(path: RetainedPath) {
@@ -406,7 +440,8 @@ export class RootResolver {
    * Whether an earlier answer would not pass now, by the walk of a live lookup over what this one
    * saw of the routes to the same party (TA-7, TA-8, TA-10). A route it did not see is taken to
    * say what it said when the answer was made: nothing before the answer's own route, and yes there.
-   * It is suspended while an earlier route is known to be down. A fetch limit on that route
+   * It is suspended while an earlier route is known to be down, and stands again when a lookup
+   * asked every route before the answer's own. A fetch limit on that route
    * does not stop the use of a method already held (TA-19).
    */
   #displaced(
@@ -416,30 +451,36 @@ export class RootResolver {
     seen: Observations,
     settings: RootSettings,
     at: string,
-  ): "ended" | "suspended" | undefined {
+  ): Displaced {
     if (!entry || !question || !asked || question.party !== asked.party) return;
     const routes = this.#routes(question, settings, at);
     const own = routeIndex(routes, entry);
     if (own < 0) return;
     let waiting: RouteWord | undefined;
     let earlier = false;
+    let complete = true;
+    // A fetch limit is no answer of that route, so it changes nothing (TA-19).
+    const stands = () => (complete ? "stands" : undefined);
     for (const [index, { root }] of routes.entries()) {
       const route = seen.routes.find((route) => digestOf(route.root) === digestOf(root));
-      const decision = route && decideRoute(route, question);
+      const decision = route && decideRoute(route, question, at);
+      if (index < own && (!route || decision?.found === "missing")) complete = false;
       const word = wordOf(decision?.found, index === own);
       const next = afterRoute(word, waiting !== undefined);
       if (word === "down" && index < own)
-        earlier ||= !(decision && "limited" in decision && decision.limited);
+        if (decision && "limited" in decision && decision.limited) complete = false;
+        else earlier = true;
       if (next === "waits") waiting = word;
       if (next !== "decides") continue;
       if (word !== "accepted") return "ended";
       const reply = decision?.found === "accepted" ? decision.reply : undefined;
-      return this.#givesKey(identity, index === own, root, reply, seen, at) ? undefined : "ended";
+      if (!this.#givesKey(identity, index === own, root, reply, seen, at)) return "ended";
+      return stands();
     }
     // An outage alone is no news. No route at all, or a conflict during the outage, is.
     if (waiting !== "down") return "ended";
     // TA-10: while a route is down, no answer of a route after it may be used.
-    return earlier ? "suspended" : undefined;
+    return earlier ? "suspended" : stands();
   }
 
   /** Whether the route that decides now still gives the key of the earlier answer. A document that
@@ -461,7 +502,10 @@ export class RootResolver {
     if (root.root === identifier && root.onlyKey !== undefined && root.onlyKey !== kid)
       return false;
     const shown = methods.get(role === "actor" ? `actor:${identifier}` : identifier);
-    if (shown) return shown.some((key) => key.kid === kid);
+    if (shown)
+      return shown.some(
+        (key) => key.kid === kid && (!key.validUntil || instantBefore(at, key.validUntil)),
+      );
     const address = documentAddress(identifier);
     if (!asked.has(address)) return true;
     // It was read for something else. The key stands when this is the document that gave it.
@@ -568,6 +612,8 @@ export class RootResolver {
         this.#answers.left(retained.backing) !== retained.backing
       )
         return overtaken(result, "route-changed");
+      // An earlier route is down, so this path has to be asked about again.
+      if (this.waits(result, retained)) return overtaken(result);
       return result;
     }
     const names = this.#names(question, settings, now);

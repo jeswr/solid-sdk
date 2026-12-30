@@ -294,6 +294,8 @@ export interface RuntimeState {
     credentials?: Record<string, string>;
     mandates?: Record<Iri, import("../trust/roots/proofs.js").SavedMandate>;
     senders?: Record<Iri, { message: Iri; actor: Iri; party: Iri; kid: string }>;
+    /** Digests of the saved paths that wait until an earlier route is asked again. */
+    waiting?: readonly string[];
   };
   taskBudgets?: Record<Iri, TaskBudget>;
   strongestConfigurations?: Record<Iri, RememberedConfiguration>;
@@ -518,7 +520,9 @@ export function normaliseState(value: unknown): RuntimeState {
         throw new TypeError("Invalid saved mandate");
     }
     if (migrated) state.rootEvidence = { ...state.rootEvidence, mandates: migrated };
-    const senders = state.rootEvidence.senders;
+    const { senders, waiting } = state.rootEvidence;
+    if (waiting && !(Array.isArray(waiting) && waiting.every((name) => typeof name === "string")))
+      throw new TypeError("Invalid saved paths that wait");
     if (senders) {
       const valid = Object.entries(senders).filter(([id, sender]) => {
         if (

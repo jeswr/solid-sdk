@@ -163,6 +163,7 @@ storeModel("RootEvidence", {
   credentials: value("rootCredentials", true),
   mandates: value("rootMandates", true),
   senders: value("rootSenders", true),
+  waiting: value("rootWaiting", true),
 });
 
 const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);

@@ -85,6 +85,12 @@ export class OutboundRoots {
     if (scope === this.scope && this.path) return;
     if (this.path) return "approval-mismatch";
     if (!this.budget.take()) return "bounds-exceeded";
+    const waiting = [...this.facts.values()].flatMap(({ issuerAnswer, issuerPathEnded }) =>
+      issuerAnswer && !issuerPathEnded && issuerAnswer.question.purpose === purpose
+        ? [issuerAnswer]
+        : [],
+    );
+    await this.roots.askWaiting(waiting, identifier, this.budget);
     this.path = await this.roots.recipient(question);
     this.scope = scope;
     return;
