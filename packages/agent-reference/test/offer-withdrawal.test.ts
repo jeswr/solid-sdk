@@ -589,6 +589,145 @@ it("defaults to 0.1 and opts into commitments independently", () => {
   expect(profileVersion(selected, "authority")).toBe("0.1");
 });
 
+const otherQuote = { ...quote, validUntil: "2026-11-14T09:00:00Z" };
+
+it.each([
+  "0.1",
+  "0.2",
+])("keeps our offer when the peer uses its identifier (%s)", async (version) => {
+  const onAgreement = vi.fn<NonNullable<OperationHandler["onAgreement"]>>(() => ({
+    requiredOutcomes: [],
+  }));
+  const f = await fixture(quote, undefined, false, version === "0.2", true, { onAgreement });
+  try {
+    const message = f.offer.message as Message<"propose">;
+    const before = f.a.conversation(f.conversation);
+    const otherConversation = "urn:test:other-conversation";
+    const peer = f.cast.get(offeree.name);
+    const wire = await craftSigned(peer, {
+      ...message,
+      conversation: otherConversation,
+      from: { actor: offeree.actor, onBehalfOf: offeree.party },
+      to: { actor: offeror.actor, party: offeror.party },
+      evidence: [{ role: "representation", format: "jws-compact", value: peer.representationJws }],
+      body: { ...message.body, terms: otherQuote, termsDigest: digestOf(otherQuote) },
+    });
+    const refused = await f.a.receive(wire);
+    expect.soft(refused.disposition).toBe("rejected");
+    expect.soft(refused.reason).toBe("replay-conflict");
+    expect.soft(refused.outbound).toHaveLength(0);
+    expect.soft(f.a.conversation(otherConversation)).toBeUndefined();
+    expect.soft(f.a.conversation(f.conversation)).toEqual(before);
+    expect.soft(f.a.pendingApprovals()).toEqual([]);
+    expect.soft(f.a["state"].seen[message.id]).toBeUndefined();
+
+    const accept = await f.approveAccept();
+    const { agreement } = (accept.message as Message<"accept">).body;
+    expect.soft((await f.a.receive(accept.wire)).disposition).toBe("accepted");
+    expect.soft(f.a["state"].agreements[agreement]?.terms).toEqual(quote);
+    const performance = onAgreement.mock.calls.find(([, , role]) => role === "offeror");
+    expect.soft(performance?.[1].terms).toEqual(quote);
+    expect.soft(f.a["state"].recordMessages[message.id]?.direction).toBe("out");
+    expect.soft(digestOf(f.a["retainedMessageViews"].get(message.id))).toBe(digestOf(message));
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it.each([
+  "0.1",
+  "0.2",
+])("refuses acceptance when the saved terms differ from the offer (%s)", async (version) => {
+  const onAgreement = vi.fn<NonNullable<OperationHandler["onAgreement"]>>(() => ({
+    requiredOutcomes: [],
+  }));
+  const f = await fixture(quote, undefined, false, version === "0.2", true, { onAgreement });
+  try {
+    f.a["setDomain"](`_offer:${f.offer.id}`, otherQuote, f.conversation);
+    const accept = await f.approveAccept();
+    const { agreement } = (accept.message as Message<"accept">).body;
+    const result = await f.a.receive(accept.wire);
+    expect.soft(result.reason).toBe("protocol-violation");
+    expect.soft(f.a["state"].agreements[agreement]).toBeUndefined();
+    expect.soft(onAgreement.mock.calls.some(([, , role]) => role === "offeror")).toBe(false);
+    expect.soft(f.a.pendingApprovals()).toEqual([]);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("keeps the terms that went out when the caller changes its own object later", async () => {
+  const terms = { ...quote };
+  const f = await fixture(terms, undefined, false, false, true, {
+    onAgreement: () => ({ requiredOutcomes: [] }),
+  });
+  try {
+    terms.price = 900;
+    const accept = await f.approveAccept();
+    expect((await f.a.receive(accept.wire)).disposition).toBe("accepted");
+    const { agreement } = (accept.message as Message<"accept">).body;
+    expect(f.a["state"].agreements[agreement]?.terms).toEqual(quote);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it.each([
+  "0.1",
+  "0.2",
+])("keeps a received offer in its own conversation after replay expiry (%s)", async (version) => {
+  const f = await fixture(quote, undefined, false, version === "0.2", true);
+  try {
+    const key = `_offer:${f.offer.id}`;
+    const saved = f.b["state"].domain[key];
+    const before = f.b.conversation(f.conversation);
+    f.b["forgetReplay"](f.offer.id);
+    const message = f.offer.message as Message<"propose">;
+    const wire = await craftSigned(f.cast.get(offeror.name), {
+      ...message,
+      conversation: "urn:test:other-conversation",
+      body: { ...message.body, terms: otherQuote, termsDigest: digestOf(otherQuote) },
+    });
+    const refused = await f.b.receive(wire);
+    expect.soft(refused.reason).toBe("replay-conflict");
+    expect.soft(f.b["state"].domain[key]).toEqual(saved);
+    expect.soft(f.b.conversation(f.conversation)).toEqual(before);
+    expect.soft(f.b.pendingApprovals()).toHaveLength(1);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
+it("reserves an outbound identifier kept only in the record even without an inbound conversation", async () => {
+  const f = await fixture(quote);
+  try {
+    expect(await f.a.receive(f.offer.wire)).toMatchObject({ reason: "wrong-audience" });
+    const accept = await f.approveAccept();
+    const id = f.offer.id;
+    const before = f.a.conversation(f.conversation);
+    const record = f.a["state"].recordMessages[id];
+    delete f.a["state"].outbox[id];
+    const wire = await craftSigned(f.cast.get(offeree.name), {
+      ...accept.message,
+      id,
+      conversation: "urn:test:other-conversation",
+    });
+    const refused = await f.a.receive(wire);
+    expect.soft(refused.reason).toBe("replay-conflict");
+    expect.soft(refused.outbound).toHaveLength(0);
+    expect.soft(f.a["state"].seen[id]).toBeUndefined();
+    expect.soft(f.a["state"].recordMessages[id]).toEqual(record);
+    expect.soft(f.a.conversation(f.conversation)).toEqual(before);
+  } finally {
+    f.a.close();
+    f.b.close();
+  }
+});
+
 it.each([
   false,
   true,
