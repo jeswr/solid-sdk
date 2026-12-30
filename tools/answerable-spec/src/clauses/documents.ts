@@ -41,7 +41,7 @@ export const clauseDocuments: readonly ClauseDocument[] = [
   layer("16-trust-framework", "trust", "0.5"),
   layer("16b-reliance", "reliance", "0.5"),
   layer("17-usage-control", "usage-control", "0.5"),
-  { ...layer("18-commitments", "commitments", "0.6"), pending: true },
+  layer("18-commitments", "commitments", "0.6"),
   layer("19-accountability", "accountability", "0.6"),
   draft("20-baseline", "0.5"),
   draft("21-trust-roots", "0.1"),
