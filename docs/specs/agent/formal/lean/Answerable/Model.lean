@@ -329,8 +329,8 @@ structure Rules where
   /-- CORE-E-7: under one approval the delivery comes after the acceptance, and lapses when the offer or
   the agreement ends. -/
   pairOrder : Bool := true
-  /-- No two different requests have the same identifier. CORE-M-2 only gives a message an identifier that
-  is unique for its sender. -/
+  /-- Each ask needs an unused ID. A second ask with the identical request is rejected too. CORE-M-2 only
+  gives a message an identifier that is unique for its sender. -/
   newRequest : Bool := true
   /-- RL-8, CORE-OUT-15: a request only lists statements that arrived. -/
   showArrived : Bool := true
@@ -412,7 +412,8 @@ def proposed (M : Run D) (r : Nat) (a : Action) : Bool :=
     | _ => false
 
 /-- An unexpired in-force answer whose stated time is no earlier than any proposal with this decision
-identifier, and no later than now. -/
+identifier, and no later than now. It also requires a recorded proposal of this action under this decision
+ID. -/
 def freshStatus (M : Run D) (m : Mandate) (r : Nat) (a : Action) (now : Time) : Bool :=
   proposed M r a && M.any fun e => match e.ev with
     | .status m' _ (.inForce i made exp) =>
@@ -678,8 +679,8 @@ def KeysAreParties : Prop := ∀ h t n k s, Occurs run h ⟨t, .verify n k s⟩ 
     ∀ t' q s', (⟨t', .sign q k s'⟩ : Entry D) ∈ h → q = n
 
 /-- ASM-10 and ASM-11, the device. Each approval signed by its named approver has a prior ask and a
-subsequent display of the same request before signing. The signature names the request ID and binds its
-digests and unvouched list. -/
+subsequent display of the same request before signing. The signature binds the digest list carried by the
+ask, the request ID, and the request's unvouched list. -/
 def DevicesHonest : Prop := ∀ h t p k ap, Occurs run h ⟨t, .sign p k (.approval ap)⟩ →
   ap.approver = p → ∃ g t₁ t₂ r, Occurs h g ⟨t₂, .display p r⟩ ∧
     (⟨t₁, .ask p r ap.covers⟩ : Entry D) ∈ g ∧ r.id = ap.request ∧ ap.relies = r.unvouched

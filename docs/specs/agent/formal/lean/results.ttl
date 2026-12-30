@@ -5,9 +5,10 @@
 # README.md what may be said on the strength of these results.
 #
 # CI checks theorem names, recognized premise and switch names, and the count of other hypotheses for
-# directly proved rows. Applied rows must match the general row's target, status and `ofStatement` text,
-# and their listed switches must be enabled in `rulesOf`. No program checks the words. A sentence of a guarantee that has no entry
-# for a configuration has no result there.
+# directly proved rows. Applied rows must match the general row's target, status and `ofStatement` text.
+# For an applied row, CI checks that the switches of the general row that it refers to are enabled in the
+# selected configuration. No program checks the words. A sentence of a guarantee that has no entry for a
+# configuration has no result there.
 @prefix ans: <https://answerableagents.org/ns#> .
 @prefix guarantee: <https://answerableagents.org/ns/guarantee/> .
 @prefix premise: <https://answerableagents.org/ns/premise/> .
@@ -80,7 +81,7 @@ proof:G-4 a ans:ProofResult ;
     ans:resultFor guarantee:G-4 ;
     ans:ofStatement "The first two sentences" ;
     ans:proofStatus status:proved ;
-    ans:shows "For each release the gate marks as approved, the mandate named in its basis has a matching grant that names the approver. The trace contains, in this order, a gate ask to that approver, a display to them of the same request value, and their signature. The approval carries the identifier, the digests and the list of unvouched claims of that request, and no ask of another request has its identifier. The released action is in its list. The request lists this action alone, or lists an acceptance followed by an action marked as delivery for the same offer ID. For a paired delivery, a gated acceptance for that ID went out earlier under the same approval, and no earlier `offerEnded` event names that ID. The approval has not expired, and was not used for the same action before" ;
+    ans:shows "For each release the gate marks as approved, the mandate named in its basis has a matching grant that names the approver. The trace contains, in this order, a gate ask to that approver, a display to them of the same request value, and their signature. The approval carries the identifier, the digests and the list of unvouched claims of that request, and no ask of another request has its identifier. The released action is in its list. The request lists this action alone, or lists an acceptance followed by an action marked as delivery for the same offer ID. For a paired delivery, a gated acceptance for that ID went out earlier under the same approval, and no earlier `offerEnded` event names that ID. The approval has not expired, and the gate had not previously released the same action under that approval" ;
     ans:theorem "Answerable.g4_exact_approval" ;
     ans:satisfiedBy "Answerable.G4Needs.not_vacuous" ;
     ans:underPremise premise:follows, premise:StateKept, premise:ClockTrue, premise:DevicesHonest, premise:Unforgeable, premise:DigestExact, premise:KeysAreParties ;
