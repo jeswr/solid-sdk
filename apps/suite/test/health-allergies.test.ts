@@ -111,6 +111,8 @@ it("validates allergy addresses and works with optional details", async () => {
   expect(allergyText(sample, true)).toContain("Original");
   const doc = emptyHealthDocument();
   const url = `${root}records/allergy-record.ttl`;
+  expect(allergyIn(`${root}workouts/route.gpx`, doc)).toBeUndefined();
+  expect(allergyText({ ...sample, kind: "none" })).toBe("No known allergies · stated 2024-02-29");
   expect(allergyIn(url, doc)).toBeUndefined();
   const entity = new HealthAllergy.Wrapper(`${url}#it`, doc, DataFactory).mark();
   expect(allergyIn(url, doc)).toBeUndefined();
