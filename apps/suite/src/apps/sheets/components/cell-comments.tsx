@@ -169,6 +169,7 @@ export function CellComments({
   );
   const [composer, setComposer] = useState<{
     kind: "add" | "reply" | "edit";
+    grid?: SheetEngine | null;
     anchor?: CellAnchor;
     draft?: DraftAnchor | undefined;
     entry?: CellComment;
@@ -182,8 +183,10 @@ export function CellComments({
   // biome-ignore lint/correctness/useExhaustiveDependencies: each identity change starts a new asynchronous lifetime
   const lifetime = useMemo(
     () => ({ active: false, locked: false, revision: 0, initialLoadSettled: false, loaded: false }),
-    [store, webId, local, engine],
+    [store, webId, local],
   );
+  const grid = useRef(engine);
+  grid.current = engine;
   const currentLifetime = useRef(lifetime);
   currentLifetime.current = lifetime;
   const isCurrent = () => lifetime.active && currentLifetime.current === lifetime;
@@ -253,17 +256,25 @@ export function CellComments({
       }
     }
   };
-  // Store identity fences account/navigation changes; controls refresh on demand too.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: refresh belongs to this store's lifetime
+  const refreshNow = useRef(refresh);
+  refreshNow.current = refresh;
+  // Drafts and in-flight submissions belong to the workbook and the account.
+  // A new grid for the same workbook only needs fresh permissions and anchors.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new store lifetime clears private text
   useEffect(() => {
-    lifetime.active = true;
-    setThreads([]);
     setComposer(undefined);
     setText("");
     unsent.current.clear();
     setError(undefined);
     setSent(false);
     setBusy(false);
+  }, [lifetime]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each grid fetches and places its own anchors
+  useEffect(() => {
+    lifetime.active = true;
+    lifetime.initialLoadSettled = false;
+    lifetime.loaded = false;
+    setThreads([]);
     setPermissions({ append: false, write: false });
     const load = () => {
       void refresh(lifetime.loaded ? "keep" : "reset");
@@ -293,7 +304,7 @@ export function CellComments({
       clearInterval(timer);
       window.removeEventListener("focus", load);
     };
-  }, [lifetime]);
+  }, [lifetime, engine]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: event handlers belong to this engine/store lifetime
   useEffect(() => {
     setSelection(engine?.selectedCell?.());
@@ -351,7 +362,9 @@ export function CellComments({
       ...(selection
         ? {
             anchor: { ...selection },
-            ...(kind === "add" ? { draft: engine?.trackCommentDraft?.(selection) } : {}),
+            ...(kind === "add"
+              ? { grid: engine, draft: engine?.trackCommentDraft?.(selection) }
+              : {}),
           }
         : {}),
     });
@@ -390,7 +403,7 @@ export function CellComments({
         setSent(markSent);
       }
       setError(undefined);
-      await refresh();
+      await refreshNow.current();
     } catch (cause) {
       if (isCurrent())
         setError(cause instanceof Error ? cause.message : "Couldn't save this comment.");
@@ -410,9 +423,10 @@ export function CellComments({
   ).length;
   const sheets = snapshot.sheets as Record<string, { name: string }> | undefined;
   const composerAnchor = composer?.draft?.current() ?? composer?.anchor;
+  const differentGrid = composer?.kind === "add" && composer.grid !== engine;
   const draftDeleted =
     composer?.kind === "add" &&
-    (composerAnchor?.deleted || !sheets?.[composerAnchor?.sheetId as string]);
+    (differentGrid || composerAnchor?.deleted || !sheets?.[composerAnchor?.sheetId as string]);
   const composerReason =
     loadReason ??
     (composer?.kind === "edit"
@@ -497,7 +511,7 @@ export function CellComments({
                             new Date(),
                             engine?.commentRevision?.(),
                           );
-                          if (isCurrent()) {
+                          if (isCurrent() && engine === grid.current) {
                             if (composer.draft) composer.draft.commit(created.url);
                             else
                               engine?.registerCommentAnchors?.(
@@ -527,7 +541,13 @@ export function CellComments({
                   onChange={(event) => setText(event.target.value)}
                 />
               </label>
-              {draftDeleted && <p role="alert">Cell deleted</p>}
+              {draftDeleted && (
+                <p role="alert">
+                  {differentGrid
+                    ? "Choose a cell, then select Comment to move this draft."
+                    : "Cell deleted"}
+                </p>
+              )}
               <Button
                 type="submit"
                 disabled={busy || !!composerReason || !text.trim() || !!draftDeleted}

@@ -346,6 +346,17 @@ export function ChartWorkspace({
         </p>
       )}
       <div className="sht-chart-layout">
+        {draft && readOnly && (
+          <div className="sht-chart-editor grid gap-2">
+            <p role="status">
+              Your chart changes weren't applied. You can copy the title and range.
+            </p>
+            <label htmlFor={`${id}-draft-title`}>Draft title</label>
+            <input id={`${id}-draft-title`} readOnly value={draft.title} />
+            <label htmlFor={`${id}-draft-range`}>Draft data range</label>
+            <input id={`${id}-draft-range`} readOnly value={draft.range ?? ""} />
+          </div>
+        )}
         {count === 0 && !draft && (
           <div className="sht-panel-empty">
             <BarChart3 aria-hidden="true" />

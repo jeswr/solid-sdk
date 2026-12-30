@@ -682,6 +682,60 @@ it("keeps a half-written comment when Comment is pressed again, for the cell now
   await waitFor(async () => expect((await store.list())[0]?.root.text).toBe("Check this bill"));
   expect((await store.list())[0]?.root.anchor?.cell).toBe("C5");
 });
+
+it("keeps a reply and a new comment separate while the shared grid changes", async () => {
+  await seed();
+  const view = await mount();
+  fireEvent.click(button(/^Comments/));
+  fireEvent.click(button("Reply"));
+  const box = () => screen.getByRole("textbox") as HTMLTextAreaElement;
+  fireEvent.change(box(), { target: { value: "Reply for this thread" } });
+  fireEvent.click(button("Comment"));
+  fireEvent.change(box(), { target: { value: "Still choosing a cell" } });
+  view.rerender(<CellComments store={store} engine={null} webId={webId} local />);
+  expect(box().value).toBe("Still choosing a cell");
+  const other = { ...engine };
+  view.rerender(<CellComments store={store} engine={other} webId={webId} local />);
+  await waitFor(() => expect(isDisabled(button("Comment"))).toBe(false));
+  expect(box().value).toBe("Still choosing a cell");
+  expect(isDisabled(button("Send"))).toBe(true);
+  expect(screen.getByRole("alert").textContent).toContain("Choose a cell");
+  fireEvent.click(button("Continue reply"));
+  expect(box().value).toBe("Reply for this thread");
+  view.rerender(<CellComments store={store} engine={engine} webId={webId} local />);
+  await waitFor(() => expect(isDisabled(button("Send"))).toBe(false));
+  expect(box().value).toBe("Reply for this thread");
+  fireEvent.click(button("Comment"));
+  expect(box().value).toBe("Still choosing a cell");
+  expect(isDisabled(button("Send"))).toBe(false);
+  expect((await store.list())[0]?.replies).toEqual([]);
+});
+
+it("finishes a comment once when its reply arrives on a replacement grid", async () => {
+  const view = await mount();
+  const publish = store.create.bind(store);
+  const gate = Promise.withResolvers<void>();
+  const create = vi.spyOn(store, "create").mockImplementationOnce(async (...args) => {
+    await gate.promise;
+    return publish(...args);
+  });
+  fireEvent.click(button("Comment"));
+  fireEvent.change(screen.getByRole("textbox"), { target: { value: "Already sent" } });
+  fireEvent.click(button("Send"));
+  const next = { ...engine, registerCommentAnchors: vi.fn() };
+  view.rerender(<CellComments store={store} engine={next} webId={webId} local />);
+  expect(isDisabled(button("Send"))).toBe(true);
+  await act(async () => gate.resolve());
+  await saved("Already sent");
+  expect(create).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  expect((await store.list()).map(({ root }) => root.text)).toEqual(["Already sent"]);
+  expect(next.registerCommentAnchors).toHaveBeenLastCalledWith(
+    expect.objectContaining({ [(await store.list())[0]?.root.url as string]: anchor }),
+    "snapshot",
+    expect.any(Object),
+  );
+});
 // Starting a comment used to throw away a reply that was half written.
 it("keeps each half-written form while another one is open", async () => {
   await seed();

@@ -690,6 +690,39 @@ it("keeps a chart draft open when its title was changed elsewhere", async () => 
   await ui.unmount();
 });
 
+it("keeps a draft title and range available to copy beside the latest read-only chart", async () => {
+  const initial = withCharts(source(), [spec]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "Draft title");
+  await fill("Data range (A1)", "A1:B2");
+  const latest = withCharts(source(), [{ ...spec, title: "Revised title" }]);
+  const reader = fixture(latest);
+  await ui.render(h(ChartWorkspace, { engine: reader.engine, snapshot: latest, readOnly: true }));
+  expect(document.querySelector("svg title")?.textContent).toBe("Revised title");
+  expect(field("Draft title").value).toBe("Draft title");
+  expect(field("Draft data range").value).toBe("A1:B2");
+  expect(field("Draft title").hasAttribute("readonly")).toBe(true);
+  expect(field("Draft data range").hasAttribute("readonly")).toBe(true);
+  await reader.changed(withCharts(source(), []));
+  expect(field("Draft title").value).toBe("Draft title");
+  expect(document.querySelector('[aria-label="Chart editor"]')).toBeNull();
+  expect(reader.engine.setCharts).not.toHaveBeenCalled();
+  await ui.unmount();
+});
+
+it("keeps a chart title available when the original range has gone", async () => {
+  const initial = withCharts(source(), [{ ...spec, range: null }]);
+  const f = fixture(initial);
+  const ui = await mount(h(ChartWorkspace, { engine: f.engine, snapshot: initial }));
+  await click(button("Edit chart"));
+  await fill("Chart title", "Kept title");
+  await ui.render(h(ChartWorkspace, { engine: f.engine, snapshot: initial, readOnly: true }));
+  expect(field("Draft title").value).toBe("Kept title");
+  expect(field("Draft data range").value).toBe("");
+  await ui.unmount();
+});
 it("keeps the draft available when another tab removes the chart", async () => {
   const initial = withCharts(source(), [spec]);
   const f = fixture(initial);
