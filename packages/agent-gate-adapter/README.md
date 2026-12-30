@@ -277,11 +277,14 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
   proposal's outcome.
 - A send with an uncertain result is `unresolved` and is not repeated. The engine sends the
   same signed bytes again in two cases only: the process stopped in the middle of the send,
-  or the protocol asks for the repeat (an acceptance without its final answer, and that
-  answer when the acceptance comes again). The receiving agent drops a second copy.
+  or the protocol asks for the repeat (an acceptance without its final answer, until its
+  agreement ends by its own terms, and that answer when the acceptance comes again). The
+  receiving agent drops a second copy. A JSON-RPC error in place of a result is an uncertain send.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
   verified record shows what became of a message, for example after the record was pruned.
-  An outcome that was read from them before stays as it is.
+  An outcome that was read from them before stays as it is. `unknown` with `interrupted` means
+  that an answer to a question is on record and the process stopped before the adapter could
+  save which message it was for.
 
 The engine saves these messages with its own state, so they survive a restart. At start-up
 the adapter first ties them to their proposals and then goes on with them. A proposal that

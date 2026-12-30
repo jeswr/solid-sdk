@@ -136,9 +136,9 @@ export function peerCarriage(
     return reply;
   }
 
-  async function discover(token: ChannelToken) {
-    if (discovered) return;
+  async function discover(token: ChannelToken, runtime: AgentRuntime) {
     for (const method of ["server/discover", "tools/list"] as const) {
+      if (runtime.principalControl().stopped) throw new Error("The principal stopped the agent");
       const frame = mcpRequest(method, method, path, token, endpoint.href);
       const body = envelopeJson((await request(frame, method)).body);
       if (method === "server/discover") readMcpDiscovery(body);
@@ -167,7 +167,7 @@ export function peerCarriage(
       if (runtime.principalControl().stopped) notReady = "The peer's tools are not known yet.";
       else
         try {
-          await discover(route.token);
+          await discover(route.token, runtime);
         } catch (error) {
           if (!holds) throw error;
           notReady = "The peer's tools could not be read.";
@@ -191,6 +191,10 @@ export function peerCarriage(
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)
               : a2aRequest(bytes, id, path);
           const reply = await request(frame, id);
+          // An error at this level does not show that the peer's agent got the message.
+          const answer = envelopeJson(reply.body);
+          if (holds && object(answer) && answer.result === undefined)
+            throw new Error("Peer returned an error in place of a result");
           // Capture only an in-time transport reply. Runtime.receive owns the binding
           // decoder and gate checks. Peer text and credentials never cross the stdio API.
           replies.push({

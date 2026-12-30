@@ -1340,6 +1340,98 @@ it("lists an acceptance until its final answer comes, and that answer until it i
   f.b.close();
 });
 
+it("does not repeat an acceptance after its agreement has ended, and still takes the answer", async () => {
+  const f = await pair();
+  const end = new Date(f.now().getTime() + 3_600_000).toISOString();
+  const change = await f.propose({ ...quote, replaces: [f.offerDigest], end });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const io = { idempotentResend: true as const, send };
+  await f.b.transmit(transmitRequest(change), io);
+  expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "sent" });
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  f.advance(3_600_000);
+  expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "duplicate" });
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(f.b.owedCommitments()).toEqual([]);
+  expect((await f.b.recover()).outbound).not.toContainEqual(change);
+  // The late answer still counts, and until then no step is taken under the first agreement.
+  expect((await f.step(f.conversation)).outbound).toEqual([]);
+  expect(await f.b.receive(receipt.wire)).toMatchObject({ disposition: "accepted" });
+  expect(f.state(offeree, f.offerDigest)).toMatchObject({ status: "replaced" });
+  f.a.close();
+  f.b.close();
+});
+
+it("does not send an acceptance for the first time after its agreement has ended", async () => {
+  const f = await pair();
+  const end = new Date(f.now().getTime() + 3_600_000).toISOString();
+  const change = await f.propose({ ...quote, replaces: [f.offerDigest], end });
+  f.advance(3_600_000);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const io = { idempotentResend: true as const, send };
+  expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({
+    status: "refused",
+    reason: "no-agreement",
+  });
+  expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  f.b.close();
+});
+
+it("does not offer an answer again at start-up when it was already sent", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const engine = f.a as unknown as { setDomain(key: string, value: unknown): void };
+  engine.setDomain("_startupPerformance", [receipt.id]);
+  expect((await f.a.recover()).outbound).toContainEqual(receipt);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  await f.a.transmit(transmitRequest(receipt), { send });
+  engine.setDomain("_startupPerformance", [receipt.id]);
+  expect((await f.a.recover()).outbound).not.toContainEqual(receipt);
+  f.a.close();
+  f.b.close();
+});
+
+it("reports a repeat as a duplicate when the final answer comes first", async () => {
+  const f = await pair();
+  const change = await f.change();
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const io = { idempotentResend: true as const, send };
+  await f.b.transmit(transmitRequest(change), io);
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  const refusing = { ...io, sendRefusal: "the peer has no endpoint" };
+  const repeat = f.b.transmit(transmitRequest(change), refusing);
+  // The answer gets its turn after the repeat is chosen and before it is checked for its send.
+  const answered = f.b.receive(receipt.wire);
+  expect(await repeat).toMatchObject({ status: "duplicate" });
+  await answered;
+  expect(send).toHaveBeenCalledTimes(1);
+  f.a.close();
+  f.b.close();
+});
+
+it("ends a step that a stop of the process cut off, once it has expired", async () => {
+  const f = await pair();
+  const cut = required((await f.step(f.conversation)).outbound[0]);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async () => {
+    f.b.close();
+    return { status: "uncertain" };
+  });
+  await f.b.transmit(transmitRequest(cut), { send });
+  const b = await f.open(offeree);
+  f.advance(Date.parse(cut.message.expiresAt) - f.now().getTime());
+  expect(await b.transmit(transmitRequest(cut), { send })).toMatchObject({
+    status: "refused",
+    reason: "expired",
+  });
+  expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  b.close();
+});
+
 it("does not repeat an uncertain step, and repeats one that a stop of the process cut off", async () => {
   const f = await pair();
   const lost = required((await f.step(f.conversation)).outbound[0]);

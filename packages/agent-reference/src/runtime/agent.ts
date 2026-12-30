@@ -15987,6 +15987,9 @@ export class AgentRuntime {
           for (const id of startup) {
             const entry = this.state.outbox[id];
             if (!entry || entry.handedOff) continue;
+            // An acceptance goes again until it has its answer. Anything else went out once.
+            if (entry.kind !== "accept" && this.state.transmissions[id]?.status === "sent")
+              continue;
             const out = this.outboundFromEntry(entry);
             if (!this.handOffRefusal(entry, out.message)) outbound.push(out);
           }
@@ -16500,6 +16503,11 @@ export class AgentRuntime {
     });
   }
 
+  /** The message that this admitted message answers, if the engine still knows it. */
+  answeredMessage(inbound: Iri): Iri | undefined {
+    return this.retainedMessageViews.get(inbound)?.inReplyTo;
+  }
+
   /**
    * Try to release these messages of {@link agreementMessages}, and no others. While the
    * principal has stopped the agent, only expired messages are ended.
@@ -16604,6 +16612,7 @@ export class AgentRuntime {
     const { message } = this.outboundFromEntry(entry);
     let approvalCurrent: (() => boolean) | undefined;
     const ended = await this.exclusive(async (): Promise<TransmitResult | undefined> => {
+      if (!provisional && !this.repeatedCommitment(message)) return { status: "duplicate" };
       if (this.inFlight.has(req.messageId))
         return { status: "uncertain", detail: "a request for this message is still pending" };
       const refusal: [TransmissionRefusal, string] | undefined =
@@ -16875,7 +16884,9 @@ export class AgentRuntime {
   private async transmitStart(req: TransmitRequest, io: TransmissionIo): Promise<TransmitStep> {
     const queued = this.state.outbox[req.messageId];
     if (
-      (this.stopped || io.notReady !== undefined) &&
+      (this.stopped ||
+        io.notReady !== undefined ||
+        (!io.lookup && this.state.transmissions[req.messageId])) &&
       queued &&
       this.state.domain[`_agreementDue:${req.messageId}`]
     ) {
@@ -21903,6 +21914,8 @@ export class AgentRuntime {
     return (
       agreement?.acceptance === message.id &&
       this.agreementLive(agreement.id, message.conversation) &&
+      // A pending agreement holds back its steps also after its own end, but nothing repeats it.
+      !this.recordedAgreements().pastEnd(agreement.id, message.conversation) &&
       conv?.agreement === agreement.id &&
       conv.peerAcknowledgedAgreement !== agreement.id &&
       this.state.recordMessages[message.id]?.digest === digestOf(message)
@@ -21927,6 +21940,8 @@ export class AgentRuntime {
     if (message.kind === "accept") {
       if (this.state.outbox[message.id]) {
         if (this.repeatedCommitment(message)) return;
+        if (this.recordedAgreements().pastEnd(message.body.agreement, message.conversation))
+          return { reason: "no-agreement", detail: "The agreement has ended by its own terms." };
         return this.agreementRefusal(
           message.body.agreement,
           message.conversation,
