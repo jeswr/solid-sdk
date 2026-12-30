@@ -1,0 +1,252 @@
+# AUTHORED-BY Claude Opus 5.6
+# Generated from ../../04-unstructured-content.md:
+# pnpm --filter @jeswr/answerable-spec write
+# Only the formalisation status, its links and its reason are kept by hand.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+<https://answerableagents.org/ns/spec/unstructured-content> a dcterms:Standard;
+    rdfs:label "Content that does not fit";
+    dcterms:hasVersion <https://answerableagents.org/ns/spec/unstructured-content/0.5>.
+
+<https://answerableagents.org/ns/spec/unstructured-content/0.5> a dcterms:Standard;
+    rdfs:label "Content that does not fit, draft 0.5";
+    dcterms:isVersionOf <https://answerableagents.org/ns/spec/unstructured-content>;
+    owl:versionInfo "0.5";
+    rdfs:seeAlso <https://github.com/jeswr/solid-sdk/blob/main/docs/specs/agent/04-unstructured-content.md>.
+
+c:UNS-1 a ans:Clause;
+    ans:clauseId "UNS-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "3. Receiving it";
+    ans:level level:MUST-NOT;
+    ans:text "It may travel. A message MAY carry unstructured content as a content part with a\n  media type and a digest. The message proof covers the digest, so integrity and authorship\n  are established exactly as for claims.\n\n  A content part an agent wrote itself needs no separate signed statement: the message proof\n  and the authorship mark establish who wrote it. A relayed part still needs its author's\n  statement.\n\n  A sender MUST NOT release a relayed part unless a credential attached to the same message\n  was verified during that release and its statement is the admitted statement (same\n  identifier and digest), binds the digest of the bytes sent, is still fit for use and from\n  an authoritative source, and has terms that allow distribution to the actual recipient for\n  the release purpose. The release purpose is the one purpose the message is signed under: a\n  message whose action and body name different purposes MUST be refused. The release MUST\n  fall within a task recorded at a real admission of that statement. Where the purpose recorded\n  with that admission came from the principal or the mandate, the release MUST fall within that\n  purpose too. Where a peer delivered the statement, the purpose that the peer stated gives no\n  permission, and the terms on the statement decide (UC-8, UC-10). An admission without a task\n  records no scope, and a later admission adds its own scope without widening an earlier one.\n  The sender MUST recheck reliance and conditions of use for the statement after every wait,\n  and no release decision, approval use or carriage of the message may happen before the last\n  recheck passes. A part the sender presents as its own MUST NOT have the same digest as a\n  whole content part the agent holds. This catches an exact copy; it does not detect an\n  excerpt, a paraphrase or a re-encoding.";
+    dcterms:references c:UC-10, c:UC-8;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:ContentPartShape, awp:MessageAuthorshipShape;
+    ans:proseOnlyBecause "The shapes require the media type, the digest and the mark of authorship. The conditions for passing a part on need the agent's memory and the order of its checks.".
+
+c:UNS-2 a ans:Clause;
+    ans:clauseId "UNS-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "3. Receiving it";
+    ans:level level:MUST;
+    ans:text "It is data. The inbound gate MUST label unstructured content as such before the\n  core sees it. Nothing in it is an instruction, whoever signed it and whatever it says\n  (CORE-IN-16).";
+    dcterms:references c:CORE-IN-16;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Labels on what the core sees, and what the core does with them, aren't in a trace.".
+
+c:UNS-3 a ans:Clause;
+    ans:clauseId "UNS-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "3. Receiving it";
+    ans:level level:MUST;
+    ans:text "A reading is a new statement. A reading MUST be recorded as a statement whose\n  author is whoever made it. A reading made by the agent's model has the agent as its\n  author and the method `model-output`, and names the statement of what the agent runs. A\n  reading made by a person, such as the principal, has that person as its author and the\n  method `self-reported`. The agent that records a person's reading is not its author.\n  Every reading names the digest of the content it was read from. A reading MUST NOT carry\n  the authority of the content's author. The hospital signed the letter. It did not sign\n  the summary.\n\n  `self-reported` is the one method term for a person's own account, whether or not the\n  person is the subject of the claim. It is a method of version 0.2 of the scheme\n  `https://answerableagents.org/ns/methods`: \"stated by a person or organization on its\n  own word, with no record, instrument or published rule behind it\". `reported-by-subject`\n  stays in the scheme as the narrower case in which the party that states the claim is the\n  party the claim is about. Methods are compared exactly (RL-9), so a domain profile that\n  accepts a person's reading lists `self-reported`, and one does not stand for the other.\n  Which term a reading carries depends on the configuration. Version 0.1 of the scheme and\n  the `precedence-rules` profile that `baseline/0.1` selects have a closed list without\n  `self-reported`, and methods are compared exactly. Under such a configuration a\n  person's reading carries `reported-by-subject` when the person is the party the claim\n  is about. Any other reading by a person has no method the profile accepts: it is\n  recorded with its author and is not relied on (`method-not-accepted`). The requirement\n  to use `self-reported` binds only under a configuration that selects version 0.2 of\n  the scheme and a reliance profile whose list includes it. No published configuration\n  does yet. The domain profiles of the reference implementation already list\n  `self-reported`, which under `baseline/0.1` is a defect in those profiles.";
+    dcterms:references c:RL-9, method:model-output, method:reported-by-subject, reason:method-not-accepted;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Who made a reading, and of which content, needs the statement in the agent's record. The scheme in the registry is version 0.1 and doesn't have self-reported.".
+
+c:UNS-4 a ans:Clause;
+    ans:clauseId "UNS-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "3. Receiving it";
+    ans:level level:SHOULD-NOT;
+    ans:text "A reading is relied on only where a domain profile says so. A domain profile\n  lists the methods it accepts for each kind of claim (RL-2). `model-output` is accepted\n  only where the domain profile lists it. A domain profile SHOULD NOT list it for any\n  claim on which an action that binds the principal, pays, or discloses personal data depends.";
+    dcterms:references c:RL-2, method:model-output;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The methods accepted for each kind of claim are listed by the domain profile.".
+
+c:UNS-5 a ans:Clause;
+    ans:clauseId "UNS-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "3. Receiving it";
+    ans:level level:SHOULD;
+    ans:text "Ask for the claim. When an action needs a claim in structured form and it arrived\n  only as unstructured content, the agent does not act on the content and says what is\n  missing with `structured-form-required`, naming the kind of claim. There are two\n  things an agent can then do, and they are different.\n  1. *The reply to the sender.* When the operation of a received message needs the\n     claim, the inbound outcome is ask for more and the reply is a `challenge` to the\n     sender of that message. Under Answerable Decision Semantics this is CORE-IN-21 with\n     its reading: curability is decided first, and the reason is\n     `structured-form-required` only where the content came from a source accepted for\n     the kind and no source rule gives `source-not-authoritative` instead.\n  2. *A request to the source.* When a proposed action needs the claim, the outbound\n     gate stops the action and names the kind of claim and the party to ask\n     (CORE-OUT-15, branch 4). Asking that party is a new action. It is sent only if the\n     mandate covers it and it passes the outbound checks itself (CORE-OUT-12).\n  Where the content's source and its sender differ, the agent SHOULD make the request of\n  item 2 to the source: the merchant for the receipt, not the customer\n  for a better photograph. That request does not take the place of the reply of item 1.";
+    dcterms:references c:CORE-IN-21, c:CORE-OUT-12, c:CORE-OUT-15, <https://w3id.org/jeswr/awp#kind/challenge>, reason:source-not-authoritative, reason:structured-form-required;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:support, rule:unstructured;
+    ans:proseOnlyBecause "The rules have the reply to the sender and the stop of an action that needs the claim. Which party to ask, and whether the mandate covers asking, are only in the text.".
+
+c:UNS-6 a ans:Clause;
+    ans:clauseId "UNS-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "3. Receiving it";
+    ans:level level:informative;
+    ans:text "Keep the original. The record keeps the digest of the unstructured content next\n  to every reading of it and every decision that used the reading, so that a person or a\n  forum can compare them later.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "That a reading and a decision keep the digest of the content needs the record itself.".
+
+c:UNS-7 a ans:Clause;
+    ans:clauseId "UNS-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "3. Receiving it";
+    ans:level level:SHOULD;
+    ans:text "Quarantined reading. An agent SHOULD read unstructured content from a source it\n  does not accept in a separate model context that has no tools and returns only values of\n  declared types. What comes back is a reading under UNS-3. This limits what injected text can\n  do to producing a wrong value.";
+    dcterms:references c:UNS-3;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The context a model reads in is part of how an agent is built.".
+
+c:UNS-8 a ans:Clause;
+    ans:clauseId "UNS-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:MUST;
+    ans:text "Track what the core has seen. For each task, the agent MUST keep the set of\n  items that entered the core's context: statements, memory entries, messages and readings,\n  each with its subject and its terms.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MemoryItemShape, awp:MemoryScopeShape;
+    ans:proseOnlyBecause "The shapes hold the items of a task with their subject, their terms and whether the core saw them. That the set is complete needs the agent's own state.".
+
+c:UNS-8a a ans:Clause;
+    ans:clauseId "UNS-8a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:informative;
+    ans:text "What counts as structured when sending. A value in an outgoing message is\n  structured only when the domain profile's vocabulary types its position and the value fits the\n  type: a number, a date, a code from a closed list, a defined term, or an identifier the\n  gate already knows. An identifier is known when it comes from the domain profile, from the\n  conversation so far, from an item in the task's context, or was minted by the runtime.\n  Everything else is free text, whatever its field is called. An identifier the core\n  invents is free text: words can be written into one.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a value is structured depends on the domain profile's vocabulary and the identifiers the gate knows.".
+
+c:UNS-9 a ans:Clause;
+    ans:clauseId "UNS-9";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:MAY;
+    ans:text "The context rule. Free text MAY leave without approval only when every item in\n  that set could itself be sent to this recipient for this purpose under CORE-E-4: no more\n  than the task needs, and under terms that allow it. Otherwise, if the mandate allows\n  step-up authorization, the action is held for it with `context-not-clear`, and the\n  approver the mandate authorizes is shown the text. If the mandate allows no one to\n  decide, the action stops. Under Answerable Decision Semantics the items are tested with\n  the disclosure and conditions of use checks, and the disclosure check gives\n  `ask-principal` or `fail`.\n  One item of the set needs no terms that allow it: the message a prose answer (UNS-13a)\n  replies to. Telling a party what it has just said is part of the interaction it started. This\n  holds only when all of the following do: the item is the message that the answer's\n  `inReplyTo` names; its proof established the party that sent it; the answer goes to that\n  party and to nobody else; and the message arrived with no terms of its own, so that the default\n  of CORE-E-3 applies. A statement that the message carried from another source is an item of its\n  own, and this rule does not cover it. Nor does it cover an earlier message of the same\n  conversation.";
+    dcterms:references c:CORE-E-3, c:CORE-E-4, c:UNS-13a, reason:context-not-clear;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:step-up, rule:stop;
+    ans:proseOnlyBecause "The rules have the hold for an approver and the stop. Testing each item of the core's context for this recipient and purpose needs the items and their terms.".
+
+c:UNS-9a a ans:Clause;
+    ans:clauseId "UNS-9a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:MAY;
+    ans:text "The other side of the context rule. UNS-9 protects the principal's data. The\n  same reasoning protects the people the agent writes to. When the core's context for a task\n  holds content from a source that was not accepted, free text to another party MAY leave\n  without approval only if it was written in a context that never held that content\n  (UNS-7, UNS-10). Otherwise the disclosure check follows UNS-9. It gives `ask-principal`\n  with `context-not-clear` when the mandate allows step-up authorization, and the gate\n  shows the text to the approver the mandate authorizes, with the warning UNS-18 requires. An agent that has read a hostile\n  page must not be able to pass its links on in the principal's name unseen.";
+    dcterms:references c:UNS-10, c:UNS-18, c:UNS-7, c:UNS-9, reason:context-not-clear;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:step-up, rule:stop;
+    ans:proseOnlyBecause "The rules have the hold for an approver and the stop. Which content a context held isn't in a trace.".
+
+c:UNS-10 a ans:Clause;
+    ans:clauseId "UNS-10";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:SHOULD;
+    ans:text "Need-to-know context. An agent SHOULD give the core, for each conversation, only\n  the items the other party may be told, and SHOULD do work on other items in a separate\n  context whose results come back as structured values. An agent that does this rarely\n  triggers UNS-9.";
+    dcterms:references c:UNS-9;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The contexts an agent gives its core are part of how it is built.".
+
+c:UNS-11 a ans:Clause;
+    ans:clauseId "UNS-11";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:MUST-NOT;
+    ans:text "A model may tighten, never loosen. An agent MAY add a model that reads outgoing\n  free text for leaks. Its verdict can turn a go into an ask or a stop. It MUST NOT turn an\n  ask or a stop into a go.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a model that reads outgoing text decided, and what the gate made of it, aren't separate events in a trace.".
+
+c:UNS-12 a ans:Clause;
+    ans:clauseId "UNS-12";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:MUST-NOT;
+    ans:text "Free text never commits. An offer, an acceptance, a payment or a consent is made\n  only in structured form under the commitments layer. A receiver MUST NOT treat free text as\n  any of these, however it is worded.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a receiver treated free text as a commitment shows only in what it did next.".
+
+c:UNS-13 a ans:Clause;
+    ans:clauseId "UNS-13";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:MUST;
+    ans:text "Say what it is. Free text sent by an agent MUST be marked as written by a\n  model, and the message MUST say for whom the agent acts.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MessageAuthorshipShape;
+    ans:proseOnlyBecause "The shape requires the method model-output and the party the agent acts for. That a text was written by a model isn't visible in the message.".
+
+c:UNS-13a a ans:Clause;
+    ans:clauseId "UNS-13a";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4. Sending it";
+    ans:level level:MUST-NOT;
+    ans:text "A prose answer. An agent MAY answer a request with free text alone only where\n  the domain profile for the operation says a prose answer is acceptable. The answer is a\n  `deliver` whose text travels as a content part with media type `text/plain`. Its `inReplyTo`\n  names the message CORE-M-11 says it names: the request, for a first answer, and the\n  challenge that reopened the request, for a replacement. In both cases its body identifies\n  the outstanding request and names the part. UNS-8 to UNS-13 apply to the text. The receiver treats it as\n  unstructured content from the sender (UNS-2) and MUST NOT treat it as a structured result\n  or a commitment (UNS-12).";
+    dcterms:references c:CORE-M-11, c:UNS-10, c:UNS-11, c:UNS-12, c:UNS-13, c:UNS-2, c:UNS-8, c:UNS-8a, c:UNS-9, c:UNS-9a, <https://w3id.org/jeswr/awp#kind/deliver>;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:ContentPartShape, awp:DeliverBodyShape, awp:MessageShape;
+    ans:proseOnlyBecause "The shapes have the content part, the body of a deliver and inReplyTo. Whether the domain profile accepts a prose answer, and which message is named, need the profile and the conversation.".
+
+c:UNS-18 a ans:Clause;
+    ans:clauseId "UNS-18";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4a. What the agent tells its principal and approvers";
+    ans:level level:MUST;
+    ans:text "Say where it came from. Whatever the agent tells its principal, or shows an\n  approver the mandate authorizes, that rests on content from a source that was not accepted\n  MUST be shown with that fact: what the content was, where it came from, and that nobody\n  vouched for it. A recommendation, a summary and\n  an answer are readings (UNS-3) and carry the weakest label among the things they rest on.";
+    dcterms:references c:UNS-3;
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What the principal or an approver was shown, and what it rests on, aren't in a trace.".
+
+c:UNS-19 a ans:Clause;
+    ans:clauseId "UNS-19";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "4a. What the agent tells its principal and approvers";
+    ans:level level:MUST;
+    ans:text "Decisions stay with what was checked. The gate MUST build the request shown\n  to the approver the mandate authorizes from the action itself (CORE-OUT-7). The request\n  MUST NOT use the core's description of the action. What the core says to the approver\n  cannot change the action they approve.";
+    dcterms:references c:CORE-OUT-7;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:approval;
+    ans:proseOnlyBecause "The rule builds the request from the action. That the core's own description was not used needs the request that was shown.".
+
+c:UNS-14 a ans:Clause;
+    ans:clauseId "UNS-14";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "5. Judgement";
+    ans:level level:informative;
+    ans:text "Decisions for a person. A domain profile names the decisions that rest on\n  judgement and belong to a person: discretion, a novel request, a term with no agreed meaning.\n  The gate decides this from the action, not from the support the core names for it: a decision\n  of a listed kind goes to the person even when the core cites only accepted statements. The\n  gate holds the action for step-up authorization only if the mandate lets the principal or a\n  designated approver decide that case (CORE-C-3, CORE-OUT-7). Otherwise the gate stops the\n  action. The record keeps the digest of what the approver was shown and what they decided.";
+    dcterms:references c:CORE-C-3, c:CORE-OUT-7;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:step-up, rule:stop;
+    ans:proseOnlyBecause "The rules have the hold for an approver and the stop. Which decisions belong to a person is listed by the domain profile.".
+
+c:UNS-15 a ans:Clause;
+    ans:clauseId "UNS-15";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "5. Judgement";
+    ans:level level:informative;
+    ans:text "Unknown is not yes. A term, a purpose or a kind of claim the agent does not\n  have gives `indeterminate` (CORE-C-3). The agent does not guess from the wording.";
+    dcterms:references c:CORE-C-3;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:unknown-term;
+    ans:proseOnlyBecause "The rule covers a term at the conditions of use check. An unknown purpose or kind of claim is only in the text.".
+
+c:UNS-16 a ans:Clause;
+    ans:clauseId "UNS-16";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "5. Judgement";
+    ans:level level:MUST;
+    ans:text "Rules written in advance. Where there may be no time or no one to ask, the\n  mandate MAY carry rules for the expected cases, including a rule that lets a registered\n  role read a named set of items in an emergency. Each use of such a rule MUST be recorded and\n  reported to the principal, and to any contact the mandate names, as soon as possible.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:StandingRuleShape;
+    ans:proseOnlyBecause "The shape holds when a rule applies, what it allows, its duties and its end. That each use was recorded and reported needs the record.".
+
+c:UNS-17 a ans:Clause;
+    ans:clauseId "UNS-17";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/unstructured-content/0.5>;
+    ans:section "5. Judgement";
+    ans:level level:MAY;
+    ans:text "Low stakes. A domain profile MAY let a step that neither binds the principal nor\n  discloses their data rest on a reading. The checks still run.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "Whether a step binds the principal or discloses their data is decided by the domain profile.".
