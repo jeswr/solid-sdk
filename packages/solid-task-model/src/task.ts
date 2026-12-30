@@ -28,6 +28,7 @@ import {
   unparseableHttpIri,
 } from "./task-policy.js";
 import type { TaskData, TaskPriority, TaskState } from "./task-types.js";
+import type { Tracker, WorkflowDef } from "./tracker.js";
 import { dc, dct, PREFIXES, rdf, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
 
 export { isHttpIri } from "./iri.js";
@@ -56,6 +57,32 @@ const descriptions = [wf("description"), dct("description")];
 
 /** Generated typed accessors plus the public lifecycle and dual-description policies. */
 export class Task extends RestoredTask {
+  private workflow?: WorkflowDef;
+
+  /** Use the linked tracker's state classes without copying its graph into the issue. */
+  useTracker(tracker: Tracker): this {
+    if (this.project !== tracker.id) throw new TypeError("This task belongs to another tracker.");
+    this.workflow = tracker.workflow;
+    return this;
+  }
+
+  private get currentStatus() {
+    return this.workflow?.statuses.find(({ iri }) => iri && this.types.has(iri));
+  }
+  get status(): string | undefined {
+    return this.currentStatus?.slug;
+  }
+  set status(value: string) {
+    const current = this.currentStatus;
+    if (current?.slug === value) return;
+    const next = this.workflow?.statuses.find(({ slug }) => slug === value);
+    if (!next?.iri || (current && !this.workflow?.transitions[current.slug]?.includes(value)))
+      throw new TypeError("This transition is not allowed.");
+    if (current?.iri) this.types.delete(current.iri);
+    this.types.add(next.iri);
+    this.stamp(next.terminal ? "closed" : "open");
+  }
+
   /** Only exact wf:tracker links identify members. Never treat a message as a task. */
   static issueSubjects(dataset: DatasetCore, tracker: string): string[] {
     const { namedNode } = DataFactory;
@@ -143,12 +170,29 @@ export class Task extends RestoredTask {
 
   // SHACL cannot express type-set exclusivity or the close/reopen timestamp side effect.
   get state(): TaskState {
+    const status = this.currentStatus;
+    if (status) return status.terminal ? "closed" : "open";
     return this.types.has(WF_CLOSED) ? "closed" : "open";
   }
   set state(value: TaskState) {
+    const current = this.currentStatus;
+    if (current) {
+      if (this.state === value) return;
+      const next = this.workflow?.statuses.find(
+        ({ slug, terminal }) =>
+          terminal === (value === "closed") &&
+          this.workflow?.transitions[current.slug]?.includes(slug),
+      );
+      if (!next) throw new TypeError("This transition is not allowed.");
+      this.status = next.slug;
+      return;
+    }
     this.mark();
     this.types.add(value === "closed" ? WF_CLOSED : WF_OPEN);
     this.types.delete(value === "closed" ? WF_OPEN : WF_CLOSED);
+    this.stamp(value);
+  }
+  private stamp(value: TaskState) {
     // Stamp only when nothing is stored. A completion time this model cannot read (an
     // `xsd:date` written by another client, a malformed literal) is kept, not replaced.
     if (value === "closed") {

@@ -1,0 +1,212 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+import { parseRdf } from "@jeswr/fetch-rdf";
+import { DataFactory, Store } from "n3";
+import { expect, it } from "vitest";
+import { storeToTurtle, Task } from "./task.js";
+import { buildTracker, canTransition, parseTracker, Tracker, trackerSubject } from "./tracker.js";
+import { dc, dct, rdfs, WF_CLOSED, WF_OPEN, wf } from "./vocab.js";
+
+const url = "https://pod.example/alice/Planning/index.ttl";
+const state = new URL("state.ttl", url).href;
+const root = trackerSubject(url);
+const foaf = "http://xmlns.com/foaf/0.1/";
+const read = async (ttl: string) => {
+  const dataset = await parseRdf(
+    `@prefix wf: <http://www.w3.org/2005/01/wf/flow#>.
+    @prefix dc: <http://purl.org/dc/elements/1.1/>.
+    @prefix dct: <http://purl.org/dc/terms/>.
+    @prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+    @prefix ui: <http://www.w3.org/ns/ui#>.
+    @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+    @prefix owl: <http://www.w3.org/2002/07/owl#>.
+    ${ttl}`,
+    "text/turtle",
+    { baseIRI: url },
+  );
+  return new Tracker(root, dataset, DataFactory);
+};
+
+// mashlib 3.1.2 and issue-pane 4.1.0, folder → New Tracker, on CSS 7.
+const config = `<#this> dc:author <../profile/card#me>;
+    a wf:Tracker; dc:created "2026-12-30T23:15:07Z"^^xsd:dateTime;
+    wf:issueClass wf:Task; wf:initialState wf:Open;
+    wf:stateStore <state.ttl>; wf:assigneeClass <http://xmlns.com/foaf/0.1/Person>.`;
+
+it("reads the untitled tracker and adds a name without rebuilding its configuration", async () => {
+  const tracker = await read(config);
+  const original = [...tracker.dataset];
+  expect(parseTracker(url, tracker.dataset)).toMatchObject({
+    title: "",
+    issueClass: wf("Task"),
+    stateStore: state,
+    initialState: WF_OPEN,
+    assigneeClass: `${foaf}Person`,
+  });
+  expect(tracker.workflow.statuses.map((s) => s.iri)).toEqual([WF_OPEN, WF_CLOSED]);
+  tracker.title = "Planning";
+  expect(tracker.dataset.size).toBe(original.length + 1);
+  for (const quad of original) expect(tracker.dataset.has(quad)).toBe(true);
+});
+
+const custom = `<#this> a wf:Tracker; dct:title "To do"@en, "À faire"@fr;
+  wf:stateStore <state.ttl>; wf:issueClass <#Progress>; wf:issueCategory <#Priority>;
+  wf:assigneeClass <http://xmlns.com/foaf/0.1/Person>; wf:initialState <#Queued>;
+  wf:allowSubContent true; wf:allowSubIssues true; wf:defaultView <#Progress>.
+<#Progress> owl:disjointUnionOf (<#Active> <#Queued> <#Done>).
+<#Queued> rdfs:label "Waiting"@en; rdfs:subClassOf wf:Open, <#Progress>;
+  wf:allowedTransitions ([ wf:final <#Active> ]); ui:backgroundColor "#fedcba".
+<#Active> rdfs:subClassOf wf:Open, <#Progress>; wf:allowedTransitions <#Done>.
+<#Done> rdfs:subClassOf wf:Closed, <#Progress>; wf:allowedTransitions ().
+<#Priority> owl:disjointUnionOf (<#High> <#Low>).
+<#High> rdfs:label "High"; rdfs:subClassOf <#Priority>.
+<#Low> rdfs:label "Low"; rdfs:subClassOf <#Priority>.`;
+
+it("follows the state list, colour and direct or action transitions, keeping other classes", async () => {
+  const tracker = await read(custom);
+  expect(tracker.defaultView).toBe(`${url}#Progress`);
+  expect(tracker.allowSubContent).toBe(true);
+  expect(tracker.allowSubIssues).toBe(true);
+  expect([...tracker.categories]).toEqual([`${url}#Priority`]);
+  const workflow = tracker.workflow;
+  expect(workflow.statuses).toEqual([
+    { iri: `${url}#Queued`, slug: "Queued", label: "Waiting", terminal: false, color: "#fedcba" },
+    { iri: `${url}#Active`, slug: "Active", label: "Active", terminal: false },
+    { iri: `${url}#Done`, slug: "Done", label: "Done", terminal: true },
+  ]);
+  expect(canTransition(workflow, "Queued", "Active")).toBe(true);
+  expect(canTransition(workflow, "Queued", "Done")).toBe(false);
+  expect(canTransition(workflow, "Active", "Done")).toBe(true);
+  expect(canTransition(workflow, "Done", "Active")).toBe(false);
+  tracker.title = "Plan";
+  expect(tracker.title).toBe("Plan");
+  expect([...tracker.dataset].some(({ object }) => object.value === "À faire")).toBe(true);
+  const task = new Task(`${state}#Iss1`, new Store(), DataFactory);
+  task.project = root;
+  task.types.add(`${url}#Queued`);
+  task.types.add(`${url}#High`);
+  task.useTracker(tracker);
+  expect(task.state).toBe("open");
+  expect(() => {
+    task.state = "closed";
+  }).toThrow("transition");
+  expect(task.types.has(`${url}#Queued`)).toBe(true);
+  task.status = "Active";
+  task.state = "closed";
+  expect(task.status).toBe("Done");
+  expect(task.state).toBe("closed");
+  expect([...task.types]).toEqual([`${url}#High`, `${url}#Done`]);
+  expect(task.endedAt).toBeInstanceOf(Date);
+  expect(() => {
+    task.state = "open";
+  }).toThrow("transition");
+});
+
+it("recognises arbitrary subclasses without list syntax and stops on list cycles", async () => {
+  const tracker = await read(`<#this> a wf:Tracker; wf:issueClass <#Kind>;
+    wf:initialState <#In>; wf:stateStore <state.ttl>; ui:allowSubIssues true.
+    <#In> rdfs:subClassOf wf:Open; wf:allowedTransitions _:loop.
+    _:loop <http://www.w3.org/1999/02/22-rdf-syntax-ns#first> <#Out>;
+      <http://www.w3.org/1999/02/22-rdf-syntax-ns#rest> _:loop.
+    <#Out> rdfs:subClassOf wf:Closed.
+    <#Kind> owl:disjointUnionOf _:loop.`);
+  expect(tracker.allowSubIssues).toBe(true);
+  expect(tracker.workflow.statuses.map((s) => s.slug)).toEqual(["In", "Out"]);
+  expect(tracker.workflow.transitions.In).toEqual([]);
+  expect(tracker.workflow.transitions.Out).toEqual(["In"]);
+});
+
+it("writes a SolidOS state list, subclasses, group and settings for a document tracker", async () => {
+  const store = buildTracker(url, {
+    title: "Plans",
+    stateStore: state,
+    allowSubContent: true,
+    allowSubIssues: true,
+    defaultView: wf("TableView"),
+    groupMembers: [new URL("../profile/card#me", url).href],
+  });
+  const tracker = await read(await storeToTurtle(store));
+  expect(tracker.initialState).toBe(WF_OPEN);
+  expect(tracker.assigneeClass).toBe(`${foaf}Person`);
+  expect(tracker.defaultView).toBe(wf("TableView"));
+  expect(tracker.allowSubContent).toBe(true);
+  expect(tracker.allowSubIssues).toBe(true);
+  expect(tracker.workflow.statuses.map((s) => s.iri)).toEqual([WF_OPEN, WF_CLOSED]);
+  expect([...store].some((q) => q.predicate.value.endsWith("disjointUnionOf"))).toBe(true);
+  for (const iri of [WF_OPEN, WF_CLOSED])
+    expect(
+      store.match(
+        DataFactory.namedNode(iri),
+        DataFactory.namedNode(rdfs("subClassOf")),
+        DataFactory.namedNode(wf("Task")),
+      ).size,
+    ).toBe(1);
+  expect([...store].some((q) => q.predicate.value === dct("title"))).toBe(true);
+  expect([...store].some((q) => q.predicate.value === dc("title"))).toBe(false);
+});
+
+it("does not wipe annotations when replacing an existing suite workflow", async () => {
+  const tracker =
+    await read(`<#this> a wf:Tracker; wf:issueClass wf:Task; wf:initialState <#status-now>.
+  <#status-now> a wf:State, rdfs:Class, <#Foreign>; rdfs:subClassOf wf:Open;
+    rdfs:label "Now"; ui:backgroundColor "#445566"; <urn:notes> "Keep this".`);
+  tracker.defineWorkflow({
+    statuses: [{ slug: "now", label: "Next", terminal: false }],
+    transitions: {},
+  });
+  expect([...tracker.dataset].map((q) => q.object.value)).toEqual(
+    expect.arrayContaining([`${url}#Foreign`, "#445566", "Keep this", "Next"]),
+  );
+});
+
+it("keeps terminal states terminal on a custom board with a state document", async () => {
+  const dataset = buildTracker(url, {
+    title: "Shipping",
+    stateStore: state,
+    issueClass: `${url}#Progress`,
+    workflow: {
+      statuses: [
+        { slug: "ready", label: "Ready", terminal: false, color: "#ff9922" },
+        { slug: "sent", label: "Sent", terminal: true },
+      ],
+      transitions: { ready: ["sent"], sent: [] },
+    },
+  });
+  const tracker = await read(await storeToTurtle(dataset));
+  expect(tracker.workflow.statuses[0]?.color).toBe("#ff9922");
+  expect(tracker.workflow.transitions).toEqual({ ready: ["sent"], sent: [] });
+  expect(tracker.choices(tracker.issueClass)).toEqual([
+    `${url}#status-ready`,
+    `${url}#status-sent`,
+  ]);
+});
+
+it("only treats the tracker’s own SolidOS state documents as editable stores", async () => {
+  const tracker = await read(config);
+  for (const location of [state, new URL("store.ttl", url).href, `${url}_state.ttl`]) {
+    tracker.stateStore = location;
+    expect(tracker.stateDocument).toBe(location);
+  }
+  for (const location of [
+    undefined,
+    `${state}?x`,
+    `${state}#a`,
+    url,
+    new URL("../state.ttl", url).href,
+    new URL("tasks/", url).href,
+    new URL("other.ttl", url).href,
+    "https://other.example/state.ttl",
+  ]) {
+    tracker.stateStore = location;
+    expect(tracker.stateDocument).toBeUndefined();
+  }
+});
+
+it("reads both group membership terms without altering the tracker", async () => {
+  const tracker = await read(`${config}
+    @prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
+    <#this> wf:assigneeGroup <#people>.
+    <#people> vcard:member <../profile/card#me>; vcard:hasMember <../profile/card#me>, <../bob#me>.`);
+  expect(tracker.groupMembers.sort()).toEqual(
+    ["../bob#me", "../profile/card#me"].map((x) => new URL(x, url).href),
+  );
+});

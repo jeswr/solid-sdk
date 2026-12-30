@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 4.8 (Fable unavailable) — re-review/upgrade candidate.
 /**
  * The shared federated **Tracker** model — typed read/write accessors over a
@@ -45,8 +46,12 @@ import {
 } from "@rdfjs/wrapper";
 import { DataFactory, Store } from "n3";
 import { docOf, httpIriOrUndefined, isHttpIri } from "./iri.js";
+import { editIssueText, issueText } from "./issue-policy.js";
+import { choices, declareChoices, issueWorkflow, ui } from "./issue-workflow.js";
 import { storeToTurtle } from "./task.js";
+import { httpObjects, storedObjects } from "./task-policy.js";
 import {
+  dc,
   dct,
   rdf,
   rdfs,
@@ -63,6 +68,7 @@ import {
   WF_STATE,
   WF_STATE_STORE,
   WF_TRACKER,
+  wf,
 } from "./vocab.js";
 
 // --- Workflow model — lifted VERBATIM from solid-issues `src/lib/issue.ts`
@@ -80,6 +86,9 @@ export interface WorkflowStatus {
   slug: string;
   label: string;
   terminal: boolean;
+  /** The exact class on a SolidOS issue, which need not use the suite's #status- convention. */
+  iri?: string;
+  color?: string;
 }
 
 /**
@@ -167,6 +176,11 @@ export interface TrackerData {
   title: string;
   /** `wf:issueClass` — the class the tracker's issues carry (defaults to `wf:Task`). */
   issueClass?: string;
+  initialState?: string;
+  assigneeClass?: string;
+  defaultView?: string;
+  allowSubContent?: boolean;
+  allowSubIssues?: boolean;
   /** `wf:stateStore` — the container/resource holding the tracker's issue resources. */
   stateStore?: string;
   /** `wf:issueCategory` — declared category/dimension class IRIs (priority/label/type…). */
@@ -212,10 +226,51 @@ export class Tracker extends TermWrapper {
   }
 
   get title(): string | undefined {
-    return OptionalFrom.subjectPredicate(this, dct("title"), LiteralAs.string);
+    return issueText(this, dct("title"), dc("title"));
   }
   set title(value: string | undefined) {
-    OptionalAs.object(this, dct("title"), value, LiteralFrom.string);
+    editIssueText(this, this.title ? [dct("title"), dc("title")] : [dct("title")], value);
+  }
+
+  get initialState(): string | undefined {
+    return httpObjects(this, WF_INITIAL_STATE)[0];
+  }
+  set initialState(value: string | undefined) {
+    OptionalAs.object(this, WF_INITIAL_STATE, httpIriOrUndefined(value), NamedNodeFrom.string);
+  }
+  get assigneeClass(): string | undefined {
+    return httpObjects(this, wf("assigneeClass"))[0];
+  }
+  set assigneeClass(value: string | undefined) {
+    OptionalAs.object(this, wf("assigneeClass"), httpIriOrUndefined(value), NamedNodeFrom.string);
+  }
+  get defaultView(): string | undefined {
+    return httpObjects(this, wf("defaultView"))[0];
+  }
+  set defaultView(value: string | undefined) {
+    OptionalAs.object(this, wf("defaultView"), httpIriOrUndefined(value), NamedNodeFrom.string);
+  }
+  get allowSubContent(): boolean | undefined {
+    return OptionalFrom.subjectPredicate(this, wf("allowSubContent"), LiteralAs.boolean);
+  }
+  set allowSubContent(value: boolean | undefined) {
+    OptionalAs.object(this, wf("allowSubContent"), value, LiteralFrom.boolean);
+  }
+  get allowSubIssues(): boolean | undefined {
+    return (
+      OptionalFrom.subjectPredicate(this, wf("allowSubIssues"), LiteralAs.boolean) ??
+      OptionalFrom.subjectPredicate(this, ui("allowSubIssues"), LiteralAs.boolean)
+    );
+  }
+  set allowSubIssues(value: boolean | undefined) {
+    // The Settings form uses wf:, the issue pane tests for a non-empty ui: value.
+    OptionalAs.object(this, wf("allowSubIssues"), value, LiteralFrom.boolean);
+    OptionalAs.object(this, ui("allowSubIssues"), value || undefined, LiteralFrom.boolean);
+  }
+
+  /** The ordered classes in an issue or category selector. */
+  choices(klass: string): string[] {
+    return choices(this, klass);
   }
 
   /**
@@ -237,6 +292,22 @@ export class Tracker extends TermWrapper {
   }
   set stateStore(value: string | undefined) {
     OptionalAs.object(this, WF_STATE_STORE, value, NamedNodeFrom.string);
+  }
+
+  /** The three sibling document names minted by issuePane.js and newTracker.js.
+   * A tracker editor must not be able to redirect a state write to another resource. */
+  get stateDocument(): string | undefined {
+    const [target, extra] = storedObjects(this, WF_STATE_STORE);
+    if (extra || target?.termType !== "NamedNode" || !isHttpIri(target.value)) return undefined;
+    const doc = this.doc;
+    const url = new URL(doc);
+    if (url.username || url.password || url.search || doc === target.value) return undefined;
+    const directory = new URL("./", url).href;
+    return [`${directory}state.ttl`, `${directory}store.ttl`, `${doc}_state.ttl`].includes(
+      target.value,
+    )
+      ? target.value
+      : undefined;
   }
 
   /** `wf:issueCategory` — the declared category/dimension class IRIs (live set). */
@@ -273,12 +344,10 @@ export class Tracker extends TermWrapper {
     if (!group) return [];
     const wrapper = new TermWrapper(group, this.dataset, this.factory);
     return [
-      ...SetFrom.subjectPredicate(
-        wrapper,
-        vcard("hasMember"),
-        NamedNodeAs.string,
-        NamedNodeFrom.string,
-      ),
+      ...new Set([
+        ...httpObjects(wrapper, vcard("hasMember")),
+        ...httpObjects(wrapper, vcard("member")),
+      ]),
     ].filter(isHttpIri);
   }
 
@@ -334,12 +403,12 @@ export class Tracker extends TermWrapper {
     types.add(rdfs("Class"));
     types.add(WF_STATE);
     OptionalAs.object(klass, rdfs("label"), label, LiteralFrom.string);
-    OptionalAs.object(
+    SetFrom.subjectPredicate(
       klass,
       rdfs("subClassOf"),
-      terminal ? WF_CLOSED : WF_OPEN,
+      NamedNodeAs.string,
       NamedNodeFrom.string,
-    );
+    ).add(terminal ? WF_CLOSED : WF_OPEN);
     OptionalAs.object(klass, schema("position"), position, LiteralFrom.double);
     const allowed = SetFrom.subjectPredicate(
       klass,
@@ -348,12 +417,22 @@ export class Tracker extends TermWrapper {
       NamedNodeFrom.string,
     );
     for (const t of targets) allowed.add(this.statusIri(t));
+    if (!targets.length && this.stateDocument) allowed.add(rdf("nil"));
   }
 
   /** Remove a status class and its transition edges. */
   private removeStatus(slug: string): void {
     const iri = this.statusIri(slug);
-    for (const q of [...this.dataset.match(this.factory.namedNode(iri))]) this.dataset.delete(q);
+    const klass = new TermWrapper(iri, this.dataset, this.factory);
+    const links = (p: string) =>
+      SetFrom.subjectPredicate(klass, p, NamedNodeAs.string, NamedNodeFrom.string);
+    for (const type of [WF_STATE, rdfs("Class")]) links(rdf("type")).delete(type);
+    for (const type of [WF_OPEN, WF_CLOSED]) links(rdfs("subClassOf")).delete(type);
+    for (const target of httpObjects(klass, WF_ALLOWED_TRANS))
+      if (target.startsWith(`${this.doc}#status-`) || target === rdf("nil"))
+        links(WF_ALLOWED_TRANS).delete(target);
+    OptionalAs.object(klass, rdfs("label"), undefined, LiteralFrom.string);
+    OptionalAs.object(klass, schema("position"), undefined, LiteralFrom.double);
   }
 
   /**
@@ -373,7 +452,11 @@ export class Tracker extends TermWrapper {
     // Return a defensive COPY of the default — DEFAULT_WORKFLOW is a shared frozen
     // constant, so handing it out directly would let a consumer's mutation either
     // throw (frozen) or, pre-freeze, corrupt every future caller.
-    if (slugs.size === 0) return cloneWorkflow(DEFAULT_WORKFLOW);
+    if (slugs.size === 0 || choices(this, this.issueClass).length) {
+      const workflow = issueWorkflow(this);
+      if (workflow) return workflow;
+      if (slugs.size === 0) return cloneWorkflow(DEFAULT_WORKFLOW);
+    }
 
     const initial = OptionalFrom.subjectPredicate(this, WF_INITIAL_STATE, NamedNodeAs.string);
     const initialSlug = initial?.startsWith(prefix) ? initial.slice(prefix.length) : undefined;
@@ -400,10 +483,12 @@ export class Tracker extends TermWrapper {
         NamedNodeAs.string,
         NamedNodeFrom.string,
       );
+      const color = issueText(klass, ui("backgroundColor"));
       return {
         slug,
         label: OptionalFrom.subjectPredicate(klass, rdfs("label"), LiteralAs.string) ?? slug,
         terminal: supers.has(WF_CLOSED),
+        ...(color && { color }),
       };
     });
     const transitions: Record<string, string[]> = {};
@@ -439,6 +524,13 @@ export class Tracker extends TermWrapper {
     for (const slug of workflow.statuses.map((s) => s.slug)) this.removeStatus(slug);
     workflow.statuses.forEach((s, i) => {
       this.defineStatus(s.slug, s.label, s.terminal, i, workflow.transitions[s.slug] ?? []);
+      if (s.color !== undefined)
+        OptionalAs.object(
+          new TermWrapper(this.statusIri(s.slug), this.dataset, this.factory),
+          ui("backgroundColor"),
+          s.color,
+          LiteralFrom.string,
+        );
     });
     OptionalAs.object(this, WF_INITIAL_STATE, this.statusIri(first.slug), NamedNodeFrom.string);
   }
@@ -476,6 +568,11 @@ export function parseTracker(docUrl: string, dataset: DatasetCore): TrackerData 
     workflow: doc.workflow,
   };
   if (doc.stateStore !== undefined) data.stateStore = doc.stateStore;
+  if (doc.initialState !== undefined) data.initialState = doc.initialState;
+  if (doc.assigneeClass !== undefined) data.assigneeClass = doc.assigneeClass;
+  if (doc.defaultView !== undefined) data.defaultView = doc.defaultView;
+  if (doc.allowSubContent !== undefined) data.allowSubContent = doc.allowSubContent;
+  if (doc.allowSubIssues !== undefined) data.allowSubIssues = doc.allowSubIssues;
   if (categories.length > 0) data.categories = categories;
   if (groupMembers.length > 0) data.groupMembers = groupMembers;
   return data;
@@ -502,8 +599,22 @@ export function buildTracker(docUrl: string, data: TrackerData): Store {
   // issueClass: a non-http(s) value falls back to wf:Task (the required default).
   doc.issueClass = isHttpIri(data.issueClass) ? data.issueClass : TASK_CLASS;
   doc.stateStore = httpIriOrUndefined(data.stateStore);
-  // Workflow (+ wf:initialState) — defaults to the To Do → In Progress → Done board.
-  doc.defineWorkflow(data.workflow ?? DEFAULT_WORKFLOW);
+  // A shared state document uses the pane's binary states unless a board was requested.
+  if (doc.stateStore && !doc.stateStore.endsWith("/")) {
+    if (data.workflow) doc.defineWorkflow(data.workflow);
+    else doc.initialState = WF_OPEN;
+    declareChoices(
+      doc,
+      doc.issueClass,
+      data.workflow?.statuses.map(({ slug }) => `${docUrl}#status-${slug}`) ?? [WF_OPEN, WF_CLOSED],
+    );
+    doc.assigneeClass = "http://xmlns.com/foaf/0.1/Person";
+  } else doc.defineWorkflow(data.workflow ?? DEFAULT_WORKFLOW);
+  if (isHttpIri(data.initialState)) doc.initialState = data.initialState;
+  if (isHttpIri(data.assigneeClass)) doc.assigneeClass = data.assigneeClass;
+  if (isHttpIri(data.defaultView)) doc.defaultView = data.defaultView;
+  if (data.allowSubContent !== undefined) doc.allowSubContent = data.allowSubContent;
+  if (data.allowSubIssues !== undefined) doc.allowSubIssues = data.allowSubIssues;
   for (const iri of data.categories ?? []) if (isHttpIri(iri)) doc.categories.add(iri);
   if (data.groupMembers && data.groupMembers.length > 0) doc.setGroupMembers(data.groupMembers);
 
