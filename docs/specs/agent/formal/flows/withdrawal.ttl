@@ -1,0 +1,89 @@
+# AUTHORED-BY Claude Opus 5.6
+# Flow: An offer is withdrawn before it is accepted. The trace mortgage-offer-withdrawn--baseline recorded it. DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix : <https://answerableagents.org/ns/flow/withdrawal/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix kind: <https://w3id.org/jeswr/awp#kind/> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+<https://answerableagents.org/ns/flow/withdrawal> a ans:Flow ;
+    rdfs:label "An offer is withdrawn before it is accepted" ;
+    rdfs:comment "North Bank withdraws its offer while Sam's agent is still waiting for Sam. The question to Sam closes, and nothing is accepted." ;
+    ans:configuration <https://answerableagents.org/ns/config/baseline/0.1> ;
+    ans:recordedIn "mortgage-offer-withdrawn--baseline" ;
+    ans:shows c:CM-7, c:CORE-E-14, c:CORE-M-12 ;
+    ans:entity :sam, :sams-agent, :north-bank, :lenders-agent ;
+    ans:steps ( :apply :offer :ask :withdraw ) .
+
+:sam a ans:Entity ; rdfs:label "Sam" ;
+    ans:role ans:Principal, ans:Approver ;
+    ans:identifier <https://sam.example/#me> ;
+    ans:key :sam-key .
+:sams-agent a ans:Entity ; rdfs:label "Sam's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <https://agents.hostco.example/sam#agent> ;
+    ans:key :sams-agent-key ; ans:actsFor :sam ;
+    ans:traceAgent "sams-agent" .
+:north-bank a ans:Entity ; rdfs:label "North Bank" ;
+    ans:role ans:Principal ;
+    ans:identifier <https://northbank.example/#org> ;
+    ans:key :north-bank-key .
+:lenders-agent a ans:Entity ; rdfs:label "North Bank's agent" ;
+    ans:role ans:Agent ;
+    ans:identifier <https://northbank.example/agents/intake#agent> ;
+    ans:key :lenders-agent-key ; ans:actsFor :north-bank ;
+    ans:traceAgent "lender" .
+:sam-key a ans:Key ; rdfs:label "Key of Sam" .
+:sams-agent-key a ans:Key ; rdfs:label "Key of Sam's agent" .
+:north-bank-key a ans:Key ; rdfs:label "Key of North Bank" .
+:lenders-agent-key a ans:Key ; rdfs:label "Key of North Bank's agent" .
+
+:sams-mandate a ans:Document ; rdfs:label "Sam's mandate" ;
+    rdfs:comment "Sam's agent may ask for a mortgage in principle and share Sam's statements for it, after Sam approves." ;
+    ans:documentType ans:Mandate ; ans:issuer :sam ; ans:signingKey :sam-key ;
+    ans:namesAgent :sams-agent ;
+    ans:namesKey :sams-agent-key .
+:lenders-mandate a ans:Document ; rdfs:label "North Bank's mandate" ;
+    rdfs:comment "The agent may make offers for North Bank." ;
+    ans:documentType ans:Mandate ; ans:issuer :north-bank ; ans:signingKey :north-bank-key ;
+    ans:namesAgent :lenders-agent ;
+    ans:namesKey :lenders-agent-key .
+:application a ans:Document ; rdfs:label "The application" ;
+    rdfs:comment "A mortgage in principle: the price of the flat and the amount to borrow." ;
+    ans:documentType ans:Offer ; ans:issuer :sams-agent ; ans:signingKey :sams-agent-key ;
+    ans:limitedBy :sams-mandate .
+:evidence-offer a ans:Document ; rdfs:label "North Bank's offer" ;
+    rdfs:comment "A decision in principle, in return for statements about Sam's income and savings." ;
+    ans:documentType ans:Offer ; ans:issuer :lenders-agent ; ans:signingKey :lenders-agent-key ;
+    ans:limitedBy :lenders-mandate .
+
+:apply a ans:MessageStep ; rdfs:label "I would like a mortgage in principle" ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:propose ;
+    ans:signingKey :sams-agent-key ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :sams-mandate ],
+        [ ans:messagePart part:content ; ans:carries :application ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :application ] .
+:offer a ans:MessageStep ; rdfs:label "Send me these statements and I will decide" ;
+    ans:sender :lenders-agent ; ans:recipient :sams-agent ; ans:kind kind:propose ;
+    ans:signingKey :lenders-agent-key ; ans:inReplyTo :apply ;
+    ans:names :apply ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:authority ; ans:carries :lenders-mandate ],
+        [ ans:messagePart part:content ; ans:carries :evidence-offer ],
+        [ ans:messagePart part:terms ; ans:drawnFrom :evidence-offer ],
+        [ ans:messagePart part:provenance ] .
+:ask a ans:ApprovalRequestStep ; rdfs:label "May I accept North Bank's offer?" ;
+    ans:agent :sams-agent ; ans:approver :sam ; ans:forAction :accept .
+:withdraw a ans:MessageStep ; rdfs:label "I withdraw my offer" ;
+    ans:sender :lenders-agent ; ans:recipient :sams-agent ; ans:kind kind:refuse ;
+    ans:signingKey :lenders-agent-key ;
+    ans:names :offer ;
+    ans:part [ ans:messagePart part:header ],
+        [ ans:messagePart part:content ; ans:drawnFrom :evidence-offer ] .
+
+# Sam was asked about this message. It is never sent, so it is no step of the flow.
+:accept a ans:MessageStep ; rdfs:label "I accept these terms" ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:accept ;
+    ans:signingKey :sams-agent-key ; ans:inReplyTo :offer ; ans:names :offer .
