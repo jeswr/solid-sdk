@@ -11,7 +11,7 @@ import {
   TEST_WEBID as me,
   TEST_POD_ROOT as root,
 } from "../core/testing.js";
-import { TypeIndexDataset, typeIndexLinks } from "./type-index.js";
+import { discoverRegistrations, TypeIndexDataset, typeIndexLinks } from "./type-index.js";
 import { ensureTypeRegistrations } from "./type-index-write.js";
 
 const prefs = `${root}settings/prefs.ttl`;
@@ -283,4 +283,162 @@ describe("SolidOS private registrations", () => {
     for (const quad of before) expect(pod.dataset(hidden).has(quad)).toBe(true);
     expect(new TypeIndexDataset(pod.dataset(hidden), DataFactory).all()).toHaveLength(2);
   });
+});
+
+// contacts-pane 4.1.0, More actions > Sharing > private link on mashlib 3.1.2.
+// The checkbox writes no rdf:type. The other row was made by the connector.
+const registered = `${index}
+<#reg-e7a73916> a solid:TypeRegistration;
+    solid:forClass <http://www.w3.org/2005/01/wf/flow#Task>;
+    solid:instanceContainer <issues/>.
+<#id1798673286181> solid:forClass <http://www.w3.org/2006/vcard/ns#AddressBook>;
+    solid:instance <friends/index.ttl#this>.`;
+const book = {
+  forClass: "http://www.w3.org/2006/vcard/ns#AddressBook",
+  instance: `${root}settings/friends/index.ttl#this`,
+};
+
+describe("SolidOS index discovery", () => {
+  it("lists an address book saved with the Sharing checkbox and a folder", async () => {
+    const { pod, put, fetchImpl } = await fixture();
+    await put(hidden, registered);
+    const result = await discoverRegistrations(me, pod.dataset(card), fetchImpl);
+    expect(result.links).toEqual({ publicIndex: listed, privateIndex: hidden });
+    expect(result.locations).toEqual([
+      { ...registration, container: `${root}settings/issues/` },
+      book,
+    ]);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([prefs, listed, hidden]);
+  });
+
+  it("follows in-pod seeAlso and preferences, keeping public links public", async () => {
+    const { pod, put, fetchImpl } = await fixture();
+    const more = `${root}profile/more`;
+    await put(
+      card,
+      `${prefixes} <#me> pim:storage <../>; <http://www.w3.org/2000/01/rdf-schema#seeAlso> <more>.`,
+    );
+    await put(
+      more,
+      `${profile.replace("<#me>", "<card#me>")} <card#me> <http://www.w3.org/2000/01/rdf-schema#seeAlso> <card>.`,
+    );
+    await put(prefs, preferences.replace("privateTypeIndex.ttl", "publicTypeIndex.ttl#alias"));
+    await put(listed, registered);
+    const result = await discoverRegistrations(me, pod.dataset(card), fetchImpl);
+    expect(result.links).toEqual({ publicIndex: listed });
+    expect(result.locations).toContainEqual(book);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([more, prefs, listed]);
+  });
+
+  it("reads both legacy and preferences indexes without duplicating a location", async () => {
+    const { pod, put, fetchImpl } = await fixture();
+    const legacy = `${root}settings/legacy.ttl`;
+    await put(card, `${profile} <#me> solid:privateTypeIndex <${legacy}>.`);
+    await put(legacy, registered);
+    await put(
+      hidden,
+      `${registered} <#r> a solid:TypeRegistration; solid:forClass <urn:Other>; solid:instance <other>.`,
+    );
+    const result = await discoverRegistrations(me, pod.dataset(card), fetchImpl);
+    expect(result.locations).toHaveLength(3);
+    expect(result.locations).toContainEqual(book);
+    expect(result.locations).toContainEqual({
+      forClass: "urn:Other",
+      instance: `${root}settings/other`,
+    });
+  });
+
+  it("ignores the wrong WebID, ACLs, folders, external links and preference cycles", async () => {
+    const { pod, put, fetchImpl } = await fixture();
+    await put(
+      card,
+      `${profile}
+      <#me> pim:storage <../>; solid:privateTypeIndex <../settings/>, <card>, <https://other.test/x>, <card.acl>.
+      <#someone> solid:privateTypeIndex <../settings/other.ttl>.`,
+    );
+    await put(
+      prefs,
+      `${prefixes} <${me}> solid:privateTypeIndex <prefs.ttl>, <https://other.test/y>.`,
+    );
+    const result = await discoverRegistrations(me, pod.dataset(card), fetchImpl);
+    expect(result.locations).toEqual([]);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([prefs, listed]);
+  });
+
+  it.each([
+    401, 403, 404,
+  ])("can still read a public index without preferences (%i)", async (status) => {
+    const { pod, put, fetchImpl } = await fixture();
+    await put(listed, registered);
+    fetchImpl.mockImplementation((url, init) =>
+      url === prefs ? Promise.resolve(new Response(null, { status })) : pod.fetch(url, init),
+    );
+    const result = await discoverRegistrations(me, pod.dataset(card), fetchImpl);
+    expect(result.locations).toContainEqual(book);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([prefs, listed]);
+  });
+
+  it("does not treat a failed preferences read as absence", async () => {
+    const { pod, fetchImpl } = await fixture();
+    fetchImpl.mockImplementation(async () => new Response(null, { status: 500 }));
+    await expect(discoverRegistrations(me, pod.dataset(card), fetchImpl)).rejects.toMatchObject({
+      status: 500,
+    });
+    expect(fetchImpl.mock.calls[0][0]).toBe(prefs);
+  });
+
+  it("reads every address, retains labelled classes and ignores invalid siblings", async () => {
+    const { pod, put } = await fixture();
+    await put(
+      hidden,
+      `${registered}
+      <#r> a solid:TypeRegistration; solid:forClass <urn:A>, "bad", <urn:B>; solid:instance <one>, <two>, "bad"; solid:instanceContainer <all/>.
+      <#x> a <urn:OtherClass>; solid:forClass <urn:X>; solid:instance <bad>.
+      <#blank> a solid:TypeRegistration; solid:forClass <urn:NoTarget>.
+      <#wrong> solid:forClass <urn:Wrong>; solid:instanceContainer <no/>.`,
+    );
+    const data = new TypeIndexDataset(pod.dataset(hidden), DataFactory);
+    expect(data.all()).toHaveLength(8);
+    expect(data.locate("urn:B")).toHaveLength(3);
+    expect(data.locate("urn:A")).toContainEqual({
+      forClass: "urn:A",
+      instance: `${root}settings/one`,
+    });
+  });
+});
+
+it("leaves inaccessible indexes alone and only hands safe locations to other readers", async () => {
+  const { pod, put, fetchImpl } = await fixture();
+  const id = `${root}me#id`;
+  await put(
+    card,
+    `${prefixes} <${id}> solid:privateTypeIndex <${hidden}>; solid:publicTypeIndex <${root}missing>.`,
+  );
+  await put(
+    hidden,
+    `${registered}
+    <#out> solid:forClass <urn:Out>; solid:instance <https://other.test/b>.
+    <#acl> solid:forClass <urn:Out>; solid:instance <index.ttl.acl>.`,
+  );
+  const result = await discoverRegistrations(id, pod.dataset(card), fetchImpl);
+  expect(result.locations.map((item) => item.forClass)).toEqual([
+    registration.forClass,
+    book.forClass,
+  ]);
+  expect(result.hadIndex).toBe(true);
+});
+
+it("keeps single-entry accessors usable alongside the SolidOS checkbox", async () => {
+  const { pod, put } = await fixture();
+  await put(hidden, registered);
+  const view = new TypeIndexDataset(pod.dataset(hidden), DataFactory);
+  const [typed] = view.registrations;
+  expect(typed?.forClass).toBe(registration.forClass);
+  expect(typed?.instanceContainer).toBe(`${root}settings/issues/`);
+  if (!typed) throw new Error("Missing registration");
+  typed.forClass = undefined;
+  typed.instance = book.instance;
+  expect(typed.forClass).toBeUndefined();
+  expect(typed.instance).toBe(book.instance);
+  expect(view.all()).toEqual([book]);
 });

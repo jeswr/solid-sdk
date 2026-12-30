@@ -13,6 +13,9 @@
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { RdfFetchError } from "@jeswr/fetch-rdf";
+import { isWithinPodRoot, refuseRedirects } from "@jeswr/guarded-fetch";
+import { isAuxiliaryResource } from "@jeswr/storage-client";
+import type { DatasetCore } from "@rdfjs/types";
 import {
   DatasetWrapper,
   NamedNodeAs,
@@ -20,9 +23,11 @@ import {
   OptionalAs,
   OptionalFrom,
   SetFrom,
+  TermAs,
+  TermFrom,
   TermWrapper,
 } from "@rdfjs/wrapper";
-import { WebIdDataset } from "@solid/object";
+import { Agent, WebIdDataset } from "@solid/object";
 import { DataFactory } from "n3";
 import { canonicalJeswrIri } from "../core/canonical-vocab.js";
 import { freshRdf } from "./rdf-read.js";
@@ -62,6 +67,29 @@ export class TypeRegistration extends TermWrapper {
     OptionalAs.object(this, `${SOLID}instanceContainer`, v, NamedNodeFrom.string);
   }
 
+  /** Read each valid address without throwing away siblings of malformed values. */
+  private iris(predicate: string) {
+    return [...SetFrom.subjectPredicate(this, predicate, TermAs.term, TermFrom.itself)]
+      .filter((term) => term.termType === "NamedNode")
+      .map((term) => term.value);
+  }
+
+  *locations(): Iterable<
+    { forClass: string; instance: string } | { forClass: string; container: string }
+  > {
+    const types = this.iris(`${RDF}type`);
+    const typed = types.includes(`${SOLID}TypeRegistration`);
+    // SolidOS's Sharing checkbox writes just forClass + instance, without a type.
+    if (!typed && types.length) return;
+    const instances = this.iris(`${SOLID}instance`);
+    const containers = typed ? this.iris(`${SOLID}instanceContainer`) : [];
+    for (const iri of this.iris(`${SOLID}forClass`)) {
+      const forClass = canonicalJeswrIri(iri);
+      for (const instance of instances) yield { forClass, instance };
+      for (const container of containers) yield { forClass, container };
+    }
+  }
+
   /** Stamp the entry as a TypeRegistration (call once when minting). */
   markRegistration(): void {
     this.types.add(`${SOLID}TypeRegistration`);
@@ -89,15 +117,20 @@ export class TypeIndexDataset extends DatasetWrapper {
     return this.instancesOf(`${SOLID}TypeRegistration`, TypeRegistration);
   }
 
+  /** Keep the original subject so a manager can distinguish duplicates. */
+  *entries() {
+    const seen = new Set<string>();
+    for (const reg of this.subjectsOf(`${SOLID}forClass`, TypeRegistration)) {
+      const key = `${reg.termType}:${reg.value}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      for (const location of reg.locations()) yield { reg, location };
+    }
+  }
+
   /** All registered locations across every class. */
   all(): RegisteredLocation[] {
-    const out: RegisteredLocation[] = [];
-    for (const reg of this.registrations) {
-      const forClass = reg.forClass;
-      if (!forClass) continue;
-      out.push({ forClass, instance: reg.instance, container: reg.instanceContainer });
-    }
-    return out;
+    return [...this.entries()].map(({ location }) => location);
   }
 
   /** Find the location(s) registered for a class IRI. */
@@ -131,6 +164,14 @@ export function typeIndexLinks(
  * link; the app never takes blanket write access to profile documents.
  */
 export class ProfileTypeIndexAnchor extends TermWrapper {
+  get seeAlso(): Set<string> {
+    return SetFrom.subjectPredicate(
+      this,
+      "http://www.w3.org/2000/01/rdf-schema#seeAlso",
+      NamedNodeAs.string,
+      NamedNodeFrom.string,
+    );
+  }
   get preferencesFiles(): Set<string> {
     return SetFrom.subjectPredicate(
       this,
@@ -192,17 +233,84 @@ export async function readTypeIndex(
   indexUrl: string,
   fetchImpl?: typeof fetch,
 ): Promise<TypeIndexDataset | undefined> {
+  const dataset = await readDocument(indexUrl, fetchImpl);
+  return dataset && new TypeIndexDataset(dataset, DataFactory);
+}
+
+async function readDocument(url: string, fetchImpl?: typeof fetch) {
   try {
-    const { dataset } = await freshRdf(indexUrl, fetchImpl);
-    return new TypeIndexDataset(dataset, DataFactory);
+    return (await freshRdf(url, refuseRedirects(fetchImpl))).dataset;
   } catch (e) {
-    if (e instanceof RdfFetchError && (e.status === 404 || e.status === 403)) {
+    if (e instanceof RdfFetchError && [401, 403, 404].includes(Number(e.status))) {
       // Absent or unreadable index — treat as "no registrations here", never
       // as "definitely empty" for write paths (TBL's caveat in the skill).
       return undefined;
     }
     throw e;
   }
+}
+
+/**
+ * Read links from the card, linked profile documents and preferences. Only the
+ * original WebID document may establish storage roots. On a bare CSS card we
+ * limit reads to its own path prefix. This does not identify a writable storage.
+ */
+export async function discoverIndexDocuments(
+  webId: string,
+  profile: DatasetCore,
+  fetchImpl?: typeof fetch,
+) {
+  const roots = [...new Agent(webId, profile, DataFactory).storageUrls];
+  if (!roots.length)
+    roots.push(
+      new URL(new URL(webId).pathname.endsWith("/profile/card") ? "../" : ".", webId).href,
+    );
+  const visited = new Set([webId.replace(/#.*/, "")]);
+  const listed = new Set<string>();
+  const privateLinks = new Set<string>();
+  const checked = (iri: string) => {
+    const url = iri.replace(/#.*/, "");
+    if (url.endsWith("/") || url.includes("?") || isAuxiliaryResource(url)) return;
+    return roots.some((root) => isWithinPodRoot(root, url, { allowRoot: false })) ? url : undefined;
+  };
+  const collect = (links: Iterable<string>, target: Set<string>) => {
+    for (const link of links) {
+      const url = checked(link);
+      if (url) target.add(url);
+    }
+  };
+  // Bound the walk and keep documents separate. A linked file never changes the card.
+  const pending = [{ dataset: profile, depth: 0, preferences: false }];
+  for (const { dataset, depth, preferences } of pending) {
+    const anchor = new ProfileTypeIndexAnchor(webId, dataset, DataFactory);
+    collect(anchor.publicIndexes, listed);
+    collect(anchor.privateIndexes, privateLinks);
+    if (preferences) continue;
+    for (const [links, prefs] of [
+      [anchor.preferencesFiles, true],
+      [anchor.seeAlso, false],
+    ] as const) {
+      for (const link of links) {
+        const url = checked(link);
+        if (!url || visited.has(url) || visited.size >= 16 || (!prefs && depth >= 2)) continue;
+        visited.add(url);
+        const next = await readDocument(url, fetchImpl);
+        if (next) pending.push({ dataset: next, depth: depth + 1, preferences: prefs });
+      }
+    }
+  }
+  const publicIndexes = [...listed].filter((url) => !visited.has(url));
+  const privateIndexes = [...privateLinks].filter((url) => !visited.has(url) && !listed.has(url));
+  const documents = [
+    ...publicIndexes.map((url) => ({ url, kind: "public" as const })),
+    ...privateIndexes.map((url) => ({ url, kind: "private" as const })),
+  ];
+  return {
+    links: { publicIndex: publicIndexes[0], privateIndex: privateIndexes[0] },
+    documents,
+    inScope: (iri: string) =>
+      roots.some((root) => isWithinPodRoot(root, iri)) && !isAuxiliaryResource(iri),
+  };
 }
 
 /**
@@ -230,15 +338,19 @@ export async function discoverRegistrations(
   profile: import("@rdfjs/types").DatasetCore,
   fetchImpl?: typeof fetch,
 ): Promise<DiscoveredRegistrations> {
-  const links = typeIndexLinks(webId, profile);
-  const docs = await Promise.all(
-    [links.publicIndex, links.privateIndex]
-      .filter((u): u is string => Boolean(u))
-      .map((u) => readTypeIndex(u, fetchImpl)),
-  );
-  const present = docs.filter((d): d is TypeIndexDataset => Boolean(d));
-  const locations = present.flatMap((d) => d.all());
-  return { links, hadIndex: present.length > 0, locations };
+  const { links, documents, inScope } = await discoverIndexDocuments(webId, profile, fetchImpl);
+  const locations = new Map<string, RegisteredLocation>();
+  let hadIndex = false;
+  for (const { url } of documents) {
+    const index = await readTypeIndex(url, fetchImpl);
+    if (!index) continue;
+    hadIndex = true;
+    for (const { location } of index.entries()) {
+      if (inScope("instance" in location ? location.instance : location.container))
+        locations.set(JSON.stringify(location), location);
+    }
+  }
+  return { links, hadIndex, locations: [...locations.values()] };
 }
 
 /** Re-export so callers can fetch a profile without importing fetch-rdf directly. */
