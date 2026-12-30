@@ -727,3 +727,51 @@ describe("medication call-wide conversion work", () => {
     );
   });
 });
+
+// AUTHORED-BY GPT-6.3 Astra
+it("matches an independent calendar over leap years, month ends and both clock changes", () => {
+  for (const timeZone of ["America/New_York", "Australia/Sydney", "Pacific/Kiritimati"]) {
+    const calendar = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    });
+    for (const year of [2023, 2024]) {
+      const start = Date.UTC(year, 0, 31),
+        end = Date.UTC(year, 11, 31);
+      for (const recurrence of [
+        { kind: "interval", everyDays: 2 },
+        { kind: "interval", everyDays: 21 },
+        { kind: "month-date" },
+        { kind: "weekdays", weekdays: [1, 3, 5] },
+      ] as const) {
+        const schedule = {
+          id: "test",
+          startDate: `${year}-01-31`,
+          endDate: `${year}-12-31`,
+          times: ["08:00", "17:30"],
+          ...recurrence,
+        };
+        const instants = generateDueDoses(
+          schedule,
+          { start: start - 86400000, end: end + 2 * 86400000 },
+          timeZone,
+        );
+        const expected = [];
+        for (let at = start, i = 0; at <= end; at += 86400000, i++) {
+          const date = new Date(at);
+          if (
+            recurrence.kind === "interval"
+              ? i % recurrence.everyDays === 0
+              : recurrence.kind === "weekdays"
+                ? [1, 3, 5].includes(date.getUTCDay())
+                : date.getUTCDate() === 31
+          )
+            expected.push(...schedule.times.map(() => date.toISOString().slice(0, 10)));
+        }
+        expect(instants.map((d) => calendar.format(d.scheduledAt))).toEqual(expected);
+      }
+    }
+  }
+});

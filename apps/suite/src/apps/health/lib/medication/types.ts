@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 interface ScheduleBase {
   readonly id: string;
@@ -8,7 +9,7 @@ interface ScheduleBase {
 
 export type MedicationSchedule = ScheduleBase &
   (
-    | { readonly kind: "daily"; readonly times: readonly string[] }
+    | { readonly kind: "daily" | "month-date"; readonly times: readonly string[] }
     | {
         readonly kind: "weekdays";
         readonly times: readonly string[];

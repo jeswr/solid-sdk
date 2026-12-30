@@ -213,6 +213,21 @@ export function scheduledDoses(
   end: Date,
   now: Date,
 ): ScheduledDose[] {
+  if (record.past?.length) {
+    let from = start;
+    const result: ScheduledDose[] = [];
+    for (const version of record.past) {
+      if (version.until > from) {
+        const past = { ...record, ...version, past: undefined, scheduleChanged: undefined };
+        result.push(
+          ...scheduledDoses(past, logged, from, version.until < end ? version.until : end, now),
+        );
+        from = version.until;
+      }
+      if (from >= end) return result;
+    }
+    return result.concat(scheduledDoses({ ...record, past: undefined }, logged, from, end, now));
+  }
   const own = answersFor(record, logged);
   const exact = new Map(own.map((dose) => [dose.scheduledAt?.getTime(), dose]));
   const today = shift(now, 0);
@@ -347,7 +362,7 @@ export function adherence(
   const first = answersFor(record, logged).map((dose) => (dose.scheduledAt ?? dose.at).getTime());
   if (!first.length) return null;
   const began = shift(new Date(Math.min(...first)), 0);
-  const changed = record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
+  const changed = !record.past && record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
   const tracked = changed > began ? changed : began;
   const closed = (start: Date, end: Date) =>
     scheduledDoses(record, logged, tracked > start ? tracked : start, end, now);

@@ -1,7 +1,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // AUTHORED-BY Claude Opus 5.6
-import { HEALTH, HealthSchedule } from "@jeswr/solid-health";
+import { HEALTH, HealthSchedule, parseSchedules } from "@jeswr/solid-health";
 import { NS } from "@jeswr/suite-vocab";
 import type { Term } from "@rdfjs/types";
 import {
@@ -17,7 +17,9 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
+import { shift } from "../diary-time";
 import { generateDueDoses, MAX_DOSES, type MedicationSchedule } from "../medication";
+import { type CalendarRule, readRule, ruleLabel, ruleText } from "../medication/calendar-rule";
 import {
   addRecord,
   Condition,
@@ -86,7 +88,15 @@ class ScheduleFields extends TermWrapper {
 /** The address of the first schedule, and of the ones after it. */
 const scheduleIri = (iri: string, index = 0) => `${iri}-schedule${index ? `-${index + 1}` : ""}`;
 export type ClinicalKind = Exclude<RecordKind, "records">;
-export interface ClinicalRecord {
+export interface PastSchedule extends CalendarRule {
+  date: string;
+  endDate?: string | undefined;
+  timeZone: string;
+  times: string[];
+  until: Date;
+}
+export interface ClinicalRecord extends CalendarRule {
+  past?: PastSchedule[] | undefined;
   id: string;
   iri: string;
   etag: string | null;
@@ -95,8 +105,6 @@ export interface ClinicalRecord {
   note: string;
   dose: string;
   date: string;
-  /** "other" is a repeat another app stored that Health can't follow. */
-  frequency: "daily" | "weekly" | "none" | "other";
   /** The stored repeat itself, such as "P2D", when `frequency` is "other". */
   repeat?: string | undefined;
   /** The times of day it is due, as HH:MM: at least one, sorted, none twice. */
@@ -109,21 +117,23 @@ export interface ClinicalRecord {
   reminders: Date[];
 }
 export function schedule(
-  record: Pick<ClinicalRecord, "frequency" | "times" | "timeZone" | "repeat">,
+  record: CalendarRule & Pick<ClinicalRecord, "times" | "timeZone" | "repeat">,
 ) {
   const zone = record.timeZone.trim();
   const times = new Intl.ListFormat("en-GB").format(record.times);
   const at = zone ? `${times} (${zone})` : times;
+  if (ruleText(record)) return `${ruleLabel(record)} at ${at}`;
   if (record.frequency === "daily") return `Daily at ${at}`;
   if (record.frequency === "weekly") return `Weekly at ${at}`;
   if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
   return "As needed";
 }
 
-export type RecordDraft = Pick<
-  ClinicalRecord,
-  "name" | "note" | "dose" | "date" | "endDate" | "frequency" | "times" | "timeZone"
->;
+export type RecordDraft = CalendarRule &
+  Pick<
+    ClinicalRecord,
+    "name" | "note" | "dose" | "date" | "endDate" | "frequency" | "times" | "timeZone"
+  >;
 /** How many times a day the form offers; one stored elsewhere with more keeps them. */
 export const MAX_TIMES = 6;
 /** What a draft's times are stored as. As needed has no use for more than the first. */
@@ -195,7 +205,10 @@ export function isRecordDate(date: string): boolean {
   const parsed = new Date(`${date}T00:00:00Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 }
-export function scheduleFor(id: string, input: RecordDraft): MedicationSchedule {
+export function scheduleFor(
+  id: string,
+  input: CalendarRule & Pick<RecordDraft, "date" | "endDate" | "times">,
+): MedicationSchedule {
   const base = {
     id,
     startDate: input.date,
@@ -203,12 +216,28 @@ export function scheduleFor(id: string, input: RecordDraft): MedicationSchedule 
   };
   if (input.frequency === "none" || input.frequency === "other")
     return { ...base, kind: "as-needed" };
+  if (input.frequency === "weekdays")
+    return { ...base, kind: "weekdays", weekdays: input.weekdays as number[], times: input.times };
+  if (input.frequency === "monthly") return { ...base, kind: "month-date", times: input.times };
+  if (input.frequency === "days" || input.frequency === "weeks") {
+    if (!Number.isInteger(input.interval) || Number(input.interval) > 99999)
+      throw new TypeError("Choose a whole interval");
+    return {
+      ...base,
+      kind: "interval",
+      everyDays: Number(input.interval) * (input.frequency === "weeks" ? 7 : 1),
+      times: input.times,
+    };
+  }
   if (input.frequency === "weekly")
     return { ...base, kind: "interval", everyDays: 7, times: input.times };
   return { ...base, kind: "daily", times: input.times };
 }
 const FREQUENCIES = { P1D: "daily", P1W: "weekly" } as const;
-const REPEATS = { daily: "P1D", weekly: "P1W", none: "", other: undefined } as const;
+const legacyRepeat = (rule: CalendarRule) =>
+  rule.frequency === "daily" ? "P1D" : rule.frequency === "weekly" ? "P1W" : undefined;
+const repeatText = (rule: CalendarRule) =>
+  legacyRepeat(rule) ?? (ruleText(rule) ? `RRULE:${ruleText(rule)}` : "");
 const frequencyOf = (repeat: string): ClinicalRecord["frequency"] =>
   Object.hasOwn(FREQUENCIES, repeat)
     ? FREQUENCIES[repeat as keyof typeof FREQUENCIES]
@@ -220,21 +249,54 @@ const frequencyOf = (repeat: string): ClinicalRecord["frequency"] =>
  * day isn't a change; one more or one fewer a day is.
  */
 export function scheduleChange(
-  previous: Pick<ClinicalRecord, "frequency" | "date" | "times" | "scheduleChanged">,
-  next: Pick<ClinicalRecord, "frequency" | "date" | "times">,
+  previous: CalendarRule & Pick<ClinicalRecord, "frequency" | "date" | "times" | "scheduleChanged">,
+  next: CalendarRule & Pick<ClinicalRecord, "frequency" | "date" | "times">,
   now: Date,
 ): Date | undefined {
   const same =
     previous.frequency === next.frequency &&
+    ruleText(previous) === ruleText(next) &&
     previous.times.length === next.times.length &&
     // A weekly medication falls on the weekday it started.
-    (next.frequency !== "weekly" || previous.date === next.date);
+    ((!ruleText(next) && next.frequency !== "weekly") || previous.date === next.date);
   return same ? previous.scheduleChanged : now;
+}
+function previousTimes(iri: string, document: HealthDocument) {
+  const groups = new Map<number, PastSchedule>();
+  for (const slot of parseSchedules(document)) {
+    if (
+      !slot.id.startsWith(`${iri}-past-`) ||
+      !slot.supersededAt ||
+      !slot.firstDay ||
+      !slot.time ||
+      !slot.timeZone
+    )
+      continue;
+    const until = slot.supersededAt;
+    const version = groups.get(+until) ?? {
+      ...(slot.doseRule
+        ? readRule(slot.doseRule)
+        : { frequency: frequencyOf(slot.repeat as string) }),
+      date: slot.firstDay.toISOString().slice(0, 10),
+      endDate: slot.lastDay?.toISOString().slice(0, 10),
+      times: [] as string[],
+      timeZone: slot.timeZone,
+      until,
+    };
+    version.times.push(slot.time);
+    groups.set(+until, version);
+  }
+  return [...groups.values()].sort((a, b) => +a.until - +b.until);
 }
 function describe(iri: string, document: HealthDocument) {
   const fields = new RecordFields(iri, document, DataFactory);
   const repeat = fields.text("repeatFrequency") ?? "";
-  const schedules = [...fields.parts]
+  const parts = [...fields.parts];
+  const past = parts.some((p) => p.value.startsWith(`${iri}-past-`))
+    ? previousTimes(iri, document)
+    : [];
+  const schedules = parts
+    .filter((p) => !p.value.startsWith(`${iri}-past-`))
     .filter((part) => part.termType !== "Literal")
     .map((part) => ({ part, fields: new ScheduleFields(part, document, DataFactory) }))
     .filter((schedule) => schedule.fields.types.has(HEALTH.Schedule));
@@ -248,14 +310,26 @@ function describe(iri: string, document: HealthDocument) {
   });
   const { times, mixed, followed } = storedTimes(
     repeating(fields),
-    read.map((schedule) => repeating(schedule.fields)),
+    read.map(({ part, fields }) => {
+      const row = repeating(fields);
+      if (part.value.startsWith(scheduleIri(iri))) {
+        const rule = new HealthSchedule(part, document, DataFactory).doseRule;
+        if (rule) row.repeatFrequency = `RRULE:${rule}`;
+      }
+      return row;
+    }),
   );
-  const frequency = mixed ? "other" : frequencyOf(repeat);
+  const rule: CalendarRule = mixed
+    ? { frequency: "other" }
+    : followed && repeat.startsWith("RRULE:")
+      ? readRule(repeat.slice(6))
+      : { frequency: frequencyOf(repeat) };
   const changed = new ScheduleFields(scheduleIri(iri), document, DataFactory).modified;
   return {
     fields,
     repeat,
-    frequency,
+    ...rule,
+    past,
     times,
     // What a new schedule replaces. One that another app keeps for something else isn't Health's.
     schedules: (followed ? read : own).map(({ part }) => part),
@@ -274,10 +348,18 @@ export function clinicalRecord(
   kind: ClinicalKind,
   etag: string | null = null,
 ): ClinicalRecord {
-  const { fields, repeat, frequency, date, times, scheduleChanged, reminders } = describe(
-    iri,
-    document,
-  );
+  const {
+    fields,
+    repeat,
+    frequency,
+    interval,
+    weekdays,
+    past,
+    date,
+    times,
+    scheduleChanged,
+    reminders,
+  } = describe(iri, document);
   return {
     id: ((iri.split("#")[0] as string).split("/").at(-1) as string).replace(/\.ttl$/, ""),
     iri,
@@ -289,6 +371,9 @@ export function clinicalRecord(
     date,
     endDate: fields.text("endDate") ?? "",
     frequency,
+    ...(weekdays ? { weekdays } : {}),
+    ...(interval ? { interval } : {}),
+    ...(past.length ? { past } : {}),
     ...(frequency === "other" ? { repeat } : {}),
     times,
     timeZone: fields.text("scheduleTimezone") ?? "UTC",
@@ -373,18 +458,62 @@ export async function saveRecord(
   const fields = new RecordFields(iri, document, DataFactory);
   if (kind === "medications" && !kept) {
     const changed = "create" in condition ? undefined : scheduleChange(previous, input, now);
-    // One time needs no schedule of its own: the record's own fields say it all.
-    const due = input.times.length > 1 ? input.times : [];
+    const rule = ruleText(input);
+    // Preserve each earlier calendar version once, even after several edits on the same day.
+    const prior = clinicalRecord(iri, document, kind);
+    const until = shift(now, 0);
+    if (
+      !("create" in condition) &&
+      (rule || ruleText(prior) || prior.past) &&
+      (changed === now ||
+        prior.times.join() !== input.times.join() ||
+        prior.timeZone !== input.timeZone ||
+        prior.date !== input.date ||
+        prior.endDate !== (input.endDate ?? "")) &&
+      prior.date &&
+      followsSchedule(prior) &&
+      prior.frequency !== "other" &&
+      prior.frequency !== "none" &&
+      !prior.past?.some((p) => +p.until === +until)
+    ) {
+      prior.times.forEach((time, index) => {
+        const part = DataFactory.namedNode(`${iri}-past-${+until}-${index}`);
+        const model = new HealthSchedule(part, document, DataFactory).mark();
+        Object.assign(model, {
+          time,
+          timeZone: prior.timeZone,
+          repeat: legacyRepeat(prior),
+          doseRule: ruleText(prior) || undefined,
+          firstDay: new Date(prior.date),
+          lastDay: prior.endDate ? new Date(prior.endDate) : undefined,
+          supersededAt: until,
+        });
+        fields.parts.add(part);
+      });
+    }
+    const due = rule || input.times.length > 1 ? input.times : [];
     const own = due.map((_, index) => scheduleIri(iri, index));
     const replaced = previous.schedules.filter((part) => !own.includes(part.value));
     for (const part of [...replaced, ...own.map((name) => DataFactory.namedNode(name))]) {
       const time = due[own.indexOf(part.value)];
       const schedule = new ScheduleFields(part, document, DataFactory);
       schedule.clear();
+      if (part.value.startsWith(scheduleIri(iri)))
+        Object.assign(new HealthSchedule(part, document, DataFactory), {
+          doseRule: undefined,
+          firstDay: undefined,
+          lastDay: undefined,
+        });
       if (time) {
         const model = new HealthSchedule(part, document, DataFactory).mark();
         model.time = time;
-        model.repeat = REPEATS[input.frequency] as NonNullable<HealthSchedule["repeat"]>;
+        if (rule)
+          Object.assign(model, {
+            doseRule: rule,
+            firstDay: new Date(input.date),
+            lastDay: input.endDate ? new Date(input.endDate) : undefined,
+          });
+        else model.repeat = legacyRepeat(input) as NonNullable<HealthSchedule["repeat"]>;
         model.timeZone = input.timeZone;
         fields.parts.add(part);
       } else if (part.value !== scheduleIri(iri)) {
@@ -407,7 +536,7 @@ export async function saveRecord(
   for (const [key, value] of Object.entries({
     text: input.dose,
     startDate: input.date,
-    repeatFrequency: kept ? previous.repeat : (REPEATS[input.frequency] as string),
+    repeatFrequency: kept ? previous.repeat : repeatText(input),
     ...(kept ? {} : { startTime: input.times[0] as string }),
     scheduleTimezone: input.timeZone,
   }))
@@ -444,19 +573,40 @@ export function followsSchedule(record: ClinicalRecord): boolean {
  */
 export function nextDose(record: ClinicalRecord, now: Date): Date | null {
   if (!record.date) return record.reminders.find((at) => at >= now) ?? null;
-  // The start day begins at most 14 hours before midnight UTC, wherever the reader is.
-  const start = Math.max(
-    Math.floor(now.getTime() / 1000) * 1000,
-    Date.parse(`${record.date}T00:00:00Z`) - 14 * 3_600_000,
+  return upcoming(record, now, 1)[0] ?? null;
+}
+
+/** First dose on each upcoming date in the prescription zone. Work in bounded windows. */
+export function upcoming(record: RecordDraft, now: Date, count = 3): Date[] {
+  const found = new Map<string, Date>();
+  let start = Math.max(Math.floor(+now / 1000) * 1000, Date.parse(record.date) - 14 * 3600000);
+  const limit = Math.min(
+    Date.parse("2099-12-31T23:59:59Z"),
+    Date.parse(record.endDate || "2099-12-31") + 2 * DAY,
   );
   try {
-    const dose = generateDueDoses(
-      scheduleFor(record.iri, record),
-      { start, end: start + 9 * DAY },
-      record.timeZone,
-    )[0];
-    return dose ? new Date(dose.scheduledAt) : null;
+    const plan = scheduleFor("preview", record);
+    if (plan.kind === "as-needed") return [];
+    const format = new Intl.DateTimeFormat("en-CA", { timeZone: record.timeZone });
+    while (start < limit && found.size < count) {
+      const span =
+        plan.kind === "interval"
+          ? Math.min(365, plan.everyDays * count + 2)
+          : plan.kind === "month-date"
+            ? 200
+            : plan.kind === "daily"
+              ? 5
+              : 24;
+      const end = Math.min(limit, start + span * DAY);
+      for (const { scheduledAt } of generateDueDoses(plan, { start, end }, record.timeZone)) {
+        const day = format.format(scheduledAt);
+        if (!found.has(day)) found.set(day, new Date(scheduledAt));
+        if (found.size === count) break;
+      }
+      start = end;
+    }
   } catch {
-    return null;
+    return [];
   }
+  return [...found.values()];
 }

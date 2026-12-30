@@ -100,7 +100,7 @@ export function dosesTaken(
     return plain;
   if (!own.length) return null;
   const began = shift(new Date(Math.min(...own.map((dose) => when(dose).getTime()))), 0);
-  const changed = record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
+  const changed = !record.past && record.scheduleChanged ? shift(record.scheduleChanged, 0) : began;
   const tracked = changed > began ? changed : began;
   const start = tracked > range.start ? tracked : range.start;
   const count = { taken: 0, skipped: 0, expected: 0 };

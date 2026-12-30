@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 import type { DoseWindow, MedicationSchedule } from "./types";
 
@@ -95,6 +96,7 @@ export function validateSchedule(schedule: MedicationSchedule): ScheduleBounds {
     }
   }
   switch (schedule.kind) {
+    case "month-date":
     case "daily":
       shape(schedule, [...baseKeys, "times"], "invalid-schedule");
       break;

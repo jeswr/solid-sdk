@@ -85,6 +85,8 @@ function eligible(
   switch (schedule.kind) {
     case "daily":
       return true;
+    case "month-date":
+      return new Date(day * DAY).getUTCDate() === Number(schedule.startDate.slice(8));
     case "weekdays":
       return schedule.weekdays.includes(((day + 3) % 7) + 1);
     case "interval":

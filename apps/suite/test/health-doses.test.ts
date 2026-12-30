@@ -1164,3 +1164,75 @@ describe("doses in an export", () => {
     ]);
   });
 });
+
+describe("calendar rules on medicine records", () => {
+  it.each([
+    [
+      { frequency: "days", interval: 2 },
+      ["01", "03", "05", "07", "09", "11", "13", "15", "17", "19", "21", "23", "25", "27", "29"],
+    ],
+    [{ frequency: "weeks", interval: 2 }, ["01", "15", "29"]],
+    [
+      { frequency: "weekdays", weekdays: [1, 3, 5] },
+      ["02", "04", "06", "09", "11", "13", "16", "18", "20", "23", "25", "27"],
+    ],
+    [{ frequency: "monthly" }, ["01"]],
+  ] as const)("saves %o with two times, reminders and inclusive bounds", async (rule, days) => {
+    const { store } = setup();
+    const date = "2026-11-01";
+    const values = {
+      ...draft,
+      ...rule,
+      date,
+      times: ["08:00", "19:00"],
+      endDate: "2026-11-29",
+    } as RecordDraft;
+    await saveRecord(store, OWNER, "medications", "pill", values, { create: true }, new Date(date));
+    const [loaded] = (await loadRecords(store, "medications")) as [ClinicalRecord];
+    expect(loaded).toMatchObject(values);
+    const times = days.flatMap((day) =>
+      values.times.map((t) => new Date(`2026-11-${day}T${t}:00Z`)),
+    );
+    expect(loaded.reminders.sort((a, b) => +a - +b)).toEqual(times);
+    expect(
+      scheduledDoses(loaded, [], new Date(date), new Date("2026-12-02"), NOW).map(
+        (x) => x.scheduledAt,
+      ),
+    ).toEqual(times);
+    expect(nextDose(loaded, new Date("2026-11-02"))).toEqual(
+      times.find((t) => +t >= Date.parse("2026-11-02")) ?? null,
+    );
+  });
+  it("keeps earlier weekdays and their answers across changes, including another amount", async () => {
+    const { store } = setup();
+    const read = async () => (await loadRecords(store, "medications"))[0] as ClinicalRecord;
+    await saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      { ...draft, frequency: "weekdays", weekdays: [1, 3, 5] },
+      { create: true },
+      new Date(draft.date),
+    );
+    const old = await read();
+    await saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      { ...draft, dose: "2", frequency: "days", interval: 2, date: "2026-11-10" },
+      { etag: old.etag as string },
+      NOW,
+    );
+    const fresh = await read();
+    const logged = [
+      dose("2026-11-04"),
+      dose("2026-11-09"),
+      { ...dose("2026-11-10"), regimen: { name: "a", directions: "1" } },
+    ];
+    const rows = scheduledDoses(fresh, logged, new Date("2026-11-04"), new Date("2026-11-12"), NOW);
+    expect(rows.map((r) => r.state)).toEqual(["taken", "missed", "taken", "taken"]);
+    expect(adherence(fresh, logged, NOW)).toMatchObject({ taken: 3, expected: 4 });
+  });
+});
