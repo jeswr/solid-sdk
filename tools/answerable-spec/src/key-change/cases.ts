@@ -44,6 +44,9 @@ class KeyEntry extends Node {
   get of() {
     return this.address("keyOf");
   }
+  get from() {
+    return this.time("validFrom");
+  }
   covers(at: number) {
     return this.time("validFrom") <= at && at < this.time("validUntil");
   }
