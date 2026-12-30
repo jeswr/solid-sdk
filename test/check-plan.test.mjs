@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { load } from "js-yaml";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { manifestsLockedAnew, plan, share, touchedPackages } from "../scripts/check-plan.mjs";
+import {
+  manifestsLockedAnew,
+  plan,
+  plannedFiles,
+  share,
+  touchedPackages,
+} from "../scripts/check-plan.mjs";
 import { suiteTests } from "../scripts/suite-tests.mjs";
 
 const repository = new URL("..", import.meta.url).pathname;
@@ -157,38 +163,101 @@ describe("the plan of a pull request", () => {
     }
   });
 
-  it("knows whose dependencies a lock file changed, when nothing shared did", () => {
-    const project = (version) => `    dependencies:\n      n3:\n        version: ${version}\n`;
+  describe("a lock file", () => {
+    const entry = (name, version) =>
+      `      ${name}:\n        specifier: '*'\n        version: ${version}\n`;
     const lock = (projects, { shared = "n3@2.1.1: {}", setting = "true" } = {}) =>
       `lockfileVersion: '9.0'\n\nsettings:\n  peers: ${setting}\n\nimporters:\n\n${Object.entries(
         projects,
       )
-        .map(([folder, body]) => `  ${folder}:${body ? `\n${body}` : " {}\n"}`)
+        .map(([folder, entries]) =>
+          entries.length > 0
+            ? `  ${folder}:\n    dependencies:\n${entries.join("")}`
+            : `  ${folder}: {}\n`,
+        )
         .join("\n")}\npackages:\n\n  ${shared}\n`;
-    const before = { ".": project("2.1.1"), "apps/suite": project("2.1.1"), "packages/a": "" };
+    const n3 = entry("n3", "2.1.1");
+    const link = entry("'@jeswr/a'", "link:../../packages/a");
+    const before = {
+      ".": [n3],
+      "apps/suite": [n3, entry("debug", "4.4.3")],
+      "packages/a": [],
+      "packages/b": [entry("debug", "4.3.0")],
+    };
     const from = lock(before);
-    const added = { ...before, "tools/new": project("2.1.1") };
-    expect(manifestsLockedAnew(from, lock(added))).toEqual(["tools/new/package.json"]);
-    expect(manifestsLockedAnew(lock(added), from)).toEqual(["tools/new/package.json"]);
-    expect(manifestsLockedAnew(from, lock({ ...before, "packages/a": project("2.1.1") }))).toEqual([
-      "packages/a/package.json",
-    ]);
-    // Anything that more than one project is installed with reaches them all.
-    expect(manifestsLockedAnew(from, lock(added, { shared: "n3@2.1.2: {}" }))).toBeUndefined();
-    expect(manifestsLockedAnew(from, lock(added, { setting: "false" }))).toBeUndefined();
-    expect(manifestsLockedAnew(from, lock({ ...before, ".": project("2.1.0") }))).toBeUndefined();
-    expect(manifestsLockedAnew(from, "not a lock file")).toBeUndefined();
-    expect(manifestsLockedAnew(from, from)).toBeUndefined();
-  });
+    const given = (projects) => manifestsLockedAnew(from, lock({ ...before, ...projects }));
 
-  it("reads the projects of the real lock file", () => {
-    const now = read("pnpm-lock.yaml");
-    for (const folder of ["apps/suite", "packages/fetch-rdf"]) {
-      const other = now.replace(`\n  ${folder}:\n`, `\n  ${folder}:\n    extra: 1\n`);
-      expect(manifestsLockedAnew(now, other)).toEqual([`${folder}/package.json`]);
-    }
-    // A change to the Suite's own dependencies still runs the Suite.
-    expect(plan(["apps/suite/package.json"], repository).suite).toBe(true);
+    it("stands for the projects that it gives something", () => {
+      expect(given({ "tools/new": [n3, link] })).toEqual(["tools/new/package.json"]);
+      expect(given({ "packages/a": [n3] })).toEqual(["packages/a/package.json"]);
+      expect(given({ "packages/b": [link, ...before["packages/b"]] })).toEqual([
+        "packages/b/package.json",
+      ]);
+    });
+
+    it("reaches everything when a dependency changes or goes, or is new to the workspace", () => {
+      expect(given({ "apps/suite": [n3, entry("debug", "4.3.0")] })).toBeUndefined();
+      expect(given({ "apps/suite": [n3] })).toBeUndefined();
+      expect(given({ "tools/new": [entry("n3", "2.0.3")] })).toBeUndefined();
+      expect(given({ ".": [n3, link] })).toBeUndefined();
+      expect(given({})).toBeUndefined();
+      const { "packages/b": _, ...fewer } = before;
+      expect(manifestsLockedAnew(from, lock(fewer))).toBeUndefined();
+    });
+
+    it("reaches everything when another version would be the one that all packages find", () => {
+      // The first project decides: 4.4.3 from apps/suite, until apps/new comes before it.
+      const old = entry("debug", "4.3.0");
+      expect(given({ "tools/new": [old] })).toEqual(["tools/new/package.json"]);
+      expect(
+        manifestsLockedAnew(from, lock({ ".": [n3], "apps/new": [old], ...before })),
+      ).toBeUndefined();
+    });
+
+    it("reaches everything when something shared differs, or it can't be read", () => {
+      const added = { ...before, "tools/new": [n3] };
+      expect(manifestsLockedAnew(from, lock(added, { shared: "n3@2.1.2: {}" }))).toBeUndefined();
+      expect(manifestsLockedAnew(from, lock(added, { setting: "false" }))).toBeUndefined();
+      expect(manifestsLockedAnew(from, "not a lock file")).toBeUndefined();
+      expect(manifestsLockedAnew(from, lock({ ...before, "'.'": [n3] }))).toBeUndefined();
+      expect(
+        manifestsLockedAnew(from, lock(added).replace("version: 2.1.1", "- 2.1.1")),
+      ).toBeUndefined();
+      const files = ["pnpm-lock.yaml"];
+      expect(plannedFiles(files, () => [undefined, from])).toEqual(files);
+      expect(plannedFiles(files, () => [from, undefined])).toEqual(files);
+    });
+
+    it("plans the real one by what it gives", () => {
+      const now = read("pnpm-lock.yaml");
+      const planned = (change) => {
+        const files = plannedFiles(["pnpm-lock.yaml"], () => [now, change(now)]);
+        return { files, ...plan(files, repository) };
+      };
+      // A tool that nothing uses gets a project of the workspace.
+      const tool = "\n  tools/concord-models:\n    dependencies:\n";
+      expect(now).toContain(tool);
+      const own = planned((text) =>
+        text.replace(tool, `${tool}${entry("'@jeswr/new'", "link:../../packages/new")}`),
+      );
+      expect(own.files).toEqual(["tools/concord-models/package.json"]);
+      expect(own.packages.map(({ filter }) => filter).join()).toContain("@jeswr/concord-models");
+      expect(own.unit.length).toBeLessThan(6);
+      // One that the Suite uses still runs the Suite.
+      const shared = "\n  packages/fetch-rdf:\n    dependencies:\n";
+      expect(now).toContain(shared);
+      const used = planned((text) =>
+        text.replace(shared, `${shared}${entry("'@jeswr/new'", "link:../new")}`),
+      );
+      expect(used.files).toEqual(["packages/fetch-rdf/package.json"]);
+      expect(used.suite).toBe(true);
+      // Any other change to it runs a sample of everything.
+      const other = planned((text) =>
+        text.replace(/^packages:\n/m, "packages:\n\n  new@1.0.0: {}\n"),
+      );
+      expect(other.files).toEqual(["pnpm-lock.yaml"]);
+      expect(other.unit).toHaveLength(6);
+    });
   });
 
   it("looks at the coverage of a new file that no test reaches", () => {
