@@ -2,6 +2,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 /**
  * The shared federated **Contacts** model — typed read/write accessors over the
  * SolidOS `vcard:AddressBook` family (an address book, its people/groups index
@@ -83,6 +84,7 @@ import {
   dc,
   dct,
   rdf,
+  schema,
   VCARD_ADDRESS_BOOK,
   VCARD_BDAY,
   VCARD_COUNTRY_NAME,
@@ -110,8 +112,10 @@ import {
   VCARD_STREET_ADDRESS,
   VCARD_TITLE,
   VCARD_URL,
+  VCARD_VALUE,
   VCARD_WEB_ID,
   VCARD_WORK,
+  vcard,
   xsd,
 } from "./vocab.js";
 
@@ -177,6 +181,8 @@ export interface AddressBookData {
 export interface ContactData {
   /** `vcard:fn` — the formatted/display name (required). */
   name: string;
+  /** A card for the organisation itself, distinct from a person's employer. */
+  isOrganization?: boolean;
   /** `vcard:inAddressBook` — the owning address book (`<book>#this`). */
   inAddressBook?: string;
   /** `vcard:hasEmail` — the contact's emails, as canonical `mailto:` IRIs. */
@@ -379,6 +385,9 @@ export class ContactBook extends TermWrapper {
 }
 
 const WEBSITE = [VCARD_URL, VCARD_HAS_URL];
+const ORGANIZATION_WEBSITE = [schema("url"), ...WEBSITE];
+// contacts-pane 4.1.0 webidControl.ts:166 and solid-logic 6.2.0 contactsDirectory.ts:70.
+const SOLIDOS_WEB_ID = vcard("WebID");
 const isWebAddress = (value: string) =>
   isRdfHttpIri(value) && httpIriOrUndefined(value) !== undefined;
 
@@ -409,6 +418,11 @@ export class Contact extends TermWrapper {
     return this.types.has(VCARD_INDIVIDUAL);
   }
 
+  /** The organisation card shown by contacts-pane individual.ts:23. */
+  get isOrganization(): boolean {
+    return this.types.has(vcard("Organization")) || this.types.has(schema("Organization"));
+  }
+
   /** `vcard:fn` — the formatted/display name. */
   get name(): string | undefined {
     return OptionalFrom.subjectPredicate(this, VCARD_FN, LiteralAs.string);
@@ -435,7 +449,12 @@ export class Contact extends TermWrapper {
 
   /** `dct:created` (DC Terms) — the person document's creation time. */
   get created(): Date | undefined {
-    return OptionalFrom.subjectPredicate(this, dct("created"), LiteralAs.date);
+    const created = OptionalFrom.subjectPredicate(this, dct("created"), LiteralAs.date);
+    if (created || !this.id.endsWith("#this")) return created;
+    // contacts-pane contactLogic.ts:52 dates the file, not its subject.
+    const document = new TermWrapper(this.id.slice(0, -"#this".length), this.dataset, this.factory);
+    const date = OptionalFrom.subjectPredicate(document, dct("created"), LiteralAs.string);
+    return date && isXsdDateTime(date) ? new Date(date) : undefined;
   }
   set created(value: Date | undefined) {
     OptionalAs.object(this, dct("created"), value, LiteralFrom.dateTime);
@@ -776,12 +795,12 @@ export class Contact extends TermWrapper {
   }
 
   /**
-   * Replace the contact's WebID, written as the structured `[ a vcard:WebId; vcard:value
-   * <webid> ]` form. A non-http(s) value is dropped (untrusted input). The contact's
+   * Replace the contact's WebID. With `solidOS`, write a literal on a node marked as both
+   * `vcard:WebID` and `vcard:WebId`; by default write an IRI on a `vcard:WebId` node. A non-http(s) value is dropped (untrusted input). The contact's
    * {@link websites} stay; if there are any and no WebID, an empty `vcard:WebId` node says so,
    * because a contact without one has its first `vcard:url` read as the WebID.
    */
-  setWebId(webId: string | undefined): void {
+  setWebId(webId: string | undefined, options?: { solidOS?: boolean }): void {
     const current = this.webId;
     const wanted = isHttpIri(webId) ? webId : undefined;
     const explicit = this.webIdPoints();
@@ -801,7 +820,21 @@ export class Contact extends TermWrapper {
       return;
     }
     for (const point of replaced) detachPoint(this, point);
-    if (wanted !== undefined || this.webId !== undefined)
+    if (wanted && options?.solidOS) {
+      // The pane removes the exact literal it constructs from the address (webidControl.ts:207).
+      const node = newBlankNode(this);
+      linkNode(this, VCARD_URL, node);
+      const child = new TermWrapper(node, this.dataset, this.factory);
+      const types = SetFrom.subjectPredicate(
+        child,
+        rdf("type"),
+        NamedNodeAs.string,
+        NamedNodeFrom.string,
+      );
+      types.add(VCARD_WEB_ID);
+      types.add(SOLIDOS_WEB_ID);
+      OptionalAs.object(child, VCARD_VALUE, wanted, LiteralFrom.string);
+    } else if (wanted !== undefined || this.webId !== undefined)
       addPoint(this, VCARD_URL, [VCARD_WEB_ID], wanted);
   }
 
@@ -813,7 +846,8 @@ export class Contact extends TermWrapper {
     return readPoints(this, [VCARD_URL], isWebAddress).flatMap((point) => {
       const { object } = point.edge;
       if (object.termType !== "BlankNode" && object.termType !== "NamedNode") return [];
-      if (!readTypes(this, object).includes(VCARD_WEB_ID)) return [];
+      const types = readTypes(this, object);
+      if (!types.includes(VCARD_WEB_ID) && !types.includes(SOLIDOS_WEB_ID)) return [];
       const own = object.value.split("#")[0] === this.value.split("#")[0];
       return [point.node || !own ? point : { ...point, node: object }];
     });
@@ -835,7 +869,8 @@ export class Contact extends TermWrapper {
 
   private websitePoints(webId: string | undefined) {
     const explicit = new Set(this.webIdPoints().map(({ edge }) => edge.object.value));
-    return readPoints(this, WEBSITE, (value) => this.isWebsite(value, webId)).filter(
+    const predicates = this.isOrganization ? ORGANIZATION_WEBSITE : WEBSITE;
+    return readPoints(this, predicates, (value) => this.isWebsite(value, webId)).filter(
       ({ edge }) => !explicit.has(edge.object.value),
     );
   }
@@ -855,7 +890,7 @@ export class Contact extends TermWrapper {
     const key = (value: string) => httpIriOrUndefined(value) ?? value;
     editPoints(
       this,
-      WEBSITE,
+      this.isOrganization ? ORGANIZATION_WEBSITE : WEBSITE,
       websites
         .map(httpIriOrUndefined)
         .filter((value) => value !== undefined && value !== webId)
@@ -864,15 +899,21 @@ export class Contact extends TermWrapper {
         accept: (value) => this.isWebsite(value, webId),
         key,
         add: ({ value }) =>
-          SetFrom.subjectPredicate(this, VCARD_URL, NamedNodeAs.string, NamedNodeFrom.string).add(
-            value,
-          ),
+          SetFrom.subjectPredicate(
+            this,
+            this.isOrganization ? schema("url") : VCARD_URL,
+            NamedNodeAs.string,
+            NamedNodeFrom.string,
+          ).add(value),
         direct: true,
         ignore: ({ edge }) => explicit.some((point) => point.edge.object.equals(edge.object)),
       },
     );
     // Say which address is the WebID (or that none is), or a website would be read as it.
-    if (!explicit.length && this.websitePoints(webId).length)
+    if (
+      !explicit.length &&
+      this.websitePoints(webId).some(({ edge }) => edge.predicate.value === VCARD_URL)
+    )
       addPoint(this, VCARD_URL, [VCARD_WEB_ID], webId);
   }
 }
@@ -1022,14 +1063,15 @@ export async function parseAddressBookTtl(
 
 /**
  * Parse a contact out of a dataset, or `undefined` if the subject
- * (`${personDocUrl}#this`) is not a `vcard:Individual`.
+ * (`${personDocUrl}#this`) is neither a person nor an organisation.
  */
 export function parsePerson(personDocUrl: string, dataset: DatasetCore): ContactData | undefined {
   const person = new Contact(personSubject(personDocUrl), dataset, DataFactory);
-  if (!person.isIndividual) return undefined;
+  if (!person.isIndividual && !person.isOrganization) return undefined;
   const emails = person.emails;
   const phones = person.phones;
   const data: ContactData = { name: person.name ?? "" };
+  if (person.isOrganization) data.isOrganization = true;
   if (person.inAddressBook !== undefined) data.inAddressBook = person.inAddressBook;
   if (emails.length > 0) data.emails = emails;
   if (phones.length > 0) data.phones = phones;
@@ -1072,15 +1114,21 @@ function differs(types: ContactPointTypes, usual: string): boolean {
  * Malformed emails/phones and a non-http(s) WebID / inAddressBook are dropped
  * (untrusted input).
  */
-export function buildPerson(personDocUrl: string, data: ContactData): Store {
+export function buildPerson(
+  personDocUrl: string,
+  data: ContactData,
+  options?: { solidOS?: boolean },
+): Store {
   const store = new Store();
-  const person = new Contact(personSubject(personDocUrl), store, DataFactory).mark();
+  const person = new Contact(personSubject(personDocUrl), store, DataFactory);
+  if (data.isOrganization) person.types.add(vcard("Organization"));
+  else person.mark();
   person.name = data.name || undefined;
   person.uid = `urn:uuid:${crypto.randomUUID()}`;
   person.inAddressBook = httpIriOrUndefined(data.inAddressBook);
   person.setEmails(data.emails ?? [], data.emailTypes);
   person.setPhones(data.phones ?? [], data.phoneTypes);
-  person.setWebId(data.webId);
+  person.setWebId(data.webId, options);
   person.setWebsites(data.websites ?? []);
   person.note = data.note || undefined;
   person.organization = data.organization || undefined;
@@ -1096,8 +1144,12 @@ export function buildPerson(personDocUrl: string, data: ContactData): Store {
 }
 
 /** Serialise a contact to Turtle (via `n3.Writer`). */
-export async function serializePerson(personDocUrl: string, data: ContactData): Promise<string> {
-  return storeToTurtle(buildPerson(personDocUrl, data));
+export async function serializePerson(
+  personDocUrl: string,
+  data: ContactData,
+  options?: { solidOS?: boolean },
+): Promise<string> {
+  return storeToTurtle(buildPerson(personDocUrl, data, options));
 }
 
 /**

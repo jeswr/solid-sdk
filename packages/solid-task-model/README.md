@@ -198,6 +198,14 @@ package's existing guarded object-by-object policy. No generator or runtime code
 
 ## Contacts
 
+<!-- AUTHORED-BY GPT-6.3 Astra (OpenAI Codex) -->
+The reader accepts cards from contacts-pane 4.1.0, including a creation time on the document and
+`vcard:Organization` or `schema:Organization` with a `schema:url` homepage. `isOrganization` marks an
+organisation card. `organization` is a person's employer. When writing a WebID for SolidOS, pass
+`{ solidOS: true }` as the last argument of `buildPerson`, `serializePerson` or `setWebId`. This writes
+the address as text with both `vcard:WebID` (the directory and removal control) and `vcard:WebId`
+(older Suite readers). Existing WebIDs in either spelling are read without rewriting them.
+
 | Field of `ContactData` and `Contact` | RDF written | Also read |
 | --- | --- | --- |
 | `phones`, `emails` | `vcard:hasTelephone [ a vcard:Cell ; vcard:value <tel:…> ]`, `vcard:hasEmail [ a vcard:Home ; vcard:value <mailto:…> ]` | a named node, `vcard:hasValue`, a direct link |

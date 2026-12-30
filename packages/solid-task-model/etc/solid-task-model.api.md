@@ -50,7 +50,9 @@ export function buildPeopleIndex(bookSubjectIri: string, entries: {
 }[]): Store;
 
 // @public
-export function buildPerson(personDocUrl: string, data: ContactData): Store;
+export function buildPerson(personDocUrl: string, data: ContactData, options?: {
+    solidOS?: boolean;
+}): Store;
 
 // @public (undocumented)
 export function buildTask(resourceUrl: string, data: TaskData): Store;
@@ -81,6 +83,7 @@ export class Contact extends TermWrapper {
     get inAddressBook(): string | undefined;
     set inAddressBook(value: string | undefined);
     get isIndividual(): boolean;
+    get isOrganization(): boolean;
     get jobTitle(): string | undefined;
     set jobTitle(value: string | undefined);
     mark(): this;
@@ -100,7 +103,9 @@ export class Contact extends TermWrapper {
     setAddresses(addresses: readonly ContactAddress[]): void;
     setEmails(emails: readonly string[], types?: ContactPointTypes): void;
     setPhones(phones: readonly string[], types?: ContactPointTypes): void;
-    setWebId(webId: string | undefined): void;
+    setWebId(webId: string | undefined, options?: {
+        solidOS?: boolean;
+    }): void;
     setWebsites(websites: readonly string[]): void;
     get types(): Set<string>;
     get uid(): string | undefined;
@@ -152,6 +157,7 @@ export interface ContactData {
     emails?: string[];
     emailTypes?: ContactPointTypes;
     inAddressBook?: string;
+    isOrganization?: boolean;
     jobTitle?: string;
     name: string;
     note?: string;
@@ -331,7 +337,9 @@ export function serializePeopleIndex(bookSubjectIri: string, entries: {
 }[]): Promise<string>;
 
 // @public
-export function serializePerson(personDocUrl: string, data: ContactData): Promise<string>;
+export function serializePerson(personDocUrl: string, data: ContactData, options?: {
+    solidOS?: boolean;
+}): Promise<string>;
 
 // @public (undocumented)
 export function serializeTask(resourceUrl: string, data: TaskData): Promise<string>;

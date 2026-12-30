@@ -1,0 +1,36 @@
+# AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
+# Captured from contacts-pane 4.1.0 in mashlib 3.1.2 on CSS 7.
+@prefix : <#>.
+@prefix dct: <http://purl.org/dc/terms/>.
+@prefix foaf: <http://xmlns.com/foaf/0.1/>.
+@prefix solid: <http://www.w3.org/ns/solid/terms#>.
+@prefix vcard: <http://www.w3.org/2006/vcard/ns#>.
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#>.
+
+<> dct:created "2026-12-30T23:15:36Z"^^xsd:dateTime.
+
+:id1798672554610
+    vcard:country-name "UK";
+    vcard:locality "Leeds";
+    vcard:postal-code "LS1 1AA";
+    vcard:region "Yorkshire";
+    vcard:street-address "14 Lime Road".
+:id1798672554662 a vcard:Work; vcard:value <mailto:mira@example.test>.
+
+:id1798672554780 a vcard:Cell; vcard:value <tel:+441132220001>.
+
+:this
+    a vcard:Individual;
+    vcard:bday "1992-04-15"^^xsd:date;
+    vcard:fn "Mira Dale";
+    vcard:hasAddress :id1798672554610;
+    vcard:hasEmail :id1798672554662;
+    vcard:hasPhoto <apple-touch-icon.png>;
+    vcard:hasTelephone :id1798672554780;
+    vcard:note "From SolidOS";
+    vcard:organization-name "Elm Works";
+    vcard:role "Director";
+    vcard:url
+    [ a vcard:WebID; vcard:value "http://localhost:3120/bob/profile/card#me" ];
+    solid:preferredSubjectPronoun "she";
+    foaf:nick "Mimi".
