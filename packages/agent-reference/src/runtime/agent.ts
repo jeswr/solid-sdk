@@ -10997,14 +10997,35 @@ export class AgentRuntime {
       admission.failIntegrity("capacity", "replay set is full; refusing new input");
       this.reject("capacity", "replay set is full; refusing new input");
     }
+    const earlierAcceptance = ownOffer && this.retainedMessageViews.get(msg.id);
+    const refuseChangedContent = () => {
+      if (earlierAcceptance && digestOf(earlierAcceptance) !== msgDigest) {
+        admission.failIntegrity("replay-conflict", "message id reused with different content");
+        this.reject("replay-conflict", "message id reused with different content");
+      }
+      // CORE-E-9: this comes before every question about the sender or its route.
+      const conflicting = Object.values(this.state.trustHolds).some(
+        ({ message }) =>
+          message.id === msg.id &&
+          message.from.actor === msg.from.actor &&
+          digestOf(message) !== msgDigest,
+      );
+      if (conflicting) {
+        const detail = "held message id reused with different bytes";
+        admission.failIntegrity("replay-conflict", detail);
+        this.reject("replay-conflict", detail);
+      }
+    };
     if (!checked.ok) {
       // Without its adapter no answer can leave, and the acceptance may be fine once it is back.
       if (ownOffer && !alternativeInstalled(this.options.gates ?? {}, msg.configuration)) {
         const reason = "missing-context";
         admission.failIntegrity(reason, checked.detail);
         admission.refuse(reason, checked.detail);
+        this.persist();
         return this.result("pending-approval", { reason, outbound: [] });
       }
+      if (ownOffer) refuseChangedContent();
       admission.failIntegrity(checked.reason, checked.detail);
       const other = await this.answerOtherAcceptance(msg, admission);
       if (other) return other;
@@ -11020,23 +11041,7 @@ export class AgentRuntime {
     }
     const other = await this.answerOtherAcceptance(msg, admission, checked);
     if (other) return other;
-    const earlierAcceptance = ownOffer && this.retainedMessageViews.get(msg.id);
-    if (earlierAcceptance && digestOf(earlierAcceptance) !== msgDigest) {
-      admission.failIntegrity("replay-conflict", "message id reused with different content");
-      this.reject("replay-conflict", "message id reused with different content");
-    }
-    // CORE-E-9: this comes before every question about the sender or its route.
-    const conflicting = Object.values(this.state.trustHolds).some(
-      ({ message }) =>
-        message.id === msg.id &&
-        message.from.actor === msg.from.actor &&
-        digestOf(message) !== msgDigest,
-    );
-    if (conflicting) {
-      const detail = "held message id reused with different bytes";
-      admission.failIntegrity("replay-conflict", detail);
-      this.reject("replay-conflict", detail);
-    }
+    refuseChangedContent();
     const heldAs = [
       ...Object.entries(this.state.trustHolds)
         .filter(([, { message }]) => message.id === msg.id && digestOf(message) === msgDigest)
@@ -18664,7 +18669,11 @@ export class AgentRuntime {
       this.commitmentsVersion02(message.configuration) &&
       (this.repeatedCommitment(message) || message.kind === "accept")
     ) {
-      // A compacted conversation has only its exact signed answer left.
+      // A compacted conversation has only its exact signed answer left, which passes no gate.
+      if (!alternativeInstalled(this.options.gates ?? {}, message.configuration))
+        throw new MessageReleaseError(
+          this.result("rejected", { reason: "missing-context", outbound: [] }),
+        );
       return this.outboundFromEntry(entry);
     }
     const authored = this.isAuthored(entry, message);

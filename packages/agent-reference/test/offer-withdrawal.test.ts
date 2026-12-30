@@ -7992,6 +7992,12 @@ it.each([
       outcome: "refuse",
       reason: "missing-context",
     });
+    expect(ledger.entries().at(-2)?.record).toMatchObject({
+      type: "gate-check",
+      check: "integrity",
+      verdict: "indeterminate",
+      reason: "missing-context",
+    });
   }
   const { recordMessages, seen, trustHolds, configurationHolds, conversations } = saved();
   expect({ recordMessages, seen, trustHolds, configurationHolds, conversations }).toEqual({
@@ -8006,6 +8012,44 @@ it.each([
   a = await f.open(offeror);
   expect((await a.receive(accept.wire)).outbound.map((o) => o.kind)).toEqual(["receipt"]);
   a.close();
+  f.b.close();
+});
+
+it("keeps the saved answer of a compacted exchange while its adapter is missing", async () => {
+  const adapter = { installed: true };
+  const f = await fixture(quote, undefined, false, true, true, { adapter });
+  const accept = await f.approveAccept();
+  weaker(f);
+  const refusal = required((await f.a.receive(accept.wire)).outbound[0]);
+  await f.a.markHandedOff([refusal.id]);
+  await f.a.compact();
+  expect(f.a.conversation(f.conversation)).toBeUndefined();
+  for (const installed of [true, false, true]) {
+    adapter.installed = installed;
+    const a = await f.open(offeror);
+    expect((await a.receive(accept.wire)).outbound.map((o) => o.wire)).toEqual(
+      installed ? [refusal.wire] : [],
+    );
+    a.close();
+  }
+  f.b.close();
+});
+
+it("does not settle an offer with other content of the acceptance that waits", async () => {
+  const f = await fixture(quote, undefined, true, true);
+  const accept = await f.approveAccept();
+  Object.assign(f.a["options"].gates!, {
+    trust: { levels: ["own-list"], onUnknown: "ask-principal" },
+  });
+  expect((await f.a.receive(accept.wire)).disposition).toBe("pending-approval");
+  const changed = await craftSigned(f.cast.get(offeree.name), {
+    ...accept.message,
+    expiresAt: new Date(Date.parse(accept.message.expiresAt) - 1000).toISOString(),
+  });
+  withOtherIdentity(f.a);
+  expect(await f.a.receive(changed)).toMatchObject({ reason: "replay-conflict", outbound: [] });
+  expect(f.a["state"].recordMessages[f.offer.id]?.settledAccept).toBeUndefined();
+  f.a.close();
   f.b.close();
 });
 
