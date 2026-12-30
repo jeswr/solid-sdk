@@ -174,7 +174,7 @@ const PLAIN_NUMBER = /^[+-]?(?:0|[1-9]\d*)(?:\.\d+)?(?:e[+-]?\d+)?$/i;
  */
 function sameConstant(a: string, b: string, datatype: string | undefined, fixed = b): boolean {
   const range = datatype && expandIri(datatype);
-  const float = /#(double|float)$/.exec(range ?? "")?.[1];
+  const float = /^http:\/\/www\.w3\.org\/2001\/XMLSchema#(double|float)$/.exec(range ?? "")?.[1];
   if (float) {
     const number = (text: string) => (float === "float" ? Math.fround(+text) : +text);
     // Two values that are too large would both be infinite, also when they are written alike.
