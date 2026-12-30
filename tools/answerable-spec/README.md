@@ -82,7 +82,7 @@ code none of its clauses prints. It lists the codes that stand only in the text.
 
 [`formal/overview/checks-and-layers.ttl`](../../docs/specs/agent/formal/overview/checks-and-layers.ttl)
 says which layers each check draws on. The part [`foundation`](src/parts/foundation.ts) writes the
-table of checks in document 00 from it, and the table of inbound checks in document 06
+table of checks in document 00 from it, and the tables of inbound and outbound checks in document 06
 from [`formal/answerable-decision-semantics.ttl`](../../docs/specs/agent/formal/answerable-decision-semantics.ttl).
 It compares the layers and kinds of message of document 01
 with the published vocabularies.

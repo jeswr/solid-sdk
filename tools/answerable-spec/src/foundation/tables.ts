@@ -67,6 +67,7 @@ export function foundationTables(data: Store): Table[] {
 
   return [
     questions("inbound"),
+    questions("outbound"),
     {
       name: "checks and layers",
       file: `${SPECS}/00-overview.md`,

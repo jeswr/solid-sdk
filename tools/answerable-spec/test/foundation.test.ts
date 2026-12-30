@@ -9,6 +9,7 @@ import { inspect } from "../src/run.ts";
 
 const OVERVIEW = `${SPECS}/00-overview.md`;
 const CORE = `${SPECS}/01-core.md`;
+const SEMANTICS = `${SPECS}/06-decision-semantics.md`;
 const LAYERS = `${FORMAL}/overview/checks-and-layers.ttl`;
 const RULES = `${FORMAL}/rules/06-decision-semantics.ttl`;
 
@@ -36,6 +37,7 @@ describe("the tables of the overview and of Answerable Core", () => {
     ["a layer of a check in the text", OVERVIEW, "Identity, authenticity, transport", "Identity"],
     ["a layer of a check in the RDF", LAYERS, "layer:meaning layer:reliance", "layer:reliance"],
     ["the order of the checks", OVERVIEW, second, ""],
+    ["the question of a check", SEMANTICS, "Is this the least data that does the job?", "Is it?"],
     ["the question of a layer", CORE, "What was agreed, and is it binding?", "What was agreed?"],
     ["the name of a layer", CORE, "| `usage-control` |", "| `usage` |"],
     ["the meaning of a kind", CORE, "| Decline, with a reason code |", "| Decline |"],
