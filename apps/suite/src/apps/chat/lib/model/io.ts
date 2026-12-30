@@ -33,7 +33,7 @@ import {
   unlistMembers,
 } from "./layout";
 import { aclLink } from "./links";
-import { solidOsResource, solidOsRevision } from "./long-chat";
+import { solidOsResource, solidOsRevision, solidOsThread } from "./long-chat";
 import {
   appendMessage,
   editMessage,
@@ -475,29 +475,11 @@ export async function sendMessage(
   appendMessage(new Store(), room, input);
   const layout = await roomLayout(fetch, room);
   if (layout?.solidOs && confirmJoined) {
-    if (input.poll || input.inReplyTo || input.forwarded) throw new ChatModelError("read-only");
+    if (input.poll || input.forwarded) throw new ChatModelError("read-only");
     await confirmJoined();
-    const url = solidOsDay(dayUrl(base, input.at));
-    const id = `${url}#${input.id}`;
-    const { document, condition } = await optionalCondition(fetch, base, url);
-    if (document.dataset.match(DataFactory.namedNode(id)).size)
-      throw new ChatModelError("duplicate", id);
-    const delta = buildLongChatMessage(id, {
-      room: layout.id,
-      content: input.content,
-      author: input.author,
-      published: input.at.toISOString(),
-      mediaType: "text/plain",
-    });
-    if ("ifNoneMatch" in condition) {
-      const folder = new URL("./", url).href;
-      await ensureDayParents(fetch, base, dayUrl(base, input.at));
-      await ensureContainer(fetch, base, folder);
-      return { url, dataset: delta, etag: await saveChat(fetch, base, url, delta, condition) };
-    }
-    const etag = await insertData(fetch, base, url, delta, condition);
-    return { url, dataset: new Store([...document.dataset, ...delta]), etag };
+    return sendSolidOs(fetch, base, layout.id, input);
   }
+  if (input.inReplyTo?.includes("/chat.ttl#")) throw new ChatModelError("invalid-input");
   const container = ownContainer(room, layout, input.author);
   if (input.poll && !layout?.memberContainers) throw new ChatModelError("read-only");
   const delta = appendMessage(new Store(), room, input, container);
@@ -517,6 +499,46 @@ export async function sendMessage(
   }
   const etag = await insertData(fetch, base, url, delta, condition);
   return { url, dataset, etag };
+}
+async function sendSolidOs(
+  fetch: typeof globalThis.fetch,
+  base: string,
+  channel: string,
+  input: SendInput,
+): Promise<ChatDocument> {
+  const url = solidOsDay(dayUrl(base, input.at));
+  const id = `${url}#${input.id}`;
+  const { document, condition } = await optionalCondition(fetch, base, url);
+  const delta = buildLongChatMessage(id, {
+    room: channel,
+    content: input.content,
+    author: input.author,
+    published: input.at.toISOString(),
+    mediaType: "text/plain",
+    ...(input.inReplyTo !== undefined && { inReplyTo: input.inReplyTo }),
+  });
+  let earlier: { url: string; delta: Store; ifMatch: string } | undefined;
+  if (input.inReplyTo !== undefined) {
+    const target = solidOsResource(base, input.inReplyTo);
+    const parent = target === url ? document : await loadChat(fetch, base, target);
+    const links = solidOsThread(parent.dataset, base, input.inReplyTo, id, delta);
+    if (target === url) delta.addQuads([...links]);
+    else earlier = { url: target, delta: links, ifMatch: strongEtag(parent.etag) };
+  }
+  // If the second day could not be patched, retry the links only when the
+  // whole original reply is present. Never attach somebody else's message.
+  if (document.dataset.match(DataFactory.namedNode(id)).size) {
+    if (!earlier || ![...delta].every((quad) => document.dataset.has(quad)))
+      throw new ChatModelError("duplicate", id);
+  } else if ("ifNoneMatch" in condition) {
+    await ensureDayParents(fetch, base, dayUrl(base, input.at));
+    await ensureContainer(fetch, base, new URL("./", url).href);
+    document.etag = await saveChat(fetch, base, url, delta, condition);
+  } else {
+    document.etag = await insertData(fetch, base, url, delta, condition);
+  }
+  if (earlier?.delta.size) await insertData(fetch, base, earlier.url, earlier.delta, earlier);
+  return { ...document, dataset: new Store([...document.dataset, ...delta]) };
 }
 async function solidOsDocument(fetch: typeof globalThis.fetch, room: string, subject: string) {
   const url = solidOsResource(room, subject);

@@ -233,3 +233,89 @@ it("will not save an edit beyond the last version the reader can show", async ()
   await expect(client.remove(ROOM, FIRST)).rejects.toMatchObject({ code: "too-many" });
   expect(writes).toEqual([]);
 });
+
+it("reuses the SolidOS thread on an edited post and adds only a member and the new message", async () => {
+  const { client, graph, writes, page } = await setup();
+  await client.join(ROOM);
+  const before = await graph();
+  writes.length = 0;
+  const sent = await client.send(ROOM, "Yes please", { at: AT, inReplyTo: FIRST });
+  expect(sent.inReplyTo).toBe(FIRST);
+  expect(writes.map(({ url, method }) => [url, method])).toEqual([[DAY, "PATCH"]]);
+  const after = await graph();
+  const thread = `${FIRST}-thread`;
+  expect(readRefs(after, FIRST, `${NS.SIOC}has_reply`)).toEqual([thread]);
+  expect(readRefs(after, thread, `${NS.SIOC}has_member`).sort()).toEqual([REPLY, sent.id].sort());
+  for (const quad of before) expect(after.has(quad)).toBe(true);
+  expect((await page()).find((m) => m.id === sent.id)?.inReplyTo).toBe(FIRST);
+  for (const target of [
+    DELETED,
+    LAST,
+    FIRST.replace("Orchard", "Other"),
+    FIRST.replace("/chat.ttl", ".ttl"),
+    FIRST.replace("/30/", "/31/../30/"),
+  ])
+    await expect(client.send(ROOM, "No", { at: AT, inReplyTo: target })).rejects.toThrow();
+  expect(writes).toHaveLength(1);
+});
+
+it("links a later day's reply in both files and completes an interrupted link on retry", async () => {
+  const { fetch, client, graph, writes } = await setup();
+  await client.join(ROOM);
+  const at = new Date("2026-12-31T10:00:00Z");
+  const next = DAY.replace("/30/", "/31/");
+  const parent = await client.send(ROOM, "Later?", { at: AT });
+  const thread = `${parent.id}-thread`;
+  const before = await graph();
+  await client.edit(ROOM, parent.id, "Tomorrow?");
+  const edited = singleRef(await graph(), parent.id, `${NS.DCT}isReplacedBy`) as string;
+  let interrupt = true;
+  const other = new ChatClient(
+    async (input, init) => {
+      if (interrupt && String(input) === DAY && init?.method === "PATCH") {
+        interrupt = false;
+        return new Response(null, { status: 503 });
+      }
+      return fetch(input, init);
+    },
+    ROOT,
+    ME,
+  );
+  const id = "tomorrow";
+  const send = () => other.send(ROOM, "Yes", { at, id, inReplyTo: parent.id });
+  writes.length = 0;
+  await expect(send()).rejects.toMatchObject({ status: 503 });
+  const sent = await send();
+  expect(sent.inReplyTo).toBe(parent.id);
+  const root = await graph();
+  for (const quad of before) expect(root.has(quad)).toBe(true);
+  for (const message of [parent.id, edited])
+    expect(singleRef(root, message, `${NS.SIOC}has_reply`)).toBe(thread);
+  expect(singleRef(root, thread, `${NS.RDF}type`)).toBe(`${NS.SIOC}Thread`);
+  for (const doc of [root, await graph(next)])
+    expect(singleRef(doc, thread, `${NS.SIOC}has_member`)).toBe(sent.id);
+  expect(writes.filter((w) => w.url === next)).toHaveLength(1);
+  expect((await other.messages(ROOM, { before: at, days: 1 })).messages).toMatchObject([
+    { id: sent.id, inReplyTo: parent.id },
+  ]);
+  await send();
+  await expect(
+    other.send(ROOM, "Different", { at, id, inReplyTo: parent.id }),
+  ).rejects.toMatchObject({ code: "duplicate" });
+  expect(writes.filter((w) => w.url === DAY)).toHaveLength(1);
+});
+
+it("never follows a thread link to another document or mixes room layouts", async () => {
+  const { client, writes } = await setup(`
+    <#Msg1798672571644> <${NS.SIOC}has_reply> <../other.ttl#thread>.
+    <../other.ttl#thread> a <${NS.SIOC}Thread>.
+  `);
+  await client.join(ROOM);
+  const plain = await client.createRoom({ name: "Plain", members: [] });
+  writes.length = 0;
+  await expect(client.send(ROOM, "No", { at: AT, inReplyTo: REPLY })).rejects.toThrow();
+  await expect(
+    client.send(plain.url, "No", { at: AT, inReplyTo: FIRST.replace(ROOM, plain.url) }),
+  ).rejects.toThrow();
+  expect(writes).toEqual([]);
+});

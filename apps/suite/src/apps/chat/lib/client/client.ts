@@ -88,6 +88,7 @@ import {
   type VoteRecord,
 } from "../model";
 import { copyMessageTask, loadProfile, loadRoomFiles, type PersonProfile } from "../model/extras";
+import { solidOsResource } from "../model/long-chat";
 import {
   evaluateQuery,
   MAX_MESSAGE_FIELD_LENGTH,
@@ -1176,7 +1177,10 @@ export class ChatClient {
     } = {},
   ): Promise<Message> {
     // A reply names a message of this room, never an arbitrary IRI.
-    if (inReplyTo !== undefined) messageResource(room, inReplyTo);
+    if (inReplyTo !== undefined) {
+      if (inReplyTo.includes("/chat.ttl#")) solidOsResource(room, inReplyTo);
+      else messageResource(room, inReplyTo);
+    }
     const input = {
       id,
       at,

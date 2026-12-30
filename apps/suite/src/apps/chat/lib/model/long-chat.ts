@@ -73,3 +73,34 @@ export function solidOsRevision(
   for (const thread of readRefs(dataset, latest, REPLY)) next.refs(REPLY).add(thread);
   return delta;
 }
+
+/** A thread belongs to the parent's day. Older days keep a copy of the membership too. */
+export function solidOsThread(
+  dataset: DatasetCore,
+  room: string,
+  subject: string,
+  id: string,
+  message: Store,
+): Store {
+  const { latest, versions } = solidOsTarget(dataset, room, subject);
+  const threadType = `${NS.SIOC}Thread`;
+  const candidates = new Set(
+    versions
+      .flatMap((version) => readRefs(dataset, version, REPLY))
+      .filter((iri) => readRefs(dataset, iri, `${NS.RDF}type`).includes(threadType)),
+  );
+  const thread = [...candidates][0] ?? `${subject}-thread`;
+  if (
+    candidates.size > 1 ||
+    !thread.startsWith(`${solidOsResource(room, subject)}#`) ||
+    (!candidates.size && dataset.match(DataFactory.namedNode(thread)).size)
+  )
+    throw new ChatModelError("invalid-input");
+  const root = new Store();
+  for (const target of [subject, latest])
+    new ChatNode(target, root, DataFactory).refs(REPLY).add(thread);
+  new ChatNode(thread, root, DataFactory).types.add(threadType);
+  for (const store of [root, message])
+    new ChatNode(thread, store, DataFactory).refs(`${NS.SIOC}has_member`).add(id);
+  return new Store([...root].filter((quad) => !dataset.has(quad)));
+}
