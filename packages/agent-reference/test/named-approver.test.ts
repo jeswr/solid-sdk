@@ -17,7 +17,7 @@ import {
 import { digestBytes, digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
-import type { EvidenceItem, JsonObject } from "../src/core/types.js";
+import type { ActionIntent, EvidenceItem, JsonObject } from "../src/core/types.js";
 import {
   buildMeetingTerms,
   CalendarHoldAdapter,
@@ -39,6 +39,7 @@ import { claimSchema } from "../src/gates/inbound.js";
 import { schedulingMandate } from "../src/mandates.js";
 import * as jws from "../src/mechanisms/jws.js";
 import {
+  actionDigest,
   evaluateIntent,
   loadMandate,
   type MandateRule,
@@ -64,7 +65,7 @@ import {
   type AgentRuntimeOptions,
   type NamedApprovalRequest,
 } from "../src/runtime/agent.js";
-import type { EffectAdapter, OperationHandler } from "../src/runtime/operations.js";
+import type { EffectAdapter, HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
@@ -371,7 +372,7 @@ async function fixture({
   const store = new MemoryStateStore();
   const open = async (
     state = store,
-    extra: Pick<AgentRuntimeOptions, "recordPolicy" | "earlierClaims"> = {},
+    extra: Pick<AgentRuntimeOptions, "recordPolicy" | "earlierClaims" | "limits"> = {},
   ) =>
     AgentRuntime.create({
       identity: publisher.identity,
@@ -602,7 +603,8 @@ async function fixture({
     ledger,
     pending,
     reviewer,
-    openReviewer: async () => (await cast.runtime("reviewer", [], [], [configuration])).runtime,
+    openReviewer: async (saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() }) =>
+      (await cast.runtime("reviewer", [], [], [configuration], saved)).runtime,
     other,
     roleKey,
     profiles,
@@ -796,9 +798,8 @@ it.each([
   });
   expect((await f.submit({ id: "urn:a:1", validUntil })).disposition).toBe("pending-approval");
   if (how === "close") await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
-  const issuedAt = how === "close" ? at : "2026-12-14T09:00:00.000Z";
-  if (how === "expire") {
-    f.advance(issuedAt);
+  else {
+    f.advance("2026-12-14T09:00:00.000Z");
     await f.runtime.removeExpiredRecord();
   }
   const late = await f.sign({ id: "urn:a:late", validUntil });
@@ -813,15 +814,11 @@ it.each([
   expect((await f.propose("urn:task:again")).pendingApproval).toBe(f.pending.actionDigest);
   const { conversation } = required(f.runtime.pendingApprovals()[0]);
   expect(
-    (
-      await f.submit(
-        { signer: roleHolder, id: "urn:a:2", conversation, issuedAt, validUntil },
-        f.roleKey,
-      )
-    ).disposition,
+    (await f.submit({ signer: roleHolder, id: "urn:a:2", conversation, validUntil }, f.roleKey))
+      .disposition,
   ).toBe("pending-approval");
   expect(f.released()).toBe(0);
-  expect((await f.submit({ id: "urn:a:3", conversation, issuedAt, validUntil })).disposition).toBe(
+  expect((await f.submit({ id: "urn:a:3", conversation, validUntil })).disposition).toBe(
     "accepted",
   );
   expect(f.released()).toBe(1);
@@ -852,6 +849,106 @@ it("signs an approval request with the proof form of its configuration", async (
   };
   expect((await f.runtime.transmit(required(request), { send })).status).toBe("sent");
   expect(reviewer.pendingIncomingNamedApprovals()).toHaveLength(1);
+});
+
+/** The saved request as a compact JWS, whatever its configuration requires. */
+const compactForm = async (f: Awaited<ReturnType<typeof fixture>>, messageId: string) => {
+  const message = required(required(f.store.load().outbox[messageId]).message);
+  return craftSigned(f.publisher, message);
+};
+
+it.each([
+  ["never sent", undefined, "replaced"],
+  ["surely not sent", "not-sent", "replaced"],
+  ["perhaps sent", "uncertain", "kept"],
+  ["sent", "sent", "waits"],
+] as const)("makes a saved compact request again only when it was not sent (%s)", async (_, status, result) => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const [first] = await f.runtime.pendingNamedApprovalRequests();
+  const { messageId } = required(first);
+  const wire = await compactForm(f, messageId);
+  const state = f.store.load();
+  state.outbox[messageId] = { ...required(state.outbox[messageId]), wire };
+  if (status)
+    state.transmissions[messageId] = {
+      messageId,
+      binding: "named-approval",
+      externalId: messageId,
+      wireDigest: wireDigest(wire),
+      status,
+      attempts: 1,
+      createdAt: at,
+      updatedAt: at,
+    };
+  f.store.save(state);
+  const runtime = await f.open();
+  const saved = { ...required(first), wireDigest: wireDigest(wire) };
+  if (!status) {
+    const { result: refused, send } = await sendRequest(runtime, saved);
+    expect(refused).toMatchObject({ status: "refused", reason: "configuration-mismatch" });
+    expect(send).not.toHaveBeenCalled();
+  }
+  const requests = await runtime.pendingNamedApprovalRequests();
+  if (result === "waits") return expect(requests).toEqual([]);
+  expect(requests).toHaveLength(1);
+  if (result === "kept") return expect(requests).toMatchObject([{ messageId }]);
+  const [next] = requests;
+  expect(required(next).messageId).not.toBe(messageId);
+  expect(isMessagePacket(required(f.store.load().outbox[required(next).messageId]).wire)).toBe(
+    true,
+  );
+  expect((await sendRequest(runtime, required(next))).result.status).toBe("sent");
+});
+
+it("keeps a saved compact request where the configuration allows it", async () => {
+  const f = await fixture();
+  const requests = await f.runtime.pendingNamedApprovalRequests();
+  expect(await (await f.open()).pendingNamedApprovalRequests()).toEqual(requests);
+});
+
+it.each([
+  ["its signed document", false, false],
+  ["a compact JWS", true, false],
+  ["a compact JWS and an answer", true, true],
+])("asks a saved question only with a request in the form it requires: %s", async (_, compact, answered) => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const saved = { store: new MemoryStateStore(), ledger: new MemoryLedger() };
+  const { store } = saved;
+  const reviewer = await f.openReviewer(saved);
+  const { messageId } = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  await reviewer.receive(required(f.store.load().outbox[messageId]).wire);
+  if (answered) expect(await reviewer.approveNamedApproval(messageId)).toBeDefined();
+  if (compact) {
+    const state = store.load();
+    const { jws } = await compactForm(f, messageId);
+    state.recordMessages[messageId] = { ...required(state.recordMessages[messageId]), jws };
+    store.save(state);
+  }
+  const later = await f.openReviewer(saved);
+  expect(later.pendingIncomingNamedApprovals()).toHaveLength(compact ? 0 : 1);
+  const answer = await later.approveNamedApproval(messageId);
+  if (compact) expect(answer).toBeUndefined();
+  else expect(answer).toBeDefined();
+});
+
+it("refuses only the request that is larger than the document limit", async () => {
+  const f = await fixture({ configuration: CONFIG_AUTHENTICITY_DI });
+  const { messageId } = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+  const state = f.store.load();
+  const { wire } = required(state.outbox[messageId]);
+  if (!isMessagePacket(wire)) throw new Error("the request is no signed document");
+  delete state.outbox[messageId];
+  f.store.save(state);
+  const { proof: _proof, ...document } = JSON.parse(wire.jsonld);
+  const maxEnvelopeBytes = Buffer.byteLength(JSON.stringify(document)) - 1;
+  const runtime = await f.open(f.store, { limits: { maxEnvelopeBytes } });
+  expect(await runtime.pendingNamedApprovalRequests()).toEqual([]);
+  expect(
+    f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter(({ type }) => type === "approval-handoff-held"),
+  ).toMatchObject([{ detail: "The approval request was not released: bounds-exceeded." }]);
 });
 
 it("delivers a typed approval request to the named person's runtime and releases once", async () => {
@@ -1810,6 +1907,16 @@ it("binds, spends and audits only the approvals that a message rests on", async 
   restored.close();
 });
 
+const noteIntent = (f: Awaited<ReturnType<typeof fixture>>): ActionIntent =>
+  f.pending?.intent ?? {
+    action: "use",
+    operation,
+    target: operation,
+    recipient: f.other.identity.party,
+    conversation,
+    parameters: {},
+  };
+
 function sendNote(
   f: Awaited<ReturnType<typeof fixture>>,
   evidence: EvidenceItem[],
@@ -1824,14 +1931,7 @@ function sendNote(
       operation: { id: operation, version: "0.1" },
       output: {},
     },
-    intent: f.pending?.intent ?? {
-      action: "use",
-      operation,
-      target: operation,
-      recipient: f.other.identity.party,
-      conversation,
-      parameters: {},
-    },
+    intent: noteIntent(f),
     evidence,
   });
 }
@@ -1857,7 +1957,6 @@ it.each([
     expect((await f.submit({ actionDigest, validUntil: expiresAt })).disposition).toBe(
       "pending-approval",
     );
-    const issuedAt = status === "expired" ? expiresAt : at;
     if (status === "expired") f.advance(expiresAt);
     const evidence: EvidenceItem[] = [
       { role: "authorisation", format: "jws-compact", value: required(f.publisher.mandateJws) },
@@ -1870,7 +1969,7 @@ it.each([
     }
     const otherId = "urn:approval:other";
     const second = await runtime.submitOrganisationApproval(
-      await f.sign({ actionDigest, id: otherId, signer: other, issuedAt }, f.other.actorKey),
+      await f.sign({ actionDigest, id: otherId, signer: other }, f.other.actorKey),
     );
     expect(second.disposition).toBe("pending-approval");
     expect(second.outbound).toHaveLength(0);
@@ -1883,7 +1982,7 @@ it.each([
     const fresh = "urn:approval:fresh";
     using ready = vi.spyOn(runtime["outbound"], "ensureRecord");
     const result = await runtime.submitOrganisationApproval(
-      await f.sign({ actionDigest, id: fresh, issuedAt }),
+      await f.sign({ actionDigest, id: fresh }),
     );
     // The wait for the record ends with the answers that count, and with no other one.
     expect(ready.mock.calls.flatMap(([, ends]) => ends)).toContain(end);
@@ -3447,58 +3546,82 @@ const paper = (f: Awaited<ReturnType<typeof fixture>>, which: "first" | "second"
     : { role: "authorisation", format: "jws-compact", value: required(f.publisher.mandateJws) };
 
 it.each([
-  "owner",
-  "named person",
-] as const)("an answer of the %s counts for the question that was open when it was signed", async (who) => {
-  const f = await fixture({
-    reply: true,
-    manualReply: true,
-    ...(who === "owner" ? { rules: [permission] } : {}),
-  });
-  try {
-    expect(await sendNote(f, [paper(f, "first")])).toMatchObject({ outbound: [] });
-    const first = required(f.runtime.pendingApprovals()[0]);
-    f.advance("2026-11-13T09:01:00.000Z");
-    const early = await (who === "owner"
-      ? f.ownerApproval(first)
-      : f.sign({ actionDigest: first.actionDigest, issuedAt: "2026-11-13T09:01:00.000Z" }));
-    f.advance("2026-11-13T09:02:00.000Z");
-    expect(await sendNote(f, [paper(f, "second")])).toMatchObject({ outbound: [] });
-    const second = required(f.runtime.pendingApprovals()[0]);
-    expect(second.actionDigest).toBe(first.actionDigest);
-    f.advance("2026-11-13T09:03:00.000Z");
-    const result = await (who === "owner"
-      ? f.runtime.submitApproval(early)
-      : f.runtime.submitOrganisationApproval(early));
-    expect(result.outbound).toEqual([]);
-    expect(f.runtime.pendingApprovals()).toMatchObject([{ actionDigest: second.actionDigest }]);
-
-    // An answer to the question that is open now still releases what it showed.
-    const issuedAt = "2026-11-13T09:03:00.000Z";
-    const released = await (who === "owner"
-      ? f.runtime.submitApproval(await f.ownerApproval(second))
-      : f.submit({ actionDigest: second.actionDigest, id: "urn:approval:fresh", issuedAt }));
-    expect(released.outbound).toMatchObject([{ kind: "deliver" }]);
-    expect(released.outbound[0]?.message.evidence).toContainEqual(paper(f, "second"));
-  } finally {
-    f.runtime.close();
-  }
-});
-
-it("a named person who has not answered gets a question about the changed evidence", async () => {
+  ["the same message", "first", true],
+  ["changed evidence", "second", false],
+] as const)("asks a named person once for each question: %s", async (_, next, same) => {
   const f = await fixture({ reply: true, manualReply: true });
   try {
     await sendNote(f, [paper(f, "first")]);
     const [asked] = await f.runtime.pendingNamedApprovalRequests();
     expect((await sendRequest(f.runtime, required(asked))).result.status).toBe("sent");
     expect(await f.runtime.pendingNamedApprovalRequests()).toEqual([]);
-    f.advance("2026-11-13T09:01:00.000Z");
-    await sendNote(f, [paper(f, "second")]);
+    // The clock stands still, so only the question itself tells the two apart.
+    await sendNote(f, [paper(f, next)]);
     const again = await f.runtime.pendingNamedApprovalRequests();
-    expect(again.map(({ party }) => party)).toEqual([person]);
-    expect(again[0]?.messageId).not.toBe(asked?.messageId);
+    expect(again.map(({ party }) => party)).toEqual(same ? [] : [person]);
+    if (!same) expect(again[0]?.messageId).not.toBe(asked?.messageId);
   } finally {
     f.runtime.close();
+  }
+});
+
+it.each([
+  ["the same message", "first", "sent"],
+  ["changed evidence", "second", "refused"],
+] as const)("sends a waiting request for the question that is open: %s", async (_, next, status) => {
+  const f = await fixture({ reply: true, manualReply: true });
+  try {
+    await sendNote(f, [paper(f, "first")]);
+    const [asked] = await f.runtime.pendingNamedApprovalRequests();
+    await sendNote(f, [paper(f, next)]);
+    const { result, send } = await sendRequest(f.runtime, required(asked));
+    expect(result.status).toBe(status);
+    expect(send).toHaveBeenCalledTimes(status === "sent" ? 1 : 0);
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("gives a question that is asked again after its end a request of its own", async () => {
+  const f = await fixture({ reply: true, manualReply: true });
+  try {
+    await sendNote(f, [paper(f, "first")]);
+    const [asked] = await f.runtime.pendingNamedApprovalRequests();
+    f.runtime["cancelQuestion"](
+      required(f.runtime["state"].pending[required(asked).actionDigest]),
+      at,
+    );
+    await sendNote(f, [paper(f, "first")]);
+    const [again] = await f.runtime.pendingNamedApprovalRequests();
+    expect(required(again).messageId).not.toBe(required(asked).messageId);
+    expect((await sendRequest(f.runtime, required(asked))).result.status).toBe("refused");
+    expect((await sendRequest(f.runtime, required(again))).result.status).toBe("sent");
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it("keeps a request that was saved before questions had an identifier", async () => {
+  const f = await fixture({ reply: true, manualReply: true });
+  await sendNote(f, [paper(f, "first")]);
+  const [asked] = await f.runtime.pendingNamedApprovalRequests();
+  f.runtime.close();
+  const { messageId, actionDigest } = required(asked);
+  const saved = f.store.load();
+  delete (required(saved.pending[actionDigest]) as { question?: string }).question;
+  delete (required(saved.outbox[messageId]?.namedApproval) as { question?: string }).question;
+  const store = new MemoryStateStore();
+  store.save(saved);
+  const reopened = await f.open(store);
+  try {
+    expect(await reopened.pendingNamedApprovalRequests()).toMatchObject([{ messageId }]);
+    await sendNote(f, [paper(f, "first")], reopened);
+    expect(await reopened.pendingNamedApprovalRequests()).toMatchObject([{ messageId }]);
+    await sendNote(f, [paper(f, "second")], reopened);
+    const [again] = await reopened.pendingNamedApprovalRequests();
+    expect(required(again).messageId).not.toBe(messageId);
+  } finally {
+    reopened.close();
   }
 });
 
@@ -3521,15 +3644,83 @@ it("an approved opening is refused as approval-mismatch when its handler states 
   }
 });
 
+it("an approved proposal is refused as approval-mismatch when its handler states no action", async () => {
+  const f = await fixture({ invoke: true, rules: [permission] });
+  const intentForProposal = vi.fn(({ conversation }: HandlerContext) => ({
+    ...f.pending.intent,
+    conversation: conversation.id,
+  }));
+  for (const handler of f.runtime["handlers"].values())
+    Object.assign(handler, { intentForProposal });
+  const held = await f.runtime.startNegotiation({
+    peer: f.other.identity,
+    operation: { id: operation, version: "0.1" },
+    configuration: CONFIG_ED25519,
+    discover: false,
+    terms: { fee: 1 },
+    models: [],
+  });
+  expect(held, JSON.stringify(held)).toMatchObject({ outbound: [] });
+  const question = required(
+    f.runtime
+      .pendingApprovals()
+      .find(({ actionDigest }) => actionDigest !== f.pending.actionDigest),
+  );
+  const approval = await f.ownerApproval(question);
+  intentForProposal.mockReturnValue(undefined as never);
+  const result = await f.runtime.submitApproval(approval);
+  expect(result).toMatchObject({ reason: "approval-mismatch", outbound: [] });
+  expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+    expect.objectContaining({ reason: "approval-mismatch" }),
+  );
+  f.runtime.close();
+});
+
+it("the wait for the record ends with the owner's answer when that answer counts", async () => {
+  const f = await fixture({ rules: [permission] });
+  using ready = vi.spyOn(f.runtime["outbound"], "ensureRecord");
+  await f.runtime.submitApproval(await f.ownerApproval());
+  expect(f.released()).toBe(1);
+  expect(ready.mock.calls.flatMap(([, ends]) => ends)).toContain(
+    f.runtime["state"].approvals[f.pending.actionDigest]?.validUntil,
+  );
+  f.runtime.close();
+});
+
+it("the wait for the record regards no answer that the action does not need", async () => {
+  const f = await fixture({
+    reply: true,
+    manualReply: true,
+    rules: [],
+    autonomousRules: [permission],
+  });
+  f.runtime["saveOwnerAnswer"](actionDigest(noteIntent(f)), {
+    id: "urn:approval:ended",
+    decision: "deny",
+    issuedAt: at,
+    validUntil: at,
+    jws: "ended",
+  });
+  using ready = vi.spyOn(f.runtime["outbound"], "ensureRecord");
+  expect(await sendNote(f, [])).toMatchObject({ outbound: [{ kind: "deliver" }] });
+  expect(ready).toHaveBeenCalled();
+  expect(ready.mock.calls.flatMap(([, ends]) => ends)).not.toContain(at);
+  f.runtime.close();
+});
+
 it("a closed question leaves no unused answer without a record policy", async () => {
   const f = await fixture({
     peopleRule: { ...namedRule, roles: ["controller"], count: 2 },
     role: true,
   });
   expect((await f.submit({ id: "urn:a:1" })).disposition).toBe("pending-approval");
-  const { organisationApprovals } = f.runtime["state"];
-  expect(organisationApprovals[f.pending.actionDigest]).toHaveLength(1);
-  f.runtime["cancelQuestion"](required(f.runtime["state"].pending[f.pending.actionDigest]), at);
-  expect(f.runtime["state"].organisationApprovals[f.pending.actionDigest]).toBeUndefined();
+  const { actionDigest, conversation: about } = f.pending;
+  expect(f.runtime["state"].organisationApprovals[actionDigest]).toHaveLength(1);
+  f.runtime["dropQuestions"]("conversation-closed", about);
+  expect(f.runtime["state"].pending[actionDigest]).toBeUndefined();
+  expect(f.runtime["state"].organisationApprovals[actionDigest]).toBeUndefined();
+  expect(Object.values(f.runtime["state"].effects)).toMatchObject([
+    { status: "concluded", conclusion: "not-executed" },
+  ]);
   f.runtime.close();
 });

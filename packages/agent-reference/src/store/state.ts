@@ -119,8 +119,6 @@ export interface OutboxEntry {
   readonly intent?: ActionIntent;
   /** The evidence supplied for this action, for an answer that counts when the reply goes again. */
   readonly approvalEvidence?: import("../gates/approval-release.js").ReleaseEvidence;
-  /** The evidence of the acceptance whose answer also covers this delivery. */
-  readonly acceptanceEvidence?: import("../wire/approval-release.js").ApprovalEvidence;
   /** The scope and action approvals used to decide what the message carries. */
   readonly conveyance?: {
     readonly purpose?: Iri;
@@ -148,6 +146,8 @@ export interface OutboxEntry {
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
+    /** The waiting question that this request asks. Absent if the question has no identifier. */
+    readonly question?: string;
     readonly previousAnswer?: string;
   };
   /**
@@ -228,9 +228,10 @@ export interface PendingAction {
   readonly releaseBinding?: import("../gates/approval-release.js").ApprovalReleaseBinding;
   readonly prompt?: string;
   readonly namedApproval?: { readonly people: readonly Iri[] };
+  /** Names this question on this device. A changed or new question has another one. Absent in
+   * state saved before it was kept. */
+  readonly question?: string;
   readonly createdAt: string;
-  /** When this question was first asked, if it was asked again without a change. */
-  readonly answersFrom?: string;
 }
 
 /** A local task: an effect with no peer conversation (e.g. a conventional-service booking). */

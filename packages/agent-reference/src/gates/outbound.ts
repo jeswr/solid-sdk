@@ -656,7 +656,11 @@ export class OutboundGate {
 
   private readonly pendingGo = new Map<
     string,
-    { readonly authorities: readonly Iri[]; readonly ends: readonly string[] }
+    {
+      readonly authorities: readonly Iri[];
+      readonly ends: readonly string[];
+      readonly ownerApproval: boolean;
+    }
   >();
   private authorities?: Set<Iri>;
   private ends?: Set<string>;
@@ -670,6 +674,11 @@ export class OutboundGate {
   /** When the facts that the successful check of this exact action chose stop being usable. */
   actionEnds(intent: ActionIntent): readonly string[] {
     return this.pendingGo.get(actionDigest(intent))?.ends ?? [];
+  }
+
+  /** Whether the successful check of this exact action counted on the owner's approval. */
+  needsOwnerApproval(intent: ActionIntent): boolean {
+    return this.pendingGo.get(actionDigest(intent))?.ownerApproval ?? false;
   }
 
   /** A check passes on something that ends then. A wait for the record lasts no longer. */
@@ -2270,7 +2279,11 @@ export class OutboundGate {
     }
     if (!this.deps.stopped?.()) {
       if (checked.outcome === "go" || checked.yesNeeded) {
-        this.pendingGo.set(subject, { authorities: [...authorities], ends: [...ends] });
+        this.pendingGo.set(subject, {
+          authorities: [...authorities],
+          ends: [...ends],
+          ownerApproval: "ownerApprovalRequired" in checked && !!checked.ownerApprovalRequired,
+        });
       }
       return checked;
     }
