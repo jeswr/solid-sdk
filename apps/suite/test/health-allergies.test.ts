@@ -61,7 +61,7 @@ describe("private allergy records", () => {
 });
 
 it("puts allergy details in the appointment and restores a FHIR file once, excluding refutations", async () => {
-  const { loadAppointment } = await import("../src/apps/health/lib/data/appointment");
+  const { appointment, loadAppointment } = await import("../src/apps/health/lib/data/appointment");
   const { exportHealth } = await import("../src/apps/health/lib/data/export");
   const { previewHealthFile, saveHealthFile } = await import(
     "../src/apps/health/lib/data/fhir-import"
@@ -70,7 +70,9 @@ it("puts allergy details in the appointment and restores a FHIR file once, exclu
     other = setup(),
     range = { start: new Date("2026-11-01"), end: new Date("2026-11-11") };
   await saveAllergy(store, "test", sample);
-  expect((await loadAppointment(store, range)).allergies).toMatchObject([sample]);
+  const visit = await loadAppointment(store, range);
+  expect(visit.allergies).toMatchObject([sample]);
+  expect(appointment(visit, range, range.end).allergies).toMatchObject([sample]);
   const { json } = await exportHealth(store, range, {
     clock: () => range.end,
     uuid: () => crypto.randomUUID(),

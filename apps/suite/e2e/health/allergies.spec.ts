@@ -1,5 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
+import { strFromU8, unzipSync } from "fflate";
 import { seedDemoSession } from "../demo-session";
 import { historySettled } from "../history";
 import { accessible, ready, resetHealthDemo } from "./helpers";
@@ -95,4 +97,29 @@ test("a refused allergy save keeps every field and lets the person retry", async
   await expect(page.getByRole("button", { name: /Sample · kind not sure/ })).toContainText(
     "My own words",
   );
+});
+
+test("Download your data includes the private allergy document", async ({ page }) => {
+  await page.getByRole("button", { name: "Add allergy" }).click();
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Allergy or intolerance to").fill("Sample ingredient");
+  await sheet.getByLabel("Reaction").fill("Example reaction");
+  await sheet.getByRole("button", { name: "Save allergy" }).click();
+  await expect(sheet).toBeHidden();
+  await historySettled(page);
+  await page.addInitScript(() => Reflect.deleteProperty(window, "showSaveFilePicker"));
+  await page.goto("/settings/export");
+  await page.getByRole("button", { name: "Start export", exact: true }).click();
+  const link = page.getByRole("link", { name: "Download ZIP" });
+  await expect(link).toBeVisible({ timeout: 45000 });
+  const downloaded = page.waitForEvent("download");
+  await link.click();
+  const files = unzipSync(new Uint8Array(await readFile(await (await downloaded).path())));
+  const entries = Object.entries(files).filter(([path]) =>
+    /^pod\/health\/records\/allergy-[\w-]+\.ttl$/.test(path),
+  );
+  expect(entries).toHaveLength(1);
+  const body = strFromU8(entries[0]?.[1] as Uint8Array);
+  expect(body).toContain("Sample ingredient");
+  expect(body).toContain("Example reaction");
 });
