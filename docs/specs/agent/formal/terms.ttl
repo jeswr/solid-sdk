@@ -21,7 +21,7 @@ ans:statement a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Statement
     rdfs:comment "What the entry says, verbatim from the Markdown, without its bold title." ;
     rdfs:range xsd:string .
 ans:reliesOnClause a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Relies on clause" ;
-    rdfs:comment "A clause that carries a guarantee, or the answer to a threat." ;
+    rdfs:comment "A clause cited by the source for this entry. For an ans:RiskClaim or ans:AddedRequirement, the link records document 50's citation and makes no assertion that the clause establishes the claim." ;
     rdfs:range ans:Clause .
 ans:restsOn a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Rests on" ;
     rdfs:comment "An assumption that has to hold." ;
