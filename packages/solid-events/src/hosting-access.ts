@@ -9,6 +9,7 @@ import {
   publicHttpsUrl,
   publicTransport,
   readPolicyEvidence,
+  SOLID,
   verifyStorageOwner,
 } from "@jeswr/pod-access/requests-solid";
 import {
@@ -18,8 +19,10 @@ import {
   sealAccess,
   setGrants,
 } from "@jeswr/pod-access/roles";
+import { createTypeIndex } from "@jeswr/pod-type-index";
 import { createSolidBackend } from "@jeswr/storage-client/solid";
 import { eventStorage } from "./access.js";
+import { entities, validateEvent } from "./model.js";
 import type { EventsRepositoryOptions } from "./repository.js";
 
 const idPattern = /^[A-Za-z0-9_-]{22,128}$/;
@@ -371,7 +374,12 @@ function transport({ storageRoot, fetch }: EventsRepositoryOptions): typeof glob
     const reading = method === "HEAD" || method === "GET";
     if (!reading || !above.has(url)) requireAccess(assertWithinPodScope(storageRoot, url) === url);
     const headers = new Headers(init.headers);
-    headers.set("accept", "text/turtle");
+    // The sole untrusted writer may have replaced the request's media type.
+    // Its HEAD must still return the actual version for conditional clearing.
+    headers.set(
+      "accept",
+      method === "HEAD" && url.endsWith("/request.ttl") ? "*/*" : "text/turtle",
+    );
     const timeout = AbortSignal.timeout(15_000);
     const response = await send(url, {
       ...init,
@@ -426,6 +434,27 @@ async function emptyFile(io: typeof fetch, proof: Pick<HostedFile, "url" | "etag
     response.headers.get("etag") === proof.etag && !(await turtleBody(response, 1024)).trim(),
     "Expected the same empty file",
   );
+}
+
+async function checkedGraph(io: typeof fetch, url: string, etag: string) {
+  const response = await io(url);
+  requireAccess(response.headers.get("etag") === etag, "The stored version changed");
+  const raw = await turtleBody(response, 1_048_576);
+  return parseRdf(raw, "text/turtle", { baseIRI: url, maxQuads: 25_000 });
+}
+
+// Read pointers on this WebID only. A public index must never also be used as
+// the private destination, even if its current access rules happen to be private.
+function pointers(graph: Awaited<ReturnType<typeof checkedGraph>>, owner: string, name: string) {
+  const result: string[] = [];
+  for (const q of graph) {
+    requireAccess(q.graph.termType === "DefaultGraph");
+    if (q.subject.value === owner && q.predicate.value === name) {
+      requireAccess(q.object.termType === "NamedNode");
+      result.push(q.object.value.split("#")[0] as string);
+    }
+  }
+  return result;
 }
 
 // A skipped, non-canonical or paged member is not proof of an empty folder.
@@ -1081,6 +1110,128 @@ export function createHostingAccess(
     }
   }
 
+  async function invitation(etag: string) {
+    const dataset = await checkedGraph(io, eventUrl, etag);
+    const data = entities.Event.parse(eventUrl, dataset);
+    requireAccess(
+      data &&
+        data.organizer === owner &&
+        !data.guestListVisible &&
+        data.visibility === "invitees" &&
+        entities.Event.build(eventUrl, data).equals(dataset),
+      "Check the original invitation and its organiser",
+    );
+    validateEvent(data, data);
+    return data;
+  }
+
+  // Register only in the owner's own private settings. Prove both the existing
+  // documents and the policy a missing document would receive before creation.
+  async function indexLayout() {
+    const profile = owner.split("#")[0] as string;
+    requireAccess(isGrantableTarget(profile, storageRoot, ["events", "hosted"]));
+    const settings = `${storageRoot}settings/`;
+    const view = await inspect();
+    const card = await view.evidence(profile);
+    requireAccess(
+      card.resource.every(
+        ({ agent, modes }) =>
+          (agent.type === "webid" && agent.id === owner) || modes.join(" ") === "read",
+      ),
+    );
+    const body = await checkedGraph(view.fetch, profile, card.etag);
+    const listed = pointers(body, owner, SOLID.publicTypeIndex);
+    const privateLinks = pointers(body, owner, SOLID.privateTypeIndex);
+    const linked = pointers(body, owner, "http://www.w3.org/ns/pim/space#preferencesFile");
+    requireAccess(linked.length <= 1);
+    const versions = new Map<string, string | null>([[profile, card.etag]]);
+    async function optional(url: string) {
+      requireAccess(
+        url === settings ||
+          (parent(url) === settings &&
+            !url.endsWith("/") &&
+            isGrantableTarget(url, settings) &&
+            !listed.includes(url)),
+        "Check the private Type Index address",
+      );
+      const existsNow = await exists(url, view.model);
+      if (existsNow && url !== settings) requireAccess(versions.get(settings));
+      const version = existsNow ? (await view.privateResource(url)).etag : null;
+      versions.set(url, version);
+      return version;
+    }
+    await optional(settings);
+    if (linked.length || !privateLinks.length) {
+      const prefs = linked[0] ?? `${settings}prefs.ttl`;
+      const etag = await optional(prefs);
+      if (etag) {
+        const preferences = await checkedGraph(view.fetch, prefs, etag);
+        privateLinks.push(...pointers(preferences, owner, SOLID.privateTypeIndex));
+      }
+    }
+    requireAccess(new Set(privateLinks).size <= 1);
+    const index = privateLinks[0] ?? `${settings}privateTypeIndex.ttl`;
+    requireAccess(!versions.has(index));
+    await optional(index);
+    return { index, settings, profile, versions, model: view.model };
+  }
+
+  async function updateRegistration(remove: boolean, guard: HostingGuard) {
+    const initial = await indexLayout();
+    // Even on an SDK conflict retry a different profile, preferences file or
+    // Type Index cannot inherit the permission to update the reviewed one.
+    const { profile, index, settings, versions, model } = initial;
+    const head = new Set([storageRoot, storageRoot + suffixFor(model), parent(profile)]);
+    const fetch: typeof globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      const method = init.method ?? "GET";
+      if (method === "HEAD" && head.has(url)) return io(input, init);
+      requireAccess(versions.has(url));
+      if (method === "GET" || method === "HEAD") return io(input, init);
+      requireAccess(method === "PUT" && (!remove || url === index));
+      const fresh = await indexLayout();
+      const version = fresh.versions.get(url);
+      requireAccess(
+        fresh.index === index && version !== undefined && (url !== settings || version === null),
+      );
+      return conditional(io, { method, url, target: url, ifMatch: version }, guard)(input, init);
+    };
+    const storage = eventStorage(createSolidBackend({ root: storageRoot, fetch }));
+    const registry = createTypeIndex({
+      storage,
+      features: storage.features,
+      profile: owner,
+      fetch,
+      ownerOnlyInside: async (folder, signal, document) => {
+        signal.throwIfAborted();
+        const now = await indexLayout();
+        return (
+          folder === storageRoot ||
+          (folder === settings &&
+            now.versions.has(document as string) &&
+            now.versions.get(document as string) === null)
+        );
+      },
+    });
+    const type = entities.Event.typeIri;
+    const location = { instance: eventUrl };
+    if (remove) await registry.unregister(type, location, { index: "private" });
+    else await registry.register(type, location, { index: "private" });
+    const final = await indexLayout();
+    requireAccess(final.index === index);
+    const found = await registry.findRegistrations(type, { sources: ["private"] });
+    requireAccess(
+      found.some((entry) => entry.location === eventUrl && entry.source === "private") !== remove,
+      "Couldn't confirm the private Type Index change",
+    );
+  }
+  async function register(guard: HostingGuard) {
+    const before = await guestRights();
+    await invitation(before.invitation.etag);
+    await updateRegistration(false, guard);
+    sameAudience(before, await guestRights());
+  }
+
   const unavailable = async (): Promise<never> => {
     throw new Error("Hosted events unavailable");
   };
@@ -1089,7 +1240,7 @@ export function createHostingAccess(
     prepareEvent,
     preparePrivate,
     checkPrivate,
-    register: unavailable,
+    register,
     guestRights,
     setGuestRights,
     prepareAssignment,
