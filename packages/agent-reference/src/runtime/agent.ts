@@ -991,6 +991,10 @@ type AnswerTarget =
   | { kind: "action" | "configuration" | "trust" | "unknown" }
   | { kind: "ended"; reason: ReasonCode; organisation?: OrganisationQuestion };
 
+/** The rule and the mandate that a decision rests on. */
+const basisOf = ({ policy, matchedRule }: AuthorisationDecision): string =>
+  JSON.stringify([policy.digest, matchedRule]);
+
 export class AgentRuntime {
   private readonly verifiedEmailPins = new Map<
     string,
@@ -8196,13 +8200,16 @@ export class AgentRuntime {
             });
             return matched && !matched.rule.approvals
               ? { ...decision, matchedRule: matched.rule.id ?? digestOf(matched.rule) }
-              : decision;
+              : matched?.rule.approvals
+                ? { ...decision, approvals: matched.rule.approvals }
+                : decision;
           } finally {
             this.reauthorising = false;
           }
         },
         {
           head,
+          verifyDesignated: (entries, release) => this.auditDesignated(entries, release),
           verifyApproval: async (entry, release) => {
             const id = entry.record.id;
             if (typeof id !== "string") return undefined;
@@ -12565,14 +12572,7 @@ export class AgentRuntime {
       if (capture) capture.paymentRule = release.paymentRule;
       effective = release.decision;
       if (release.outcome === "ask-principal") paymentBudget = release.paymentBudget;
-      this.record({
-        ...effective,
-        originalDigests: this.gateMemory
-          .context(this.options.gates?.taskId ?? intent.conversation)
-          .filter((i) => i.kind === "reading")
-          .map((i) => i.statement?.originalDigest)
-          .filter((d) => typeof d === "string"),
-      });
+      this.recordDecision(effective);
     } catch (error) {
       this.endUnfinishedRun(actionDigest(intent), error);
       throw error;
@@ -12588,6 +12588,17 @@ export class AgentRuntime {
   }
 
   /** The recheck of `authorise`, for a release that is already staged: it records nothing. */
+  private recordDecision(decision: AuthorisationDecision): LedgerEntry {
+    return this.record({
+      ...decision,
+      originalDigests: this.gateMemory
+        .context(this.options.gates?.taskId ?? decision.action.conversation)
+        .filter((i) => i.kind === "reading")
+        .map((i) => i.statement?.originalDigest)
+        .filter((d) => typeof d === "string"),
+    });
+  }
+
   private stillPermitted(
     intent: ActionIntent,
     evidence?: readonly EvidenceItem[],
@@ -12595,7 +12606,10 @@ export class AgentRuntime {
     proseReply = false,
     withoutMandateStatus = false,
     approvalIntent?: ActionIntent,
+    decided?: (decision: AuthorisationDecision) => void,
   ): boolean {
+    // This check may be the last one, so what an earlier decision counted no longer matters.
+    this.countedApprovals.delete(actionDigest(intent));
     const { decision, matched } = this.actionDecision(
       intent,
       this.now(),
@@ -12619,6 +12633,7 @@ export class AgentRuntime {
         undefined,
         withoutMandateStatus,
       );
+      decided?.(checked);
       return (
         outcome === "go" &&
         checked.outcome === "permit" &&
@@ -16393,17 +16408,21 @@ export class AgentRuntime {
       allowUsed = false,
       submitted,
       actors = this.currentApprovalActors,
+      recorded,
     }: {
       allowUsed?: boolean;
       submitted?: OrganisationApproval;
       actors?: ResolvedApprovalActors;
+      /** Judge these answers of an earlier release. Later stops and blocks don't change them. */
+      recorded?: readonly OrganisationApproval[];
     } = {},
   ) {
     const { conversation } = scope;
     const digest = "answer" in scope ? scope.answer.actionDigest : actionDigest(scope);
     const requester = "answer" in scope ? scope.requester : this.approvalRequester(conversation);
     const approvals =
-      "answer" in scope ? [scope.answer] : (this.state.organisationApprovals[digest] ?? []);
+      recorded ??
+      ("answer" in scope ? [scope.answer] : (this.state.organisationApprovals[digest] ?? []));
     const gate = this.options.gates;
     const issuer = this.trust.resolver("issuer", undefined, at);
     const requesterParties = rule.distinctFromRequester
@@ -16430,6 +16449,7 @@ export class AgentRuntime {
         return requesterParties?.has(approval.signer) === true || key?.subject === requester;
       },
       blocked: (approval) => {
+        if (recorded) return !this.trust.allowsKeyAt(approval.kid, at);
         if (
           approval.actor !== this.identity.actor ||
           this.approvalBeforeStop(approval.issuedAt) ||
@@ -16450,6 +16470,65 @@ export class AgentRuntime {
   private intentApprovedBy(intent: ActionIntent, allowUsed: boolean) {
     return (rule: ApprovalsRule): boolean =>
       this.designatedApprovals(intent, rule, this.now(), { allowUsed }).state === "pass";
+  }
+
+  /**
+   * Whether these recorded answers of named approvers satisfied the rule of a release. Without
+   * the keys or role statements of that time the audit cannot say, and returns `undefined`.
+   */
+  private async auditDesignated(
+    entries: readonly LedgerEntry[],
+    release: { action: ActionIntent; at: string; rule: ApprovalsRule },
+  ): Promise<boolean | undefined> {
+    const { action, at, rule } = release;
+    const { conversation } = action;
+    const digest = actionDigest(action);
+    const kids = entries.flatMap(({ record: { kid } }) => (typeof kid === "string" ? [kid] : []));
+    const actors = await this.resolveApprovalKeys(this.approvalConfiguration(conversation), kids);
+    const proof = {
+      trust: this.trust,
+      typ: ORGANISATION_APPROVAL_TYP,
+      schema: organisationApprovalSchema,
+      limits: this.limits,
+      verifier: this.identity.actor,
+      at,
+    };
+    const possible = new Set<string>();
+    const answers: OrganisationApproval[] = [];
+    for (const { record } of entries) {
+      const signer = String(record.signer);
+      if (!rule.roles?.length && !rule.people?.includes(signer)) continue;
+      if (typeof record.jws !== "string") {
+        possible.add(signer);
+        continue;
+      }
+      const asIssuer = await verifyStatement(record.jws, { ...proof, role: "issuer" });
+      const check =
+        asIssuer.verification.outcome === "unknown-key"
+          ? await verifyStatement(record.jws, {
+              ...proof,
+              role: "actor",
+              resolve: (kid) => this.namedApprovalKey(kid, conversation, at, actors),
+            })
+          : asIssuer;
+      const { payload, signer: key } = check;
+      if (check.verification.outcome === "unknown-key") possible.add(signer);
+      if (
+        !payload ||
+        !key ||
+        payload.id !== record.id ||
+        payload.actor !== this.identity.actor ||
+        payload.actionDigest !== digest ||
+        payload.conversation !== conversation ||
+        payload.signer !== (key.role === "actor" ? (key.party ?? key.subject) : key.subject)
+      )
+        continue;
+      possible.add(signer);
+      answers.push({ ...payload, kid: key.kid });
+    }
+    const { state } = this.designatedApprovals(action, rule, at, { recorded: answers, actors });
+    if (state === "pass") return true;
+    return possible.size >= rule.count ? undefined : false;
   }
 
   private approvalConfiguration(conversation: Iri) {
@@ -16752,14 +16831,6 @@ export class AgentRuntime {
           if (!(error instanceof MessageReleaseError)) throw error;
           return error.result;
         });
-        // The countersignatures answered the question even if the resumed action failed.
-        // A status refusal can give back an unused approval. It can be used again
-        // only if the question still exists.
-        const status = this.statusAnswers?.refusal(a.actionDigest);
-        const returned = status && result.reason === status.reason && !result.outbound.length;
-        if (continuation.type !== "effect" && !returned)
-          for (const approval of this.state.organisationApprovals[a.actionDigest] ?? [])
-            this.state.usedApprovals[approval.id] = true;
         this.persist();
         return result;
       } finally {
@@ -18764,9 +18835,17 @@ export class AgentRuntime {
       });
     };
     if (approvedIntent && ownerApproval) link(ownerApproval.id, approvedIntent);
+    // Of these, the row names only the ones that the last check counted.
+    const designated = new Set<string>();
     if (opts.intent)
-      for (const answer of approvals) if (answer !== ownerApproval) link(answer.id, opts.intent);
-    let approvalBindingRecord: object | undefined;
+      for (const answer of approvals)
+        if (answer !== ownerApproval) {
+          designated.add(answer.id);
+          link(answer.id, opts.intent);
+        }
+    let approvalBindingRecord:
+      | ({ readonly approval: string } & Record<string, unknown>)
+      | undefined;
     if (opts.held && opts.approved) {
       const held = this.currentOwnerAnswer(opts.held.intent, this.now(), !!opts.again);
       if (!held || held.decision !== "approve")
@@ -18991,6 +19070,7 @@ export class AgentRuntime {
     // The staged message may have moved the conversation on. Its own action is judged in the
     // conversation as it was before: an acceptance has no saved agreement yet.
     const heldAction = opts.authoredText ? opts.held : undefined;
+    let lastDecision: AuthorisationDecision | undefined;
     const permittedNow = (intent: ActionIntent): boolean => {
       const staged = this.state.conversations[conv.id];
       this.state.conversations[conv.id] = conv;
@@ -19002,6 +19082,9 @@ export class AgentRuntime {
           !!opts.authoredText,
           false,
           opts.approvalIntent,
+          (decision) => {
+            lastDecision = decision;
+          },
         );
       } finally {
         if (staged) this.state.conversations[conv.id] = staged;
@@ -19143,6 +19226,7 @@ export class AgentRuntime {
     };
     type PreparedPublication = {
       recordDelivery?: () => void;
+      basisRefusal: () => Refusal | undefined;
       announce: (commit: () => void) => void;
     };
     type ReleaseFailure = { reason: string; detail?: string };
@@ -19319,7 +19403,7 @@ export class AgentRuntime {
       /** The access that a delivery by reference has opened. */
       opened?: readonly PodGrant[],
     ) => {
-      refuseRelease(releaseRefusal(entry));
+      refuseRelease(releaseRefusal(entry) ?? release.basisRefusal());
       const out = this.outboundFromEntry(entry, message);
       const publication: NonNullable<AgentRuntime["releasePublication"]> = {
         id: entry.id,
@@ -19527,51 +19611,98 @@ export class AgentRuntime {
       const subject = acceptance
         ? identifiedAction(acceptance)
         : releasedDigest && actionSubject(releasedDigest);
-      const releaseDecision =
-        releasedDigest &&
-        this.ledger
-          .entries()
-          .findLast(
-            ({ record }) =>
-              record.type === "authorisation-decision" && record.actionDigest === releasedDigest,
-          );
+      // The row names the decision that the release rests on. A last check that rests on another
+      // rule or mandate is a decision of its own.
+      const releaseDecision = () => {
+        const recorded =
+          releasedDigest &&
+          this.ledger
+            .entries()
+            .findLast(
+              ({ record }) =>
+                record.type === "authorisation-decision" && record.actionDigest === releasedDigest,
+            );
+        return recorded &&
+          opts.intent &&
+          lastDecision?.outcome === "permit" &&
+          basisOf(lastDecision) !== basisOf(recorded.record as unknown as AuthorisationDecision)
+          ? this.recordDecision(lastDecision)
+          : recorded;
+      };
+      const counted = () =>
+        opts.intent && this.countedApprovals.get(actionDigest(opts.intent))?.ids;
+      const approvalBinding = () => {
+        const used = links.filter(({ id }) => !designated.has(id) || counted()?.has(id));
+        const [first] = used;
+        if (!approvalBindingRecord || !first) return undefined;
+        const ids = used.map(({ id }) => id);
+        return {
+          ...approvalBindingRecord,
+          ...(!opts.held &&
+            !ids.includes(approvalBindingRecord.approval) && { approval: first.id }),
+          ...(!opts.held && { approvals: ids }),
+          links: used,
+        };
+      };
+      const releaseBasis = () =>
+        JSON.stringify([lastDecision && basisOf(lastDecision), ...(counted() ?? [])]);
+      let recordedBasis: string | undefined;
       const stopped = opts.stoppedAction && actionSubject(actionDigest(opts.stoppedAction));
-      const deliveryRecord = {
-        id: message.id,
-        kind,
-        conversation: conversationId,
-        digest: digestOf(message),
-        at: message.createdAt,
-        // Bind the approved scope to this exact release without adding a separate ledger event.
-        ...(subject && { actionId: subject.actionId, actionDigest: subject.actionDigest }),
-        ...(releaseDecision && { releaseDecision: releaseDecision.seq }),
-        ...(stopped && {
-          stoppedActionId: stopped.actionId,
-          stoppedActionDigest: stopped.actionDigest,
-        }),
-        ...(approvalBindingRecord ? { approvalBinding: { ...approvalBindingRecord, links } } : {}),
-        // The payload-free authorisation basis of a protected disclosure (kind + reference).
-        ...(opts.conditions ? { conditions: opts.conditions } : {}),
+      const deliveryRecord = () => {
+        const decision = releaseDecision();
+        const binding = approvalBinding();
+        return {
+          id: message.id,
+          kind,
+          conversation: conversationId,
+          digest: digestOf(message),
+          at: message.createdAt,
+          // Bind the approved scope to this exact release without adding a separate ledger event.
+          ...(subject && { actionId: subject.actionId, actionDigest: subject.actionDigest }),
+          ...(decision && { releaseDecision: decision.seq }),
+          ...(stopped && {
+            stoppedActionId: stopped.actionId,
+            stoppedActionDigest: stopped.actionDigest,
+          }),
+          ...(binding && { approvalBinding: binding }),
+          // The payload-free authorisation basis of a protected disclosure (kind + reference).
+          ...(opts.conditions ? { conditions: opts.conditions } : {}),
+        };
       };
       // A record range can show the row of a sent invocation, and never its approval. So the
       // approval has a row of its own, just before it.
-      const { approvalBinding, ...sentRecord } = deliveryRecord;
-      const recordDelivery =
-        kind === "invoke" && approvalBinding
-          ? () => {
-              const { id, conversation, digest, at } = sentRecord;
-              this.record({
-                type: "approval-message-binding",
-                id,
-                kind,
-                conversation,
-                digest,
-                approvalBinding,
-                at,
-              });
-              this.record({ type: "message-out", ...sentRecord });
-            }
-          : () => this.record({ type: "message-out", ...deliveryRecord });
+      const recordDelivery = () => {
+        const { approvalBinding, ...sent } = deliveryRecord();
+        recordedBasis = releaseBasis();
+        const { id, conversation, digest, at } = sent;
+        const split = kind === "invoke" && approvalBinding;
+        if (split)
+          this.record({
+            type: "approval-message-binding",
+            id,
+            kind,
+            conversation,
+            digest,
+            approvalBinding,
+            at,
+          });
+        this.record({
+          type: "message-out",
+          ...sent,
+          ...(!split && approvalBinding && { approvalBinding }),
+        });
+      };
+      // After the row is written, the release may not come to rest on something else.
+      const basisRefusal = (): Refusal | undefined =>
+        recordedBasis === undefined || recordedBasis === releaseBasis()
+          ? undefined
+          : {
+              failure: {
+                reason: "approval-mismatch",
+                detail: "What permits this message changed after its row was written.",
+              },
+              record: () => this.outbound.stopEvidence(message.id, "approval-mismatch"),
+            };
       const recordWithdrawal = () => {
         if (withdrawal && message.kind === "refuse") {
           this.record({
@@ -19589,7 +19720,7 @@ export class AgentRuntime {
       const mirroredRelease = !pointers && this.hasRecordMirror;
       staged = true;
       if (pointers || mirroredRelease) {
-        const intended = this.record({ type: "message-release-intended", ...deliveryRecord });
+        const intended = this.record({ type: "message-release-intended", ...deliveryRecord() });
         this.releasing.set(message.id, {
           kind: "release",
           conversation: conversationId,
@@ -19598,7 +19729,11 @@ export class AgentRuntime {
       }
       if (pointers) {
         refuseRelease(bindingRefusal(await ensureRecord()));
-      } else if (!mirroredRelease) recordDelivery();
+      } else if (!mirroredRelease) {
+        // Look again now, so that the row names what the release rests on.
+        if (opts.intent) permittedNow(opts.intent);
+        recordDelivery();
+      }
       if (relayed) {
         // Mirror the write-ahead record before committing any release state or ledger entries.
         refuseRelease(bindingRefusal(await ensureRecord()));
@@ -19642,7 +19777,7 @@ export class AgentRuntime {
       if (pointers) {
         this.record({
           type: "message-release-sealed",
-          ...deliveryRecord,
+          ...deliveryRecord(),
           wireDigest: digestOf(wire),
         });
       }
@@ -19710,6 +19845,7 @@ export class AgentRuntime {
       // nothing that can fail remains to be staged.
       return finish(entry, {
         ...(pointers || (mirroredRelease && !relayed) ? { recordDelivery } : {}),
+        basisRefusal,
         announce,
       });
     };

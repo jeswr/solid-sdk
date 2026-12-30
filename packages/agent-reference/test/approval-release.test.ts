@@ -298,9 +298,7 @@ it.each([
             decision: "approve",
             actionDigest: pending.actionDigest,
           }),
-          ...(mode === "two matching bindings"
-            ? [expect.objectContaining({ id: "urn:test:organisation-approval" })]
-            : []),
+          // The rule asks the owner only, so another matching approval is not named as used.
         ],
         approval: expect.any(String),
         message: result.outbound[0]!.id,

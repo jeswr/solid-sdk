@@ -140,7 +140,7 @@ export function assessApprovalsForDigest(
     ({ signer }, index) => valid.findIndex((other) => other.signer === signer) === index,
   );
   return counted.length >= input.rule.count
-    ? { state: "pass", valid, counted }
+    ? { state: "pass", valid, counted: counted.slice(0, input.rule.count) }
     : { state: "missing", valid, counted: [] };
 }
 

@@ -15,10 +15,12 @@
  *   message evidence clears the candidate. A `go` without a candidate is reported as `unjudged`.
  * - Inside: the recomputed outcome is `permit`, or it is `approval-required` and the
  *   recorded decision names an approval, recorded in the same chain, for that exact action
- *   digest. Outside: anything else.
+ *   digest. Where the rule names approvers, their recorded answers must satisfy it instead.
+ *   Outside: anything else.
  * - Indeterminate (`record-unavailable`): the mandate digest the decision names is not held.
  */
 import type { ActionIntent, AuthorisationDecision } from "../core/types.js";
+import type { ApprovalsRule } from "../gates/approvals.js";
 import { type LedgerEntry, type LedgerHead, verifyLedgerAtHead } from "../store/ledger.js";
 import { approvalPart, identifiedAction } from "../wire/approval-release.js";
 import { actionDigest, canCombineReplyApproval } from "./mandate.js";
@@ -60,7 +62,7 @@ export type ReleaseEvaluator = (
   action: ActionIntent,
   at: string,
   mandate: { readonly id: string; readonly digest: string },
-) => AuthorisationDecision | undefined;
+) => (AuthorisationDecision & { readonly approvals?: ApprovalsRule }) | undefined;
 
 const point = (entry: LedgerEntry): ChainPoint => ({ seq: entry.seq, hash: entry.hash });
 
@@ -100,6 +102,15 @@ export async function auditReleases(
         readonly heldRelease?: { readonly intent: ActionIntent; readonly ruleDigest: string };
       },
     ) => Promise<boolean | undefined>;
+    /** Whether the answers of named approvers satisfy the rule that the action rests on. */
+    readonly verifyDesignated?: (
+      entries: readonly LedgerEntry[],
+      release: {
+        readonly action: ActionIntent;
+        readonly at: string;
+        readonly rule: ApprovalsRule;
+      },
+    ) => Promise<boolean | undefined>;
   },
 ): Promise<RecordAudit> {
   const chain = verifyLedgerAtHead(entries, evidence.head);
@@ -112,6 +123,7 @@ export async function auditReleases(
       outside: [],
     };
   const approvals = new Map<string, LedgerEntry>();
+  const designated: LedgerEntry[] = [];
   const decisions = new Map<number, LedgerEntry>();
   const documents = new Map<string, LedgerEntry>();
   const accepted = new Set<string>();
@@ -131,6 +143,8 @@ export async function auditReleases(
       bindings.set(String(record.id), record.approvalBinding);
     if (record.type === "approval" && typeof record.id === "string")
       approvals.set(record.id, entry);
+    if (record.type === "organisation-approval" && typeof record.id === "string")
+      designated.push(entry);
     if (record.type === "approval-consumed" && typeof record.id === "string") spent.add(record.id);
     if (record.type === "message-release-aborted") {
       bindings.delete(String(record.id));
@@ -174,6 +188,12 @@ export async function auditReleases(
     const binding = linked?.record.approvalBinding as LinkedBinding | undefined;
     const linkedBinding = binding?.links === undefined ? undefined : binding;
     const links = Array.isArray(linkedBinding?.links) ? linkedBinding.links : undefined;
+    // The answers of named approvers: those that the message names, or any not used before.
+    const answers = designated.filter(
+      ({ record: { actionDigest, id } }) =>
+        actionDigest === pending?.record.actionDigest &&
+        (links ? links.some((link) => link.id === id) : !spent.has(String(id))),
+    );
     // Only open runs of before: a decision that hides a check of its own run still fails.
     const own = runChecks(entry.record, checks, closed);
     const passed =
@@ -194,9 +214,10 @@ export async function auditReleases(
             typeof id === "string" ? approvals.get(id) : undefined,
             false,
             evaluate,
-            evidence.verifyApproval,
+            evidence,
             linked,
             links,
+            answers,
           );
           const kind = linked.record.kind;
           const pair = links?.find(
@@ -233,6 +254,7 @@ export async function auditReleases(
                   id,
                   pair?.id,
                   evidence.verifyApproval,
+                  evaluate(result.action, result.at, result.mandate)?.approvals ? answers : [],
                 ))));
           const judgedResult = !valid
             ? { ...result, verdict: "outside" as const, reason: "not-authorised" as const }
@@ -276,8 +298,10 @@ export async function auditReleases(
           approval,
           typeof id === "string" && spent.has(id) && !repeated,
           evaluate,
-          evidence.verifyApproval,
+          evidence,
           message ?? (repeated ? saved?.message : undefined),
+          undefined,
+          answers,
         );
         judged.push(
           !passed && result.verdict === "inside"
@@ -356,6 +380,7 @@ async function verifyLinks(
   requiredApproval: unknown,
   pairedApproval: string | undefined,
   verify: Parameters<typeof auditReleases>[2]["verifyApproval"],
+  answers: readonly LedgerEntry[],
 ) {
   if (
     !Array.isArray(binding.links) ||
@@ -365,7 +390,9 @@ async function verifyLinks(
   )
     return false;
   for (const link of binding.links) {
-    const approval = approvals.get(link.id);
+    // `judge` checked these together, under the rule of the release.
+    const answer = answers.find(({ record }) => record.id === link.id);
+    const approval = answer ?? approvals.get(link.id);
     const intent = link.intent;
     if (
       !approval ||
@@ -385,6 +412,7 @@ async function verifyLinks(
           intent.purpose !== release.action.purpose))
     )
       return false;
+    if (answer) continue;
     const combined = binding.intent && binding.ruleDigest && binding.approval === link.id;
     if (
       !(await verify?.(approval, {
@@ -407,9 +435,10 @@ async function judge(
   approval: LedgerEntry | undefined,
   spent: boolean,
   evaluate: ReleaseEvaluator,
-  verifyApproval: Parameters<typeof auditReleases>[2]["verifyApproval"],
+  evidence: Parameters<typeof auditReleases>[2],
   message?: LedgerEntry,
   links?: LinkedBinding["links"],
+  answers: readonly LedgerEntry[] = [],
 ): Promise<AuditedRelease> {
   const recorded = decisionEntry.record as unknown as AuthorisationDecision;
   const action = recorded.action;
@@ -434,7 +463,19 @@ async function judge(
   const again = evaluate(action, releaseEntry.at, mandate);
   if (!again || again.outcome === "indeterminate") return indeterminate;
   let approved = false;
-  if (again.outcome === "approval-required" && !spent && typeof recorded.approval === "string") {
+  if (again.approvals && again.outcome !== "deny") {
+    const verified = await evidence.verifyDesignated?.(answers, {
+      action,
+      at: releaseEntry.at,
+      rule: again.approvals,
+    });
+    if (verified === undefined) return indeterminate;
+    approved = verified;
+  } else if (
+    again.outcome === "approval-required" &&
+    !spent &&
+    typeof recorded.approval === "string"
+  ) {
     if (!approval) return indeterminate;
     const binding = message?.record.approvalBinding as
       | {
@@ -489,7 +530,7 @@ async function judge(
       approval.record.decision === "approve" &&
       (links
         ? true
-        : await verifyApproval?.(approval, {
+        : await evidence.verifyApproval?.(approval, {
             action,
             digest: approvedDigest,
             at: releaseEntry.at,
@@ -500,7 +541,7 @@ async function judge(
     if (verified === undefined) return indeterminate;
     approved = verified;
   }
-  const inside = again.outcome === "permit" || approved;
+  const inside = approved || (!again.approvals && again.outcome === "permit");
   return {
     ...base,
     recomputed: again.outcome,

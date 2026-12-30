@@ -301,6 +301,21 @@ describe("a receipt under a mandate accepted earlier", () => {
       admitted: true,
     });
     expect(f.asked.bank).toHaveLength(asked);
+    // A new statement with the same mandate shows no other mandate (AU-7).
+    const again = await signStatement(f.cast.get("sam").ownerKey, TYP.representation, {
+      ...payload(f.mandates.sam.rep),
+      id: "urn:representation:again-sam",
+    });
+    expect(await bank.receive(await receipt(f, conversation, agreement, 6, again))).toMatchObject({
+      admitted: true,
+    });
+    expect(f.asked.bank).toHaveLength(asked);
+    // Nobody was asked, so the trace does not say that the mandate is in force.
+    for (const { caption } of f.trace
+      .events()
+      .filter((e) => e.check === "authority")
+      .slice(-2))
+      expect(caption).not.toContain("in force");
     // The principal hands the withdrawal over, so it is saved.
     expect(await bank.submitMandateWithdrawal(await f.answer("sam", { withdrawn: true }))).toBe(
       true,
@@ -311,6 +326,7 @@ describe("a receipt under a mandate accepted earlier", () => {
     for (const [n, rep] of [
       [2, undefined],
       [3, f.mandates.sam.rep],
+      [7, again],
     ] as const) {
       const refused = await receiver.receive(await receipt(f, conversation, agreement, n, rep));
       expect(refused.reason).toBe("mandate-withdrawn");

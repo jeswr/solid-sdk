@@ -83,6 +83,7 @@ import {
 import { memoryLink, termsLinks } from "../trace/linked.js";
 import { checkCarriageSize } from "../wire/attachments.js";
 import { refusal } from "../wire/document.js";
+import { decodeJws } from "../wire/inspect.js";
 import {
   declaredJwsKid,
   declaredRouting,
@@ -156,6 +157,7 @@ import type { MandateStatusFailure } from "../mechanisms/mandate-status.js";
 import {
   LASTING_KINDS,
   MANDATE_STATUS_RULE,
+  mandateDigest,
   type ShownMandate,
 } from "../mechanisms/mandate-status-answer.js";
 import { OrganizationChecks } from "../mechanisms/organizations.js";
@@ -1379,6 +1381,8 @@ export class InboundGate {
       conversation?: Iri;
       /** `mandate-signed` 0.2: what the conversation is about, which it must cover as well. */
       within?: Iri;
+      /** The digest of the mandate accepted earlier here. Shown again, it is not asked about. */
+      known?: string;
     },
     record = this.deps.record,
     recheck = false,
@@ -1533,7 +1537,8 @@ export class InboundGate {
           reason: failure,
         });
     }
-    if (this.deps.mandateStatus && s.mandate !== undefined && recheck && !expect.conversation) {
+    const again = recheck || (expect.known && mandateDigest(s.mandate) === expect.known);
+    if (this.deps.mandateStatus && s.mandate !== undefined && again && !expect.conversation) {
       const failure = await this.deps.mandateStatus.recall({
         mandate: s.mandate,
         party: s.party,
@@ -1606,6 +1611,8 @@ export class InboundGate {
     purpose?: Iri,
     /** The agreement's operation, which a statement shown later has to cover too. */
     within?: Iri,
+    /** The digest of the mandate accepted earlier in the conversation. */
+    known?: string,
   ): Promise<RepresentationAssessment> {
     // The current authority verdict records the recheck. Do not repeat the original
     // presentation's verification and assessment rows in the evidence ledger.
@@ -1710,6 +1717,7 @@ export class InboundGate {
           party: msg.from.onBehalfOf,
           operation,
           ...(within ? { within } : {}),
+          ...(known ? { known } : {}),
           ...(this.deps.mandateStatus && LASTING_KINDS.has(msg.kind)
             ? {
                 conversation: conv.id,
@@ -4524,6 +4532,8 @@ export class Admission {
   private signedBy?: VerifiedSender;
   private representedParty?: Iri;
   private shownMandate?: ShownMandate;
+  /** Whether a status answer was fetched for the mandate that this message rests on. */
+  private freshStatus = false;
   /** Index in the signed message, only needed to distinguish multiple presentations. */
   representationIndex?: number;
   /** The mandate this message shows took the place of the one accepted earlier. */
@@ -5074,6 +5084,7 @@ export class Admission {
       (index, shown) => {
         this.representationIndex = index;
         this.shownMandate = shown;
+        this.freshStatus = shown !== undefined;
       },
       this.signedBy,
     );
@@ -5219,9 +5230,7 @@ export class Admission {
       ok ? "pass" : "fail",
       ok
         ? `${this.name(rep.party)} signed a statement that ${this.name(rep.actor)} acts for them in this operation.${
-            this.deps.mandateStatus
-              ? " A fresh signed answer says the mandate is still in force."
-              : ""
+            this.freshStatus ? " A fresh signed answer says the mandate is still in force." : ""
           }`
         : `The sender has not shown that it acts for ${this.name(rep.party)} here.`,
       {
@@ -5340,8 +5349,10 @@ export class Admission {
     purpose: Iri | undefined,
   ): Promise<RepresentationAssessment | undefined> {
     const evidence = msg.evidence ?? [];
-    // The one accepted earlier, shown again, is checked as the earlier one.
+    // The one accepted earlier, shown again, is checked as the earlier one. A new statement can
+    // also carry the same mandate, and then nobody is asked about that mandate again.
     const earlier = this.deps.earlierRepresentation?.(conv, msg.id)?.item.value;
+    const known = mandateDigest(earlier && decodeJws(earlier).payload?.mandate);
     const others = evidence.filter((e) => e.role === "representation" && e.value !== earlier);
     if (!others.length) return undefined;
     const within = conv.operation?.id === operation.id ? undefined : conv.operation?.id;
@@ -5361,6 +5372,7 @@ export class Admission {
         false,
         purpose,
         within,
+        known,
       );
     const assessment = await check(operation.id, others);
     const item = index === undefined ? undefined : evidence[index];
@@ -5374,6 +5386,7 @@ export class Admission {
       return undefined;
     this.representationIndex = index;
     this.shownMandate = mandate;
+    this.freshStatus = mandate !== undefined;
     this.replacedRepresentation = true;
     return assessment;
   }
@@ -5514,8 +5527,9 @@ export class Admission {
                 operation.id,
                 this.signedBy?.kid,
                 msg.evidence ?? [],
-                (index) => {
+                (index, shown) => {
                   this.representationIndex = index;
+                  this.freshStatus = shown !== undefined;
                 },
                 false,
                 purpose,

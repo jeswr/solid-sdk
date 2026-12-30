@@ -1087,7 +1087,7 @@ describe("an approval signed for another agent", () => {
 it.each([
   "record-unavailable",
   "lookup-failed",
-])("accounts for a countersignature when a resumed release ends in %s", async (failure) => {
+])("does not spend a countersignature when a resumed release ends in %s", async (failure) => {
   const f = await statusFixture({ held: true, countersigned: true });
   const sam = await f.make("sam");
   let armed = false;
@@ -1125,9 +1125,8 @@ it.each([
     reason: failure,
     outbound: [],
   });
-  expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBe(
-    failure === "lookup-failed" ? undefined : true,
-  );
+  // Nothing left the agent, so the approval is not recorded as used. Its question is closed.
+  expect(f.agents.bank.store.load().usedApprovals[approval.id]).toBeUndefined();
   expect(f.agents.bank.store.load().pending[approval.actionDigest]).toBeUndefined();
   armed = false;
   expect(await bank.submitOrganisationApproval(signed)).toMatchObject({

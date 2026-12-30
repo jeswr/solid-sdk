@@ -274,8 +274,14 @@ it.each([
     },
   };
   const formed = required(state.agreements[agreement]);
-  if (from === "mandate")
-    state.agreements[agreement] = { ...formed, offeror: { actor: sender.actor } };
+  // The mandate names the sender's principal, and the agreement, when it names one, the other.
+  state.agreements[agreement] = {
+    ...formed,
+    offeror: {
+      actor: sender.actor,
+      ...(from === "agreement" ? { onBehalfOf: other.party } : {}),
+    },
+  };
   f.store.save(stateFromRdf(stateDataset(state)));
   const reopened = await make();
   const party = who === "other" ? other.party : sender.party;
@@ -315,7 +321,8 @@ it.each([
     for (const [index, operations] of [[second.id], [operation.id]].entries())
       expect((await shows(index + 2, operations)).admitted).toBeUndefined();
     const both = await shows(4, [operation.id, second.id]);
-    if (who === "sender") expect(both, both.reason).toMatchObject({ admitted: true });
+    if ((who === "other") === (from === "agreement"))
+      expect(both, both.reason).toMatchObject({ admitted: true });
     else {
       expect(both.admitted).toBeUndefined();
       expect(both.reason).toBe("representation-invalid");

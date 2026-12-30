@@ -1361,6 +1361,131 @@ it.each([
     ]);
 });
 
+it("spends no more approvals than the last rule asks for", async () => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const either = { ...namedRule, people: [person, "urn:other"] };
+  let onFlush = () => {};
+  const f = await fixture({
+    rules: [
+      { ...permission, approvals: { ...either, count: 2 }, constraints: until("lt") },
+      { ...permission, id: "urn:rule:one", approvals: either, constraints: until("gteq") },
+    ],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  expect((await f.submit()).disposition).toBe("pending-approval");
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(f.released()).toBe(1);
+  expect(f.store.load().usedApprovals).toEqual({ "urn:approval:note": true });
+});
+
+it("binds, spends and audits only the approvals that a message rests on", async () => {
+  const f = await fixture({
+    invoke: true,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  const { recipient } = f.pending.intent;
+  expect(recipient).toBe("urn:other");
+  await f.submit({ id: "urn:approval:first" });
+  await f.submit({ id: "urn:approval:second" });
+  const last = await f.submit({ id: "urn:approval:other", signer: "urn:other" }, f.other.actorKey);
+  expect(last.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
+  const counted = ["urn:approval:first", "urn:approval:other"];
+  const rows = f.ledger.entries().map(({ record }) => record);
+  const binding = required(rows.find(({ type }) => type === "approval-message-binding"));
+  expect(binding.approvalBinding).toMatchObject({
+    approval: counted[0],
+    approvals: counted,
+    links: counted.map((id) => ({ id })),
+  });
+  expect(rows.flatMap((r) => (r.type === "approval-consumed" ? [r.id] : []))).toEqual(counted);
+  expect(Object.keys(f.store.load().usedApprovals)).toEqual(counted);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+  f.runtime.close();
+  const restored = await f.open(MemoryStateStore.from(f.store.snapshot()));
+  expect(await restored.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+  restored.close();
+});
+
+it.each([
+  "WebID",
+  "organisation",
+  "role",
+  "person",
+] as const)("audits an effect that a %s approved", async (kind) => {
+  const f = await fixture({
+    webId: kind === "WebID",
+    organization: kind === "organisation",
+    ...(kind === "role"
+      ? { role: true, peopleRule: { ...namedRule, people: undefined, roles: ["controller"] } }
+      : {}),
+  });
+  await (kind === "role" ? f.submit({ signer: roleHolder }, f.roleKey) : f.submit());
+  expect(f.released()).toBe(1);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
+it.each([
+  "autonomous",
+  "another rule",
+] as const)("lets a message rest on its last check: %s", async (then) => {
+  const changeAt = "2026-11-13T09:00:00.001Z";
+  const until = (operator: "lt" | "gteq") => [
+    { leftOperand: "dateTime" as const, operator, rightOperand: changeAt },
+  ];
+  const later = { ...permission, id: "urn:rule:later", constraints: until("gteq") };
+  let onFlush = () => {};
+  const f = await fixture({
+    invoke: true,
+    rules: [
+      { ...permission, id: "urn:rule:first", approvals: namedRule, constraints: until("lt") },
+      ...(then === "autonomous" ? [] : [{ ...later, approvals: namedRule }]),
+    ],
+    autonomousRules: then === "autonomous" ? [later] : [],
+    recordMirror: {
+      async flush() {
+        onFlush();
+        return true;
+      },
+    },
+  });
+  let flushes = 0;
+  onFlush = () => {
+    if (++flushes === 2) f.advance(changeAt);
+  };
+  const sent = await f.submit();
+  expect(flushes).toBeGreaterThanOrEqual(2);
+  expect(sent.outbound.map(({ kind }) => kind)).toEqual(["invoke"]);
+  const entries = f.ledger.entries();
+  const out = required(entries.find(({ record }) => record.type === "message-out")).record;
+  const decision = required(entries.find(({ seq }) => seq === out.releaseDecision)).record;
+  expect(decision).toMatchObject({ type: "authorisation-decision", matchedRule: "urn:rule:later" });
+  const used = entries.flatMap(({ record }) => (record.type === "approval-consumed" ? record : []));
+  const binding = entries.find(({ record }) => record.type === "approval-message-binding");
+  if (then === "autonomous") {
+    expect(used).toEqual([]);
+    expect(f.store.load().usedApprovals).toEqual({});
+    expect(binding).toBeUndefined();
+  } else {
+    expect(used).toEqual([
+      expect.objectContaining({ id: "urn:approval:note", appliedRule: "urn:rule:later" }),
+    ]);
+    expect(binding).toBeDefined();
+  }
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
 it("does not execute or consume an approval that expires during the final record flush", async () => {
   let onFlush = () => {};
   const f = await fixture({

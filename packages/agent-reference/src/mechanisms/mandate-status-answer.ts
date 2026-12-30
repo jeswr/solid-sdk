@@ -12,6 +12,7 @@ import { digestBytes, digestOf } from "../core/canonical.js";
 import type { PilotLimits } from "../core/limits.js";
 import { id, instantAtOrBefore, instantBefore, iso } from "../core/schema.js";
 import type { Iri } from "../core/types.js";
+import { decodeJws } from "../wire/inspect.js";
 import type { SigningKey } from "./jws.js";
 import { mandateWindowFailure, type OwnerMandate, statusMandateSchema } from "./mandate.js";
 import type { MandateStatusFailure } from "./mandate-status.js";
@@ -62,6 +63,12 @@ export interface ShownMandate {
   readonly actor: Iri;
   /** Thumbprints of the keys the agent may use; the mandate must name one (AU-3). */
   readonly kids: readonly string[];
+}
+
+/** Which mandate a signed text claims to be. It verifies nothing. */
+export function mandateDigest(jws: unknown): string | undefined {
+  const payload = typeof jws === "string" ? decodeJws(jws).payload : undefined;
+  return payload && digestOf(payload);
 }
 
 /** Mandates known to be withdrawn. A withdrawn mandate does not come back. */

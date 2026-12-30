@@ -332,10 +332,15 @@ Brief 12 adds the following bounded capabilities without new dependencies:
     agent gave needs no status.
   - A later message rests on the mandate accepted earlier in the conversation. Another one
     shown with it takes over only when it passes the whole check for the message and also
-    covers the operation the conversation is about. Either must name the key that signed the
-    message. An operation that requires a representation of its own always needs one that
+    covers the operation the conversation is about. A new statement that carries the same
+    mandate does not show another one. Either must name the key that signed the message. An operation that requires a representation of its own always needs one that
     passes. What a mandate covers is read from the principal's signed representation statement,
     not from the rules inside the mandate. A receiver does not compare the two.
+  - A receipt, or another message with no lasting effect, asks nobody and is not judged by a
+    status answer, so an answer that has expired since does not matter. It is refused only
+    when a withdrawal of its mandate was verified and saved (for good), or can no longer be
+    ruled out because more were withdrawn than are kept. The trace then does not say that the
+    mandate is in force.
   - The specification does not fix the written form of a status answer, of `statusKey` or of
     `statusPlace`, nor what counts as an action with lasting effect. The forms here are this
     package's own, so another implementation of 0.2 cannot be expected to read them.

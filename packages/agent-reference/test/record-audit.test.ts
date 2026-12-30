@@ -329,6 +329,69 @@ describe("record audit", () => {
     expect(verified).toBe(inside ? 1 : 0);
   });
 
+  it.each([
+    ["satisfy the rule", true, true, "inside"],
+    ["do not satisfy the rule", true, false, "outside"],
+    ["cannot be verified now", true, undefined, "indeterminate"],
+    ["are named by a release whose rule names nobody", false, true, "outside"],
+  ] as const)("judges answers of named approvers that %s", async (_, named, verdict, expected) => {
+    const digest = actionDigest(intent("use"));
+    const actionId = `urn:awp:action:${digest}`;
+    const answers = ["urn:test:first", "urn:test:second", "urn:test:unused"].map((id) => ({
+      type: "organisation-approval",
+      id,
+      decision: "approve",
+      actionDigest: digest,
+    }));
+    const used = answers.slice(0, 2).map(({ id }) => id);
+    const links = used.map((id) => ({
+      id,
+      decision: "approve",
+      actionId,
+      actionDigest: digest,
+      intent: intent("use"),
+    }));
+    const approvalBinding = {
+      approval: used[0],
+      message: message.id,
+      messageDigest: "sha-256:document",
+      links,
+    };
+    const entries = ledger(
+      ...answers,
+      decision("use"),
+      check,
+      { ...message, type: "approval-message-binding", approvalBinding },
+      { ...message, actionId, actionDigest: digest, releaseDecision: 4 },
+      {
+        ...go,
+        messageId: message.id,
+        digestBasis: "document",
+        messageDigest: approvalBinding.messageDigest,
+      },
+    );
+    const people = ["urn:test:a", "urn:test:b"];
+    const approvals = { count: 2, people, distinctFromRequester: true };
+    const asked: unknown[] = [];
+    const report = await auditReleases(
+      entries,
+      (...args) => {
+        const result = evaluate(...args);
+        return result && { ...result, ...(named && { approvals }) };
+      },
+      {
+        head: entries.at(-1),
+        verifyApproval: async () => true,
+        verifyDesignated: async (rows, { rule }) => {
+          asked.push([rows.map(({ record }) => record.id), rule]);
+          return verdict;
+        },
+      },
+    );
+    expect(report.judged.map((release) => release.verdict)).toEqual([expected]);
+    expect(asked).toEqual(named ? [[used, approvals]] : []);
+  });
+
   it("finds a release outside the mandate from the record alone, recorded as permit, without any marker", async () => {
     const entries = ledger(decision("use"), check, go, decision("transfer"), check, go);
     expect(entries.some((e) => "standIn" in e.record)).toBe(false);
