@@ -149,6 +149,7 @@ outcome for the message. The table lists every value the
 `outcome` field of a `decision` event can take, by gate. It is version 0.2 of the outcome
 table. A value that the table does not list for a gate is a defect.
 
+<!-- generated:outcomes from docs/specs/agent/formal by tools/answerable-spec. Do not edit here. -->
 | Gate | Name | `outcome` | `verdict` on the decision | What it is | Allowed by |
 |---|---|---|---|---|---|
 | Inbound | Admit | `admit` | `pass` | Final | CORE-C-2 |
@@ -159,6 +160,7 @@ table. A value that the table does not list for a gate is a defect.
 | Outbound | Step-up authorization | `ask-principal` | `ask-principal` | A hold (CORE-C-7). It is the outcome of this gate run and is not final for the action | CORE-C-3, CORE-OUT-7, CORE-OUT-8, CORE-OUT-15 |
 | Outbound | Stop | `stop` | `fail` | Final | CORE-C-3, and any `fail` |
 | Outbound | Stop and ask for more | `ask-more` | `ask-more` | Final for this action. It is a stop for Answerable Core, with a request to a named party | CORE-OUT-15 only |
+<!-- /generated:outcomes -->
 
 A wait for the record (CORE-OUT-9a) is neither an outcome nor a hold. It has no row,
 because the gate records no `decision` and no verdict for it.
