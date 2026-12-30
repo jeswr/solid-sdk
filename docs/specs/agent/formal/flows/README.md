@@ -29,10 +29,18 @@ It leaves out:
 - the rules of `signed-offer-acceptance` 0.2 on the one final answer to an acceptance, on the state
   of an agreement at each step, on pending agreements and on the purpose of later messages;
 - a change of an agreement, under 0.1 as well;
-- a request on its own beside an open offer or an agreement;
-- what reports of an outcome add up to. A receipt is recorded and changes no phase, except the
-  offeror's acknowledgement of an acceptance;
-- rules on values that can be used only once, and limits on time, rounds and messages.
+- configuration proposals. Only offers of terms are followed;
+- standalone requests beside an open offer or an agreement, with challenges to such requests that
+  were evaluated and not admitted, and the retries that follow;
+- the optional reply after a failed integrity check, which carries only a reason (CORE-E-9);
+- performance outcomes and what they add up to. Deliveries and receipts are followed: a delivery
+  marks its request answered, a challenge can reopen it, a receipt is recorded as a report, and the
+  offeror's acknowledgement of the acceptance moves the offeree from `acceptance-sent` to `agreed`;
+- rules on values that can be used only once (CORE-IN-2a), which stay at the gate, and limits on
+  time, rounds and messages. The deadlines of an offer and of a challenge are in the model.
+
+The states that a transition starts from say what the model covers. Where the text gives no such
+list, a missing state does not mean that the message cannot occur.
 
 The offeree knows of the agreement only when the offeror acknowledges the acceptance. Until then its
 phase is `acceptance-sent`. The parties are bound from the moment the offeror admits the acceptance.
@@ -55,24 +63,33 @@ within its time, and the digest of the exact terms. Nothing in this folder prove
 
 - the parts are those of the table in Core section 4.1, and the fields those of the published shapes;
 - every recorded message has the parts and fields of its kind, and no others;
-- every recorded message that was released or admitted matches exactly one transition, for both sides;
+- every recorded message that was released or admitted matches exactly one transition, for both sides.
+  Who owes a delivery under an agreement is not recorded. The tool chooses it for each side so that
+  it fits;
+- every recorded admission belongs to one recorded arrival, in the same run of the gate;
 - every rule that is decided before exists. The tool does not evaluate it;
-- the messages of each flow can follow one another, for both sides, and each question to an approver
-  is answered or closed before what follows from it;
+- the messages of each flow can follow one another, for both sides. Each question to an approver is
+  answered or closed, and a step that relies on an approval has one;
 - each flow agrees with its recorded run on senders, parties, recipients, issuers of evidence, parts,
-  what each message answers and names, the needs and nonce of a challenge, and the digests and
-  approvals of the actions that were approved.
+  what each message answers and names, the needs and nonce of a challenge, whether it asks for a
+  stronger approval of the mandate, the answers of the approvers, and the digests and approvals of
+  the actions that were approved, in the run of the gate that released them.
 
-It does not judge the messages that a gate refused. It does not judge the deadline of an offer
-either, because the recordings do not have it. A flow has no clock, and its messages arrive at once.
-What a step relies on (`ans:reliesOn`) is stated and not compared with the run.
+It does not judge the messages that a gate refused. It judges no deadline in a recorded run: the
+recordings have the time when a message was made, not when it was admitted, and not the deadline of
+an offer. A flow has no clock, and its messages arrive and are admitted at once. The five flows show
+structured deliveries only, no free text. Which documents a step relies on (`ans:reliesOn`) is stated
+and not compared with the run. A match does not verify again any proof, digest or authority.
 
 The tests of the tool hold the transitions to examples, and each guard is needed for one of them.
-They also follow random conversations in this model and in
-`packages/agent-reference/src/core/conversation.ts`, and compare the phase, the open offer, the
-agreement and the requests after each message that the engine admits. The comparison ends where the
-phase of the engine holds an outcome, or a challenge under an agreement. It does not prove that the
-two always agree.
+They also feed random messages that the core of the reference engine
+(`packages/agent-reference/src/core/conversation.ts`) takes to this model, and compare selected
+fields: the phase, the open offer, the agreement and the requests. The core has one phase for an
+acceptance that was sent and one that was admitted. Its phase also holds outcomes and a challenge
+under an agreement, and the comparison of a conversation stops there. Deadlines of offers, decisions
+of a gate and what is refused are outside it. The examples alone cover challenges of a standalone
+delivery, retries under an agreement, receipts in `invoked` and the acknowledgement of the
+acceptance. This does not prove that the two always agree.
 
 The words of the guards and effects are in RDF. Their meaning is code, in
 `tools/answerable-spec/src/flows/conversation.ts`.
