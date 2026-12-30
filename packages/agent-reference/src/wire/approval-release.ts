@@ -3,9 +3,16 @@
 // AUTHORED-BY Codex GPT-6
 /** Construction/persistence boundary: snapshot the fields the pending continuation will release. */
 import { z } from "zod";
-import { canonicalJson, digestOf } from "../core/canonical.js";
+import { canonicalJson, digestBytes, digestOf } from "../core/canonical.js";
 import { DEFAULT_LIMITS, parseBoundedJson } from "../core/limits.js";
-import type { ActionIntent, Iri, Json, JsonObject, OperationRef } from "../core/types.js";
+import type {
+  ActionIntent,
+  EvidenceItem,
+  Iri,
+  Json,
+  JsonObject,
+  OperationRef,
+} from "../core/types.js";
 import type { ApprovalReleaseBinding } from "../gates/approval-release.js";
 import { actionDigest, PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import { copyData } from "../model/copy.js";
@@ -14,9 +21,36 @@ import { actionSubject } from "../trace/gate-subject.js";
 
 export const NAMED_APPROVAL_OPERATION = { id: "urn:op:awp:named-approval", version: "0.1" };
 
+const digest = z.string().regex(/^sha-256:[0-9a-f]{64}$/);
+export const approvalEvidenceSchema = z.array(
+  z.strictObject({
+    role: z.enum([
+      "representation",
+      "approval",
+      "credential",
+      "grant",
+      "membership",
+      "authorisation",
+    ]),
+    format: z.string().min(1).max(64),
+    valueDigest: digest,
+    termsDigest: digest.optional(),
+  }),
+);
+export type ApprovalEvidence = z.infer<typeof approvalEvidenceSchema>;
+
+export function describeApprovalEvidence(items: readonly EvidenceItem[]): ApprovalEvidence {
+  return items.map(({ role, format, value, terms }) => ({
+    role,
+    format,
+    valueDigest: digestBytes(value),
+    ...(terms === undefined ? {} : { termsDigest: digestOf(terms) }),
+  }));
+}
+
 export const namedApprovalInputSchema = z.strictObject({
   action: z.enum(PILOT_ODRL_SUBSET.actions),
-  actionDigest: z.string().regex(/^sha-256:[0-9a-f]{64}$/),
+  actionDigest: digest,
   count: z.number().int().min(1).max(16),
 });
 

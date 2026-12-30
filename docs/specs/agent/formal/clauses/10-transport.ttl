@@ -1,0 +1,98 @@
+# AUTHORED-BY Claude Opus 5.6
+# Generated from ../../10-transport.md:
+# pnpm --filter @jeswr/answerable-spec write
+# Only the formalisation status, its links and its reason are kept by hand.
+@prefix ans: <https://answerableagents.org/ns#>.
+@prefix c: <https://answerableagents.org/ns/clause/>.
+@prefix level: <https://answerableagents.org/ns/level/>.
+@prefix ns: <https://answerableagents.org/ns/>.
+@prefix gate: <https://answerableagents.org/ns/checks/>.
+@prefix rule: <https://answerableagents.org/ns/rule/>.
+@prefix awp: <https://w3id.org/jeswr/awp#>.
+@prefix reason: <https://w3id.org/jeswr/awp#reason/>.
+@prefix result: <https://w3id.org/jeswr/awp#result/>.
+@prefix v: <https://w3id.org/jeswr/awp#verdict/>.
+@prefix assurance: <https://w3id.org/jeswr/awp#assurance/>.
+@prefix method: <https://answerableagents.org/ns/method/>.
+@prefix dcterms: <http://purl.org/dc/terms/>.
+@prefix owl: <http://www.w3.org/2002/07/owl#>.
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
+
+c:TR-1 a ans:Clause;
+    ans:clauseId "TR-1";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:MUST;
+    ans:text "Encoding. How the signed message is placed in the channel, byte for byte, and how\n  the receiver gets the same bytes back. If the channel can alter content, such as an email\n  system that rewraps lines, the profile MUST use an encoding that survives it.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The clause asks the profile's text for an encoding. The graph describes a profile by its layer, its versions and its text.".
+
+c:TR-2 a ans:Clause;
+    ans:clauseId "TR-2";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:MUST;
+    ans:text "One structured copy. When a channel can carry more than one copy of a message, the\n  profile MUST say which copy is authoritative. Two structured copies that differ MUST be\n  refused (`conflicting-structured-copies`).";
+    dcterms:references reason:conflicting-structured-copies;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:structured-copies-differ;
+    ans:proseOnlyBecause "The rule has the refusal. Which copy is authoritative is in the profile's text, and comparing copies needs the channel's message.".
+
+c:TR-3 a ans:Clause;
+    ans:clauseId "TR-3";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:MUST;
+    ans:text "Readable copy. When people may read the channel, the profile MUST define a readable\n  copy, MUST say that it is not authoritative, and MUST require the receiver to check that it\n  says the same thing as the structured copy (`human-parity-mismatch`). The readable copy\n  says the message was sent by an automated agent and for whom (CORE-M-10).";
+    dcterms:references c:CORE-M-10, reason:human-parity-mismatch;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:readable-copy-differs;
+    ans:proseOnlyBecause "The rule has the reason. That the readable copy isn't authoritative and says that an automated agent sent it and for whom is only in the text, and comparing the copies needs the channel's message.".
+
+c:TR-4 a ans:Clause;
+    ans:clauseId "TR-4";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:informative;
+    ans:text "Correlation. How a reply is matched to a request, using identifiers inside the\n  signed message and not channel features alone.";
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy awp:MessageShape;
+    ans:proseOnlyBecause "The shape has inReplyTo as an optional identifier. That a profile matches a reply by the identifiers inside the signed message, and never by features of the channel alone, is only in the text.".
+
+c:TR-5 a ans:Clause;
+    ans:clauseId "TR-5";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:MUST;
+    ans:text "Failure and retry. What a sender does when it gets no reply, and how a retry is\n  made safe. A retry MUST resend the same message, with the same message identifier\n  and the same content, so that the receiver treats it as the message it has already\n  seen. A sender SHOULD resend the same bytes. Whether two deliveries are the same is\n  decided by the receiver's test in CORE-IN-2a: the same sender and identifier, and the\n  same digest in the canonical form of the authenticity profile. A receiver that gets the\n  same message again MUST NOT evaluate it again or\n  repeat any effect. It sends the reply it gave the first time only where its outbound\n  gate allows that reply to be sent now (CORE-IN-2a, CORE-OUT-12). A redelivery after the\n  message's time window has closed is refused with `expired`, identical or not. A message that\n  reuses an identifier with different content is refused with `replay-conflict`\n  (CORE-IN-2a in Answerable Decision Semantics gives the three cases). A sender MUST NOT\n  retry in a way that could cause a lasting effect twice.";
+    dcterms:references c:CORE-IN-2a, c:CORE-OUT-12, reason:expired, reason:replay-conflict;
+    ans:formalisation ans:PartlyFormalised;
+    ans:formalisedBy rule:delivery-order;
+    ans:proseOnlyBecause "The rule has the order of the checks on a delivery, and that an identical retry gives no verdict once reading, the proof where there is one, the audience and the time window have passed. That a retry has to be the same message and should be the same bytes, that no effect is repeated, and that the earlier reply goes out unchanged and only through today's outbound gate, are only in the text.".
+
+c:TR-6 a ans:Clause;
+    ans:clauseId "TR-6";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:informative;
+    ans:text "What the channel reveals. What the channel's operator and any intermediaries can\n  see: at least who is talking to whom, and when.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "What a channel shows to others is in the profile's text.".
+
+c:TR-7 a ans:Clause;
+    ans:clauseId "TR-7";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:MUST-NOT;
+    ans:text "Channel credentials. Any credentials the channel itself needs, such as a mailbox\n  login or an access token for a tool server. These authenticate to the channel only. They\n  are not evidence of anything in the message, and a token issued for one server MUST NOT be\n  passed on to another.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The credentials of a channel aren't part of the message or the trace.".
+
+c:TR-8 a ans:Clause;
+    ans:clauseId "TR-8";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/transport/0.5>;
+    ans:section "What a transport profile must define";
+    ans:level level:informative;
+    ans:text "Outcome mapping. How the outcomes (admit, ask for more, refuse) and message\n  kinds in Answerable Core map to the channel's own states, and which channel states mean nothing.";
+    ans:formalisation ans:ProseOnly;
+    ans:proseOnlyBecause "The mapping to the states of a channel is in the profile's text.".
