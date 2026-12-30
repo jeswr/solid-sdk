@@ -1,0 +1,46 @@
+# AUTHORED-BY Claude Opus 5.6
+# The premises of the proofs, as Lean states them. DRAFT, NOT PUBLISHED.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix assumption: <https://answerableagents.org/ns/assumption/> .
+@prefix premise: <https://answerableagents.org/ns/premise/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+
+premise:follows a ans:Premise ; rdfs:label "The agent keeps the rules" ;
+    ans:standsFor assumption:ASM-2, assumption:ASM-3, assumption:ASM-13 ;
+    rdfs:comment "At every step the gates make the checks of the model, for the rules that the result uses. Isolation of the core, correct code and an operator who does not interfere are the reasons why this could be true. None of them is modelled." .
+premise:Ordered a ans:Premise ; rdfs:label "Time does not run backwards" ;
+    rdfs:comment "In trace order, true event times never decrease. Equal times are allowed. Some theorems assume this explicitly. Section 5.1 of 07-threat-model.md has no corresponding assumption." .
+premise:Mediated a ans:Premise ; rdfs:label "Actions go through the gate" ;
+    ans:standsFor assumption:ASM-1 ;
+    rdfs:comment "Every action of the run went through the outbound gate. The model does not list the ways out that an action could take." .
+premise:MediatedIn a ans:Premise ; rdfs:label "Content comes through the gate" ;
+    ans:standsFor assumption:ASM-1 ;
+    rdfs:comment "Everything that the core and memory receive in the run came through the inbound gate." .
+premise:StateKept a ans:Premise ; rdfs:label "State is kept" ;
+    ans:standsFor assumption:ASM-8 ;
+    rdfs:comment "The state never goes back to an earlier one, and holds everything that the gates saw in the run. Loss of a part of it is not modelled." .
+premise:ClockTrue a ans:Premise ; rdfs:label "The clock is exact" ;
+    ans:standsFor assumption:ASM-9 ;
+    rdfs:comment "The clock of the gates shows the true time. ASM-9 only says close to it, so an approval or a mandate can last longer than here by as much as the clock is behind." .
+premise:RecordKept a ans:Premise ; rdfs:label "The record is kept" ;
+    ans:standsFor assumption:ASM-12 ;
+    rdfs:comment "The run contains no record wipe. ASM-12 requires retention only through each entry's retention period. The model has no expiry-based deletion rule." .
+premise:Unforgeable a ans:Premise ; rdfs:label "Signatures are not forged" ;
+    ans:standsFor assumption:ASM-14 ;
+    rdfs:comment "A signature that the gate accepts was made before, with that key, over exactly that statement." .
+premise:DigestExact a ans:Premise ; rdfs:label "Digests of actions differ" ;
+    ans:standsFor assumption:ASM-14 ;
+    rdfs:comment "No two different actions have the same digest. This is an ideal: a real digest only makes such a pair hard to find." .
+premise:Collisionless a ans:Premise ; rdfs:label "The chain has no collisions" ;
+    ans:standsFor assumption:ASM-14 ;
+    rdfs:comment "No two different steps of the chain of digests give the same digest, and none gives the start of the chain. This is an ideal, as for actions." .
+premise:KeysAreParties a ans:Premise ; rdfs:label "The key found for a name is that party's" ;
+    ans:standsFor assumption:ASM-10, assumption:ASM-11, assumption:ASM-15 ;
+    rdfs:comment "When the gate accepts a statement with the key that the identity profile gives for a name, nobody but that party had used the key in the run before. ASM-10 and ASM-11 matter for the keys of the principal and of approvers, and ASM-15 for every name. It says nothing about the key of a status answer." .
+premise:DevicesHonest a ans:Premise ; rdfs:label "A person signs what their device showed" ;
+    ans:standsFor assumption:ASM-10, assumption:ASM-11 ;
+    rdfs:comment "Before each approval signed by its named approver, the trace contains an ask to that person, then a display to them of the same request, and then the signature. The ask carries the signed digest list. The approval names the identifier of the request, and the signed reliance list equals the request's list of unvouched claims. This also covers approvals the agent never uses." .
+premise:StatusHonest a ans:Premise ; rdfs:label "Status answers are honest" ;
+    rdfs:comment "For a matching in-force status event and signature, the status key must qualify in the event's prior history for this premise to apply, and the stated time is no later than signing. No earlier withdrawal signature over that mandate may use its designated status key or any key with which the gate verifies the mandate anywhere in the run. Section 5.1 does not state this premise." .
+premise:OnlyAsks a ans:Premise ; rdfs:label "The agent only asks" ;
+    rdfs:comment "Every action of the run is taken as a public read, and none under a mandate." .

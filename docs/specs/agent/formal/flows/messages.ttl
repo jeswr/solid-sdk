@@ -55,7 +55,7 @@ ans:Mandate a ans:DocumentType ; rdfs:label "Mandate" ;
     ans:signedByRole ans:Principal ; ans:mayTravelIn part:authority ;
     ans:statedBy c:AU-1, c:AU-2, c:AU-3 .
 ans:Approval a ans:DocumentType ; rdfs:label "Approval" ;
-    rdfs:comment "An answer that an approver signs, about one exact action." ;
+    rdfs:comment "A signed answer covering the exact action or actions the approver was shown and approved, as CORE-E-7 permits." ;
     ans:signedByRole ans:Approver ; ans:mayTravelIn part:authority ;
     ans:statedBy c:CORE-E-7, c:AU-1 .
 ans:Statement a ans:DocumentType ; rdfs:label "Statement" ;
@@ -93,8 +93,10 @@ kind:accept ans:requiresPart part:header, part:content, part:terms, part:provena
     ans:optionalField awp:selection ;
     ans:answers kind:propose ;
     ans:statedBy c:CORE-M-7, c:CM-4 .
+# The ordinary refusal or withdrawal. The optional reply after a failed integrity check carries only a
+# reason (CORE-E-9), and is not described here.
 kind:refuse ans:requiresPart part:header, part:content ;
-    ans:optionalPart part:provenance ;
+    ans:optionalPart part:provenance, part:authority ;
     ans:requiresField awp:ref, awp:reason ;
     ans:optionalField awp:detail, awp:termsDigest, awp:acceptedConfigurations ;
     ans:statedBy c:CORE-M-12 .
@@ -113,17 +115,20 @@ kind:deliver ans:requiresPart part:header, part:content, part:terms, part:proven
     ans:optionalPart part:evidence, part:authority ;
     ans:requiresField awp:ref, awp:basis, awp:operation, awp:output ;
     ans:answers kind:invoke, kind:accept, kind:challenge ;
-    ans:statedBy c:CORE-M-11 .
+    # CORE-M-11 says which message a delivery of prose answers. It leaves the others open.
+    ans:statedIn "01-core.md: 4.2 Kinds of message" ; rdfs:seeAlso c:CORE-M-11 .
 kind:receipt ans:requiresPart part:header, part:content ;
     ans:optionalPart part:evidence, part:provenance ;
     ans:requiresField awp:ref, awp:activity, awp:outcome ;
     ans:optionalField awp:observed, awp:final ;
     ans:statedBy c:CM-8 .
 kind:unsupported ans:requiresPart part:header, part:content, part:provenance ;
+    ans:optionalPart part:authority ;
     ans:requiresField awp:ref, awp:reason ;
     ans:optionalField awp:detail, awp:acceptedConfigurations ;
     ans:statedBy c:CORE-M-12 .
 kind:indeterminate ans:requiresPart part:header, part:content, part:provenance ;
+    ans:optionalPart part:authority ;
     ans:requiresField awp:ref, awp:reason ;
     ans:optionalField awp:detail, awp:acceptedConfigurations ;
     ans:statedBy c:CORE-M-12 .

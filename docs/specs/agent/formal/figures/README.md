@@ -9,11 +9,12 @@ clause. The terms are in [`terms.ttl`](terms.ttl), and the drawings are in [`dra
 |---|---|
 | [`approval`](drawn/approval.md) | An approval covers one exact action |
 | [`request-with-evidence`](drawn/request-with-evidence.md) | A request brings its evidence |
+| [`offer-and-acceptance`](drawn/offer-and-acceptance.md) | An offer becomes an agreement |
 | [`withdrawal`](drawn/withdrawal.md) | An offer is withdrawn before it is accepted |
 | [`asking-for-more`](drawn/asking-for-more.md) | A challenge says what would be enough |
 | [`mortgage-application`](drawn/mortgage-application.md) | How one signed mortgage application fits together |
 | [`mortgage-acceptance`](drawn/mortgage-acceptance.md) | How an approval becomes a binding acceptance |
-| [`key-change`](drawn/key-change.md) | What a change of key does to a mandate, under the published and the proposed rule |
+| [`key-change`](drawn/key-change.md) | What a change of key does to a mandate, under version 0.1 and version 0.2 of the rule |
 | [`stolen-key`](drawn/stolen-key.md) | What happens when somebody else has a key, under both rules |
 
 For each figure the tool writes a drawing that follows the reader's light or dark theme, one for
