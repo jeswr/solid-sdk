@@ -5,7 +5,7 @@
  * under either agreement. The engine keeps such a message, and the adapter sends it once the
  * peer's receipt settles the replacement.
  */
-import { AsyncResource } from "node:async_hooks";
+
 import { A2A_BINDING, a2aResponse } from "@jeswr/agent-reference/bindings/a2a";
 import { envelopeBytes, type HttpExchange } from "@jeswr/agent-reference/bindings/bytes";
 import {
@@ -36,6 +36,7 @@ import { MemoryStateStore } from "@jeswr/agent-reference/store/state";
 import { BASELINE } from "@jeswr/agent-reference/suites/baseline";
 import type { OwnListEntry } from "@jeswr/agent-reference/trust/resolver";
 import { carriageBytes } from "@jeswr/agent-reference/wire/carriage";
+import { AsyncResource } from "async_hooks";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
