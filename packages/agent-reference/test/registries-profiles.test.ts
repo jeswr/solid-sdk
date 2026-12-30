@@ -803,19 +803,19 @@ describe("profiles and configurations in RDF", () => {
       ),
     ).toBe(false);
     // Two versions of the action scheme: the two sides could read `use` differently.
-    const second = (list: string) => `<${NS}vocab/${list}/0.2> a ans:VocabularyVersion ;
-        rdfs:label "Second" ; owl:versionInfo "0.2" ; dcterms:isVersionOf <${NS}${list}> ;
+    const second = (list: string) => `<${NS}vocab/${list}/0.9> a ans:VocabularyVersion ;
+        rdfs:label "Second" ; owl:versionInfo "0.9" ; dcterms:isVersionOf <${NS}${list}> ;
         ans:definedAt <https://example.org/vocab> .`;
     for (const list of ["uses", "checks", "purposes/mortgage"])
       expect(
         await conforms(
-          `${withPins(`${pins(Required)}, <${NS}vocab/${list}/0.1>, <${NS}vocab/${list}/0.2>`)}\n${second(list)}`,
+          `${withPins(`${pins(Required)}, <${NS}vocab/${list}/0.1>, <${NS}vocab/${list}/0.9>`)}\n${second(list)}`,
         ),
         list,
       ).toBe(false);
     expect(
       await conforms(
-        `${withPins(`${pins(Required)}, <${NS}vocab/checks/0.2>`)}\n${second("checks")}`,
+        `${withPins(`${pins(Required)}, <${NS}vocab/checks/0.9>`)}\n${second("checks")}`,
       ),
     ).toBe(true);
   });
@@ -1074,6 +1074,7 @@ describe("profiles and configurations in RDF", () => {
   const Publishing = [
     "bb5b3766e003942b028640c4c4b5c66c4033e3ce",
     "1ad04db61a438067feb01de0bc73560748071479",
+    "dc306501472a03cbb5b57abc7696db19cccc1332",
   ];
   /**
    * The commit that published each version, where it is not the first publishing commit.
@@ -1082,6 +1083,8 @@ describe("profiles and configurations in RDF", () => {
    */
   const PublishedAt: Record<string, string> = {
     [`${NS}profile/settlement/x402-onchain/0.1`]: "1ad04db61a438067feb01de0bc73560748071479",
+    [`${NS}vocab/reason-codes/0.2`]: "dc306501472a03cbb5b57abc7696db19cccc1332",
+    [`${NS}vocab/checks/0.2`]: "dc306501472a03cbb5b57abc7696db19cccc1332",
   };
   const Docs = "docs/specs/agent/";
   const Vocab = "packages/agent-reference/vocab/";
@@ -1145,12 +1148,14 @@ describe("profiles and configurations in RDF", () => {
     [`${NS}profile/settlement/acp/0.1`]: `${Docs}18-commitments.md#acp`,
     "https://w3id.org/jeswr/awp/context/v1": `${Vocab}context/v1.jsonld`,
     [`${NS}vocab/reason-codes/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/reason-codes/0.2`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/reason-codes/reference/0.1`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/results/0.1`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/verdicts/0.1`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/outcomes/0.1`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/message-kinds/0.1`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/checks/0.1`]: `${Vocab}answerable-registries.ttl`,
+    [`${NS}vocab/checks/0.2`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/assurances/0.1`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/methods/0.1`]: `${Vocab}answerable-registries.ttl`,
     [`${NS}vocab/uses/0.1`]: `${Vocab}answerable-registries.ttl`,
@@ -1254,7 +1259,7 @@ describe("profiles and configurations in RDF", () => {
       profiles.getSubjects(`${RDF}type`, ANS + type, null).map((node) => node.value),
     );
     expect(versions.sort()).toEqual(Object.keys(Pinned).sort());
-    expect(versions).toHaveLength(68);
+    expect(versions).toHaveLength(70);
     expect(pinProblems(profilesTtl)).toEqual([]);
     // The same answer whether or not this checkout holds the commit.
     expect(pinProblems(profilesTtl, () => false)).toEqual([]);
@@ -1411,7 +1416,7 @@ describe("profiles and configurations in RDF", () => {
       const rest = profilesTtl.slice(at);
       const without = profilesTtl.slice(0, at) + rest.replace(/ {4}ans:definedAt <[^>]+> ;\n/, "");
       expect(parseRdfSync(without).countQuads(version, `${ANS}definedAt`, null, null)).toBe(0);
-      expect(parseRdfSync(without).countQuads(null, `${ANS}definedAt`, null, null)).toBe(67);
+      expect(parseRdfSync(without).countQuads(null, `${ANS}definedAt`, null, null)).toBe(69);
       const missing = await validate(without);
       expect(missing.conforms, version).toBe(false);
       expect(missing.results.map((result) => result.focusNode?.value)).toEqual([version]);
