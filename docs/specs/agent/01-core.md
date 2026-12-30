@@ -11,7 +11,7 @@
 <!-- AUTHORED-BY Codex GPT-6 (Brief 60-39c) -->
 # Answerable Core
 
-Draft 0.7, 2 December 2026, revised 14, 17 and 28 December 2026. Normative unless a section says
+Draft 0.7, 2 December 2026, revised 14, 17, 28, 29 and 30 December 2026. Normative unless a section says
 otherwise. The revisions are listed at the end.
 
 Answerable Core is the companion specification that ties the drafted specifications to
@@ -240,7 +240,7 @@ states results. It does not say how an agent reaches them, in what order it asks
 questions, or which part of the agent asks them. The clauses below are not steps.
 
 An agent can meet this section with any engine. [Answerable Decision
-Semantics](06-decision-semantics.md) defines a standard one: ten checks in a fixed order,
+Semantics](06-decision-semantics.md) defines a standard one: eleven checks in a fixed order,
 with fixed verdicts. It is optional, and it is the way the reference implementation meets
 this section. The [reference architecture](02-reference-architecture.md) is a guide to
 building an agent around such an engine. It is not normative.
@@ -752,7 +752,7 @@ renamed. A code listed in two groups is one concept with two broader groups.
 | Outbound mandate limits and step-up authorization | `approval-required`, `approval-denied`, `limit-exceeded`, `budget-exceeded`, `stopped-by-principal` |
 | Accountability | `evidence-invalid`, `evidence-missing`, `record-unavailable`, `derivation-not-verified` |
 | Execution | `execution-failed`, `result-uncertain` |
-| Pass | `intact`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
+| Pass | `intact`, `fits-conversation`, `source-accepted`, `authority-valid`, `terms-acceptable`, `fit-for-use`, `within-mandate`, `recipient-established`, `minimal-disclosure`, `terms-allow`, `within-limits`, `approval-given`, `evidence-complete`, `established-earlier` |
 | Not applicable | `no-action`, `no-claims`, `no-principal`, `no-data`, `no-personal-data` |
 
 A check that fails because something it depends on was refused, or could not be established,
@@ -940,3 +940,10 @@ and the published traces do not show them.
   is about is withdrawn.
 - CORE-E-1 says that a notice which only ends the exchange needs no authority. The text asked
   for a valid mandate even on a refusal.
+
+## Revisions of 30 December 2026
+
+This change binds a configuration published after it (CORE-L-15).
+
+- Section 9 adds the pass code `fits-conversation`, for the inbound check `conversation` of
+  Answerable Decision Semantics. It is in version 0.2 of the reason codes.

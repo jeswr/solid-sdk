@@ -67,6 +67,12 @@ describe("suite registry", () => {
     expect(() => r.configure(BASELINE)).toThrow(/already registered/);
     expect(() => r.register(BASELINE_SUITES.transport)).toThrow(/already registered/);
     expect(() => new SuiteRegistry().configure(BASELINE)).toThrow(/invalid/);
+    // The conversation check comes with its pass code (Decision Semantics 5.2).
+    const vocab = "https://answerableagents.org/ns/vocab";
+    const next = { ...BASELINE, id: "next", vocabularies: [`${vocab}/checks/0.2`] };
+    expect(() => r.configure(next)).toThrow(/needs .*reason-codes\/0\.2/);
+    next.vocabularies.push(`${vocab}/reason-codes/0.2`);
+    expect(r.configure(next).vocabularies).toEqual(next.vocabularies);
     expect(r.settle(["baseline"], ["other", "baseline"])?.id).toBe("baseline");
     expect(r.settle(["baseline"], ["other"])).toBeUndefined();
     expect(r.configurationOfMessage({ configuration: BASELINE.pilotConfiguration })?.id).toBe(

@@ -249,7 +249,10 @@ c:CORE-E-9 ans:carriedBy c:CORE-C-5, c:CORE-IN-3, c:CORE-IN-8, c:CORE-IN-20, c:C
 # records branches 4 to 6 of the support part of the mandate check (CORE-OUT-15).
 gate:inbound a ans:Gate ;
     ans:checkOrder ( check:integrity check:source check:authority check:terms check:fitness ) ;
-    ans:phases ( [ ans:phaseCheck check:integrity ] [ ans:phaseCheck check:source ]
+    # CORE-C-1c gives conversation no number: its place is between integrity and source. It is
+    # not in checkOrder, because a run under version 0.1 of the list of checks has no verdict of it.
+    ans:phases ( [ ans:phaseCheck check:integrity ] [ ans:phaseCheck check:conversation ]
+                 [ ans:phaseCheck check:source ]
                  [ ans:phaseCheck check:authority ] [ ans:phaseCheck check:terms ]
                  [ ans:phaseCheck check:fitness ] ) ;
     ans:requiresPass check:integrity ;
@@ -287,6 +290,8 @@ gate:outbound a ans:Gate ;
 # The headings of the section 5 tables differ from the registry labels.
 check:integrity ans:checkName "Integrity" ;
     ans:question "Is the message intact, in its time window, not a changed copy of one seen before, meant for me, and whose key signed it?" .
+check:conversation ans:checkName "Conversation" ;
+    ans:question "Does this message fit the conversation?" .
 check:source ans:checkName "Trust framework" ;
     ans:question "Do I accept this source for this kind of claim, for the task in hand?" .
 check:authority ans:checkName "Mandate" ;
@@ -477,6 +482,12 @@ group:disclosure ans:appliesToCheck check:disclosure .
 group:outbound-mandate ans:appliesToCheck check:limits-approval .
 group:accountability ans:appliesToCheck check:evidence .
 r:configuration-mismatch ans:appliesToCheck check:integrity .
+r:protocol-violation ans:appliesToCheck check:conversation .
+r:conversation-closed ans:appliesToCheck check:conversation .
+r:unsupported-operation ans:appliesToCheck check:conversation .
+r:terms-digest-mismatch ans:appliesToCheck check:conversation .
+# The commitments profile gives this code to an acceptance after the offer's time (section 5.2).
+r:expired ans:appliesToCheck check:conversation .
 r:unsupported-term ans:appliesToCheck check:terms, check:fitness .
 r:round-limit ans:appliesToCheck check:limits-approval .
 r:mandate-invalid ans:appliesToCheck check:mandate .
@@ -492,6 +503,7 @@ r:amount-differs ans:appliesToCheck check:P2 .
 r:payee-differs ans:appliesToCheck check:P3 .
 r:receipt-mismatch ans:appliesToCheck check:receipt .
 ok:intact ans:appliesToCheck check:integrity .
+ok:fits-conversation ans:appliesToCheck check:conversation .
 ok:source-accepted ans:appliesToCheck check:source .
 ok:authority-valid ans:appliesToCheck check:authority .
 ok:terms-acceptable ans:appliesToCheck check:terms .

@@ -95,8 +95,9 @@ and [message ontology](../../../../packages/agent-reference/vocab/answerable.ttl
 Each gate concept carries `ans:checkOrder` (the order of first verdicts, as the tables of
 §5.2 and §5.3 give it, with the limits part of the mandate check in its place), `ans:phases`
 (the ordering assertion of CORE-C-1c: the outbound message stage is the second
-`disclosure`/`data-terms` phase, entered once a `limits-approval` verdict precedes it, and
-outbound `fitness` records the support part of the mandate check in phase 1), its allowed
+`disclosure`/`data-terms` phase, entered once a `limits-approval` verdict precedes it,
+outbound `fitness` records the support part of the mandate check in phase 1, and inbound
+`conversation` has a place between `integrity` and `source`), its allowed
 verdicts, verdict restrictions (inbound `ask-principal` only at `source` and `authority`,
 where it ends the run; outbound `ask-more` only at `fitness`), its allowed outcomes and one
 `ans:outcomeRow` per row of the outcome table of §5.1 (version 0.2), with its hold flag and
@@ -176,9 +177,11 @@ the audience and the time window for a public request (CORE-IN-1), and mixed ver
   The registry distinguishes a fourth, `does-not-arise`, for `not-applicable`. The §5.1
   verdict table also omits "or" before the last example for `indeterminate` where the
   registry includes it. The latter difference is editorial.
-- **§5.2 and the check `conversation`.** §5.2 names this inbound check, and the next version of
-  the checks scheme adds it. The published scheme, the registry and this model do not have it
-  yet, so the checker reports a verdict under this id as a `wrong-check`.
+- **§5.2 and the check `conversation`.** Version 0.2 of the checks scheme adds this inbound
+  check. A trace does not say which version its configuration fixes, so the checker accepts a
+  run with a verdict of this check, in its place, and a run without one. It therefore does not
+  report a run that skipped the check under version 0.2. `ans:checkOrder` leaves the check out,
+  because the numbered table of §5.2 does.
 - **CORE-C-7 and a hold that ends without an answer.** CORE-C-7 closes a hold with
   `stopped-by-principal` or `status-withdrawn` in a run that holds one decision. The checker
   accepts such a run only with `approval-denied`, and no committed trace shows the other two.

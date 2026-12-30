@@ -1597,7 +1597,7 @@ describe("verifyCoreRecord", () => {
       .map((block) => [block, /skos:notation "([^"]+)"/.exec(block)?.[1]] as const)
       .filter(([block, code]) => code && block.includes("skos:inScheme <https://answerableagents"));
     const passes = codes.filter(([block]) => /skos:broader <[^>]*reason-codes\/pass>/.test(block));
-    expect(passes).toHaveLength(13);
+    expect(passes).toHaveLength(14);
     const reasons = codes.filter(([block]) => block.includes("ns/reason-codes/"));
     expect(reasons.length).toBeGreaterThan(60);
     for (const own of reasons)

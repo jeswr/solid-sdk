@@ -153,9 +153,9 @@ ans:InboundGateShape a sh:NodeShape ; sh:targetNode gate:inbound ;
     sh:property [ sh:path ( ans:checkOrder [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
                   sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
                 [ sh:path ( ans:phases [ sh:zeroOrMorePath rdf:rest ] rdf:first ans:phaseCheck ) ;
-                  sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
+                  sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ],
                 [ sh:path ( ans:verdictRestriction ans:atCheck ) ;
-                  sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ],
+                  sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ],
                 [ sh:path ans:allowedOutcome ; sh:in ( o:admit o:ask-more o:refuse o:ask-principal ) ] .
 ans:OutboundGateShape a sh:NodeShape ; sh:targetNode gate:outbound ;
     sh:property [ sh:path ( ans:checkOrder [ sh:zeroOrMorePath rdf:rest ] rdf:first ) ;
@@ -186,7 +186,7 @@ ans:DecisionRuleShape a sh:NodeShape ;
               [ sh:property [ sh:path ans:anyVerdict ; sh:minCount 1 ] ] ) ;
     # A rule's check belongs to the rule's gate.
     sh:or ( [ sh:property [ sh:path ans:gate ; sh:hasValue gate:inbound ],
-                          [ sh:path ans:atCheck ; sh:in ( check:integrity check:source check:authority check:terms check:fitness ) ] ]
+                          [ sh:path ans:atCheck ; sh:in ( check:integrity check:conversation check:source check:authority check:terms check:fitness ) ] ]
             [ sh:property [ sh:path ans:gate ; sh:hasValue gate:outbound ],
                           [ sh:path ans:atCheck ; sh:in ( check:mandate check:fitness check:recipient check:disclosure check:data-terms check:limits-approval check:evidence ) ] ] ) .
 ans:CheckRuleShape a sh:NodeShape ; sh:targetClass ans:CheckRule ;

@@ -4,10 +4,11 @@ import { expect, it, vi } from "vitest";
 import { openConversation, transition } from "../src/core/conversation.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
-import { CONFIG_ED25519 } from "../src/profile/configurations.js";
+import { CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import {
   controlsFixture,
   operation,
@@ -366,12 +367,30 @@ it("refuses a signed closing notice without changing the conversation", async ()
   }
 });
 
+const fixing = (version: string) => ({
+  ...BASELINE,
+  vocabularies: ["checks", "reason-codes"].map(
+    (list) => `https://answerableagents.org/ns/vocab/${list}/${version}`,
+  ),
+});
 it.each([
-  false,
-  true,
-])("uses the conversation check only when selected (%s)", async (conversationCheck) => {
+  ["nothing", false, {}],
+  ["the option", true, { conversationCheck: true }],
+  ["version 0.1 of the list of checks", false, { configuration: fixing("0.1") }],
+  ["version 0.2 of the list of checks", true, { configuration: fixing("0.2") }],
+  [
+    "version 0.2 under another configuration",
+    false,
+    { configuration: fixing("0.1"), configurations: { [CONFIG_PUBLIC]: fixing("0.2") } },
+  ],
+  [
+    "version 0.2 under the message's configuration",
+    true,
+    { configuration: fixing("0.1"), configurations: { [CONFIG_ED25519]: fixing("0.2") } },
+  ],
+])("uses the conversation check only when selected (%s)", async (_, conversationCheck, gates) => {
   const f = await controlsFixture();
-  const runtime = await f.make({ gates: { conversationCheck, sink: f.trace.sink("receiver") } });
+  const runtime = await f.make({ gates: { ...gates, sink: f.trace.sink("receiver") } });
   await runtime.receive(await f.signed(1));
   const checks = f.trace.events().filter((e) => e.part === "inbound-gate" && e.kind === "check");
   expect(checks[0]?.check).toBe("integrity");

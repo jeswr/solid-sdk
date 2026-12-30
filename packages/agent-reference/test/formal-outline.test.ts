@@ -59,6 +59,25 @@ describe("CF-7 gate runs", () => {
       checkOutline([...outbound.slice(0, 2), support, ...outbound.slice(2), go], model),
     ).toMatchObject([{ kind: "check-order", index: 2 }]);
   });
+  it("accepts the conversation check between integrity and source, and a run without it", () => {
+    // CORE-C-1c. A run under version 0.1 of the list of checks has no verdict of this check.
+    const [first, ...rest] = inbound;
+    const fits = check("conversation", "pass", "fits-conversation");
+    expect(checkOutline([first, fits, ...rest, decision("pass")], model)).toEqual([]);
+    const closed = check("conversation", "fail", "conversation-closed");
+    const refused = { ...decision("fail"), reason: "conversation-closed" };
+    expect(checkOutline([first, closed, refused], model)).toEqual([]);
+    expect(checkOutline([first, closed, ...rest, decision("pass")], model)).toMatchObject([
+      { kind: "outcome-conflict" },
+    ]);
+    expect(checkOutline([fits, first, ...rest, decision("pass")], model)).toMatchObject([
+      { kind: "check-order", index: 1 },
+    ]);
+    const [, source, ...later] = inbound;
+    expect(checkOutline([first, source, fits, ...later, decision("pass")], model)).toMatchObject([
+      { kind: "check-order", index: 2 },
+    ]);
+  });
   it("keys gate runs by gateRun, allows a decision-only run after a no, and ends a run at a hold", () => {
     const run = (n: number) => (e: OutlineEntry) => ({ ...e, gateRun: n });
     const first = [...inbound, decision("pass")].map(run(1));

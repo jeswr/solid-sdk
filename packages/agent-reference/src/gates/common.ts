@@ -25,7 +25,7 @@ import { vocabularyLabel } from "../model/labels.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { type ContentVocabulary, identifiersIn } from "../profile/content.js";
 import type { LedgerEntry } from "../store/ledger.js";
-import type { Configuration, LayerId } from "../suites/registry.js";
+import { CHECKS_WITH_CONVERSATION, type Configuration, type LayerId } from "../suites/registry.js";
 import { trustLinks } from "../trace/linked.js";
 import type { Namer } from "../trace/packet.js";
 import type { TraceSink } from "../trace/recorder.js";
@@ -558,7 +558,10 @@ export class GateMemory {
 }
 
 export interface GateContext {
-  /** Local selection of the next inbound check list, pending versioned configuration support. */
+  /**
+   * Runs the `conversation` check under every configuration. Without it, the check runs only
+   * under a configuration that fixes version 0.2 of the list of checks.
+   */
   readonly conversationCheck?: boolean;
 
   /** Current verified mandate for a peer, supplied by its authority resolver. */
@@ -985,6 +988,15 @@ export function activeConfiguration(
   wireId = ctx?.carriage?.(),
 ): Configuration | undefined {
   return (wireId && ctx?.configurations?.[wireId]) || ctx?.configuration;
+}
+
+/** Whether this configuration has the inbound check `conversation` (Decision Semantics 5.2). */
+export function hasConversationCheck(ctx: GateContext | undefined, wireId: string): boolean {
+  return (
+    ctx?.conversationCheck ||
+    activeConfiguration(ctx, wireId)?.vocabularies?.includes(CHECKS_WITH_CONVERSATION) ||
+    false
+  );
 }
 
 export function refsFor(

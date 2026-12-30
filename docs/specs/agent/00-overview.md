@@ -91,7 +91,7 @@ they are what the explorer site replays.
 |---|---|---|
 | [00 Overview and map](00-overview.md) | This page | |
 | [01 Answerable Core](01-core.md) | Terms, the verifiable message, what an agent must establish before it acts, the record, configurations, reason codes. Normative. | A. Conceptual framework |
-| [06 Answerable Decision Semantics](06-decision-semantics.md) | A standard decision engine: the ten checks, their order, their verdicts and how verdicts become outcomes. Optional. Normative for an implementation that claims it. | A. Conceptual framework |
+| [06 Answerable Decision Semantics](06-decision-semantics.md) | A standard decision engine: the eleven checks, their order, their verdicts and how verdicts become outcomes. Optional. Normative for an implementation that claims it. | A. Conceptual framework |
 | [02 Reference architecture](02-reference-architecture.md) | A guide to building the engine: two gates around a black-box core, what an agent keeps, and the variants. Not normative. | A (informative) |
 | [07 Threat model of the architecture](07-threat-model.md) | The adversaries, what has to be trusted, what is guaranteed when it holds, which threats remain, and which of them vary with the choices made. Not normative. | A (informative) |
 | [04 Content that does not fit](04-unstructured-content.md) | Words, pictures and judgement: what an agent may do with content no vocabulary carries, in both directions. Normative. | A. Conceptual framework |

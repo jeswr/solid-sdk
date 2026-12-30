@@ -118,7 +118,7 @@ of Answerable Decision Semantics). CORE-C-1c gives the order a gate run keeps.
 
 The support part of the outbound mandate check (CORE-OUT-15) records its verdicts under
 `fitness` at the outbound gate, except where they turn on a person's approval under RL-8:
-those are recorded under `limits-approval`. The next version of the list of checks adds
+those are recorded under `limits-approval`. Version 0.2 of the list of checks adds
 `conversation`, the inbound check of whether a message fits its conversation (section 5.2 of
 Answerable Decision Semantics). Checks that a profile adds keep their own identifiers:
 `P1` to `P8` and `receipt` for settlement.

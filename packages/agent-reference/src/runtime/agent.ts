@@ -176,6 +176,7 @@ import {
   factProvenance,
   type GateContext,
   GateMemory,
+  hasConversationCheck,
   PASS_CODE,
   resolutionTrace,
   SPEC_CLAUSE,
@@ -11586,7 +11587,7 @@ export class AgentRuntime {
 
   private gateConversation(msg: AnyMessage) {
     if (
-      !this.options.gates?.conversationCheck ||
+      !hasConversationCheck(this.options.gates, msg.configuration) ||
       !this.options.accepted.includes(msg.configuration) ||
       (msg.kind === "invoke" && msg.body.operation.id === NAMED_APPROVAL_OPERATION.id)
     )

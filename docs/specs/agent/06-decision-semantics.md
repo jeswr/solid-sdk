@@ -2,12 +2,12 @@
 <!-- AUTHORED-BY Claude Fable 5.2 (Brief 60-45) -->
 # Answerable Decision Semantics
 
-Draft 0.1, 2 December 2026, revised 14, 17, 24 and 28 December 2026. Optional. Normative for an
+Draft 0.1, 2 December 2026, revised 14, 17, 24, 28, 29 and 30 December 2026. Optional. Normative for an
 implementation that claims it. The revisions are listed at the end.
 
 [Answerable Core](01-core.md) says what an agent must establish before it admits content or
 acts, and what its record must show. It does not say how. This document defines one standard
-way: a decision engine with ten checks, a fixed order, a fixed set of verdicts, and rules
+way: a decision engine with eleven checks, a fixed order, a fixed set of verdicts, and rules
 for turning verdicts into outcomes. It stands to Answerable Core as the ODRL Formal
 Semantics stands to the ODRL Information Model. One says what a policy means. The other
 defines an evaluator.
@@ -327,11 +327,12 @@ check id `conversation`.
   (BL-9) and the limit on rounds keep the codes and the checks they had.
 - *Replies.* They do not change. The check gives the refusal a finding to rest on (CORE-E-9):
   before, the record gave one of these reasons and no named check supported it.
-- *From when.* The next version of the list of checks (`https://answerableagents.org/ns/checks`)
-  adds `conversation`, and the next version of the reason codes adds its pass code,
-  `fits-conversation`. Under a configuration that fixes the versions published before them, a
-  gate run has no verdict of this check, and that is not a skipped check (CORE-C-4). Until then
-  these documents count ten checks.
+- *From when.* Version 0.2 of the list of checks (`https://answerableagents.org/ns/checks`) adds
+  `conversation`, and version 0.2 of the reason codes adds its pass code, `fits-conversation`. A
+  configuration that fixes version 0.2 of the list of checks therefore also fixes version 0.2 of
+  the reason codes, or a later one that has the code. Under a configuration that fixes version
+  0.1 of the list of checks, or none, a gate run has no verdict of this check. That is not a
+  skipped check (CORE-C-4), and such a configuration has ten checks.
 
 **Integrity.**
 
@@ -906,3 +907,13 @@ does not have the check `conversation`, and the published traces do not show the
 - Section 5.2 says that a needed kind whose only accepted source is not registered yet can
   still be cured, so the gate asks for more.
 - CORE-IN-9 gives the mandate verdict of a notice that only ends the exchange (CORE-E-1).
+
+## Revisions of 30 December 2026
+
+The draft number stays at 0.1, for the reason given under 14 December. These changes bind a
+configuration published after them (CORE-L-15).
+
+- Section 5.2 says from which versions the check `conversation` applies: version 0.2 of the list
+  of checks and version 0.2 of the reason codes, which are published with this revision. The
+  published configurations fix version 0.1 of both, so nothing changes for them. The reference
+  engine runs the check under a configuration that fixes version 0.2 of the list of checks.

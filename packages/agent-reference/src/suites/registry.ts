@@ -124,6 +124,11 @@ export interface Configuration {
   readonly vocabularies?: readonly string[];
 }
 
+/** The version of the list of checks that adds `conversation`. */
+export const CHECKS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/checks/0.2";
+/** The version of the reason codes that adds its pass code, `fits-conversation`. */
+export const REASONS_WITH_CONVERSATION = "https://answerableagents.org/ns/vocab/reason-codes/0.2";
+
 export function profileVersion(
   configuration: Pick<Configuration, "versions"> | undefined,
   layer: LayerId,
@@ -226,6 +231,14 @@ export class SuiteRegistry {
     const problems = this.check(config);
     if (problems.length > 0)
       throw new Error(`configuration ${config.id} is invalid: ${JSON.stringify(problems)}`);
+    // Decision Semantics 5.2: the check and its pass code come together.
+    if (
+      config.vocabularies?.includes(CHECKS_WITH_CONVERSATION) &&
+      !config.vocabularies.includes(REASONS_WITH_CONVERSATION)
+    )
+      throw new Error(
+        `configuration ${config.id} is invalid: ${CHECKS_WITH_CONVERSATION} needs ${REASONS_WITH_CONVERSATION}`,
+      );
     if (this.configurations.has(config.id))
       throw new Error(`configuration ${config.id} is already registered`);
     const frozen = Object.freeze({
