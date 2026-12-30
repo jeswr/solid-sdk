@@ -68,7 +68,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:fcb6d0cac12d3aac6dc414660bcb2f22337644eaae72bd07aa719004a5d1cb9f"
   },
@@ -540,7 +540,7 @@
       "caption": "The propose message goes to The buyer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:774d7328cddb790ea04aaa223d51a29039a22da4005ed7a24a2f9a664e5d9d8f"
+        "sha-256:0326f63b2bdd3c5c2db14ffbd28b1e90a7730ad0b534cab65a1eab2ce0d95e28"
       ]
     },
     {
@@ -977,7 +977,7 @@
       "seq": 26,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1011,7 +1011,7 @@
       "seq": 27,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1059,7 +1059,7 @@
       "seq": 28,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1088,7 +1088,7 @@
       "seq": 29,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1117,7 +1117,7 @@
       "seq": 30,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1146,7 +1146,7 @@
       "seq": 31,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1184,7 +1184,7 @@
       "seq": 32,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1203,14 +1203,14 @@
       "caption": "The accept message goes to The seller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:1ad74f7aa0d5d88387d48501c32a71f62e36bc415b3a10209ae00ce3c55b02e0"
+        "sha-256:469b5404a19886c0bce6737ae437789025c7d7f53f31a677ed597336cce72f7b"
       ]
     },
     {
       "seq": 33,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:c8beb12d2b36a0ec0e49611f488dd7cf1df776e7b034cd5539e17d60bcd0ff7a",
+      "actionDigest": "sha-256:8877915b5dc315c8af9c69258c2801909cdaca6fbcdb2890d499b29da999dfc4",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:price-negotiation",
@@ -1613,7 +1613,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:9ae0957d1dfceeb6ef5702c7779c7a7cf45ed79e3e051626997264e1c91ac9f1"
+        "sha-256:0d3818c7656a17baea7d7902eddf97d46d94b555658ebf98293cb35ff7e84de6"
       ]
     },
     {
@@ -1624,7 +1624,7 @@
       "kind": "record",
       "caption": "32 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:6aa62bd923fe9a8c0a62821a4b7529fd111720da3196333c29359fc2e934ef72"
+        "sha-256:f4e2043b74d7952771454e080c7a7d148e38bed13609b37cef0b56b3cf7c6a86"
       ]
     },
     {
@@ -1635,7 +1635,7 @@
       "kind": "record",
       "caption": "25 entries in this agent's hash-chained record; the chain verifies.",
       "linked": [
-        "sha-256:e6ed074d137c7c631344835467747f5ea64a3868ee051f40677a293311284d70"
+        "sha-256:7e44b48b9960cef265cf8022e740fd48954d9704d7c2ed79e877ccfef2fffb01"
       ]
     }
   ],

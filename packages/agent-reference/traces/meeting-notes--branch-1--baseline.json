@@ -72,7 +72,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:21a26415ea0f155d2195a17a61ea0e66b13a0e67f59d6828b41c0f0b30a8c619"
   },
@@ -544,7 +544,7 @@
       "caption": "The invoke message goes to The fictional team’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5a7091eb95abbaaacb5e7ed55bfc7466a8130251584e340c2e34d5ba7e9b265a"
+        "sha-256:c1e92b60864fd0e680d314e0e5f2c51d5c1cf02a6dac8d71ed32224fb897cb07"
       ]
     },
     {
@@ -1394,7 +1394,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:f46ab10f2b1239241e093372038856fa33c416d46422931f895965909522990a"
+        "sha-256:0532cab156d61a952dc73564c5024a27dc27e3ae987d5a695afeb292c6e7203d"
       ]
     },
     {
@@ -1411,7 +1411,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The team’s coordination service for Meeting notes?\nWe discussed meeting on 26 November at 14:00. This is tentative; please confirm before committing anyone."
+        "text": "May I send this exact text to The team’s coordination service for Meeting notes?\n\nProposed text:\n> We discussed meeting on 26 November at 14:00. This is tentative; please confirm before committing anyone.\n\nIt goes with urn:awp:representation:5d5d603439f616bc6ce6c3729454d7d2:1794560400000, The fictional team's unstructured content statement (urn:scenario:meeting-notes:original) and text/plain (urn:content:meeting-notes:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:19f06e0df9b6f60d8b0900e9130b97dea1d55e02c6a49269a6819efbe1309f7e."
     },
@@ -1947,7 +1947,7 @@
       "caption": "The invoke message goes to The team’s coordination service’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:129d03a9ba61f518cb3d560baeae048b3376b943ef5da35e37ab5ef8458d2e7f"
+        "sha-256:3f1d36dff673e53c784b0e937d8e619a5a1039ab3d23455ed7fc2dc1ed835730"
       ]
     },
     {
@@ -2550,7 +2550,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c046b5d88c461753e84581a5e46e3ad4dffa6e971a082c6d9fac2906c71b407d"
+        "sha-256:0eb70eddd4146e97816f69cb4e49e32e21a4e46a5d6bb3e9d45b86ad92494c2e"
       ]
     },
     {
@@ -2769,7 +2769,7 @@
       "caption": "The team’s coordination service’s agent's meeting note statement is admitted.",
       "gateRun": 2,
       "linked": [
-        "sha-256:1b71d75230603f84ed6d2eea6242988adf218a65e26da7a15506c5ecc4d97d6a"
+        "sha-256:a53d4480aef55d638996ba82b38bcf119c9dd478feac4ee7291f65c58071d839"
       ]
     },
     {
@@ -3001,7 +3001,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:abfe3833d405aecb3645aa99b6842e4b74900662bb87aaf3273a4cb1d6e29641"
+        "sha-256:7a371fd1c7780f61396d79439cbdc05ff5faa9571ab1e64d4e4c4aa9deb826ae"
       ]
     },
     {

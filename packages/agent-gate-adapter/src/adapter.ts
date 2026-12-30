@@ -592,6 +592,7 @@ export class Adapter {
     let asksAgain = false;
     let next: number | undefined;
     const messages: string[] = [];
+    const bindings = new Map<string, unknown>();
     for (const { seq, record: row } of record.rows) {
       if (seq <= from) continue;
       if (isHold(row, digest)) {
@@ -612,8 +613,11 @@ export class Adapter {
             : typeof row.reason === "string" && reasons.has(row.reason)
               ? row.reason
               : "not-authorised";
-      } else if (row.type === "message-out" && typeof row.id === "string") {
-        const binding = row.approvalBinding;
+      } else if (row.type === "approval-message-binding" && typeof row.id === "string")
+        // The row of a sent invocation leaves its approval to this one, just before it.
+        bindings.set(row.id, row.approvalBinding);
+      else if (row.type === "message-out" && typeof row.id === "string") {
+        const binding = row.approvalBinding ?? bindings.get(row.id);
         if (
           object(binding) &&
           binding.intentDigest === digest &&

@@ -214,6 +214,7 @@ const GATE_OWNED: ReadonlySet<string> = new Set([
   "agreement-settled",
   "agreement-transition",
   "agreement-voided",
+  "approval-message-binding",
   "authorisation-decision",
   "closed-by-peer",
   "closed-locally",

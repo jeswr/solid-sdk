@@ -80,6 +80,129 @@ function heldPacket(f: ReplyFixture, result: StepResult): MessagePacket {
   return packet;
 }
 
+async function heldActionAndText(
+  inheritedPurpose = false,
+  actionPurpose = purpose,
+  extra: Partial<AgentRuntimeOptions> = {},
+) {
+  const f = await fixture({ mandateAsk: true, note: false });
+  const original = decodeCompactPayload(await f.signedMandate(true)) as unknown as ReturnType<
+    ReturnType<typeof mandateOf>
+  >;
+  let blocked = false;
+  const runtime = await f.make({
+    mandateJws: await signMandate(f.receiver.ownerKey, {
+      ...original,
+      version: original.version + 1,
+      withApproval: {
+        ...original.withApproval,
+        permissions: original.withApproval.permissions?.map((rule) =>
+          rule.action === "use"
+            ? {
+                ...rule,
+                constraints: rule.constraints?.filter(
+                  ({ leftOperand }) => leftOperand !== "purpose",
+                ),
+              }
+            : rule,
+        ),
+      },
+    }),
+    policyEngine: {
+      ...solidOdrlEngine,
+      evaluate: (policy, request) =>
+        blocked && request.action === "use"
+          ? { effect: "prohibited", reason: "temporary action stop" }
+          : solidOdrlEngine.evaluate(policy, request),
+    },
+    ...extra,
+  });
+  const incoming = await runtime.receive(
+    await craftSigned(f.peer, {
+      ...f.message(1),
+      body: { ...f.message(1).body, purpose },
+    }),
+  );
+  expect(incoming).toMatchObject({ admitted: true });
+  const conversation = required(incoming.conversation);
+  const intent: ActionIntent = {
+    ...plan(incoming).intent,
+    purpose: actionPurpose,
+    parameters: {},
+    ...(inheritedPurpose ? { purpose: undefined } : {}),
+  };
+  const proposed = {
+    kind: "deliver" as const,
+    intent,
+    body: {
+      ref: required(incoming.messageId),
+      basis: { kind: "invocation" as const, invocation: required(incoming.messageId) },
+      operation,
+      output: { detail: text },
+    },
+  };
+  const action = await runtime.sendMessage(conversation, proposed);
+  expect(action).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(action.pendingApproval?.actionDigest).toBe(actionDigest(intent));
+  const document = await runtime.submitApproval(await f.approve(action));
+  expect(document).toMatchObject({ disposition: "pending-approval", outbound: [] });
+  expect(document.pendingApproval?.intent).toMatchObject({ action: "distribute", purpose });
+  expect(document.pendingApproval?.actionDigest).not.toBe(actionDigest(intent));
+  return {
+    ...f,
+    runtime,
+    intent,
+    proposed,
+    conversation,
+    document,
+    block: (value: boolean) => {
+      blocked = value;
+    },
+  };
+}
+
+it("audits a real action approval and text approval with inherited purpose, including its repeat", async () => {
+  const f = await heldActionAndText(true);
+  expect(f.intent.purpose).toBeUndefined();
+  const out = required((await f.runtime.submitApproval(await f.approve(f.document))).outbound[0]);
+  expect(f.asks()).toHaveLength(2);
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  const runtime = f.runtime as unknown as { sendAgain: (typeof f.runtime)["sendAgain"] };
+  expect(await runtime.sendAgain(required(f.store.load().outbox[out.id]))).toMatchObject({
+    id: out.id,
+  });
+  expect(await f.runtime.auditRecord()).toMatchObject({ ok: true, outside: [] });
+  f.runtime.close();
+});
+
+it("audits both approvals of a reply whose request has another purpose than its action", async () => {
+  const configuration = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2", commitments: "0.2" },
+    vocabularies: ["uses", "purposes"].map(
+      (name) => `https://answerableagents.org/ns/vocab/${name}/0.1`,
+    ),
+  };
+  const f = await heldActionAndText(false, "urn:purpose:booking", {
+    gates: { configuration, taskId: task, name: String },
+  });
+  const [out] = (await f.runtime.submitApproval(await f.approve(f.document))).outbound;
+  const row = required(
+    f.ledger
+      .entries()
+      .find(({ record }) => record.type === "message-out" && record.id === required(out).id),
+  ).record;
+  expect(row.approvalBinding).toMatchObject({
+    replyContext: { request: required(out).message.inReplyTo, requestPurpose: purpose },
+    links: [
+      { actionDigest: actionDigest(f.intent) },
+      { actionDigest: required(f.document.pendingApproval).actionDigest },
+    ],
+  });
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+  f.runtime.close();
+});
+
 it("returns the admission digest and releases one represented prose delivery in clear context", async () => {
   const f = await fixture();
   const incoming = await f.receive();
@@ -135,7 +258,7 @@ it("shows exact prose and releases the same document once after a restart", asyn
   expect(f.runtime.undeliveredOutbound()).toEqual([]);
   expect(f.asks()).toEqual([
     expect.objectContaining({
-      chat: expect.objectContaining({ text: expect.stringContaining(text) }),
+      chat: expect.objectContaining({ text: expect.stringContaining("Proposed text:\n> " + text) }),
     }),
   ]);
   const document = heldPacket(f, held);
@@ -526,7 +649,7 @@ it.each([
   const question = required(f.asks()[0]?.chat?.text);
   expect(question).toContain(text);
   expect(question).toMatch(/mandate.*approval/i);
-  if (!prohibitAfterYes) expect(question).toContain("statement");
+  expect(question).toContain(statementId);
   const released = await runtime.submitApproval(await f.approve(held));
   expect(released.outbound).toHaveLength(1);
   if (prohibitAfterYes) {
@@ -597,6 +720,22 @@ it("asks about a new document after expiry and refuses the first yes and an acti
   const second = await runtime.sendMessage(required(incoming.conversation), reply);
   expect(second.disposition).toBe("pending-approval");
   expect(second.pendingApproval?.actionDigest).not.toBe(held.pendingApproval?.actionDigest);
+  const expired = f.ledger
+    .entries()
+    .filter(
+      ({ record }) =>
+        record.type === "question-dropped" &&
+        record.actionDigest === held.pendingApproval?.actionDigest,
+    );
+  expect(expired).toEqual([
+    expect.objectContaining({
+      record: expect.objectContaining({
+        reason: "expired",
+        actionId: expect.any(String),
+        configuration: expect.any(String),
+      }),
+    }),
+  ]);
   refused(await runtime.submitApproval(firstYes), "approval-denied");
   refused(
     await runtime.submitApproval(
@@ -1183,6 +1322,16 @@ it.each([
   const entry = required(f.store.load().outbox[out.id]);
   expect(entry.approval).toBe(release.actionDigest);
   expect(entry.heldRelease).toBeUndefined();
+  const row = required(
+    f.ledger.entries().find(({ record }) => record.type === "message-out" && record.id === out.id),
+  );
+  expect(row.record.approvalBinding).toMatchObject({
+    links: [
+      { decision: "approve", actionDigest: actionDigest(intent) },
+      { decision: "approve", actionDigest: release.actionDigest },
+    ],
+  });
+  expect(await runtime.auditRecord()).toMatchObject({ outside: [] });
   expect(f.store.load().approvals[actionDigest(intent)]?.decision).toBe("approve");
   runtime.close();
   const restored = await f.make(options);
@@ -2227,6 +2376,14 @@ it("refuses a state transition over the conversation message limit before holdin
       await runtime.sendMessage(required(incoming.conversation), plan(incoming)),
       "protocol-violation",
     );
+    const refusals = f.ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter((row) => row.gate === "outbound-gate" && row.reason === "protocol-violation");
+    expect(refusals).toEqual([
+      expect.objectContaining({ type: "gate-check", check: "limits-approval", verdict: "fail" }),
+      expect.objectContaining({ type: "gate-decision", outcome: "stop" }),
+    ]);
     expect(signing).not.toHaveBeenCalled();
     expect(runtime.pendingApprovals()).toEqual([]);
     expect(runtime.undeliveredOutbound()).toEqual([]);
@@ -2301,6 +2458,19 @@ it.each([
     expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "stop")).toHaveLength(1);
     expect(rows.filter((r) => r.type === "approval-refused")).toEqual([
       expect.objectContaining({ actionDigest: digest, reason: "expired" }),
+    ]);
+    // The trace says so once, also when the same answer comes again.
+    refused(await runtime.submitApproval(signed), "expired");
+    expect(
+      f.trace
+        .events()
+        .filter(({ caption }) => caption?.startsWith("The signed approval is refused"))
+        .map(({ caption, reason }) => ({ caption, reason })),
+    ).toEqual([
+      {
+        caption: "The signed approval is refused because the question it answers has expired.",
+        reason: "expired",
+      },
     ]);
     expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual(
       beforeExpiry.filter((finding) => finding.problem !== "hold-open"),

@@ -9,6 +9,7 @@ import { runScenario } from "../src/engine/run.js";
 import { RDF_TYPE } from "../src/model/store/common.js";
 import { AWP } from "../src/profile/vocabulary.js";
 import type { TraceFile } from "../src/trace/types.js";
+import { withoutExactTerms } from "./helpers/chat.js";
 
 it("lifts the signed key-bound grant, confines the journey and refuses an absent actor", async () => {
   const { profile, scenario } = loadCase(new URL("..", import.meta.url).pathname, "mortgage-main");
@@ -53,7 +54,7 @@ it("lifts the signed key-bound grant, confines the journey and refuses an absent
   ).toBe(true);
   for (const t of [main.trace, failure.trace])
     for (const e of t.events)
-      expect(`${e.caption} ${e.rule?.text ?? ""} ${e.chat?.text ?? ""}`).not.toMatch(
+      expect(`${e.caption} ${e.rule?.text ?? ""} ${withoutExactTerms(e.chat?.text)}`).not.toMatch(
         /https?:\/\/|urn:|did:/,
       );
 }, 180000);

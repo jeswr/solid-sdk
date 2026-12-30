@@ -9,6 +9,8 @@ import { Buffer, closeSync, fstatSync, openSync, readSync } from "../platform/in
 const STORE_QUAD_BYTES = 16 * 1024 * 1024;
 const LOCAL_SNAPSHOT_BYTES = 256 * 1024 * 1024;
 const LOCAL_SNAPSHOT_QUADS = 1_000_000;
+/** The most triples that a local Turtle file may hold. */
+export const LOCAL_TURTLE_QUADS = 250_000;
 const LOCAL_TRUST_BYTES = 64 * 1024 * 1024;
 const LOCAL_TRUST_TERM_CHARS = 128 * 1024 * 1024;
 const LOCAL_STORE_UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -133,7 +135,7 @@ export function readLocalStoreRdf(text: string, format: LocalStoreFormat): Store
     format,
     incremental: true,
     maxBytes: bytes,
-    maxQuads: turtle ? 250_000 : LOCAL_SNAPSHOT_QUADS,
+    maxQuads: turtle ? LOCAL_TURTLE_QUADS : LOCAL_SNAPSHOT_QUADS,
     maxTermLength: bytes,
     // N-Quads spells out each term. Keep headroom for implicit xsd:string datatypes.
     maxTotalTermLength: turtle ? LOCAL_TRUST_TERM_CHARS : 4 * bytes,

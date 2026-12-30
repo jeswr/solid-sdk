@@ -635,6 +635,19 @@ it("keeps the sender hold when the row for its pin cannot be written (sst-ans.18
   writes.mockRestore();
   expect(await held.submit()).toMatchObject({ reason: "approval-required" });
   expect(runtime["state"].trustPins).toHaveLength(1);
+  expect(
+    f.ledger
+      .entries()
+      .filter(({ record }) => record.type === "trust-pinned" && record.requestId === held.id),
+  ).toEqual([
+    expect.objectContaining({
+      record: expect.objectContaining({
+        approval: expect.any(String),
+        messageDigest: expect.any(String),
+        configuration: expect.any(String),
+      }),
+    }),
+  ]);
 });
 
 describe("a reply given again to an identical retry (CORE-IN-2a)", () => {

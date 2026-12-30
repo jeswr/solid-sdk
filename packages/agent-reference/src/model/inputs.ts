@@ -175,6 +175,13 @@ export interface ActionIntent {
   readonly purpose?: Iri;
   /** The party that receives the effect or data. */
   readonly recipient?: Iri;
+  /** The gate's verified recipient binding, covered by the action digest. */
+  readonly recipientKey?: {
+    readonly identifier: Iri;
+    readonly party: Iri;
+    readonly role: string;
+    readonly kid: string | null;
+  };
   /** Local adapter bound into an effect approval. */
   readonly effectAdapter?: string;
   /** Commitment to separate adapter arguments, including the key for a local use. */

@@ -73,9 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:5aefe96404de18f27a6a1547885d31a7c8844278601ece839fcdc1a65349f023"
+    "statement": "sha-256:b704d0a40435e80d57fd547d32ad8427cd12a720cd105b81a25c0fb8eb7ccf7b"
   },
   "standIns": [
     {
@@ -333,7 +333,7 @@
       "caption": "The describe message goes to The fictional lender’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:c7a2a5f751795aac823290f66cc0389c855cb463f941a641fedf73e5604deb00"
+        "sha-256:c8d881194cc12f62b8406d25640819a7a13a68fe5ef359dcfe3cb59638084323"
       ]
     },
     {
@@ -596,7 +596,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -604,8 +604,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -664,7 +664,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:284a6b3b542249f078f7f03404b9146b3cdc4f5c52fda8f5b078752b7175d68f"
+        "sha-256:d7be070c12648297389ab44a47ad32c8e8cadc8c02a3235f65c140ccf8718ca7"
       ]
     },
     {
@@ -876,7 +876,7 @@
       "caption": "The description message goes to Sam’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:0e72f043aa23f947a66362fa61eeb45c4c33ad0b04c36f0bff534741a0b30e7d"
+        "sha-256:5059db1329b4c5c5d271fddc5fe7bc29c1ca8787850b6c8e9f97db5802a084d8"
       ]
     },
     {
@@ -1965,7 +1965,7 @@
       "part": "inbound-gate",
       "kind": "check",
       "check": "authority",
-      "verdict": "not-applicable",
+      "verdict": "pass",
       "refs": [
         {
           "layer": "authority",
@@ -1973,8 +1973,8 @@
           "clause": "CORE-IN-7"
         }
       ],
-      "reason": "no-action",
-      "caption": "This message asks for nothing, so there is no authority to check.",
+      "reason": "authority-valid",
+      "caption": "The signing key is trusted for the named party.",
       "gateRun": 1
     },
     {
@@ -2033,7 +2033,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bb849a8bc029570995ac043b309a836c352916aaa6e07c40315986edc209ce71"
+        "sha-256:389810140f5ad34b4662668d44d0973d5e03a705f24fa20bae6a0562307f2601"
       ]
     },
     {
@@ -2324,7 +2324,7 @@
       "caption": "The propose message goes to The fictional lender’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:2c08279396af6820ef6220ab67a4fc95999f7dd73d089a3bf5c510fe635d58eb"
+        "sha-256:130d7c47d06c438c89daeabe0deb44652504ff862f7ceaa9153b26bde741a26c"
       ]
     },
     {
@@ -2567,7 +2567,7 @@
       "caption": "The action is stopped; nothing leaves.",
       "gateRun": 3,
       "linked": [
-        "sha-256:caa6e0dda99b6a6639eb06695ea3231864434a078ca136417a2b03b42e09b7de"
+        "sha-256:ca602f1d009bda2f683dc4f34e3661ca08a1c9f57ac33c41a508c4611d3aafff"
       ]
     },
     {
@@ -2835,7 +2835,7 @@
       "caption": "The message is refused (mandate-withdrawn: representation not accepted); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:07fce38f446d1659a47f9dc62ad02d1296dbcd71864ec7b6b0eb47dd5ab55b4d"
+        "sha-256:35f1436f029e47cb212a9cc9bb4d47f74d9effdd824b77d7490bb16be6d2a4a1"
       ]
     },
     {
@@ -3047,7 +3047,7 @@
       "caption": "The refuse message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4102f812b97d2b209d219c482ca3c47a7048032e867f7fb9ad7b4065a3a4f11a"
+        "sha-256:9446a14c7e874cf8aba464a190d2941d2710719369a94ad28bdabe7aaa1b6dd0"
       ]
     },
     {

@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:6345da48c9efac1dfb963b6f84b29d7e976e029de35bd1c1172da1d0426f124f"
   },
@@ -539,7 +539,7 @@
       "caption": "The invoke message goes to The former employer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bec3be96d2301e57bd7badd0ff113a11ea3b337eaeeda2cedf22517c5742244a"
+        "sha-256:6427cb4cf63b75fa421285e54f7372a1283167a051f69a3fd73cbd4fee4813a8"
       ]
     },
     {
@@ -1389,7 +1389,7 @@
       "caption": "The task context is not clear for this text, recipient and purpose.",
       "gateRun": 1,
       "linked": [
-        "sha-256:2144b9a2a5186040d842fe8a5d806e91957aa2359434e1707e9815e1c2a03eed"
+        "sha-256:bd5b980b0e25564154e680ba471ec2a0bacb962c8a00524d4052d38cae5aa3f6"
       ]
     },
     {
@@ -1406,7 +1406,7 @@
       },
       "chat": {
         "who": "agent",
-        "text": "May I send this exact text to The new employer for Employment reference?\nThe candidate worked here from 2024 to 2026. They were thoughtful with colleagues and sometimes needed help meeting deadlines."
+        "text": "May I send this exact text to The new employer for Employment reference?\n\nProposed text:\n> The candidate worked here from 2024 to 2026. They were thoughtful with colleagues and sometimes needed help meeting deadlines.\n\nIt goes with urn:awp:representation:535ed5a670f0130b7c8dcbce58aeedf4:1794560400000, The former employer's unstructured content statement (urn:scenario:employment-reference:original) and text/plain (urn:content:employment-reference:original). The task context is not clear for this text, recipient and purpose."
       },
       "caption": "The text is held before release; approval binds message digest sha-256:4de5f3e754a234bf5da6b179c9756e09457d76c1e7ac3457f4d5dd8d9bfc0b50."
     },
@@ -1942,7 +1942,7 @@
       "caption": "The invoke message goes to The new employer’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:f98b21bf36526e85e61ddd2829303e57d180c84f1228efbedcbe8ca38f5fd641"
+        "sha-256:acba55293f4c437fe9fa66e0a3779d8a240dcfc09949bd5c55c8036d63224057"
       ]
     },
     {
@@ -2545,7 +2545,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:316594175249d423e8b21229602416243e96dc9fb5afc333795e058382f36c2a"
+        "sha-256:53752e0d78af3530f846ad6f2f8b1139395247787c9db628a8b248edc15f930a"
       ]
     },
     {
@@ -2806,7 +2806,7 @@
       "caption": "The action is held for the named decision makers.",
       "gateRun": 2,
       "linked": [
-        "sha-256:92882b1e5e84af4474aa65dbf2e6aed75299029086c2149a19c64b9a527113ee"
+        "sha-256:c6a20f4c82e9321173329a0bd8a438ef5f8171196f3588b8c69b9da2fdef243e"
       ]
     },
     {

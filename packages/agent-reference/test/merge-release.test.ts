@@ -422,7 +422,7 @@ it("finds an action after a stop written on a ledger with a kept point", () => {
   expect(report.unjudged).toHaveLength(4);
 });
 
-it("keeps the offer and purpose of a conversation advanced before the final mirror failed", async () => {
+it("undoes the offer and purpose of a proposal when the final mirror fails, and sends it later", async () => {
   const f = await statusFixture();
   let writes = 0;
   const sam = await f.make("sam", {
@@ -431,7 +431,8 @@ it("keeps the offer and purpose of a conversation advanced before the final mirr
   expect(await f.propose(sam)).toMatchObject({ reason: "record-unavailable", outbound: [] });
   const { domain, conversations } = f.agents.sam.store.load();
   const [conv] = Object.values(conversations);
-  expect(required(conv).phase).toBe("negotiating");
-  expect(Object.keys(domain).filter((key) => key.startsWith("_offer:"))).toHaveLength(1);
-  expect(domain[`_purpose:${required(conv).id}`]).toBeDefined();
+  expect(required(conv).phase).toBe("open");
+  expect(Object.keys(domain).filter((key) => key.startsWith("_offer:"))).toEqual([]);
+  expect(domain[`_purpose:${required(conv).id}`]).toBeUndefined();
+  expect((await f.propose(sam)).outbound).toMatchObject([{ kind: "propose" }]);
 });

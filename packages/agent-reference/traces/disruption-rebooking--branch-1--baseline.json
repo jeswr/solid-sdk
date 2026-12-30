@@ -71,7 +71,7 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
     "statement": "sha-256:d4144af7918534094c2e4c3454b2c7f1d19a186ee180f31ac34c603e2c52e805"
   },
@@ -539,7 +539,7 @@
       "caption": "The propose message goes to The traveller’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:14250853170546736f92e0abdfb06bc957cf8f04b3424313a511a7531d4591ff"
+        "sha-256:80730c23b001f52f94df00e5645bfd366201a074b5e55bf8b6fc749073562f7d"
       ]
     },
     {
@@ -980,7 +980,7 @@
       "seq": 26,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1014,7 +1014,7 @@
       "seq": 27,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1062,7 +1062,7 @@
       "seq": 28,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1091,7 +1091,7 @@
       "seq": 29,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1120,7 +1120,7 @@
       "seq": 30,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1153,7 +1153,7 @@
       "seq": 31,
       "step": 3,
       "agent": "owner-agent",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "actionScope": {
         "action": "transfer",
         "target": "urn:op:disruption-rebooking",
@@ -1171,7 +1171,7 @@
       "caption": "The gate holds the action and asks The traveller.",
       "gateRun": 1,
       "linked": [
-        "sha-256:e54a6fd70990410b3969796374f95da7e223dc29c0a0896f4e453f8b314fcab5"
+        "sha-256:a8992f3f562e3a5ed5a86841f440d30e4d780998bef4fc514903da20c86cb4fc"
       ]
     },
     {
@@ -1180,10 +1180,10 @@
       "agent": "owner-agent",
       "part": "principal",
       "kind": "ask-principal",
-      "actionDigest": "sha-256:64b58436de2d2c4d4f263109856b69d394e36ccc6f21a6732dba47df114759ed",
+      "actionDigest": "sha-256:4e3a07c46f46d6c4c719f9e4dff899f34418ede729c24f5867567a1511bfbb6e",
       "chat": {
         "who": "agent",
-        "text": "The airline asks me to take the next step in Rebooking after a cancelled flight with The airline for Disruption rebooking. This commitment exceeds the principal's GBP 50 limit. May I go ahead?"
+        "text": "May I accept the offer from The airline? Terms are price 70, currency GBP, item replacement-flight and travel date 2026-11-13. This commitment exceeds the principal's GBP 50 limit."
       },
       "caption": "The traveller is asked to approve this exact action; the approval will be bound to its digest.",
       "rule": {
