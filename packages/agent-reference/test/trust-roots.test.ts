@@ -705,9 +705,12 @@ describe("a key that changes (TA-18)", () => {
     expect(now()).toBe("pass");
 
     // The key becomes known only with an admission.
-    const { continuity } = resolver.admission([{ question, result: approved }]);
-    const actors = continuity?.filter(({ role }) => role === "actor").map(({ kid }) => kid);
-    expect(actors).toEqual([old.kid, question.kid]);
+    const actors = (admitted: boolean) => {
+      const { continuity } = resolver.admission([{ question, result: approved }], admitted);
+      return continuity?.filter(({ role }) => role === "actor").map(({ kid }) => kid);
+    };
+    expect(actors(false)).toEqual([old.kid]);
+    expect(actors(true)).toEqual([old.kid, question.kid]);
 
     // Another key on the path changed, or the principal answered about other earlier keys.
     world.set({ continuity: [known(WEB.root, "root", old), agent] });

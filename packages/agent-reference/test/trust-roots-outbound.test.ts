@@ -10,12 +10,14 @@ import { join } from "path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { digestContent, digestOf } from "../src/core/canonical.js";
+import type { AnyMessage } from "../src/core/types.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
 import type { GateContext } from "../src/gates/common.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, TYP } from "../src/mechanisms/statements.js";
+import { MessageNode } from "../src/model/message-nodes.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { idSource } from "../src/reference/keys.js";
 import { RejectError } from "../src/runtime/agent.js";
@@ -34,6 +36,7 @@ import {
 } from "../src/standins/trust-roots-world.js";
 import { FileLedger, MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, normaliseState } from "../src/store/state.js";
+import { writeMessagePacket } from "../src/wire/message-packet.js";
 import { deferred } from "./helpers/deferred.js";
 import {
   controlsFixture,
@@ -163,22 +166,30 @@ async function fixture(
       configuration: CONFIG_ED25519,
       discover,
     });
+  type Body = { number?: number; basis?: object; input?: object };
+  const message = (from = robin, { number = 1, ...body }: Body = {}) => ({
+    ...f.message(number),
+    from: { actor: from.actor, onBehalfOf: from.party },
+    createdAt: START,
+    expiresAt: later(START, 3600),
+    body: { ...f.message(number).body, purpose: PURPOSE, ...body },
+  });
   const wire = async (
     evidence: { role: string; format: string; value: string }[] = [],
     signer = world.key("robinAgent"),
     from = robin,
-    { number = 1, ...body }: { number?: number; basis?: object; input?: object } = {},
+    body: Body = {},
+    header: { id?: string; conversation?: string } = {},
   ) => ({
     format: "awp-jws-compact/0.1",
-    jws: await signCompact(signer, TYP.message, {
-      ...f.message(number),
-      from: { actor: from.actor, onBehalfOf: from.party },
-      createdAt: START,
-      expiresAt: later(START, 3600),
-      body: { ...f.message(number).body, purpose: PURPOSE, ...body },
-      evidence,
-    }),
+    jws: await signCompact(signer, TYP.message, { ...message(from, body), ...header, evidence }),
   });
+  /** The same message as a signed JSON-LD document. */
+  const document = (key: ReturnType<typeof world.key>, body: Body = {}) =>
+    writeMessagePacket(
+      MessageNode.toNode({ ...message(robin, body), evidence: [] } as unknown as AnyMessage),
+      { suite: "jws", key, created: START, verificationMethod: `urn:awp:key:${key.kid}` },
+    );
   const approve = async (
     agent = runtime,
     decision: "approve" | "deny" = "approve",
@@ -214,7 +225,7 @@ async function fixture(
       }),
     );
   };
-  return { ...f, onInvoke, make, runtime, world, start, wire, approve, check };
+  return { ...f, onInvoke, make, runtime, world, start, wire, document, approve, check };
 }
 
 describe("outbound trust roots", () => {
@@ -1320,6 +1331,23 @@ describe("outbound trust roots", () => {
     }
     const asked = ["ask-principal", "source-unknown"];
 
+    /** The next lookup of a document waits until the test lets it go on. */
+    function pausedLookup({ world }: Pick<Fixture, "world">) {
+      const begin = world.web.begin.bind(world.web);
+      const lookup = pausePoint();
+      vi.spyOn(world.web, "begin").mockImplementation((sender) => {
+        const made = begin(sender);
+        return {
+          ...made,
+          async document(address) {
+            await lookup.here();
+            return made.document(address);
+          },
+        };
+      });
+      return lookup;
+    }
+
     /** The same record in a real file, which can be opened again. */
     async function onFile(
       { ledger }: Pick<Fixture, "ledger">,
@@ -1446,7 +1474,7 @@ describe("outbound trust roots", () => {
         disposition: "rejected",
         reason: "evidence-missing",
       });
-      expect(f.decisions()).toEqual([asked, ["refuse", "evidence-missing"]]);
+      expect(f.decisions()).toEqual([asked, ["ask-more", "evidence-missing"]]);
       expect(f.known()).not.toContain(f.world.key("new").kid);
       expect(f.rows("approval")).toEqual([]);
       expect(f.rows("approval-refused")).toHaveLength(1);
@@ -1709,6 +1737,10 @@ describe("outbound trust roots", () => {
       const f = await held();
       const agent = await f.make({ limits: { maxSeenMessages: 1 } });
       f.world.set({ continuity: [] });
+      // The held message has the only place.
+      expect(
+        await agent.receive(await f.sign([], f.world.key("new"), robin, { number: 2 })),
+      ).toMatchObject({ disposition: "rejected", reason: "capacity" });
       expect(await agent.receive(f.wire)).toMatchObject({ admitted: true });
     });
 
@@ -1884,6 +1916,183 @@ describe("outbound trust roots", () => {
       expect(f.rows("approval-refused")).toMatchObject([{ reason: "lookup-failed" }]);
     });
 
+    it.each([
+      "gate-decision",
+      "question-dropped",
+      "approval",
+    ])("ends a question whatever %s a handler wrote about it", async (type) => {
+      const f = await held();
+      const entries = f.ledger.entries.bind(f.ledger);
+      const [last] = entries().slice(-1);
+      const row = {
+        type,
+        producer: "core",
+        gate: "inbound-gate",
+        outcome: "refuse",
+        decision: "approve",
+        conversation: f.hold.message.conversation,
+        actionDigest: f.hold.digest,
+        messageDigest: digestOf(f.hold.message),
+      };
+      const read = vi
+        .spyOn(f.ledger, "entries")
+        .mockImplementation(() =>
+          entries().flatMap((entry) =>
+            entry.seq === last?.seq ? [entry, { ...entry, record: row }] : [entry],
+          ),
+        );
+      f.world.pass(3601);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      read.mockRestore();
+      expect(f.rows("gate-decision").at(-1)).toMatchObject({
+        outcome: "refuse",
+        reason: "approval-denied",
+        actionDigest: f.hold.digest,
+      });
+      expect(f.rows("approval")).toMatchObject([{ decision: "timeout" }]);
+      expect(f.rows("question-dropped")).toMatchObject([
+        { reason: "expired", rule: f.rows("trust-requested")[0]?.rule },
+      ]);
+    });
+
+    it.each([
+      ["a yes", false],
+      ["a copy", false],
+      ["a copy with invalid input", true],
+    ])("ends a question by the stop that arrived before its deadline, during %s", async (retry, invalid) => {
+      const handler = invalid ? { inputSchema: z.object({ missing: z.string() }) } : {};
+      const f = await held(robin, {}, handler);
+      const yes = await f.answer("approve");
+      f.world.pass(1);
+      const stoppedAt = f.world.at;
+      const stop = await instruct(f, "stop", 1);
+      f.world.set({ continuity: [] });
+      const agent = await f.make({}, {}, handler);
+      const lookup = pausedLookup(f);
+      const answered =
+        retry === "a yes" ? agent.submitTrustDecision(f.id, yes) : agent.receive(f.wire);
+      const stopped = await lookup.during(async () => {
+        const result = agent.stop(stop);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        if (!invalid) f.world.pass(3601);
+        return result;
+      });
+      expect(await answered).toMatchObject({ disposition: "rejected" });
+      expect(await stopped()).toMatchObject({ disposition: "local" });
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "stopped-by-principal" }]);
+      expect(f.rows("approval")).toEqual([]);
+      expect(f.rows("principal-instruction")).toMatchObject([{ action: "stop", at: stoppedAt }]);
+      expect(f.store.load().trustHolds).toEqual({});
+      expect(f.onInvoke).not.toHaveBeenCalled();
+    });
+
+    it("ends the message with the question when an answer is refused after the deadline", async () => {
+      const f = await held();
+      const yes = await f.answer("approve");
+      f.world.pass(3601);
+      await f.agent.refuseApproval(yes);
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "expired" }]);
+      expect(f.store.load().trustHolds).toEqual({});
+      expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
+    });
+
+    it("counts a held message that arrives again like any other message", async () => {
+      const f = await held();
+      const counts = () =>
+        Object.fromEntries(
+          Object.entries(f.store.load().senderWindows ?? {})
+            .filter(([bucket]) => bucket.endsWith(f.hold.kid))
+            .map(([bucket, times]) => [bucket.split(":")[0], times.length]),
+        );
+      expect(counts()).toEqual({ key: 1 });
+      await f.agent.receive(f.wire);
+      expect(counts()).toEqual({ key: 2 });
+      f.world.set({ continuity: [] });
+      expect(await f.agent.receive(f.wire)).toMatchObject({ admitted: true });
+      expect(await f.agent.receive(f.wire)).toMatchObject({ disposition: "duplicate" });
+      expect(counts()).toEqual({ key: 3, duplicate: 1 });
+    });
+
+    it("keeps another sender's admitted message under the identifier of a held one", async () => {
+      const f = await held();
+      const { id } = f.hold.message;
+      await f.world.web.publish(WEB.bank, [
+        { key: f.world.key("bank"), for: "assertionMethod" },
+        { key: f.world.key("bankAgent"), for: "authentication" },
+      ]);
+      const other = await f.sign([], f.world.key("bankAgent"), itself, { number: 2 }, { id });
+      expect(await f.agent.receive(other)).toMatchObject({ admitted: true });
+      const admitted = f.store.load().seen[id];
+      expect(admitted).toMatchObject({ senderKid: f.world.key("bankAgent").kid });
+      const yes = await f.answer("approve");
+      expect(await f.agent.submitTrustDecision(f.id, yes)).toMatchObject({
+        disposition: "rejected",
+        reason: "replay-conflict",
+      });
+      expect(f.store.load().seen[id]).toEqual(admitted);
+      expect(f.onInvoke).toHaveBeenCalledTimes(1);
+      expect(await f.agent.receive(other)).toMatchObject({ disposition: "duplicate" });
+    });
+
+    it("knows the question again when the signed document is only written differently", async () => {
+      const f = await held();
+      const packet = await f.document(f.world.key("new"), { number: 2 });
+      const spaced = { ...packet, jsonld: JSON.stringify(JSON.parse(packet.jsonld), null, 2) };
+      expect(spaced.jsonld).not.toBe(packet.jsonld);
+      await f.agent.receive(packet);
+      const holds = f.agent.pendingTrustRequests();
+      expect(Object.keys(holds)).toHaveLength(2);
+      expect(await f.agent.receive(spaced)).toMatchObject({ disposition: "pending-approval" });
+      expect(f.agent.pendingTrustRequests()).toEqual(holds);
+      expect(f.rows("question-dropped")).toEqual([]);
+      const [id, hold] = required(Object.entries(holds).find(([key]) => key !== f.id));
+      const yes = await f.answer("approve", {
+        actionDigest: hold.digest,
+        conversation: hold.message.conversation,
+      });
+      expect(await f.agent.submitTrustDecision(id, yes)).toMatchObject({ admitted: true });
+    });
+
+    it("binds the signed document of a question that an earlier version saved", async () => {
+      const f = await held();
+      await f.agent.receive(await f.document(f.world.key("new"), { number: 2 }));
+      const state = f.store.load();
+      const earlier = Object.fromEntries(
+        Object.entries(state.trustHolds).map(([id, { about: _, ...hold }]) => [id, hold]),
+      );
+      f.store.save({ ...state, trustHolds: earlier, seen: {} });
+      const agent = await f.make();
+      expect(Object.values(state.seen).filter((entry) => entry.documentDigest)).toHaveLength(1);
+      expect(agent["state"].seen).toEqual(state.seen);
+      f.world.pass(1);
+      await agent.stop(await instruct(f, "stop", 1));
+      const asked = f.rows("trust-requested")[0];
+      expect(f.rows("question-dropped")).toMatchObject([
+        { rule: asked?.rule, configuration: CONFIG_ED25519 },
+        { rule: asked?.rule, configuration: CONFIG_ED25519 },
+      ]);
+      expect(Object.values(f.store.load().seen)).toMatchObject([
+        { disposition: "approval-dropped" },
+        { disposition: "approval-dropped" },
+      ]);
+    });
+
+    it.each([
+      "opens",
+      "ends",
+    ])("removes entries whose time is over when a question %s", async (step) => {
+      const f = await held();
+      const state = f.store.load();
+      const [entry] = Object.values(state.seen);
+      const old = { ...required(entry), expiresAt: "2020-01-01T00:00:00.000Z" };
+      f.store.save({ ...state, seen: { ...state.seen, "urn:msg:old": old } });
+      const agent = await f.make();
+      f.world.pass(1);
+      if (step === "ends") await agent.stop(await instruct(f, "stop", 1));
+      else await agent.receive(await f.sign([], f.world.key("new"), robin, { number: 2 }));
+      expect(Object.keys(f.store.load().seen)).not.toContain("urn:msg:old");
+    });
+
     it("ends a question whose time was over before the stop as a timeout", async () => {
       const f = await held();
       f.world.pass(3601);
@@ -1897,7 +2106,7 @@ describe("outbound trust roots", () => {
       ["a stop", 1, "restarted"],
       ["the end of its time", 3601, "same"],
       ["the end of its time", 3601, "restarted"],
-    ])("writes the decision of a question once that %s closed (after %s s, %s)", async (_, seconds, process) => {
+    ])("writes the whole end of a question that %s closed (after %s s, %s)", async (_, seconds, process) => {
       const f = await held();
       await onFile(f, async (open) => {
         const ledger = open();
@@ -1921,38 +2130,40 @@ describe("outbound trust roots", () => {
         expect(Object.keys(f.store.load().trustHolds)).toEqual([f.id]);
         let next = agent;
         if (process === "restarted") {
-          // The saved head covers the decision, so the start doesn't take it back.
+          // An earlier version could save the head with the decision and keep the question. Its end is
+          // then written again as a whole, and nothing in the record decides what is left out.
           f.store.save({ ...f.store.load(), ledgerAuditHead: ledger.head() });
           next = await f.make({ ledger: open() });
         } else vi.mocked(ledger.append).mockImplementation(append);
         f.world.pass(1);
         await next.stop(stop);
-        expect(closing()).toMatchObject([
-          {
-            outcome: "refuse",
-            reason: seconds === 1 ? "stopped-by-principal" : "approval-denied",
-          },
-        ]);
+        const tries = process === "restarted" ? 2 : 1;
+        const reason = seconds === 1 ? "stopped-by-principal" : "approval-denied";
+        expect(closing().map((row) => [row.outcome, row.reason])).toEqual(
+          Array(tries).fill(["refuse", reason]),
+        );
         expect(rowsOf(open(), "question-dropped")).toMatchObject([
           { reason: seconds === 1 ? "stopped-by-principal" : "expired" },
         ]);
-        expect(rowsOf(open(), "approval")).toHaveLength(seconds === 1 ? 0 : 1);
+        expect(rowsOf(open(), "approval")).toHaveLength(seconds === 1 ? 0 : tries);
         expect(f.store.load().trustHolds).toEqual({});
       });
     });
 
-    it("writes the decision again when its first write did not reach the disk", async () => {
+    it.each([
+      1, 2,
+    ])("writes the decision again when %s writes in a row did not reach the disk", async (failures) => {
       const f = await held();
       await onFile(f, async (open) => {
         const ledger = open();
         const agent = await f.make({ ledger });
         const append = ledger.append.bind(ledger);
-        let failed = false;
+        let failed = 0;
         vi.spyOn(ledger, "append").mockImplementation((record, ...rest) => {
           const { type, outcome } = record as { type: string; outcome?: string };
-          if (failed || type !== "gate-decision" || outcome !== "refuse")
+          if (failed === failures || type !== "gate-decision" || outcome !== "refuse")
             return append(record, ...rest);
-          failed = true;
+          failed++;
           const sync = vi.spyOn(fs, "fsyncSync").mockImplementationOnce(() => {
             throw new Error("disk error");
           });
@@ -1965,8 +2176,10 @@ describe("outbound trust roots", () => {
           }
         });
         f.world.pass(1);
-        await agent.stop(await instruct(f, "stop", 1));
-        expect(failed).toBe(true);
+        const stop = await instruct(f, "stop", 1);
+        await agent.stop(stop).catch(() => {});
+        expect(failed).toBe(failures);
+        await agent.stop(stop);
         expect(
           rowsOf(open(), "gate-decision").filter(({ outcome }) => outcome === "refuse"),
         ).toMatchObject([{ actionDigest: f.hold.digest, reason: "stopped-by-principal" }]);
@@ -2135,18 +2348,7 @@ describe("outbound trust roots", () => {
       const yes = await f.answer("approve");
       f.world.pass(1);
       const stop = await instruct(f, "stop", 1);
-      const begin = f.world.web.begin.bind(f.world.web);
-      const lookup = pausePoint();
-      vi.spyOn(f.world.web, "begin").mockImplementation((sender) => {
-        const made = begin(sender);
-        return {
-          ...made,
-          async document(address) {
-            await lookup.here();
-            return made.document(address);
-          },
-        };
-      });
+      const lookup = pausedLookup(f);
       if (sender === "explained") f.world.set({ continuity: [] });
       const answered =
         retry === "a yes" ? agent.submitTrustDecision(f.id, yes) : agent.receive(f.wire);

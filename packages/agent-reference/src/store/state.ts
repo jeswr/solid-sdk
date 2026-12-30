@@ -425,6 +425,8 @@ export interface RuntimeState {
       expiresAt: string;
       verifiedKey?: PinnedKey;
       question?: string;
+      /** The rule and the configuration of the decision that asked it. */
+      about?: { readonly rule?: string; readonly configuration?: string };
       resolution?: import("../trace/types.js").TraceEventInput["resolution"];
     }
   >;

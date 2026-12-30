@@ -808,7 +808,8 @@ describe("retained issuer answers", () => {
     else {
       expect(result).toMatchObject({ disposition: "rejected", reason: "evidence-missing" });
       expect(f.onInvoke).toHaveBeenCalledTimes(1);
-      expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("refuse");
+      if (status === "expired")
+        expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
     }
   });
 
@@ -3159,7 +3160,7 @@ describe("inbound trust roots", () => {
     );
   });
 
-  it("refuses a request that needs a better statement, and keeps nothing of it", async () => {
+  it("keeps fit statements and their credentials on ask-more without admitting the request", async () => {
     const world = await TrustWorld.create();
     world.accept(acceptedRoot({ actions: [operation.id] }));
     const f = await fixture(world, false, principal, world.web, undefined, {
@@ -3174,25 +3175,142 @@ describe("inbound trust roots", () => {
       "urn:claim:stale",
     );
     const wire = await f.document(f.message(1, from, [fit, stale]));
+    vi.spyOn(f.store, "save").mockImplementationOnce(() => {
+      throw new Error("lost checkpoint");
+    });
+    await expect(f.runtime.receive(wire)).rejects.toThrow("lost checkpoint");
+    expect(f.runtime["gateMemory"].facts.size).toBe(0);
+    expect(f.runtime["inbound"]["credentialBytes"].size).toBe(0);
+    expect(world.settings.continuity).toEqual([]);
     expect(await f.runtime.receive(wire)).toMatchObject({
       disposition: "rejected",
       reason: "stale-data",
-      outbound: [],
     });
-    // Nothing goes to the sender, so the record doesn't say that anything was asked.
-    expect(f.events().findLast((e) => e.outcome)).toMatchObject({
-      outcome: "refuse",
-      reason: "stale-data",
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+    expect([...f.runtime["gateMemory"].facts.keys()]).toEqual(["urn:claim:registration"]);
+    expect([...f.runtime["inbound"]["credentialBytes"].keys()]).toEqual([digestBytes(fit.value)]);
+    const state = f.store.load();
+    expect(Object.values(state.contextItems).flat()).toContainEqual(
+      expect.objectContaining({ kind: "statement", id: "urn:claim:registration" }),
+    );
+    expect(state.recordMessages).toEqual({});
+    expect(state.conversations).toEqual({});
+    expect(state.domain["_purpose:" + f.message().conversation]).toBeUndefined();
+    expect(f.runtime["retainedMessageViews"].size).toBe(0);
+    expect(state.knownIdentifiers[f.message().conversation] ?? []).not.toContain(f.message().id);
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    expect(state.rootEvidence?.credentials).toEqual({ [digestBytes(fit.value)]: fit.value });
+    expect(state.rootEvidence?.pendingContinuity).toEqual(world.settings.continuity);
+    const admitted = f.runtime.admittedStatements();
+    expect(admitted).toMatchObject([{ id: "urn:claim:registration", issuer: WEB.bank }]);
+    const restarted = await f.make();
+    expect(restarted.admittedStatements()).toEqual(admitted);
+    expect(restarted.admittedFacts()).toEqual(f.runtime.admittedFacts());
+    expect([...restarted["inbound"]["credentialBytes"].keys()]).toEqual([digestBytes(fit.value)]);
+    expect(f.store.load().rootEvidence?.pendingContinuity).toBeUndefined();
+    expect(world.settings.continuity).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ role: "actor", kid: world.key("bankAgent").kid }),
+        expect.objectContaining({ role: "issuer", kid: world.key("bank").kid }),
+      ]),
+    );
+  });
+
+  it("remembers the issuer's key and not the sender's when a yes ends in ask-more", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const old = world.key("other");
+    world.set({
+      domain: { principalDecides: true },
+      continuity: [
+        {
+          identifier: WEB.bank,
+          role: "actor",
+          kid: old.kid,
+          alg: old.alg,
+          publicJwk: old.publicJwk,
+          lastVerified: START,
+        },
+      ],
+    });
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const stale = await f.claim(
+      world.key("bank"),
+      WEB.bank,
+      "2026-12-01T09:00:00.000Z",
+      "urn:claim:stale",
+    );
+    await f.runtime.receive(await f.signed(f.message(1, from, [await f.claim(), stale])));
+    const [id, hold] = required(Object.entries(f.runtime.pendingTrustRequests())[0]);
+    const yes = await signApproval(f.ownerKey, {
+      type: "OwnerApproval",
+      id: "urn:approval:changed",
+      issuer: principal.party,
+      actor: principal.actor,
+      conversation: hold.message.conversation,
+      actionDigest: hold.digest,
+      decision: "approve",
+      issuedAt: START,
+      validUntil: later(START, 300),
+    });
+    expect(await f.runtime.submitTrustDecision(id, yes)).toMatchObject({ reason: "stale-data" });
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("ask-more");
+    const known = world.settings.continuity.map(({ role, kid }) => [role, kid]);
+    expect(known).toContainEqual(["issuer", world.key("bank").kid]);
+    expect(known.filter(([role]) => role === "actor")).toEqual([["actor", old.kid]]);
+    expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+    expect(gateRunProblems(f.events())).toEqual([]);
+  });
+
+  it("closes an ask-more evaluation on a late veto without keeping the fit claim", async () => {
+    const world = await TrustWorld.create();
+    world.accept(acceptedRoot({ actions: [operation.id] }));
+    const f = await fixture(world, false, principal, world.web, undefined, {
+      taskId: "urn:task:registration",
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const fit = await f.claim();
+    const stale = await f.claim(
+      world.key("bank"),
+      WEB.bank,
+      "2026-12-01T09:00:00.000Z",
+      "urn:claim:stale",
+    );
+    const roots = required(f.runtime["inbound"].roots);
+    const admission = roots.admission.bind(roots);
+    vi.spyOn(roots, "admission").mockImplementationOnce((paths) => {
+      world.set({
+        policy: {
+          ...world.settings.policy,
+          blockedKeys: [{ kid: world.key("bankAgent").kid, from: START }],
+        },
+      });
+      return admission(paths);
+    });
+    expect(
+      await f.runtime.receive(await f.document(f.message(1, from, [fit, stale]))),
+    ).toMatchObject({
+      disposition: "rejected",
+      reason: "prohibited",
     });
     expect(gateRunProblems(f.events())).toEqual([]);
-    const state = f.store.load();
-    expect(state).toMatchObject({ contextItems: {}, recordMessages: {}, conversations: {} });
-    expect(state.rootEvidence).toBeUndefined();
-    expect(Object.values(state.seen)).toMatchObject([{ disposition: "rejected" }]);
+    for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
+      const checks = events.filter((e) => e.check);
+      expect(checks.at(-1)).toMatchObject({ check: "fitness", reason: "stale-data" });
+      expect(events.filter((e) => e.gateRun !== undefined && e.outcome)).toMatchObject([
+        {
+          gateRun: checks[0]?.gateRun,
+          outcome: "refuse",
+          reason: "prohibited",
+          resolution: expect.objectContaining({ answer: "prohibited" }),
+        },
+      ]);
+      expect(checks.every((e) => e.gateRun === checks[0]?.gateRun)).toBe(true);
+    }
     expect(f.runtime.admittedStatements()).toEqual([]);
-    expect(f.runtime["inbound"]["credentialBytes"].size).toBe(0);
-    expect(world.settings.continuity).toEqual([]);
-    expect(await f.runtime.receive(wire)).toMatchObject({ disposition: "duplicate" });
+    expect(f.store.load().rootEvidence).toBeUndefined();
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 
@@ -3455,7 +3573,9 @@ describe("inbound trust roots", () => {
       verdict,
       reason: "evidence-missing",
     });
-    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe("refuse");
+    expect(f.events().findLast((e) => e.outcome)?.outcome).toBe(
+      verdict === "fail" ? "refuse" : "ask-more",
+    );
     expect(f.onInvoke).not.toHaveBeenCalled();
   });
 

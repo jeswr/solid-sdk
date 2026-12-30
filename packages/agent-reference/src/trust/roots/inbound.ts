@@ -549,9 +549,12 @@ export class InboundRootResolver {
     return current;
   }
 
-  admission(answers: readonly Answer[]): { failure: Answer } | { continuity: Continuity } {
+  admission(
+    answers: readonly Answer[],
+    admitted = true,
+  ): { failure: Answer } | { continuity: Continuity } {
     const paths = answers.flatMap((answer) => [answer, ...(answer.support ?? [])]);
-    const { failure, continuity } = this.resolver.admission(paths);
+    const { failure, continuity } = this.resolver.admission(paths, admitted);
     if (!failure)
       for (const path of paths) {
         if (proofExpired(this.now(), path))

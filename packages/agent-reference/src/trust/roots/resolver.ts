@@ -604,6 +604,7 @@ export class RootResolver {
   /** Check and collect all the keys against the same settings and instant. */
   admission(
     paths: readonly { question: RootQuestion; result: RootResolution; retained?: RetainedPath }[],
+    admitted = true,
   ) {
     const settings = this.#current();
     const at = this.options.now();
@@ -620,6 +621,8 @@ export class RootResolver {
         paths.filter((p) => !p.retained).map((p) => p.question),
         settings,
         at,
+        // A key that the principal accepted for one message becomes known only with that message.
+        admitted ? [] : paths.flatMap(({ result }) => this.#approvedChanges.get(result) ?? []),
       ),
     };
   }
@@ -629,6 +632,7 @@ export class RootResolver {
     questions: readonly RootQuestion[],
     settings = this.#current(),
     at = this.options.now(),
+    withheld: readonly UnexplainedChange[] = [],
   ): Continuity {
     const keys = questions.flatMap(
       (question) =>
@@ -640,6 +644,7 @@ export class RootResolver {
       settings.continuity,
       keys.filter(
         (key, i) =>
+          !withheld.some((change) => isChange(change, key)) &&
           keys.findIndex(
             (k) => k.identifier === key.identifier && k.role === key.role && k.kid === key.kid,
           ) === i,

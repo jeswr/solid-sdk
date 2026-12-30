@@ -379,6 +379,7 @@ awp:TrustHoldShape a sh:NodeShape;
     sh:targetClass awp:TrustHold;
     sh:name "TrustHold";
     sh:property [ sh:path awp:questionAskedAt; sh:name "createdAt"; sh:maxCount 1; sh:or ( [ sh:datatype xsd:dateTime ] [ sh:datatype xsd:string ] ) ];
+    sh:property [ sh:path awp:trustQuestionAbout; sh:name "about"; sh:maxCount 1; sh:node awp:StoreNamedValuesShape ];
     sh:property [ sh:path awp:trustActorKey; sh:name "verifiedKey"; sh:maxCount 1; sh:node awp:PinnedKeyShape ];
     sh:property [ sh:path awp:digest; sh:name "digest"; sh:maxCount 1; sh:minCount 1; sh:datatype xsd:string ];
     sh:property [ sh:path awp:trustMessage; sh:name "trustMessage"; sh:maxCount 1; sh:minCount 1; sh:node awp:StoreNamedValuesShape ];
