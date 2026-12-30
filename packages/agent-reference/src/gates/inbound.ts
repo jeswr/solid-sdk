@@ -5038,8 +5038,8 @@ export class Admission {
     if (gate.roots) this.lookups = new EvidenceLookups(deps.limits.maxEvidenceItems);
   }
 
-  /** Why the principal's answer about a changed sender no longer counts, asked at the last moment. */
-  senderAnswerEnded?: () => ReasonCode | undefined;
+  /** Why the principal's question or answer about this message ended, asked at the last moment. */
+  questionEnded?: () => ReasonCode | undefined;
 
   get subject(): string {
     return this.about.messageId;
@@ -6934,11 +6934,11 @@ export class Admission {
     return { ok: true };
   }
 
-  /** The principal's answer about the sender must still hold when anything rests on it. */
+  /** A question about this message, and the answer that it rests on, must still hold. */
   private answerEnded() {
-    const reason = this.senderAnswerEnded?.();
+    const reason = this.questionEnded?.();
     if (!reason) return undefined;
-    const detail = "The principal's answer about the sender ended before admission.";
+    const detail = "The principal's question or answer about this message ended first.";
     this.refuse(reason, detail);
     return { ok: false as const, reason, detail };
   }

@@ -944,6 +944,18 @@
   {
     "code": "unsupported-constraint",
     "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d93732df71d421f9b846b967eaee7440db86c3d2d620bcefefab062dbe238fc7-TrustHold-trustQuestionAbout",
+    "message": "http://www.w3.org/ns/shacl#node: inline or unprojected sh:node reference"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
+    "subject": "https://w3id.org/jeswr/awp/shapes/v1#d93732df71d421f9b846b967eaee7440db86c3d2d620bcefefab062dbe238fc7-TrustHold-trustQuestionAbout",
+    "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
+  },
+  {
+    "code": "unsupported-constraint",
+    "severity": "error",
     "subject": "https://w3id.org/jeswr/awp/shapes/v1#8fa0d8c771a93eca78c2afb9b076deacac522a1b7a30859c0a0d5e4dfbdcf6cd-TrustHold-trustActorKey",
     "message": "http://www.w3.org/ns/shacl#node: sh:node requires a projected composite link"
   },

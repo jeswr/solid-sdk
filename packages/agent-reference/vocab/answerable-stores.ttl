@@ -1453,6 +1453,11 @@ awp:questionAskedAt a rdf:Property;
     rdfs:comment "The time at which the principal was asked about a held message.";
     rdfs:domain rdfs:Resource; rdfs:range xsd:dateTime .
 
+awp:trustQuestionAbout a rdf:Property;
+    rdfs:label "Trust question basis";
+    rdfs:comment "The rule and the configuration of the decision that asked the principal about a held message.";
+    rdfs:domain awp:TrustHold; rdfs:range rdfs:Resource .
+
 awp:configurationHoldPrompt a rdf:Property;
     rdfs:label "Held message question";
     rdfs:comment "The question that the principal was asked about the held message.";

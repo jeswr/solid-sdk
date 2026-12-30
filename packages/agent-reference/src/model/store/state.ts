@@ -180,6 +180,7 @@ storeModel("TrustHold", {
   expiresAt: instant("effectiveUntil"),
   verifiedKey: trustActorKey,
   question: text("trustQuestion", true),
+  about: field("open", "trustQuestionAbout", true),
   resolution: field("open", "trustResolution", true),
 });
 storeModel("TrustRefusal", { value: field("boolean", "trustRefused") });
