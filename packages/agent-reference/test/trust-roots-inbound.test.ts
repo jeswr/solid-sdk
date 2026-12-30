@@ -804,7 +804,8 @@ describe("retained issuer answers", () => {
     expect(restarted.admittedStatements()).toMatchObject([{ id: "urn:claim:registration" }]);
     if (status === "current") expect(result).toMatchObject({ admitted: true });
     else {
-      expect(result).toMatchObject({ disposition: "rejected", reason: "evidence-missing" });
+      expect(result).toMatchObject({ disposition: "accepted", reason: "evidence-missing" });
+      expect(result.outbound).toMatchObject([{ kind: "challenge" }]);
       expect(f.onInvoke).toHaveBeenCalledTimes(1);
       if (status === "expired")
         expect(f.events().findLast((e) => e.part === "inbound-gate" && e.outcome)?.outcome).toBe(
@@ -1408,6 +1409,41 @@ describe("trust roots for mandates", () => {
       await f.signed(f.invocation([await f.mandate(), await f.claim()])),
       "sender-key-mismatch",
     );
+  });
+
+  it("asks a representative for a statement, and for the mandate with it", async () => {
+    const world = await TrustWorld.create();
+    world.accept(bankRoot, direct);
+    const f = await representedFixture(world, {
+      actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+    });
+    const claim = await f.claim(world.key("robin"), WEB.robin);
+    expect(await f.runtime.receive(await f.signed(f.invocation([claim])))).toMatchObject({
+      reason: "representation-missing",
+      outbound: [],
+    });
+    const asked = await f.runtime.receive(await f.signed(f.invocation([await f.mandate()], 2)));
+    expect(asked).toMatchObject({ disposition: "accepted", reason: "evidence-missing" });
+    const challenge = asked.outbound[0]?.message;
+    if (challenge?.kind !== "challenge") throw new Error("Expected a challenge");
+    const { id, nonce } = challenge.body.needs;
+    const answer = async (evidence: EvidenceItem[], number: number) => {
+      const msg = f.invocation(evidence, number);
+      return f.signed({
+        ...msg,
+        conversation: challenge.conversation,
+        body: { ...msg.body, challenge: { id, nonce } },
+      } as AnyMessage);
+    };
+    const reopened = await f.make();
+    expect(await reopened.receive(await answer([claim], 3))).toMatchObject({
+      reason: "representation-missing",
+    });
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    expect(await reopened.receive(await answer([claim, await f.mandate()], 4))).toMatchObject({
+      admitted: true,
+    });
+    expect(f.onInvoke).toHaveBeenCalledTimes(1);
   });
 
   it("never treats a public request as a represented one", async () => {
@@ -3182,8 +3218,9 @@ describe("inbound trust roots", () => {
     expect(f.runtime["inbound"]["credentialBytes"].size).toBe(0);
     expect(world.settings.continuity).toEqual([]);
     expect(await f.runtime.receive(wire)).toMatchObject({
-      disposition: "rejected",
+      disposition: "accepted",
       reason: "stale-data",
+      outbound: [{ kind: "challenge" }],
     });
     expect(f.events().findLast((e) => e.part === "inbound-gate" && e.outcome)?.outcome).toBe(
       "ask-more",
@@ -3194,11 +3231,10 @@ describe("inbound trust roots", () => {
     expect(Object.values(state.contextItems).flat()).toContainEqual(
       expect.objectContaining({ kind: "statement", id: "urn:claim:registration" }),
     );
-    expect(state.recordMessages).toEqual({});
-    expect(state.conversations).toEqual({});
-    expect(state.domain["_purpose:" + f.message().conversation]).toBeUndefined();
-    expect(f.runtime["retainedMessageViews"].size).toBe(0);
-    expect(state.knownIdentifiers[f.message().conversation] ?? []).not.toContain(f.message().id);
+    expect(state.recordMessages[f.message().id]).toMatchObject({ credentialsAdmitted: false });
+    expect(state.conversations).toMatchObject({
+      [f.message().conversation]: { phase: "challenged" },
+    });
     expect(f.onInvoke).not.toHaveBeenCalled();
     expect(state.rootEvidence?.credentials).toEqual({ [digestBytes(fit.value)]: fit.value });
     expect(state.rootEvidence?.pendingContinuity).toBeUndefined();
@@ -3349,8 +3385,9 @@ describe("inbound trust roots", () => {
       },
     });
     expect(await restarted.receive(await f.signed(f.message(3)))).toMatchObject({
-      disposition: "rejected",
+      disposition: "accepted",
       reason: "evidence-missing",
+      outbound: [{ kind: "challenge" }],
     });
     expect(f.onInvoke).toHaveBeenCalledTimes(2);
     expect(await restarted.receive(await f.signed(f.message(4, from, [item])))).toMatchObject({
@@ -3685,11 +3722,11 @@ describe("inbound trust roots", () => {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
+      "stop",
+      "resume",
     ] as const;
     const unsupported = [
       "reloadMandate",
-      "stop",
-      "resume",
       "revokeMandate",
       "description",
       "installHandler",

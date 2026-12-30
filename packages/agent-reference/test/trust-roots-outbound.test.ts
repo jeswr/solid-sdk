@@ -11,7 +11,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { mandateOf, permit } from "../src/fixtures/credentials.js";
 import { signCompact } from "../src/mechanisms/jws.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
-import { TYP } from "../src/mechanisms/statements.js";
+import { signPrincipalInstruction, TYP } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { idSource } from "../src/reference/keys.js";
 import type { HandlerContext, HandlerReply } from "../src/runtime/operations.js";
@@ -29,6 +29,7 @@ import {
 } from "../src/standins/trust-roots-world.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { FileStateStore, normaliseState } from "../src/store/state.js";
+import type { OutboundRoots } from "../src/trust/roots/outbound.js";
 import { deferred } from "./helpers/deferred.js";
 import { controlsFixture, operation, principal, required } from "./helpers/runtime-controls.js";
 
@@ -42,6 +43,8 @@ type Followup = {
   conversation?: string;
   challenge?: { id: string; nonce: string };
   input?: object;
+  inReplyTo?: string;
+  expiresAt?: string;
 };
 
 async function fixture(
@@ -90,7 +93,7 @@ async function fixture(
           ...(prose && { contentProfile: { vocabulary: {}, proseReply: { maxBytes: 1024 } } }),
         },
       ],
-      limits: { maxEvidenceItems },
+      limits: { maxEvidenceItems, ...extra.limits },
       now: () => new Date(world.at),
       gates: {
         sink: f.trace.sink("receiver"),
@@ -148,15 +151,16 @@ async function fixture(
     evidence: { role: string; format: string; value: string }[] = [],
     signer = world.key("robinAgent"),
     from: { actor: string; onBehalfOf?: string } = { actor: WEB.robin, onBehalfOf: WEB.robin },
-    { number = 1, conversation, ...body }: Followup = {},
+    { number = 1, conversation, inReplyTo, expiresAt, ...body }: Followup = {},
   ) => ({
     format: "awp-jws-compact/0.1",
     jws: await signCompact(signer, TYP.message, {
       ...f.message(number),
       ...(conversation && { conversation }),
+      ...(inReplyTo && { inReplyTo }),
       from,
       createdAt: START,
-      expiresAt: later(START, 3600),
+      expiresAt: expiresAt ?? later(START, 3600),
       body: { ...f.message(number).body, purpose: PURPOSE, ...body },
       evidence,
     }),
@@ -603,23 +607,310 @@ describe("outbound trust roots", () => {
       expect(f.onInvoke).not.toHaveBeenCalled();
     });
 
-    it("keeps nothing of the exchange when the challenge can't be sent, and asks later", async () => {
+    const instruct = (f: Fixture, action: "stop" | "resume", sequence: number) =>
+      signPrincipalInstruction(f.receiver.ownerKey, {
+        type: "PrincipalInstruction",
+        action,
+        sequence,
+        issuer: principal.party,
+        actor: principal.actor,
+        issuedAt: f.world.at,
+        validUntil: later(f.world.at, 300),
+      });
+    const cut = (agent: Agent, result: Awaited<ReturnType<OutboundRoots["prepare"]>>) =>
+      vi.spyOn(required(agent["outboundRoots"]), "prepare").mockResolvedValue(result);
+
+    it.each([
+      "redelivery",
+      "recovery",
+    ] as const)("owes the challenge until the %s that can send it", async (way) => {
+      const f = await fixture();
+      const agent = await make(f);
+      cut(agent, "lookup-failed");
+      const wire = await f.wire();
+      const first = await agent.receive(wire);
+      expect(first).toMatchObject({
+        disposition: "rejected",
+        reason: "lookup-failed",
+        outbound: [],
+      });
+      const conversation = required(first.conversation);
+      const state = f.store.load();
+      expect(Object.keys(state.conversations)).toEqual([conversation]);
+      expect(state.conversations[conversation]?.phase).toBe("invoked");
+      expect(Object.keys(state.rootEvidence?.senders ?? {})).toEqual([conversation]);
+      expect(Object.values(state.seen)).toMatchObject([
+        { disposition: "accepted", conversation, responses: [] },
+      ]);
+      expect(state.outbox).toEqual({});
+      const rows = f.ledger.entries().map(({ record }) => record);
+      expect(rows.filter(({ type }) => type === "message-in")).toHaveLength(1);
+      expect(rows).toContainEqual(
+        expect.objectContaining({ type: "rejection", reason: "lookup-failed" }),
+      );
+      vi.restoreAllMocks();
+      const reopened = await make(f);
+      if (way === "recovery") expect((await reopened.recover()).outbound).toHaveLength(1);
+      else await asked(f, reopened, wire);
+      expect(reopened.conversation(conversation)?.phase).toBe("challenged");
+      expect((await reopened.recover()).outbound).toHaveLength(1);
+      expect(Object.keys(f.store.load().outbox)).toHaveLength(1);
+      expect(gateRunProblems(f.trace.events())).toEqual([]);
+    });
+
+    it("uses a nonce once, whether or not the next challenge leaves", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      const { conversation, challenge } = await asked(f, agent, await f.wire());
+      const still = await f.wire([], undefined, undefined, { number: 2, conversation, challenge });
+      cut(agent, "lookup-failed");
+      expect(await agent.receive(still)).toMatchObject({ reason: "lookup-failed", outbound: [] });
+      vi.restoreAllMocks();
+      const reopened = await make(f);
+      const item = await statement(f.world, WEB.robin);
+      const answer = (number: number, binding: typeof challenge) =>
+        f.wire([item], undefined, undefined, { number, conversation, challenge: binding });
+      expect((await reopened.receive(await answer(3, challenge))).admitted).toBeFalsy();
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      const second = await asked(f, reopened, still);
+      expect(second.challenge.nonce).not.toBe(challenge.nonce);
+      expect((await reopened.receive(await answer(4, challenge))).admitted).toBeFalsy();
+      f.onInvoke.mockReturnValue({ type: "none" });
+      expect(await reopened.receive(await answer(5, second.challenge))).toMatchObject({
+        admitted: true,
+      });
+      expect(f.onInvoke).toHaveBeenCalledTimes(1);
+    });
+
+    it("ends the exchange when the challenge can never leave", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      cut(agent, "prohibited");
+      const wire = await f.wire();
+      const first = await agent.receive(wire);
+      expect(first).toMatchObject({ disposition: "rejected", reason: "prohibited", outbound: [] });
+      vi.restoreAllMocks();
+      const reopened = await make(f);
+      expect(reopened.conversation(required(first.conversation))).toMatchObject({
+        phase: "refused",
+        closedReason: "prohibited",
+      });
+      expect(await reopened.receive(wire)).toMatchObject({
+        disposition: "duplicate",
+        outbound: [],
+      });
+    });
+
+    it("stops for the principal while the recipient is looked up", async () => {
       const f = await fixture();
       const agent = await make(f);
       const roots = required(agent["outboundRoots"]);
-      vi.spyOn(roots, "prepare").mockResolvedValue("lookup-failed");
-      const wire = await f.wire();
-      expect(await agent.receive(wire)).toMatchObject({
-        disposition: "rejected",
-        reason: "evidence-missing",
-        outbound: [],
+      const prepare = roots.prepare.bind(roots);
+      const reached = deferred();
+      const go = deferred();
+      vi.spyOn(roots, "prepare").mockImplementationOnce(async (...args) => {
+        reached.resolve();
+        await go.promise;
+        return prepare(...args);
       });
-      const state = f.store.load();
-      expect(state).toMatchObject({ conversations: {}, seen: {}, outbox: {} });
-      expect(state.rootEvidence?.senders ?? {}).toEqual({});
-      vi.restoreAllMocks();
-      await asked(f, agent, wire);
-      expect(gateRunProblems(f.trace.events())).toEqual([]);
+      const receiving = agent.receive(await f.wire());
+      await reached.promise;
+      const stopping = agent.stop(await instruct(f, "stop", 1));
+      await vi.waitFor(() => expect(agent["stopped"]).toBe(true));
+      go.resolve();
+      expect((await receiving).outbound).toEqual([]);
+      expect(await stopping).toMatchObject({ disposition: "local" });
+      expect(Object.values(f.store.load().conversations)).toMatchObject([
+        { phase: "refused", closedReason: "stopped-by-principal" },
+      ]);
+      expect(await agent.resume(await instruct(f, "resume", 2))).toMatchObject({
+        disposition: "local",
+      });
+      expect(await agent.recover()).toMatchObject({ outbound: [] });
+      expect(f.store.load().outbox).toEqual({});
+    });
+
+    it("goes on from the save when what follows it fails", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      const set = vi.spyOn(f.world, "set").mockImplementationOnce(() => {
+        throw new Error("the host's store is away");
+      });
+      const wire = await f.wire();
+      await expect(agent.receive(wire)).rejects.toThrow("the host's store is away");
+      set.mockRestore();
+      expect(Object.values(f.store.load().conversations)).toMatchObject([{ phase: "invoked" }]);
+      const { conversation } = await asked(f, agent, wire);
+      expect(agent.conversation(conversation)?.phase).toBe("challenged");
+    });
+
+    it("keeps the key that signed the request, also when it changes during the lookup", async () => {
+      const f = await fixture();
+      const agent = await make(f);
+      const roots = required(agent["outboundRoots"]);
+      const prepare = roots.prepare.bind(roots);
+      vi.spyOn(roots, "prepare").mockImplementationOnce(async (...args) => {
+        await f.world.web.publish(WEB.robin, [
+          { key: f.world.key("robin"), for: "assertionMethod" },
+          { key: f.world.key("new"), for: "authentication" },
+        ]);
+        f.world.at = later(f.world.at, 120);
+        return prepare(...args);
+      });
+      const result = await agent.receive(await f.wire());
+      expect(result.outbound).toEqual([]);
+      expect(f.world.settings.continuity).toMatchObject([
+        { identifier: WEB.robin, kid: f.world.key("robinAgent").kid },
+      ]);
+    });
+
+    it("checks the conversation, and the deadline again at the end", async () => {
+      const f = await fixture();
+      const agent = await f.make({
+        gates: {
+          actionClaims: [{ action: operation.id, claims: [CLAIM] }],
+          conversationCheck: true,
+        },
+      });
+      const { message, conversation, challenge } = await asked(f, agent, await f.wire());
+      const item = await statement(f.world, WEB.robin);
+      const answer = (number: number, body: Followup) =>
+        f.wire([item], undefined, undefined, { number, conversation, challenge, ...body });
+      expect(await agent.receive(await answer(2, { inReplyTo: "urn:msg:none" }))).toMatchObject({
+        disposition: "rejected",
+        reason: "protocol-violation",
+      });
+      const roots = required(agent["inbound"].roots);
+      const admission = roots.admission.bind(roots);
+      vi.spyOn(roots, "admission").mockImplementation((answers) => {
+        f.world.at = later(message.body.needs.expiresAt, 1);
+        return admission(answers);
+      });
+      expect(await agent.receive(await answer(3, {}))).toMatchObject({
+        disposition: "rejected",
+        reason: "expired",
+      });
+      expect(f.onInvoke).not.toHaveBeenCalled();
+      expect(agent.conversation(conversation)).toMatchObject({ phase: "refused" });
+    });
+
+    it("knows the sender until the challenge ends, also when the request itself has expired", async () => {
+      const f = await fixture();
+      const open = () =>
+        f.make({
+          limits: { maxClockSkewMs: 1000 },
+          gates: { actionClaims: [{ action: operation.id, claims: [CLAIM] }] },
+        });
+      const agent = await open();
+      const { conversation, challenge } = await asked(
+        f,
+        agent,
+        await f.wire([], undefined, undefined, { expiresAt: later(START, 60) }),
+      );
+      f.world.at = later(START, 280);
+      await agent.receive(
+        await f.wire([], undefined, undefined, { number: 2, conversation: "urn:conversation:b" }),
+      );
+      const reopened = await open();
+      f.onInvoke.mockReturnValue({ type: "none" });
+      const answer = await f.wire([await statement(f.world, WEB.robin)], undefined, undefined, {
+        number: 3,
+        conversation,
+        challenge,
+      });
+      expect(await reopened.receive(answer)).toMatchObject({ admitted: true });
+    });
+
+    it("makes room by closing the exchanges whose challenge has expired", async () => {
+      const f = await fixture();
+      const limited = (maxOpenConversations: number) =>
+        f.make({
+          limits: { maxOpenConversations },
+          gates: { actionClaims: [{ action: operation.id, claims: [CLAIM] }] },
+        });
+      let agent = await limited(2);
+      const open = async (number: number) =>
+        agent.receive(
+          await f.wire([], undefined, undefined, {
+            number,
+            conversation: `urn:conversation:${number}`,
+          }),
+        );
+      await open(1);
+      f.world.at = later(START, 200);
+      expect(await open(2)).toMatchObject({ disposition: "accepted" });
+      expect(await open(3)).toMatchObject({ reason: "capacity" });
+      f.world.at = later(START, 301);
+      expect(await open(4)).toMatchObject({ disposition: "accepted" });
+      const closed = { phase: "refused", closedReason: "expired" };
+      expect(f.store.load().conversations["urn:conversation:1"]).toMatchObject(closed);
+      f.world.at = later(START, 502);
+      agent = await limited(1);
+      expect(await open(5)).toMatchObject({ reason: "capacity" });
+      expect(f.store.load().conversations["urn:conversation:2"]).toMatchObject(closed);
+      expect(f.store.load().conversations["urn:conversation:4"]).toMatchObject({
+        phase: "challenged",
+      });
+    });
+
+    describe("in a task that holds a statement", () => {
+      const held = async (freeTextApproval?: false) => {
+        const f = await fixture(false, 16, undefined, false, false, true);
+        const gates = { purposes: {}, ...(freeTextApproval === false && { freeTextApproval }) };
+        const before = await f.make({ gates });
+        f.onInvoke.mockReturnValue({ type: "none" });
+        const known = await f.wire([await statement(f.world)], undefined, undefined, {
+          number: 9,
+          conversation: "urn:conversation:known",
+        });
+        expect(await before.receive(known)).toMatchObject({ admitted: true });
+        f.onInvoke.mockClear();
+        const open = () =>
+          f.make({
+            gates: { ...gates, actionClaims: [{ action: operation.id, claims: [CLAIM] }] },
+          });
+        return { f, open, agent: await open() };
+      };
+
+      it("names what is missing in protocol values when its text can't go", async () => {
+        const { f, agent } = await held(false);
+        const { message } = await asked(f, agent, await f.wire());
+        expect(message.body).toEqual({
+          ref: message.inReplyTo,
+          reason: "evidence-missing",
+          needs: { ...message.body.needs, claim: CLAIM },
+        });
+        expect(gateRunProblems(f.trace.events())).toEqual([]);
+      });
+
+      it.each([
+        "approve",
+        "deny",
+        "expire",
+      ] as const)("holds the exchange for the principal's answer: %s", async (way) => {
+        const { f, open, agent } = await held();
+        const wire = await f.wire();
+        const first = await agent.receive(wire);
+        expect(first).toMatchObject({ disposition: "pending-approval", outbound: [] });
+        const conversation = required(first.conversation);
+        const reopened = await open();
+        expect(await reopened.receive(wire)).toMatchObject({
+          disposition: "pending-approval",
+          outbound: [],
+        });
+        expect(reopened.pendingApprovals()).toHaveLength(1);
+        if (way === "expire") {
+          f.world.at = later(START, 301);
+          expect(await reopened.receive(wire)).toMatchObject({ reason: "expired", outbound: [] });
+          expect(reopened.pendingApprovals()).toEqual([]);
+        } else {
+          const result = await f.approve(reopened, way, conversation);
+          expect(result.outbound).toHaveLength(way === "approve" ? 1 : 0);
+        }
+        expect(f.store.load().conversations[conversation]?.phase).toBe(
+          way === "approve" ? "challenged" : "refused",
+        );
+      });
     });
   });
 

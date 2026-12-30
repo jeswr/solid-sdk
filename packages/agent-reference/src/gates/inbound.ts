@@ -422,8 +422,20 @@ interface RootAdmission {
   stage(
     memory: GateMemory,
     credentials: ReadonlySet<string>,
-    askMore: boolean,
+    asks: ClaimQuestion | undefined,
   ): (decide: () => void, continuity: import("../trust/roots/continuity.js").Continuity) => void;
+  /** Why the message can't be admitted any more, asked again just before the save. */
+  overdue?(): { reason: ReasonCode; detail: string } | undefined;
+}
+
+/** What the sender of a request still has to show. */
+export interface ClaimQuestion {
+  readonly reason: ReasonCode;
+  readonly detail: string;
+  readonly claim?: string;
+  readonly incomplete?: string;
+  /** The kinds of statement that are missing, without the gate's words about them. */
+  readonly kinds?: readonly string[];
 }
 
 interface CorroborationCandidate {
@@ -6279,6 +6291,7 @@ export class Admission {
         askMore?: boolean;
         askPrincipal?: boolean;
         claim?: string;
+        kinds?: readonly string[];
         /** A lookup decided nothing, so the peer is told so rather than refused (CORE-E-9). */
         undecided?: true;
         /** What a statement of the claim it asks for left out, in this gate's own fixed words. */
@@ -6676,7 +6689,7 @@ export class Admission {
     const askMore = (
       reason: ReasonCode,
       detail: string,
-      extra?: { claim: string; incomplete?: string },
+      extra?: { claim?: string; incomplete?: string; kinds?: readonly string[] },
     ) => {
       if (
         !challengeTarget(conv, msg) &&
@@ -6686,8 +6699,8 @@ export class Admission {
         return { ok: false as const, reason, detail };
       }
       const decide = () => this.gate.decisionEvent("ask-more", detail, reason);
-      if (transaction && this.admittedClaims.length) {
-        const failure = this.commitRootEvidence(transaction, decide, true);
+      if (transaction) {
+        const failure = this.commitRootEvidence(transaction, decide, { reason, detail, ...extra });
         if (failure) return failure;
         for (const c of this.admittedClaims) this.gate.storeEvent(c);
       } else {
@@ -6732,8 +6745,12 @@ export class Admission {
           reason as ReasonCode,
           detail,
           agreed && other.length === 0
-            ? { claim: claimType, incomplete: this.gate.missingQualifier(r.claim, reason ?? "") }
-            : undefined,
+            ? {
+                claim: claimType,
+                incomplete: this.gate.missingQualifier(r.claim, reason ?? ""),
+                kinds: [claimType],
+              }
+            : { kinds: [claimType, ...other] },
         );
       }
     }
@@ -6786,7 +6803,7 @@ export class Admission {
       );
       if (missing.length) {
         if (!transaction) for (const c of this.admittedClaims) this.gate.storeEvent(c);
-        return askMore(reason, detail);
+        return askMore(reason, detail, { kinds: missing });
       }
     }
     for (const item of this.claims(msg)) {
@@ -6912,7 +6929,7 @@ export class Admission {
     if (transaction) {
       for (const entry of this.peerContent) this.gate.admitPeerContent(entry);
       this.deps.memory.rememberIdentifiers(msg.conversation, msg);
-      const failure = this.commitRootEvidence(transaction, decide, false);
+      const failure = this.commitRootEvidence(transaction, decide);
       if (failure) return failure;
     } else {
       this.outcome = "admit";
@@ -6927,7 +6944,7 @@ export class Admission {
   }
 
   /** One last check for either a complete admission or the statements that passed on their own. */
-  private commitRootEvidence(transaction: RootAdmission, decide: () => void, askMore: boolean) {
+  private commitRootEvidence(transaction: RootAdmission, decide: () => void, asks?: ClaimQuestion) {
     const credentials = new Set(
       [...this.claimCache].flatMap(([value, { claim }]) =>
         claim &&
@@ -6938,8 +6955,8 @@ export class Admission {
           : [],
       ),
     );
-    const commit = transaction.stage(this.deps.memory, credentials, askMore);
-    const paths = askMore
+    const commit = transaction.stage(this.deps.memory, credentials, asks);
+    const paths = asks
       ? this.paths.filter(
           (path) =>
             path === this.paths[0] ||
@@ -6949,9 +6966,9 @@ export class Admission {
             ),
         )
       : this.paths;
-    const admission = this.gate.roots!.admission(askMore ? paths : [...paths, ...this.reliedOn]);
+    const admission = this.gate.roots!.admission(asks ? paths : [...paths, ...this.reliedOn]);
     const expired =
-      !askMore &&
+      !asks &&
       (this.mandateProofs?.current() ??
         (this.savedMandate && proofExpired(this.deps.now(), this.savedMandate)
           ? "representation-expired"
@@ -6960,6 +6977,11 @@ export class Admission {
       const detail = "The mandate changed before admission.";
       this.refuse(expired, detail);
       return { ok: false as const, reason: expired, detail };
+    }
+    const overdue = transaction.overdue?.();
+    if (overdue) {
+      this.refuse(overdue.reason, overdue.detail);
+      return { ok: false as const, ...overdue };
     }
     if ("failure" in admission) {
       const { result } = admission.failure;
@@ -6971,7 +6993,7 @@ export class Admission {
     }
     commit(decide, admission.continuity);
     this.admittedCredentials = credentials;
-    this.outcome = askMore ? "ask-more" : "admit";
+    this.outcome = asks ? "ask-more" : "admit";
     return undefined;
   }
 
