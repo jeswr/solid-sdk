@@ -20,6 +20,7 @@ import { MemoryStateStore } from "../../src/store/state.js";
 import { TraceRecorder } from "../../src/trace/recorder.js";
 import { TrustResolver } from "../../src/trust/resolver.js";
 import { writeMessagePacket } from "../../src/wire/message-packet.js";
+import { fixingChecks } from "../helpers/checks-version.js";
 import { required } from "../helpers/runtime-controls.js";
 
 it.each([
@@ -38,6 +39,7 @@ it.each([
   "lookup-failed",
   "capacity",
   "blocked sender",
+  "conversation check",
 ])("admits a published protocol key only through its pinned identity and source check: %s", async (mode) => {
   const at = "2026-11-13T09:00:00.000Z";
   let now = new Date(at);
@@ -88,6 +90,7 @@ it.each([
     settlement: suite,
     gates: {
       sink: recorder.sink("b"),
+      ...(mode === "conversation check" && { configuration: fixingChecks("0.2") }),
       ...(mode === "blocked sender"
         ? {
             // Only the agent is blocked: the party's own source rule still accepts its statement.
@@ -190,6 +193,17 @@ it.each([
       created: at,
     });
   const wire = await sign(message);
+  if (mode === "conversation check") {
+    // This path does not run that check, so it takes nothing under a list that has it.
+    await expect(runtime.admitSettlementMessage(wire)).rejects.toMatchObject({
+      reason: "unsupported-configuration",
+    });
+    expect(recorder.events().filter(({ kind }) => kind === "decision")).toMatchObject([
+      { outcome: "refuse", reason: "unsupported-configuration" },
+    ]);
+    runtime.close();
+    return;
+  }
   const retries = async (evaluated: AnyMessage, sent: typeof wire) => {
     const verdicts = () =>
       recorder.events().filter(({ kind }) => kind === "check" || kind === "decision");

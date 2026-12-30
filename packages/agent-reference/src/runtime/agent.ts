@@ -687,6 +687,8 @@ interface ConfigurationDecision {
   /** The verified subject of a held message, even if its second lookup fails. */
   readonly held?: ConfigurationHold;
   readonly consume?: () => void;
+  /** Records the signed answer where nothing else does. */
+  readonly recordAnswer?: () => void;
 }
 
 interface ConfigurationIngress {
@@ -2561,6 +2563,18 @@ export class AgentRuntime {
     options: AgentRuntimeOptions,
     recordedMessages?: RecordedMessageRestore,
   ): Promise<AgentRuntime> {
+    // The host can still change its own objects, so what is checked is a copy, and only that is used.
+    options = {
+      ...options,
+      accepted: copyData(options.accepted),
+      ...(options.gates && {
+        gates: {
+          ...options.gates,
+          configuration: copyData(options.gates.configuration),
+          configurations: copyData(options.gates.configurations),
+        },
+      }),
+    };
     // Before anything is opened or taken back.
     checkCombination(options);
     const conformance = [
@@ -4574,6 +4588,13 @@ export class AgentRuntime {
       this.state.seen[settlementReplay.key] = settlementReplay.entry;
     };
     if (!held) evaluation.refused = saveRefusal;
+    // This path does not run the check `conversation`, so it takes no message that needs it.
+    if (hasConversationCheck(this.options.gates, message.configuration)) {
+      const detail = "Settlement messages are unavailable with the check of the conversation.";
+      decision?.consume?.();
+      admission.refuse("unsupported-configuration", detail);
+      throw new RejectError("unsupported-configuration", detail);
+    }
     const senderBlocked = checked.signedBy
       ? this.senderBlock(message, checked.signedBy, this.now())
       : undefined;
@@ -10916,6 +10937,11 @@ export class AgentRuntime {
     const reconsidering =
       ownOffer &&
       (seen?.disposition === "pending-approval" || seen?.disposition === "approval-dropped");
+    if (seen && seen.refusal && msg.kind === "accept" && !seen.responses.length) {
+      this.admission = undefined;
+      this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
+      return this.refuseSecondAcceptance(msg, { refusal: seen.refusal });
+    }
     if (seen && !reconsidering) {
       const entries = seen.responses
         .map((id) => this.state.outbox[id])
@@ -11035,27 +11061,21 @@ export class AgentRuntime {
         if (conversationCheck)
           this.conversationVerdict(reason === "missing-context" ? undefined : { reason, detail });
         admission.refuse(reason, detail);
-        const temporary = !open;
-        if (temporary) this.restoreClosedOffer(msg);
-        try {
-          const answer = await this.emit(
-            msg.conversation,
-            waits ? "indeterminate" : "refuse",
-            { ref: msg.id, reason },
-            { inReplyTo: msg.id, force: true, provisional: !kept },
-          );
-          if (kept) {
-            this.state.seen[msg.id] = {
-              ...replayIdentity,
-              disposition: "rejected",
-              responses: [answer.id],
-            };
-            this.persist();
-          }
-          return this.result("accepted", { reason, outbound: [answer] });
-        } finally {
-          if (temporary) delete this.state.conversations[msg.conversation];
+        if (kept) {
+          // Saved before it is sent, so that a repeat never judges the message anew.
+          const entry = {
+            ...replayIdentity,
+            disposition: "rejected",
+            responses: [],
+            refusal: { reason, detail },
+          };
+          const key = this.replayKeys(msg, true).refused;
+          if (receivedWireDigest) this.seenByWireDigest.set(receivedWireDigest, key);
+          this.state.seen[key] = entry;
+          this.persist();
+          return this.refuseSecondAcceptance(msg, entry);
         }
+        return this.answerSecondAcceptance(msg, waits ? "indeterminate" : "refuse", reason, true);
       }
     }
     const earlierAcceptance = ownOffer && this.retainedMessageViews.get(msg.id);
@@ -11260,6 +11280,7 @@ export class AgentRuntime {
     // An approved retry that arrives before its conversation leaves no replay entry, so the
     // hold and its approval still work once the opening message has been processed.
     if (
+      !conversationFailure &&
       (this.trustRetry || configurationDecision?.approve) &&
       !this.state.conversations[msg.conversation] &&
       !opensConversation(msg)
@@ -11283,7 +11304,12 @@ export class AgentRuntime {
         this.dropQuestions("sender-established", msg.conversation, false, hold.digest);
         delete trustHolds[id];
       }
-    // A message that does not fit leaves no question about its configuration open.
+    // A message that does not fit leaves no question about its configuration open. An answer that
+    // brought it back is recorded and used up; the refusal is its outcome (CORE-C-7).
+    if (conversationFailure) {
+      configurationDecision?.recordAnswer?.();
+      configurationDecision?.consume?.();
+    }
     if (conversationFailure && configurationHolds)
       for (const id of heldAs) {
         if (!configurationHolds[id]) continue;
@@ -21659,6 +21685,7 @@ export class AgentRuntime {
   private async resumeConfigurationHold(
     hold: ConfigurationHold,
     approval: { id: Iri; actionDigest: string; conversation: Iri; decision: "approve" | "deny" },
+    recordAnswer?: () => void,
   ): Promise<StepResult> {
     const previous = hold.intent.parameters.previous;
     if (approval.decision === "deny" && this.heldConfigurationAccept(hold)) {
@@ -21708,7 +21735,7 @@ export class AgentRuntime {
       digest: approval.actionDigest,
       approve: approval.decision === "approve",
       previous: typeof previous === "string" ? previous : undefined,
-      ...(recorded ? { held: hold } : { consume }),
+      ...(recorded ? { held: hold } : { consume, recordAnswer }),
     };
     if (hold.settlement) {
       try {
@@ -21880,7 +21907,23 @@ export class AgentRuntime {
     }
     const { approval: a, held, conv } = check;
     const pending = this.state.pending[a.actionDigest];
-    if (held && !this.keepsRecordByPolicy()) return this.resumeConfigurationHold(held, a);
+    const recordAnswer = () => {
+      const proofDigest = digestOf(jws);
+      this.state.auditApprovalProofs[proofDigest] = jws;
+      this.record({
+        type: "approval",
+        ...this.inConversation(held?.intent.conversation ?? conv?.id),
+        id: a.id,
+        actionDigest: a.actionDigest,
+        decision: a.decision,
+        issuer: a.issuer,
+        proofDigest,
+        at: this.now(),
+        ...this.answers(a.actionDigest, a.decision),
+      });
+    };
+    if (held && !this.keepsRecordByPolicy())
+      return this.resumeConfigurationHold(held, a, recordAnswer);
     if (!held)
       this.state.approvals[a.actionDigest] = {
         id: a.id,
@@ -21891,19 +21934,7 @@ export class AgentRuntime {
         ...(a.payment ? { payment: a.payment } : {}),
         ...(pending?.releaseBinding ? { releaseBinding: copyData(pending.releaseBinding) } : {}),
       };
-    const proofDigest = digestOf(jws);
-    this.state.auditApprovalProofs[proofDigest] = jws;
-    this.record({
-      type: "approval",
-      ...this.inConversation(held?.intent.conversation ?? conv?.id),
-      id: a.id,
-      actionDigest: a.actionDigest,
-      decision: a.decision,
-      issuer: a.issuer,
-      proofDigest,
-      at: this.now(),
-      ...this.answers(a.actionDigest, a.decision),
-    });
+    recordAnswer();
     if (held) return this.resumeConfigurationHold(held, a);
     if (extra.consumeOnly) {
       this.recordApprovalUse(
@@ -22644,7 +22675,9 @@ export class AgentRuntime {
     return this.current?.id === msg.id ? this.current.kid : undefined;
   }
 
-  private current: { id: Iri; kid?: string; directHttpResponse?: object } | undefined;
+  private current:
+    | { id: Iri; kid?: string; directHttpResponse?: object; replay?: string }
+    | undefined;
 
   // ---------------------------------------------------------------- emit
 
@@ -24451,7 +24484,7 @@ export class AgentRuntime {
       }
     };
     // After an approval no message is being received, and the reply names the one it answers.
-    const answered = this.current?.id ?? message.inReplyTo;
+    const answered = this.current?.replay ?? this.current?.id ?? message.inReplyTo;
     const publish = (
       entry: OutboxEntry,
       release: PreparedPublication,
@@ -26193,6 +26226,45 @@ export class AgentRuntime {
       phase: "expired",
       closedReason: "compacted",
     };
+  }
+
+  /** The final refusal of a second acceptance, from its saved reason (CORE-IN-2a). */
+  private refuseSecondAcceptance(
+    msg: Message<"accept">,
+    { refusal }: { readonly refusal: NonNullable<SeenEntry["refusal"]> },
+  ) {
+    if (this.current) this.current.replay = this.replayKeys(msg, true).refused;
+    // The answer names it, now and in each repeat.
+    this.gateMemory.rememberIdentifiers(msg.conversation, [msg.id]);
+    return this.answerSecondAcceptance(msg, "refuse", refusal.reason, false);
+  }
+
+  private async answerSecondAcceptance(
+    msg: Message<"accept">,
+    kind: "refuse" | "indeterminate",
+    reason: ReasonCode,
+    provisional: boolean,
+  ): Promise<StepResult> {
+    const temporary = !this.state.conversations[msg.conversation];
+    if (temporary) this.restoreClosedOffer(msg);
+    try {
+      const answer = await this.emit(
+        msg.conversation,
+        kind,
+        { ref: msg.id, reason },
+        { inReplyTo: msg.id, force: true, provisional },
+      );
+      return this.result("accepted", {
+        messageId: msg.id,
+        kind: msg.kind,
+        conversation: msg.conversation,
+        reason,
+        outbound: [answer],
+      });
+    } finally {
+      if (temporary) delete this.state.conversations[msg.conversation];
+      if (!provisional) this.persist();
+    }
   }
 
   private acceptanceWaiting(msg: Message<"accept">) {

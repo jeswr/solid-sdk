@@ -295,6 +295,15 @@ it.each([
   expect(f.store.load().configurationHolds).toEqual({});
   expect(runtime.pendingApprovals()).toEqual([]);
   expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  // The record has the answer, its use for the question, and what became of the message.
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(rows.filter((row) => row.type === "approval")).toMatchObject([
+    { actionDigest, decision: "approve", issuer: principal.party },
+  ]);
+  expect(rows.filter((row) => row.type === "approval-consumed")).toHaveLength(1);
+  expect(
+    rows.filter((row) => row.type === "gate-decision" && row.messageId === held.id).at(-1),
+  ).toMatchObject({ outcome: "refuse", reason: "unsupported-operation" });
 });
 
 it("applies the established floor to another verified signer before recording replay", async () => {

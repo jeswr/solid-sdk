@@ -7,6 +7,7 @@ import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
 import { CONFIG_ED25519, CONFIG_PUBLIC } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
+import { AgentRuntime } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
 import { Cast, craftSigned, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { fixingChecks } from "./helpers/checks-version.js";
@@ -420,6 +421,29 @@ it("refuses a configuration whose lists don't belong together, however the host 
   ])
     await expect(f.make({ gates })).rejects.toThrow(/reason-codes\/0\.2 and no other version/);
   (await f.make({ gates: { configuration: good } })).close();
+});
+
+it("checks and uses one copy of the configurations that the host passes", async () => {
+  const f = await controlsFixture();
+  const reasons = "https://answerableagents.org/ns/vocab/reason-codes/0.1";
+  const mine = fixingChecks("0.2");
+  const other = fixingChecks("0.2");
+  const { create } = AgentRuntime;
+  const spy = vi.spyOn(AgentRuntime, "create").mockImplementation((options, recorded) => {
+    const making = create.call(AgentRuntime, options, recorded);
+    // The host changes its own objects while the agent is still being made.
+    for (const changed of [mine, other])
+      Object.assign(changed, { vocabularies: [...required(changed.vocabularies), reasons] });
+    return making;
+  });
+  const runtime = await f.make({
+    gates: { configuration: mine, configurations: { [CONFIG_PUBLIC]: other } },
+  });
+  spy.mockRestore();
+  const { configuration, configurations } = required(runtime["options"].gates);
+  for (const used of [configuration, configurations?.[CONFIG_PUBLIC]])
+    expect(used?.vocabularies).toEqual(fixingChecks("0.2").vocabularies);
+  runtime.close();
 });
 
 /** What a receiver does with one message that opens nothing it can use, by check list. */

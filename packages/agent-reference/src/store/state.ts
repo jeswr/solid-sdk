@@ -89,6 +89,11 @@ export interface SeenEntry {
   readonly disposition: string;
   /** Outbound message ids produced for this inbound message (recorded as they are made). */
   readonly responses: readonly Iri[];
+  /** Why it was refused, saved before the answer to it was sent. */
+  readonly refusal?: {
+    readonly reason: import("../core/types.js").ReasonCode;
+    readonly detail: string;
+  };
   readonly conversation?: Iri;
 }
 

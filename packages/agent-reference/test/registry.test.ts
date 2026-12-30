@@ -96,6 +96,15 @@ describe("suite registry", () => {
           vocabularies: [...next.vocabularies, `${vocab}/reason-codes/${other}`],
         }),
       ).toHaveLength(1);
+    // The codes that profiles add are another list, which every published configuration fixes.
+    const reference = `${vocab}/reason-codes/reference/0.1`;
+    expect(r.check({ ...next, vocabularies: [...next.vocabularies, reference] })).toEqual([]);
+    // One version of the core codes under the first list of checks too.
+    const first = [`${vocab}/checks/0.1`, `${vocab}/reason-codes/0.1`, reference];
+    expect(r.check({ ...next, vocabularies: first })).toEqual([]);
+    expect(
+      r.check({ ...next, vocabularies: [...first, `${vocab}/reason-codes/0.2`] }),
+    ).toHaveLength(1);
     // Another vocabulary may have the same last name.
     const audit = "https://example.org/audit/checks/1.0";
     expect(r.check({ ...next, vocabularies: [...next.vocabularies, audit] })).toEqual([]);
