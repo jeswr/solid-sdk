@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
 // AUTHORED-BY Codex GPT-6
@@ -29,6 +30,7 @@ const mock = vi.hoisted(() => {
   const calculation = { dispose: vi.fn() };
   const workbook = {
     getId: () => "book",
+    getScrollStateBySheetId: () => null,
     getActiveCell: vi.fn(() => range as typeof range | null),
     getSheetBySheetId: vi.fn((id: string) => (id === "data" ? sheet : null)),
     save: () => data,
@@ -1366,4 +1368,20 @@ it("goes straight to a new conditional format where a sheet has none to look thr
   await engine.run?.("conditionalFormatting");
   expect(mock.commandService.executeCommand).toHaveBeenLastCalledWith(panel, { value: 2 });
   mock.formats.length = 0;
+});
+
+it("keeps resources from a newer file when the local engine has no matching plug-in", async () => {
+  const engine = await (await loadEngine())({} as HTMLElement, {
+    snapshot: initial(),
+    dark: false,
+    compact: true,
+    readOnly: true,
+  });
+  const resources = [{ name: "FUTURE_PLUGIN", data: '{"display":true}' }];
+  engine.adopt?.({ ...initial(), resources }, '"latest"');
+  const data = mock.api.createWorkbook.mock.calls.at(-1)?.[0];
+  if (!data) throw new Error("Missing workbook");
+  delete data.resources;
+  expect(engine.snapshot().resources).toEqual(resources);
+  engine.dispose();
 });

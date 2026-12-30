@@ -3,6 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.5
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as deviceCopies from "../src/apps/sheets/lib/collaboration/device-copies";
 import type { OpenedWorkbook, WorkbookService } from "../src/apps/sheets/lib/contract";
 import {
   PrivateWorkbookError,
@@ -803,4 +804,41 @@ it("ignores a delayed access check after leaving a reader", async () => {
   slow.resolve({ ...latest, readOnly: false });
   await expect(checking).resolves.toBe(false);
   await expect(state.checkAccess()).resolves.toBe(false);
+});
+
+it("pauses the shared writer as soon as access is known, even while device storage is busy", async () => {
+  const { book, options } = await setup(false);
+  const reader = createWorkbookService({ ...options, podRoot: "https://pod.example/reader/" });
+  context.service = reader;
+  const held = pendingSaves.acquire(reader, { ...book, account: true });
+  held.setOnline(false);
+  held.schedule(() => snapshot("Held here"));
+  vi.spyOn(reader, "openShared").mockResolvedValue({ ...book, account: true, readOnly: true });
+  const send = vi.spyOn(reader, "save");
+  const waiting = Promise.withResolvers<deviceCopies.PrivateVersion[]>();
+  const list = vi.spyOn(deviceCopies, "privateVersions").mockReturnValueOnce(waiting.promise);
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    expect(list).toHaveBeenCalledOnce();
+    expect(held.workbook.readOnly).toBe(true);
+    held.setOnline(true);
+    await held.flush();
+    expect(send).not.toHaveBeenCalled();
+  } finally {
+    await editor.unmount();
+    waiting.resolve([]);
+  }
+  try {
+    const current = held.keptVersion;
+    if (!current) throw new Error("Expected the held version");
+    const other = { ...current, key: "another key" };
+    list.mockResolvedValueOnce([current, other]);
+    const reopened = await mount(h(Editor, { container: book.container }));
+    expect(state.privateVersions).toEqual([current, other]);
+    await act(() => state.copiedVersion(other.key));
+    expect(state.privateVersions).toEqual([current]);
+    await reopened.unmount();
+  } finally {
+    pendingSaves.drop(book.container, reader.webId);
+  }
 });

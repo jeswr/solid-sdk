@@ -69,11 +69,6 @@ export function useWorkbook(container: string) {
           attach(createPendingSaves().acquire(service, opened));
           return;
         }
-        if (!own && webId) {
-          const kept = await privateVersions(webId, container);
-          if (!live) return;
-          setVersions(kept);
-        }
         const pending = pendingSaves.get(container, webId);
         // Pause before rebinding a writer. Resume only through the session which
         // actually obtained the new Write grant, never through an earlier sign-in.
@@ -95,6 +90,13 @@ export function useWorkbook(container: string) {
         if (pending) editable.current = true;
         setStranded(own && pending?.dirty === true && opened.readOnly === true);
         attach(entry);
+        // Device storage may be slow or unavailable. Neither pausing a writer
+        // nor following the shared file can wait for it.
+        if (!own && webId) {
+          const kept = await privateVersions(webId, container);
+          if (!live) return;
+          setVersions(kept);
+        }
       },
       async (failure: unknown) => {
         if (!live) return;

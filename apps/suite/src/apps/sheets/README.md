@@ -234,49 +234,61 @@ guarded save, so both people's changes merge. An editor of someone else's workbo
 - never folds the collaboration log or removes any of it, and never deletes the workbook.
 - cannot manage sharing, and nothing is written to either person's Type Index.
 
-When Write is withdrawn while editing, the grid locks and the unsaved edits stay on screen with
-"Keep my changes as a copy", which writes a new workbook in the person's own storage, and a
-download. The same is offered when the workbook is opened again later and this device still holds
-edits its owner's pod never received (`showUnsentEdits` in `lib/collaboration/device-copies.ts`):
-they are shown in the view-only grid, and this device drops them once they are in a copy.
-If another edit wins the same cell, the copy or Excel download starts with “On this device”. It lists the
-different local words, including formulae as text, by sheet and original cell address.
-The copy must contain those words as well as the current grid before cleanup can proceed.
-An import missing from the saved layout opens as “Recovered sheet 1”, even if its
-cells already reached the log. The log lacks the original tab name. Sign-out keeps
-those cells until a layout accounts for them. Checkpoints record tabs seen in
-the layout separately from the cells in the log. Saving an unrelated cell leaves
-the import recoverable, while deliberately removed tabs stay out of the grid.
-For older checkpoints without `layoutSheets`, the keys in `sheets` count as recorded tabs.
-The saved copy must include the sheets and their cells before the local edits can be cleared.
-A workbook the account can no longer read at all shows an error,
-and its edits stay on the device until it can.
+### When a shared workbook becomes view only
 
-Opening someone else's workbook does not change its file. One made before workbooks had an instance
-id is edited without a log until the first save here gives it one, and the grid then reopens on
-that log. If the first write is refused, the workbook opens view only. A write refused later locks the
-grid, which goes on showing others' cells. What this person had at that moment stays apart from them,
-on the device and for a copy, so somebody else's value in the same cell never replaces an unsent one.
+A reader follows the shared file even if their last save was refused. The existing log watcher
+checks the validator of `workbook.json`. For a new revision, Sheets reads the file, catches up
+with its cell log and shows the saved layout. The reader sees new, moved, renamed and deleted
+tabs, charts, sizes, frozen panes, merged cells, formatting, validation and saved filters.
+Comment text and replies still come from the comments store. Their anchors travel with the
+workbook. The grid keeps the selected sheet by ID while it exists. If it goes away, another
+sheet opens. A fresh grid has its own undo history. Charts and resources from newer versions
+stay in the file even when this editor cannot display them.
 
-"Make a copy" writes a new workbook from any shared one. Anonymous views never acquire a
-writer or consume another account's pending edits. The demo session cannot grant access to
-another person's storage, so its shared workbook stays view-only.
+An explicit lack of Write on either authoritative resource opens the editor view only. A 403
+on a later save locks the grid and stops the writer, including when the device reconnects,
+the tab closes or focus returns. The writer keeps the unsaved snapshot and its original
+validator apart from the revisions arriving for display. A newer read supersedes a slow
+reply. The editor never folds a reader's private cells into the live grid.
 
-An explicit lack of Write in either authoritative resource's `WAC-Allow` header opens
-the editor with “View only”. A save rejected with 403 switches the mounted engine to
-the same mode and stops subsequent autosaves, including reconnection and teardown saves.
-Unknown permission hints allow editing until a save supplies a definitive response.
-Existing local edits remain available to download or copy after write access is lost.
-Reopening view-only preserves their pending queue and unload warning across repeated navigation.
-Reopening after Write is restored unlocks those edits and resumes saves when online.
-A refused list drops cached titles for this account. A refusal from the edit log or the
-check for a replacement workbook stops background writes, including on reconnect. A new
-Write grant resumes the pending queue through the session that obtained that grant.
-“Keep my changes as a copy” waits for the new workbook to save and checks that this
-writer still has the same edits. It clears only the copied instance's updates, in a
-transaction that verifies every one is covered. A later edit, including one from a
-different tab, stays on the device. Browsers with Web Locks coordinate this cleanup
-and sign-out with all open editors of this account's copy.
+- **Keep my changes as a copy** creates a separate workbook in the person's own storage.
+  The copy and Excel download can start with **On this device**. This sheet lists the
+  different unsent values by sheet and original address, with formulae as text. The reader
+  compares the identities of cell entries with the log's confirmed clocks before comparing
+  words. Someone replacing a previously saved cell does not turn its old value into a draft.
+- A tab that never reached the file can appear as **Recovered sheet 1**. A log alone has
+  no tab names. Checkpoints use `layoutSheets` to distinguish unplaced imports from tabs
+  the owner removed. Older checkpoints use the keys in `sheets`. Imports stay recoverable
+  across unrelated saves. A copy must contain the recovered sheets and words before their
+  edits can be cleared.
+- A file can hold changes the cell log cannot express. Sheets keeps the refused version
+  under a separate key for each tab in the account's local workbook registry. A copy of
+  that version keeps its sheets and charts as they were. **View unsaved versions** gives
+  access to those files when there are also unsent cells or the shared file is editable
+  again. A failed upload leaves the version available. If local storage fails, keep a copy
+  or download it before closing the tab.
+- An open chart draft keeps its title and range available to copy. Replies stay attached to
+  their threads across grid changes. A new comment needs a fresh cell selection when the
+  grid it started on has been replaced.
+
+**Check access** asks again with the account already authorised for this workbook. Once Write
+returns, **Keep a copy and edit here** saves the private work before reopening the shared
+file for fresh edits. Opening a shared workbook never gives permission to publish a refused
+edit. Each shared editor feeds its device mirror in one direction, so compaction cannot send
+another tab's edits. Copy cleanup checks the instance, the edits and the saved contents.
+Web Locks coordinate it with open editors and sign-out. A newer edit in another tab stays
+on the device. The owner's own workbook keeps its existing queue and retry behaviour.
+
+Anonymous views follow public revisions without consuming any account's pending edits.
+The demo session cannot grant access to another person's storage. A workbook without an
+instance ID uses its file until the first save gives it an ID and the grid opens on that log.
+A workbook the account can no longer read shows an error on opening. The local copies
+remain available to the same account when it regains access. A refused list drops cached
+titles for this account.
+
+The two-account browser journey in `e2e/live/documents-together.spec.ts` changes sharing on a
+real server. `e2e/sheets/shared-reading.spec.ts` covers two tabs on the same device, and
+`e2e/sheets/states.spec.ts` covers refused edits, imports and recovery across reloads.
 
 At phone widths there is the Menu button, a toolbar that scrolls sideways, a single-line
 formula bar and horizontally scrolling sheet tabs with a fixed add button. The header
@@ -305,9 +317,10 @@ Trash is Drive's private folder. Its contents go with it when emptied.
 
 Autosave serializes all writes, debounces edits for one second, holds edits offline, retries
 on reconnection, and stops on conflicts until a version is chosen. Collaborative edits also
-have a durable IndexedDB mirror scoped to the signed-in WebID and workbook URL. Reopening
-merges that mirror with the pod log and re-sends unconfirmed edits. Snapshot metadata and
-other snapshot-only features retain best-effort teardown saves; the contract has no keepalive option.
+have a durable IndexedDB mirror scoped to the signed-in WebID and workbook URL. Reopening the
+owner's own file merges that mirror with the pod log and re-sends unconfirmed edits. Shared
+files keep those edits separate for recovery as described above. Snapshot metadata and other
+snapshot-only features retain best-effort teardown saves; the contract has no keepalive option.
 
 When another tab opens a replacement, the old mirror keeps the confirmed state needed
 to recover late cell edits. Those edits stay with the original workbook instance.

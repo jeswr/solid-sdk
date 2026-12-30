@@ -1912,3 +1912,13 @@ it("closes a viewer’s selection room when the edit log becomes private", async
     await Promise.all([runtime.destroy(), writer.runtime.destroy()]);
   }
 });
+
+it("reads a newer file on the account's own storage without probing for write access", async () => {
+  const { service, calls } = await harness();
+  const book = await service.create({ title: "Reading", snapshot });
+  calls.length = 0;
+  const latest = await service.latest?.(book.container, true);
+  expect(latest).toMatchObject({ snapshot: book.snapshot, readOnly: true });
+  expect(calls.length).toBeGreaterThan(0);
+  expect(calls.every(({ method }) => ["GET", "HEAD"].includes(method))).toBe(true);
+});

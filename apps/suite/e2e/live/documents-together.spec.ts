@@ -5,6 +5,7 @@
 // drops or the tab is closed, and someone whose access is taken away is told and keeps their words.
 
 import { type Browser, type Locator, type Page, test } from "@playwright/test";
+import { reviewReader } from "../sheets/review-reader";
 import { markKnownGap } from "./known-gaps";
 import {
   expect,
@@ -228,23 +229,6 @@ test.describe("in one spreadsheet", () => {
     expect(grid(page)).toHaveAttribute("data-editable", "true", { timeout: 45_000 });
   const cells = async (page: Page) => (await sheetCsv(page)).split("\r\n");
   const tab = (page: Page, name: string) => grid(page).getByRole("tab", { name, exact: true });
-  const review = async (page: Page, name: string) => {
-    const directory = process.env.SHEETS_REVIEW_DIR;
-    if (!directory) return;
-    const width = page.viewportSize()?.width;
-    for (const colorScheme of ["light", "dark"] as const) {
-      await page.emulateMedia({ colorScheme });
-      await page.waitForFunction(
-        (scheme) => document.documentElement.classList.contains(scheme),
-        colorScheme,
-      );
-      await page.screenshot({
-        path: `${directory}/${width}-${colorScheme}-${name}.png`,
-        animations: "disabled",
-      });
-    }
-    await page.emulateMedia({ colorScheme: "light" });
-  };
   /** Cells are drawn on a canvas, so a row is a distance from the top. */
   const type = async (page: Page, row: number, words: string) => {
     await page
@@ -295,7 +279,7 @@ test.describe("in one spreadsheet", () => {
       await expect.poll(() => cells(theirs), SOON).toContain("For readers");
       expect(await cells(page)).not.toContain("Too late");
       expect(await cells(theirs)).not.toContain("Too late");
-      await review(theirs, "reading");
+      await reviewReader(theirs, "reading");
     });
     await test.step("the reader follows a new sheet by its identity through a rename", async () => {
       await type(page, 3, "Cord");
@@ -327,6 +311,8 @@ test.describe("in one spreadsheet", () => {
       await panel.getByRole("button", { name: "Insert", exact: true }).click();
       const first = theirs.getByRole("img", { name: /^Weekly totals/ });
       await expect(first).toBeVisible(SOON);
+      await sheetMenu(page, "View");
+      await page.getByRole("menuitem", { name: "Show charts", exact: true }).click();
       await panel.getByRole("button", { name: "Edit chart", exact: true }).click();
       await title.fill("Latest harvest");
       await panel.getByLabel("Chart type").selectOption("line");
@@ -334,7 +320,7 @@ test.describe("in one spreadsheet", () => {
       await expect(theirs.getByRole("img", { name: /^Latest harvest/ })).toBeVisible(SOON);
       await expect(first).toHaveCount(0);
       await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
-      await review(theirs, "chart");
+      await reviewReader(theirs, "chart");
       await panel.getByRole("button", { name: "Close charts" }).click();
     });
     await test.step("deleting the active sheet takes the reader to a remaining sheet", async () => {
@@ -358,14 +344,14 @@ test.describe("in one spreadsheet", () => {
       await theirs.getByRole("button", { name: "Check access" }).click();
       await expect(theirs.getByRole("button", { name: "Keep a copy and edit here" })).toBeVisible();
       await expect(grid(theirs)).toHaveAttribute("data-editable", "false");
-      await review(theirs, "editing-again");
+      await reviewReader(theirs, "editing-again");
       const original = theirs.url();
       await theirs.getByRole("button", { name: "Keep my changes as a copy" }).click();
       await expect(theirs).not.toHaveURL(original);
       await editable(theirs);
       await expect(tab(theirs, "On this device")).toBeVisible();
       expect(await cells(theirs)).toEqual(["Sheet,Cell,On this device", "Sheet1,A8,Too late"]);
-      await review(theirs, "copy");
+      await reviewReader(theirs, "copy");
       await theirs.goto(original);
       await editable(theirs);
       expect(await cells(theirs)).toEqual(await cells(page));
