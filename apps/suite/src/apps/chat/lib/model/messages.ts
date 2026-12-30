@@ -72,7 +72,7 @@ export const MAX_SOLIDOS_VERSIONS = 50;
  * `wf:message` (solid-ui never links an edit, so two real messages are never merged). The chain
  * is bounded and stops at a loop.
  */
-function solidOsVersions(graph: DatasetCore, id: string, linked: Set<string>): string[] {
+export function solidOsVersions(graph: DatasetCore, id: string, linked: Set<string>): string[] {
   const versions: string[] = [];
   const maker = readRefs(graph, id, `${NS.FOAF}maker`)[0];
   if (maker === undefined) return versions;

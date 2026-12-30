@@ -33,6 +33,7 @@ import {
   unlistMembers,
 } from "./layout";
 import { aclLink } from "./links";
+import { solidOsResource, solidOsRevision } from "./long-chat";
 import {
   appendMessage,
   editMessage,
@@ -516,6 +517,26 @@ export async function sendMessage(
   }
   const etag = await insertData(fetch, base, url, delta, condition);
   return { url, dataset, etag };
+}
+async function solidOsDocument(fetch: typeof globalThis.fetch, room: string, subject: string) {
+  const url = solidOsResource(room, subject);
+  if (!(await roomLayout(fetch, room))?.solidOs) throw new ChatModelError("read-only");
+  return loadChat(fetch, room, url);
+}
+/** The original, its proof and every other statement on the day stay in place. */
+export async function reviseSolidOsMessage(
+  fetch: typeof globalThis.fetch,
+  room: string,
+  subject: string,
+  actor: string,
+  content: string | null,
+): Promise<ChatDocument> {
+  const document = await solidOsDocument(fetch, room, subject);
+  const delta = solidOsRevision(document.dataset, room, subject, actor, content);
+  const etag = await insertData(fetch, room, document.url, delta, {
+    ifMatch: strongEtag(document.etag),
+  });
+  return { url: document.url, dataset: new Store([...document.dataset, ...delta]), etag };
 }
 /**
  * The one append-only write: PATCH INSERT DATA of `delta` under a strong If-Match.

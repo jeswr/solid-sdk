@@ -1,14 +1,18 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 import { readFileSync } from "node:fs";
+import { DataFactory } from "n3";
 import { expect, it } from "vitest";
 import { ChatClient } from "../src/apps/chat/lib/client";
 import {
+  ChatNode,
   loadChat,
+  MAX_SOLIDOS_VERSIONS,
   NS,
   readDate,
   readRefs,
   readText,
   roomIndex,
+  serializeChat,
   singleRef,
 } from "../src/apps/chat/lib/model";
 import { createDemoPod } from "../src/lib/demo-pod/pod";
@@ -111,4 +115,121 @@ it("creates a missing UTC day and its folders without replacing concurrent work"
   );
   expect(sent.id.startsWith(`${day}#`)).toBe(true);
   expect(readRefs(await graph(day), `${INDEX}#this`, `${NS.WF}message`)).toEqual([sent.id]);
+});
+
+it("adds each edit and deletion after the latest version, preserving proofs, threads and unknown data", async () => {
+  const { client, graph, page, writes } = await setup(
+    '<#Msg1798672589448> <https://example.org/note> "keep".',
+  );
+  await page();
+  await expect(client.edit(ROOM, FIRST, "Preview")).rejects.toMatchObject({ code: "read-only" });
+  await client.join(ROOM);
+  writes.length = 0;
+  const initial = await graph();
+  await client.edit(ROOM, FIRST, "Edited here");
+  const edited = await graph();
+  const revision = singleRef(edited, LAST, `${NS.DCT}isReplacedBy`) as string;
+  expect(revision).toMatch(/^https:.*chat\.ttl#Msg/);
+  expect(readRefs(edited, revision, `${NS.SIOC}has_reply`)).toEqual([`${FIRST}-thread`]);
+  expect(readRefs(edited, `${INDEX}#this`, `${NS.WF}message`)).not.toContain(revision);
+  expect((await page()).find((m) => m.id === FIRST)).toMatchObject({
+    edited: true,
+    content: "Edited here",
+  });
+  for (const quad of initial) expect(edited.has(quad)).toBe(true);
+  await client.remove(ROOM, FIRST);
+  const removed = await graph();
+  const tombstone = singleRef(removed, revision, `${NS.DCT}isReplacedBy`) as string;
+  expect(readText(removed, tombstone, `${NS.SIOC}content`)).toBe("(message deleted)");
+  expect(readDate(removed, tombstone, `${NS.SCHEMA}dateDeleted`)).toBeDefined();
+  expect(readRefs(removed, tombstone, `${NS.SIOC}has_reply`)).toEqual([`${FIRST}-thread`]);
+  for (const quad of edited) expect(removed.has(quad)).toBe(true);
+  expect(writes).toHaveLength(2);
+  expect(writes[1]?.body).toContain("<http://schema.org/dateDeleted>");
+  for (const { method, url, headers, body } of writes) {
+    expect([method, url]).toEqual(["PATCH", DAY]);
+    expect(headers.get("if-match")).toMatch(/^"/);
+    expect(body).not.toContain("proofValue");
+  }
+  expect((await page()).map((m) => [m.id, m.deleted])).toEqual([
+    [FIRST, true],
+    [REPLY, false],
+    [DELETED, true],
+  ]);
+  await expect(client.edit(ROOM, FIRST, "Again")).rejects.toMatchObject({ code: "deleted" });
+  await expect(client.remove(ROOM, DELETED)).rejects.toMatchObject({ code: "deleted" });
+  await expect(client.edit(ROOM, REPLY, "   ")).rejects.toMatchObject({ code: "invalid-input" });
+  expect(writes).toHaveLength(2);
+});
+
+it("checks the current room, target, author and edit chain again before writing", async () => {
+  const { client, put, page, writes } = await setup();
+  await client.join(ROOM);
+  await page();
+  writes.length = 0;
+  const body = fixture("day");
+  const tryEdit = () => client.edit(ROOM, FIRST, "No");
+  for (const replacement of [
+    body.replaceAll("../../../../profile/card#me", "https://bob.example/me"),
+    body.replaceAll("index.ttl#this", "index.ttl#other"),
+    `${body}\n<#Msg1798672589448> <${NS.AS}attributedTo> <https://bob.example/me>.`,
+    `${body}\n<#Msg1798672553096> <${NS.DCT}isReplacedBy> <#missing>.`,
+    `${body}\n<#Msg1798672589448> <${NS.DCT}isReplacedBy> <#Msg1798672553096>.`,
+    body.replaceAll("<http://xmlns.com/foaf/0.1/maker>", "<https://example.org/wasMaker>"),
+  ]) {
+    await put(DAY, replacement);
+    await expect(tryEdit()).rejects.toThrow();
+  }
+  await put(DAY, body);
+  await put(INDEX, "");
+  await expect(tryEdit()).rejects.toMatchObject({ code: "read-only" });
+  const other = `${ROOT}Another/`;
+  await client.join(other);
+  writes.length = 0;
+  await expect(client.remove(other, FIRST)).rejects.toThrow();
+  expect(writes).toHaveLength(0);
+});
+
+it("does not overwrite a concurrent edit when the day changes after the read", async () => {
+  const { client, fetch, graph } = await setup();
+  await client.join(ROOM);
+  const other = new ChatClient(
+    async (input, init) => {
+      if (init?.method === "PATCH") await client.edit(ROOM, FIRST, "First edit");
+      return fetch(input, init);
+    },
+    ROOT,
+    ME,
+  );
+  for (const reader of [client, other]) await reader.messages(ROOM, { days: 1, before: AT });
+  await expect(other.edit(ROOM, FIRST, "Second edit")).rejects.toMatchObject({ status: 412 });
+  expect(
+    readText(
+      await graph(),
+      singleRef(await graph(), LAST, `${NS.DCT}isReplacedBy`) as string,
+      `${NS.SIOC}content`,
+    ),
+  ).toBe("First edit");
+});
+
+it("will not save an edit beyond the last version the reader can show", async () => {
+  const { client, graph, page, put, writes } = await setup(
+    '<#other> <http://www.w3.org/2005/01/wf/flow#message> "bad link".',
+  );
+  const day = await graph();
+  let previous = LAST;
+  for (let i = 1; i < MAX_SOLIDOS_VERSIONS; i++) {
+    const id = `${DAY}#v${i}`;
+    new ChatNode(previous, day, DataFactory).setIri(`${NS.DCT}isReplacedBy`, id);
+    const version = new ChatNode(id, day, DataFactory);
+    version.setIri(`${NS.FOAF}maker`, ME);
+    version.setText(`${NS.SIOC}content`, "Again");
+    previous = id;
+  }
+  await put(DAY, await serializeChat(day));
+  await client.join(ROOM);
+  writes.length = 0;
+  await page();
+  await expect(client.remove(ROOM, FIRST)).rejects.toMatchObject({ code: "too-many" });
+  expect(writes).toEqual([]);
 });

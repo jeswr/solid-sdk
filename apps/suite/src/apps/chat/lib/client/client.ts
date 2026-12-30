@@ -68,6 +68,7 @@ import {
   removeMessage,
   removeRoomMembers as removeModelRoomMembers,
   repairRoomAccess as repairModelRoomAccess,
+  reviseSolidOsMessage,
   roomContainer,
   type StarChange,
   type StarredMessage,
@@ -1283,9 +1284,20 @@ export class ChatClient {
     if (this.known.get(subject)?.author !== this.webId)
       throw new ChatClientError("not-own-message");
   }
+  private async reviseSolidOs(
+    room: string,
+    subject: string,
+    content: string | null,
+  ): Promise<void> {
+    const { fetch } = this.at(room);
+    await this.confirmJoined(room);
+    const { dataset } = await reviseSolidOsMessage(fetch, room, subject, this.webId, content);
+    this.remember(readMessages(dataset, { solidOs: true }));
+  }
   async edit(room: string, subject: string, text: string): Promise<void> {
     this.own(subject);
     this.changed(room);
+    if (subject.includes("/chat.ttl#")) return this.reviseSolidOs(room, subject, text);
     this.remember(
       readMessages(
         (await saveMessageEdit(this.at(room).fetch, room, subject, this.webId, text, new Date()))
@@ -1296,6 +1308,7 @@ export class ChatClient {
   async remove(room: string, subject: string): Promise<void> {
     this.own(subject);
     this.changed(room);
+    if (subject.includes("/chat.ttl#")) return this.reviseSolidOs(room, subject, null);
     this.remember(
       readMessages(
         (await deleteOwnMessage(this.at(room).fetch, room, subject, this.webId, new Date()))
