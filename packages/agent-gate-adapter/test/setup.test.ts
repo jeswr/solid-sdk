@@ -91,16 +91,11 @@ test.each([
       expect(() => create()).toThrow(/record mirror/);
       for (const directory of ["proposals", "admissions", "presented", "answers"])
         expect(existsSync(join(root, directory))).toBe(false);
-      expect(reads).toEqual(["assertHostAgreementSupport", "hasRecordMirror"]);
+      expect(reads).toEqual(["hasRecordMirror"]);
     } else {
       expect(create()).toBeInstanceOf(Adapter);
       // Startup also reconciles the ledger tail with the saved head (recoverRecord).
-      expect(reads).toEqual([
-        "assertHostAgreementSupport",
-        "hasRecordMirror",
-        "recoverRecord",
-        "pendingApprovals",
-      ]);
+      expect(reads).toEqual(["hasRecordMirror", "recoverRecord", "pendingApprovals"]);
     }
     expect(runtime).toHaveProperty("hasRecordMirror", configured);
   } finally {
@@ -158,10 +153,8 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
       directory,
       "pin",
       cardPath,
-      "--party-thumbprint",
-      card.partyKey.kid,
-      "--actor-thumbprint",
-      card.actorKey.kid,
+      `--party-thumbprint=${card.partyKey.kid}`,
+      `--actor-thumbprint=${card.actorKey.kid}`,
     ];
     await expect(adapterCli(args)).rejects.toThrow(/--default-lifetime-days/);
     await expect(adapterCli([...args, "--default-lifetime-days", "0"])).rejects.toThrow(

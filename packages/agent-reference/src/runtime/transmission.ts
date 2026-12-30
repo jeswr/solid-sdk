@@ -106,6 +106,8 @@ export interface TransmissionIo {
   send(outbound: OutboundMessage, lastCheck: () => void): Promise<ProviderSendResult>;
   /** Current binding validation can refuse a new send while permitting recovery by lookup. */
   readonly sendRefusal?: string;
+  /** Why the binding cannot send yet. Nothing is sent, and the message stays due. */
+  readonly notReady?: string;
   /** Look up an earlier request. Without it, an uncertain send stays uncertain. */
   lookup?(): Promise<ProviderLookupResult>;
   /**
@@ -121,6 +123,9 @@ export interface TransmissionIo {
    * then be resolved by an identical resend — re-authorised like a first attempt — instead of
    * a lookup. A refused or failed resend leaves the record unresolved (never "not sent").
    * Direct peer bindings (A2A) only; never for provider mailboxes.
+   * Under version 0.2 of the agreement rules the engine uses this in two cases only: for a send
+   * that a stop of the process cut off, and for an acceptance or its answer that the protocol
+   * repeats, also after an earlier send succeeded.
    */
   readonly idempotentResend?: true;
   /** Per-binding attempt bound (default MAX_TRANSMISSION_ATTEMPTS). */
@@ -186,7 +191,12 @@ export class TransmissionLastCheckError extends Error {
 }
 
 export type TransmitResult =
-  | { readonly status: "waiting"; readonly reason: "pending-agreement"; readonly detail: string }
+  | {
+      /** Nothing was sent, and the message stays with the engine. */
+      readonly status: "waiting";
+      readonly reason: "pending-agreement" | "not-ready";
+      readonly detail: string;
+    }
   | { readonly status: "sent"; readonly providerRef: string; readonly reconciled: boolean }
   | { readonly status: "duplicate"; readonly providerRef?: string }
   | { readonly status: "refused"; readonly reason: TransmissionRefusal; readonly detail: string }
