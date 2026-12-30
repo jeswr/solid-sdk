@@ -284,7 +284,7 @@ test.describe("in one spreadsheet", () => {
       if (process.env.SHEETS_REVIEW_DIR && (await versions.isVisible())) {
         await versions.click();
         await expect(
-          theirs.getByRole("dialog", { name: "Unsaved versions on this device" }),
+          theirs.getByRole("dialog", { name: "Unsaved versions" }),
         ).toBeVisible();
         await reviewReader(theirs, "versions");
         await theirs.keyboard.press("Escape");

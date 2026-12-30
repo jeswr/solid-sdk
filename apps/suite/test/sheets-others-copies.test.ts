@@ -1779,6 +1779,7 @@ it("offers words and unsaved layouts in a single notice that explains which copy
     expect(notice?.textContent).toContain("On this device");
     expect(notice?.textContent).toContain("View unsaved versions");
     await click(labelled("View unsaved versions") as HTMLButtonElement);
+    expect(document.querySelector('[role="dialog"] h2')?.textContent).toBe("Unsaved versions");
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Private layout");
     await click(labelled("Save as a copy") as HTMLButtonElement);
     await act(() => vi.waitFor(() => expect(mocks.push).toHaveBeenCalledOnce()));

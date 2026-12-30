@@ -995,9 +995,9 @@ export function SheetEditor({ container }: { container: string }) {
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Unsaved versions on this device</DialogTitle>
+          <DialogTitle>Unsaved versions</DialogTitle>
           <DialogDescription>
-            Each version keeps the sheets and charts as you left them. Saving a copy leaves the
+            This device keeps the sheets and charts as you left them. Saving a copy leaves the
             shared spreadsheet unchanged.
           </DialogDescription>
         </DialogHeader>
