@@ -211,6 +211,8 @@ export interface CoreRecordEntry {
   /** For a question or an outcome, the run that gave it. Its identifier is unique for its gate.
    * A record gives it for all of them or for none. */
   readonly run?: Run;
+  /** The gate that wrote it, also when it gives no number of its run. */
+  readonly gate?: string;
   /** For a result, that a later one about the same attempt says how the action came out. */
   readonly superseded?: boolean;
   /** A signature submitted after the question had already been answered. */
@@ -475,6 +477,7 @@ function readEntry(entry: LedgerEntry, activities: Activities): CoreRecordEntry 
     noConfiguration: record.configuration === CONFIGURATION_NONE_SELECTED,
     names: kind !== "result" ? names : activity && !neverRan ? [activity] : [],
     ...(run ? { run } : {}),
+    ...(text("gate") ? { gate: text("gate") } : {}),
   };
 }
 
@@ -523,7 +526,7 @@ interface About {
   /** A kept outcome supersedes an earlier hold. */
   hasOutcome?: boolean;
   /** A timeout or withdrawal ended the question most recently put to this subject. */
-  endedWithoutAnswer?: boolean;
+  endedWithoutAnswer?: CoreRecordEntry;
   /** Only a non-go outcome cancels unused permissions from the removed prefix. */
   cancelledPermissions?: boolean;
   /** The hold that waits for a person (CORE-E-14). */
@@ -626,10 +629,10 @@ export function checkCoreRecord(
     else find(clause, problem, detail, entry);
   };
   const carried = carriedActions(record);
-  const keyOf = ({ subject, run }: CoreRecordEntry) => {
+  const keyOf = ({ subject, gate }: CoreRecordEntry) => {
     const own = subjectKey(subject);
     // The join is about sending, so a message that comes in keeps its own subject.
-    if (!own || run?.gate === INBOUND) return own;
+    if (!own || gate === INBOUND) return own;
     return carried.get(own) ?? own;
   };
   const subjects = new Map<string, About>();
@@ -658,6 +661,10 @@ export function checkCoreRecord(
   /** Actions with no decision before them. */
   const strays: CoreRecordEntry[] = [];
 
+  /** The join is for a send: the decision to act, the action and its result. All else, such as a
+   * request, an answer or a stopped try, counts only for exactly its own subject. */
+  const exact = (a: CoreRecordEntry, b: CoreRecordEntry) =>
+    subjectKey(a.subject) !== undefined && subjectKey(a.subject) === subjectKey(b.subject);
   const same = (a: CoreRecordEntry, b: CoreRecordEntry) =>
     keyOf(a) !== undefined && keyOf(a) === keyOf(b);
 
@@ -836,14 +843,15 @@ export function checkCoreRecord(
       else if (missingEarlier) unsure(clause, "Earlier questions were removed", outcome);
     }
     if (hold && !answer && !follows) unanswered(hold);
-    if (closed && follows) about.endedWithoutAnswer = true;
+    if (closed && follows) about.endedWithoutAnswer = hold?.entry;
     about.hasOutcome = true;
     about.hold = result === HOLD ? { entry: outcome } : undefined;
-    if (about.hold) about.endedWithoutAnswer = false;
+    if (about.hold) about.endedWithoutAnswer = undefined;
     if (result === "go") about.released.push({ go: outcome });
     else {
       about.cancelledPermissions = true;
-      for (const release of about.released) release.withdrawn ??= !release.action;
+      for (const release of about.released)
+        if (exact(release.go, outcome)) release.withdrawn ??= !release.action;
     }
   };
 
@@ -937,7 +945,7 @@ export function checkCoreRecord(
       if (entry.id !== undefined) asked.set(entry.id, [...(asked.get(entry.id) ?? []), entry]);
     } else if (kind === "outcome") decide(entry, canLose);
     else if (kind === "request") {
-      if (hold && !hold.request) hold.request = entry;
+      if (hold && !hold.request && exact(hold.entry, entry)) hold.request = entry;
       else {
         const missing = about.hasOutcome ? find : predecessor;
         missing("CORE-R-1", "request-unmatched", nameOf(entry), entry);
@@ -947,11 +955,15 @@ export function checkCoreRecord(
         if (approvals.has(entry.id)) find("CORE-R-1", "approval-used", entry.id, entry);
         approvals.add(entry.id);
       }
-      if (entry.late && about.endedWithoutAnswer && ANSWERS.has(entry.result ?? "")) continue;
-      if (hold?.request && !hold.reply && ANSWERS.has(entry.result ?? "")) {
+      const answers = (asked: CoreRecordEntry | undefined) =>
+        !!asked && exact(asked, entry) && ANSWERS.has(entry.result ?? "");
+      if (entry.late && answers(about.endedWithoutAnswer)) continue;
+      if (hold && !hold.reply && answers(hold.request)) {
         hold.reply = entry;
         about.endedWithoutAnswer =
-          entry.result === "timeout" || (entry.result === "deny" && entry.id === undefined);
+          entry.result === "timeout" || (entry.result === "deny" && entry.id === undefined)
+            ? entry
+            : undefined;
         about.evaluations.clear();
       } else {
         const missing = about.hasOutcome || !ANSWERS.has(entry.result ?? "") ? find : predecessor;
@@ -966,15 +978,10 @@ export function checkCoreRecord(
         missing("CORE-E-4", "decision-missing", nameOf(entry), entry);
       }
     } else if (entry.result === NOT_TAKEN) {
-      // Its exact subject comes before the one that only the join connects.
-      const exact = (other: CoreRecordEntry) =>
-        subjectKey(other.subject) === subjectKey(entry.subject);
-      const open = released.filter((own) => !own.action && !own.notTaken);
-      const { turnedDown } = about;
-      const stopped = turnedDown.findIndex(exact);
-      const free = open.find(({ go }) => exact(go)) ?? (stopped < 0 ? open[0] : undefined);
+      const free = released.find((own) => !own.action && !own.notTaken && exact(own.go, entry));
+      const stopped = about.turnedDown.findIndex((own) => exact(own, entry));
       if (free) free.notTaken = true;
-      else if (turnedDown.length) turnedDown.splice(Math.max(stopped, 0), 1);
+      else if (stopped >= 0) about.turnedDown.splice(stopped, 1);
       else predecessor("CORE-R-1", "result-unmatched", nameOf(entry), entry);
     } else {
       // One that names no whole subject has no other place to be reported.

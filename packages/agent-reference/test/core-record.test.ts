@@ -199,26 +199,78 @@ describe("a message and the action it carries out", () => {
     for (const problem of expected) expect(found).toContain(problem);
   });
 
-  it("keep a try that was not taken with its own subject", () => {
-    const drafts = [
-      ...sent({ carriesOut }),
-      question("again"),
-      decided("stop", ["again"]),
-      ...allowed(M),
-      entry("result", { result: "not taken" }),
-    ];
-    const found = check(drafts).findings.map(({ problem }) => problem);
-    expect(found).toEqual(expect.arrayContaining(["action-missing", "result-missing"]));
+  const inbound = { gate: "inbound-gate", run: { gate: "inbound-gate", id: 1 } };
+  const first = sent({ carriesOut });
+  const at = first.length;
+  const reason = "approval-required";
+  const stop = [question("again", failed), stopped(["again"])];
+  const notTaken = entry("result", { result: "not taken" });
+  it.each<[string, Draft[], string[]]>([
+    [
+      "a no about the message and the hold of the action",
+      [
+        question("again", { result: "not established", reason }),
+        decided("ask-principal", ["again"], { reason }),
+        entry("request"),
+        entry("reply", { id: "approval-2", result: "deny", ...M }),
+        ...stop.map((e) => ({ ...e, id: e.id && "last", names: e.names && ["last"] })),
+      ],
+      [`${at + 4} R-1 reply-unmatched`, `${at + 2} R-1 hold-open`],
+    ],
+    [
+      "a request about the message and the hold of the action",
+      [
+        question("again", { result: "not established", reason }),
+        decided("ask-principal", ["again"], { reason }),
+        entry("request", M),
+      ],
+      [`${at + 3} R-1 request-unmatched`, `${at + 2} R-1 request-missing`],
+    ],
+    [
+      "a late answer about the message and the timeout of the action",
+      [
+        question("again", { result: "not established", reason }),
+        decided("ask-principal", ["again"], { reason }),
+        entry("request"),
+        entry("reply", { result: "timeout" }),
+        denial(),
+        entry("reply", { id: "approval-2", late: true, ...M }),
+      ],
+      [`${at + 6} R-1 reply-unmatched`],
+    ],
+    [
+      "a stopped try and the repeat of the message",
+      [...stop, ...allowed(M), notTaken],
+      [`${at + 4} R-1 action-missing`, `${at + 4} E-4 result-missing`],
+    ],
+    [
+      "a second result of a stopped try and the repeat of the message",
+      [...stop, notTaken, ...allowed(M), notTaken],
+      [
+        `${at + 6} R-1 result-unmatched`,
+        `${at + 5} R-1 action-missing`,
+        `${at + 5} E-4 result-missing`,
+      ],
+    ],
+    [
+      "a question and an outcome of the gate that takes messages in",
+      [question("in", inbound), decided("admit", ["in"], { ...M, ...inbound })],
+      [`${at + 2} C-1d run-shared`, `${at + 2} R-1 question-elsewhere`],
+    ],
+    [
+      "the same without the number of its run",
+      [
+        question("in", { gate: inbound.gate }),
+        decided("admit", ["in"], { ...M, gate: inbound.gate }),
+      ],
+      [`${at + 2} R-1 question-elsewhere`],
+    ],
+  ])("are apart after a send: %s", (_, drafts, expected) => {
+    expect(problems([...first, ...drafts])).toEqual(expect.arrayContaining(expected));
   });
 
-  it("are two subjects for the gate that takes messages in", () => {
-    const run = { gate: "inbound-gate", id: 1 };
-    const found = check([
-      ...sent({ carriesOut }),
-      question("in", { run }),
-      decided("admit", ["in"], { ...M, run }),
-    ]).findings.map(({ problem }) => problem);
-    expect(found).toEqual(expect.arrayContaining(["run-shared", "question-elsewhere"]));
+  it("leave a decision about the message when a try of the action is stopped", () => {
+    expect(problems([...first, ...allowed(M), ...stop, ...taken(M)])).toEqual([]);
   });
 
   it("stay one subject when the same message is sent again", () => {
