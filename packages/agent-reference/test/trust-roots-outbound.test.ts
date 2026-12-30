@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { join } from "path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { digestContent, digestOf } from "../src/core/canonical.js";
 import { gateRunProblems } from "../src/engine/gate-runs.js";
@@ -16,6 +16,7 @@ import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction, TYP } from "../src/mechanisms/statements.js";
 import { CONFIG_ED25519 } from "../src/profile/configurations.js";
 import { idSource } from "../src/reference/keys.js";
+import { RejectError } from "../src/runtime/agent.js";
 import type { HandlerContext, HandlerReply, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { reissue } from "../src/setup.js";
@@ -47,6 +48,10 @@ type Peer = { actor: string; party: string };
 const robin: Peer = { actor: WEB.robin, party: WEB.robin };
 /** The bank itself, whom the register vouches for. */
 const itself: Peer = { actor: WEB.bank, party: WEB.bank };
+
+// What an agent saves is also written and read as the file store does.
+beforeAll(() => vi.stubEnv("AWP_STORE_RDF", "1"));
+afterAll(() => vi.unstubAllEnvs());
 
 async function fixture(
   hold = false,
@@ -99,7 +104,7 @@ async function fixture(
           ...(prose && { contentProfile: { vocabulary: {}, proseReply: { maxBytes: 1024 } } }),
         },
       ],
-      limits: { maxEvidenceItems },
+      limits: { maxEvidenceItems, ...extra.limits },
       now: () => new Date(world.at),
       gates: {
         sink: f.trace.sink("receiver"),
@@ -1472,6 +1477,8 @@ describe("outbound trust roots", () => {
       expect(f.rows("approval-refused")).toMatchObject([{ reason: "invalid-terms" }]);
       expect(f.rows("question-dropped")).toMatchObject([{ reason: "invalid-terms" }]);
       expect(f.known()).not.toContain(f.world.key("new").kid);
+      expect(await f.agent.receive(f.wire)).toMatchObject({ disposition: "duplicate" });
+      expect(f.rows("trust-requested")).toHaveLength(1);
       expect(f.onInvoke).not.toHaveBeenCalled();
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
@@ -1575,6 +1582,81 @@ describe("outbound trust roots", () => {
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
+    it("closes the question when its message is refused with a sender established since", async () => {
+      const f = await held(robin, {}, { inputSchema: z.object({ missing: z.string() }) });
+      const { continuity } = f.world.settings;
+      f.world.set({ continuity: [] });
+      expect(await f.agent.receive(f.wire)).toMatchObject({ reason: "invalid-terms" });
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "invalid-terms" }]);
+      f.world.set({ continuity });
+      expect(await f.agent.receive(f.wire)).toMatchObject({ disposition: "duplicate" });
+      expect(f.store.load().trustHolds).toEqual({});
+    });
+
+    it("records a yes that nothing rested on, in the admission's own write", async () => {
+      const f = await held();
+      f.world.set({ continuity: [] });
+      const saves = vi.spyOn(f.store, "save");
+      let atAdmission: unknown[] = [];
+      f.onInvoke.mockImplementationOnce(() => {
+        atAdmission = f.rows("approval-refused");
+        return { type: "deliver", output: { score: 1 } };
+      });
+      expect(await f.agent.submitTrustDecision(f.id, await f.answer("approve"))).toMatchObject({
+        admitted: true,
+      });
+      expect(atAdmission).toHaveLength(1);
+      expect(f.rows("approval-refused")).toMatchObject([{ reason: "approval-denied" }]);
+      expect(f.rows("approval")).toEqual([]);
+      expect(f.store.load().usedApprovals).toEqual({});
+      expect(saves).toHaveBeenCalled();
+    });
+
+    it("doesn't call a yes refused when the handler rejects after the admission", async () => {
+      const f = await held();
+      f.onInvoke.mockImplementationOnce(() => {
+        throw new RejectError("not-authorised", "The handler refuses this.");
+      });
+      expect((await f.agent.submitTrustDecision(f.id, await f.answer("approve"))).disposition).toBe(
+        "rejected",
+      );
+      expect(f.store.load().usedApprovals).toEqual({ "urn:approval:approve": true });
+      expect(f.rows("approval-refused")).toEqual([]);
+    });
+
+    it("records one refusal for a yes that an outage and then a stop made useless", async () => {
+      const f = await held();
+      f.world.web.outage(WEB.robin, "down");
+      const yes = await f.answer("approve");
+      await f.agent.submitTrustDecision(f.id, yes);
+      f.world.pass(1);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      for (let i = 0; i < 2; i++) await f.agent.submitTrustDecision(f.id, yes);
+      expect(f.rows("approval-refused")).toMatchObject([{ reason: "lookup-failed" }]);
+    });
+
+    it("ends a question whose time was over before the stop as a timeout", async () => {
+      const f = await held();
+      f.world.pass(3601);
+      await f.agent.stop(await instruct(f, "stop", 1));
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "expired" }]);
+      expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
+    });
+
+    it("replaces a question also when there is no room for another", async () => {
+      const f = await held();
+      const agent = await f.make({ limits: { maxOpenConversations: 1 } });
+      const third = f.world.key("other");
+      await f.world.web.publish(WEB.robin, [
+        { key: f.world.key("robin"), for: "assertionMethod" },
+        { key: third, for: "authentication" },
+      ]);
+      expect(await agent.receive(await f.sign([], third))).toMatchObject({
+        disposition: "pending-approval",
+      });
+      expect(Object.values(agent.pendingTrustRequests())).toMatchObject([{ kid: third.kid }]);
+    });
+
     it("leaves the yes unused when the admission can't be saved", async () => {
       const f = await held();
       const save = f.store.save.bind(f.store);
@@ -1647,8 +1729,12 @@ describe("outbound trust roots", () => {
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
-    it("lets a stop that arrives during the lookup win over the yes", async () => {
-      const f = await held();
+    it.each([
+      "nothing else",
+      "more evidence",
+    ])("lets a stop during the lookup win over the yes, with %s to ask for", async (more) => {
+      const claims = more === "more evidence" ? [CLAIM] : [];
+      const f = await held(robin, { actionClaims: [{ action: operation.id, claims }] });
       const yes = await f.answer("approve");
       f.world.pass(1);
       const stop = await instruct(f, "stop", 1);
@@ -1672,6 +1758,7 @@ describe("outbound trust roots", () => {
       });
       expect(await stopped()).toMatchObject({ disposition: "local" });
       expect(f.store.load()).toMatchObject({ trustHolds: {}, usedApprovals: {} });
+      expect(f.rows("question-dropped")).toMatchObject([{ reason: "stopped-by-principal" }]);
       expect(f.known()).not.toContain(f.world.key("new").kid);
       expect(f.onInvoke).not.toHaveBeenCalled();
       expect(gateRunProblems(f.trace.events())).toEqual([]);

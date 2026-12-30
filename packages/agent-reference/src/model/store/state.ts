@@ -168,6 +168,7 @@ storeModel("RootEvidence", {
 const trustActorKey = link("node", "trustActorKey", "PinnedKey", true);
 storeModel("TrustPin", { verifiedKey: trustActorKey });
 storeModel("TrustHold", {
+  createdAt: instant("createdAt", true),
   digest: text("digest"),
   message: field("open", "trustMessage"),
   wire: field("open", "trustWire"),
@@ -187,7 +188,9 @@ storeModel("RememberedConfiguration", {
 });
 storeModel("ConfigurationMemoryEviction", configurationEvictionFields);
 storeModel("ConfigurationHold", {
+  createdAt: instant("createdAt", true),
   intent: field("open", "configurationHoldIntent"),
+  prompt: text("configurationHoldPrompt", true),
   wire: field("open", "configurationHoldWire"),
   binding: text("configurationHoldBinding", true),
   admissionReceipt: text("configurationHoldReceipt", true),

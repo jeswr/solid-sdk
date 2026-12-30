@@ -652,7 +652,11 @@ awp:ConfigurationHoldShape a sh:NodeShape;
     sh:property awp:ConfigurationHoldIntentShape, awp:ConfigurationHoldWireShape,
         awp:ConfigurationHoldBindingShape, awp:ConfigurationHoldReceiptShape,
         awp:ConfigurationHoldMessageShape, awp:ConfigurationDecisionExpiryShape,
-        awp:ConfigurationHoldSettlementShape, awp:ConfigurationHoldReplayShape .
+        awp:ConfigurationHoldSettlementShape, awp:ConfigurationHoldReplayShape,
+        awp:ConfigurationHoldPromptShape .
+
+awp:ConfigurationHoldPromptShape a sh:PropertyShape;
+    sh:path awp:configurationHoldPrompt; sh:name "prompt"; sh:maxCount 1; sh:datatype xsd:string .
 
 awp:ConfigurationHoldReplayShape a sh:PropertyShape;
     sh:path awp:configurationHoldReplay; sh:name "settlementReplay"; sh:maxCount 1;
