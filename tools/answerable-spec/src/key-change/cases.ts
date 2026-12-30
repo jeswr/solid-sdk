@@ -3,6 +3,7 @@ import {
   DatasetWrapper,
   LiteralAs,
   LiteralFrom,
+  OptionalFrom,
   RequiredFrom,
   SetFrom,
   TermAs,
@@ -21,6 +22,9 @@ class Node extends TermWrapper {
   }
   protected time(property: string) {
     return RequiredFrom.subjectPredicate(this, ANS + property, LiteralAs.date).getTime();
+  }
+  protected optionalTime(property: string) {
+    return OptionalFrom.subjectPredicate(this, ANS + property, LiteralAs.date)?.getTime();
   }
   protected flag(property: string) {
     return RequiredFrom.subjectPredicate(this, ANS + property, LiteralAs.boolean);
@@ -53,6 +57,10 @@ class KeyView extends Node {
   get blocked() {
     return this.texts("blocksKey");
   }
+  /** From when on the source says something else, where the case has that. */
+  get replaced() {
+    return this.optionalTime("replacedAt");
+  }
 }
 
 class Mandate extends Node {
@@ -70,9 +78,6 @@ class Mandate extends Node {
 class Status extends Node {
   get withdrawn() {
     return this.flag("isWithdrawn");
-  }
-  get stopped() {
-    return this.texts("stopsKey");
   }
 }
 
@@ -101,6 +106,18 @@ export class KeyCase extends Node {
   get decided() {
     return this.time("decidedAt");
   }
+  get resumed() {
+    return this.optionalTime("resumedAt");
+  }
+  get asked() {
+    return this.time("keysAskedAt");
+  }
+  get usableUntil() {
+    return this.time("keysUsableUntil");
+  }
+  get statusMade() {
+    return this.time("statusMadeAt");
+  }
   get mandate() {
     return RequiredFrom.subjectPredicate(this, `${ANS}showsMandate`, TermAs.instance(Mandate));
   }
@@ -111,7 +128,7 @@ export class KeyCase extends Node {
     return RequiredFrom.subjectPredicate(this, `${ANS}underStatus`, TermAs.instance(Status));
   }
   get theorem() {
-    return this.text("shownBy");
+    return this.text("relatedTheorem");
   }
   /** What the graph states, without the address before the code. */
   stated(rule: Rule) {
@@ -141,6 +158,24 @@ export class KeyChange extends DatasetWrapper {
 export type Rule = "published" | "proposed";
 export const ACCEPTED = "authority-valid";
 
+/**
+ * What keeps the evidence of a case from being used for its decision. Every case is an action with
+ * lasting effect, so its status answer is made after the receipt, or after the message was resumed.
+ */
+export function evidenceFaults(c: KeyCase): string[] {
+  const since = c.resumed ?? c.received;
+  const replaced = c.view.replaced;
+  return [
+    !(c.sent <= c.received && c.received <= since && since <= c.decided) &&
+      "its times are not in order",
+    !(c.asked <= c.decided && c.decided < c.usableUntil) &&
+      "its answer about keys may not be used when it is decided",
+    replaced !== undefined && c.asked >= replaced && "its answer about keys was replaced before",
+    !(since <= c.statusMade && c.statusMade <= c.decided) &&
+      "its status answer is not one made for this decision",
+  ].filter((fault) => fault !== false);
+}
+
 /** The reason of the first check that fails, or `authority-valid`. */
 export function judge(c: KeyCase, rule: Rule): string {
   const { view, mandate, status } = c;
@@ -155,7 +190,6 @@ export function judge(c: KeyCase, rule: Rule): string {
   if (rule === "published" && mandate.key !== c.key) return "representation-invalid";
   if (!mandate.covers(c.decided)) return "representation-expired";
   if (status.withdrawn) return "mandate-withdrawn";
-  if (rule === "proposed" && status.stopped.has(c.key)) return "mandate-withdrawn";
   return ACCEPTED;
 }
 
