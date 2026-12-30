@@ -46,6 +46,7 @@ const message = (
   peer: "agent:peer",
   body,
   at: minute(1),
+  ...(kind === "propose" && { proposes: "terms" as const }),
   ...extra,
 });
 const sent = (kind: string, id: string, body?: MessageEvent["body"], extra?: Extra) =>
@@ -70,15 +71,19 @@ const needs = (more: object = {}) => ({
 });
 const ask = (ref: string, more?: object) => ({ ref, reason: "x", needs: needs(more) });
 const answer = { id: "needs:1", nonce: "nonce:1" };
+/** The gate asked for a stronger approval of the mandate. */
+const STRONGER = { challengeFor: "mandate-approval" } as const;
+const ACKNOWLEDGES = { acknowledges: { agreement: "agreement:1", acceptance: "a1" } };
 
 /** This side is the offeree: it holds an offer of the peer that stands until minute 5. */
 const offered = [received("propose", "o1", OFFER, { standsUntil: minute(5) })];
 const accepted = [...offered, sent("accept", "a1", ACCEPT)];
-const acknowledged = [...accepted, received("receipt", "r1", { ref: "a1", outcome: "completed" })];
+const acknowledged = [...accepted, received("receipt", "r1", { ref: "a1" }, ACKNOWLEDGES)];
 /** This side is the offeror, and admitted the acceptance. */
 const admitted = [sent("propose", "o1", OFFER), received("accept", "a1", ACCEPT)];
 const asked = [sent("invoke", "i1", PLAIN)];
 const delivered = [...asked, received("deliver", "d1", { ref: "i1" }, { inReplyTo: "i1" })];
+const FOR_I1 = { ref: "i1", basis: { kind: "invocation", invocation: "i1" } };
 const owing = { deliveryBy: "acceptor" } as const;
 
 interface Example {
@@ -129,6 +134,16 @@ const EXAMPLES: readonly Example[] = [
     what: "a counter-offer that skips a round",
     history: offered,
     event: sent("propose", "o2", { ...COUNTER, round: 3 }),
+  },
+  {
+    what: "a proposal of a configuration",
+    history: [],
+    event: sent("propose", "o1", OFFER, { proposes: "configuration" }),
+  },
+  {
+    what: "a proposal of a configuration that counters an offer",
+    history: offered,
+    event: sent("propose", "o2", COUNTER, { proposes: "configuration" }),
   },
   // Offer and acceptance.
   {
@@ -384,7 +399,7 @@ const EXAMPLES: readonly Example[] = [
       ],
     ] as const
   ).flatMap(([where, history, body, gives]): Example[] => {
-    const challenged = [...history, received("challenge", "c1", ask("i1"))];
+    const challenged = [...history, received("challenge", "c1", ask("i1"), STRONGER)];
     const retry = (id: string, more: object, extra?: Extra) =>
       sent("invoke", id, { ...body, challenge: answer, ...more }, extra);
     return [
@@ -406,11 +421,26 @@ const EXAMPLES: readonly Example[] = [
       },
       {
         what: `a corrected request after a challenge for a claim, ${where}`,
-        history: [
-          ...history,
-          received("challenge", "c1", { ref: "i1", needs: { ...answer, claim: "income" } }),
-        ],
+        history: [...history, received("challenge", "c1", ask("i1"), { challengeFor: "claim" })],
         event: retry("i2", { input: { amount: 2 } }),
+        gives,
+      },
+      {
+        what: `another request after a challenge that nobody classified, ${where}`,
+        history: [...history, received("challenge", "c1", ask("i1"))],
+        event: retry("i2", { input: { amount: 2 } }),
+        gives,
+      },
+      {
+        what: `a retry that names other needs with the same nonce, ${where}`,
+        history: challenged,
+        event: retry("i2", { challenge: { ...answer, id: "needs:2" } }),
+      },
+      {
+        what: `a retry with the nonce alone, where the recorded convention does not count, ${where}`,
+        setting: { requireNeedsId: false },
+        history: challenged,
+        event: retry("i2", { challenge: { nonce: "nonce:1" } }),
         gives,
       },
       {
@@ -430,6 +460,16 @@ const EXAMPLES: readonly Example[] = [
       },
     ];
   }),
+  {
+    what: "a retry under the identifier of a request that this side did not admit",
+    history: [
+      sent("challenge", "c1", ask("i1"), {
+        ...STRONGER,
+        unadmitted: { id: "i1", kind: "invoke", body: PLAIN },
+      }),
+    ],
+    event: received("invoke", "i1", { ...PLAIN, challenge: answer }),
+  },
   {
     what: "a retry under the agreement before the acknowledgement",
     history: [...accepted, sent("invoke", "i1", UNDER), received("challenge", "c1", ask("i1"))],
@@ -476,13 +516,54 @@ const EXAMPLES: readonly Example[] = [
   {
     what: "prose that names the request in its header",
     history: asked,
-    event: received("deliver", "d1", { ref: "i1" }, { prose: true, inReplyTo: "i1" }),
+    event: received("deliver", "d1", FOR_I1, { prose: true, inReplyTo: "i1" }),
     gives: "deliver",
+  },
+  {
+    what: "prose whose body names another request as its basis",
+    history: asked,
+    event: received(
+      "deliver",
+      "d1",
+      { ref: "i1", basis: { kind: "invocation", invocation: "i0" } },
+      { prose: true, inReplyTo: "i1" },
+    ),
+  },
+  {
+    what: "prose under an agreement",
+    history: [...admitted, sent("invoke", "i1", UNDER)],
+    event: received(
+      "deliver",
+      "d1",
+      { ref: "i1", basis: AGREED },
+      { prose: true, inReplyTo: "i1" },
+    ),
+    gives: "deliver-under-agreement",
+  },
+  {
+    what: "prose whose body names another agreement as its basis",
+    history: [...admitted, sent("invoke", "i1", UNDER)],
+    event: received(
+      "deliver",
+      "d1",
+      { ref: "i1", basis: { ...AGREED, agreement: "agreement:2" } },
+      { prose: true, inReplyTo: "i1" },
+    ),
+  },
+  {
+    what: "a replacement in prose whose body names another request as its basis",
+    history: [...delivered, sent("challenge", "c1", ask("d1"))],
+    event: received(
+      "deliver",
+      "d2",
+      { ref: "i1", basis: { kind: "invocation", invocation: "i0" } },
+      { prose: true, inReplyTo: "c1" },
+    ),
   },
   {
     what: "prose that names another message in its header",
     history: asked,
-    event: received("deliver", "d1", { ref: "i1" }, { prose: true, inReplyTo: "i0" }),
+    event: received("deliver", "d1", FOR_I1, { prose: true, inReplyTo: "i0" }),
   },
   {
     what: "a challenge of a delivery",
@@ -512,13 +593,13 @@ const EXAMPLES: readonly Example[] = [
   {
     what: "a replacement in prose that names the challenge",
     history: [...delivered, sent("challenge", "c1", ask("d1"))],
-    event: received("deliver", "d2", { ref: "i1" }, { prose: true, inReplyTo: "c1" }),
+    event: received("deliver", "d2", FOR_I1, { prose: true, inReplyTo: "c1" }),
     gives: "deliver",
   },
   {
     what: "a replacement in prose that names the request",
     history: [...delivered, sent("challenge", "c1", ask("d1"))],
-    event: received("deliver", "d2", { ref: "i1" }, { prose: true, inReplyTo: "i1" }),
+    event: received("deliver", "d2", FOR_I1, { prose: true, inReplyTo: "i1" }),
   },
   {
     what: "a delivery that the agreement asks for, before the acknowledgement",
@@ -537,7 +618,12 @@ const EXAMPLES: readonly Example[] = [
   {
     what: "prose under an agreement that names another message in its header",
     history: [...admitted, sent("invoke", "i1", UNDER)],
-    event: received("deliver", "d1", { ref: "i1" }, { prose: true, inReplyTo: "i0" }),
+    event: received(
+      "deliver",
+      "d1",
+      { ref: "i1", basis: AGREED },
+      { prose: true, inReplyTo: "i0" },
+    ),
   },
   {
     what: "a delivery of what is void after a crossing withdrawal",
@@ -549,16 +635,29 @@ const EXAMPLES: readonly Example[] = [
   {
     what: "the acknowledgement of the acceptance",
     history: accepted,
-    event: received("receipt", "r1", { ref: "a1", outcome: "completed" }),
+    event: received("receipt", "r1", { ref: "a1" }, ACKNOWLEDGES),
     gives: "receipt-acknowledges-acceptance",
     state: "agreed",
   },
   {
-    what: "the acknowledgement that names the agreement and answers the acceptance",
+    what: "a report about the agreement that points back to the acceptance",
     history: accepted,
     event: received("receipt", "r1", { ref: "agreement:1" }, { inReplyTo: "a1" }),
-    gives: "receipt-acknowledges-acceptance",
+    gives: "receipt",
+    state: "acceptance-sent",
   },
+  ...[
+    { agreement: "agreement:2", acceptance: "a1" },
+    { agreement: "agreement:1", acceptance: "a2" },
+  ].map(
+    (acknowledges): Example => ({
+      what: `the acknowledgement of ${acknowledges.acceptance} for ${acknowledges.agreement}`,
+      history: accepted,
+      event: received("receipt", "r1", { ref: "a1" }, { acknowledges }),
+      gives: "receipt",
+      state: "acceptance-sent",
+    }),
+  ),
   {
     what: "a receipt about something else, which acknowledges nothing",
     history: [...accepted, sent("invoke", "i1", UNDER)],
@@ -693,14 +792,23 @@ describe("the conversation in RDF", () => {
     expect(voided.acceptance).toBeUndefined();
     const known = memoryOf({
       history: accepted,
-      event: received("receipt", "r1", { ref: "a1", outcome: "completed" }),
+      event: received("receipt", "r1", { ref: "a1" }, ACKNOWLEDGES),
     });
     expect(known.agreement).toMatchObject({ id: "agreement:1" });
     expect(known.receipts).toHaveLength(1);
     const reopened = memoryOf({ history: delivered, event: sent("challenge", "c1", ask("d1")) });
-    expect(reopened.requests).toMatchObject([
-      { id: "i1", delivery: "d1", reopenedBy: { challenge: "c1", expiresAt: minute(9) } },
-    ]);
+    expect(reopened.requests).toMatchObject([{ id: "i1", delivery: "d1", reopenedBy: "c1" }]);
+  });
+
+  it("judges a deadline only where the time of the event is known", () => {
+    const { at: _late, ...unknown } = sent("accept", "a1", ACCEPT, { at: minute(6) });
+    const late = {
+      what: "",
+      history: offered,
+      event: sent("accept", "a1", ACCEPT, { at: minute(6) }),
+    };
+    expect(follow(model, late).result.ok).toBe(false);
+    expect(follow(model, { ...late, event: unknown }).result.ok).toBe(true);
   });
 
   it("refuses to load a guard that no code decides", () => {
@@ -821,11 +929,16 @@ function nextMessage(random: Random, memory: Memory, turn: number): MessageEvent
       if ((memory.offer || agreement) && target && target.basis.kind !== "agreement")
         return undefined;
       const needs = { id: `needs:${turn}`, nonce: `nonce:${turn}`, expiresAt: minute(900) };
-      const more = random.chance(0.6) ? { claim: "income" } : { approval: "face check" };
+      const claim = random.chance(0.6);
+      const more = claim ? { claim: "income" } : { approval: "face check" };
       return of(
         "challenge",
         { ref, reason: "x", needs: { ...needs, ...more } },
-        { inReplyTo: ref, ...(unadmitted && { unadmitted }) },
+        {
+          inReplyTo: ref,
+          challengeFor: claim ? "claim" : "mandate-approval",
+          ...(unadmitted && { unadmitted }),
+        },
       );
     }
     case "deliver": {
@@ -839,8 +952,9 @@ function nextMessage(random: Random, memory: Memory, turn: number): MessageEvent
         basis: answered ?? { kind: "invocation", invocation: open?.id },
       });
     }
-    default:
+    default: {
       if (!agreement) return undefined;
+      const { acceptance } = memory;
       return of(
         "receipt",
         {
@@ -849,8 +963,14 @@ function nextMessage(random: Random, memory: Memory, turn: number): MessageEvent
           outcome: random.pick(["completed", "completed", "not-executed", "uncertain"]),
           final: random.chance(0.3),
         },
-        { ...(random.chance(0.3) && { inReplyTo: memory.acceptance?.message }) },
+        acceptance && random.chance(0.3)
+          ? {
+              inReplyTo: acceptance.message,
+              acknowledges: { agreement: acceptance.id, acceptance: acceptance.message },
+            }
+          : {},
       );
+    }
   }
 }
 
@@ -880,6 +1000,7 @@ function engineEvent(
   event: MessageEvent,
   setting: Setting,
 ) {
+  const at = event.at ?? minute(0);
   const asMessage = (one: { kind: string; id: string; body: object }) =>
     ({
       ...one,
@@ -887,7 +1008,7 @@ function engineEvent(
       configuration: CONFIGURATION,
     }) as unknown as AnyMessage;
   const beside = {
-    agreementByDigest: setting.agreementByDigest,
+    agreementByDigest: !setting.agreementById,
     ...(setting.deliveryBy && { agreementDelivery: setting.deliveryBy }),
   };
   const candidate = event.unadmitted && asMessage(event.unadmitted);
@@ -895,7 +1016,7 @@ function engineEvent(
   if (candidate && event.kind === "challenge") {
     const after = engineStep(
       engine,
-      { type: "message", direction: "in", message: candidate, at: event.at, ...beside },
+      { type: "message", direction: "in", message: candidate, at, ...beside },
       LIMITS,
     );
     if (after.ok || candidate.kind === "invoke")
@@ -905,8 +1026,8 @@ function engineEvent(
   return {
     type: "message",
     direction: event.direction === "sent" ? "out" : "in",
-    message: { ...asMessage(event), inReplyTo: event.inReplyTo, createdAt: event.at },
-    at: event.at,
+    message: { ...asMessage(event), inReplyTo: event.inReplyTo, createdAt: at },
+    at,
     ...beside,
     ...(event.unadmitted && { refusedInbound: event.unadmitted.id }),
     ...(target && { challengedRequest: { ...target, expected: challengeState(engine) } }),
@@ -914,17 +1035,41 @@ function engineEvent(
   } as unknown as ConversationEvent;
 }
 
+/** Where the phase of the engine holds more than that of the model, and the comparison stops. */
+function stops(
+  engine: ConversationState,
+  before: Memory,
+  transition: string,
+  event: MessageEvent,
+): string | undefined {
+  if (event.kind === "receipt" && ["uncertain", "completed", "failed"].includes(engine.phase))
+    return `a receipt gives the engine the outcome ${engine.phase}`;
+  if (transition === "deliver" && before.state === "invoked" && engine.phase === "completed")
+    return "a standalone delivery completes the work in the engine";
+  if (
+    transition === "challenge-request-under-agreement" &&
+    ["agreed", "acceptance-sent"].includes(before.state) &&
+    engine.phase === "challenged"
+  )
+    return "a challenge under an agreement";
+  return undefined;
+}
+
 /**
- * One random conversation in the engine and in the model. A message that the engine does not
- * admit is no event. The comparison ends where the engine's phase holds more than the model's:
- * an outcome, or a challenge under an agreement.
+ * One random conversation. Messages that the core of the engine takes are given to the model, and
+ * selected fields are compared. What the engine refuses is no event. The other direction is not
+ * compared.
  */
-function compare(seed: number, used: Set<string>): string | undefined {
+function compare(
+  seed: number,
+  used: Set<string>,
+  stopped: Map<string, number>,
+): string | undefined {
   const random = generator(seed);
   const deliveryBy = random.pick(["offeror", "acceptor", undefined] as const);
   const setting: Setting = {
     ...SETTING,
-    agreementByDigest: random.chance(0.3),
+    agreementById: random.chance(0.7),
     ...(deliveryBy && { deliveryBy }),
   };
   let memory = openConversation("conversation:1");
@@ -947,14 +1092,16 @@ function compare(seed: number, used: Set<string>): string | undefined {
     const where = `${seed}/${turn} ${event.direction} ${event.kind} in ${memory.state}`;
     if (!mine.ok) return `${where}: ${mine.matching} ${mine.broken}`;
     used.add(`${mine.transition} from ${memory.state}`);
-    memory = mine.memory;
     engine = theirs.state;
-    const deep =
-      model.states.has(engine.phase) &&
-      !(engine.phase === "challenged" && memory.state !== "challenged");
+    const stop = stops(engine, memory, mine.transition, event);
+    memory = mine.memory;
+    const deep = !stop;
     if (inModel(memory, deep) !== inEngine(engine, deep))
       return `${where}: ${inModel(memory, deep)}, engine ${inEngine(engine, deep)}`;
-    if (!deep) return undefined;
+    if (stop) {
+      stopped.set(stop, (stopped.get(stop) ?? 0) + 1);
+      return undefined;
+    }
   }
   return undefined;
 }
@@ -962,7 +1109,16 @@ function compare(seed: number, used: Set<string>): string | undefined {
 describe("the conversation and the reference engine", () => {
   it("agree on each message that the engine admits", () => {
     const used = new Set<string>();
-    for (let seed = 1; seed <= 20_000; seed++) expect(compare(seed, used)).toBeUndefined();
+    const stopped = new Map<string, number>();
+    for (let seed = 1; seed <= 20_000; seed++) expect(compare(seed, used, stopped)).toBeUndefined();
+    // Each reason to stop occurs, and there is no other.
+    expect([...stopped.keys()].sort()).toEqual([
+      "a challenge under an agreement",
+      "a receipt gives the engine the outcome completed",
+      "a receipt gives the engine the outcome failed",
+      "a receipt gives the engine the outcome uncertain",
+      "a standalone delivery completes the work in the engine",
+    ]);
     const reached = [...used];
     for (const example of EXAMPLES)
       if (example.gives) used.add(`${example.gives} from ${follow(model, example).memory.state}`);

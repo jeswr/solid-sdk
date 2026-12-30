@@ -5,7 +5,14 @@ import { openContext } from "../src/context.ts";
 import { loadConversation } from "../src/flows/conversation.ts";
 import { checkOrder, compareWithTrace } from "../src/flows/flow.ts";
 import { checkFields, checkParts, checkRecorded, checkSources } from "../src/flows/messages.ts";
-import { readTraces, replayTrace, type Trace, type TraceEvent } from "../src/flows/traces.ts";
+import {
+  acknowledgement,
+  observations,
+  readTraces,
+  replayTrace,
+  type Trace,
+  type TraceEvent,
+} from "../src/flows/traces.ts";
 import { FORMAL, NS } from "../src/names.ts";
 
 interface Packet {
@@ -112,6 +119,21 @@ describe("the order of a flow", () => {
       ":withdraw",
       "closes a question that is not open",
     ],
+    [
+      "a question that the withdrawal leaves open",
+      "withdrawal",
+      ":withdraw :cancel-approval )",
+      ":withdraw )",
+      "stays open at the end",
+    ],
+    [
+      "an action whose question and approval were left out",
+      "approval-of-one-action",
+      ":ask :approve :restart",
+      ":restart",
+      "without the approval that was asked for",
+    ],
+    ["no steps at all", "approval-of-one-action", ":ask :approve :restart", "", "has no steps"],
     [
       "a retry that names no challenge",
       "asking-for-more",
@@ -230,17 +252,85 @@ describe("the trace of a flow", () => {
       ({ outcome }) => (outcome === "stop" ? { actionDigest: "another" } : {}),
       "no such closing of the question",
     ],
+    [
+      "an approval that was denied",
+      "approval-of-one-action",
+      "change-approval--baseline",
+      ({ kind }) => (kind === "principal-reply" ? { approvalDecision: "deny" } : {}),
+      "no answer about the same action with this decision",
+    ],
+    ...(
+      [
+        ["without an identifier", { rule: undefined }],
+        ["of another agent", { agent: "another" }],
+        ["in another run of the gate", { gateRun: 999 }],
+        ["at another gate", { part: "inbound-gate" }],
+      ] as const
+    ).map(
+      ([what, change]): [
+        string,
+        string,
+        string,
+        (event: TraceEvent) => Partial<TraceEvent>,
+        string,
+      ] => [
+        `an approval ${what}`,
+        "offer-and-acceptance",
+        "mortgage-core--baseline",
+        ({ reason }) => (reason === "approval-given" ? change : {}),
+        "no approval of this action",
+      ],
+    ),
+    [
+      "a question that another gate closed",
+      "withdrawal",
+      "mortgage-offer-withdrawn--baseline",
+      ({ outcome }) => (outcome === "stop" ? { part: "inbound-gate" } : {}),
+      "no such closing of the question",
+    ],
+    [
+      "a challenge for something else than the mandate",
+      "asking-for-more",
+      "mortgage-main--baseline",
+      ({ check, verdict }) =>
+        check === "authority" && verdict === "ask-more" ? { check: "source" } : {},
+      "the recorded challenge asks for: claim",
+    ],
   ])("does not match %s", (_, name, trace, change, expected) => {
     expect(compareWithTrace(unchanged.data, flow(name), traceOf(trace)).findings).toEqual([]);
     const { findings } = compareWithTrace(unchanged.data, flow(name), altered(trace, change));
     expect(whats(findings)).toContain(expected);
   });
 
+  it.each<[string, string]>([
+    ["ans:names :request ;\n    ans:asks", "ans:names :ask-again ;\n    ans:asks"],
+    ["ans:answersChallengeNeeds :challenge", "ans:answersChallengeNeeds :statement"],
+    ["ans:renewsRequest :request", "ans:renewsRequest :statement"],
+    ["ans:reliesOn :sams-mandate, :approval", "ans:inReplyTo :statement"],
+  ])("does not match a step that names a later one: %s", (before, after) => {
+    const { data } = changed("asking-for-more", before, after);
+    const trace = traceOf("mortgage-main--baseline");
+    expect(whats(compareWithTrace(data, flow("asking-for-more"), trace).findings)).toContain(
+      "names no earlier step with a recorded message",
+    );
+  });
+
   it.each([
     [
-      "names the message of the challenge",
-      (body: Record<string, unknown>) => ({ ...body, challenge: { id: "another", nonce: "x" } }),
+      "names other needs",
+      (body: Record<string, unknown>) => ({
+        ...body,
+        challenge: { ...(body.challenge as object), id: "another" },
+      }),
       "the needs that it answers",
+    ],
+    [
+      "echoes another nonce",
+      (body: Record<string, unknown>) => ({
+        ...body,
+        challenge: { ...(body.challenge as object), nonce: "another" },
+      }),
+      "the nonce that it echoes",
     ],
     [
       "changes the request",
@@ -275,6 +365,67 @@ describe("the trace of a flow", () => {
       events,
     });
     expect(whats(findings)).toContain("no answer about the same action");
+  });
+});
+
+describe("the recorded messages of one side", () => {
+  const trace = traceOf("benefit-claim--baseline");
+  const arrival = trace.events.find(({ kind }) => kind === "message-in") as TraceEvent;
+  const admission = trace.events.find(
+    ({ kind, outcome, messageId }) =>
+      kind === "decision" && outcome === "admit" && messageId === arrival.messageId,
+  ) as TraceEvent;
+  /** The arrival with its header changed, in another run of the gate. */
+  const other = (gateRun: number, header: object): TraceEvent => {
+    const copy = structuredClone(arrival) as TraceEvent & { packet: Packet };
+    Object.assign(copy.packet.layers.header.raw, header);
+    return { ...copy, gateRun };
+  };
+  const from = (actor: string) => ({ from: { actor } });
+  const seen = (...events: TraceEvent[]) => {
+    const { events: found, unjoined } = observations({ name: "test", events });
+    return { found: [...found.values()].flat().map(({ event }) => event), unjoined };
+  };
+
+  it("joins a late admission to the arrival of its own run", () => {
+    const { found, unjoined } = seen(arrival, other(77, from("urn:other")), admission);
+    expect(unjoined).toEqual([]);
+    expect(found).toHaveLength(1);
+    expect(found[0]?.peer).not.toBe("urn:other");
+  });
+  it("reports an admission that fits two arrivals or none", () => {
+    const { gateRun: _run, ...withoutRun } = admission;
+    expect(seen(arrival, other(77, from("urn:other")), withoutRun).unjoined).toHaveLength(1);
+    expect(seen(arrival, withoutRun).unjoined).toEqual([]);
+    expect(seen(admission).unjoined).toHaveLength(1);
+  });
+  it("takes a reply for one about an unadmitted message only in the same conversation", () => {
+    const refused = { ...admission, outcome: "refuse" };
+    const reply = (conversation: string, to: unknown): TraceEvent => {
+      const copy = structuredClone(arrival) as TraceEvent & { packet: Packet };
+      Object.assign(copy.packet.layers.header.raw, { id: "urn:reply", conversation, to });
+      copy.packet.layers.content.raw = { ref: arrival.messageId };
+      return { ...copy, kind: "message-out", messageId: "urn:reply" };
+    };
+    const { conversation, from: sender } = (arrival as TraceEvent & { packet: Packet }).packet
+      .layers.header.raw;
+    const about = (...events: TraceEvent[]) => seen(...events).found[0]?.unadmitted?.id;
+    expect(about(arrival, refused, reply(conversation, sender))).toBe(arrival.messageId);
+    expect(about(arrival, refused, reply("urn:another", sender))).toBeUndefined();
+    expect(about(arrival, refused, reply(conversation, { actor: "urn:x" }))).toBeUndefined();
+    expect(about(arrival, reply(conversation, sender))).toBeUndefined();
+  });
+
+  it.each([
+    ["names the acceptance", { ref: "a", activity: "g" }, undefined, true],
+    ["names the agreement and answers the acceptance", { ref: "g", activity: "g" }, "a", true],
+    ["reports on the acceptance", { ref: "g", activity: "a" }, "a", true],
+    ["reports on something else", { ref: "g", activity: "d" }, "a", false],
+    ["names no activity", { ref: "a" }, undefined, false],
+  ])("a receipt that %s", (_, body, inReplyTo, yes) => {
+    expect(acknowledgement(body, inReplyTo)).toEqual(
+      yes ? { agreement: "g", acceptance: "a" } : undefined,
+    );
   });
 });
 
