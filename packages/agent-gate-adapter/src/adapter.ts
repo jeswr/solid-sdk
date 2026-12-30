@@ -468,7 +468,8 @@ export class Adapter {
    * Read the committed record for one hold of an approval request: rows after its
    * `approval-requested` row (`from`), up to the next hold of the same digest. The held action
    * counts as released only when a `message-out` row carries the approval binding for that
-   * digest and that approval; a `permit` decision alone is never a release.
+   * digest and that approval, and no later row says that this release was aborted. A `permit`
+   * decision alone is never a release.
    */
   private evidence(digest: string, from: number): Evidence {
     const record = this.committed();
@@ -507,6 +508,11 @@ export class Adapter {
             (Array.isArray(binding.approvals) && binding.approvals.includes(approval.id)))
         )
           messages.push(row.id);
+      } else if (row.type === "message-release-aborted" && messages.includes(String(row.id))) {
+        // Its row was written, and then a last check stopped it: this message never left.
+        messages.splice(0, messages.length, ...messages.filter((id) => id !== row.id));
+        refusal =
+          typeof row.reason === "string" && reasons.has(row.reason) ? row.reason : "not-authorised";
       }
     }
     if (!approval) return { kind: "no-approval" };
