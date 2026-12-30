@@ -68,6 +68,7 @@ describe("a figure of cases is refused", () => {
     ],
     ["when no graph describes a case", Figure, "k:case-3", "k:case-99", "which no graph describes"],
     ["when it shows a case twice", Figure, "k:case-3", "k:case-1", "shows a case twice"],
+    ["when it shows two new keys", Figure, "k:case-3", "k:case-18", "shows 2 new keys"],
   ])("%s", async (_, path, before, now, what) => {
     const findings = await faultsWith(path, before, now);
     const said = findings.filter(({ where }) => where.endsWith("/figure/key-change"));

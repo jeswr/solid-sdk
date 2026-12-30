@@ -19,14 +19,19 @@ const VERDICTS: readonly (readonly [Rule, number])[] = [
   ["proposed", PROPOSED],
 ];
 
-/** The keys that the agent itself signs with, in any case, and when each one starts. */
-function keysOfAgent(all: readonly KeyCase[]): Map<string, number> {
-  const starts = new Map<string, number>();
-  for (const one of all)
+interface AgentKey {
+  readonly of: string;
+  readonly from: number;
+}
+
+/** The keys that the agent itself signs with in these cases, whose they are and since when. */
+function keysOfAgent(cases: readonly KeyCase[]): Map<string, AgentKey> {
+  const keys = new Map<string, AgentKey>();
+  for (const one of cases)
     for (const entry of one.view.entries)
-      if (all.some((other) => other.signer === entry.of && other.key === entry.key))
-        starts.set(entry.key, entry.from);
-  return starts;
+      if (entry.of === one.signer && entry.key === one.key)
+        keys.set(entry.key, { of: entry.of, from: entry.from });
+  return keys;
 }
 
 const when = (time: number) =>
@@ -67,13 +72,19 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
         fault(
           `"${one.label}" states ${one.stated(rule)}, and the ${rule} rule gives another result`,
         );
-  const starts = keysOfAgent(all.filter((one) => one.signer === one.mandate.agent));
-  const change = starts.size > 1 ? Math.max(...starts.values()) : undefined;
+  const isHonest = (one: KeyCase) => one.signer === one.mandate.agent;
+  const keys = keysOfAgent(all.filter(isHonest));
+  const first = [...keys.values()].sort((a, b) => a.from - b.from)[0];
+  // The agent may get a second key more than once. This figure is about the one that it shows.
+  const next = [...keysOfAgent(cases.filter(isHonest)).values()].filter(
+    (key) => first && key.from > first.from,
+  );
+  const change = next[0]?.from;
   const keyName = (key: string) => {
-    const start = starts.get(key);
-    return start === undefined ? "other key" : start === change ? "new key" : "old key";
+    const known = keys.get(key);
+    return !known ? "other key" : known.from === first?.from ? "old key" : "new key";
   };
-  if (change === undefined) fault("the agent has only one key in the cases");
+  if (next.length !== 1) fault(`it shows ${next.length} new keys of the agent, and not one`);
   if (new Set(cases).size !== cases.length) fault("it shows a case twice");
   if (faults.length || change === undefined) return { faults };
 
@@ -91,7 +102,8 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
   const after = cases.findLastIndex((one) => one.received < change) + 1;
   for (const [index, one] of cases.entries()) {
     if (index === after && index > 0) {
-      const words = `The agent changes its key: ${when(change)}`;
+      const what = next[0]?.of === first?.of ? "changes its key" : "gets a new key and identifier";
+      const words = `The agent ${what}: ${when(change)}`;
       const half = textWidth(words, SMALL) / 2 + 12;
       const middle = CANVAS_WIDTH / 2;
       body +=
@@ -100,7 +112,7 @@ export function drawCases(figure: Figure, all: readonly KeyCase[]): DrawnFigure 
       said.push(`${words}.`);
       y += 24;
     }
-    const honest = one.signer === one.mandate.agent;
+    const honest = isHonest(one);
     const color: Color = honest ? "purple" : "orange";
     const who = honest ? "agent" : "not the agent";
     const titles = wrap(one.label, 262, TITLE);
