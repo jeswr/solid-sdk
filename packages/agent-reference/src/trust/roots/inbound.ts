@@ -253,18 +253,16 @@ async function hint(
 }
 
 /** What this agent has saved about an exchange, never what a message says about it. */
-export type ConversationScope = (id: Iri) => {
+export type ConversationScope = (message: AnyMessage) => {
   purpose?: Iri;
   operation?: Iri;
   peer?: { actor?: Iri; party?: Iri };
+  /** The message answers nothing that this agent sent in the exchange. */
+  unasked?: boolean;
 };
 
-const CLOSING: ReadonlySet<MessageKind> = new Set([
-  "refuse",
-  "challenge",
-  "unsupported",
-  "indeterminate",
-]);
+/** What only ends an exchange, for which nobody needs a mandate (CORE-E-1, CORE-IN-9). */
+const CLOSING: ReadonlySet<MessageKind> = new Set(["refuse", "unsupported", "indeterminate"]);
 
 export class InboundRootResolver {
   private readonly resolver: RootResolver;
@@ -325,17 +323,12 @@ export class InboundRootResolver {
         "The gate requires its configured trust roots profile.",
       );
     const { actor, onBehalfOf } = message.from;
-    const scope = conversation?.(message.conversation);
+    const scope = conversation?.(message);
     const represented =
       message.kind === "invoke"
         ? message.body.basis.kind === "represented"
         : onBehalfOf !== undefined && onBehalfOf !== actor;
-    if (
-      onBehalfOf !== undefined &&
-      onBehalfOf !== actor &&
-      !represented &&
-      !scope?.operation
-    )
+    if (onBehalfOf !== undefined && onBehalfOf !== actor && !represented && !scope?.operation)
       return refuse("unsupported-configuration", "A represented request needs a mandate.");
     const party = onBehalfOf ?? actor;
     if (
@@ -350,15 +343,21 @@ export class InboundRootResolver {
     )
       return refuse("unknown-key", "A bounded sender identifier and key fingerprint are required.");
     const peer = scope?.peer;
-    if (peer && (peer.actor !== actor || (peer.party ?? peer.actor) !== party))
+    // An exchange opened with an actor only is bound to the party that its first answer proves.
+    if (peer && (peer.actor !== actor || (peer.party !== undefined && peer.party !== party)))
       return refuse("unknown-key", "No key is looked up for anyone but the peer of the exchange.");
+    if (scope?.unasked)
+      return refuse("protocol-violation", "The message answers nothing that was asked here.");
     const evidence = message.evidence ?? [];
     if (evidence.length > limits.maxEvidenceItems)
       return refuse("bounds-exceeded", "too many evidence items");
-    if (evidence.length && CLOSING.has(message.kind))
-      return refuse("unsupported-configuration", "A closing message brings no evidence.");
+    const closing = CLOSING.has(message.kind);
     let count = evidence.length;
     for (const item of evidence) {
+      // Its mandate is not read, and a statement would make it more than a closing notice.
+      if (closing && item.role === "representation") continue;
+      if (closing)
+        return refuse("unsupported-configuration", "A closing message brings no statements.");
       if (item.role === "credential" && item.format === "jws-compact") continue;
       if (represented && item.role === "representation") {
         if (item.format === "jws-compact" || item.format === "organization-mandate+jws") continue;
@@ -380,7 +379,11 @@ export class InboundRootResolver {
         : message.kind === "propose"
           ? message.body.terms.purpose
           : undefined);
-    const operation = "operation" in message.body ? message.body.operation.id : scope?.operation;
+    const named = "operation" in message.body ? message.body.operation.id : undefined;
+    const asks = message.kind === "invoke" || message.kind === "propose";
+    if (peer && named && !asks && named !== scope?.operation)
+      return refuse("protocol-violation", "The message names another operation than its request.");
+    const operation = named ?? scope?.operation;
     if (scope?.purpose && message.kind === "invoke" && message.body.purpose !== scope.purpose)
       return refuse("purpose-not-permitted", "The request changed the conversation purpose.");
     if (typeof purpose !== "string" || !purpose || (!operation && !evidence.length))

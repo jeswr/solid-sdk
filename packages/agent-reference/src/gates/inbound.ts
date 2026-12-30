@@ -5841,7 +5841,9 @@ export class Admission {
       } else reason ??= "representation-invalid";
       this.paths.push(...proofs.paths);
     }
-    const need = handler.requiredApproval;
+    // What the principal approved is asked of who commits them, not of who answers this agent.
+    const need =
+      msg.kind === "invoke" || msg.kind === "accept" ? handler.requiredApproval : undefined;
     if (
       !reason &&
       need &&

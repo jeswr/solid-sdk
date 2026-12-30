@@ -2095,12 +2095,18 @@ export class AgentRuntime {
           this.throwIfSnapshotNotSynced();
         },
       }),
-      conversationScope: (id) => {
-        const conv = this.state.conversations[id];
+      conversationScope: (message) => {
+        const conv = this.state.conversations[message.conversation];
+        if (!conv) return { purpose: this.purposeOf(message.conversation) };
+        const { ref } = message.body as { ref?: Iri };
+        const answers = message.kind === "description" ? message.inReplyTo : ref;
         return {
-          purpose: this.purposeOf(id),
-          operation: conv && this.operationOf(conv),
-          ...(conv && { peer: conv.peer }),
+          purpose: this.purposeOf(conv.id, message.kind === "deliver" ? ref : undefined),
+          operation: this.answeredOperation(conv, message)?.id,
+          peer: conv.peer,
+          unasked:
+            ROOT_FOLLOW_UPS.has(message.kind) &&
+            !conv.history.some(({ direction, id }) => direction === "out" && id === answers),
         };
       },
       ...(statusAnswers
@@ -11928,8 +11934,6 @@ export class AgentRuntime {
   ): Promise<StepResult> {
     const { message: msg, roots: sender } = checked;
     const conv = this.mustConversation(msg.conversation);
-    const { operation } = conv;
-    const handler = operation && this.handlers.get(operationKey(operation));
     // Withdrawing an offer belongs to the agreement rules.
     if (msg.kind === "refuse" && msg.body.termsDigest !== undefined)
       this.reject(
@@ -11948,15 +11952,19 @@ export class AgentRuntime {
     const stopped = await this.rootSources(msg, admission, run);
     if (stopped) return stopped;
     // A notice that only ends an exchange needs no authority, and neither does a self-description.
+    const { onBehalfOf: party } = msg.from;
     if (
-      (msg.kind === "deliver" || msg.kind === "receipt") &&
-      msg.from.onBehalfOf !== undefined &&
-      msg.from.onBehalfOf !== msg.from.actor
+      (msg.kind === "deliver" || msg.kind === "receipt" || msg.kind === "challenge") &&
+      party !== undefined &&
+      party !== msg.from.actor
     ) {
+      const operation = this.answeredOperation(conv, msg);
+      const handler = operation && this.handlers.get(operationKey(operation));
       if (!handler)
         this.reject("unsupported-operation", "No handler can judge the sender's authority.");
       const failure = await admission.rootAuthority(conv, msg, handler);
       if (failure) return run.refuse(failure, true);
+      this.state.conversations[conv.id] = { ...conv, peer: { ...conv.peer, party } };
     }
     if (run.answer) {
       const { answer } = run;
@@ -25392,6 +25400,14 @@ export class AgentRuntime {
     if (conv.operation) return conv.operation.id;
     const plan = this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined;
     return plan?.operation.id;
+  }
+
+  /** The operation that a message is about: that of the request it answers, where it names one. */
+  private answeredOperation(conv: ConversationState, { body }: AnyMessage) {
+    const request = "ref" in body ? conv.requests?.[body.ref] : undefined;
+    if (request?.by === "self") return request.operation;
+    const plan = this.getDomain(`_start:${conv.id}`) as unknown as StartPlan | undefined;
+    return conv.operation ?? plan?.operation;
   }
 
   private outboundFromEntry(

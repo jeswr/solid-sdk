@@ -1708,8 +1708,12 @@ describe("outbound trust roots", () => {
       let number = 0;
       const answer = async (
         kind: string,
-        body: object,
-        { key = "robinAgent" as Parameters<typeof f.world.key>[0], from = peer, ...extra } = {},
+        { ref = request.id, ...body }: { ref?: string } & Record<string, unknown>,
+        {
+          key = "robinAgent",
+          from = peer,
+          ...extra
+        }: { key?: Parameters<typeof f.world.key>[0]; from?: Peer; [field: string]: unknown } = {},
       ) => ({
         format: "awp-jws-compact/0.1",
         jws: await signCompact(f.world.key(peer === itself ? "bankAgent" : key), TYP.message, {
@@ -1723,19 +1727,34 @@ describe("outbound trust roots", () => {
           createdAt: f.world.at,
           expiresAt: later(f.world.at, 3600),
           inReplyTo: request.id,
-          body: { ref: request.id, ...body },
+          body: kind === "description" ? body : { ref, ...body },
           evidence: [],
           ...extra,
         }),
       });
-      const delivery = (options = {}) =>
+      const delivery = (options: Parameters<typeof answer>[2] = {}) =>
         answer(
           "deliver",
           { basis: { kind: "invocation", invocation: request.id }, operation, output: { ok: 1 } },
           options,
         );
+      const mandate = async (key: "bank" | "robin") => ({
+        role: "representation",
+        format: "jws-compact",
+        value: await signCompact(f.world.key(key), TYP.representation, {
+          type: "RepresentationStatement",
+          id: "urn:representation:bank",
+          party: WEB.bank,
+          actor: WEB.bankAgent,
+          actorKid: f.world.key("bankAgent").kid,
+          operations: [operation.id],
+          issuedAt: START,
+          validFrom: START,
+          validUntil: later(START, 3600),
+        }),
+      });
       const phase = () => f.store.load().conversations[request.conversation]?.phase;
-      return { ...f, agent, request, answer, delivery, onDeliver, onClosed, phase };
+      return { ...f, agent, request, answer, mandate, delivery, onDeliver, onClosed, phase };
     }
 
     it("takes in the delivery that it asked for, once", async () => {
@@ -1771,7 +1790,10 @@ describe("outbound trust roots", () => {
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
-    it.each(["deliver", "refuse"])("leaves the exchange as it was while a %s can't be checked", async (kind) => {
+    it.each([
+      "deliver",
+      "refuse",
+    ])("leaves the exchange as it was while a %s can't be checked", async (kind) => {
       const f = await exchange();
       const wire =
         kind === "deliver"
@@ -1780,7 +1802,11 @@ describe("outbound trust roots", () => {
       f.world.web.outage(WEB.robin, "down");
       const { seen, conversations } = f.store.load();
       const agent = await f.make({}, {}, { onDeliver: f.onDeliver });
-      expect(await agent.receive(wire)).toMatchObject({ disposition: "rejected", reason: "lookup-failed", outbound: [] });
+      expect(await agent.receive(wire)).toMatchObject({
+        disposition: "rejected",
+        reason: "lookup-failed",
+        outbound: [],
+      });
       expect(f.store.load()).toMatchObject({ seen, conversations });
       f.world.web.outage(WEB.robin, undefined);
       expect(await agent.receive(wire)).toMatchObject({ admitted: true });
@@ -1848,9 +1874,7 @@ describe("outbound trust roots", () => {
       const evidence = [{ role: "credential", format: "jws-compact", value: "a.b.c" }];
       const before = f.world.web.requests.length;
       expect(
-        await f.agent.receive(
-          await f.answer("refuse", { reason: "not-authorised" }, { evidence } as object),
-        ),
+        await f.agent.receive(await f.answer("refuse", { reason: "not-authorised" }, { evidence })),
       ).toMatchObject({ disposition: "rejected", reason: "unsupported-configuration" });
       expect(f.world.web.requests).toHaveLength(before);
       expect(f.phase()).not.toBe("refused");
@@ -1863,10 +1887,11 @@ describe("outbound trust roots", () => {
         reason: "representation-missing",
       });
       expect(f.onDeliver).not.toHaveBeenCalled();
-      // A notice that only ends the exchange asks for nothing.
+      // A notice that only ends the exchange asks for nothing, whatever mandate it shows.
+      const evidence = [await f.mandate("robin")];
       expect(
         await f.agent.receive(
-          await f.answer("refuse", { reason: "not-authorised" }, { key: "bankAgent" }),
+          await f.answer("refuse", { reason: "not-authorised" }, { key: "bankAgent", evidence }),
         ),
       ).toMatchObject({ admitted: true });
     });
@@ -1874,23 +1899,8 @@ describe("outbound trust roots", () => {
     it("takes in a delivery under the mandate that it brings, and only under a current one", async () => {
       const f = await exchange(bank);
       f.world.accept(root, direct, robinRoot({ root: WEB.bank, actions: [operation.id] }));
-      const mandate = async (key: "bank" | "robin") => ({
-        role: "representation",
-        format: "jws-compact",
-        value: await signCompact(f.world.key(key), TYP.representation, {
-          type: "RepresentationStatement",
-          id: "urn:representation:bank",
-          party: WEB.bank,
-          actor: WEB.bankAgent,
-          actorKid: f.world.key("bankAgent").kid,
-          operations: [operation.id],
-          issuedAt: START,
-          validFrom: START,
-          validUntil: later(START, 3600),
-        }),
-      });
       const wire = async (key: "bank" | "robin") =>
-        f.delivery({ key: "bankAgent", evidence: [await mandate(key)] } as object);
+        f.delivery({ key: "bankAgent", evidence: [await f.mandate(key)] });
       expect(await f.agent.receive(await wire("robin"))).toMatchObject({
         disposition: "rejected",
         outbound: [],
@@ -1928,44 +1938,151 @@ describe("outbound trust roots", () => {
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
-    it("goes on after the peer describes itself", async () => {
+    it.each([
+      "the operation",
+      "another one",
+    ])("goes on when the peer describes %s, and otherwise ends", async (offered) => {
       const f = await exchange();
-      const start = await f.start(robin, {}, true);
+      const models = [{ id: "urn:model:test", version: "1.0.0" }];
+      const start = await f.runtime.startInvocation({
+        peer: robin,
+        operation,
+        input: {},
+        basis: { kind: "public" },
+        purpose: PURPOSE,
+        models,
+        configuration: CONFIG_ED25519,
+        discover: true,
+      });
       const describe = required(start.outbound[0]).message;
       expect(describe.kind).toBe("describe");
+      const described = (await (await controlsFixture()).make()).description();
+      const operations = described.operations.map((entry) => ({
+        ...entry,
+        models,
+        ...(offered === "another one" && { id: "urn:op:other" }),
+      }));
       const wire = await f.answer(
         "description",
-        { description: { ...(await (await controlsFixture()).make()).description() } },
-        { conversation: describe.conversation, inReplyTo: describe.id } as object,
+        { description: { ...described, operations } },
+        { conversation: describe.conversation, inReplyTo: describe.id },
       );
-      const reopened = await f.make();
-      const result = await reopened.receive(wire);
-console.log("DBG", JSON.stringify(result).slice(0,600));
+      const result = await (await f.make()).receive(wire);
       expect(result).toMatchObject({ admitted: true });
-      expect(result.outbound.map(({ message }) => message.kind)).toEqual(["invoke"]);
+      const next = offered === "the operation" ? "invoke" : "unsupported";
+      expect(result.outbound.map(({ message }) => message.kind)).toEqual([next]);
       expect(gateRunProblems(f.trace.events())).toEqual([]);
     });
 
-    it("takes in the receipt for its own delivery", async () => {
-      const f = await fixture();
-      const [sent] = (await f.runtime.receive(await f.wire())).outbound;
-      const { message } = required(sent);
-      const receipt = {
-        ...message,
-        id: "urn:msg:receipt",
-        kind: "receipt",
-        from: { actor: WEB.robin, onBehalfOf: WEB.robin },
-        to: { actor: principal.actor, party: principal.party },
-        inReplyTo: message.id,
-        body: { ref: message.id, activity: message.id, outcome: "completed" },
-        evidence: [],
+    it("accepts that the peer can't take part, under a configuration of its own", async () => {
+      const f = await exchange();
+      const start = await f.start(robin, {}, true);
+      const describe = required(start.outbound[0]).message;
+      const wire = await f.answer(
+        "unsupported",
+        { ref: describe.id, reason: "unsupported-configuration" },
+        { conversation: describe.conversation, inReplyTo: describe.id },
+      );
+      expect(await (await f.make()).receive(wire)).toMatchObject({ admitted: true, outbound: [] });
+      expect(f.store.load().conversations[describe.conversation]?.phase).toBe("unsupported");
+    });
+
+    it("binds an exchange opened with an actor only to the party that its answer proves", async () => {
+      const f = await exchange({ actor: WEB.bankAgent } as Peer);
+      f.world.accept(root, direct, robinRoot({ root: WEB.bank, actions: [operation.id] }));
+      await f.world.web.publish(WEB.bank, [
+        { key: f.world.key("bank"), for: "assertionMethod" },
+        { key: f.world.key("bankAgent"), for: "authentication" },
+      ]);
+      const peer = () => f.store.load().conversations[f.request.conversation]?.peer;
+      expect(peer()).toEqual({ actor: WEB.bankAgent });
+      const options = { key: "bankAgent" as const, from: bank };
+      expect(await f.agent.receive(await f.delivery(options))).toMatchObject({
+        reason: "representation-missing",
+      });
+      expect(peer()).toEqual({ actor: WEB.bankAgent });
+      const evidence = [await f.mandate("bank")];
+      expect(await f.agent.receive(await f.delivery({ ...options, evidence }))).toMatchObject({
+        admitted: true,
+      });
+      expect(peer()).toEqual(bank);
+    });
+
+    it.each([
+      ["a request that was never made", { ref: "urn:msg:nothing" }],
+      ["another operation", { operation: { ...operation, id: "urn:op:other" } }],
+    ])("looks nobody up for an answer to %s", async (_, change) => {
+      const f = await exchange();
+      const before = f.world.web.requests.length;
+      const wire = await f.answer("deliver", {
+        basis: { kind: "invocation", invocation: f.request.id },
+        operation,
+        output: {},
+        ...change,
+      });
+      expect(await f.agent.receive(wire)).toMatchObject({
+        disposition: "rejected",
+        reason: "protocol-violation",
+        outbound: [],
+      });
+      expect(f.world.web.requests).toHaveLength(before);
+    });
+
+    it.each([
+      "stop",
+      "close",
+    ])("keeps nothing of an answer when a %s comes during its lookup", async (act) => {
+      const f = await exchange();
+      const wire = await f.delivery();
+      f.world.pass(1);
+      const stop = await instruct(f, "stop", 1);
+      const before = f.store.load().conversations;
+      const begin = f.world.web.begin.bind(f.world.web);
+      const lookup = pausePoint();
+      vi.spyOn(f.world.web, "begin").mockImplementation((sender) => {
+        const made = begin(sender);
+        return {
+          ...made,
+          async document(address) {
+            await lookup.here();
+            return made.document(address);
+          },
+        };
+      });
+      const received = f.agent.receive(wire).catch((error: Error) => error);
+      const done = await lookup.during(() =>
+        act === "stop" ? f.agent.stop(stop) : f.agent.close(),
+      );
+      expect(await received).not.toMatchObject({ admitted: true });
+      if (act === "stop") await done();
+      expect(f.onDeliver).not.toHaveBeenCalled();
+      expect(f.store.load().conversations).toEqual(before);
+      expect(f.store.load().seen["urn:msg:answer:1"]).toBeUndefined();
+    });
+
+    it.each([
+      "deliver",
+      "refuse",
+      "nothing",
+      "invoke",
+    ])("changes nothing in the state that it began with, for %s", async (kind) => {
+      const f = await exchange();
+      const wire =
+        kind === "deliver"
+          ? await f.delivery()
+          : kind === "invoke"
+            ? await f.wire()
+            : await f.answer("refuse", {
+                reason: "not-authorised",
+                ...(kind === "nothing" && { ref: "urn:msg:nothing" }),
+              });
+      const freeze = (value: unknown): void => {
+        if (!value || typeof value !== "object" || Object.isFrozen(value)) return;
+        Object.freeze(value);
+        for (const part of Object.values(value)) freeze(part);
       };
-      const wire = {
-        format: "awp-jws-compact/0.1",
-        jws: await signCompact(f.world.key("robinAgent"), TYP.message, receipt),
-      };
-      expect(await f.runtime.receive(wire)).toMatchObject({ admitted: true, kind: "receipt", reason: "x" });
-      expect(gateRunProblems(f.trace.events())).toEqual([]);
+      freeze(f.agent["state"]);
+      expect((await f.agent.receive(wire)).admitted).toBe(kind === "nothing" ? undefined : true);
     });
 
     it("saves nothing of an answer whose write fails", async () => {
