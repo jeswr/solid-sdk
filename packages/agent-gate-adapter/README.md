@@ -271,23 +271,33 @@ the new agreement. The engine keeps such a step, and the adapter follows it:
 - `go` with `delivery: waiting` means that the gate released messages and at least one of
   them has not gone out yet, because a change overtook it or a try failed before anything
   was sent.
-- `completed` means that every message of the proposal was sent and every reply was read,
-  including the messages that the replies led to. Otherwise the delivery is `unresolved`.
-- A send with an uncertain result is `unresolved`, and the adapter does not repeat it. The
-  exception is a stop of the process in the middle of a send. The next start sends the same
-  signed bytes again, and the receiving agent drops a second copy.
+- `completed` means that every message that the proposal made was sent and every reply to it
+  was read. Otherwise the delivery is `unresolved`. What a reply leads to, such as a further
+  message or question, is sent or asked in its own conversation and is not part of the
+  proposal's outcome.
+- A send with an uncertain result is `unresolved` and is not repeated. The engine sends the
+  same signed bytes again in two cases only: the process stopped in the middle of the send,
+  or the protocol asks for the repeat (an acceptance without its final answer, and that
+  answer when the acceptance comes again). The receiving agent drops a second copy.
 - `unknown` with `outcome-not-recorded` means that neither the engine's state nor its
-  record shows any more what became of a message, for example after the record was pruned.
+  verified record shows what became of a message, for example after the record was pruned.
 
 The engine saves these messages with its own state, so they survive a restart. At start-up
 the adapter first ties them to their proposals and then goes on with them. A proposal that
 was cut off while its operation ran is followed too, but it is never `completed`, because
 the operation may have made something that the adapter did not see.
 
+One case is not covered: when the process stops after an offer is saved and before it is sent,
+the offer is not sent after the restart. No agreement depends on it yet, so make it again.
+
 If a message cannot be sent yet, for example because a status lookup failed, the adapter
 tries again when it checks for answers. Each message has its own pause, which grows from 30
 seconds to one hour. An MCP peer's tools are read before the engine's last check, so nothing
-comes between that check and the send.
+comes between that check and the send. During a stop by the principal they are not read, and
+the message stays with the engine.
+
+On a host that accepts both versions, each message and proposal follows the version of its own
+configuration.
 
 The preview has no automatic retry of unresolved sends. The engine keeps its outbound
 and transmission records for operator inspection.

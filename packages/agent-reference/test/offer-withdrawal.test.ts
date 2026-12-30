@@ -1204,6 +1204,157 @@ it("a binding can carry the provisional answer to a step that comes too early", 
   f.b.close();
 });
 
+it.each([
+  "recipient",
+  "stop",
+  "close",
+] as const)("checks a provisional answer again right before its send (%s)", async (event) => {
+  const f = await pair();
+  const change = await f.change();
+  const early = await f.a
+    .receive(change.wire)
+    .then(() =>
+      f.a.invokeUnderAgreement({ conversation: change.conversation, operation, input: {} }),
+    );
+  const step = required(early.outbound[0]);
+  const answer = required((await f.b.receive(step.wire)).outbound[0]);
+  const engine = f.b as unknown as {
+    transmissionRefusal(...args: unknown[]): Promise<unknown>;
+    queuedReleaseRefusal(...args: unknown[]): unknown;
+    stopped: boolean;
+  };
+  const first = engine.transmissionRefusal.bind(f.b);
+  vi.spyOn(engine, "transmissionRefusal").mockImplementation(async (...args) => {
+    expect(await first(...args)).toBeUndefined();
+    // It passed the first check, and this happens before the send.
+    if (event === "recipient")
+      vi.spyOn(engine, "queuedReleaseRefusal").mockReturnValue({ detail: "The key has ended." });
+    if (event === "stop") vi.spyOn(engine, "stopped", "get").mockReturnValue(true);
+    return undefined;
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const result = f.b.transmit(transmitRequest(answer), { send });
+  if (event === "close") f.b.close();
+  if (event === "close") await result.catch(() => undefined);
+  else
+    expect(await result).toMatchObject({
+      status: "refused",
+      reason: event === "stop" ? "stopped-by-principal" : "not-authorised",
+    });
+  expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  f.b.close();
+});
+
+it("repeats an acceptance and its answer after they were sent, and no other message", async () => {
+  const f = await pair();
+  const sent: unknown[] = [];
+  const io = {
+    idempotentResend: true as const,
+    send: async (out: OutboundMessage) => {
+      sent.push(out.wire);
+      return { outcome: "accepted" as const, providerRef: "ref" };
+    },
+  };
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  expect(await f.b.transmit(transmitRequest(step), io)).toMatchObject({ status: "sent" });
+  expect(await f.b.transmit(transmitRequest(step), io)).toMatchObject({ status: "duplicate" });
+  expect(sent).toEqual([step.wire]);
+  const change = await f.change();
+  sent.length = 0;
+  // More often than the limit for other messages, because the agreement depends on it.
+  for (let i = 0; i < 5; i++)
+    expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "sent" });
+  expect(sent).toEqual(Array(5).fill(change.wire));
+  const { send } = io;
+  expect(await f.b.transmit(transmitRequest(change), { send })).toMatchObject({
+    status: "duplicate",
+  });
+  // A repeat that fails takes nothing away from the send that succeeded.
+  const failing = { ...io, send: () => Promise.reject(new Error("connection lost")) };
+  expect(await f.b.transmit(transmitRequest(change), failing)).toMatchObject({
+    status: "uncertain",
+  });
+  expect(f.b.messageProgress(change.id)).toEqual({ state: "sent" });
+  const receipt = required((await f.a.receive(change.wire)).outbound[0]);
+  sent.length = 0;
+  await f.a.transmit(transmitRequest(receipt), io);
+  const again = required((await f.a.receive(change.wire)).outbound[0]);
+  expect(await f.a.transmit(transmitRequest(again), io)).toMatchObject({ status: "sent" });
+  expect(sent).toEqual([receipt.wire, receipt.wire]);
+  // The final answer ends the repeats of the acceptance.
+  await f.b.receive(receipt.wire);
+  expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "duplicate" });
+  f.a.close();
+  f.b.close();
+});
+
+it("does not repeat an uncertain step, and repeats one that a stop of the process cut off", async () => {
+  const f = await pair();
+  const lost = required((await f.step(f.conversation)).outbound[0]);
+  const cut = required((await f.step(f.conversation)).outbound[0]);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  send.mockRejectedValueOnce(new Error("connection lost"));
+  const io = { idempotentResend: true as const, send };
+  expect(await f.b.transmit(transmitRequest(lost), io)).toMatchObject({ status: "uncertain" });
+  expect(await f.b.transmit(transmitRequest(lost), io)).toMatchObject({ status: "uncertain" });
+  expect(send).toHaveBeenCalledTimes(1);
+  const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async () => {
+    f.b.close();
+    return { status: "uncertain" };
+  });
+  await f.b.transmit(transmitRequest(cut), io);
+  const b = await f.open(offeree);
+  expect(await b.transmit(transmitRequest(lost), io)).toMatchObject({ status: "uncertain" });
+  expect(send).toHaveBeenCalledTimes(1);
+  // The binding is not ready, so the step stays due.
+  expect(await b.transmit(transmitRequest(cut), { ...io, notReady: "no tools" })).toMatchObject({
+    status: "waiting",
+    reason: "not-ready",
+  });
+  expect(b.messageProgress(cut.id)).toEqual({ state: "kept", released: true });
+  expect(await b.transmit(transmitRequest(cut), io)).toMatchObject({ status: "sent" });
+  expect(send).toHaveBeenCalledTimes(2);
+  f.a.close();
+  b.close();
+});
+
+it("ends a due step with an earlier attempt when it expires during a stop", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async () => {
+    f.b.close();
+    return { status: "uncertain" };
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  await f.b.transmit(transmitRequest(step), { send });
+  const b = await f.open(offeree);
+  await b.stop(
+    await signPrincipalInstruction(f.cast.get(offeree.name).ownerKey, {
+      type: "PrincipalInstruction",
+      actor: offeree.actor,
+      issuer: offeree.party,
+      action: "stop",
+      sequence: 1,
+      issuedAt: f.now().toISOString(),
+      validUntil: "2026-11-13T10:00:00Z",
+    }),
+  );
+  f.advance(Date.parse(step.message.expiresAt) - f.now().getTime());
+  expect(await b.transmit(transmitRequest(step), { send })).toMatchObject({
+    status: "refused",
+    reason: "expired",
+  });
+  expect(b.agreementMessages()).toEqual([]);
+  // The earlier attempt may have arrived.
+  expect(b.messageProgress(step.id)).toEqual({ state: "unconfirmed" });
+  expect(send).not.toHaveBeenCalled();
+  f.a.close();
+  b.close();
+});
+
 it("shows the exact change to the principal and rechecks it on approval", async () => {
   const f = await pair();
   const offer = await f.offerChange({ ...quote, replaces: [f.offerDigest] });

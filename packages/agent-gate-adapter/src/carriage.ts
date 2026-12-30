@@ -34,7 +34,7 @@ export function directCarriage(peer: AgentRuntime): Carriage {
           replies.push({ input: carriageBytes(reply.wire), binding: DIRECT_BINDING });
           return "drop";
         });
-    if (!runtime.holdsForAgreement) {
+    if (!runtime.holdsForAgreementUnder(out.message.configuration)) {
       await deliver();
       return replies;
     }
@@ -59,9 +59,9 @@ export function directCarriage(peer: AgentRuntime): Carriage {
 }
 
 function carried(result: TransmitResult, replies: readonly Delivery[]) {
-  if (result.status === "waiting") return "waiting";
-  if (result.status !== "sent" && result.status !== "duplicate")
-    throw new Error("Peer transmission did not complete");
+  if (result.status === "waiting" && result.reason === "pending-agreement") return "waiting";
+  if (result.status === "duplicate") return result.status;
+  if (result.status !== "sent") throw new Error("Peer transmission did not complete");
   return replies;
 }
 
@@ -153,13 +153,19 @@ export function peerCarriage(
     const id = out.id;
     const bytes = carriageBytes(out.wire);
     const replies: Delivery[] = [];
-    const holds = runtime.holdsForAgreement;
-    if (holds && route.kind === "mcp" && !discovered) {
-      // Learn the peer's tools first, so that nothing comes between the engine's last check of
-      // the agreement and the send. A message that cannot go now does not contact the peer.
-      if (runtime.agreementMessages().some((kept) => kept.id === id && kept.state === "waiting"))
+    const holds = runtime.holdsForAgreementUnder(out.message.configuration);
+    let notReady: string | undefined;
+    if (route.kind === "mcp" && !discovered) {
+      // Learn the peer's tools first, so that nothing comes between the engine's last check and
+      // the send. A message that waits for its agreement does not contact the peer.
+      if (
+        holds &&
+        runtime.agreementMessages().some((kept) => kept.id === id && kept.state === "waiting")
+      )
         return "waiting";
-      if (!runtime.principalControl().stopped) await discover(route.token);
+      // During a stop the peer is not contacted at all, also when a resume comes right after.
+      if (runtime.principalControl().stopped) notReady = "The peer's tools are not known yet.";
+      else await discover(route.token);
     }
     const result = await runtime.transmit(
       {
@@ -169,14 +175,11 @@ export function peerCarriage(
         wireDigest: wireDigest(out.wire),
       },
       {
-        // The receiving agent drops a second copy of a signed message, so after a crash in the
-        // middle of a send the same bytes can go again.
+        ...(notReady !== undefined ? { notReady } : {}),
+        // The receiving agent drops a second copy of a signed message. The engine decides when
+        // the same bytes go again.
         ...(holds ? { idempotentResend: true as const } : {}),
         async send() {
-          if (route.kind === "mcp" && !discovered) {
-            if (holds) return { outcome: "rejected", detail: "The peer's tools are not known." };
-            await discover(route.token);
-          }
           const frame =
             route.kind === "mcp"
               ? mcpRequest("tools/call", id, path, route.token, endpoint.href, bytes)

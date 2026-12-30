@@ -897,6 +897,8 @@ function replyFitsBounds(text: string, maxBytes: number, maxStringLength?: numbe
 type TransmitStep =
   | { readonly result: TransmitResult }
   | { readonly lookup: number }
+  /** A commitment that was sent, and that the protocol asks for again. */
+  | { readonly repeat: OutboxEntry }
   | { readonly send: number; readonly resend: boolean; readonly approvalCurrent?: () => boolean };
 
 const REPLY_APPROVAL_ENDED =
@@ -1290,6 +1292,11 @@ export class AgentRuntime {
       });
     for (const k of options.actorKeys ?? []) this.keysByAlg.set(k.alg, k);
     this.state = this.store.load();
+    this.interruptedSends = new Set(
+      Object.values(this.state.transmissions ?? {})
+        .filter(({ status }) => status === "attempting")
+        .map(({ messageId }) => messageId),
+    );
     const restartTime = this.clock().getTime();
     for (const offer of Object.values(this.state.recordMessages)) {
       if (
@@ -3269,7 +3276,9 @@ export class AgentRuntime {
   }
 
   /** Provisional answers that no binding has carried yet, oldest first. */
-  private readonly provisionalAnswers = new Map<Iri, OutboundMessage>();
+  private readonly provisionalAnswers = new Map<Iri, OutboxEntry>();
+  /** Sends that an earlier process left open, and that this one has not tried again. */
+  private readonly interruptedSends: Set<Iri>;
 
   /** A message belongs to its plan or to the agreement wait until publication or approval.
    * Advance the plan or remove the wait in the same write that transfers responsibility. */
@@ -16431,6 +16440,11 @@ export class AgentRuntime {
     return this.hasCommitments02();
   }
 
+  /** Whether messages under this configuration are held until their agreement is in effect. */
+  holdsForAgreementUnder(configuration: string | undefined): boolean {
+    return configuration !== undefined && this.commitmentsVersion02(configuration);
+  }
+
   /**
    * Messages that waited for their agreement and that no binding has taken yet. The engine keeps
    * them, so a host needs no queue of its own: after each step it transmits the `due` ones, and
@@ -16537,7 +16551,7 @@ export class AgentRuntime {
    */
   async transmit(req: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> {
     const provisional = this.provisionalAnswers.get(req.messageId);
-    if (provisional) return this.transmitProvisional(provisional, req, io);
+    if (provisional) return this.transmitUnrecorded(provisional, req, io);
     let step = await this.exclusive(async () => {
       const s = await this.transmitStart(req, io);
       this.persist();
@@ -16553,34 +16567,64 @@ export class AgentRuntime {
         return s;
       });
     }
+    if ("repeat" in step) return this.transmitUnrecorded(step.repeat, req, io);
     if ("result" in step) return step.result;
     if ("lookup" in step) throw new Error("transmission: lookup requested twice");
     return this.sendOutside(req, io, step.send, step.resend, step.approvalCurrent);
   }
 
   /**
-   * Carry a provisional answer. It commits this agent to nothing and is made again when the peer
-   * asks again, so it has no saved record: a failed try only ends in a new question.
+   * Send a message without a change to its saved delivery. There are two: a provisional answer,
+   * which commits this agent to nothing and is made again when the peer asks again, and a
+   * commitment that is repeated after it was sent. It passes the same checks as any other send.
    */
-  private async transmitProvisional(
-    out: OutboundMessage,
+  private async transmitUnrecorded(
+    entry: OutboxEntry,
     req: TransmitRequest,
     io: TransmissionIo,
   ): Promise<TransmitResult> {
-    const refused = (reason: TransmissionRefusal, detail: string): TransmitResult => ({
-      status: "refused",
-      reason,
-      detail,
+    const provisional = this.provisionalAnswers.has(req.messageId);
+    const { message } = this.outboundFromEntry(entry);
+    const ended = await this.exclusive(async (): Promise<TransmitResult | undefined> => {
+      if (this.inFlight.has(req.messageId))
+        return { status: "uncertain", detail: "a request for this message is still pending" };
+      const refusal: [TransmissionRefusal, string] | undefined =
+        io.sendRefusal !== undefined
+          ? ["wire-mismatch", io.sendRefusal]
+          : await this.transmissionRefusal(req, Number.POSITIVE_INFINITY, entry);
+      if (!refusal && io.notReady !== undefined)
+        return { status: "waiting", reason: "not-ready", detail: io.notReady };
+      if (!refusal) this.statusAnswers?.beginSending(entry);
+      const result = refusal && this.refuseTransmission(req, ...refusal);
+      this.persist();
+      if (!result) this.inFlight.add(req.messageId);
+      return result;
     });
-    if (this.stopped) return refused("stopped-by-principal", "The principal stopped the agent.");
-    if (wireDigest(out.wire) !== req.wireDigest)
-      return refused("wire-mismatch", "payload differs from the prepared answer");
+    if (ended) return ended;
+    // From here to the send nothing else can run.
+    if (this.closed) return { status: "not-sent", detail: "the runtime is closed" };
+    const { refused, record } = this.stopped
+      ? {
+          refused: ["stopped-by-principal", "The principal stopped the agent."] as const,
+          record: undefined,
+        }
+      : this.refusalAtSend(entry, message, this.now());
+    if (refused) {
+      this.inFlight.delete(req.messageId);
+      return this.exclusive(async () => {
+        if (record) this.outbound.refuseQueuedRelease(message, record);
+        const result = this.refuseTransmission(req, ...refused);
+        this.persist();
+        return result;
+      });
+    }
     this.provisionalAnswers.delete(req.messageId);
-    if (!instantBefore(this.now(), out.message.expiresAt))
-      return refused("expired", `message expired at ${out.message.expiresAt}`);
+    const call = (async () => io.send(this.outboundFromEntry(entry)))().finally(() =>
+      this.inFlight.delete(req.messageId),
+    );
     let result: TransmitResult;
     try {
-      const sent = providerSendResultOf(await this.bounded(io.send(out), "provider send"));
+      const sent = providerSendResultOf(await this.bounded(call, "provider send"));
       result = !sent
         ? { status: "uncertain", detail: "malformed provider send result" }
         : sent.outcome === "accepted"
@@ -16593,18 +16637,67 @@ export class AgentRuntime {
     await this.exclusive(async () => {
       if (this.closed) return;
       this.record({
-        type: "transmission",
+        // A repeat does not change what is known about the first send.
+        type: provisional ? "transmission" : "transmission-repeated",
         message: req.messageId,
-        ...this.inConversation(out.conversation),
+        ...this.inConversation(entry.conversation),
         binding: req.binding,
         externalId: req.externalId,
         status: result.status,
-        attempts: 1,
+        ...(provisional && { attempts: 1 }),
         at: this.now(),
       });
       this.persist();
     });
     return result;
+  }
+
+  /** The last check of a release, right before its send. Nothing may run between the two. */
+  private refusalAtSend(
+    entry: OutboxEntry,
+    message: AnyMessage,
+    at: string,
+    approvalCurrent?: () => boolean,
+  ): {
+    refused?: readonly [TransmissionRefusal, string];
+    /** What the gate records about it, unless the message only waits. */
+    record?: Parameters<OutboundGate["refuseQueuedRelease"]>[1];
+    refusal?: ReleaseRefusal;
+  } {
+    const check = () => {
+      const unshown = this.statusAnswers?.sendingRefusal(entry);
+      const agreement = unshown ? undefined : this.messageAgreementRefusal(message);
+      const refusal: ReleaseRefusal | undefined = unshown
+        ? this.outbound.statusRefusal(unshown)
+        : agreement
+          ? undefined
+          : approvalCurrent && !approvalCurrent()
+            ? { detail: REPLY_APPROVAL_ENDED }
+            : this.queuedReleaseRefusal(entry, message, "send");
+      return { unshown, agreement, refusal };
+    };
+    const { unshown, agreement, refusal } = this.statusAnswers
+      ? this.statusAnswers.withSending(entry, check)
+      : check();
+    if (agreement) {
+      const { reason, detail } = agreement;
+      const known =
+        reason === "expired" ||
+        reason === "protocol-violation" ||
+        reason === "purpose-not-permitted" ||
+        reason === "pending-agreement" ||
+        reason === "no-agreement";
+      return {
+        refused: [known ? reason : "not-authorised", detail],
+        ...(reason !== "pending-agreement" && { record: { ...agreement, reason } }),
+      };
+    }
+    const recorded = refusal && { record: refusal, refusal };
+    if (!instantBefore(at, message.expiresAt) && !this.repeatedCommitment(message))
+      return { refused: ["expired", `message expired at ${message.expiresAt}`], ...recorded };
+    return refusal
+      ? { refused: [unshown?.reason ?? "not-authorised", refusal.detail], ...recorded }
+      : {};
   }
 
   /** Update (or create) the durable record for `req` and log it. */
@@ -16746,13 +16839,9 @@ export class AgentRuntime {
   /** Phase 1 (serial): what to do with this request now. */
   private async transmitStart(req: TransmitRequest, io: TransmissionIo): Promise<TransmitStep> {
     const queued = this.state.outbox[req.messageId];
-    if (
-      this.stopped &&
-      queued &&
-      this.state.domain[`_agreementDue:${req.messageId}`] &&
-      !this.state.transmissions[req.messageId]
-    ) {
-      // Resuming cannot bring back a message that expired during the stop.
+    if (this.stopped && queued && this.state.domain[`_agreementDue:${req.messageId}`]) {
+      // Resuming cannot bring back a message that expired during the stop. What an earlier
+      // attempt left uncertain stays on its record.
       const { expiresAt } = this.outboundFromEntry(queued).message;
       if (!instantBefore(this.now(), expiresAt))
         return {
@@ -16761,6 +16850,8 @@ export class AgentRuntime {
     }
     const stopped = this.stoppedTransmission(req);
     if (stopped) return { result: this.refuseTransmission(req, ...stopped) };
+    if (io.notReady !== undefined)
+      return { result: { status: "waiting", reason: "not-ready", detail: io.notReady } };
     const rec = this.state.transmissions[req.messageId];
     if (rec && this.transmissionPayloadDiffers(rec, req)) {
       return {
@@ -16771,6 +16862,11 @@ export class AgentRuntime {
         ),
       };
     }
+    const message = queued && this.outboundFromEntry(queued).message;
+    // The protocol asks for an acceptance again until it has its final answer, and for that
+    // answer each time the acceptance comes again.
+    const repeats = io.idempotentResend && message && this.repeatedCommitment(message);
+    if (rec?.status === "sent" && repeats) return { repeat: queued };
     if (rec?.status === "sent") {
       this.record({
         type: "transmission-duplicate",
@@ -16799,7 +16895,14 @@ export class AgentRuntime {
       // identical resend safe (it cannot duplicate a business effect) — re-authorised first;
       // otherwise positive evidence reconciles and only a declared-final absence permits
       // another attempt.
-      if (io.idempotentResend) return this.transmitAttempt(req, io, true);
+      // Version 0.2 of the agreement rules sends the same bytes again in two cases only: a
+      // repeated commitment, and a send that a stop of the process cut off.
+      const held = this.holdsForAgreementUnder(message?.configuration);
+      const resend =
+        !held ||
+        (!this.inFlight.has(req.messageId) &&
+          (repeats || this.interruptedSends.has(req.messageId)));
+      if (io.idempotentResend && resend) return this.transmitAttempt(req, io, true);
       if (!io.lookup) {
         const detail = "no provider lookup available";
         this.noteTransmission(req, "uncertain", { detail: `unresolved: ${detail}` });
@@ -16889,7 +16992,14 @@ export class AgentRuntime {
   ): Promise<TransmitStep> {
     if (io.sendRefusal !== undefined)
       return { result: this.refuseTransmission(req, "wire-mismatch", io.sendRefusal) };
-    const refusal = await this.transmissionRefusal(req, io.maxAttempts);
+    const entry = this.state.outbox[req.messageId];
+    // The peer needs a commitment however often it was tried before.
+    const unlimited =
+      resend && entry && this.repeatedCommitment(this.outboundFromEntry(entry).message);
+    const refusal = await this.transmissionRefusal(
+      req,
+      unlimited ? Number.POSITIVE_INFINITY : io.maxAttempts,
+    );
     if (refusal) return { result: this.refuseTransmission(req, refusal[0], refusal[1]) };
     const intent = this.state.outbox[req.messageId]?.intent;
     const at = this.now();
@@ -16942,39 +17052,12 @@ export class AgentRuntime {
           !this.approvalSenderBlocked(address?.party ?? "", key, at),
       )
       .flatMap(({ endpoints }) => endpoints ?? []);
-    const checkRelease = () => {
-      const unshown = entry && this.statusAnswers?.sendingRefusal(entry);
-      const agreement = !unshown && message ? this.messageAgreementRefusal(message) : undefined;
-      const refusal: ReleaseRefusal | undefined = unshown
-        ? this.outbound.statusRefusal(unshown)
-        : !agreement && entry && message
-          ? approvalCurrent && !approvalCurrent()
-            ? { detail: REPLY_APPROVAL_ENDED }
-            : this.queuedReleaseRefusal(entry, message, "send")
-          : undefined;
-      return { unshown, agreement, refusal };
-    };
-    const { unshown, agreement, refusal } =
-      entry && this.statusAnswers
-        ? this.statusAnswers.withSending(entry, checkRelease)
-        : checkRelease();
-    let sendRefusal: [TransmissionRefusal, string] | undefined;
+    const last = entry && message && this.refusalAtSend(entry, message, at, approvalCurrent);
+    const refusal = last?.refusal;
+    let sendRefusal: readonly [TransmissionRefusal, string] | undefined;
     if (!entry || this.state.outbox[req.messageId] !== entry || !message)
       sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
-    else if (agreement)
-      sendRefusal = [
-        agreement.reason === "expired" ||
-        agreement.reason === "protocol-violation" ||
-        agreement.reason === "purpose-not-permitted" ||
-        agreement.reason === "pending-agreement" ||
-        agreement.reason === "no-agreement"
-          ? agreement.reason
-          : "not-authorised",
-        agreement.detail,
-      ];
-    else if (!instantBefore(at, message.expiresAt) && !this.repeatedCommitment(message))
-      sendRefusal = ["expired", `message expired at ${message.expiresAt}`];
-    else if (refusal) sendRefusal = [unshown?.reason ?? "not-authorised", refusal.detail];
+    else if (last?.refused) sendRefusal = last.refused;
     else if (entry.namedApproval && (!namedPending || !address?.party))
       sendRefusal = ["not-authorised", "The named approval request is no longer required."];
     else if (entry.namedApproval && address?.party && !endpoints?.length)
@@ -16987,9 +17070,7 @@ export class AgentRuntime {
       ];
       return this.exclusive(async () => {
         this.finishUnsentTransmission(req, { number: attempt, resend }, detail);
-        if (refusal && message) this.outbound.refuseQueuedRelease(message, refusal);
-        if (agreement && message && agreement.reason !== "pending-agreement")
-          this.outbound.refuseQueuedRelease(message, agreement);
+        if (last?.record && message) this.outbound.refuseQueuedRelease(message, last.record);
         if (
           entry?.namedApproval &&
           namedPending &&
@@ -17007,6 +17088,7 @@ export class AgentRuntime {
       });
     }
     const outbound = this.outboundFromEntry(entry, message, endpoints);
+    this.interruptedSends.delete(req.messageId);
     // A timeout does not cancel the request: keep observing it and record its settlement.
     let settled = false;
     const call = (async () => io.send(outbound))().finally(() => {
@@ -17179,9 +17261,11 @@ export class AgentRuntime {
     return undefined;
   }
 
-  private stoppedTransmission(req: TransmitRequest): [TransmissionRefusal, string] | undefined {
+  private stoppedTransmission(
+    req: TransmitRequest,
+    entry = this.state.outbox[req.messageId],
+  ): [TransmissionRefusal, string] | undefined {
     if (!this.stopped) return undefined;
-    const entry = this.state.outbox[req.messageId];
     if (entry?.intent) {
       const message = this.outboundFromEntry(entry).message;
       const unlisted = this.unlistedTransmission(message);
@@ -17197,10 +17281,10 @@ export class AgentRuntime {
   private async transmissionRefusal(
     req: TransmitRequest,
     maxAttempts = MAX_TRANSMISSION_ATTEMPTS,
+    entry = this.state.outbox[req.messageId],
   ): Promise<[TransmissionRefusal, string] | undefined> {
-    const stopped = this.stoppedTransmission(req);
+    const stopped = this.stoppedTransmission(req, entry);
     if (stopped) return stopped;
-    const entry = this.state.outbox[req.messageId];
     if (!entry) return ["unknown-message", "not a message in this agent's outbox"];
     if (wireDigest(entry.wire) !== req.wireDigest)
       return ["wire-mismatch", "payload differs from the outbox entry"];
@@ -17209,7 +17293,7 @@ export class AgentRuntime {
     if (unlisted) return unlisted;
     if (entry.intent) await this.refreshApprovalActors(entry.intent);
     await this.statusAnswers?.readEntries([entry]);
-    const interrupted = this.stoppedTransmission(req);
+    const interrupted = this.stoppedTransmission(req, entry);
     if (interrupted) return interrupted;
     const refusal = this.dispatchRefusal(entry, message);
     if (refusal) {
@@ -20838,7 +20922,7 @@ export class AgentRuntime {
       for (const present of publication.trace) present();
       if (opts.provisional && this.commitments02(entry.conversation)) {
         this.provisionalAnswers.delete(out.id);
-        this.provisionalAnswers.set(out.id, out);
+        this.provisionalAnswers.set(out.id, entry);
         for (const id of this.provisionalAnswers.keys()) {
           if (this.provisionalAnswers.size <= 256) break;
           this.provisionalAnswers.delete(id);
