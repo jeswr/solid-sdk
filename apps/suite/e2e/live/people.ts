@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Claude Opus 5.6
+// AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // People with real accounts and pods on the live harness's Solid server. Nothing here injects a
 // session: signing in always goes through the suite's own button and the server's login page.
 import { randomUUID } from "node:crypto";
@@ -472,6 +473,11 @@ export const withInbox = ({ name, storage, webId }: Person): Record<string, stri
 /** Complete the server's own login page, and its consent page when it asks. */
 export async function logIn(page: Page, start: () => Promise<void>, person: Person) {
   const [popup] = await Promise.all([page.context().waitForEvent("page"), start()]);
+  await completeLogIn(popup, person);
+}
+
+/** The suite opens this in a popup. SolidOS visits the same form in its own tab. */
+export async function completeLogIn(popup: Page, person: Person) {
   // A browser the server remembers offers its last account first.
   const different = popup.getByRole("button", { name: "Use a different account", exact: true });
   // Services name these fields differently, and some repeat the form hidden for small screens.
