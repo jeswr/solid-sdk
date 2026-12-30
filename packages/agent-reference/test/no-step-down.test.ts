@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-11-b)
@@ -14,6 +15,7 @@ import { join } from "path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type { Message } from "../src/core/types.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
@@ -80,7 +82,7 @@ it("declares only baseline over signed entry email and leaves other pairs unorde
   expect(configurationAtLeast(entry, "urn:unknown")).toBe(false);
 });
 
-async function fixture(allowDecision = true) {
+async function fixture(allowDecision = true, askForAction = false) {
   const f = await controlsFixture();
   const { cast, peer } = f;
   const attacker = await cast.add(
@@ -88,13 +90,13 @@ async function fixture(allowDecision = true) {
     mandateOf("other", []),
     [operation.id],
   );
+  const permission = { type: "permission" as const, action: "use" as const, target: operation.id };
   const receiver = await cast.add(
     principal,
-    mandateOf(
-      "step-down",
-      [{ type: "permission", action: "use", target: operation.id }],
-      allowDecision ? [{ type: "permission", action: "use", target: approvalTarget }] : [],
-    ),
+    mandateOf("step-down", askForAction ? [] : [permission], [
+      ...(askForAction ? [permission] : []),
+      ...(allowDecision ? [{ ...permission, target: approvalTarget }] : []),
+    ]),
     [operation.id],
     { ownerKey: f.receiver.ownerKey },
   );
@@ -104,7 +106,9 @@ async function fixture(allowDecision = true) {
   const make = async (
     accepted = [entry, CONFIG_ED25519, CONFIG_TRANSPORT_EMAIL],
     store: StateStore = f.store,
-    extra: Partial<Pick<AgentRuntimeOptions, "limits" | "ledger" | "retainApprovalPrompts">> = {},
+    extra: Partial<
+      Pick<AgentRuntimeOptions, "limits" | "ledger" | "retainApprovalPrompts" | "recordPolicy">
+    > = {},
     gates: AgentRuntimeOptions["gates"] = {},
     unboundKid?: string,
   ) => {
@@ -121,6 +125,15 @@ async function fixture(allowDecision = true) {
       mandateJws: receiver.mandateJws,
       trust,
       accepted,
+      effects: askForAction
+        ? [
+            {
+              id: "urn:adapter:local",
+              execute: async () => ({ conclusion: "completed", observed: {} }),
+              reconcile: async () => ({ conclusion: "completed", observed: {} }),
+            },
+          ]
+        : [],
       handlers: [
         {
           ...f.handler,
@@ -453,6 +466,191 @@ it("holds a quiet party's weaker offer after a trusted-party flood and restart",
   expect(store.load().configurationEvictions?.map(({ party }) => party)).toEqual([
     f.attacker.identity.party,
   ]);
+});
+
+it("bounds a configuration hold by the local record period", async () => {
+  const f = await fixture();
+  const at = f.now().toISOString();
+  f.store.save({
+    ...stateForPrincipal(f.store, principal),
+    configurationEvictions: [
+      { party: sender.party, configuration: CONFIG_ED25519, lastSeenAt: at, at },
+    ],
+  });
+  const runtime = await f.make(undefined, f.store, {
+    recordPolicy: { period: "P30D" },
+    limits: { maxMessageLifetimeMs: 40 * day },
+  });
+  const message = {
+    ...f.invoke(1, CONFIG_TRANSPORT_EMAIL),
+    expiresAt: new Date(+f.now() + 40 * day).toISOString(),
+  };
+  const held = await f.send(runtime, message);
+  expect(held.disposition).toBe("pending-approval");
+  expect(runtime.workHoldingRecord()).toContainEqual(
+    expect.objectContaining({
+      end: new Date(+f.now() + 30 * day).toISOString(),
+    }),
+  );
+  f.advance(30 * day);
+  expect(
+    await runtime.submitApproval(
+      await f.cast.approval(
+        principal.name,
+        required(held.pendingApproval).actionDigest,
+        message.conversation,
+      ),
+    ),
+  ).toMatchObject({ disposition: "rejected" });
+  expect(runtime.pendingApprovals()).toEqual([]);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("keeps a named role question after a completed configuration answer and restart", async () => {
+  const f = await fixture();
+  const extra = { recordPolicy: { period: "P30D" } };
+  const runtime = await f.make(undefined, f.store, extra);
+  await f.send(runtime, f.invoke(1));
+  const offer = f.invoke(2, entry);
+  const held = required((await f.send(runtime, offer)).pendingApproval);
+  vi.spyOn(runtime["inbound"], "checkRepresentation").mockResolvedValueOnce({
+    type: "representation-assessment",
+    evaluator: principal.actor,
+    actor: sender.actor,
+    party: sender.party,
+    operation: operation.id,
+    at: f.now().toISOString(),
+    outcome: "not-accepted",
+    reason: "approval-required",
+    deciderRole: "urn:role:trustee",
+  });
+  const yes = await f.cast.approval(principal.name, held.actionDigest, offer.conversation);
+  expect((await runtime.submitApproval(yes)).disposition).toBe("pending-approval");
+  const work = runtime.workHoldingRecord();
+  expect(work).toEqual([
+    expect.objectContaining({ kind: "question", conversation: offer.conversation }),
+  ]);
+  const before = f.ledger.entries().length;
+  runtime.close();
+  const next = await f.make(undefined, f.store, extra);
+  expect(next.workHoldingRecord()).toEqual(work);
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .filter(({ record }) => record.type === "gate-decision"),
+  ).toEqual([]);
+  await next.closeConversation(offer.conversation, "withdrawn");
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it.each([
+  { scenario: "alone", second: false, ordinaryAction: false },
+  { scenario: "with another hold", second: true, ordinaryAction: false },
+  {
+    scenario: "after answering the second hold first",
+    second: true,
+    ordinaryAction: false,
+    answerSecond: true,
+  },
+  { scenario: "with another hold and an intervening action", second: true, ordinaryAction: true },
+])("finishes an interrupted configuration answer on restart $scenario", async ({
+  second,
+  ordinaryAction,
+  answerSecond,
+}) => {
+  const f = await fixture(true, ordinaryAction);
+  const extra = { recordPolicy: { period: "P30D" } };
+  const runtime = await f.make(undefined, f.store, extra, { configuration: BASELINE });
+  await f.send(runtime, f.invoke(1));
+  const offer = f.invoke(2, entry);
+  const wire = await craftSigned(f.peer, offer);
+  const digest = required((await runtime.receive(wire)).pendingApproval).actionDigest;
+  const yes = await f.cast.approval(principal.name, digest, offer.conversation);
+  const other = second
+    ? required((await f.send(runtime, f.invoke(3, entry))).pendingApproval)
+    : undefined;
+  const answerOther = async (on: AgentRuntime) => {
+    const { actionDigest, intent } = required(other);
+    const approval = await f.cast.approval(principal.name, actionDigest, intent.conversation);
+    expect((await on.submitApproval(approval)).disposition).toBe("accepted");
+  };
+  if (answerSecond) await answerOther(runtime);
+  if (ordinaryAction) {
+    const taskId = "urn:task:other";
+    const action = await runtime.runTask({
+      taskId,
+      kind: "local",
+      plan: {
+        adapter: "urn:adapter:local",
+        key: "urn:effect:local",
+        activityType: "urn:activity:local",
+        params: {},
+        intent: {
+          action: "use",
+          operation: operation.id,
+          target: operation.id,
+          recipient: sender.party,
+          conversation: taskId,
+          parameters: {},
+        },
+      },
+    });
+    const approval = await f.cast.approval(
+      principal.name,
+      required(action.pendingApproval),
+      taskId,
+    );
+    expect((await runtime.submitApproval(approval)).disposition).toBe("accepted");
+  }
+  // Stop at the first lookup and reopen only the last durable state and ledger.
+  const lookup = vi
+    .spyOn(runtime["inbound"], "verifyIntegrity")
+    .mockRejectedValueOnce(new Error("interrupted"));
+  await expect(runtime.submitApproval(yes)).rejects.toThrow("interrupted");
+  lookup.mockRestore();
+  runtime.close();
+  const next = await f.make(undefined, f.store, extra);
+  const rows = f.ledger.entries().map(({ record }) => record);
+  expect(next.pendingApprovals().map((p) => p.actionDigest)).toEqual(
+    other && !answerSecond ? [other.actionDigest] : [],
+  );
+  expect(rows.filter((r) => r.type === "approval" && r.actionDigest === digest)).toHaveLength(1);
+  expect(
+    rows
+      .filter((r) => r.type === "gate-decision" && r.messageId === offer.id)
+      .map((r) => r.outcome),
+  ).toEqual(["ask-principal", "refuse"]);
+  if (other && !answerSecond) {
+    const pending = required(
+      f.ledger
+        .entries()
+        .find(
+          ({ record }) =>
+            record.type === "gate-decision" &&
+            record.messageId === f.invoke(3).id &&
+            record.outcome === "ask-principal",
+        ),
+    );
+    expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([
+      expect.objectContaining({ seq: pending.seq, problem: "hold-open", detail: "no answer" }),
+    ]);
+    await answerOther(next);
+  }
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+  expect((await next.submitApproval(yes)).disposition).toBe("rejected");
+  expect((await next.receive(wire)).pendingApproval?.actionDigest).toBe(digest);
+  expect(
+    f.ledger
+      .entries()
+      .filter(
+        ({ record }) =>
+          record.type === "configuration-approval-requested" && record.actionDigest === digest,
+      ),
+  ).toHaveLength(2);
+  const fresh = await f.cast.approval(principal.name, digest, offer.conversation);
+  expect((await next.submitApproval(fresh)).disposition).toBe("accepted");
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 
 it("holds an unordered offer against an evicted floor and signs only floor-compatible alternatives", async () => {
@@ -976,10 +1174,14 @@ it("seeds recent eviction times when upgrading a snapshot that only has a list",
   expect(await f.send(runtime, f.invoke(1))).toMatchObject({ admitted: true });
 });
 
-it.each([
-  false,
-  true,
-])("preserves a capacity-blocked approval and durably consumes it once on retry (unbound signer: %s)", async (unbound) => {
+it.each(
+  [false, true].flatMap((unbound) =>
+    [undefined, { period: "P30D" }].map((recordPolicy) => ({ unbound, recordPolicy })),
+  ),
+)("handles a capacity-blocked approval (unbound signer: $unbound, policy: $recordPolicy)", async ({
+  unbound,
+  recordPolicy,
+}) => {
   const f = await fixture();
   const now = f.now().getTime();
   const lastSeenAt = new Date(now - 2 * replayWindow - 1).toISOString();
@@ -1007,7 +1209,7 @@ it.each([
   const runtime = await f.make(
     undefined,
     f.store,
-    { limits },
+    { limits, recordPolicy },
     {
       maxConfigurationEvictionsPerReplayWindow: 2,
     },
@@ -1019,19 +1221,38 @@ it.each([
   const approval = await f.cast.approval(principal.name, request.actionDigest, offer.conversation);
   runtime.close();
 
-  const restarted = await f.make(undefined, f.store, { limits }, {}, unboundKid);
+  const restarted = await f.make(undefined, f.store, { limits, recordPolicy }, {}, unboundKid);
   const before = f.store.load();
   expect(await restarted.submitApproval(approval)).toMatchObject({
     disposition: "rejected",
     reason: "capacity",
     outbound: [],
   });
-  expect(f.store.load().usedApprovals).toEqual(before.usedApprovals);
-  expect(restarted.pendingApprovals()).toEqual([{ ...request, conversation: offer.conversation }]);
+  const approvalId = String(required(decodeJws(approval).payload?.id));
+  if (recordPolicy) {
+    expect(f.store.load().usedApprovals[approvalId]).toBe(true);
+    expect(restarted.pendingApprovals()).toEqual([]);
+  } else {
+    expect(f.store.load().usedApprovals).toEqual(before.usedApprovals);
+    expect(restarted.pendingApprovals()).toEqual([
+      { ...request, conversation: offer.conversation },
+    ]);
+  }
   expect(f.store.load().seen[offer.id]).toBeUndefined();
   expect(f.onInvoke).not.toHaveBeenCalled();
   f.advance(1);
-  const approvalId = String(required(decodeJws(approval).payload?.id));
+  let answer = approval;
+  if (recordPolicy) {
+    expect(await restarted.preflightApproval(approval)).toEqual({
+      ok: false,
+      reason: "approval-denied",
+    });
+    expect((await restarted.submitApproval(approval)).disposition).toBe("rejected");
+    expect((await f.send(restarted, offer)).pendingApproval).toEqual(request);
+    expect((await restarted.submitApproval(approval)).disposition).toBe("rejected");
+    expect(f.onInvoke).not.toHaveBeenCalled();
+    answer = await f.cast.approval(principal.name, request.actionDigest, offer.conversation);
+  }
   const append = f.ledger.append.bind(f.ledger);
   const savedAtIngress = vi.fn(() => f.store.load());
   const ledgerSpy = vi.spyOn(f.ledger, "append").mockImplementation((record, ...args) => {
@@ -1040,13 +1261,14 @@ it.each([
   });
   onTestFinished(() => ledgerSpy.mockRestore());
   const [first, second] = await Promise.all([
-    restarted.submitApproval(approval),
-    restarted.submitApproval(approval),
+    restarted.submitApproval(answer),
+    restarted.submitApproval(answer),
   ]);
   expect(first).toMatchObject({ admitted: true });
   expect(savedAtIngress).toHaveBeenCalledTimes(1);
   const saved = required(savedAtIngress.mock.results[0]?.value);
   expect(saved.usedApprovals[approvalId]).toBe(true);
+  expect(saved.usedApprovals[String(required(decodeJws(answer).payload?.id))]).toBe(true);
   expect(saved.configurationHolds?.[request.actionDigest]).toBeUndefined();
   expect(saved.seen[offer.id]).toBeUndefined();
   expect(second).toMatchObject({
@@ -1056,6 +1278,20 @@ it.each([
   });
   expect(restarted.pendingApprovals()).toHaveLength(0);
   expect(f.onInvoke).toHaveBeenCalledTimes(1);
+  if (recordPolicy) {
+    const rows = f.ledger.entries().map(({ record }) => record);
+    expect(rows.filter((r) => r.type === "configuration-approval-requested")).toHaveLength(2);
+    expect(rows.filter((r) => r.type === "approval")).toHaveLength(2);
+    expect(rows.filter((r) => r.type === "approval-refused" && r.id === approvalId)).toHaveLength(
+      1,
+    );
+    expect(
+      rows
+        .filter((r) => r.type === "gate-decision" && r.messageId === offer.id)
+        .map((r) => r.outcome),
+    ).toEqual(["ask-principal", "refuse", "ask-principal", "admit"]);
+    expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+  }
 });
 
 it("refuses an evicted party at capacity without asking or consuming an approval", async () => {

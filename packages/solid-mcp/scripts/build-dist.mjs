@@ -19,8 +19,8 @@
  *   - EXTERNAL (resolved by the consumer): everything else —
  *       `@jeswr/rdf-serialize`, `@modelcontextprotocol/sdk`, `zod`, `n3`,
  *       `@solid/object`, `@rdfjs/wrapper`, `@rdfjs/types`, AND fetch-rdf's OWN npm runtime deps
- *       `jsonld-streaming-parser` + `content-type` (all npm-published; we add the
- *       latter two to our `dependencies` so the consumer resolves them).
+ *       `jsonld-context-parser`, `canonicalize`, `content-type`, and `n3`.
+ *       These are runtime dependencies so the consumer installs them.
  *
  * THREE entry points:
  *   - `src/index.ts`  -> `dist/index.js`  (the library public API)
@@ -60,6 +60,9 @@ const EXTERNAL = [
   "@rdfjs/wrapper",
   "@rdfjs/types",
   // @jeswr/fetch-rdf's own runtime deps — npm-published, kept external:
+  "jsonld-context-parser",
+  "canonicalize",
+  // The bounded RDF parser still uses this directly.
   "jsonld-streaming-parser",
   "content-type",
   // @jeswr/guarded-fetch ships a proper committed dist/ (unlike fetch-rdf), so

@@ -36,6 +36,7 @@
     "./vocab/answerable-stores.shacl.ttl": "./vocab/answerable-stores.shacl.ttl",
     "./vocab/context/store-v1.jsonld": "./vocab/context/store-v1.jsonld",
     "./vocab/context/store-v1.1.jsonld": "./vocab/context/store-v1.1.jsonld",
+    "./vocab/context/store-v1.2.jsonld": "./vocab/context/store-v1.2.jsonld",
     "./vocab/scenario.ttl": "./vocab/scenario.ttl",
     "./vocab/context/scenario-v1.jsonld": "./vocab/context/scenario-v1.jsonld",
     "./vocab/context/scenario-v1.README.md": "./vocab/context/scenario-v1.README.md",

@@ -115,9 +115,9 @@
     }
   ],
   "generated": {
-    "commit": "eec370f442fcd671ac9bf23e58919a7849c9ea3d",
+    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
     "core": "scripted",
-    "statement": "sha-256:9e1b6938af0caaa7cfffefa3929a639c61d3e9b5387afd28f209cbd987c3445a"
+    "statement": "sha-256:ae92ba8b41a0543558f0ba9cedcda385ce4f150fbf4cfd8eb070d7df650f23f3"
   },
   "standIns": [
     {
@@ -291,7 +291,7 @@
       "caption": "Mossbridge Payment Desk's payee account statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01a46221b9753642e30b15f5449581440f8698311bab67cd2cd6ddb80bd5d892"
+        "sha-256:bf20207c571c0bf705f6438cc275b3d72502fdf253be7b5d7e841065f196e782"
       ]
     },
     {
@@ -729,7 +729,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:71fe85da5f8b7cf6e6c1b065dbde252445f342b34062949edd37dfa705124f82"
+        "sha-256:090a9e3cba4117674d8f4c9dcf6d08158350a2d10bf66f43364826e4dcb6449c"
       ]
     },
     {
@@ -1795,7 +1795,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:c1d02058540265e81f55e6dcd882d013c5b12efdde9826237f286a8e7b09e1c2"
+        "sha-256:3a626cbee0f6269d12c83b9b6a653f254324c56e11aeb1996d457db06f007fb7"
       ]
     },
     {
@@ -2017,7 +2017,7 @@
       "caption": "The gate holds the action and asks Sam, the fictional applicant.",
       "gateRun": 1,
       "linked": [
-        "sha-256:148acd95ae053515dc0a3291a17d57fc7feeef7d53a4d98cda07dc9ecbb8cb41"
+        "sha-256:3a186340af6b262bd5aee794df442ab730011e58225a99cc777f5108054bf522"
       ]
     },
     {
@@ -2298,7 +2298,7 @@
       "caption": "The accept message goes to Bracken Lantern Valuations’ agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:4fb3491cb3b6f547866cf358d9bebdc880957068f601b3c9f4ba7c974d6f16df"
+        "sha-256:247f1ae9bd78ac5dae9349e93c8fa27957de960b87cc55efe0cec5fb6d826f06"
       ]
     },
     {
@@ -2732,7 +2732,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 1,
       "linked": [
-        "sha-256:01ecf0b06be3be50b34cc54674fa02cad67e8aae96ae6493f6d1608d598b3e4e"
+        "sha-256:47acaf0faff6986da301a8193e03201096248a443093589777174af00ddb9cd0"
       ]
     },
     {
@@ -2965,7 +2965,7 @@
       "caption": "The receipt message goes to Sam’s agent.",
       "gateRun": 2,
       "linked": [
-        "sha-256:9a2753efe33c0a150faea912e40a14d4ccdec951b922d84efc1e0afaa34c9d3f"
+        "sha-256:14753d449fe58ea79d11200541e9065f7782b068a6528530ed56efb9f18bebb4"
       ]
     },
     {
@@ -3317,7 +3317,7 @@
       "caption": "The message is admitted and passed to the core, labelled with its sources, terms and quality.",
       "gateRun": 3,
       "linked": [
-        "sha-256:f705a6fe2a696271493548066e97093b1e503ebc10747f26269c38637f56e7fb"
+        "sha-256:659d547fa5e3d874674b1d8c2e024f4309f10d107b12638e43c5d3354fcc8a59"
       ]
     },
     {
@@ -3694,7 +3694,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:34104efdad94f5301db8b9101eaff8f98cf51c3759e22a9b9c590968c5b20ee5"
+        "sha-256:efdcd0c6f97f93b80012e1b171c2fc3b1895f72197010a213026930406df938c"
       ]
     },
     {
@@ -4422,7 +4422,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:01ed1cc6e0bfe69e75266e464b7e50638a414006c37b49bb23bf42e4e4072043"
+        "sha-256:2c8d06c76c46178394a2f3987b24d9ee5dfda955b073ca39010b62c26c4f5d8a"
       ]
     },
     {
@@ -5430,7 +5430,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:baddfd7309d9d4992e9e16c85747bd9dedc7f2c01d74cbf9269e953abedf1065"
+        "sha-256:e3d92d0252cc3425865951aba6761e227c5c9e13f278c6a553b149f09189f58c"
       ]
     },
     {
@@ -6675,7 +6675,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:881c226153bb7df33236fc28b2da8ef6f02d96cdc735d13daab752cbfd8073cf"
+        "sha-256:bdd53daedd278d6c6a0d792046be9e80df8a2c5d3341d9e1742284a22f7ae91e"
       ]
     },
     {
@@ -8288,7 +8288,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:e1b8b12b9a51de474986475799d3fb6d33ca6789202ca39652a54ad3fbda7d21"
+        "sha-256:b84f862d0f542fd81a51688302e607e615d7a38930b9dfc2792538951ecb94a2"
       ]
     },
     {
@@ -8535,7 +8535,7 @@
       "caption": "The action goes: take the next step in Settle the checked payment with Mossbridge Payment Desk.",
       "gateRun": 1,
       "linked": [
-        "sha-256:82f03c4e4213caf4a00be7100dd8e59eabd40ce872a68e485be977424e2056d7"
+        "sha-256:ac84a76e611b270fe0620bf15c7c5500564c8a9e98416003b707fb8857f364a4"
       ]
     },
     {
@@ -9083,7 +9083,7 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:13fa31cca196116521a82e3512fdc5452f5f2890201abe2af5b9c292cb990066"
+        "sha-256:61a77aa5def223999e7a9e0bc65d49e3df96e5cf50772940683c50b188fa42f4"
       ]
     },
     {
@@ -10026,8 +10026,349 @@
         "sameDocument": "The protocol object and lifted facts are the same RDF document."
       },
       "linked": [
-        "sha-256:061cd77f6f5ae2d4ea29a7e1cd4d70b8cb54721f6adf24bbed61ba9ce43d69fc"
+        "sha-256:01c36c6111dfb7516d8f910d172d69925530ecc8c5b0bb9020b9b0e1f2cd55c0"
       ]
+    },
+    {
+      "seq": 150,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "mandate",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-2"
+        },
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-2"
+        }
+      ],
+      "reason": "no-action",
+      "caption": "This protocol message proposes no additional action.",
+      "gateRun": 5
+    },
+    {
+      "seq": 151,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "recipient",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "trust",
+          "suite": "register-chain",
+          "clause": "CORE-OUT-3"
+        },
+        {
+          "layer": "identity",
+          "suite": "pinned-key",
+          "clause": "CORE-OUT-3"
+        }
+      ],
+      "resolution": {
+        "question": "Is Mossbridge Payment Desk a party I can send Pay the agreed fee to?",
+        "path": [
+          {
+            "at": "Sam, the fictional applicant's own list",
+            "kind": "own-list",
+            "says": "Mossbridge Payment Desk is accepted for Pay the agreed fee."
+          }
+        ],
+        "answer": "Accepted, for Pay the agreed fee only."
+      },
+      "reason": "recipient-established",
+      "caption": "Mossbridge Payment Desk: Accepted, for Pay the agreed fee only.",
+      "gateRun": 5,
+      "linked": [
+        "sha-256:82941bdb87db3cea7a8c2b99d12e6971933bb608208a917329d3b498570394d0"
+      ]
+    },
+    {
+      "seq": 152,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "disclosure",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "data-access",
+          "suite": "by-value",
+          "clause": "CORE-OUT-4"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "The gate finds no personal data in this protocol message.",
+      "gateRun": 5
+    },
+    {
+      "seq": 153,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "data-terms",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "usage-control",
+          "suite": "odrl-rules",
+          "clause": "CORE-OUT-5"
+        }
+      ],
+      "reason": "no-personal-data",
+      "caption": "The gate finds no data terms to apply.",
+      "gateRun": 5
+    },
+    {
+      "seq": 154,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "limits-approval",
+      "verdict": "not-applicable",
+      "refs": [
+        {
+          "layer": "authority",
+          "suite": "mandate-signed",
+          "clause": "CORE-OUT-7"
+        }
+      ],
+      "reason": "no-action",
+      "caption": "The message release check is complete.",
+      "gateRun": 5
+    },
+    {
+      "seq": 155,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "check",
+      "check": "evidence",
+      "verdict": "pass",
+      "refs": [
+        {
+          "layer": "authenticity",
+          "suite": "jws",
+          "clause": "CORE-OUT-9"
+        },
+        {
+          "layer": "accountability",
+          "suite": "local-ledger",
+          "clause": "CORE-OUT-9"
+        }
+      ],
+      "rule": {
+        "id": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+        "text": "Every outgoing message is signed over its exact bytes and its decision appended to the hash-chained record."
+      },
+      "reason": "evidence-complete",
+      "caption": "Signed (JWS Ed DSA) with Sam’s agent's pinned key, and written to the record.",
+      "gateRun": 5
+    },
+    {
+      "seq": 156,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "outbound-gate",
+      "kind": "decision",
+      "verdict": "pass",
+      "outcome": "go",
+      "messageId": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0004",
+      "messageDigest": "sha-256:513bd64cc8b6210b4b09eb5e8897517f06d1cfa91a940f4838022c9feb3fa453",
+      "caption": "The refuse message goes to Mossbridge Payment Desk’s agent.",
+      "gateRun": 5,
+      "linked": [
+        "sha-256:c34a04477cc37bc03cf2f041c84911f94e44b1c62d13efecc9a34770a5c872e0"
+      ]
+    },
+    {
+      "seq": 157,
+      "step": 17,
+      "agent": "sams-agent",
+      "actionDigest": "sha-256:04351cbc7517eeced777f9c4a123e45075d631467961dde665d0f1a3b18cddc6",
+      "actionScope": {
+        "action": "distribute",
+        "target": "urn:op:payment",
+        "operation": "urn:op:payment",
+        "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+        "recipient": "urn:fictional:mossbridge-payment-desk",
+        "purpose": "urn:purpose:valuation",
+        "evidence": []
+      },
+      "part": "transport",
+      "kind": "message-out",
+      "messageId": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0004",
+      "packet": {
+        "jsonld": "{\"@context\":\"https://w3id.org/jeswr/awp/context/v1\",\"id\":\"urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0004\",\"type\":[\"Message\",\"Refuse\"],\"profile\":\"https://w3id.org/jeswr/awp/profile/pilot/0.1\",\"configuration\":\"https://w3id.org/jeswr/awp#config/signed-ed25519/0.1\",\"kind\":\"refuse\",\"conversation\":\"urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002\",\"from\":{\"id\":\"urn:awp:n:P4P_BLHOcDyVkNriVmWKPQsPvwvWo8sOupgZHXF_Xu4\",\"type\":\"ParticipantRef\",\"actor\":\"https://agents.hostco.example/sam#agent\",\"onBehalfOf\":\"https://sam.example/#me\",\"operator\":\"https://agents.hostco.example/#org\"},\"to\":{\"id\":\"urn:awp:n:5jwg-mWIgdlGSL26tfRh_g0JP_5us7DEqL7rTzeUti8\",\"type\":\"AudienceRef\",\"actor\":\"urn:fictional:payment-provider-agent:actor\",\"party\":\"urn:fictional:mossbridge-payment-desk\"},\"createdAt\":\"2026-11-13T09:00:00.000Z\",\"expiresAt\":\"2026-11-13T15:00:00.000Z\",\"inReplyTo\":\"urn:awp:engine-mortgage-fee-refusals-receipt-differs:payment-provider-agent:0002\",\"body\":{\"id\":\"urn:awp:n:7OB0QBESza-pqA2QfBsVQmTwiUgYUhsicp3cBPC_9cU\",\"type\":\"RefuseBody\",\"reason\":\"evidence-invalid\",\"ref\":\"urn:awp:engine-mortgage-fee-refusals-receipt-differs:payment-provider-agent:0002\"},\"proof\":{\"type\":\"JwsProof\",\"jws\":\"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOjdPQjBRQkVTemEtcHFBMlFmQnNWUW1Ud2lVZ1lVaHNpY3AzY0JQQ185Y1UiLCJyZWFzb24iOiJldmlkZW5jZS1pbnZhbGlkIiwicmVmIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtZmVlLXJlZnVzYWxzLXJlY2VpcHQtZGlmZmVyczpwYXltZW50LXByb3ZpZGVyLWFnZW50OjAwMDIiLCJ0eXBlIjoiUmVmdXNlQm9keSJ9LCJjb25maWd1cmF0aW9uIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjY29uZmlnL3NpZ25lZC1lZDI1NTE5LzAuMSIsImNvbnZlcnNhdGlvbiI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLWZlZS1yZWZ1c2Fscy1yZWNlaXB0LWRpZmZlcnM6c2FtLWFnZW50OjAwMDIiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJleHBpcmVzQXQiOiIyMDI2LTExLTEzVDE1OjAwOjAwLjAwMFoiLCJmcm9tIjp7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46UDRQX0JMSE9jRHlWa05yaVZtV0tQUXNQdnd2V284c091cGdaSFhGX1h1NCIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLWZlZS1yZWZ1c2Fscy1yZWNlaXB0LWRpZmZlcnM6c2FtLWFnZW50OjAwMDQiLCJpblJlcGx5VG8iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1mZWUtcmVmdXNhbHMtcmVjZWlwdC1kaWZmZXJzOnBheW1lbnQtcHJvdmlkZXItYWdlbnQ6MDAwMiIsImtpbmQiOiJyZWZ1c2UiLCJwcm9maWxlIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AvcHJvZmlsZS9waWxvdC8wLjEiLCJ0byI6eyJhY3RvciI6InVybjpmaWN0aW9uYWw6cGF5bWVudC1wcm92aWRlci1hZ2VudDphY3RvciIsImlkIjoidXJuOmF3cDpuOjVqd2ctbVdJZ2RsR1NMMjZ0ZlJoX2cwSlBfNXVzN0RFcUw3clR6ZVV0aTgiLCJwYXJ0eSI6InVybjpmaWN0aW9uYWw6bW9zc2JyaWRnZS1wYXltZW50LWRlc2siLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSwidHlwZSI6WyJNZXNzYWdlIiwiUmVmdXNlIl19.DBgLiGYLVtMjU3FhZLIup0iejMDKhx2xUGHqNo5HRO_nRWjS3xdXnbAwWlTpg7VAYOsXHIaKZPDMk4Yvw70kBA\"}}",
+        "context": "https://w3id.org/jeswr/awp/context/v1",
+        "rdf": "@prefix awp: <https://w3id.org/jeswr/awp#>.\n@prefix vc: <https://www.w3.org/2018/credentials#>.\n@prefix sec: <https://w3id.org/security#>.\n\n<urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0004> a awp:Message, awp:Refuse;\n    awp:body <urn:awp:n:7OB0QBESza-pqA2QfBsVQmTwiUgYUhsicp3cBPC_9cU>;\n    awp:configuration <https://w3id.org/jeswr/awp#config/signed-ed25519/0.1>;\n    awp:conversation <urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002>;\n    awp:createdAt \"2026-11-13T09:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:expiresAt \"2026-11-13T15:00:00.000Z\"^^<http://www.w3.org/2001/XMLSchema#dateTime>;\n    awp:from <urn:awp:n:P4P_BLHOcDyVkNriVmWKPQsPvwvWo8sOupgZHXF_Xu4>;\n    awp:inReplyTo <urn:awp:engine-mortgage-fee-refusals-receipt-differs:payment-provider-agent:0002>;\n    awp:kind <https://w3id.org/jeswr/awp#kind/refuse>;\n    awp:profile <https://w3id.org/jeswr/awp/profile/pilot/0.1>;\n    awp:to <urn:awp:n:5jwg-mWIgdlGSL26tfRh_g0JP_5us7DEqL7rTzeUti8>;\n    sec:proof _:awp0.\n<urn:awp:n:7OB0QBESza-pqA2QfBsVQmTwiUgYUhsicp3cBPC_9cU> a awp:RefuseBody;\n    awp:reason <https://w3id.org/jeswr/awp#reason/evidence-invalid>;\n    awp:ref <urn:awp:engine-mortgage-fee-refusals-receipt-differs:payment-provider-agent:0002>.\n<urn:awp:n:P4P_BLHOcDyVkNriVmWKPQsPvwvWo8sOupgZHXF_Xu4> a awp:ParticipantRef;\n    awp:actor <https://agents.hostco.example/sam#agent>;\n    <http://www.w3.org/ns/prov#actedOnBehalfOf> <https://sam.example/#me>;\n    awp:operator <https://agents.hostco.example/#org>.\n<urn:awp:n:5jwg-mWIgdlGSL26tfRh_g0JP_5us7DEqL7rTzeUti8> a awp:AudienceRef;\n    awp:actor <urn:fictional:payment-provider-agent:actor>;\n    awp:party <urn:fictional:mossbridge-payment-desk>.\n_:awp0 {\n_:awp1 a awp:JwsProof;\n    awp:jws \"eyJhbGciOiJFZERTQSIsImtpZCI6Ikdqb3JlbGxDbFc1dk9CZldDMVRUMmJ2QzlqMGNEdm9JNGdpTEhQMTlGMW8iLCJ0eXAiOiJhd3AtanNvbmxkK2p3cyJ9.eyJAY29udGV4dCI6Imh0dHBzOi8vdzNpZC5vcmcvamVzd3IvYXdwL2NvbnRleHQvdjEiLCJib2R5Ijp7ImlkIjoidXJuOmF3cDpuOjdPQjBRQkVTemEtcHFBMlFmQnNWUW1Ud2lVZ1lVaHNpY3AzY0JQQ185Y1UiLCJyZWFzb24iOiJldmlkZW5jZS1pbnZhbGlkIiwicmVmIjoidXJuOmF3cDplbmdpbmUtbW9ydGdhZ2UtZmVlLXJlZnVzYWxzLXJlY2VpcHQtZGlmZmVyczpwYXltZW50LXByb3ZpZGVyLWFnZW50OjAwMDIiLCJ0eXBlIjoiUmVmdXNlQm9keSJ9LCJjb25maWd1cmF0aW9uIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AjY29uZmlnL3NpZ25lZC1lZDI1NTE5LzAuMSIsImNvbnZlcnNhdGlvbiI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLWZlZS1yZWZ1c2Fscy1yZWNlaXB0LWRpZmZlcnM6c2FtLWFnZW50OjAwMDIiLCJjcmVhdGVkQXQiOiIyMDI2LTExLTEzVDA5OjAwOjAwLjAwMFoiLCJleHBpcmVzQXQiOiIyMDI2LTExLTEzVDE1OjAwOjAwLjAwMFoiLCJmcm9tIjp7ImFjdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvc2FtI2FnZW50IiwiaWQiOiJ1cm46YXdwOm46UDRQX0JMSE9jRHlWa05yaVZtV0tQUXNQdnd2V284c091cGdaSFhGX1h1NCIsIm9uQmVoYWxmT2YiOiJodHRwczovL3NhbS5leGFtcGxlLyNtZSIsIm9wZXJhdG9yIjoiaHR0cHM6Ly9hZ2VudHMuaG9zdGNvLmV4YW1wbGUvI29yZyIsInR5cGUiOiJQYXJ0aWNpcGFudFJlZiJ9LCJpZCI6InVybjphd3A6ZW5naW5lLW1vcnRnYWdlLWZlZS1yZWZ1c2Fscy1yZWNlaXB0LWRpZmZlcnM6c2FtLWFnZW50OjAwMDQiLCJpblJlcGx5VG8iOiJ1cm46YXdwOmVuZ2luZS1tb3J0Z2FnZS1mZWUtcmVmdXNhbHMtcmVjZWlwdC1kaWZmZXJzOnBheW1lbnQtcHJvdmlkZXItYWdlbnQ6MDAwMiIsImtpbmQiOiJyZWZ1c2UiLCJwcm9maWxlIjoiaHR0cHM6Ly93M2lkLm9yZy9qZXN3ci9hd3AvcHJvZmlsZS9waWxvdC8wLjEiLCJ0byI6eyJhY3RvciI6InVybjpmaWN0aW9uYWw6cGF5bWVudC1wcm92aWRlci1hZ2VudDphY3RvciIsImlkIjoidXJuOmF3cDpuOjVqd2ctbVdJZ2RsR1NMMjZ0ZlJoX2cwSlBfNXVzN0RFcUw3clR6ZVV0aTgiLCJwYXJ0eSI6InVybjpmaWN0aW9uYWw6bW9zc2JyaWRnZS1wYXltZW50LWRlc2siLCJ0eXBlIjoiQXVkaWVuY2VSZWYifSwidHlwZSI6WyJNZXNzYWdlIiwiUmVmdXNlIl19.DBgLiGYLVtMjU3FhZLIup0iejMDKhx2xUGHqNo5HRO_nRWjS3xdXnbAwWlTpg7VAYOsXHIaKZPDMk4Yvw70kBA\"\n}\n",
+        "attachments": [],
+        "id": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0004",
+        "from": "Sam’s agent",
+        "to": "Mossbridge Payment Desk’s agent",
+        "kind": "refuse",
+        "carriage": {
+          "suite": "direct-http",
+          "summary": "Handed to the carriage. Carries the protected message bytes; never trusted."
+        },
+        "layers": {
+          "header": {
+            "present": true,
+            "summary": "From Sam’s agent to Mossbridge Payment Desk’s agent; refuse; signed (JWS EdDSA, pinned actor key); valid 2026-11-13T09:00:00.000Z to 2026-11-13T15:00:00.000Z; a unique message identifier prevents replay.",
+            "raw": {
+              "profile": "https://w3id.org/jeswr/awp/profile/pilot/0.1",
+              "configuration": "https://w3id.org/jeswr/awp#config/signed-ed25519/0.1",
+              "id": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0004",
+              "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+              "kind": "refuse",
+              "from": {
+                "actor": "https://agents.hostco.example/sam#agent",
+                "onBehalfOf": "https://sam.example/#me",
+                "operator": "https://agents.hostco.example/#org"
+              },
+              "to": {
+                "actor": "urn:fictional:payment-provider-agent:actor",
+                "party": "urn:fictional:mossbridge-payment-desk"
+              },
+              "createdAt": "2026-11-13T09:00:00.000Z",
+              "expiresAt": "2026-11-13T15:00:00.000Z",
+              "inReplyTo": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:payment-provider-agent:0002",
+              "proof": {
+                "kid": "GjorellClW5vOBfWC1TT2bvC9j0cDvoI4giLHP19F1o",
+                "typ": "awp-jsonld+jws",
+                "alg": "EdDSA"
+              }
+            },
+            "digest": "sha-256:513bd64cc8b6210b4b09eb5e8897517f06d1cfa91a940f4838022c9feb3fa453"
+          },
+          "authority": {
+            "present": false,
+            "summary": "No statement of who the sender acts for."
+          },
+          "content": {
+            "present": true,
+            "summary": "Closes the conversation (refuse): evidence-invalid.",
+            "raw": {
+              "ref": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:payment-provider-agent:0002",
+              "reason": "evidence-invalid"
+            },
+            "digest": "sha-256:21efc23fc3874d23404984daceb0fc494b5825af26e857f826daa48b945f79cf"
+          },
+          "evidence": {
+            "present": false,
+            "summary": "No third-party statements."
+          },
+          "terms": {
+            "present": false,
+            "summary": "No terms travel with this message."
+          },
+          "provenance": {
+            "present": true,
+            "summary": "Answers the recorded earlier message.",
+            "raw": {
+              "conversation": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:sam-agent:0002",
+              "inReplyTo": "urn:awp:engine-mortgage-fee-refusals-receipt-differs:payment-provider-agent:0002"
+            }
+          }
+        }
+      },
+      "refs": [
+        {
+          "layer": "transport",
+          "suite": "direct-http"
+        },
+        {
+          "layer": "data-access",
+          "suite": "by-value"
+        },
+        {
+          "layer": "meaning",
+          "suite": "fixed-vocabulary"
+        }
+      ],
+      "caption": "Sam’s agent sends a refuse message to Mossbridge Payment Desk’s agent.",
+      "gateRun": 5
     }
   ],
   "linkedTable": "linked/mortgage-fee-refusals--baseline.json"

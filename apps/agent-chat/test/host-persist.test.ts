@@ -8,6 +8,7 @@
 import {
   AgentRuntime,
   BALANCE_OP,
+  BASELINE,
   DirectBus,
   digestOf,
   faceCheckAttestation,
@@ -235,6 +236,27 @@ function fixture(initial = "2026-11-29T10:00:00Z") {
 }
 
 const socks = "p:socks";
+
+it("refuses agreement rules 0.2 on reopening without discarding the saved session", async () => {
+  const f = fixture();
+  const host = await f.open();
+  await host.close();
+  const saved = f.savedRow()[1].snapshot;
+  const original = Object.getOwnPropertyDescriptor(BASELINE, "versions");
+  try {
+    Object.defineProperty(BASELINE, "versions", {
+      value: { commitments: "0.2" },
+      configurable: true,
+    });
+    await expect(f.open()).rejects.toThrow(
+      "This host does not support version 0.2 of the agreement rules yet.",
+    );
+    expect(f.savedRow()[1].snapshot).toEqual(saved);
+  } finally {
+    if (original) Object.defineProperty(BASELINE, "versions", original);
+    else Reflect.deleteProperty(BASELINE, "versions");
+  }
+});
 const jacket = "p:stormshell";
 async function limit(host: EngineHost, minor: number) {
   await host.changeSpending({

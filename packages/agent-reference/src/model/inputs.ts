@@ -41,6 +41,8 @@ export interface EvidenceItem {
     | "authorisation";
   /** The protection format (a mechanism profile identifier, e.g. `jws-compact`). */
   readonly format: string;
+  /** The holder’s terms for this signed statement, covered by the outer message proof. */
+  readonly terms?: JsonObject;
   /** The protected statement itself. */
   readonly value: string;
 }

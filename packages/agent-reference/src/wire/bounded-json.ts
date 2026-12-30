@@ -17,16 +17,29 @@ export function parseBoundedJson(text: string, limits: PilotLimits = DEFAULT_LIM
   let depth = 0;
   let inString = false;
   let escaped = false;
+  let stringLength = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text.charCodeAt(i);
     if (inString) {
-      if (escaped) escaped = false;
-      else if (ch === 0x5c) escaped = true;
-      else if (ch === 0x22) inString = false;
+      if (escaped) {
+        escaped = false;
+        // A Unicode escape represents one UTF-16 code unit.
+        if (ch === 0x75) i += 4;
+      } else if (ch === 0x5c) {
+        escaped = true;
+        continue;
+      } else if (ch === 0x22) {
+        inString = false;
+        continue;
+      }
+      if (++stringLength > limits.maxStringLength)
+        throw new BoundsError("string-too-long", `string exceeds ${limits.maxStringLength}`);
       continue;
     }
-    if (ch === 0x22) inString = true;
-    else if (ch === 0x7b || ch === 0x5b) {
+    if (ch === 0x22) {
+      inString = true;
+      stringLength = 0;
+    } else if (ch === 0x7b || ch === 0x5b) {
       depth++;
       if (depth > limits.maxJsonDepth) {
         throw new BoundsError("too-deep", `JSON nesting exceeds ${limits.maxJsonDepth}`);

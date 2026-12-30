@@ -14,6 +14,7 @@ import ShaclValidator from "rdf-validate-shacl";
 import { fileURLToPath } from "url";
 import { expect, it } from "vitest";
 import { digestBytes, digestOf } from "../src/core/canonical.js";
+import type { JsonObject } from "../src/core/types.js";
 import { GateMemory } from "../src/gates/common.js";
 import { OutboundGate } from "../src/gates/outbound.js";
 import { entities } from "../src/generated/model.js";
@@ -75,8 +76,38 @@ const gateCheck = {
   reason: "intact",
   at,
 };
+const formation = {
+  type: "agreement",
+  id: "urn:agreement",
+  conversation: "urn:conversation",
+  operation: { id: "urn:operation", version: "0.1" },
+  offer: "urn:offer",
+  acceptance: "urn:acceptance",
+  termsDigest: digest,
+  terms: { replaces: [digest], purpose: "urn:purpose" },
+  selection: { option: 1 },
+  offeror: { actor: "urn:offeror", onBehalfOf: "urn:party:one" },
+  acceptor: { actor: "urn:acceptor", onBehalfOf: "urn:party:two" },
+  formedAt: at,
+  commitmentsVersion: "0.2",
+  expiresAt: at,
+};
 const records = [
   gateCheck,
+  {
+    type: "message-out",
+    id: "urn:message:reply",
+    kind: "deliver",
+    conversation: "urn:conversation",
+    digest,
+    approvalBinding: {
+      type: "approval-message-binding",
+      message: "urn:message:reply",
+      messageDigest: digest,
+      replyContext: { request: "urn:message:request", requestPurpose: "urn:purpose:request" },
+    },
+    at,
+  },
   {
     type: "gate-decision",
     agent: "urn:actor",
@@ -147,6 +178,53 @@ const records = [
     duties: [{ kind: "delete", items: ["urn:item"] }],
     at,
   })),
+  formation,
+  ...["agreement-pending", "agreement-settled"].map((type) => ({
+    type,
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    acceptDigest: digest,
+    replaces: [digest, digestOf("other")],
+    replacedConversations: ["urn:old", "urn:other"],
+    nothingFurtherDue: true,
+    ...(type === "agreement-settled" && { effectiveAt: at }),
+  })),
+  {
+    type: "agreement-settled",
+    agreement: "urn:agreement",
+    conversation: "urn:conversation",
+    acceptDigest: digest,
+    replaces: [digest],
+    effectiveAt: at,
+  },
+  {
+    type: "agreement-condition-terms",
+    agreement: "urn:agreement",
+    claim: "claim:one",
+    reason: "purpose-not-permitted",
+    verdict: "fail",
+  },
+  {
+    type: "query-refusal",
+    gateRun: 1,
+    reason: "purpose-not-permitted",
+    publicReason: "not-authorised",
+  },
+  {
+    type: "subject-query-consent",
+    grant: digest,
+    consent: digest,
+    reason: "purpose-not-permitted",
+    publicReason: "not-authorised",
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    actionDigest: digest,
+    reason: "expired",
+    expiresAt: at,
+    at,
+  },
   {
     type: "agreement-voided",
     agreement: "urn:agreement",
@@ -159,6 +237,35 @@ const records = [
   },
   { type: "approval-requested", actionDigest: digest, conversation: "urn:conversation", at },
   { type: "approval", jws: "exact.compact.jws" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
+  {
+    type: "approval-refused",
+    reason: "expired",
+    conversation: "urn:conversation",
+    signer: "urn:signer",
+    at,
+  },
+  {
+    type: "items-deleted",
+    items: ["urn:item:2", "urn:item:1"],
+    conversation: "urn:conversation",
+    at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    actionDigest: digest,
+    reason: "expired",
+    at,
+    expiresAt: at,
+  },
+  {
+    type: "question-dropped",
+    conversation: "urn:conversation",
+    messageDigest: digest,
+    reason: "Closed by the operator",
+    at,
+  },
   {
     type: "ledger-checkpoint",
     prunedSegments: ["record.seg-2", "record.seg-1"],
@@ -182,7 +289,10 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
   const graph = recordGraphIri(entry.hash);
   const dataset = recordEntryDataset(entry);
   expect(dataset.getGraphs(null, null, null).map((term) => term.value)).toEqual([graph]);
-  const payloadType = REQUIRED_TYPED_RECORDS.get(record.type) ?? awp + "UntypedRecord";
+  const payloadType =
+    record.type === "agreement"
+      ? awp + "AgreementRecord"
+      : (REQUIRED_TYPED_RECORDS.get(record.type) ?? awp + "UntypedRecord");
   const payload = dataset.getObjects(graph, awp + "record", graph)[0]!;
   expect(dataset.countQuads(payload, rdfType, payloadType, graph)).toBe(1);
   const decoded = recordEntryFrom(readNQuads(writeNQuads(dataset)), graph);
@@ -195,6 +305,45 @@ it.each(records)("round-trips and shape-validates $type", async (record) => {
     report.conforms,
     report.results.map((result) => result.message.map((term) => term.value).join(" ")).join("\n"),
   ).toBe(true);
+});
+
+it("round-trips a checkpointed flood as an ordered list with typed bounds", async () => {
+  const f = await controlsFixture();
+  const runtime = await f.make({ limits: { maxMessagesPerSenderWindow: 1 } });
+  const mail = { from: "fictional@example.invalid", text: "Hello", purpose: "urn:purpose:test" };
+  await runtime.receiveEmail(mail);
+  const firstAt = f.now().toISOString();
+  await runtime.receiveEmail(mail);
+  f.advance(1);
+  const lastAt = f.now().toISOString();
+  await runtime.receiveEmail({ ...mail, text: "x".repeat(32_769) });
+  f.advance(1);
+  await runtime.checkpoint();
+
+  const entry = f.ledger.entries().at(-1)!;
+  const graph = recordGraphIri(entry.hash);
+  const dataset = recordEntryDataset(entry);
+  const projection = storeProjection(dataset, graph);
+  const report = await (await shapes()).validate(projection as never);
+  expect(report.conforms).toBe(true);
+  expect(recordEntryFrom(readNQuads(writeNQuads(dataset)), graph)).toEqual(entry);
+  expect(entry.record).toMatchObject({
+    type: "rejection",
+    count: 2,
+    dropped: 1,
+    firstAt,
+    lastAt,
+    sizeCount: 1,
+    refusals: [{ wireDigest: digestBytes(mail.text), at: firstAt }],
+    at: f.now().toISOString(),
+  });
+  const view = await linkedViewOfProjection(projection, "record");
+  expect(view.jsonld).toContain('"rejectionFirstAt"');
+  const restored = await parseRdf(view.jsonld, "application/ld+json", {
+    documentLoader: storeDocumentLoader,
+  });
+  expect(restored.size).toBe(projection.size);
+  for (const quad of restored) expect(projection.has(quad)).toBe(true);
 });
 
 it("reconstructs an inbound decision and its checks from the stored record alone", async () => {
@@ -478,6 +627,19 @@ it.each([
     "MandateRevokedRecord",
     { type: "mandate-revoked", mandate: "urn:mandate", version: 1, digest, at },
   ],
+  [
+    "MandateStatusAnswerRecord",
+    {
+      type: "mandate-status-answer",
+      place: "https://status.example/mandate",
+      statement: digest,
+      mandate: digest,
+      withdrawn: false,
+      madeAt: at,
+      validUntil: at,
+      at,
+    },
+  ],
 ] as const)("encodes %s as a typed ledger payload", async (className, record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
@@ -492,10 +654,15 @@ it.each([
   );
 });
 
-it.each([
+const legacyRecords: (JsonObject & { type: string })[] = [
+  formation,
   { type: "duplicate", message: "urn:message", interrupted: false, at },
+  { type: "items-deleted", items: ["urn:item:1"], at },
+  { ...gateCheck, conversation: "urn:conversation" },
+  { type: "approval", decision: "approve", actionDigest: digest, late: true, at },
   withdrawal,
-])("still reads the canonical legacy untyped encoding of $type", (record) => {
+];
+it.each(legacyRecords)("still reads the canonical legacy untyped encoding of $type", (record) => {
   const entry = new MemoryLedger().append(record, at);
   const graph = recordGraphIri(entry.hash);
   const encoded = recordEntryDataset(entry);

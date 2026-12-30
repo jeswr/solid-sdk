@@ -96,14 +96,14 @@ describe("rejected response cleanup", () => {
     }
   });
 
-  it("cancels the remaining body when the remote-context policy rejects", async () => {
+  it("rejects a closed body when the remote-context policy refuses its context", async () => {
     const cancel = vi.fn();
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(
           new TextEncoder().encode('{"@context":"https://example.org/refused","@id":"urn:s"}'),
         );
-        // Leave the response open to prove policy rejection stops further reads.
+        controller.close();
       },
       cancel,
     });
@@ -111,7 +111,7 @@ describe("rejected response cleanup", () => {
     await expect(fetchRdf(url, { fetch: vi.fn(async () => response) })).rejects.toBeInstanceOf(
       RdfFetchError,
     );
-    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(cancel).not.toHaveBeenCalled();
     expect(body.locked).toBe(false);
   });
 });

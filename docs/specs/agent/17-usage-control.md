@@ -24,6 +24,17 @@ Revised 24 December 2026: UC-4b settles the code a holder sends for a query refu
 its terms. It is `rule-not-accepted`, as DA-13 says. The open question is closed. No profile
 changes, so no profile has a new version.
 
+Revised 28 December 2026: `solid-access-control` has a closed mapping from terms to access
+rules, which is version 0.2 of that profile and is Defined. The section on the checks says in one
+place who decides whether an item may be passed on. The clauses it names have not changed.
+
+Revised 29 December 2026: `odrl-rules` 0.2 says what a date with no time zone means, and how a
+holder states a time limit on a statement it did not sign. It also says what a count counts,
+which recipients are named as parties, who the assignee is, and what an agent does that cannot
+send the notice a duty to inform asks for. It says what a duty to delete covers, and what the
+holder of its own statement still checks. Version 0.2 is not yet in the registry, so no
+published version changes.
+
 **Question: what may be done with the data, and who enforces it?**
 
 ## What this layer decides
@@ -193,6 +204,17 @@ Inbound conditions of use: can I accept these terms. Outbound mandate: does my p
 allow this. Outbound disclosure and conditions of use: do the terms on each item allow sending it
 to this recipient for this purpose.
 
+Whether an item may be passed on is for the party that supplies it to declare, in the terms on
+the item. It is passed on only where those terms permit `share` for that recipient and purpose.
+An item that needs terms and has none, or whose terms say only `use`, is not passed on (UC-8,
+UC-10). A holder may tighten the terms and never loosen them (CORE-E-6). A purpose that a peer
+states in its message gives no permission to pass anything on.
+
+The receiver of an item that was passed on sees the terms that the last sender attached. It does
+not see the issuer's own terms, so it cannot check that nobody loosened them. A later version
+of the message format carries the issuer's signed terms with the item. Until then the receiver
+has the word of the sender, whose own message is signed and in the record.
+
 ## Profiles
 
 | Profile | Name | Status | Builds on | Maturity of what it builds on | IRI |
@@ -277,8 +299,44 @@ same way.
   an item on MUST state each time limit to the next receiver in the first form, as the
   instant its own limit ends or an earlier one. It MUST NOT pass on the second form,
   which would start the period again (CORE-E-6).
-- A count is `odrl:count` with an `xsd:integer` that is not negative.
-- A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with one or more IRIs.
+- The terms inside a statement its source signed stay as the source wrote them. A holder
+  that passes such a statement on, and whose signed terms state a limit in the second form,
+  attaches terms of its own to that item in its message, covered by the message proof
+  (UC-2). They repeat the signed terms with each time limit in the first form. The receiver
+  applies both sets, and the stricter prevails (UC-9): attached terms never permit what the
+  signed terms do not. It keeps both with the item. A holder that cannot state a limit in
+  the first form does not pass the item on.
+- A statement can arrive more than once. The agent checks each arrival under the terms that
+  came with it, and keeps the terms and the time of the first arrival it admitted. A later
+  arrival replaces those terms only when the statement's own source sent it with nothing
+  attached: then the terms and the time are those of the later arrival. Once an item has been
+  deleted, its next arrival is a first arrival. Another holder's terms never tighten or loosen a
+  copy the agent already holds, whatever version of this profile the later message is under. An
+  item the agent holds under attached terms leaves only in a message that can carry such terms.
+- An item is the statement its source signed, named by the digest of that statement. Two
+  statements with the same `id` and different content, or from different issuers, are two items.
+  Each has its own terms, its own time and its own duties, and the arrival of one never cancels
+  or starts a duty on the other.
+- A duty to delete covers the item wherever the agent holds its content: in the context, in what
+  it took from the item by a mapping, and in the messages that carried it. The agent finds these
+  by the item's digest and never by a value that the item or its sender chose, such as an `id`.
+  A message that carried the item loses its content and keeps its digest. The other items that
+  came in it stay, as do statements that only name the deleted one, its subject or its issuer.
+- The messages that prove an agreement are kept for as long as the agreement needs its proof, so
+  they cannot carry an item that must be deleted. A `propose` or an `accept` that carries an item
+  under a duty to delete is refused with `terms-not-acceptable`, and an agent does not send one.
+  Such an item goes in a message of its own.
+- A count is `odrl:count` with an `xsd:integer` that is not negative. On a permission to
+  `aggregate` it counts the distinct subjects of the inputs. Many inputs about one subject count
+  as one, except in that subject's own consent, where it counts the inputs. On any other action it counts
+  how many times the action has been done under that permission, the proposed one included. For
+  a subject's consent that is the number of answers released under it. An agent that does not
+  keep the number gives `missing-context`.
+- A purpose or a recipient is `odrl:purpose` or `odrl:recipient` with one or more IRIs. A
+  recipient that is a DID, or that the agent's own trust records hold as a party, is that party
+  and nobody else. Any other IRI may name a kind of recipient. Where the agent has not
+  established whether the recipient is of that kind, the constraint is not decided, with
+  `missing-context`.
 - A rule has at most one constraint for each left operand, and a constraint has exactly
   one left operand, one operator and one right operand. `odrl:isAnyOf` and
   `odrl:isNoneOf` take one or more IRIs. Every other operator takes one value.
@@ -292,7 +350,9 @@ same way.
   | `odrl:count` | `odrl:lt`, `odrl:lteq`, `odrl:gt`, `odrl:gteq`, `odrl:eq` | `xsd:integer`, not negative |
 
   Any other operator, left operand, pairing or datatype is outside the subset
-  (`unsupported-term`).
+  (`unsupported-term`). That includes a date and time with no time zone. It names a different
+  instant on each machine, so it cannot be read: a permission that depends on it permits
+  nothing, and a prohibition or duty that depends on it is not decided (UC-4).
 - The subset has no term for the rule a permission to `derive` names or for the terms
   its output carries, and none is minted here. Version 0.2 leaves both open. In this
   version they are carried by the consent or grant that holds the policy, as the derived
@@ -312,6 +372,23 @@ UTC, for an item admitted on 13 November 2026, 12:00 UTC:
 | Permission to `use`, `odrl:purpose` `odrl:isAnyOf` two IRIs | Use for a purpose narrower than the second | Permitted |
 | Permission to `use`, `odrl:count` `odrl:lteq` `"3"^^xsd:decimal` | Any | Not decided, `unsupported-term` |
 | Permission to `store`, `odrl:elapsedTime` `odrl:gteq` `P1D` | Any | Not decided, `unsupported-term` |
+| Permission to `store`, `odrl:dateTime` `odrl:lteq` `2027-01-31T00:00:00`, with no time zone | Any | Not decided, `unsupported-term` |
+
+An agent that sends its own statement, or one its party issued, is not bound as a holder by the
+terms it attaches: it has nobody to inform and no time of admission. Every other check applies to
+it as to any item: the purpose of the message, the need for the item, and the principal's rules on
+what may be disclosed (UNS-9, CORE-OUT-4).
+
+A reply that carries an item is for the purpose that the request it answers stated. Where the
+request stated none, or the reply answers the agreement and not a request, it is for the purpose
+that the agreement in effect in the same exchange states. Where there is no such agreement, it is
+for the purpose its own action states. Where none of these states one, the check gives
+`missing-context` (UC-11). A purpose is never taken from the item, from how the agent came to hold
+it, or from another exchange.
+
+The duty to inform the assigner arises only when the item is shared. An agent that cannot send
+that notice MAY admit the item and use it, and MUST NOT share it: the proposed sharing gives
+`fail` with `terms-not-acceptable`, and no approval waives it.
 
 An agent that implements `odrl-rules` evaluates every element in the first table, in
 permissions, prohibitions and duties alike. An agent that evaluates fewer does not
@@ -335,10 +412,17 @@ in it, as the subset above says. A permission to `aggregate` MAY carry a count c
 smallest number of subjects or inputs the result must cover. Without such a permission, a
 derived statement carries the terms of every input.
 
-A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`: the
+A subject's consent to a subject-scoped query (DA-14) is a permission to `derive`. Where the rule
+aggregates it is also a permission to `aggregate`, and a consent that gives only `derive` does
+not cover such a rule. A permission to `use` gives both (UC-10). In the consent the
 subject is the assigner, the reader the assignee, the holder's records about the subject
 the target, with the purpose, a count and an expiry as constraints. The rule and the terms
-the output carries are stated in the consent that holds the policy (DA-14).
+the output carries are stated in the consent that holds the policy (DA-14). Where the consent
+states no terms for the output, the answer carries a permission to `use` for the consent's
+purpose, by its reader, until its expiry, and nothing else: no permission to `share`, and no
+count, which limits the holder's answers and not their use. The consent's terms name the holder's
+records about the subject as their target. On the answer, a rule with that target is a rule about
+the answer.
 
 Purposes are terms from the vocabulary named by the shared meaning profile. A purpose is
 matched as written or through a stated narrower-than relation; it is never matched by
@@ -363,7 +447,7 @@ prohibit it, and so do terms that prohibit `mortgage-application`: a prohibition
 branch applies, and a receiver that looked at one branch only would miss the other. Legal bases are not purposes and are not in this scheme.
 
 The assigner of a policy is the party whose data it is or who supplied it. The assignee is
-the receiver. An ODRL Offer becomes an Agreement when the commitments profile records its
+the receiver: a rule for the receiving agent or for the party it acts for applies to it. An ODRL Offer becomes an Agreement when the commitments profile records its
 acceptance.
 
 **Example.** Harbour Bank's balance statement arrives with terms: permission to `use` for
@@ -405,12 +489,44 @@ should cover the routine ones.
 
 ### `solid-access-control`
 
+*Versions.* The mapping and the two rules after it, added on 28 December 2026, are version 0.2
+of `solid-access-control`, whose status is Defined. Version 0.1 is a Sketch, which is the
+status the table above gives until version 0.2 is registered. It is the text its registry entry
+pins (`ans:definedAt`), and it is unchanged (CORE-L-15). Version 0.2 has no description in the
+registry on 28 December 2026, so it cannot yet be selected.
+
 The data stays in a pod and the terms are translated into access rules on it: who can read
-which resource until when. The translation MUST NOT grant more than the mandate and the
-terms allow, and the translated rules name the policy they came from. Enforcement is then
-at the pod, which refuses a read that the rules do not allow, as well as at the agent's
-gate. Access rules express less than ODRL: they can say who may read, and they cannot say
-what the reader may do next. The remainder still travels as terms. Sketch only.
+which resource until when. The translation MUST NOT grant more than the mandate and the terms
+allow, and the translated rules name the policy they came from.
+
+The mapping is closed:
+
+| A permission in the terms | Access mode it gives the reader it names |
+|---|---|
+| `read`, `use`, or `share` with that reader as the recipient | Read |
+| Any other permission | None |
+
+A permission gives Read only while every constraint on it is met. A permission with a
+constraint that is not met now, or that the pod cannot enforce, such as a count, gives none.
+Two constraints are treated in their own way. The end of a period is enforced by withdrawing
+the rule, as `by-reference-solid` says. The purpose is checked at the gate against the purpose
+of the exchange, and it travels in the terms.
+
+Nothing gives a mode that adds to, changes or deletes a resource, or that changes who may use
+it. A matching prohibition gives no rule. Where several policies govern the item, a rule is
+given only when each of them allows it, and it ends at the earliest end any of them states.
+
+- An access rule, or a mode in one, that no named permission yields is prohibited. It is never
+  left not decided, and an approval cannot add it, because prohibited gives stop (UC-4b). The
+  gate works out for itself what the terms and the mandate allow, and compares each translated
+  rule with that.
+- This profile MUST be configured together with a by-reference data access profile. An item
+  sent by value is outside what a pod can enforce.
+
+Enforcement is then at the pod, which refuses a read that the rules do not allow, as well as at
+the agent's gate. Access rules express less than ODRL: they can say who may read, and they
+cannot say what the reader may do next. The purpose, the duties and every other permission
+still travel as terms, in the signed pointer.
 
 ## Open questions
 

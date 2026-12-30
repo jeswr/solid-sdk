@@ -51,6 +51,8 @@ export type GateSubject = (
     }
 ) & {
   readonly configuration?: string;
+  /** The conversation known to the outbound gate, including before any message is queued. */
+  readonly conversation?: string;
   /**
    * The one statement that a check is about, by the digest of its bytes. One that was held before
    * and is now superseded is named as its `statement-superseded` row does, by its content.

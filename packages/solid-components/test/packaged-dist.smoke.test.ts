@@ -23,6 +23,8 @@ const MUST_BE_INLINED = [
   "n3",
   "shacl-engine",
   "@jeswr/fetch-rdf",
+  "jsonld-context-parser",
+  "canonicalize",
   "lit",
   "jsonld",
   "rdfxml-streaming-parser",

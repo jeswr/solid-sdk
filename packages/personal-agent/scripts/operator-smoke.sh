@@ -73,10 +73,10 @@ done
 say "2. exchange cards and pin them (in real use, compare these thumbprints out of band)"
 awp card --name alice > "$WORK/alice.card.json"
 awp card --name bob > "$WORK/bob.card.json"
-awp pin --name alice --card "$WORK/bob.card.json" \
+awp pin --default-lifetime-days=365 --name alice --card "$WORK/bob.card.json" \
   --party-kid="$(field partyKid < "$WORK/bob.json")" \
   --actor-kid="$(field actorKid < "$WORK/bob.json")" > /dev/null
-awp pin --name bob --card "$WORK/alice.card.json" \
+awp pin --default-lifetime-days=365 --name bob --card "$WORK/alice.card.json" \
   --party-kid="$(field partyKid < "$WORK/alice.json")" \
   --actor-kid="$(field actorKid < "$WORK/alice.json")" > /dev/null
 

@@ -13,6 +13,7 @@ import {
   type IntroductionCard,
   introduce,
   ownerKeyPath,
+  type PinOptions,
   provisionAgent,
   readAgent,
   saveAgent,
@@ -154,7 +155,13 @@ export async function storedGate(directory: string) {
   return stored;
 }
 
-export async function pin(directory: string, path: string, partyKid: string, actorKid: string) {
+export async function pin(
+  directory: string,
+  path: string,
+  partyKid: string,
+  actorKid: string,
+  options: PinOptions = {},
+) {
   gateDirectory(directory);
   const lock = new FileStateStore(stateFile(directory));
   try {
@@ -181,8 +188,10 @@ export async function pin(directory: string, path: string, partyKid: string, act
         throw new Error("Introduction conflicts with an existing pin");
     }
     const thumbprints = { party: partyKid, actor: actorKid };
-    await TrustStore.load(introduce({ ...trust, keys: [] }, card, thumbprints));
-    const next = introduce(trust, card, thumbprints);
+    const at = options.now?.() ?? new Date();
+    const review = { ...options, now: () => at };
+    await TrustStore.load(introduce({ ...trust, keys: [] }, card, thumbprints, review));
+    const next = introduce(trust, card, thumbprints, review);
     await TrustStore.load(next);
     await writeTrustFile(stored.dir, next);
   } finally {

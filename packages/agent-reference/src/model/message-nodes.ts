@@ -1425,8 +1425,13 @@ export class MessageNode extends CoreNode<AnyMessage> {
   set content(value: readonly ContentPartNode[] | undefined | readonly ContentPart[]) {
     this.setField("content", value);
   }
-  static toNode(object: AnyMessage, id?: string, dataset?: Store): MessageNode {
-    const node = makeNode("Message", object, id, dataset) as MessageNode;
+  static toNode(
+    object: AnyMessage,
+    id?: string,
+    dataset?: Store,
+    changeOffer = false,
+  ): MessageNode {
+    const node = makeNode("Message", object, id, dataset, changeOffer) as MessageNode;
     node.types.add(AWP + object.kind[0]!.toUpperCase() + object.kind.slice(1));
     return node;
   }

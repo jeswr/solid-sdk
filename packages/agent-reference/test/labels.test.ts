@@ -9,6 +9,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-36)
 // AUTHORED-BY Codex GPT-6 (Brief 60-38f)
+// AUTHORED-BY Claude Opus 5.6
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { existsSync, readFileSync } from "fs";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -107,10 +108,12 @@ it("keeps generated captions and rule explanations free of identifiers in every 
   // (7 envelope, 4 fee and 3 approval baseline paths), then 11 more refusal paths. Brief 60-38
   // and its follow-ups add seven baseline and four email paths. Brief 60-29 adds one payroll
   // query branch. Brief 60-43 adds two named-approver baseline paths. The nine scenarios of
-  // test/example-runs.test.ts add thirteen baseline and seven configured paths.
-  expect(manifest.paths).toHaveLength(361);
-  expect(traces).toBe(356 - missingPaths.length);
-  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(228 - missingPaths.length);
+  // test/example-runs.test.ts add thirteen baseline and seven configured paths. The record policy
+  // of `local-ledger` 0.2 adds one baseline path, and the
+  // signed mandate status answer adds seven.
+  expect(manifest.paths).toHaveLength(369);
+  expect(traces).toBe(364 - missingPaths.length);
+  expect(baseline.filter((path) => path.status === "runs")).toHaveLength(236 - missingPaths.length);
   expect(baseline.filter((path) => path.status === "disagrees")).toEqual([]);
   expect(baseline.filter((path) => path.status === "blocked")).toHaveLength(
     5 + missingPaths.length,
@@ -126,7 +129,7 @@ it("keeps generated captions and rule explanations free of identifiers in every 
         path.configuration === "transport-a2a",
     ),
   ).toMatchObject({
-    notReached: [expect.objectContaining({ seq: 131 }), expect.objectContaining({ seq: 153 })],
+    notReached: [expect.objectContaining({ seq: 132 }), expect.objectContaining({ seq: 154 })],
   });
   expect(blocked.every((path) => !path.trace)).toBe(true);
   expect(alternatives.filter((path) => path.configuration?.startsWith("transport-"))).toHaveLength(

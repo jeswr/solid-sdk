@@ -27,6 +27,7 @@ storeModel(
   {
     role: evidenceItemSpec.fields.role!,
     format: evidenceItemSpec.fields.format!,
+    terms: { ...evidenceItemSpec.fields.terms!, protocolOpen: true },
     value: exact("evidenceBytes", "evidenceBytesDigest"),
   },
   evidenceItemSpec.type,
@@ -45,6 +46,7 @@ const factFields = {
   authorities: field("strings", "supportingAuthorities", true),
   provenanceVersion: field("integer", "provenanceVersion", true),
   digest: field("text", "digest", true),
+  compactProof: exact("compactProof", "compactProofBytesDigest", true),
   compactProofDigest: field("text", "compactProofDigest", true),
   issuerAnswer: field("open", "issuerAnswer", true),
   issuerPathEnded: field("boolean", "issuerPathEnded", true),
@@ -59,6 +61,7 @@ const factFields = {
   asOf: instant("asOf", true),
   identifiers: field("strings", "identifiers", true),
   admittedPurpose: field("iri", "admittedPurpose", true),
+  admittedAt: field("text", "admittedAt", true),
   contentAdmission: field("open", "contentAdmission", true),
   supersededBy: field("iri", "supersededBy", true),
   supersedingRevision: field("open", "supersedingRevision", true),

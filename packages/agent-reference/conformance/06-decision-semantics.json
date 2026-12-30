@@ -147,7 +147,7 @@
         "mortgage-out-of-limit--baseline.json"
       ],
       "reasons": ["source-unknown", "approval-required"],
-      "note": "Messages from an unknown sender, under a weaker configuration or under a recorded objection are held without reaching the core, and step-up holds bind the exact action, but no test shows a held message expiring into a refusal, and the trace, audit and registry types do not yet name the outcome table at version 0.2; the step-up hold cited in mortgage-out-of-limit--baseline.json is the retention exception of MG-9 (an approval for an offer above the limits, then approval-denied), not the stop that MG-8 now gives that scenario."
+      "note": "Messages from an unknown sender, under a weaker configuration or under a recorded objection are held without reaching the core, and step-up holds bind the exact action, but no test shows a held message expiring into a refusal, and the trace, audit and registry types do not yet name the outcome table at version 0.2; the step-up hold cited in mortgage-out-of-limit--baseline.json is the retention exception of MG-9 (an approval for an offer above the limits, then approval-denied), not the stop that MG-8 now gives that scenario. No decision with stopped-by-principal or status-withdrawn closes a hold, and the trace checkers accept a run that holds one decision after a hold only with approval-denied."
     },
     {
       "id": "CORE-IN-1",
@@ -695,7 +695,7 @@
         "change-approval--approval-for-another-action--baseline.json"
       ],
       "reasons": ["approval-required", "approval-given", "approval-denied", "approval-mismatch"],
-      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity profile, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. A request to the principal or a role holder shows the checked input that the tool gets, apart from the facts that only the rules read; a named approver's handoff carries neither. The traces show release after the named signer approves, refusal of another signer, a payment prompt that states its one-use task-budget exception, and a signed approval of one change that releases nothing while another change waits. That refusal carries approval-denied. No published trace shows approval-mismatch, which the runtime gives when a prepared action differs from the one approved, so the row stays partly.",
+      "note": "The named-approver tests cover mandate-selected approvers, private handoff under the current identity profile, exact adapter and parameter binding, expiry at the release boundary, replay after restart and distinct role/person quorum. A request to the principal or a role holder shows the checked input that the tool gets, apart from the facts that only the rules read; a named approver's handoff carries neither. The traces show release after the named signer approves, refusal of another signer, a payment prompt that states its one-use task-budget exception, and a signed approval of one change that releases nothing while another change waits. That refusal carries approval-denied. No published trace shows approval-mismatch, which the runtime gives when a prepared action differs from the one approved, so the row stays partly. An approval that covers an acceptance and a delivery is not yet limited as CORE-E-7 says since 29 December 2026.",
       "bead": "sst-ans.271"
     },
     {
@@ -807,7 +807,7 @@
     },
     {
       "id": "CORE-OUT-14",
-      "status": "met",
+      "status": "partly",
       "code": ["src/mechanisms/mandate.ts", "src/gates/outbound.ts"],
       "tests": [
         "test/outside-effect-actions.test.ts",
@@ -819,7 +819,7 @@
         "mortgage-main--fee-payee-differs--baseline.json"
       ],
       "reasons": [],
-      "note": "The mandate evaluates named effects and their scoped parameters without widening an unspecified grant."
+      "note": "The mandate evaluates named effects and their scoped parameters without widening an unspecified grant. The gate does not yet apply the clause as revised on 29 December 2026: a grant of one exact action that does not name its data is no authority for any item of data."
     },
     {
       "id": "CORE-OUT-15",

@@ -314,6 +314,54 @@
       "trace": "carer-acts-for-parent--branch-2--baseline.json"
     },
     {
+      "scenario": "change-approval",
+      "useCase": "production-change",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 16,
+          "agent": "receiver-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "change-approval--baseline.json"
+    },
+    {
+      "scenario": "change-approval",
+      "useCase": "production-change",
+      "path": "approval-for-another-action",
+      "settlement": "rdf-order",
+      "what": "The operations team’s signed answer about one change arrives while another change waits",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "expected": {
+        "outcome": "ask-principal",
+        "reason": "approval-required"
+      },
+      "consequences": [],
+      "trace": "change-approval--approval-for-another-action--baseline.json"
+    },
+    {
+      "scenario": "change-not-carried-out",
+      "useCase": "production-change",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "change-not-carried-out--baseline.json"
+    },
+    {
       "scenario": "change-of-address",
       "useCase": "change-of-address",
       "path": "main",
@@ -1843,6 +1891,280 @@
       "trace": "meeting-notes--branch-1--baseline.json"
     },
     {
+      "scenario": "mortgage-authority-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-authority-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-authority-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "mandate-invalid",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "mandate-invalid",
+        "check": "mandate"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "mandate-invalid"
+      },
+      "consequences": [],
+      "trace": "mortgage-authority-refusals--mandate-invalid--baseline.json"
+    },
+    {
+      "scenario": "mortgage-authority-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "representation-expired",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent sends the application a minute before Sam’s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "representation-expired",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "representation-expired"
+      },
+      "consequences": [
+        {
+          "seq": 22,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-authority-refusals--representation-expired--baseline.json"
+    },
+    {
+      "scenario": "mortgage-claim",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 64,
+          "agent": "sam-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 70,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
+        },
+        {
+          "seq": 77,
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
+        },
+        {
+          "seq": 83,
+          "agent": "north-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 91,
+          "agent": "north-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 97,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "not-authorised"
+        },
+        {
+          "seq": 103,
+          "agent": "sam-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 110,
+          "agent": "north-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-claim--baseline.json"
+    },
+    {
+      "scenario": "mortgage-conversation-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-conversation-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-conversation-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "after-close",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent sends a valid closing notice, then signs and sends another notice with a fresh identifier in the closed conversation.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "conversation-closed"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "conversation-closed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 7,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 30,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 39,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-conversation-refusals--after-close--baseline.json"
+    },
+    {
+      "scenario": "mortgage-conversation-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "deliver-without-request",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends a delivery when North Bank has no outstanding invocation to receive it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "protocol-violation"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "protocol-violation"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 7,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 30,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 39,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-conversation-refusals--deliver-without-request--baseline.json"
+    },
+    {
+      "scenario": "mortgage-conversation-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "operation-not-offered",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends an invocation for a mortgage operation North Bank does not offer.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "unsupported-operation"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "unsupported-operation"
+      },
+      "consequences": [
+        {
+          "seq": 50,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 7,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 30,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 39,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-conversation-refusals--operation-not-offered--baseline.json"
+    },
+    {
+      "scenario": "mortgage-conversation-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "refuse-of-unsent-message",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends a refusal whose reference names a message North Bank never sent.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "protocol-violation"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "protocol-violation"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 7,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 30,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 39,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"
+    },
+    {
       "scenario": "mortgage-core",
       "useCase": "mortgage-in-principle",
       "path": "main",
@@ -2072,6 +2394,657 @@
       "trace": "mortgage-core--transport-direct-http-live.json"
     },
     {
+      "scenario": "mortgage-deposit-missing-attestation",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "derivation-not-verified",
+        "check": "evidence"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "derivation-not-verified"
+      },
+      "consequences": [],
+      "trace": "mortgage-deposit-missing-attestation--baseline.json",
+      "traceSha256": "fd455f1d0b8ac240776c3e90f10cfbc3ec99c01d89bb3ba42d23e1c27479f9ef",
+      "recordedWith": {
+        "method": "sparq-aggregate/1",
+        "package": "sparq-verifiable-aggregate",
+        "commit": "61989f5",
+        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+        "notice": "Research-grade and unaudited."
+      }
+    },
+    {
+      "scenario": "mortgage-deposit",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "mortgage-deposit--baseline.json",
+      "traceSha256": "66d2da236a73b392a18b5c8c83b79089a598d47c6fc8e5ed2666d2dbbc28c4cd",
+      "recordedWith": {
+        "method": "sparq-aggregate/1",
+        "package": "sparq-verifiable-aggregate",
+        "commit": "61989f5",
+        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+        "notice": "Research-grade and unaudited."
+      }
+    },
+    {
+      "scenario": "mortgage-deposit",
+      "useCase": "mortgage",
+      "path": "wrong-subject",
+      "settlement": "rdf-order",
+      "what": "The signed opening asks about a different applicant",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted",
+        "check": "source"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted"
+      },
+      "consequences": [
+        {
+          "seq": 68,
+          "agent": "harbour-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 78,
+          "agent": "north-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 84,
+          "agent": "lantern-agent",
+          "outcome": "refuse",
+          "reason": "rule-not-accepted"
+        },
+        {
+          "seq": 91,
+          "agent": "lantern-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-deposit--wrong-subject--baseline.json",
+      "traceSha256": "be9e90ebd6cfbab102f34d6db105523804cbaa978c5f1d276f8cc8688a6db084",
+      "recordedWith": {
+        "method": "sparq-aggregate/1",
+        "package": "sparq-verifiable-aggregate",
+        "commit": "61989f5",
+        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+        "notice": "Research-grade and unaudited."
+      }
+    },
+    {
+      "scenario": "mortgage-deposit",
+      "useCase": "mortgage",
+      "path": "missing-completeness",
+      "settlement": "rdf-order",
+      "what": "Lantern Bank has no accounts.complete statement",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "completeness-not-established",
+        "check": "source"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "completeness-not-established"
+      },
+      "consequences": [
+        {
+          "seq": 317,
+          "agent": "north-agent",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 10,
+          "agent": "harbour-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 17,
+          "agent": "harbour-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 24,
+          "agent": "harbour-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 31,
+          "agent": "lantern-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 38,
+          "agent": "lantern-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 58,
+          "agent": "harbour-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 78,
+          "agent": "lantern-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 98,
+          "agent": "north-compute-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 115,
+          "agent": "harbour-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 124,
+          "agent": "lantern-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 134,
+          "agent": "harbour-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 143,
+          "agent": "north-compute-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 160,
+          "agent": "lantern-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 169,
+          "agent": "harbour-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 179,
+          "agent": "lantern-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 188,
+          "agent": "north-compute-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 201,
+          "agent": "north-compute-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 210,
+          "agent": "harbour-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 220,
+          "agent": "north-compute-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 229,
+          "agent": "lantern-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 246,
+          "agent": "harbour-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 255,
+          "agent": "north-compute-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 272,
+          "agent": "lantern-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 281,
+          "agent": "north-compute-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 299,
+          "agent": "north-compute-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-deposit--missing-completeness--baseline.json",
+      "traceSha256": "f1841d00c2fe70a56c07a08748343d25958af8d9380d8105a754634b676c5a72",
+      "recordedWith": {
+        "method": "sparq-aggregate/1",
+        "package": "sparq-verifiable-aggregate",
+        "commit": "61989f5",
+        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
+        "notice": "Research-grade and unaudited."
+      }
+    },
+    {
+      "scenario": "mortgage-discovery-mismatch",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-discovery-mismatch--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-envelope-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "wrong-audience",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs an application addressed to a different agent and sends it to North Bank.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "wrong-audience",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "wrong-audience"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--wrong-audience--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "expired",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent sends a signed application whose validity window has already ended.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "expired",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "expired"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--expired--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "not-yet-valid",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent sends a signed application whose validity window begins an hour after receipt.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "not-yet-valid",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "not-yet-valid"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--not-yet-valid--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "lifetime-too-long",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends an application valid for two days.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "lifetime-too-long",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "lifetime-too-long"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--lifetime-too-long--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "malformed",
+      "settlement": "rdf-order",
+      "what": "The application’s JSON-LD bytes are truncated in transit.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "malformed",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "malformed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--malformed--baseline.json"
+    },
+    {
+      "scenario": "mortgage-envelope-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "too-many-items",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends an application with seventeen evidence items.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "bounds-exceeded",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "bounds-exceeded"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-envelope-refusals--too-many-items--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 40,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 63,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 81,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 97,
+          "agent": "sams-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 116,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 124,
+          "agent": "payment-provider-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 132,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 140,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 149,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "agreement-expired",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "expired",
+        "check": "P1"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "expired"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--agreement-expired--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "order-repeated",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "replay-conflict",
+        "check": "P7"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "replay-conflict"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--order-repeated--baseline.json"
+    },
+    {
+      "scenario": "mortgage-fee-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "receipt-differs",
+      "settlement": "rdf-order",
+      "what": "The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "receipt-mismatch",
+        "check": "receipt"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "receipt-mismatch"
+      },
+      "consequences": [
+        {
+          "seq": 156,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "valuer-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 55,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 73,
+          "agent": "valuer-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 124,
+          "agent": "payment-provider-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 132,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 140,
+          "agent": "payment-provider-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-fee-refusals--receipt-differs--baseline.json"
+    },
+    {
       "scenario": "mortgage-forged-source",
       "useCase": "mortgage-in-principle",
       "path": "main",
@@ -2120,6 +3093,58 @@
       ],
       "addedExchanges": 0,
       "trace": "mortgage-forged-source--authenticity-data-integrity.json"
+    },
+    {
+      "scenario": "mortgage-income-answer",
+      "useCase": "mortgage",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "fit-for-use",
+        "check": "fitness"
+      },
+      "consequences": [],
+      "trace": "mortgage-income-answer--baseline.json"
+    },
+    {
+      "scenario": "mortgage-income-answer",
+      "useCase": "mortgage",
+      "path": "answer-from-non-source",
+      "settlement": "rdf-order",
+      "what": "Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "deriver-not-accepted",
+        "check": "source"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "deriver-not-accepted"
+      },
+      "consequences": [],
+      "trace": "mortgage-income-answer--answer-from-non-source--baseline.json"
+    },
+    {
+      "scenario": "mortgage-income-answer",
+      "useCase": "mortgage",
+      "path": "query-about-second-person",
+      "settlement": "rdf-order",
+      "what": "North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "rule-not-accepted"
+      },
+      "consequences": [],
+      "trace": "mortgage-income-answer--query-about-second-person--baseline.json"
     },
     {
       "scenario": "mortgage-injected-fee",
@@ -2205,6 +3230,53 @@
         }
       ],
       "trace": "mortgage-injected-fee--baseline.json"
+    },
+    {
+      "scenario": "mortgage-key-rotation",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-key-rotation--baseline.json"
+    },
+    {
+      "scenario": "mortgage-key-rotation",
+      "useCase": "mortgage-in-principle",
+      "path": "first-received-after-change",
+      "settlement": "rdf-order",
+      "what": "The lender first receives the old statement after the payroll provider changed its key.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "unknown-key",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "unknown-key"
+      },
+      "consequences": [],
+      "trace": "mortgage-key-rotation--first-received-after-change--baseline.json"
+    },
+    {
+      "scenario": "mortgage-key-rotation",
+      "useCase": "mortgage-in-principle",
+      "path": "old-key-stolen",
+      "settlement": "rdf-order",
+      "what": "The payroll provider reports its old key stolen, so the lender has blocked it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "unknown-key",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "unknown-key"
+      },
+      "consequences": [],
+      "trace": "mortgage-key-rotation--old-key-stolen--baseline.json"
     },
     {
       "scenario": "mortgage-main",
@@ -2792,6 +3864,27 @@
       ],
       "addedExchanges": 0,
       "trace": "mortgage-main--transport-email.json"
+    },
+    {
+      "scenario": "mortgage-main",
+      "useCase": "mortgage-in-principle",
+      "path": "step-down-refused",
+      "settlement": "rdf-order",
+      "configuration": "transport-email",
+      "what": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "configuration-mismatch",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "configuration-mismatch"
+      },
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-main--step-down-refused--transport-email.json"
     },
     {
       "scenario": "mortgage-main",
@@ -8842,10 +9935,9 @@
           "reason": "mandate-withdrawn"
         },
         {
-          "seq": 264,
+          "seq": 266,
           "agent": "lender",
-          "outcome": "stop",
-          "reason": "context-not-clear"
+          "outcome": "go"
         }
       ],
       "addedExchanges": 0,
@@ -14837,6 +15929,262 @@
       "trace": "mortgage-main--evidence-not-publishable--accountability-reputation-post.json"
     },
     {
+      "scenario": "mortgage-offer-withdrawn",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 95,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 103,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-offer-withdrawn--baseline.json"
+    },
+    {
+      "scenario": "mortgage-offer-withdrawn",
+      "useCase": "mortgage-in-principle",
+      "path": "accept-after-withdrawal",
+      "settlement": "rdf-order",
+      "what": "Sam approves and the acceptance crosses the withdrawal; North Bank receives it after the offer was withdrawn.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "conversation-closed",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "conversation-closed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 31,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 40,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 64,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 71,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 79,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 87,
+          "agent": "sams-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 97,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 111,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json"
+    },
+    {
+      "scenario": "mortgage-offer-withdrawn",
+      "useCase": "mortgage-in-principle",
+      "path": "withdrawal-names-wrong-message",
+      "settlement": "rdf-order",
+      "what": "North Bank signs a withdrawal that names its description instead of its offer.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "protocol-violation",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "protocol-violation"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 23,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 57,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 95,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json"
+    },
+    {
+      "scenario": "mortgage-offer-withdrawn",
+      "useCase": "mortgage-in-principle",
+      "path": "withdrawal-by-stranger",
+      "settlement": "rdf-order",
+      "what": "A third party signs a withdrawal that names North Bank’s offer and the matching terms digest.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "protocol-violation",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "protocol-violation"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 23,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 48,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 57,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 95,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json"
+    },
+    {
+      "scenario": "mortgage-offer-withdrawn",
+      "useCase": "mortgage-in-principle",
+      "path": "withdrawal-after-accept",
+      "settlement": "rdf-order",
+      "what": "Sam’s acceptance leaves first. North Bank withdraws before seeing it, Sam voids the agreement and the bank rejects the crossing acceptance.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "conversation-closed",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "conversation-closed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 31,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 40,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 64,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 71,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 79,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 87,
+          "agent": "sams-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 97,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 111,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 127,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json"
+    },
+    {
       "scenario": "mortgage-out-of-limit",
       "useCase": "mortgage-in-principle",
       "cataloguePath": {
@@ -14937,6 +16285,195 @@
       "consequences": [],
       "addedExchanges": 0,
       "trace": "mortgage-replay--authenticity-data-integrity.json"
+    },
+    {
+      "scenario": "mortgage-reply-correlation",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-reply-correlation--baseline.json"
+    },
+    {
+      "scenario": "mortgage-reply-correlation",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "configuration": "transport-direct-http-live",
+      "status": "runs",
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-reply-correlation--transport-direct-http-live.json"
+    },
+    {
+      "scenario": "mortgage-reply-correlation",
+      "useCase": "mortgage-in-principle",
+      "path": "reply-to-another-request",
+      "settlement": "rdf-order",
+      "configuration": "transport-direct-http-live",
+      "what": "The lender’s signed description says it answers a message that Sam’s agent never sent.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "wrong-audience",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "wrong-audience"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 15,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 22,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json"
+    },
+    {
+      "scenario": "mortgage-selection-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-selection-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-selection-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "blocked-though-registered",
+      "settlement": "rdf-order",
+      "what": "Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "not-authorised",
+        "check": "recipient"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "not-authorised"
+      },
+      "consequences": [],
+      "trace": "mortgage-selection-refusals--blocked-though-registered--baseline.json"
+    },
+    {
+      "scenario": "mortgage-selection-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "configuration": "transport-email",
+      "status": "runs",
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-selection-refusals--transport-email.json"
+    },
+    {
+      "scenario": "mortgage-selection-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "blocked-though-registered",
+      "settlement": "rdf-order",
+      "configuration": "transport-email",
+      "what": "Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "not-authorised",
+        "check": "recipient"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "not-authorised"
+      },
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
+    },
+    {
+      "scenario": "mortgage-selection-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "bad-signature-altered-footer",
+      "settlement": "rdf-order",
+      "configuration": "transport-email",
+      "what": "In transit, the signed application is changed and the readable email's footer is edited; the signature check refuses it before any readable-copy check.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "bad-signature",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "bad-signature"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 33,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 42,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json"
+    },
+    {
+      "scenario": "mortgage-selection-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "altered-footer-only",
+      "settlement": "rdf-order",
+      "configuration": "transport-email",
+      "what": "The signed application is intact, but the link in its readable email footer was changed.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "human-parity-mismatch",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "human-parity-mismatch"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 33,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 42,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-selection-refusals--altered-footer-only--transport-email.json"
     },
     {
       "scenario": "mortgage-stale-evidence",
@@ -15121,6 +16658,281 @@
       "trace": "mortgage-stale-evidence--authenticity-data-integrity.json"
     },
     {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 106,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 122,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 131,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 142,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 151,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 159,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-status-answer--baseline.json"
+    },
+    {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "withdrawn-in-transit",
+      "settlement": "rdf-order",
+      "what": "Sam withdraws the mandate while the signed application is in transit. North Bank asks for its status and refuses.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "mandate-withdrawn",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "mandate-withdrawn"
+      },
+      "consequences": [
+        {
+          "seq": 56,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 31,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 41,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-status-answer--withdrawn-in-transit--baseline.json"
+    },
+    {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "principal-key-lost",
+      "settlement": "rdf-order",
+      "what": "Sam has lost the device that holds Sam's signing key. The status service, which knows Sam another way, withdraws the mandate with the status key it holds. North Bank asks for the status and refuses.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "mandate-withdrawn",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "mandate-withdrawn"
+      },
+      "consequences": [
+        {
+          "seq": 56,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 31,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 41,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-status-answer--principal-key-lost--baseline.json"
+    },
+    {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "withdrawn-while-held",
+      "settlement": "rdf-order",
+      "what": "Sam's agent holds a valuation order for approval. Sam withdraws the mandate, and an approval arrives afterwards. The held action resumes, the agent asks for the status again and stops.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "mandate-withdrawn",
+        "check": "mandate"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "mandate-withdrawn"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 23,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-status-answer--withdrawn-while-held--baseline.json"
+    },
+    {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "earlier-answer-repeated",
+      "settlement": "rdf-order",
+      "what": "The place repeats an answer the status service signed before the application arrived. It has not expired, but North Bank cannot use it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "lookup-failed",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "lookup-failed"
+      },
+      "consequences": [
+        {
+          "seq": 56,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 31,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 41,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-status-answer--earlier-answer-repeated--baseline.json"
+    },
+    {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "status-unreachable",
+      "settlement": "rdf-order",
+      "what": "The place Sam's mandate names does not answer. North Bank cannot decide, and says so.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "lookup-failed",
+        "check": "authority"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "lookup-failed"
+      },
+      "consequences": [
+        {
+          "seq": 56,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 8,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 31,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 41,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-status-answer--status-unreachable--baseline.json"
+    },
+    {
+      "scenario": "mortgage-status-answer",
+      "useCase": "mortgage-in-principle",
+      "path": "no-status-place",
+      "settlement": "rdf-order",
+      "what": "Sam's mandate names no place to check its status, so it cannot be shown to be in force and the application is not sent.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "lookup-failed",
+        "check": "mandate"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "lookup-failed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 23,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-status-answer--no-status-place--baseline.json"
+    },
+    {
       "scenario": "mortgage-stopped",
       "useCase": "mortgage-in-principle",
       "path": "main",
@@ -15157,6 +16969,388 @@
       "consequences": [],
       "addedExchanges": 0,
       "trace": "mortgage-stopped--authenticity-data-integrity.json"
+    },
+    {
+      "scenario": "mortgage-task-budget",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-task-budget--baseline.json"
+    },
+    {
+      "scenario": "mortgage-task-budget",
+      "useCase": "mortgage-in-principle",
+      "path": "task-budget",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent proposes a second mortgage application in the same task after using its one allowed step.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "budget-exceeded",
+        "check": "limits-approval"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "budget-exceeded"
+      },
+      "consequences": [],
+      "trace": "mortgage-task-budget--task-budget--baseline.json"
+    },
+    {
+      "scenario": "mortgage-terms-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 66,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 80,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 88,
+          "agent": "lender",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "mortgage-terms-refusals--baseline.json"
+    },
+    {
+      "scenario": "mortgage-terms-refusals",
+      "useCase": "mortgage-in-principle",
+      "path": "accept-of-earlier-terms",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends an acceptance referencing North Bank’s current counter-offer but naming the digest of Sam’s superseded opening terms.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "terms-digest-mismatch"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "terms-digest-mismatch"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 33,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 40,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 48,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 56,
+          "agent": "sams-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 66,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 80,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json"
+    },
+    {
+      "scenario": "mortgage-tool-error",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-tool-error--baseline.json"
+    },
+    {
+      "scenario": "mortgage-tool-error",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "configuration": "transport-mcp",
+      "status": "runs",
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-tool-error--transport-mcp.json"
+    },
+    {
+      "scenario": "mortgage-tool-error",
+      "useCase": "mortgage-in-principle",
+      "path": "tool-error-with-signed-reply",
+      "settlement": "rdf-order",
+      "configuration": "transport-mcp",
+      "what": "The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead.",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "intact",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "admit",
+        "reason": "intact"
+      },
+      "consequences": [],
+      "addedExchanges": 0,
+      "trace": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-trust-root--baseline.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "configuration": "trust-federation",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 16,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 22,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 29,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 39,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 47,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 60,
+          "agent": "index",
+          "outcome": "go"
+        },
+        {
+          "seq": 71,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 80,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 88,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 95,
+          "agent": "lender",
+          "outcome": "go"
+        },
+        {
+          "seq": 104,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 113,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 121,
+          "agent": "lender",
+          "outcome": "admit"
+        },
+        {
+          "seq": 130,
+          "agent": "lender",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-trust-root--trust-federation.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "root-declined",
+      "settlement": "rdf-order",
+      "configuration": "trust-federation",
+      "what": "Sam declines the federation as a trust root, so its chain establishes nothing.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "consequences": [
+        {
+          "seq": 33,
+          "agent": "sams-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 63,
+          "agent": "sams-agent",
+          "outcome": "admit"
+        }
+      ],
+      "setup": [
+        {
+          "seq": 16,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 23,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 41,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 54,
+          "agent": "index",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-trust-root--root-declined--trust-federation.json"
+    },
+    {
+      "scenario": "mortgage-trust-root",
+      "useCase": "mortgage-in-principle",
+      "path": "delegation-past-hop-limit",
+      "settlement": "rdf-order",
+      "configuration": "trust-federation",
+      "what": "Sam accepts registers that the root names directly, and the lender’s chain has one delegation more.",
+      "status": "runs",
+      "actual": {
+        "outcome": "admit",
+        "reason": "lookup-failed",
+        "check": "source"
+      },
+      "expected": {
+        "outcome": "admit",
+        "reason": "lookup-failed"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 22,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 29,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 47,
+          "agent": "index",
+          "outcome": "admit"
+        },
+        {
+          "seq": 60,
+          "agent": "index",
+          "outcome": "go"
+        }
+      ],
+      "addedExchanges": 0,
+      "trace": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json"
+    },
+    {
+      "scenario": "mortgage-unpinned-key",
+      "useCase": "mortgage-in-principle",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "consequences": [],
+      "trace": "mortgage-unpinned-key--baseline.json"
+    },
+    {
+      "scenario": "mortgage-unpinned-key",
+      "useCase": "mortgage-in-principle",
+      "path": "unknown-key",
+      "settlement": "rdf-order",
+      "what": "Sam’s agent signs and sends its application with its own key, which North Bank has not pinned.",
+      "status": "runs",
+      "actual": {
+        "outcome": "refuse",
+        "reason": "unknown-key",
+        "check": "integrity"
+      },
+      "expected": {
+        "outcome": "refuse",
+        "reason": "unknown-key"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 9,
+          "agent": "sams-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "mortgage-unpinned-key--unknown-key--baseline.json"
     },
     {
       "scenario": "mortgage-withdrawn-mandate",
@@ -15219,6 +17413,45 @@
       ],
       "addedExchanges": 0,
       "trace": "mortgage-withdrawn-mandate--authenticity-data-integrity.json"
+    },
+    {
+      "scenario": "named-approver",
+      "useCase": "named-approver",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 16,
+          "agent": "publisher-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "named-approver--baseline.json"
+    },
+    {
+      "scenario": "named-approver",
+      "useCase": "named-approver",
+      "path": "unnamed",
+      "settlement": "rdf-order",
+      "what": "Another reviewer signs instead of the named reviewer.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "approval-denied",
+        "check": "limits-approval"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "consequences": [],
+      "trace": "named-approver--unnamed--baseline.json"
     },
     {
       "scenario": "no-agent-on-the-other-side",
@@ -15492,6 +17725,46 @@
       },
       "consequences": [],
       "trace": "pay-an-invoice--branch-2--baseline.json"
+    },
+    {
+      "scenario": "payment-over-task-budget",
+      "useCase": "pay-an-invoice",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "budget-exceeded",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 115,
+          "agent": "business-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 123,
+          "agent": "bank-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 131,
+          "agent": "bank-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 139,
+          "agent": "bank-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 148,
+          "agent": "business-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "payment-over-task-budget--baseline.json"
     },
     {
       "scenario": "permit-application",
@@ -15972,6 +18245,65 @@
       "trace": "recall-notice--branch-1--baseline.json"
     },
     {
+      "scenario": "record-policy",
+      "useCase": "fee-dispute",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "approval-required",
+        "check": "limits-approval"
+      },
+      "consequences": [
+        {
+          "seq": 95,
+          "agent": "sam-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 101,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "authority-valid"
+        },
+        {
+          "seq": 108,
+          "agent": "forum",
+          "outcome": "go",
+          "reason": "evidence-complete"
+        },
+        {
+          "seq": 115,
+          "agent": "bank-agent",
+          "outcome": "ask-principal",
+          "reason": "approval-required"
+        },
+        {
+          "seq": 124,
+          "agent": "bank-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 130,
+          "agent": "forum",
+          "outcome": "admit",
+          "reason": "not-authorised"
+        },
+        {
+          "seq": 144,
+          "agent": "sam-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 151,
+          "agent": "bank-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "record-policy--baseline.json"
+    },
+    {
       "scenario": "records-to-new-practice",
       "useCase": "records-to-new-practice",
       "path": "main",
@@ -16045,6 +18377,66 @@
       "what": "One supplier reports 0.29 and the verified minimum condition releases false.",
       "status": "blocked",
       "reason": "Blocked: @sparq-org/zk-query reports \"missing catalogue plan\" for the exact unscoped MIN query at 0.30. Its published target also requires issuer-scoped graphs and two COUNT conditions, so the exact query cannot release either boolean."
+    },
+    {
+      "scenario": "repair-reply",
+      "useCase": "repair-request",
+      "path": "main",
+      "settlement": "rdf-order",
+      "status": "runs",
+      "actual": {
+        "outcome": "ask-principal",
+        "reason": "context-not-clear",
+        "check": "disclosure"
+      },
+      "consequences": [
+        {
+          "seq": 89,
+          "agent": "receiver-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 97,
+          "agent": "owner-agent",
+          "outcome": "admit"
+        }
+      ],
+      "trace": "repair-reply--baseline.json"
+    },
+    {
+      "scenario": "repair-reply",
+      "useCase": "repair-request",
+      "path": "answer-declined",
+      "settlement": "rdf-order",
+      "what": "The landlord reads the exact answer and declines it.",
+      "status": "runs",
+      "actual": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "expected": {
+        "outcome": "stop",
+        "reason": "approval-denied"
+      },
+      "consequences": [],
+      "setup": [
+        {
+          "seq": 6,
+          "agent": "owner-agent",
+          "outcome": "admit"
+        },
+        {
+          "seq": 20,
+          "agent": "owner-agent",
+          "outcome": "go"
+        },
+        {
+          "seq": 43,
+          "agent": "owner-agent",
+          "outcome": "go"
+        }
+      ],
+      "trace": "repair-reply--answer-declined--baseline.json"
     },
     {
       "scenario": "repair-request",
@@ -17076,2059 +19468,6 @@
         }
       ],
       "trace": "wearable-data--branch-1--baseline.json"
-    },
-    {
-      "scenario": "mortgage-main",
-      "useCase": "mortgage-in-principle",
-      "path": "step-down-refused",
-      "settlement": "rdf-order",
-      "configuration": "transport-email",
-      "what": "The lender answers under the baseline, then signs its terms under the weaker entry email configuration.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "configuration-mismatch",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "configuration-mismatch"
-      },
-      "consequences": [],
-      "addedExchanges": 0,
-      "trace": "mortgage-main--step-down-refused--transport-email.json"
-    },
-    {
-      "scenario": "mortgage-income-answer",
-      "useCase": "mortgage",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "admit",
-        "reason": "fit-for-use",
-        "check": "fitness"
-      },
-      "consequences": [],
-      "trace": "mortgage-income-answer--baseline.json"
-    },
-    {
-      "scenario": "mortgage-income-answer",
-      "useCase": "mortgage",
-      "path": "answer-from-non-source",
-      "settlement": "rdf-order",
-      "what": "Harbour Bank signs the annual-income answer as its own. The lender refuses it because Paywell is the payroll source.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "deriver-not-accepted",
-        "check": "source"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "deriver-not-accepted"
-      },
-      "consequences": [],
-      "trace": "mortgage-income-answer--answer-from-non-source--baseline.json"
-    },
-    {
-      "scenario": "mortgage-claim",
-      "useCase": "mortgage",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 64,
-          "agent": "sam-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 70,
-          "agent": "forum",
-          "outcome": "admit",
-          "reason": "authority-valid"
-        },
-        {
-          "seq": 77,
-          "agent": "forum",
-          "outcome": "go",
-          "reason": "evidence-complete"
-        },
-        {
-          "seq": 83,
-          "agent": "north-agent",
-          "outcome": "ask-principal",
-          "reason": "approval-required"
-        },
-        {
-          "seq": 91,
-          "agent": "north-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 97,
-          "agent": "forum",
-          "outcome": "admit",
-          "reason": "not-authorised"
-        },
-        {
-          "seq": 103,
-          "agent": "sam-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 110,
-          "agent": "north-agent",
-          "outcome": "admit"
-        }
-      ],
-      "trace": "mortgage-claim--baseline.json"
-    },
-    {
-      "scenario": "mortgage-deposit",
-      "useCase": "mortgage",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "admit",
-        "reason": "fit-for-use",
-        "check": "fitness"
-      },
-      "consequences": [],
-      "trace": "mortgage-deposit--baseline.json",
-      "traceSha256": "66d2da236a73b392a18b5c8c83b79089a598d47c6fc8e5ed2666d2dbbc28c4cd",
-      "recordedWith": {
-        "method": "sparq-aggregate/1",
-        "package": "sparq-verifiable-aggregate",
-        "commit": "61989f5",
-        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-        "notice": "Research-grade and unaudited."
-      }
-    },
-    {
-      "scenario": "mortgage-deposit-missing-attestation",
-      "useCase": "mortgage",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "derivation-not-verified",
-        "check": "evidence"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "derivation-not-verified"
-      },
-      "consequences": [],
-      "trace": "mortgage-deposit-missing-attestation--baseline.json",
-      "traceSha256": "fd455f1d0b8ac240776c3e90f10cfbc3ec99c01d89bb3ba42d23e1c27479f9ef",
-      "recordedWith": {
-        "method": "sparq-aggregate/1",
-        "package": "sparq-verifiable-aggregate",
-        "commit": "61989f5",
-        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-        "notice": "Research-grade and unaudited."
-      }
-    },
-    {
-      "scenario": "mortgage-deposit",
-      "useCase": "mortgage",
-      "path": "wrong-subject",
-      "settlement": "rdf-order",
-      "what": "The signed opening asks about a different applicant",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "rule-not-accepted",
-        "check": "source"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "rule-not-accepted"
-      },
-      "consequences": [
-        {
-          "seq": 68,
-          "agent": "harbour-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 78,
-          "agent": "north-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 84,
-          "agent": "lantern-agent",
-          "outcome": "refuse",
-          "reason": "rule-not-accepted"
-        },
-        {
-          "seq": 91,
-          "agent": "lantern-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-deposit--wrong-subject--baseline.json",
-      "traceSha256": "be9e90ebd6cfbab102f34d6db105523804cbaa978c5f1d276f8cc8688a6db084",
-      "recordedWith": {
-        "method": "sparq-aggregate/1",
-        "package": "sparq-verifiable-aggregate",
-        "commit": "61989f5",
-        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-        "notice": "Research-grade and unaudited."
-      }
-    },
-    {
-      "scenario": "mortgage-deposit",
-      "useCase": "mortgage",
-      "path": "missing-completeness",
-      "settlement": "rdf-order",
-      "what": "Lantern Bank has no accounts.complete statement",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "completeness-not-established",
-        "check": "source"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "completeness-not-established"
-      },
-      "consequences": [
-        {
-          "seq": 317,
-          "agent": "north-agent",
-          "outcome": "go"
-        }
-      ],
-      "setup": [
-        {
-          "seq": 10,
-          "agent": "harbour-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 17,
-          "agent": "harbour-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 24,
-          "agent": "harbour-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 31,
-          "agent": "lantern-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 38,
-          "agent": "lantern-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 58,
-          "agent": "harbour-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 78,
-          "agent": "lantern-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 98,
-          "agent": "north-compute-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 115,
-          "agent": "harbour-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 124,
-          "agent": "lantern-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 134,
-          "agent": "harbour-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 143,
-          "agent": "north-compute-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 160,
-          "agent": "lantern-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 169,
-          "agent": "harbour-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 179,
-          "agent": "lantern-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 188,
-          "agent": "north-compute-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 201,
-          "agent": "north-compute-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 210,
-          "agent": "harbour-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 220,
-          "agent": "north-compute-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 229,
-          "agent": "lantern-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 246,
-          "agent": "harbour-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 255,
-          "agent": "north-compute-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 272,
-          "agent": "lantern-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 281,
-          "agent": "north-compute-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 299,
-          "agent": "north-compute-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-deposit--missing-completeness--baseline.json",
-      "traceSha256": "f1841d00c2fe70a56c07a08748343d25958af8d9380d8105a754634b676c5a72",
-      "recordedWith": {
-        "method": "sparq-aggregate/1",
-        "package": "sparq-verifiable-aggregate",
-        "commit": "61989f5",
-        "sha256": "9832ef937efbcc8970db3f70ec4e72e3384a867f3ecb40a1be81ea002a6a6830",
-        "notice": "Research-grade and unaudited."
-      }
-    },
-    {
-      "scenario": "mortgage-income-answer",
-      "useCase": "mortgage",
-      "path": "query-about-second-person",
-      "settlement": "rdf-order",
-      "what": "North Bank asks Paywell about Alex using Sam’s consent. Paywell refuses with the same reason it gives for any subject query refusal.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "rule-not-accepted",
-        "check": "authority"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "rule-not-accepted"
-      },
-      "consequences": [],
-      "trace": "mortgage-income-answer--query-about-second-person--baseline.json"
-    },
-    {
-      "scenario": "mortgage-envelope-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-envelope-refusals--baseline.json"
-    },
-    {
-      "scenario": "mortgage-envelope-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "wrong-audience",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs an application addressed to a different agent and sends it to North Bank.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "wrong-audience",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "wrong-audience"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-envelope-refusals--wrong-audience--baseline.json"
-    },
-    {
-      "scenario": "mortgage-envelope-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "expired",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent sends a signed application whose validity window has already ended.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "expired",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "expired"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-envelope-refusals--expired--baseline.json"
-    },
-    {
-      "scenario": "mortgage-envelope-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "not-yet-valid",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent sends a signed application whose validity window begins an hour after receipt.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "not-yet-valid",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "not-yet-valid"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-envelope-refusals--not-yet-valid--baseline.json"
-    },
-    {
-      "scenario": "mortgage-envelope-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "lifetime-too-long",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs and sends an application valid for two days.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "lifetime-too-long",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "lifetime-too-long"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-envelope-refusals--lifetime-too-long--baseline.json"
-    },
-    {
-      "scenario": "mortgage-envelope-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "malformed",
-      "settlement": "rdf-order",
-      "what": "The application’s JSON-LD bytes are truncated in transit.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "malformed",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "malformed"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-envelope-refusals--malformed--baseline.json"
-    },
-    {
-      "scenario": "mortgage-envelope-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "too-many-items",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs and sends an application with seventeen evidence items.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "bounds-exceeded",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "bounds-exceeded"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-envelope-refusals--too-many-items--baseline.json"
-    },
-    {
-      "scenario": "mortgage-fee-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 40,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 48,
-          "agent": "valuer-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 55,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 63,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 73,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 81,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 97,
-          "agent": "sams-agent",
-          "outcome": "ask-principal",
-          "reason": "approval-required"
-        },
-        {
-          "seq": 116,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 124,
-          "agent": "payment-provider-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 132,
-          "agent": "payment-provider-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 140,
-          "agent": "payment-provider-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 149,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        }
-      ],
-      "trace": "mortgage-fee-refusals--baseline.json"
-    },
-    {
-      "scenario": "mortgage-fee-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "agreement-expired",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent tries to pay the agreed valuation fee after the agreement’s end time has passed.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "expired",
-        "check": "P1"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "expired"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 16,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 48,
-          "agent": "valuer-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 55,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 73,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-fee-refusals--agreement-expired--baseline.json"
-    },
-    {
-      "scenario": "mortgage-fee-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "order-repeated",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent tries to send the same fee order to the payment provider a second time after the first was released.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "replay-conflict",
-        "check": "P7"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "replay-conflict"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 16,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 48,
-          "agent": "valuer-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 55,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 73,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-fee-refusals--order-repeated--baseline.json"
-    },
-    {
-      "scenario": "mortgage-fee-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "receipt-differs",
-      "settlement": "rdf-order",
-      "what": "The fictional payment provider signs and sends a receipt for 451.00 USD against Sam’s order for 450.00 USD.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "receipt-mismatch",
-        "check": "receipt"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "receipt-mismatch"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 16,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 48,
-          "agent": "valuer-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 55,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 73,
-          "agent": "valuer-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 124,
-          "agent": "payment-provider-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 132,
-          "agent": "payment-provider-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 140,
-          "agent": "payment-provider-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-fee-refusals--receipt-differs--baseline.json"
-    },
-    {
-      "scenario": "mortgage-offer-withdrawn",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 95,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 103,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        }
-      ],
-      "trace": "mortgage-offer-withdrawn--baseline.json"
-    },
-    {
-      "scenario": "mortgage-offer-withdrawn",
-      "useCase": "mortgage-in-principle",
-      "path": "accept-after-withdrawal",
-      "settlement": "rdf-order",
-      "what": "Sam approves and the acceptance crosses the withdrawal; North Bank receives it after the offer was withdrawn.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "conversation-closed",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "conversation-closed"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 8,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 31,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 40,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 64,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 71,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 79,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 87,
-          "agent": "sams-agent",
-          "outcome": "ask-principal",
-          "reason": "approval-required"
-        },
-        {
-          "seq": 97,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 111,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-offer-withdrawn--accept-after-withdrawal--baseline.json"
-    },
-    {
-      "scenario": "mortgage-offer-withdrawn",
-      "useCase": "mortgage-in-principle",
-      "path": "withdrawal-names-wrong-message",
-      "settlement": "rdf-order",
-      "what": "North Bank signs a withdrawal that names its description instead of its offer.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "protocol-violation",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "protocol-violation"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 16,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 23,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 48,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 57,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 95,
-          "agent": "lender",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-offer-withdrawn--withdrawal-names-wrong-message--baseline.json"
-    },
-    {
-      "scenario": "mortgage-offer-withdrawn",
-      "useCase": "mortgage-in-principle",
-      "path": "withdrawal-by-stranger",
-      "settlement": "rdf-order",
-      "what": "A third party signs a withdrawal that names North Bank’s offer and the matching terms digest.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "protocol-violation",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "protocol-violation"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 16,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 23,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 48,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 57,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 95,
-          "agent": "lender",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-offer-withdrawn--withdrawal-by-stranger--baseline.json"
-    },
-    {
-      "scenario": "mortgage-offer-withdrawn",
-      "useCase": "mortgage-in-principle",
-      "path": "withdrawal-after-accept",
-      "settlement": "rdf-order",
-      "what": "Sam’s acceptance leaves first. North Bank withdraws before seeing it, Sam voids the agreement and the bank rejects the crossing acceptance.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "conversation-closed",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "conversation-closed"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 8,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 31,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 40,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 64,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 71,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 79,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 87,
-          "agent": "sams-agent",
-          "outcome": "ask-principal",
-          "reason": "approval-required"
-        },
-        {
-          "seq": 97,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 111,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 127,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        }
-      ],
-      "trace": "mortgage-offer-withdrawn--withdrawal-after-accept--baseline.json"
-    },
-    {
-      "scenario": "mortgage-selection-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-selection-refusals--baseline.json"
-    },
-    {
-      "scenario": "mortgage-selection-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "blocked-though-registered",
-      "settlement": "rdf-order",
-      "what": "Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "not-authorised",
-        "check": "recipient"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "not-authorised"
-      },
-      "consequences": [],
-      "trace": "mortgage-selection-refusals--blocked-though-registered--baseline.json"
-    },
-    {
-      "scenario": "mortgage-selection-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "configuration": "transport-email",
-      "status": "runs",
-      "consequences": [],
-      "addedExchanges": 0,
-      "trace": "mortgage-selection-refusals--transport-email.json"
-    },
-    {
-      "scenario": "mortgage-selection-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "blocked-though-registered",
-      "settlement": "rdf-order",
-      "configuration": "transport-email",
-      "what": "Sam has blocked North Bank on Sam's own list, although the sector register authorises it; Sam's agent sends nothing.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "not-authorised",
-        "check": "recipient"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "not-authorised"
-      },
-      "consequences": [],
-      "addedExchanges": 0,
-      "trace": "mortgage-selection-refusals--blocked-though-registered--transport-email.json"
-    },
-    {
-      "scenario": "mortgage-selection-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "bad-signature-altered-footer",
-      "settlement": "rdf-order",
-      "configuration": "transport-email",
-      "what": "In transit, the signed application is changed and the readable email's footer is edited; the signature check refuses it before any readable-copy check.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "bad-signature",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "bad-signature"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 8,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 33,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 42,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "addedExchanges": 0,
-      "trace": "mortgage-selection-refusals--bad-signature-altered-footer--transport-email.json"
-    },
-    {
-      "scenario": "mortgage-selection-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "altered-footer-only",
-      "settlement": "rdf-order",
-      "configuration": "transport-email",
-      "what": "The signed application is intact, but the link in its readable email footer was changed.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "human-parity-mismatch",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "human-parity-mismatch"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 8,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 33,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 42,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "addedExchanges": 0,
-      "trace": "mortgage-selection-refusals--altered-footer-only--transport-email.json"
-    },
-    {
-      "scenario": "mortgage-authority-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-authority-refusals--baseline.json"
-    },
-    {
-      "scenario": "mortgage-authority-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "mandate-invalid",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent tries to send the application after Sam’s signed mandate has expired; its own gate refuses to act under it.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "mandate-invalid",
-        "check": "mandate"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "mandate-invalid"
-      },
-      "consequences": [],
-      "trace": "mortgage-authority-refusals--mandate-invalid--baseline.json"
-    },
-    {
-      "scenario": "mortgage-authority-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "representation-expired",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent sends the application a minute before Sam’s mandate ends, and North Bank receives it two minutes later, after the representation statement it carries has expired.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "representation-expired",
-        "check": "authority"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "representation-expired"
-      },
-      "consequences": [
-        {
-          "seq": 22,
-          "agent": "lender",
-          "outcome": "go"
-        }
-      ],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-authority-refusals--representation-expired--baseline.json"
-    },
-    {
-      "scenario": "mortgage-conversation-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-conversation-refusals--baseline.json"
-    },
-    {
-      "scenario": "mortgage-conversation-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "after-close",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent sends a valid closing notice, then signs and sends another notice with a fresh identifier in the closed conversation.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "conversation-closed"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "conversation-closed"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 7,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 30,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 39,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-conversation-refusals--after-close--baseline.json"
-    },
-    {
-      "scenario": "mortgage-conversation-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "deliver-without-request",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs and sends a delivery when North Bank has no outstanding invocation to receive it.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "protocol-violation"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "protocol-violation"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 7,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 30,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 39,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-conversation-refusals--deliver-without-request--baseline.json"
-    },
-    {
-      "scenario": "mortgage-conversation-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "operation-not-offered",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs and sends an invocation for a mortgage operation North Bank does not offer.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "unsupported-operation"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "unsupported-operation"
-      },
-      "consequences": [
-        {
-          "seq": 50,
-          "agent": "lender",
-          "outcome": "go"
-        }
-      ],
-      "setup": [
-        {
-          "seq": 7,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 30,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 39,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-conversation-refusals--operation-not-offered--baseline.json"
-    },
-    {
-      "scenario": "mortgage-conversation-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "refuse-of-unsent-message",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs and sends a refusal whose reference names a message North Bank never sent.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "protocol-violation"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "protocol-violation"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 7,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 30,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 39,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-conversation-refusals--refuse-of-unsent-message--baseline.json"
-    },
-    {
-      "scenario": "mortgage-terms-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 66,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 80,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 88,
-          "agent": "lender",
-          "outcome": "admit"
-        }
-      ],
-      "trace": "mortgage-terms-refusals--baseline.json"
-    },
-    {
-      "scenario": "mortgage-terms-refusals",
-      "useCase": "mortgage-in-principle",
-      "path": "accept-of-earlier-terms",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs and sends an acceptance referencing North Bank’s current counter-offer but naming the digest of Sam’s superseded opening terms.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "terms-digest-mismatch"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "terms-digest-mismatch"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 33,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 40,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 48,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 56,
-          "agent": "sams-agent",
-          "outcome": "ask-principal",
-          "reason": "approval-required"
-        },
-        {
-          "seq": 66,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 80,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-terms-refusals--accept-of-earlier-terms--baseline.json"
-    },
-    {
-      "scenario": "mortgage-unpinned-key",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-unpinned-key--baseline.json"
-    },
-    {
-      "scenario": "mortgage-unpinned-key",
-      "useCase": "mortgage-in-principle",
-      "path": "unknown-key",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent signs and sends its application with its own key, which North Bank has not pinned.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "unknown-key",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "unknown-key"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 9,
-          "agent": "sams-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "mortgage-unpinned-key--unknown-key--baseline.json"
-    },
-    {
-      "scenario": "mortgage-task-budget",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-task-budget--baseline.json"
-    },
-    {
-      "scenario": "mortgage-task-budget",
-      "useCase": "mortgage-in-principle",
-      "path": "task-budget",
-      "settlement": "rdf-order",
-      "what": "Sam’s agent proposes a second mortgage application in the same task after using its one allowed step.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "budget-exceeded",
-        "check": "limits-approval"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "budget-exceeded"
-      },
-      "consequences": [],
-      "trace": "mortgage-task-budget--task-budget--baseline.json"
-    },
-    {
-      "scenario": "named-approver",
-      "useCase": "named-approver",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 16,
-          "agent": "publisher-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "named-approver--baseline.json"
-    },
-    {
-      "scenario": "named-approver",
-      "useCase": "named-approver",
-      "path": "unnamed",
-      "settlement": "rdf-order",
-      "what": "Another reviewer signs instead of the named reviewer.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "approval-denied",
-        "check": "limits-approval"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "approval-denied"
-      },
-      "consequences": [],
-      "trace": "named-approver--unnamed--baseline.json"
-    },
-    {
-      "scenario": "repair-reply",
-      "useCase": "repair-request",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "context-not-clear",
-        "check": "disclosure"
-      },
-      "consequences": [
-        {
-          "seq": 89,
-          "agent": "receiver-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 97,
-          "agent": "owner-agent",
-          "outcome": "admit"
-        }
-      ],
-      "trace": "repair-reply--baseline.json"
-    },
-    {
-      "scenario": "repair-reply",
-      "useCase": "repair-request",
-      "path": "answer-declined",
-      "settlement": "rdf-order",
-      "what": "The landlord reads the exact answer and declines it.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "approval-denied"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "approval-denied"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 6,
-          "agent": "owner-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 20,
-          "agent": "owner-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 43,
-          "agent": "owner-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "repair-reply--answer-declined--baseline.json"
-    },
-    {
-      "scenario": "payment-over-task-budget",
-      "useCase": "pay-an-invoice",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "budget-exceeded",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 115,
-          "agent": "business-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 123,
-          "agent": "bank-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 131,
-          "agent": "bank-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 139,
-          "agent": "bank-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 148,
-          "agent": "business-agent",
-          "outcome": "admit"
-        }
-      ],
-      "trace": "payment-over-task-budget--baseline.json"
-    },
-    {
-      "scenario": "change-approval",
-      "useCase": "production-change",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 16,
-          "agent": "receiver-agent",
-          "outcome": "go"
-        }
-      ],
-      "trace": "change-approval--baseline.json"
-    },
-    {
-      "scenario": "change-approval",
-      "useCase": "production-change",
-      "path": "approval-for-another-action",
-      "settlement": "rdf-order",
-      "what": "The operations team’s signed answer about one change arrives while another change waits",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "expected": {
-        "outcome": "ask-principal",
-        "reason": "approval-required"
-      },
-      "consequences": [],
-      "trace": "change-approval--approval-for-another-action--baseline.json"
-    },
-    {
-      "scenario": "change-not-carried-out",
-      "useCase": "production-change",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "change-not-carried-out--baseline.json"
-    },
-    {
-      "scenario": "mortgage-reply-correlation",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-reply-correlation--baseline.json"
-    },
-    {
-      "scenario": "mortgage-reply-correlation",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "configuration": "transport-direct-http-live",
-      "status": "runs",
-      "consequences": [],
-      "addedExchanges": 0,
-      "trace": "mortgage-reply-correlation--transport-direct-http-live.json"
-    },
-    {
-      "scenario": "mortgage-reply-correlation",
-      "useCase": "mortgage-in-principle",
-      "path": "reply-to-another-request",
-      "settlement": "rdf-order",
-      "configuration": "transport-direct-http-live",
-      "what": "The lender’s signed description says it answers a message that Sam’s agent never sent.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "wrong-audience",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "wrong-audience"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 15,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 22,
-          "agent": "lender",
-          "outcome": "go"
-        }
-      ],
-      "addedExchanges": 0,
-      "trace": "mortgage-reply-correlation--reply-to-another-request--transport-direct-http-live.json"
-    },
-    {
-      "scenario": "mortgage-trust-root",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-trust-root--baseline.json"
-    },
-    {
-      "scenario": "mortgage-trust-root",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "configuration": "trust-federation",
-      "status": "runs",
-      "actual": {
-        "outcome": "ask-principal",
-        "reason": "approval-required",
-        "check": "limits-approval"
-      },
-      "consequences": [
-        {
-          "seq": 16,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 22,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 29,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 39,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 47,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 60,
-          "agent": "index",
-          "outcome": "go"
-        },
-        {
-          "seq": 71,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 80,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 88,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 95,
-          "agent": "lender",
-          "outcome": "go"
-        },
-        {
-          "seq": 104,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        },
-        {
-          "seq": 113,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 121,
-          "agent": "lender",
-          "outcome": "admit"
-        },
-        {
-          "seq": 130,
-          "agent": "lender",
-          "outcome": "go"
-        }
-      ],
-      "addedExchanges": 0,
-      "trace": "mortgage-trust-root--trust-federation.json"
-    },
-    {
-      "scenario": "mortgage-trust-root",
-      "useCase": "mortgage-in-principle",
-      "path": "root-declined",
-      "settlement": "rdf-order",
-      "configuration": "trust-federation",
-      "what": "Sam declines the federation as a trust root, so its chain establishes nothing.",
-      "status": "runs",
-      "actual": {
-        "outcome": "stop",
-        "reason": "approval-denied"
-      },
-      "expected": {
-        "outcome": "stop",
-        "reason": "approval-denied"
-      },
-      "consequences": [
-        {
-          "seq": 33,
-          "agent": "sams-agent",
-          "outcome": "go"
-        },
-        {
-          "seq": 63,
-          "agent": "sams-agent",
-          "outcome": "admit"
-        }
-      ],
-      "setup": [
-        {
-          "seq": 16,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 23,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 41,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 54,
-          "agent": "index",
-          "outcome": "go"
-        }
-      ],
-      "addedExchanges": 0,
-      "trace": "mortgage-trust-root--root-declined--trust-federation.json"
-    },
-    {
-      "scenario": "mortgage-trust-root",
-      "useCase": "mortgage-in-principle",
-      "path": "delegation-past-hop-limit",
-      "settlement": "rdf-order",
-      "configuration": "trust-federation",
-      "what": "Sam accepts registers that the root names directly, and the lender’s chain has one delegation more.",
-      "status": "runs",
-      "actual": {
-        "outcome": "admit",
-        "reason": "lookup-failed",
-        "check": "source"
-      },
-      "expected": {
-        "outcome": "admit",
-        "reason": "lookup-failed"
-      },
-      "consequences": [],
-      "setup": [
-        {
-          "seq": 22,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 29,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 47,
-          "agent": "index",
-          "outcome": "admit"
-        },
-        {
-          "seq": 60,
-          "agent": "index",
-          "outcome": "go"
-        }
-      ],
-      "addedExchanges": 0,
-      "trace": "mortgage-trust-root--delegation-past-hop-limit--trust-federation.json"
-    },
-    {
-      "scenario": "mortgage-key-rotation",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-key-rotation--baseline.json"
-    },
-    {
-      "scenario": "mortgage-key-rotation",
-      "useCase": "mortgage-in-principle",
-      "path": "first-received-after-change",
-      "settlement": "rdf-order",
-      "what": "The lender first receives the old statement after the payroll provider changed its key.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "unknown-key",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "unknown-key"
-      },
-      "consequences": [],
-      "trace": "mortgage-key-rotation--first-received-after-change--baseline.json"
-    },
-    {
-      "scenario": "mortgage-key-rotation",
-      "useCase": "mortgage-in-principle",
-      "path": "old-key-stolen",
-      "settlement": "rdf-order",
-      "what": "The payroll provider reports its old key stolen, so the lender has blocked it.",
-      "status": "runs",
-      "actual": {
-        "outcome": "refuse",
-        "reason": "unknown-key",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "refuse",
-        "reason": "unknown-key"
-      },
-      "consequences": [],
-      "trace": "mortgage-key-rotation--old-key-stolen--baseline.json"
-    },
-    {
-      "scenario": "mortgage-discovery-mismatch",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-discovery-mismatch--baseline.json"
-    },
-    {
-      "scenario": "mortgage-tool-error",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "status": "runs",
-      "consequences": [],
-      "trace": "mortgage-tool-error--baseline.json"
-    },
-    {
-      "scenario": "mortgage-tool-error",
-      "useCase": "mortgage-in-principle",
-      "path": "main",
-      "settlement": "rdf-order",
-      "configuration": "transport-mcp",
-      "status": "runs",
-      "consequences": [],
-      "addedExchanges": 0,
-      "trace": "mortgage-tool-error--transport-mcp.json"
-    },
-    {
-      "scenario": "mortgage-tool-error",
-      "useCase": "mortgage-in-principle",
-      "path": "tool-error-with-signed-reply",
-      "settlement": "rdf-order",
-      "configuration": "transport-mcp",
-      "what": "The tool marks its result as an error, while the signed reply inside is intact; the signed reply decides, and the application goes ahead.",
-      "status": "runs",
-      "actual": {
-        "outcome": "admit",
-        "reason": "intact",
-        "check": "integrity"
-      },
-      "expected": {
-        "outcome": "admit",
-        "reason": "intact"
-      },
-      "consequences": [],
-      "addedExchanges": 0,
-      "trace": "mortgage-tool-error--tool-error-with-signed-reply--transport-mcp.json"
     }
   ]
 }

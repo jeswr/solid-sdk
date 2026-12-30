@@ -1,7 +1,7 @@
 // AUTHORED-BY Claude Opus 5.6
 import type { DatasetCore, Term } from "@rdfjs/types";
 import { describe, expect, it } from "vitest";
-import { parseRdf, RdfFetchError } from "../src/index.js";
+import { parseRdf } from "../src/index.js";
 
 const V = "https://vocab.example/";
 const RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
@@ -301,12 +301,12 @@ describe("JSON-LD graph maps with a property index", () => {
     ["an array of one graph", { a: [{ x: 1 }] }],
     ["a @set of graphs", { a: { "@set": [{ x: 1 }] } }],
     ["a later array", { a: { x: 1 }, b: [{ x: 2 }] }],
-  ])("refuses %s rather than detaching the key from its graph", async (_name, value) => {
-    const error = await parse(value).catch((cause: unknown) => cause);
-    expect(error).toBeInstanceOf(RdfFetchError);
-    expect((error as RdfFetchError).cause).toMatchObject({
-      message: expect.stringContaining("Unsupported JSON-LD: an array of graphs"),
-    });
+  ])("keeps each key on %s", async (_name, value) => {
+    const dataset = await parse(value);
+    const keys = [...dataset].filter((q) => q.predicate.value === `${V}key`);
+    const inside = [...dataset].filter((q) => q.predicate.value === `${V}x`);
+    expect(keys).toHaveLength(inside.length);
+    for (const q of inside) expect(keys.some((k) => k.subject.equals(q.graph))).toBe(true);
   });
 
   it("does not look for graph maps inside JSON literals", async () => {

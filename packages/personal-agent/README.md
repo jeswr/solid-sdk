@@ -296,7 +296,10 @@ Catena-X/DSP or legal-eligibility claim is made. See profile §21–§23 and run
 - Start with [LOCAL-HANDOFF.md](LOCAL-HANDOFF.md) and profile §24.
 
 Pin peer keys with the `--flag=value` form (a thumbprint may start with `-`):
-`awp-pilot pin --name alice --card bob.card.json --party-kid=<kid> --actor-kid=<kid>`.
+`awp-pilot pin --name alice --card bob.card.json --party-kid=<kid> --actor-kid=<kid> --default-lifetime-days=365`.
+Choose a positive whole number of days for keys without an expiry. The earlier
+of the key's expiry and your limit applies. Use the same option with `init` for
+roles that generate or import issuer keys. The programmatic option is `defaultLifetimeDays`.
 Profile 0.1.1 mints URN identifiers; directories created by 0.1.0 must be re-initialised.
 Operating steps (incl. the setup-required Gmail hand-off): [`docs/OPERATOR-RUNBOOK.md`](docs/OPERATOR-RUNBOOK.md).
 

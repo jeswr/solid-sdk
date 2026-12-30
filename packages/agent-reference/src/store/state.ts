@@ -71,6 +71,12 @@ import { missingChainDocuments, validMandate } from "../trust/roots/proofs.js";
 import { decodeSnapshotEntry, readLocalStoreFile } from "../wire/store-quads.js";
 
 export interface SeenEntry {
+  /** The profile selection that governed this delivery, fixed across restarts. */
+  readonly usageControl?: {
+    readonly configuration: string;
+    readonly version: string;
+    readonly vocabularies: readonly string[];
+  };
   readonly digest: string;
   /** Digest of the received wire bytes for replay budgeting. */
   readonly wireDigest?: string;
@@ -117,6 +123,13 @@ export interface OutboxEntry {
   readonly approvedMessage?: string;
   /** The exact message approval, including the verified recipient. */
   readonly approvedIntent?: ActionIntent;
+  /** The exact held prose release, with its action rule when that also needed a yes. */
+  readonly heldRelease?: {
+    readonly intent: ActionIntent;
+    readonly rule?: string;
+    readonly ruleText?: string;
+    readonly ruleDigest?: string;
+  };
   /** Exact action digest of a private approval request. Its recipient is resolved at send time. */
   readonly namedApproval?: {
     readonly actionDigest: string;
@@ -155,6 +168,9 @@ export interface EffectState {
   readonly conversation: Iri;
   readonly basis: Iri;
   readonly params: Json;
+  readonly erasedParamsDigest?: string;
+  /** Outbound message that closed the conversation before this agreement plan finished. */
+  readonly closedBy?: Iri;
   readonly intentDigest: string;
   /** Parties whose identities or authority were checked before executing this effect. */
   readonly authorities?: readonly Iri[];
@@ -245,12 +261,15 @@ export interface ConfigurationMemoryEviction {
 
 /** A gate-only hold, bound to the exact wire and the principal's configuration decision. */
 export interface ConfigurationHold {
+  readonly createdAt?: string;
   readonly intent: ActionIntent;
   readonly prompt?: string;
   readonly wire: WireMessage;
   readonly binding?: string;
   readonly admissionReceipt?: string;
   readonly settlement?: boolean;
+  /** Verified delivery identity retained until the principal answers a settlement question. */
+  readonly settlementReplay?: { key: string; entry: SeenEntry };
   readonly messageId: Iri;
   readonly expiresAt: string;
 }
@@ -288,7 +307,10 @@ export interface RuntimeState {
       direction: "in" | "out";
       conversation: string;
       digest: string;
-      jws: string;
+      /** A deletion leaves only the message metadata and proof digest. */
+      jws?: string;
+      proofDigest?: string;
+      kind?: string;
       /** Local recording time and digest of the original envelope bytes. */
       recordedAt?: string;
       envelopeDigest?: string;
@@ -296,6 +318,21 @@ export interface RuntimeState {
       credentialsAdmitted?: boolean;
       /** Exact digests admitted by a roots gate, including a proper subset of the evidence. */
       admittedCredentials?: string[];
+      /** Which presentation passed when the message offered several. */
+      representationIndex?: number;
+      requestPurpose?: Iri;
+      performancePending?: boolean;
+      /** The first final decision on this offer, checkpointed before release. */
+      settledAccept?: Iri;
+      settledDigest?: string;
+      settledWire?: string;
+      settledConfiguration?: string;
+      settledUsage?: string;
+      settledUntil?: string;
+      refusalReason?: import("../core/types.js").ReasonCode;
+      /** A verified answer to an acceptance, even after the conversation is compacted. */
+      answer?: Iri;
+      acceptanceReceipt?: boolean;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;
@@ -364,6 +401,7 @@ export interface RuntimeState {
   trustHolds: Record<
     string,
     {
+      readonly createdAt?: string;
       digest: string;
       message: import("../core/types.js").AnyMessage;
       wire: WireMessage;

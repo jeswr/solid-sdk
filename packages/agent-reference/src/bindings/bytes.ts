@@ -2,7 +2,7 @@
 /** Carriage is opaque bytes plus a media type; envelopes never inspect the signed document. */
 
 import { z } from "zod";
-import { DEFAULT_LIMITS } from "../core/limits.js";
+import { BoundsError, DEFAULT_LIMITS } from "../core/limits.js";
 import { Buffer } from "../platform/index.js";
 import { DOCUMENT_MEDIA_TYPE } from "../wire/carriage.js";
 import { MAX_DOCUMENT_COPY_BASE64, readCarrierEnvelope } from "../wire/carrier-envelope.js";
@@ -60,7 +60,14 @@ export function envelopeBytes(value: unknown): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(value));
 }
 export function envelopeJson(bytes: Uint8Array): unknown {
-  return readCarrierEnvelope(bytes);
+  try {
+    return readCarrierEnvelope(bytes);
+  } catch (error) {
+    throw new CarriageError(
+      error instanceof BoundsError && error.code === "too-large" ? "bounds-exceeded" : "malformed",
+      error instanceof Error ? error.message : "Invalid carrier envelope",
+    );
+  }
 }
 export function oneCopy(copies: readonly ByteMessage[]): ByteMessage {
   const first = copies[0];

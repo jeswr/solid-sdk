@@ -25,6 +25,7 @@ import {
 } from "../src/mechanisms/access-pointer.js";
 import { signApproval } from "../src/mechanisms/mandate.js";
 import { signPrincipalInstruction } from "../src/mechanisms/statements.js";
+import { TrustStore } from "../src/mechanisms/trust.js";
 import { accessDocument } from "../src/model/solid-storage.js";
 import { testKey } from "../src/reference/keys.js";
 import {
@@ -472,6 +473,38 @@ solidTest("the reader traces a block on the issuer named by a signed pod pointer
   expect(decision.outcome).toBe("refuse");
 });
 
+solidTest(
+  "rechecks the delivery's representation before admitting a referenced statement",
+  async () => {
+    const original = TrustStore.prototype.resolver;
+    const path = await run(
+      (fixture) => {
+        if (fixture.step.id !== "balance-read") return;
+        vi.spyOn(TrustStore.prototype, "resolver").mockImplementation(function (
+          this: TrustStore,
+          role,
+          algs,
+          at,
+        ) {
+          const resolve = original.call(this, role, algs, at);
+          return (kid) => {
+            const pin = resolve(kid);
+            return role === "party" && pin?.subject === owner ? undefined : pin;
+          };
+        });
+      },
+      { stopAfter: "balance-read" },
+    ).finally(() => vi.restoreAllMocks());
+    const { checks, decision } = readDecision(path.trace!, "representation-invalid");
+    expect(checks.at(-1)).toMatchObject({
+      check: "authority",
+      verdict: "fail",
+      reason: "representation-invalid",
+    });
+    expect(decision.outcome).toBe("refuse");
+  },
+);
+
 solidTest("the reader refuses bytes the pointer did not name", async () => {
   const path = await run(
     (fixture) => {
@@ -772,6 +805,78 @@ it.each([
     expect.objectContaining({ type: "access-withdrawn", reason: "expiry" }),
   );
 }, 300_000);
+
+it.each([
+  "withdrawn",
+  "unreachable",
+] as const)("withdraws a due grant when the signed mandate status is %s", async (kind) => {
+  let fixture: Fixture | undefined;
+  await run(
+    async (input) => {
+      if (input.step.id !== "balance-read") return;
+      fixture = input;
+      const sender = input.runtimes.get("sam-agent")!;
+      if (kind === "withdrawn")
+        expect(await sender.revokeMandate()).toMatchObject({ revoked: true });
+      input.advance(59 * day + 1);
+      await sender.dischargeDuties();
+    },
+    {
+      stopAfter: "balance-read",
+      change: (scenario) => {
+        scenario.mandateStatusAnswers = {
+          withoutPlace: [],
+          statusKeys: [],
+          changes: [{ at: "balance-read", agent: "sam-agent", kind }],
+        };
+      },
+    },
+  );
+  const kept = records(fixture!, "sam-agent");
+  expect(kept).toContainEqual(expect.objectContaining({ type: "mandate-status-answer" }));
+  expect(kept).toContainEqual(
+    expect.objectContaining({ type: "access-withdrawn", reason: "expiry" }),
+  );
+  const reader = fixture!.pod.storage.client(lender, await testKey("engine/north-agent/actor"));
+  expect((await reader(resource)).status).toBe(403);
+}, 300_000);
+
+solidTest("writes no access rule on a mandate status that has expired by then", async () => {
+  const puts = async (expires: boolean) => {
+    let written = 0;
+    let arrived = false;
+    await run(
+      (input) => {
+        if (input.step.id !== "consent") return;
+        const storage = input.pod.storage;
+        const client = storage.client.bind(storage);
+        vi.spyOn(storage, "client").mockImplementation((...args) => {
+          const request = client(...args);
+          return async (url, init) => {
+            const access = args[0] === sam && String(url) === aclUrl;
+            const response = await request(url, init);
+            if (access && init?.method === "PUT") written++;
+            else if (access && expires && !arrived) {
+              // The pod is slow to say what the rules are now.
+              arrived = true;
+              input.advance(3_600_000);
+            }
+            return response;
+          };
+        });
+      },
+      {
+        stopAfter: "consent",
+        change: (scenario) => {
+          scenario.mandateStatusAnswers = { withoutPlace: [], statusKeys: [], changes: [] };
+        },
+      },
+    );
+    return written;
+  };
+  expect(await puts(false)).toBeGreaterThan(0);
+  expect(await puts(true)).toBe(0);
+});
 
 solidTest("retries a due withdrawal that was stopped before execution", async () => {
   const release = OutboundGate.prototype.release;

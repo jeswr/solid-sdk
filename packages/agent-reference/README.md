@@ -5,6 +5,7 @@
 <!-- AUTHORED-BY Codex GPT-6.2 Sol -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-06d-c) -->
 <!-- AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-28) -->
+<!-- AUTHORED-BY Claude Opus 5.6 -->
 
 # @jeswr/agent-reference
 
@@ -231,9 +232,11 @@ completes a plain invocation. Under an agreement it fulfils only the outstanding
 The conversation's idle limit governs when a reply can be proposed, and a replacement
 challenge may impose a shorter deadline. When the disclosure check asks the principal,
 approval binds the whole held document. Approval must arrive within the held document's
-validity window. A proposal that needs action-level approval returns `approval-required`
-without creating an approval request. Combined action and document approval is tracked in
-sst-ans.116.
+validity window. When the mandate permits the action only with the principal's own approval,
+the principal gets one question for the action and the document. It shows the exact text, the
+recipient and each rule that asks, and one yes releases that one reply. A payment, a bound
+effect, a rule with named approvers or an exceeded limit still returns `approval-required`
+without creating an approval request.
 
 <!-- AUTHORED-BY Codex GPT-6 -->
 
@@ -314,6 +317,69 @@ Brief 12 adds the following bounded capabilities without new dependencies:
   documents restrict introduced organization/agent keys. Organization-signed mandate
   credentials and issuer-signed status lists establish current scoped authority. Supplier
   onboarding uses a local resolver, with no live DID-method claim.
+- `mandateStatusAnswers` in an agent's `gates` options turns on the signed status answer of
+  `mandate-signed` 0.2. Each mandate names a `statusPlace` (an `https` address with no
+  userinfo) and can give a `statusKey`, a public JWK. An answer verifies with that key or with
+  the key that signed the mandate, and no other. Its `issuer` is always the principal; the
+  JWS `kid` says which key signed. A mandate is refused when its status key is a key the
+  checker knows is the agent's: the one the mandate names, one the agent signed with, or one
+  pinned for it.
+  - What is checked: each propose, accept, invoke and deliver message, received or sent, and
+    each action the agent's own gate authorises. The status is fetched for that message or
+    action, fetched again when a hold ends or a failed record write recovers, and judged once
+    more, without waiting, right before the message is handed over or the effect runs. A
+    delivery therefore shows the deliverer's mandate, to whoever asked. Ending access that the
+    agent gave needs no status.
+  - A later message rests on the mandate accepted earlier in the conversation. Another one
+    shown with it takes over only when it passes the whole check for the message and also
+    covers the operation the conversation is about. Either must name the key that signed the
+    message. An operation that requires a representation of its own always needs one that
+    passes. What a mandate covers is read from the principal's signed representation statement,
+    not from the rules inside the mandate. A receiver does not compare the two.
+  - The specification does not fix the written form of a status answer, of `statusKey` or of
+    `statusPlace`, nor what counts as an action with lasting effect. The forms here are this
+    package's own, so another implementation of 0.2 cannot be expected to read them.
+  - A lasting message on someone's behalf with no mandate shown, now or earlier in the
+    conversation, is `indeterminate` (`lookup-failed`). Turn the option on for agents whose
+    peers all use version 0.2.
+  - `submitMandateWithdrawal(withdrawal, mandate?)` takes a signed withdrawal directly, of the
+    agent's own mandate or of one that another party showed. From then on nothing more leaves
+    or is taken under that mandate. A withdrawal of a mandate the agent has not kept counts
+    only when the mandate is given with it; otherwise the call returns `false` and keeps
+    nothing. A withdrawal of the own mandate also ends a wait for a status place. The call
+    returns after the turn that is running, or at once from inside a turn. A withdrawal counts
+    whatever time of making it states, and also when its mandate has not started yet. It must
+    not have expired. An answer that says in force and is dated ahead of the clock is not used.
+  - Withdrawals are kept until the mandate's end date: 64 for each pair of principal and agent.
+    Past that, no mandate from that principal for that agent is in force (`lookup-failed`)
+    until the last of the ones not kept has ended, so none comes back. The principal's other
+    agents are not affected. Withdrawals for this agent itself, by its own principal, are all
+    kept. There is no limit on how many agents a principal can name, so a host that passes on
+    withdrawals from outside should limit how many it takes.
+  - Use `checkedOutbound()` to list messages to hand over. `undeliveredOutbound` cannot ask, so
+    it leaves out lasting ones. A place that is slow or fails holds back its own messages only.
+  - The host's resolver does the fetch, of an address that the other party chose. It MUST refuse
+    private, loopback and link-local addresses (also after redirects and name resolution), stay
+    on `https`, send no credentials, limit redirects and cap the size of an answer.
+    `@jeswr/guarded-fetch` does this when the host adds no credentials to the request.
+  - Limits: one answer may take 5 seconds (`timeoutMs`). In each sender window (60 seconds) the
+    package makes at most 120 fetches for one other principal and 600 from one host. That
+    principal's places can keep the agent waiting for at most 30 seconds of it in total
+    (`maxWaitPerPrincipalMs`), and one place that fails or times out for at most half of that.
+    Waits at the same time count once. Waits that end in an answer count towards the total only,
+    so a place that takes 300 ms can be waited for about 100 times in turn. A fetch over a limit
+    is `lookup-failed`. The agent's own mandate has only the limit of 5 seconds for each answer.
+  - Known limits: messages wait for a status in turn, so the slow places of several principals
+    add up, each to its own total: four principals can together take two minutes. The limit for
+    a host is shared, so several principals who name the same host can use it up for one
+    another. Their messages are then `indeterminate`.
+  - Not covered: these do not check a status. `storeInEvidencePod()`, `readByReference()`, an
+    incoming request for a named approval, an approval received from another agent
+    (`submitOrganisationApproval()`), `derivationRelease()`, `proveDerived()` and
+    `signJointInputAttestation()`.
+
+  Without the option the runtime keeps version 0.1 and refuses a mandate with either member.
+  The `mortgage-status-answer` scenario shows it.
 - `issueSelectiveCredential()` signs salted claim digests using existing JWS/SHA-256.
   `presentSelective()` reveals selected disclosures; integrity, source, fitness and outbound
   disclosure checks inspect those actual claims. API salts use cryptographic randomness;
@@ -538,13 +604,87 @@ entry's own hash and a damaged terminator is corruption. Use
 `FileLedger.entries({ allowIncompleteTail: false })` to require a complete active
 segment when reading an instance opened for recovery.
 
+By default a `FileLedger` keeps a bounded number of segments and prunes by count. An agent
+opened with `recordPolicy: { period: "P30D" }` keeps its ledger by the record policy of
+accountability profile `local-ledger` 0.2 (AC-4a) instead, and publishes that policy in its
+signed description. The period is in whole days, at least 30; add `timeForClaims` when the
+domain profile gives one. Nothing is then pruned by count. The host asks for removal with
+`removeExpiredRecord`, which removes the oldest whole segments whose entries have all ended
+their period and are not held. `keptPoint(entries)` returns the point the rest verifies
+from. Entries that recovery takes off the chain are set aside in
+`<path>.uncommitted-<seq>-<digest>`, which the host owns. The `record-policy` scenario shows
+all of this.
+
+Some things keep entries for longer, and the host can end most of them:
+
+- An agreement in effect holds every entry that concerns it. `agreementsHoldingRecord` lists
+  those that hold entries now, and `recordAgreementEnded` records that one ended as its terms
+  state. Some entries name an agreement whose formation the record does not show, such as a
+  payment that gives only the digest of the terms. It is listed with `formed: false`, holds
+  the entries that name it, and is ended by that name.
+- A conversation without a closing entry is taken as closed at its last entry once the period
+  has passed. `closeConversation` closes one at once, and its entries' period then runs from
+  there. It takes no further message until the state drops it, as it drops old closed
+  conversations. A message that the gate admits under the same name after that opens it again,
+  and its period runs from its last entry. A message the gate refuses, from anyone, neither
+  opens a conversation again nor makes one last longer.
+- A range filed with a forum is held until the forum's own admitted decision on that claim,
+  whether or not the decision settles who was at fault. The reference forum decides a case once
+  and its decision statement has no way to say that it is interim, so every decision is final.
+  If the filing is `not-executed`, no
+  claim stands behind it and the agent releases the range. An adapter that files with a forum
+  must therefore report `not-executed` only when the forum took no claim. After any other
+  outcome a claim may exist, so the range stays held. If the forum refused the claim without a
+  decision, or an uncertain filing turns out to have failed, `recordClaimClosed` ends the hold.
+- `holdWitnessReceipt` keeps a receipt that another party signed. It carries on into the kept
+  point while a remaining range relies on it.
+
+What to know before turning this on:
+
+- It can't be undone. An agent opened later without the option publishes the policy its record
+  states and keeps to it, also after the entry that stated it was removed. An agent that states
+  a new period applies the longer of the two to every entry written before the change.
+- Don't go back to a version of this package from before the option. That version still opens
+  the ledger until it holds an entry or a kept point of a kind the version doesn't know, and
+  until then it prunes by count, which deletes entries before their period ends.
+- The record does not show which claims were filed before the option was first used. So the
+  first time an agent with an existing record is opened with it, the host has to pass
+  `earlierClaims`: the signed claims and answers it filed with a forum that are still open, or
+  an empty list. Without the list the agent doesn't open. The ranges are then held like any
+  other. A claim left out is not held, so check with each forum first. The list can stay in the
+  options: a claim the record already shows is not entered again, and a claim about a record
+  the agent kept before holds nothing in this one.
+- Periods are measured on the agent's clock. A clock set forward can remove entries early, so
+  use an authenticated time source. An entry dated after the clock's time, even a single one
+  written while the clock was wrong, stops all removal until that date.
+- `verifyLedger` checks the hash chain and nothing else. It does not show that entries were
+  kept for their period: whoever operates the agent can write a kept point of their own over a
+  shorter record. A verifier that relies on the statement in force at the kept point has to
+  check the signature in the kept activation entry (AC-14). Only a receipt that another party
+  signed shows that a removed point was once in the record.
+- What the part of the agent that proposes actions writes with `ctx.record` never holds an
+  entry, closes a conversation, or ends an agreement or a claim. With the option on,
+  `ctx.record` refuses the types that only the gate writes, and it names the conversation it was
+  called in. An agreement's name inside a peer's content holds nothing.
+- `src/mechanisms/record-kinds.ts` says for each type of entry whether it belongs to a
+  conversation. Some name it by the digest of a message, an action or content that another entry
+  places. One written while a message was still being examined names none, is kept as long as
+  the conversations it could belong to, and extends none. An entry that should name its
+  conversation and doesn't, which records written before the option contain, counts as a
+  further entry of every conversation it could belong to. A test fails for a new type of entry
+  until it is classified there.
+- Removing entries from a record with a `recordMirror` is refused. The record policy of
+  `pod-mirror` is not implemented.
+
 The store ontology and SHACL shapes are published in `vocab/answerable-stores.ttl`
 and `vocab/answerable-stores.shacl.ttl`. The separately pinned
 `vocab/context/store-v1.1.jsonld` context is for display. It imports
 `vocab/context/store-v1.jsonld`, which is unchanged so that views written before it read the
 same, and adds the gate attribution terms (awp's `recordAction` is `recordActionId` there,
-because store/v1 protects `recordAction` as `odrl:action`). Both are pinned by SHA-256 in
-`src/wire/store-contexts.ts`; changing a definition needs a new version. Gate rows record
+because store/v1 protects `recordAction` as `odrl:action`). `vocab/context/store-v1.2.jsonld`
+adds the terms of a counted run of refusals and is used only for a view that has them. All three
+are pinned by SHA-256 in `src/wire/store-contexts.ts`; changing a definition needs a new
+version. Gate rows record
 the clause (`recordRule`) apart from the rule or policy applied (`recordAppliedRule` when it
 is an IRI, `recordAppliedRuleId` otherwise), what their digest is a digest of
 (`recordDigestBasis`), the one statement a check is about when it is not about the whole message
@@ -618,6 +758,11 @@ present and uses legacy `trust.json` otherwise. A malformed Turtle file stops
 startup even when JSON exists alongside it. `writeTrustFile` atomically updates
 the selected format in mode 0600. The daemon uses it under its peer-pin lease.
 The existing trust verifier checks the resulting keys and delegations.
+Pass `{ defaultLifetimeDays, now }` as the last argument to `introduce` and
+`pinIssuer`. Choose a positive whole number of days for a key without an expiry.
+The earlier of the stated expiry and this period from review applies. Supply
+`now` as a clock function for simulations. Review older introductions without
+an expiry again to use those keys.
 Turtle preserves identifiers and timestamp spellings admitted by the verifier,
 using literals when a named node or XSD date-time cannot carry the original.
 `saveAgent` and `saveTrust` return promises so callers can wait for durable writes.

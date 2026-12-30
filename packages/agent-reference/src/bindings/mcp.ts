@@ -3,6 +3,7 @@
 /** MCP revision 2026-07-28 subset. No initialize exchange and no session identifier. */
 import { z } from "zod";
 import { canonicalJson } from "../core/canonical.js";
+import { BoundsError } from "../core/limits.js";
 import { type SigningKey, signCompact } from "../mechanisms/jws.js";
 import {
   type ByteMessage,
@@ -269,13 +270,14 @@ export function mcpResponse(
     }),
   };
 }
+const MAX_TEXT_COPY_LENGTH = 1_000_000;
 const resultSchema = z.object({
   jsonrpc: z.literal("2.0"),
   id: z.union([z.string(), z.number()]),
   result: z.object({
     resultType: z.literal("complete"),
     structuredContent: byteCopySchema,
-    content: z.array(z.object({ type: z.literal("text"), text: z.string().max(1_000_000) })),
+    content: z.array(z.object({ type: z.literal("text"), text: z.string() })),
     isError: z.boolean(),
     _meta: z.object({ requestedTokenResource: z.string() }).optional(),
   }),
@@ -286,9 +288,14 @@ export function readMcpResult(
 ): { message: ByteMessage; isError: boolean } {
   const { result } = resultSchema.parse(envelopeJson(http.body));
   // The output schema defines the text as a serialized second copy, never as instructions.
+  if (result.content.some(({ text }) => text.length > MAX_TEXT_COPY_LENGTH))
+    throw new BoundsError(
+      "string-too-long",
+      `MCP text copy exceeds ${MAX_TEXT_COPY_LENGTH} characters`,
+    );
   const copies = [
     bytesOf(result.structuredContent),
-    ...result.content.map((part) => bytesOf(envelopeJson(new TextEncoder().encode(part.text)))),
+    ...result.content.map(({ text }) => bytesOf(envelopeJson(new TextEncoder().encode(text)))),
   ];
   const message = oneCopy(copies);
   if (result._meta) {

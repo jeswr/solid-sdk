@@ -1,9 +1,8 @@
 /** Small helpers shared by role definitions (files and locally provisioned issuer anchors). */
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { z } from "zod";
-import type { KeyAlg } from "../mechanisms/jws.js";
 import type { TrustStoreData } from "../mechanisms/trust.js";
-import { pinIssuer } from "../setup.js";
+import { type PinOptions, pinIssuer } from "../setup.js";
 
 /** Write a role file atomically, mode 0600. */
 export function writeAtomic(path: string, value: unknown): void {
@@ -24,6 +23,7 @@ export const issuersFile = z.strictObject({
         issuer: z.string().max(512),
         kid: z.string().min(16).max(128),
         alg: z.enum(["EdDSA", "ES256"]),
+        validUntil: z.string().optional(),
         publicJwk: z.strictObject({
           kty: z.string(),
           crv: z.string().optional(),
@@ -44,17 +44,12 @@ export function pinIssuersFromFiles(
   trust: TrustStoreData,
   paths: string,
   note: string,
+  options: PinOptions,
 ): TrustStoreData {
   let next = trust;
   for (const path of paths.split(",").filter(Boolean)) {
     const file = issuersFile.parse(JSON.parse(readFileSync(path, "utf8")));
-    for (const i of file.issuers)
-      next = pinIssuer(
-        next,
-        i.issuer,
-        { kid: i.kid, alg: i.alg as KeyAlg, publicJwk: i.publicJwk } as never,
-        note,
-      );
+    for (const i of file.issuers) next = pinIssuer(next, i.issuer, i, note, options);
   }
   return next;
 }

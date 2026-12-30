@@ -11,7 +11,8 @@ import {
   CONFIG_TRANSPORT_MCP,
 } from "@jeswr/agent-reference/profile/configurations";
 import { PURPOSE } from "@jeswr/agent-reference/profile/vocabulary";
-import { AgentRuntime } from "@jeswr/agent-reference/runtime/agent";
+import { AgentRuntime, type AgentRuntimeOptions } from "@jeswr/agent-reference/runtime/agent";
+import { cliPinOptions, pinCliError } from "@jeswr/agent-reference/setup";
 import { FileLedger } from "@jeswr/agent-reference/store/ledger";
 import { FileStateStore } from "@jeswr/agent-reference/store/state";
 import { TrustResolver } from "@jeswr/agent-reference/trust/resolver";
@@ -36,7 +37,7 @@ import {
 } from "./setup.js";
 
 const usage = `answerable-adapter --dir DIR init --owner-dir DIR --actor IRI --owner IRI
-answerable-adapter --dir DIR pin CARD --party-thumbprint KID --actor-thumbprint KID
+answerable-adapter --dir DIR pin CARD --party-thumbprint KID --actor-thumbprint KID [--default-lifetime-days DAYS]
 answerable-adapter --dir DIR mandate MANDATE.jws
 answerable-adapter --dir DIR status
 answerable-adapter --dir DIR serve --approvals DIR --peer IRI --endpoint URL --binding a2a|mcp [--channel-token FILE] [--wallet FILE] [--allow-onward IRI]`;
@@ -67,6 +68,7 @@ export async function adapterCli(args: string[]) {
       "channel-token": { type: "string" },
       "party-thumbprint": { type: "string" },
       "actor-thumbprint": { type: "string" },
+      "default-lifetime-days": { type: "string" },
       help: { type: "boolean" },
     },
   });
@@ -95,7 +97,8 @@ export async function adapterCli(args: string[]) {
         required(file, "card"),
         required(values["party-thumbprint"], "--party-thumbprint"),
         required(values["actor-thumbprint"], "--actor-thumbprint"),
-      );
+        cliPinOptions(values["default-lifetime-days"]),
+      ).catch(pinCliError);
       console.log("Peer pinned.");
       break;
     case "mandate":
@@ -171,7 +174,7 @@ export async function adapterCli(args: string[]) {
         allowedOnward: values["allow-onward"] ?? [],
       });
       const ledger = new FileLedger(ledgerFile(dir), { allowIncompleteTail: true });
-      runtime = await AgentRuntime.create({
+      const runtimeOptions: AgentRuntimeOptions = {
         identity: stored.identity,
         actorKeys: [stored.actorKey],
         accepted: [configuration],
@@ -191,7 +194,9 @@ export async function adapterCli(args: string[]) {
             name: String,
           }),
         },
-      });
+      };
+      AgentRuntime.assertHostAgreementSupport(runtimeOptions.gates);
+      runtime = await AgentRuntime.create(runtimeOptions);
       if (wallet.length)
         await runtime.admitStatements(wallet, {
           task: "mortgage application",

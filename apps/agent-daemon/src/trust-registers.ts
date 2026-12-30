@@ -1,4 +1,5 @@
 // biome-ignore-all lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+// AUTHORED-BY Codex GPT-6.2 Sol
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 6)
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 merge)
 // AUTHORED-BY Claude Opus 5.5 (Brief 60-80c)
@@ -28,6 +29,8 @@ import {
 import {
   type PathStep,
   type Resolution,
+  type SourceQuery,
+  type StatementKey,
   TrustResolver,
 } from "@jeswr/agent-reference/trust/resolver";
 import {
@@ -281,6 +284,8 @@ type Accepted = TrustLookup & {
   readonly scope: TrustRegister;
   /** The signed answers the key rests on. */
   readonly backing: readonly AnswerInUse[];
+  /** Who signed them: the root and the registers of the one chain that was accepted. */
+  readonly authorities: readonly string[];
 };
 /**
  * What an admission rested on, recorded in the gate ledger after the admitting receive and
@@ -299,6 +304,7 @@ export interface AdmissionBasis {
   readonly pinnedParty?: string;
   readonly register?: string;
   readonly policy?: string;
+  readonly authorities?: readonly string[];
   readonly backing?: readonly AnswerInUse[];
   readonly expires?: string;
 }
@@ -312,6 +318,8 @@ type SeamReason = Exclude<LookupReason, "source-unknown">;
 export interface ReceiveScope {
   readonly records: TrustLookup[];
   accepted?: Accepted;
+  /** The kinds of claim of `accepted` that a later signed answer ended while this receive ran. */
+  readonly endedClaims: Set<string>;
   /** The seam's refusal of this receive and the more specific reason the gate decides. */
   refusal?: {
     readonly seam: SeamReason | "not-authorised";
@@ -356,6 +364,7 @@ const admissionRecord = z.object({
   pinnedParty: digestSchema.optional(),
   register: z.string().optional(),
   policy: digestSchema.optional(),
+  authorities: z.array(digestSchema).min(2).max(16).optional(),
   backing: z.array(answerInUse).min(1).max(16).optional(),
   expires: z.iso.datetime().optional(),
 });
@@ -529,6 +538,8 @@ export class RegisterLookups {
   /** Every signed answer this gate has verified, by issuer, subject, purpose and claim. */
   readonly #signed: SignedAnswers;
   readonly #scope = new AsyncLocalStorage<ReceiveScope>();
+  /** The receives in progress, so that a later answer reaches what they accepted. */
+  readonly #receiving = new Set<ReceiveScope>();
   readonly #resolver: TrustResolver;
   readonly #budget: LookupBudget;
   /** Audit records of refusals that need no fetch (blocks) have their own window. */
@@ -590,6 +601,13 @@ export class RegisterLookups {
     const listed = claims.flatMap((claim) => this.#signed.latest(name, claim)?.keys ?? []);
     const unsure = claims.some((claim) => this.#signed.mayHaveForgotten(name, claim));
     this.#signed.add(answer);
+    // Kept with the receive, so that forgetting this answer later does not undo it there.
+    for (const { accepted, endedClaims } of this.#receiving) {
+      if (!accepted) continue;
+      const left = stillBacked(accepted.backing, [answer]);
+      for (const claim of accepted.scope.claimTypes)
+        if (!left?.some((used) => used.claims.includes(claim))) endedClaims.add(claim);
+    }
     this.dropChains((_, { backing }) => !!backing && this.#signed.left(backing) !== backing);
     return unsure || !keys || listed.some((key) => !keys.includes(key));
   }
@@ -604,11 +622,16 @@ export class RegisterLookups {
     const scope: ReceiveScope = {
       records: [],
       ending: new Set(),
+      endedClaims: new Set(),
       envelopes: new Set(),
       fetches: [],
     };
-    const result = await this.#scope.run(scope, work);
-    return { result, scope };
+    this.#receiving.add(scope);
+    try {
+      return { result: await this.#scope.run(scope, work), scope };
+    } finally {
+      this.#receiving.delete(scope);
+    }
   }
 
   /**
@@ -636,11 +659,12 @@ export class RegisterLookups {
   }
 
   /** Own-list parties: every pinned key subject and the party a pinned actor represents. */
-  pinned(identity: string): boolean {
+  pinned(identity: string, at?: string): boolean {
     return this.options.trust.data.keys.some(
       (key) =>
         (key.subject === identity || key.party === identity) &&
-        key.subject !== this.options.trust.data.owner,
+        key.subject !== this.options.trust.data.owner &&
+        (at === undefined || this.options.trust.keyValidAt(key.kid, at)),
     );
   }
 
@@ -683,6 +707,9 @@ export class RegisterLookups {
     if (!basis.backing || !expires || this.options.now().getTime() >= Date.parse(expires))
       return false;
     if (!this.#signed.left(basis.backing)) return false;
+    // Older receipts lack the full path. With blocks in force, require a fresh lookup.
+    if (this.options.config.blocked.length && !basis.authorities) return false;
+    if (basis.authorities?.some((id) => this.blockForDigest(id))) return false;
     // A register vouched for an unpinned actor. Once the operator pins it (under any key), a
     // fresh delivery would never be looked up, so the saved one is not reused either.
     const { owner, keys } = this.options.trust.data;
@@ -805,6 +832,9 @@ export class RegisterLookups {
           basis: "register",
           register: accepted.scope.id,
           policy: policyFingerprint(accepted.scope, root),
+          authorities: accepted.path
+            .filter(({ kind }) => kind === "root" || kind === "register")
+            .map(({ at }) => digestBytes(at)),
           backing: accepted.backing,
           expires: accepted.expires,
         },
@@ -874,7 +904,7 @@ export class RegisterLookups {
     return {
       ok: false as const,
       reason,
-      ...(block !== undefined && { revoked: true as const }),
+      ...(block !== undefined && decision !== "unknown-key" && { revoked: true as const }),
       ...(news?.length && { answers: news }),
       ...this.forgotten(),
     };
@@ -963,8 +993,15 @@ export class RegisterLookups {
     scope.records.push(recorded);
     if (looked.ending) scope.ending.add(recorded);
     if (looked.outcome !== "accepted" || !("key" in looked))
-      return this.refuse(scope, looked.reason ?? "lookup-failed", { news: looked.news });
+      return this.refuse(scope, looked.reason ?? "lookup-failed", {
+        news: looked.news,
+        block: looked.block,
+      });
     scope.accepted = looked;
+    // Another receive may have learned a later answer since this one was checked.
+    scope.endedClaims.clear();
+    for (const claim of looked.backing.flatMap((used) => this.#signed.ends(used)))
+      scope.endedClaims.add(claim);
     // The engine may reply to this key, so it stops with the answer that vouched for it. That
     // expiry is never later than the key's own.
     return {
@@ -1007,6 +1044,11 @@ export class RegisterLookups {
       ...found(),
     });
     for (const register of registers) {
+      const block = this.blockFor(register.root, register.id);
+      if (block) {
+        path.push(step(OWN_LIST, "own-list", "blocked", { checkedAt: at }));
+        return { ...result("blocked", "unknown-key"), block };
+      }
       const root = this.options.config.roots.find(({ id }) => id === register.root);
       if (!root) {
         path.push(step(register.id, "register", "unverifiable", { checkedAt: at }));
@@ -1021,6 +1063,10 @@ export class RegisterLookups {
         // Verify at the time the answer arrived, not when the question was sent.
         at = this.options.now().toISOString();
         checked = await this.check(register, root, party, kid, answered, at);
+        if (checked.kind === "blocked") {
+          path.push(...checked.steps);
+          return { ...result("blocked", "unknown-key"), block: checked.block };
+        }
         news.push(...checked.answers);
         if (!answered.cached) fetched.push(...checked.answers);
         for (const answer of checked.answers) if (this.learn(answer)) ending = true;
@@ -1056,6 +1102,7 @@ export class RegisterLookups {
         key: { ...checked.key, role: "actor", subject: party, party },
         scope: register,
         backing: checked.backing,
+        authorities: checked.steps.map((taken) => taken.at),
         ...found(),
       };
     }
@@ -1103,6 +1150,7 @@ export class RegisterLookups {
   ): Promise<
     { steps: LookupStep[]; answers: readonly SignedAnswer[] } & (
       | { kind: "no-entry" }
+      | { kind: "blocked"; block: string }
       | {
           kind: "failed";
           reason: Exclude<LookupReason, "source-unknown">;
@@ -1164,6 +1212,15 @@ export class RegisterLookups {
       at,
     );
     const { answers, reason } = checked;
+    // Check the verified path before learning or caching any answer from it.
+    const block = this.blockFor(...checked.path);
+    if (block)
+      return {
+        kind: "blocked",
+        block,
+        steps: [step(OWN_LIST, "own-list", "blocked", { checkedAt: at })],
+        answers: [],
+      };
     // The register the root delegated to must be the one the operator configured. A verified
     // route through another register fails before its scope is interpreted.
     if (checked.path.length > 1 && checked.path[1] !== register.id) {
@@ -1228,6 +1285,10 @@ export class RegisterLookups {
     );
     if (!checked.ok || !checked.key || !(Date.parse(at) < expiresMs))
       return failed("lookup-failed", "unverifiable", answers);
+    // Other receives may have learned a later answer, and forgotten it again, during the wait
+    // above. So a chain from memory is judged by what memory may be used for now.
+    if (answered.cached && this.#signed.left(backing) !== backing)
+      return failed("lookup-failed", "superseded", answers);
     if (!answered.cached)
       this.keep(answered.cacheKey, {
         answer: statements,
@@ -1337,6 +1398,7 @@ function record(lookup: TrustLookup | Accepted): TrustLookup {
     key: _key,
     scope: _scope,
     backing: _backing,
+    authorities: _authorities,
     news: _news,
     ending: _ending,
     ...rest
@@ -1352,9 +1414,9 @@ const ownStep = (says: string): PathStep => ({
 
 /**
  * The gate's trust resolver. The own list (pins and blocks) answers first; a block beats every
- * pin and register entry. A register answer never answers a source question; it accepts a
- * recipient only from the verified lookup of the receive in progress, and only for the
- * operations the operator listed for that register.
+ * pin and register entry. A register answers only from the verified lookup of the receive in
+ * progress and only about the party it named: as a source for the register's purpose and kinds of
+ * claim, and as a recipient for the operations the operator listed for that register.
  */
 class RegisterTrustResolver extends TrustResolver {
   readonly #lookups: RegisterLookups;
@@ -1397,11 +1459,58 @@ class RegisterTrustResolver extends TrustResolver {
         outcome: "blocked",
         checkedAt: input.at,
       };
-    // Register answers do not make a source an authority here. The query carries the purpose the
-    // engine relies on the claim for (an agreement's purpose before the message's own), but the
-    // daemon does not yet match it to a register's (sst-ans.321). Register keys authenticate the
-    // sender only; source authority stays with the own list.
-    return super.resolveSource(input);
+    const own = super.resolveSource(input);
+    if (this.hasSourceRule(input) || own.outcome !== "not-accepted") return own;
+    const answer = this.registerSource(input);
+    if (!answer) return own;
+    if ("key" in answer) return answer.resolution;
+    return { ...own, path: [...own.path, answer.last], outcome: answer.outcome };
+  }
+
+  protected override registerStatement(input: SourceQuery): StatementKey | undefined {
+    const answer = this.registerSource(input);
+    return answer && "key" in answer ? answer : undefined;
+  }
+
+  // TA-3 and TF-5 use the same verified answer. A local source rule can restrict reliance
+  // even when the register supplies the key to verify the sender's signature.
+  private registerSource(
+    input: SourceQuery,
+  ): StatementKey | { outcome: "blocked" | "not-accepted"; last: PathStep } | undefined {
+    const scope = this.lookups.current();
+    const lookup = scope?.accepted;
+    if (!scope || lookup?.party !== input.source) return undefined;
+    const blocked = this.lookups.blockFor(input.source, ...lookup.authorities);
+    if (blocked) return { outcome: "blocked", last: ownStep(`The operator blocked ${blocked}.`) };
+    const { id, purpose, claimTypes } = lookup.scope;
+    if (
+      purpose !== input.purpose ||
+      !claimTypes.includes(input.claimType) ||
+      !lookup.backing.every((answer) => answer.claims.includes(input.claimType)) ||
+      !current(lookup, input.at) ||
+      scope.endedClaims.has(input.claimType)
+    )
+      return {
+        outcome: "not-accepted",
+        last: {
+          at: id,
+          kind: "register",
+          says: `Its answer does not cover ${input.claimType} for this purpose now.`,
+        },
+      };
+    return {
+      key: lookup.key,
+      resolution: {
+        question: `Is ${input.source} an authority for ${input.claimType} claims?`,
+        path: registerPath(lookup),
+        answer: `Accepted, for ${input.claimType} claims only, as answered by ${id}.`,
+        outcome: "accepted",
+        checkedAt: input.at,
+        expires: lookup.expires,
+        authorities: lookup.authorities,
+        rule: { id },
+      },
+    };
   }
 
   override resolveRecipient(input: Parameters<TrustResolver["resolveRecipient"]>[0]): Resolution {
@@ -1414,7 +1523,7 @@ class RegisterTrustResolver extends TrustResolver {
         outcome: "blocked",
         checkedAt: input.at,
       };
-    if (!input.registeredRole && this.lookups.pinned(input.party))
+    if (!input.registeredRole && this.lookups.pinned(input.party, input.at))
       return {
         question,
         path: [ownStep(`${input.party} was pinned when the two were introduced.`)],

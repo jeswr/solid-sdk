@@ -126,7 +126,7 @@ export type FollowUpPlan = OutboundPlan | ReplyPlan;
 export interface AgreementPlan {
   readonly requiredOutcomes: readonly Side[];
   readonly effects?: readonly EffectPlan[];
-  readonly messages?: readonly OutboundPlan[];
+  readonly messages?: readonly FollowUpPlan[];
 }
 
 export interface VerifiedEvidence {
@@ -234,6 +234,12 @@ export interface OperationHandler {
    */
   readonly agreementDelivery?: "offeror" | "acceptor";
 
+  /** Describe the offered terms for the principal’s approval question. */
+  renderTerms?(terms: import("../model/named-values.js").NamedValuesNode): string;
+
+  /** The end of performance stated by these terms, independent of the offer deadline. */
+  agreementEnd?(terms: import("../model/named-values.js").NamedValuesNode): string | undefined;
+
   /** Initiator: the intent evaluated before sending an opening proposal. */
   intentForProposal?(ctx: HandlerContext, terms: JsonObject): ActionIntent;
   /** Initiator: the intent evaluated before sending an invocation. */
@@ -298,7 +304,12 @@ export interface EffectAdapter {
   /** Host-installed plain-text email boundary: exact parameters, endpoint pins, context and approval. */
   readonly plainTextEmail?: boolean;
   readonly bindsParameters?: boolean;
-  /** A record release binds all actual parameters and includes runtime-owned disclosure labels. */
+  /**
+   * A record release binds all actual parameters and includes runtime-owned disclosure labels.
+   * An adapter that files with a forum concludes `not-executed` when the forum took no claim,
+   * and `completed` whenever a claim may exist, even one the forum refused on its merits. Under
+   * a record policy only the first lets go of the filed range without a decision.
+   */
   readonly releasesRecord?: boolean;
   readonly recordRecipient?: Iri;
   readonly recordRangeOnly?: boolean;
@@ -318,7 +329,8 @@ export interface EffectAdapter {
    * an adapter can check that a record it finds is the one this effect requested; missing or
    * contradictory evidence must be reported `uncertain`, never completed or not-executed.
    */
-  reconcile(key: string, params?: JsonObject): Promise<EffectResult>;
+  /** After erasure only the original parameters’ digest is available. */
+  reconcile(key: string, params?: JsonObject, erasedParamsDigest?: string): Promise<EffectResult>;
 }
 
 /** The gate's signed inventory uses exact operation versions and effect adapter IDs. */

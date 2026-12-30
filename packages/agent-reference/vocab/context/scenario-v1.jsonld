@@ -914,6 +914,27 @@
         }
       }
     },
+    "mandateStatusAnswers": {
+      "@id": "awps:mandateStatusAnswers",
+      "@context": {
+        "changes": {
+          "@id": "awps:mandateStatusChanges",
+          "@container": "@list",
+          "@context": {
+            "at": "awps:atStepSlug",
+            "kind": "awps:mandateStatusChange"
+          }
+        },
+        "statusKeys": {
+          "@id": "awps:statusKeys",
+          "@container": "@list"
+        },
+        "withoutPlace": {
+          "@id": "awps:withoutStatusPlace",
+          "@container": "@list"
+        }
+      }
+    },
     "mandateStatusFault": {
       "@id": "awps:mandateStatusFault",
       "@context": {
@@ -1117,6 +1138,14 @@
       "@context": {
         "id": "awps:slug",
         "maxStepsPerTask": "awps:maxStepsPerTask",
+        "recordPolicy": {
+          "@id": "awps:recordPolicy",
+          "@context": {
+            "period": "awps:recordPeriod",
+            "timeForClaims": "awps:timeForClaims",
+            "segmentEntries": "awps:segmentEntries"
+          }
+        },
         "configurations": {
           "@id": "awps:partyConfigurations",
           "@container": "@list"
@@ -1491,6 +1520,12 @@
           "@context": { "queryStep": "awps:queryStep" }
         },
         "advance": "awps:AdvanceStep",
+        "agreement-ended": {
+          "@id": "awps:AgreementEndedStep",
+          "@context": {
+            "condition": "awps:endingCondition"
+          }
+        },
         "agreement-present": "awps:AgreementPresentStep",
         "agreement-request": {
           "@id": "awps:AgreementRequestStep",
@@ -1597,6 +1632,7 @@
         "record-audit": "awps:RecordAuditStep",
         "record-segment": "awps:RecordSegmentStep",
         "reference-read": "awps:ReferenceReadStep",
+        "remove-expired": "awps:RemoveExpiredStep",
         "request-structured": "awps:RequestStructuredStep",
         "retry-challenge": "awps:RetryChallengeStep",
         "revoke-mandate": "awps:RevokeMandateStep",

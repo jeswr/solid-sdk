@@ -2,7 +2,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -71,11 +79,25 @@ test("the published article has resolvable anchors and a figure, with no draft m
   assert.doesNotMatch(article, /``|a detail for the authors to confirm/);
 });
 
-test("the published archive is the one the supplement cites by name and SHA-256", () => {
-  const cited = readFileSync(new URL("paper.md", source), "utf8").match(
-    /https:\/\/answerableagents\.org\/paper\/(security-experiments-[\d.]+\.tar\.xz)\S*\s+SHA-256: ([0-9a-f]{64})/,
+test("the published archives are the ones the supplement cites by name and SHA-256", () => {
+  const cited = [
+    ...readFileSync(new URL("paper.md", source), "utf8").matchAll(
+      /https:\/\/answerableagents\.org\/paper\/(security-experiments-[\d.]+\.tar\.xz)\S*\s+SHA-256: ([0-9a-f]{64})/g,
+    ),
+  ];
+  assert.deepEqual(
+    cited.map(([, name]) => name).sort(),
+    readdirSync(source)
+      .filter((name) => name.startsWith("security-experiments-"))
+      .sort(),
+    "the supplement must cite every published archive",
   );
-  assert.ok(cited, "the supplement must cite the archive");
-  const archive = readFileSync(new URL(cited[1], source));
-  assert.equal(createHash("sha256").update(archive).digest("hex"), cited[2]);
+  for (const [, name, sum] of cited)
+    assert.equal(
+      createHash("sha256")
+        .update(readFileSync(new URL(name, source)))
+        .digest("hex"),
+      sum,
+      name,
+    );
 });

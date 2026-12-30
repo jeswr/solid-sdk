@@ -54,6 +54,40 @@ const loaded = (autonomous: OdrlPolicy): LoadedMandate => {
     },
   };
 };
+it("keeps a confirmed prohibition in either mandate policy ahead of an unreadable one", () => {
+  const intent = {
+    action: "distribute",
+    target,
+    operation: target,
+    conversation: "urn:conversation",
+    parameters: {},
+  };
+  const ban = (rightOperand: string): OdrlPolicy => ({
+    id: `urn:policy:${rightOperand}`,
+    prohibitions: [
+      {
+        type: "prohibition",
+        action: "distribute",
+        constraints: [{ leftOperand: "dateTime", operator: "lt", rightOperand }],
+      },
+    ],
+  });
+  const unreadable = ban("2027-01-01");
+  const matching = ban("2027-01-01T00:00:00Z");
+  for (const [autonomous, withApproval] of [
+    [unreadable, matching],
+    [matching, unreadable],
+  ] as const) {
+    const m = loaded(autonomous);
+    const mandate = { ...m.mandate, withApproval };
+    expect(evaluateIntent({ loaded: { ...m, mandate }, intent, decider: agent, at })).toMatchObject(
+      {
+        outcome: "deny",
+        reason: expect.stringMatching(/^prohibited/),
+      },
+    );
+  }
+});
 for (const action of ["use", "read", ...externalActions])
   it(`requires an exact mandate permission for ${action} when it has an outside effect`, () => {
     const m = loaded(policy("use"));

@@ -1,5 +1,5 @@
 {
-  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40); AUTHORED-BY Claude Opus 5.5 (Brief 60-36)",
+  "x-authored-by": "AUTHORED-BY Codex GPT-6.2 Sol; AUTHORED-BY Codex GPT-6; AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-14); AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-40); AUTHORED-BY Claude Opus 5.5 (Brief 60-36); AUTHORED-BY Claude Opus 5.6",
   "schema": "agent-conformance/0.1",
   "document": "19-accountability.md",
   "requirements": [
@@ -61,12 +61,25 @@
     },
     {
       "id": "AC-4a",
-      "status": "not-met",
-      "code": [],
-      "tests": [],
-      "traces": [],
+      "status": "partly",
+      "code": [
+        "src/mechanisms/record-policy.ts",
+        "src/mechanisms/record-kinds.ts",
+        "src/mechanisms/record-filings.ts",
+        "src/store/ledger.ts",
+        "src/runtime/agent.ts",
+        "src/profile/description.ts",
+        "src/model/store/record-policy.ts"
+      ],
+      "tests": [
+        "test/record-policy.test.ts",
+        "test/record-kinds.test.ts",
+        "test/record-policy-runtime.test.ts",
+        "test/record-policy-scenario.test.ts"
+      ],
+      "traces": ["record-policy--baseline.json"],
       "reasons": [],
-      "note": "Added 15 December 2026. The ledger rotates by segment (src/store/ledger.ts) and src/runtime/retention.ts bounds runtime state, but an agent's description states no record policy: no readers, no period and no rule for what remains after deletion."
+      "note": "An agent that opts in to the record policy of local-ledger 0.2 publishes all four fields in its signed description and refuses a period under 30 days. While it runs, its ledger is not pruned by count. It keeps entries unchanged when data is deleted, holds those of an agreement its gate admitted or made until the end is recorded, and those of a range filed with a forum until the forum decides the claim, settled or not, or the operator records that the claim is closed. The reference forum's decisions cannot say that they are interim, so each is final. It gives up whole segments from the oldest end, leaving a kept point the rest verifies from. The kept point carries the policy, so an agent opened later without the option publishes the policy again and keeps to it. A changed period keeps the longer of the two for earlier entries. Entries that the action-proposing part asks for hold nothing and end no hold. An entry names its conversation, or names by digest a message, an action or content that another entry places in one. An entry written while a message was still being examined names none, is kept as long as the conversations it could belong to and extends none. Claims filed before the policy was first stated are held only if the host lists them, and the agent does not open with a policy over an existing record without that list. A version of the package from before the policy existed can still open such a record at first, and prunes it by count. Agents that never opt in run version 0.1 and publish no policy. The policy of pod-mirror 0.2 is not implemented, the readers are published but not enforced as access control, and the host has to record an agreement's end and ask for removal. Verification covers the hash chain only. It does not show that the period was kept, because an operator can write a kept point of its own, and a verifier has to check the signature in the kept activation entry itself (AC-14). Periods are measured on the agent's clock, which is not authenticated."
     },
     {
       "id": "AC-5",

@@ -22,7 +22,7 @@
  *       @ro-kit/ui-widgets, uuid — and shacl-engine's own deps comunica/lodash/…)
  *     - @jeswr/fetch-rdf (the canonical parser; ships a usable npm dist now, but
  *       inlining keeps dist/ self-contained regardless) + its runtime deps
- *       (jsonld-streaming-parser, content-type)
+ *       (jsonld-context-parser, canonicalize, content-type, n3)
  *     - @jeswr/rdf-serialize (the canonical serializer) + its n3 runtime
  *     - lit (so the element renders with no lit peer install)
  *

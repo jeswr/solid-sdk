@@ -1,3 +1,4 @@
+// AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43f)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43e)
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-43d)
@@ -8,6 +9,7 @@
 import { readFileSync } from "fs";
 import { expect, it, vi } from "vitest";
 import { DirectBus } from "../src/bindings/direct.js";
+import { DirectHttpBinding, DirectHttpTransportError } from "../src/bindings/direct-http.js";
 import { digestOf } from "../src/core/canonical.js";
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import { validateMessage } from "../src/core/schema.js";
@@ -20,6 +22,7 @@ import {
   SchedulingHandler,
   SyntheticCalendar,
 } from "../src/domains/scheduling.js";
+import { verifyCoreRecord } from "../src/engine/core-record.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import {
@@ -27,7 +30,7 @@ import {
   ORGANISATION_APPROVAL_TYP,
   organisationApprovalSchema,
 } from "../src/gates/approvals.js";
-import type { GateContext } from "../src/gates/common.js";
+import { factProvenance, type GateContext } from "../src/gates/common.js";
 import { claimSchema } from "../src/gates/inbound.js";
 import { schedulingMandate } from "../src/mandates.js";
 import * as jws from "../src/mechanisms/jws.js";
@@ -36,25 +39,34 @@ import {
   loadMandate,
   type MandateRule,
   mandateSchema,
+  type OwnerMandate,
   signMandate,
 } from "../src/mechanisms/mandate.js";
+import { LocalDocumentResolver } from "../src/mechanisms/organizations.js";
 import { signStatement } from "../src/mechanisms/statements.js";
 import { TrustStore } from "../src/mechanisms/trust.js";
 import { ActionIntentNode } from "../src/model/message-nodes.js";
 import { policyDataset, policyFromStore } from "../src/model/store/policy.js";
+import { recordEntryDataset } from "../src/model/store/record.js";
 import { CONFIG_ED25519, CONFIG_WEBID } from "../src/profile/configurations.js";
 import { testKey } from "../src/reference/keys.js";
-import { AgentRuntime, type NamedApprovalRequest } from "../src/runtime/agent.js";
+import {
+  AgentRuntime,
+  type AgentRuntimeOptions,
+  type NamedApprovalRequest,
+} from "../src/runtime/agent.js";
 import type { EffectAdapter, OperationHandler } from "../src/runtime/operations.js";
 import { wireDigest } from "../src/runtime/transmission.js";
 import { Cast, mandateOf, signClaim } from "../src/scenarios/common.js";
 import { FictionalWebIdDirectory } from "../src/standins/webid.js";
 import { MemoryLedger } from "../src/store/ledger.js";
 import { MemoryStateStore } from "../src/store/state.js";
+import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { recordWait, type TraceEvent } from "../src/trace/types.js";
 import { TrustResolver } from "../src/trust/resolver.js";
 import { readDocument, writeDocument } from "../src/wire/document.js";
+import { decodeCompactPayload } from "../src/wire/inspect.js";
 import { readNQuads, writeNQuads } from "../src/wire/store-quads.js";
 import { required } from "./helpers/runtime-controls.js";
 
@@ -91,11 +103,18 @@ async function fixture({
   roleFrom = at,
   roleUntil = end,
   recordMirror,
+  recordPolicy,
   uncertain = false,
+  reconcileUncertain = false,
   support,
   adapterInput,
   webId = false,
   invoke = false,
+  usage,
+  trackHandOff = false,
+  organization = false,
+  task = conversation,
+  segmentMaxEntries,
 }: {
   peopleRule?: MandateRule["approvals"];
   actorOnly?: boolean;
@@ -111,12 +130,29 @@ async function fixture({
   roleFrom?: string;
   roleUntil?: string;
   recordMirror?: GateContext["recordMirror"];
+  recordPolicy?: { period: string };
   uncertain?: boolean;
+  reconcileUncertain?: boolean;
   support?: readonly string[];
   adapterInput?: JsonObject;
   webId?: boolean;
   invoke?: boolean;
+  usage?: { current: boolean; timed?: boolean };
+  trackHandOff?: boolean;
+  organization?: boolean;
+  task?: string;
+  segmentMaxEntries?: number;
 } = {}) {
+  const selected = {
+    ...BASELINE,
+    versions: { "usage-control": "0.2" },
+    vocabularies: ["uses", "purposes"].map((v) => `https://answerableagents.org/ns/vocab/${v}/0.1`),
+  };
+  const purpose = usage?.current
+    ? "https://answerableagents.org/ns/purpose/marketing"
+    : "urn:test:local-purpose";
+  const item = "urn:test:note";
+  const offer = { evidenceRequest: [{ claimType: "note" }] };
   let now = at;
   const cast = new Cast(() => new Date(now));
   const publisher = await cast.add(
@@ -209,10 +245,36 @@ async function fixture({
       )
     : undefined;
   await profiles?.setup();
+  const organizations = organization
+    ? {
+        policy: { registrar: directory, maxStatusAgeSeconds: 3600, requiredRoles: {} },
+        resolver: new LocalDocumentResolver(
+          Object.fromEntries(
+            await Promise.all(
+              [publisher, reviewer, other].map(async ({ identity, actorKey, ownerKey }) => [
+                identity.party,
+                await signStatement(directoryKey, "awp-organization-identifier+jws", {
+                  type: "OrganizationIdentifier",
+                  id: `${identity.party}:document`,
+                  issuer: directory,
+                  subject: identity.party,
+                  validFrom: at,
+                  validUntil: end,
+                  keys: [
+                    { kid: actorKey.kid, subject: identity.actor, role: "actor" },
+                    { kid: ownerKey.kid, subject: identity.party, role: "party" },
+                  ],
+                }),
+              ]),
+            ),
+          ),
+        ),
+      }
+    : undefined;
   let released = 0;
   const executed: JsonObject[] = [];
   const trace = new TraceRecorder();
-  const ledger = new MemoryLedger();
+  const ledger = new MemoryLedger({ segmentMaxEntries });
   const handlers: OperationHandler[] = invoke
     ? [
         {
@@ -229,12 +291,13 @@ async function fixture({
           },
           requiresRepresentation: false,
           intentForInvoke: ({ conversation, peer }, input) => ({
-            action: "use",
+            action: usage ? "distribute" : "use",
             operation,
             target: operation,
             conversation: conversation.id,
             recipient: peer.party,
-            parameters: input,
+            parameters: usage ? { evidence: [item], termsDigest: digestOf(offer) } : input,
+            ...(usage && { purpose }),
           }),
         },
       ]
@@ -250,12 +313,17 @@ async function fixture({
           : { conclusion: "completed", observed: {} };
       },
       async reconcile() {
-        return { conclusion: "not-executed", reason: "nothing submitted" };
+        return reconcileUncertain
+          ? { conclusion: "uncertain", reason: "still unknown" }
+          : { conclusion: "not-executed", reason: "nothing submitted" };
       },
     },
   ];
   const store = new MemoryStateStore();
-  const open = async (state = store) =>
+  const open = async (
+    state = store,
+    extra: Pick<AgentRuntimeOptions, "recordPolicy" | "earlierClaims"> = {},
+  ) =>
     AgentRuntime.create({
       identity: publisher.identity,
       actorKeys: [publisher.actorKey],
@@ -266,11 +334,20 @@ async function fixture({
       handlers,
       effects,
       ledger,
+      recordPolicy,
       store: state,
+      ...extra,
       now: () => new Date(now),
+      trackHandOff,
       gates: {
         sink: trace.sink("publisher"),
+        ...(usage && {
+          configuration: usage.current ? BASELINE : selected,
+          configurations: { [CONFIG_ED25519]: usage.current ? selected : BASELINE },
+          purposes: { [purpose]: ["note"] },
+        }),
         webId: profiles,
+        organizations,
         recordMirror,
         personDecisions,
         requester,
@@ -337,20 +414,86 @@ async function fixture({
         params,
       },
     });
+  const claim = {
+    id: item,
+    issuer: org,
+    subject: org,
+    claimType: "note",
+    value: 42,
+    terms: {
+      policy: {
+        id: "urn:test:terms",
+        permissions: usage?.current
+          ? [{ type: "permission", action: "use" }]
+          : [
+              {
+                type: "permission",
+                action: "distribute",
+                constraints: [{ leftOperand: "purpose", operator: "eq", rightOperand: purpose }],
+              },
+            ],
+        ...(usage?.timed && {
+          obligations: [
+            {
+              action: "delete",
+              constraints: [
+                {
+                  leftOperand: "elapsedTime",
+                  operator: "lteq",
+                  rightOperand: "P90D",
+                  datatype: "http://www.w3.org/2001/XMLSchema#duration",
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    },
+  };
+  if (usage)
+    runtime["gateMemory"].enter(conversation, {
+      id: item,
+      label: "note",
+      claimType: "note",
+      ...factProvenance(org, []),
+      subject: org,
+      kind: "statement",
+      accepted: true,
+      statement: claim,
+      terms: claim.terms as never,
+      digest: digestOf(claim),
+      admittedAt: at,
+    });
+  if (usage) {
+    runtime["gateMemory"].restoreFacts();
+    runtime["setDomain"]("_offer:urn:test:offer", offer, conversation);
+  }
   const held = await (invoke
     ? runtime.startInvocation({
         peer: other.identity,
         operation: { id: operation, version: "0.1" },
         conversation,
-        configuration: CONFIG_WEBID,
+        configuration: webId ? CONFIG_WEBID : CONFIG_ED25519,
+        ...(usage && {
+          purpose,
+          evidence: [
+            {
+              role: "credential" as const,
+              format: "jws-compact",
+              value: await signClaim(publisher.ownerKey, claim),
+              ...(usage.timed && { terms: { policy: { id: "urn:test:untrusted" } } }),
+            },
+          ],
+        }),
         discover: false,
         input: {},
         basis: { kind: "public" },
         models: [],
       })
-    : propose());
+    : propose(task));
   const pending = runtime.pendingApprovals()[0]!;
-  if (!autonomousRules.length) expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
+  if (!autonomousRules.length && !usage)
+    expect(held.pendingApproval, JSON.stringify(held)).toBeDefined();
   const payload = {
     type: "OrganisationApproval",
     id: "urn:approval:note",
@@ -366,7 +509,9 @@ async function fixture({
   const submit = async (change: Partial<typeof payload> = {}, key = reviewer.actorKey) =>
     runtime.submitOrganisationApproval(await sign(change, key));
   return {
+    held,
     runtime,
+    publisher,
     ledger,
     pending,
     reviewer,
@@ -388,6 +533,201 @@ async function fixture({
     trace,
   };
 }
+
+it.each([
+  { role: false, id: "urn:same" },
+  { role: false, id: "urn:other-id" },
+  { role: true, id: "urn:same" },
+  { role: true, id: "urn:other-id" },
+])("keeps an open question usable after a stranger (role: $role, eligible id: $id)", async ({
+  role,
+  id,
+}) => {
+  const f = await fixture({ recordPolicy: { period: "P30D" }, role });
+  const before = f.store.load();
+  const start = f.ledger.entries().length;
+  const stranger = role
+    ? await f.submit({ signer: roleHolder, id: "urn:same" }, f.roleKey)
+    : await f.submit({ signer: f.other.identity.party, id: "urn:same" }, f.other.actorKey);
+  expect(stranger.disposition).toBe("rejected");
+  expect(
+    f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record.type),
+  ).toEqual(["verification"]);
+  expect(f.store.load()).toEqual({ ...before, ledgerAuditHead: f.ledger.head() });
+  expect((await f.submit({ id })).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("checks the original designation before a late signature can spend an id", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
+  const id = "urn:approval:next";
+  const before = f.store.load().usedApprovals;
+  const start = f.ledger.entries().length;
+  const foreign = await f.sign({ id }, f.other.actorKey);
+  for (const jws of [
+    foreign,
+    foreign,
+    await f.sign({ id, signer: f.other.identity.party }, f.other.actorKey),
+    await f.sign({ id, signer: roleHolder }, f.roleKey),
+    await f.sign({ id, conversation: "urn:wrong" }),
+    await f.sign({ id, validUntil: at }),
+    await f.sign({ id, issuedAt: end }),
+  ]) {
+    expect(await f.runtime.submitOrganisationApproval(jws)).toMatchObject({
+      disposition: "rejected",
+    });
+  }
+  expect(f.store.load().usedApprovals).toEqual(before);
+  expect(
+    f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record.type),
+  ).toEqual(Array(7).fill("verification"));
+  await f.propose("urn:task:again");
+  const { conversation } = required(f.runtime.pendingApprovals()[0]);
+  expect((await f.submit({ id, conversation })).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+});
+
+it("spends a second countersignature once after the question was answered, including after restart", async () => {
+  const f = await fixture({ recordPolicy: { period: "P30D" } });
+  expect((await f.submit()).disposition).toBe("accepted");
+  const late = await f.sign({ id: "urn:approval:late" });
+  f.runtime.close();
+  const runtime = await f.open(MemoryStateStore.from(f.store.snapshot()));
+  const start = f.ledger.entries().length;
+  for (let i = 0; i < 2; i++)
+    expect(await runtime.submitOrganisationApproval(late)).toMatchObject({
+      reason: "approval-denied",
+    });
+  expect(
+    f.ledger
+      .entries()
+      .slice(start)
+      .map(({ record }) => record),
+  ).toEqual([expect.objectContaining({ type: "approval-refused", id: "urn:approval:late" })]);
+  expect(writeNQuads(recordEntryDataset(required(f.ledger.entries().at(-1))))).not.toContain(
+    "UntypedRecord",
+  );
+  expect((await f.propose("urn:task:again", runtime)).pendingApproval).toBe(f.pending.actionDigest);
+  const before = f.ledger.head();
+  expect((await runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
+  expect(f.ledger.head()).toEqual(before);
+  expect(f.released()).toBe(1);
+});
+
+it.each([
+  false,
+  true,
+])("keeps an ID spent on policy adoption (retained approval: %s)", async (retained) => {
+  const f = await fixture();
+  const validUntil = "2027-06-13T10:00:00.000Z";
+  expect((await f.submit({ validUntil })).disposition).toBe("accepted");
+  f.runtime.close();
+  const state = f.store.load();
+  if (!retained) state.organisationApprovals = {};
+  const runtime = await f.open(MemoryStateStore.from(state), {
+    recordPolicy: { period: "P30D" },
+    earlierClaims: [],
+  });
+  expect(runtime.description().recordPolicy).toBeDefined();
+  expect((await f.propose("urn:task:again", runtime)).pendingApproval).toBe(f.pending.actionDigest);
+  const { conversation } = required(runtime.pendingApprovals()[0]);
+  const replay = await f.sign({ conversation, validUntil });
+  expect((await runtime.submitOrganisationApproval(replay)).disposition).toBe("rejected");
+  expect(f.released()).toBe(1);
+});
+
+it.each([
+  false,
+  true,
+])("refuses a shared ID across designated people (pruned: %s)", async (pruned) => {
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    segmentMaxEntries: 2,
+    peopleRule: { ...namedRule, count: 2, people: [person, "urn:other"] },
+  });
+  let timing = {};
+  if (pruned) {
+    await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
+    const issuedAt = "2026-12-14T10:00:00.000Z";
+    f.advance(issuedAt);
+    await f.runtime.removeExpiredRecord();
+    expect(
+      f.ledger.entries().some(({ record }) => record.type === "implementation-statement"),
+    ).toBe(false);
+    await f.propose("urn:task:again");
+    timing = { issuedAt, validUntil: "2026-12-15T10:00:00.000Z" };
+  }
+  const { conversation } = required(f.runtime.pendingApprovals()[0]);
+  expect((await f.submit({ ...timing, conversation })).disposition).toBe("pending-approval");
+  const second = { ...timing, conversation, signer: "urn:other" };
+  expect((await f.submit(second, f.other.actorKey)).disposition).toBe("rejected");
+  expect(f.released()).toBe(0);
+  expect(
+    (await f.submit({ ...second, id: "urn:approval:other" }, f.other.actorKey)).disposition,
+  ).toBe("accepted");
+  expect(f.released()).toBe(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it("uses the intent's role evidence when the task and conversation differ", async () => {
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    task: "urn:task:first",
+    peopleRule: { count: 1, roles: ["controller"], distinctFromRequester: true },
+    role: true,
+  });
+  expect(f.pending.conversation).not.toBe(f.pending.intent.conversation);
+  expect((await f.submit({ signer: roleHolder }, f.roleKey)).disposition).toBe("accepted");
+  expect(f.released()).toBe(1);
+  expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
+});
+
+it.each([
+  "close",
+  "expire",
+])("discards a partial quorum on %s and requires a fresh signature", async (how) => {
+  const validUntil = "2027-06-13T10:00:00.000Z";
+  const f = await fixture({
+    recordPolicy: { period: "P30D" },
+    peopleRule: { ...namedRule, roles: ["controller"], count: 2 },
+    role: true,
+    roleUntil: validUntil,
+  });
+  expect((await f.submit({ id: "urn:a:1", validUntil })).disposition).toBe("pending-approval");
+  if (how === "close") await f.runtime.closeConversation(f.pending.conversation, "withdrawn");
+  else {
+    f.advance("2026-12-14T09:00:00.000Z");
+    await f.runtime.removeExpiredRecord();
+  }
+  const late = await f.sign({ id: "urn:a:late", validUntil });
+  const before = f.ledger.entries().length;
+  expect((await f.runtime.submitOrganisationApproval(late)).disposition).toBe("rejected");
+  expect(
+    f.ledger
+      .entries()
+      .slice(before)
+      .map((e) => e.record.type),
+  ).toEqual(["approval-refused"]);
+  expect((await f.propose("urn:task:again")).pendingApproval).toBe(f.pending.actionDigest);
+  const { conversation } = required(f.runtime.pendingApprovals()[0]);
+  expect(
+    (await f.submit({ signer: roleHolder, id: "urn:a:2", conversation, validUntil }, f.roleKey))
+      .disposition,
+  ).toBe("pending-approval");
+  expect(f.released()).toBe(0);
+  expect((await f.submit({ id: "urn:a:3", conversation, validUntil })).disposition).toBe(
+    "accepted",
+  );
+  expect(f.released()).toBe(1);
+});
 
 async function sendRequest(runtime: AgentRuntime, request: NamedApprovalRequest) {
   const send = vi.fn<import("../src/runtime/transmission.js").TransmissionIo["send"]>(async () => ({
@@ -1059,6 +1399,154 @@ it("does not execute or consume an approval that expires during the final record
   );
 });
 
+it.each([
+  "owner",
+  "named",
+  "WebID",
+  "organisation",
+] as const)("concludes the saved attempt when a %s approval ends in the save", async (approver) => {
+  const f = await fixture({
+    ...(approver === "owner" ? { rules: [permission] } : {}),
+    webId: approver === "WebID",
+    organization: approver === "organisation",
+  });
+  const approve = async () =>
+    approver === "owner" ? f.runtime.submitApproval(await f.ownerApproval()) : f.submit();
+  const runtime = f.runtime;
+  const before = f.store.load();
+  const key = `${conversation}:effect`;
+  const previous = required(before.effects[key]);
+  const save = f.store.save.bind(f.store);
+  let crossed = false;
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (!crossed && state.effects[key]?.attempts === previous.attempts + 1) {
+      crossed = true;
+      f.advance(end);
+    }
+  });
+  try {
+    await approve();
+    expect(crossed).toBe(true);
+    expect(f.released()).toBe(0);
+    const after = f.store.load();
+    expect(after.effects[key]).toMatchObject({
+      status: "concluded",
+      conclusion: "not-executed",
+      attempts: previous.attempts + 1,
+    });
+    expect(after.taskBudgets?.["task:" + conversation]?.actions).toHaveLength(1);
+    expect(Object.values(after.usedApprovals)).toEqual([true]);
+    const rows = f.ledger.entries().map(({ record }) => record);
+    const go = rows.findLastIndex((r) => r.type === "gate-decision" && r.effectRelease);
+    expect(rows.slice(go + 1)).toContainEqual(
+      expect.objectContaining({
+        type: "outcome",
+        actionDigest: previous.intentDigest,
+        activity: previous.activity,
+        conclusion: "not-executed",
+        reason: "approval-denied",
+      }),
+    );
+    saving.mockRestore();
+    runtime.close();
+    const restored = await f.open();
+    await restored.recover();
+    expect(f.released()).toBe(0);
+    expect(f.store.load().effects[key]).toEqual(after.effects[key]);
+    expect(f.store.load().usedApprovals).toEqual(after.usedApprovals);
+    restored.close();
+  } finally {
+    saving.mockRestore();
+    runtime.close();
+  }
+});
+
+it.each([
+  "owner",
+  "named",
+  "none",
+] as const)("executes once after the attempting save with %s approval", async (approver) => {
+  const f = await fixture({
+    ...(approver === "owner" ? { rules: [permission] } : {}),
+    ...(approver === "none" ? { autonomousRules: [permission], rules: [] } : {}),
+  });
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.effects[`${conversation}:effect`]?.status === "attempting")
+      f.advance("2026-11-13T09:00:00.999Z");
+  });
+  try {
+    if (approver === "owner") await f.runtime.submitApproval(await f.ownerApproval());
+    else if (approver === "named") await f.submit();
+    await f.runtime.recover();
+    expect(f.released()).toBe(1);
+    expect(f.runtime.effectStates()).toMatchObject([{ conclusion: "completed", attempts: 1 }]);
+  } finally {
+    saving.mockRestore();
+    f.runtime.close();
+  }
+});
+
+it("keeps an uncertain effect uncertain after its approval ends", async () => {
+  const f = await fixture({ uncertain: true, reconcileUncertain: true });
+  await f.submit();
+  f.advance(end);
+  await f.runtime.recover();
+  expect(f.released()).toBe(1);
+  expect(f.runtime.effectStates()).toMatchObject([
+    { status: "attempting", conclusion: "uncertain", attempts: 1 },
+  ]);
+  expect(f.ledger.entries().map(({ record }) => record)).not.toContainEqual(
+    expect.objectContaining({ type: "outcome", conclusion: "not-executed" }),
+  );
+  f.runtime.close();
+});
+
+it.each([
+  false,
+  true,
+])("obeys a verified principal stop arriving in the attempting save (retry: %s)", async (retry) => {
+  const f = await fixture({
+    uncertain: retry,
+    ...(retry ? { autonomousRules: [permission], rules: [] } : {}),
+  });
+  const runtime = f.runtime;
+  const before = f.store.load();
+  const key = `${conversation}:effect`;
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.effects[key]?.attempts === required(before.effects[key]).attempts + 1) {
+      const stopped = runtime as unknown as { state: typeof state };
+      stopped.state.principalControl = { sequence: 1, stopped: true, stoppedAt: at };
+    }
+  });
+  try {
+    if (retry) await runtime.recover();
+    else await f.submit();
+    expect(f.released()).toBe(retry ? 1 : 0);
+    expect(f.store.load().taskBudgets?.["task:" + conversation]?.actions).toHaveLength(
+      retry ? 2 : 1,
+    );
+    expect(Object.values(f.store.load().usedApprovals)).toEqual(retry ? [] : [true]);
+    expect(runtime.effectStates()).toMatchObject([
+      { conclusion: "not-executed", attempts: retry ? 2 : 1 },
+    ]);
+    expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+      expect.objectContaining({
+        type: "outcome",
+        conclusion: "not-executed",
+        reason: "stopped-by-principal",
+      }),
+    );
+  } finally {
+    saving.mockRestore();
+    runtime.close();
+  }
+});
+
 it("honors nanosecond issuance and expiry boundaries for role validity", async () => {
   const from = "2026-11-13T09:00:00.000000001Z";
   const until = "2026-11-13T09:00:00.001000001Z";
@@ -1251,6 +1739,102 @@ it("rechecks a named person's WebID binding when transmitting an approved messag
   expect(sent).toEqual([]);
 });
 
+it.each([
+  "named person",
+  "prohibition",
+  "no grant",
+  "owner approval",
+] as const)("hands off a WebID-approved structured message under the current %s rule", async (current) => {
+  const f = await fixture({ webId: true, invoke: true, trackHandOff: true });
+  try {
+    const out = required((await f.submit()).outbound[0]);
+    const entry = required(f.store.load().outbox[out.id]);
+    expect(entry.approval).toBeUndefined();
+    expect(entry.intent).toBeDefined();
+    if (current !== "named person") {
+      const mandate = mandateSchema.parse(
+        decodeCompactPayload(required(f.publisher.mandateJws)),
+      ) as OwnerMandate;
+      expect(
+        await f.runtime.reloadMandate(
+          await signMandate(f.publisher.ownerKey, {
+            ...mandate,
+            version: 2,
+            withApproval: {
+              ...mandate.withApproval,
+              permissions:
+                current === "prohibition"
+                  ? mandate.withApproval.permissions
+                  : current === "owner approval"
+                    ? [permission]
+                    : [],
+              ...(current === "prohibition"
+                ? { prohibitions: [{ type: "prohibition", action: "use", target: operation }] }
+                : {}),
+            },
+          }),
+        ),
+      ).toMatchObject({ ok: true });
+    }
+    const allowed = current === "named person";
+    expect(f.runtime.undeliveredOutbound()).toEqual([out]);
+    // Rendering checks the release; the current action rule is checked at transmission below.
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    const request = {
+      messageId: out.id,
+      binding: "fictional-provider",
+      externalId: "fictional-delivery",
+      wireDigest: wireDigest(out.wire),
+    };
+    if (allowed) expect(await f.runtime.checkTransmission(request)).toEqual({ ok: true });
+    const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "fictional" }));
+    expect(await f.runtime.transmit(request, { send })).toMatchObject({
+      status: allowed ? "sent" : "refused",
+    });
+    expect(send).toHaveBeenCalledTimes(allowed ? 1 : 0);
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it.each([
+  false,
+  true,
+])("Direct HTTP rechecks a named approval that ends after release (after transport failure: %s)", async (retry) => {
+  const f = await fixture({ invoke: true });
+  const until = "2026-11-13T09:00:01.000Z";
+  try {
+    const out = required((await f.submit({ validUntil: until })).outbound[0]);
+    if (!retry) f.advance(until);
+    expect(f.runtime.disclosureHold(out.id).holds).toBe(true);
+    const exchange = vi.fn(async () => {
+      f.advance(until);
+      throw new DirectHttpTransportError();
+    });
+    const binding = new DirectHttpBinding(
+      {
+        receive: f.runtime.receive.bind(f.runtime),
+        endpointsFor: () => ["https://peer.example/awp/exchange"],
+        mayRepeatReply: f.runtime.mayRepeatReply.bind(f.runtime),
+        transmit: f.runtime.transmit.bind(f.runtime),
+      },
+      { exchange },
+    );
+    await expect(binding.send(out)).rejects.toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail: expect.any(String),
+    });
+    expect(exchange).toHaveBeenCalledTimes(retry ? 1 : 0);
+    if (retry)
+      expect(f.runtime.transmissions()).toEqual([
+        expect.objectContaining({ messageId: out.id, status: "uncertain", attempts: 1 }),
+      ]);
+  } finally {
+    f.runtime.close();
+  }
+});
+
 it("refuses a trusted signer who is not named, and keeps the hold usable", async () => {
   const f = await fixture();
   expect(await f.submit({ signer: f.other.identity.party }, f.other.actorKey)).toMatchObject({
@@ -1261,6 +1845,126 @@ it("refuses a trusted signer who is not named, and keeps the hold usable", async
   expect(f.released()).toBe(0);
   expect((await f.submit()).disposition).toBe("accepted");
   expect(f.released()).toBe(1);
+});
+
+it.each([
+  ["WebID", false],
+  ["WebID", true],
+  ["organisation", false],
+  ["organisation", true],
+] as const)("checks the %s quorum expiry after saving attempting (expired: %s)", async (identity, expired) => {
+  const f = await fixture({
+    webId: identity === "WebID",
+    organization: identity === "organisation",
+    invoke: true,
+    trackHandOff: true,
+  });
+  const validUntil = "2026-11-13T09:00:01.000Z";
+  const approved = await f.submit({ validUntil });
+  expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
+  const out = required(approved.outbound[0]);
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.transmissions[out.id]?.status === "attempting")
+      f.advance(expired ? validUntil : "2026-11-13T09:00:00.999Z");
+  });
+  const resolve = vi.spyOn(
+    f.runtime as unknown as { refreshApprovalActors: (typeof f.runtime)["refreshApprovalActors"] },
+    "refreshApprovalActors",
+  );
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "quorum-expiry" }));
+  try {
+    const result = await f.runtime.transmit(
+      {
+        messageId: out.id,
+        binding: "test",
+        externalId: "quorum-expiry",
+        wireDigest: wireDigest(out.wire),
+      },
+      { send },
+    );
+    expect(result).toMatchObject(
+      expired
+        ? {
+            status: "refused",
+            reason: "not-authorised",
+            detail: "The approval of this reply has ended, so the reply is not given again.",
+          }
+        : { status: "sent" },
+    );
+    expect(send).toHaveBeenCalledTimes(expired ? 0 : 1);
+    expect(resolve).toHaveBeenCalledTimes(1);
+    if (expired) {
+      expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({
+          type: "transmission-refused",
+          message: out.id,
+          reason: "not-authorised",
+          detail: result.status === "refused" ? result.detail : "",
+        }),
+      );
+      expect(f.trace.events()).toContainEqual(
+        expect.objectContaining({
+          part: "outbound-gate",
+          kind: "decision",
+          outcome: "stop",
+          reason: "not-authorised",
+        }),
+      );
+    }
+  } finally {
+    saving.mockRestore();
+    resolve.mockRestore();
+    f.runtime.close();
+  }
+});
+
+it.each([
+  "role grant",
+  "local key",
+] as const)("rechecks a %s ending during the attempting save", async (basis) => {
+  const until = "2026-11-13T09:00:01.000Z";
+  const f = await fixture({
+    invoke: true,
+    trackHandOff: true,
+    ...(basis === "role grant"
+      ? {
+          role: true,
+          roleUntil: until,
+          peopleRule: { roles: ["controller"], count: 1, distinctFromRequester: false },
+        }
+      : { routeUntil: until }),
+  });
+  const approved =
+    basis === "role grant" ? await f.submit({ signer: roleHolder }, f.roleKey) : await f.submit();
+  expect(approved.outbound, JSON.stringify(approved)).toHaveLength(1);
+  const out = required(approved.outbound[0]);
+  const save = f.store.save.bind(f.store);
+  const saving = vi.spyOn(f.store, "save").mockImplementation((state) => {
+    save(state);
+    if (state.transmissions[out.id]?.status === "attempting") f.advance(until);
+  });
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "expired-basis" }));
+  try {
+    expect(
+      await f.runtime.transmit(
+        {
+          messageId: out.id,
+          binding: "test",
+          externalId: "expired-basis",
+          wireDigest: wireDigest(out.wire),
+        },
+        { send },
+      ),
+    ).toMatchObject({ status: "refused", reason: "not-authorised" });
+    expect(send).not.toHaveBeenCalled();
+    expect(f.store.load().transmissions[out.id]?.status).toBe("not-sent");
+  } finally {
+    saving.mockRestore();
+    f.runtime.close();
+  }
 });
 
 it("refuses a named identity signed with another party's key", async () => {
@@ -1404,6 +2108,30 @@ it("validates approval rules and preserves both kinds of designation through RDF
   );
 });
 
+it("keeps the published unnamed branch open under P30D", async () => {
+  const { profile, scenario } = loadCase(
+    new URL("../", import.meta.url).pathname,
+    "named-approver",
+  );
+  const publisher = required(scenario.parties.find(({ id }) => id === "publisher-agent"));
+  Object.assign(publisher, { recordPolicy: { period: "P30D" } });
+  const paths = await runScenario(profile, scenario, {
+    collectRecords: true,
+    compare: false,
+    reportExpectationFailures: true,
+  });
+  const unnamed = required(paths.find(({ path }) => path === "unnamed"));
+  const { entries, head } = required(unnamed.records?.get("publisher-agent"));
+  const rows = entries.map(({ record }) => record);
+  expect(rows.filter((r) => r.type === "gate-decision").map((r) => r.outcome)).toEqual([
+    "ask-principal",
+  ]);
+  expect(rows.filter((r) => r.type === "organisation-approval")).toEqual([]);
+  expect(verifyCoreRecord(entries, head).findings).toEqual([
+    expect.objectContaining({ problem: "hold-open", detail: "no answer" }),
+  ]);
+});
+
 it("runs the published approval and refusal paths", async () => {
   const { profile, scenario } = loadCase(
     new URL("../", import.meta.url).pathname,
@@ -1476,4 +2204,94 @@ it.each([
     vi.restoreAllMocks();
   }
   expect(Object.keys(f.store.load().outbox)).toEqual(before);
+});
+
+it.each([
+  "route expired",
+  "request answered",
+] as const)("last check refuses a named request after %s", async (change) => {
+  const until = "2026-11-13T09:00:01.000Z";
+  const f = await fixture({ webId: true, routeUntil: until });
+  try {
+    const request = required((await f.runtime.pendingNamedApprovalRequests())[0]);
+    const dispatch = vi.fn();
+    expect(
+      await f.runtime.transmit(request, {
+        send: async (_, lastCheck) => {
+          if (change === "route expired") f.advance(until);
+          else await f.submit();
+          lastCheck();
+          dispatch();
+          return { outcome: "accepted", providerRef: "named-last-check" };
+        },
+      }),
+    ).toMatchObject({
+      status: "refused",
+      reason: "not-authorised",
+      detail:
+        change === "route expired"
+          ? `No current actor route to named approver: ${person}.`
+          : "The named approval request is no longer required.",
+    });
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(f.runtime.transmissions()).toContainEqual(
+      expect.objectContaining({ messageId: request.messageId, status: "not-sent" }),
+    );
+    if (change === "route expired")
+      expect(f.ledger.entries().map(({ record }) => record)).toContainEqual(
+        expect.objectContaining({
+          type: "approval-handoff-held",
+          actionDigest: f.pending.actionDigest,
+        }),
+      );
+  } finally {
+    f.runtime.close();
+  }
+});
+
+it.each([
+  true,
+  false,
+])("uses the conversation's terms for a named approval, current=%s", async (current) => {
+  for (const restart of [false, true]) {
+    const f = await fixture({
+      invoke: true,
+      usage: { current },
+      rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+    });
+    expect(f.held, JSON.stringify(f.held)).toMatchObject({ disposition: "pending-approval" });
+    const rt = restart ? await f.open() : f.runtime;
+    const answer = await rt.submitOrganisationApproval(await f.sign());
+    expect(answer, JSON.stringify(answer)).toMatchObject({ outbound: [{ kind: "invoke" }] });
+    expect(
+      answer.outbound[0]?.message.evidence?.find((i) => i.role === "credential")?.terms,
+    ).toBeUndefined();
+  }
+});
+
+it("keeps the issuer's elapsed duty in the signed statement and rejects an added attachment", async () => {
+  const f = await fixture({
+    invoke: true,
+    usage: { current: true, timed: true },
+    rules: [{ ...permission, action: "distribute", approvals: namedRule }],
+  });
+  const rt = await f.open();
+  const result = await rt.submitOrganisationApproval(await f.sign());
+  expect(result, JSON.stringify(result)).toMatchObject({ outbound: [{ kind: "invoke" }] });
+  const out = result.outbound[0]!;
+  const item = required(out.message.evidence?.find((i) => i.role === "credential"));
+  expect(item.terms).toBeUndefined();
+  for (const terms of [{ policy: { id: "urn:test:looser" } }]) {
+    const altered = {
+      ...out.message,
+      evidence: out.message.evidence?.map((i) => (i === item ? { ...i, terms } : i)),
+    };
+    expect(
+      rt["outbound"].checkMessage(altered as never, {
+        intent: f.pending.intent,
+        operation,
+        intentApprovedBy: () => true,
+      }),
+    ).toMatchObject({ outcome: "stop", reason: "terms-not-acceptable" });
+  }
 });

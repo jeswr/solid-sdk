@@ -51,6 +51,7 @@ export function makeNode<T>(
   object: T,
   id?: string,
   dataset: Store = new IndexedStore(),
+  changeOffer = false,
 ): CoreNode<T> {
   const model = models.get(name);
   if (!model) throw new TypeError(`Unknown core model ${name}`);
@@ -61,7 +62,7 @@ export function makeNode<T>(
     : (id ?? scopedId("urn:awp:" + name, digestOf(object)));
   const node = new model.View(root, dataset) as CoreNode<T>;
   node.types.add(model.spec.type);
-  node.writeObject(object);
+  node.writeObject(object, changeOffer);
   return node;
 }
 
@@ -170,7 +171,7 @@ export abstract class CoreNode<T> extends RdfNode {
       }
     }
   }
-  setField(name: string, value: unknown): void {
+  setField(name: string, value: unknown, changeOffer = false): void {
     const field = Object.hasOwn(this.spec.fields, name) ? this.spec.fields[name] : undefined;
     if (!field) throw new TypeError(`Unknown ${this.modelName} field ${name}`);
     if (field.kind === "id") {
@@ -236,14 +237,26 @@ export abstract class CoreNode<T> extends RdfNode {
       const node =
         value instanceof CoreNode
           ? value
-          : makeNode(this.linkModel(field), value, scopedId(this.id, name), this.dataset);
+          : makeNode(
+              this.linkModel(field),
+              value,
+              scopedId(this.id, name),
+              this.dataset,
+              changeOffer,
+            );
       this.sameDataset(node);
       term = TermAs.term(node);
     } else if (field.kind === "open") {
       const node =
         value instanceof NamedValuesNode
           ? value
-          : NamedValuesNode.from(value as JsonObject, scopedId(this.id, name), this.dataset);
+          : NamedValuesNode.from(
+              value as JsonObject,
+              scopedId(this.id, name),
+              this.dataset,
+              undefined,
+              changeOffer && this.modelName === "ProposeBody" && name === "terms",
+            );
       this.sameDataset(node);
       if (!node.isObject) throw new TypeError("Expected named object values");
       term = TermAs.term(node);
@@ -307,12 +320,13 @@ export abstract class CoreNode<T> extends RdfNode {
       DataFactory.literal(v, DataFactory.namedNode(XSD + "integer")),
     );
   }
-  writeObject(object: T): void {
+  writeObject(object: T, changeOffer = false): void {
     const source = object as Record<string, unknown>;
     for (const key of Object.keys(source))
       if (!Object.hasOwn(this.spec.fields, key))
         throw new TypeError(`Unknown ${this.modelName}.${key}`);
-    for (const name of Object.keys(this.spec.fields)) this.setField(name, source[name]);
+    for (const name of Object.keys(this.spec.fields))
+      this.setField(name, source[name], changeOffer);
   }
   toObject(): T {
     const output: Record<string, unknown> = {};

@@ -23,6 +23,7 @@
 import { serialize } from "@jeswr/rdf-serialize";
 import type { JWK } from "jose";
 import { canonicalJson, scopedUrn } from "./core/canonical.js";
+import { instantBefore, isIsoInstant } from "./core/schema.js";
 import type { Iri } from "./core/types.js";
 import {
   generateSigningKey,
@@ -63,13 +64,56 @@ import { fsyncDir } from "./store/state.js";
 import { loadRoots, type RootStoreData } from "./trust/roots/entry.js";
 import { decodeLocalStoreUtf8, readLocalStoreFile, readLocalStoreRdf } from "./wire/store-quads.js";
 
+type IntroductionKey = Pick<PinnedKey, "kid" | "alg" | "publicJwk" | "validUntil">;
+
+export interface PinOptions {
+  readonly defaultLifetimeDays?: number;
+  readonly now?: () => Date;
+}
+
+export class PinLifetimeError extends Error {}
+
+/** Parse the operator's lifetime using the same spelling at each command line. */
+export function cliPinOptions(days: string | undefined, now?: () => Date): PinOptions {
+  if (days !== undefined && !/^[1-9]\d*$/.test(days))
+    throw new Error("--default-lifetime-days must be a positive whole number.");
+  return { now, ...(days !== undefined && { defaultLifetimeDays: Number(days) }) };
+}
+
+export function pinCliError(error: unknown): never {
+  if (error instanceof PinLifetimeError)
+    throw new Error(error.message.replace("defaultLifetimeDays", "--default-lifetime-days"));
+  throw error;
+}
+
+function pinExpiry(key: { readonly validUntil?: string }, options: PinOptions, now: Date): string {
+  const days = options.defaultLifetimeDays;
+  const stated = key.validUntil;
+  if (stated !== undefined && !isIsoInstant(stated))
+    throw new PinLifetimeError("Invalid key expiry");
+  if (days === undefined && stated) return stated;
+  const end = new Date(now.getTime() + (days ?? 0) * 86_400_000);
+  if (
+    !Number.isSafeInteger(days) ||
+    !days ||
+    days < 1 ||
+    !Number.isFinite(end.getTime()) ||
+    end.getUTCFullYear() > 9999
+  )
+    throw new PinLifetimeError(
+      "Set defaultLifetimeDays to a positive whole number of days for a key without an expiry.",
+    );
+  const limit = end.toISOString();
+  return stated && instantBefore(stated, limit) ? stated : limit;
+}
+
 export interface IntroductionCard {
   readonly type: "AwpIntroductionCard";
   readonly party: Iri;
   readonly actor: Iri;
   readonly operator?: Iri;
-  readonly partyKey: { readonly kid: string; readonly alg: KeyAlg; readonly publicJwk: JWK };
-  readonly actorKey: { readonly kid: string; readonly alg: KeyAlg; readonly publicJwk: JWK };
+  readonly partyKey: IntroductionKey;
+  readonly actorKey: IntroductionKey;
   readonly endpoints: readonly string[];
   readonly notice: string;
 }
@@ -244,6 +288,7 @@ export function introduce(
   trust: TrustStoreData,
   card: IntroductionCard,
   expectedThumbprints?: { party: string; actor: string },
+  options: PinOptions = {},
 ): TrustStoreData {
   if (card.type !== "AwpIntroductionCard") throw new Error("not an introduction card");
   if (
@@ -253,6 +298,9 @@ export function introduce(
   ) {
     throw new Error("thumbprints do not match the out-of-band comparison");
   }
+  const now = options.now?.() ?? new Date();
+  const partyUntil = pinExpiry(card.partyKey, options, now);
+  const actorUntil = pinExpiry(card.actorKey, options, now);
   const keys = trust.keys.filter((k) => k.kid !== card.partyKey.kid && k.kid !== card.actorKey.kid);
   const partyPinned = keys.some((k) => k.role === "party" && k.subject === card.party);
   return {
@@ -268,6 +316,7 @@ export function introduce(
               kid: card.partyKey.kid,
               alg: card.partyKey.alg,
               publicJwk: card.partyKey.publicJwk,
+              validUntil: partyUntil,
               note: "pinned by introduction",
             },
           ]),
@@ -279,6 +328,7 @@ export function introduce(
         alg: card.actorKey.alg,
         publicJwk: card.actorKey.publicJwk,
         endpoints: [...card.endpoints],
+        validUntil: actorUntil,
         note: "pinned by introduction",
       },
     ],
@@ -289,8 +339,9 @@ export function introduce(
 export function pinIssuer(
   trust: TrustStoreData,
   issuer: Iri,
-  key: SigningKey,
+  key: IntroductionKey,
   note?: string,
+  options: PinOptions = {},
 ): TrustStoreData {
   return {
     ...trust,
@@ -302,6 +353,7 @@ export function pinIssuer(
         kid: key.kid,
         alg: key.alg,
         publicJwk: key.publicJwk,
+        validUntil: pinExpiry(key, options, options.now?.() ?? new Date()),
         ...(note ? { note } : {}),
       },
     ],

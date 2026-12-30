@@ -104,6 +104,7 @@ async function provision() {
       card,
       `--party-kid=${String(init[r.name]?.partyKid)}`,
       `--actor-kid=${String(init[r.name]?.actorKid)}`,
+      "--default-lifetime-days=365",
       ...common,
     ]);
     await cli([

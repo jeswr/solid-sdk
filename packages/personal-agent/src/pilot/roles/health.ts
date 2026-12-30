@@ -480,7 +480,7 @@ export const HEALTH_RESOURCE_ROLE: RoleDefinition = {
       "JSON {version:2, patientIds:[…], resources:[FHIR R4 JSON…], synthetic:true} (version 1 with one patientId accepted)",
     issuers: "token issuer public card(s) (`awp-pilot issuer-card --name <authorization>`)",
   },
-  async init({ trust, options }) {
+  async init({ trust, now, options, defaultLifetimeDays }) {
     if (!options.resources || !options.issuers)
       throw new Error("health-resource init needs --role-input resources=FILE and issuers=FILE");
     const file = resourcesFile.parse(JSON.parse(readFileSync(options.resources, "utf8")));
@@ -489,6 +489,7 @@ export const HEALTH_RESOURCE_ROLE: RoleDefinition = {
         trust,
         options.issuers,
         "access-grant issuer pinned at the resource server's provisioning",
+        { now: () => now, defaultLifetimeDays },
       ),
       files: { [RESOURCES_FILE]: file },
     };

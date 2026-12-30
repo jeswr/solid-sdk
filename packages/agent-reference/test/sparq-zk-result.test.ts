@@ -419,6 +419,8 @@ async function gateFixture(
     record: () => {},
     memory,
     gate,
+    // The proof fixture has no conversation record or representation.
+    requiresRepresentation: () => false,
     agreementTerms: () => undefined,
   });
   const sourceStatement = (kind: string, value: JsonObject) => ({

@@ -17,7 +17,7 @@ import {
 import { verifyLedger as verifyAuditLedger } from "@jeswr/agent-audit/verify";
 import { type Deps, login } from "@jeswr/agent-credentials";
 import type { ControlStore } from "@jeswr/agent-executor";
-import type { IntroductionCard } from "@jeswr/agent-reference";
+import { type IntroductionCard, PinLifetimeError } from "@jeswr/agent-reference";
 import { constants, existsSync } from "fs";
 import { open } from "fs/promises";
 import { join } from "path";
@@ -96,7 +96,7 @@ export interface CliHostOptions {
   openLoginUrl: (url: string) => Promise<void>;
   ledger: EvidenceLedger;
   launchCommand: readonly string[];
-  gate?: { stateDirectory: string; agentWebId: string; ownerWebId: string };
+  gate?: { stateDirectory: string; agentWebId: string; ownerWebId: string; now?: () => Date };
 }
 export function createCliHost(o: CliHostOptions): CliHost {
   async function execute(mode: "run" | "once", signal?: AbortSignal, options: RunOptions = {}) {
@@ -174,7 +174,7 @@ const usage =
   "Usage: awp run [--connectors] | once [--connectors] | halt | resume | status | accounts | connectors | login <profile> | stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv] | audit <artifact> [--at <instant>] | audit --ledger <events.jsonl> | install-launchd | gate";
 const statsUsage = "Usage: awp stats [--ledger <events.jsonl>] [--task <id>] [--format json|csv]";
 const gateUsage =
-  "Usage: awp gate init --owner-dir <dir> | pin <card.json> | root <root.json> | register <register.json> | block <party-iri> | unblock <party-iri> | unroot <root-iri> | unregister <register-iri> | mandate <mandate.jws> | status | resolve-mismatch";
+  "Usage: awp gate init --owner-dir <dir> | pin <card.json> [--default-lifetime-days <days>] | root <root.json> | register <register.json> | block <party-iri> | unblock <party-iri> | unroot <root-iri> | unregister <register-iri> | mandate <mandate.jws> | status | resolve-mismatch";
 const compositionRequired = "awp requires a trusted composition module (Node --import)";
 
 async function readJsonFile(path: string): Promise<unknown> {
@@ -213,12 +213,27 @@ function gateCommand(options: NonNullable<CliHostOptions["gate"]>): NonNullable<
         io.print(created ? "Inbound gate initialized" : "cancelled");
         return 0;
       }
-      if (operation === "pin" && value && args.length === 2) {
+      if (
+        operation === "pin" &&
+        value &&
+        (args.length === 2 || (args.length === 4 && ownerDir === "--default-lifetime-days"))
+      ) {
+        const days = args[3];
+        if (days !== undefined && !/^[1-9]\d*$/.test(days))
+          throw new AwpError("--default-lifetime-days must be a positive whole number.");
         const pinned = await pinPeer({
           directory,
+          now: options.now,
           card: (await readJsonFile(value)) as IntroductionCard,
+          ...(days !== undefined && { defaultLifetimeDays: Number(days) }),
           confirm,
           print: (line) => io.print(line),
+        }).catch((error) => {
+          if (error instanceof PinLifetimeError)
+            throw new AwpError(
+              error.message.replace("defaultLifetimeDays", "--default-lifetime-days"),
+            );
+          throw error;
         });
         io.print(pinned ? "Peer pinned" : "cancelled");
         return 0;

@@ -63,7 +63,7 @@ import {
 } from "./policy-config.js";
 import { CONFIG_ED25519, CONFIG_P256 } from "./profile/configurations.js";
 import { type RoleInstance, roleById } from "./roles/index.js";
-import { AgentRuntime } from "./runtime/agent.js";
+import { AgentRuntime, type AgentRuntimeOptions } from "./runtime/agent.js";
 import type { EffectAdapter } from "./runtime/operations.js";
 import {
   type InputFormat,
@@ -77,9 +77,11 @@ import {
 } from "./service.js";
 import {
   agentDir,
+  cliPinOptions,
   existingOwnerKey,
   type IntroductionCard,
   introduce,
+  pinCliError,
   pinIssuer,
   provisionAgent,
   readAgent,
@@ -180,6 +182,7 @@ Demo:
             [--policy-engine sparq|solid-odrl] [--sparq-bin PATH]
                                               module for every scenario runtime and enforcement
                                               point (harness default solid-odrl; recorded in report)
+init and pin: --default-lifetime-days DAYS (positive whole days required for keys without expiry)
 Common: --dir DIR (default .awp-runtime)  --now ISO (synthetic clock)`;
 
 type Opts = Record<string, string | boolean | string[] | undefined>;
@@ -367,7 +370,7 @@ export async function openAgent(
       ...(issuerKey ? { issuerKey } : {}),
     });
     const trust = await TrustStore.load(stored.trust);
-    const rt = await AgentRuntime.create({
+    const runtimeOptions: AgentRuntimeOptions = {
       identity: {
         actor: identity.actor,
         party: identity.party,
@@ -407,7 +410,9 @@ export async function openAgent(
         ...(identity.email ? [{ id: "email-mime/0.1", endpoint: `mailto:${identity.email}` }] : []),
         ...(options.extraBindings ?? []),
       ],
-    });
+    };
+    AgentRuntime.assertHostAgreementSupport(runtimeOptions.gates);
+    const rt = await AgentRuntime.create(runtimeOptions);
     created = rt;
     const mandate = rt.mandateStatus();
     if (!mandate.loaded && /not a valid IRI/.test(mandate.failure ?? "")) {
@@ -576,7 +581,14 @@ function formatFromName(file: string): InputFormat | undefined {
   return undefined;
 }
 
-export async function main(
+export function main(
+  argv: readonly string[],
+  io?: Parameters<typeof runCommand>[1],
+): Promise<number> {
+  return runCommand(argv, io).catch(pinCliError);
+}
+
+async function runCommand(
   argv: readonly string[],
   io: { stdout: (s: string) => void; stdin?: () => Promise<Buffer> } = {
     stdout: (s) => process.stdout.write(s),
@@ -604,6 +616,7 @@ export async function main(
       only: { type: "string" },
       timezone: { type: "string" },
       "validity-days": { type: "string" },
+      "default-lifetime-days": { type: "string" },
       card: { type: "string" },
       "party-kid": { type: "string" },
       "actor-kid": { type: "string" },
@@ -653,6 +666,8 @@ export async function main(
 
   switch (command) {
     case "init": {
+      const at = now();
+      const pins = cliPinOptions(values["default-lifetime-days"], () => at);
       const alg = (opt(o, "alg") ?? "EdDSA") as KeyAlg;
       if (alg !== "EdDSA" && alg !== "ES256") throw new Error("--alg must be EdDSA or ES256");
       const descriptionUrl = opt(o, "description-url");
@@ -678,7 +693,7 @@ export async function main(
         ...(opt(o, "policy-engine") ? { engine: opt(o, "policy-engine") as string } : {}),
         ...(opt(o, "sparq-bin") ? { sparqBin: opt(o, "sparq-bin") as string } : {}),
         env: process.env,
-        now: now(),
+        now: at,
       });
       // Several actors of ONE organisation may share its owner key (--owner-name ORG): the
       // first `init` creates it in the owner directory, later ones reuse it (never overwrite).
@@ -690,7 +705,7 @@ export async function main(
       const p = await provisionAgent({
         identity,
         alg,
-        now: now(),
+        now: at,
         mandate: role.mandate
           ? role.mandate()
           : personalMandate({
@@ -714,7 +729,12 @@ export async function main(
       if (unknownInputs.length > 0)
         throw new Error(`role ${role.id} does not take inputs: ${unknownInputs.join(", ")}`);
       const provisioned = role.init
-        ? await role.init({ trust: p.trust, now: now(), options: inputs })
+        ? await role.init({
+            trust: p.trust,
+            now: at,
+            defaultLifetimeDays: pins.defaultLifetimeDays,
+            options: inputs,
+          })
         : { trust: p.trust };
       const issuing = role.issuingKey ? await generateSigningKey(alg) : undefined;
       // The role verifies statements it issued itself (e.g. a grant named in a revocation)
@@ -726,6 +746,7 @@ export async function main(
               role.issuingKey.subject,
               issuing.key,
               "this service's own issuing key",
+              pins,
             )
           : provisioned.trust;
       const dir = await saveAgent(
@@ -844,10 +865,15 @@ export async function main(
       const name = need(o, "name");
       const stored = await readAgent(root, name);
       const card = JSON.parse(readFileSync(need(o, "card"), "utf8")) as IntroductionCard;
-      const trust = introduce(stored.trust, card, {
-        party: need(o, "party-kid"),
-        actor: need(o, "actor-kid"),
-      });
+      const trust = introduce(
+        stored.trust,
+        card,
+        {
+          party: need(o, "party-kid"),
+          actor: need(o, "actor-kid"),
+        },
+        cliPinOptions(values["default-lifetime-days"], now),
+      );
       await TrustStore.load(trust);
       // Trust changes take the single-writer lock: refused while a service owns the agent.
       const lock = new FileStateStore(join(stored.dir, "state.json"));

@@ -8,6 +8,11 @@ import { createServer, type RequestListener } from "http";
 import { connect } from "net";
 import { expect, it, vi } from "vitest";
 import type { OutboundMessage, StepResult } from "../src/runtime/agent.js";
+import type {
+  TransmissionIo,
+  TransmitRequest,
+  TransmitResult,
+} from "../src/runtime/transmission.js";
 import { requireLoopback } from "./helpers/direct-http-loopback.js";
 
 // Load the engine before the client stack, as a host does.
@@ -47,7 +52,13 @@ function runtime(port?: number) {
   return {
     receive: vi.fn(async () => accepted),
     endpointsFor: () => (port === undefined ? [] : [`http://${host}:${port}${DIRECT_HTTP_PATH}`]),
-    disclosureHold: () => ({ protected: false, holds: true }),
+    mayRepeatReply: () => true,
+    transmit: async (_request: TransmitRequest, io: TransmissionIo): Promise<TransmitResult> => {
+      const result = await io.send(outbound, () => {});
+      return result.outcome === "accepted"
+        ? { status: "sent", providerRef: result.providerRef, reconciled: false }
+        : { status: "not-sent", detail: result.detail };
+    },
   };
 }
 

@@ -4,20 +4,37 @@
 /**
  * Fitness and item terms: the parts of the gates that read the quality information and the
  * terms of use a statement carries. Fitness applies the reliance profile (method and age per
- * kind of claim); item terms are ODRL policies in the pilot subset, decided by the same policy
- * engine as mandates.
+ * kind of claim). Item terms use the usage-control profile selected for the exchange.
  */
+import { policyInstantMilliseconds } from "@jeswr/solid-odrl";
 import { z } from "zod";
-import { instantBefore, instantClockTick } from "../core/schema.js";
-import type { Iri } from "../core/types.js";
+import { digestOf } from "../core/canonical.js";
+import { instantBefore, instantClockTick, instantNanoseconds } from "../core/schema.js";
+import type { AnyMessage, Iri } from "../core/types.js";
 import { OUTSIDE_EFFECT_ACTIONS, type PILOT_ODRL_SUBSET } from "../mechanisms/mandate.js";
 import {
+  checkRetention,
+  evaluateTerms,
+  isNarrowerPurpose,
+  listDuties,
+  loadTermsVocabulary,
+  rewriteTimeLimits,
+  type TermsDecision,
+  type TermsVocabulary,
+} from "../mechanisms/odrl-rules.js";
+import {
+  type EngineRequest,
   type PolicyEngine,
   policyInstants,
+  policyReason,
   referenceReadUnrestricted,
   solidOdrlEngine,
+  termsPriority,
 } from "../mechanisms/policy-engine.js";
+import { isClaimEvidence, unverifiedEvidenceClaim } from "../mechanisms/selective.js";
+import { XSD } from "../model/named-values.js";
 import type { QualityInput, StatementQualityNode } from "../model/quality.js";
+import { type Configuration, profileVersion } from "../suites/registry.js";
 import type { Namer } from "../trace/packet.js";
 import type { ItemTerms, RelianceProfile } from "./common.js";
 import { idWords } from "./common.js";
@@ -142,20 +159,27 @@ export interface TermsVerdict {
   readonly verdict: "pass" | "fail" | "indeterminate";
   readonly reason?: string;
   readonly text: string;
+  readonly rule?: string;
+  readonly failedRecipientRole?: string;
+  /** The current profile reports this to the gate as terms-not-acceptable. */
+  readonly prohibited?: true;
+}
+
+export function termsVerdictPriority(v: TermsVerdict): number {
+  return termsPriority(v.prohibited ? "prohibited" : v.reason);
+}
+
+function unknownTermsField(terms: ItemTerms): boolean {
+  return Object.keys(terms).some(
+    (key) =>
+      !["policy", "inherited", "deleteWithinDays", "recipientMustBe", "minimumGroup"].includes(key),
+  );
 }
 
 /** Validate the entire attached policy before selecting matching rules (UNS-15). */
 export function unsupportedTerms(terms: ItemTerms): boolean {
   const p = terms.policy;
-  if (
-    Object.keys(terms).some(
-      (key) =>
-        !["policy", "inherited", "deleteWithinDays", "recipientMustBe", "minimumGroup"].includes(
-          key,
-        ),
-    )
-  )
-    return true;
+  if (unknownTermsField(terms)) return true;
   const actions = new Set(["pay", "use", "read", "distribute", "compensate", "transfer"]);
   const operands = new Set(["dateTime", "purpose", "recipient"]);
   const operators = new Set(["eq", "neq", "isAnyOf", "isNoneOf", "lt", "lteq", "gt", "gteq"]);
@@ -191,7 +215,12 @@ export function unsupportedTerms(terms: ItemTerms): boolean {
       if (
         !operands.has(c.leftOperand) ||
         !operators.has(c.operator) ||
-        Object.keys(c).some((key) => !["leftOperand", "operator", "rightOperand"].includes(key))
+        Object.keys(c).some(
+          (key) => !["leftOperand", "operator", "rightOperand", "datatype"].includes(key),
+        ) ||
+        ("datatype" in c &&
+          (c.leftOperand !== "dateTime" ||
+            (c.datatype !== `${XSD}dateTime` && c.datatype !== `${XSD}date`)))
       )
         return true;
   }
@@ -217,7 +246,12 @@ export function unsupportedTerms(terms: ItemTerms): boolean {
 }
 
 /** Can the principal accept every use the request's offered terms would authorize? */
-export function acceptsOfferedTerms(terms: ItemTerms, allowedPurposes: readonly string[]): boolean {
+export function acceptsOfferedTerms(
+  terms: ItemTerms,
+  allowedPurposes: readonly string[],
+  configuration?: Configuration,
+): boolean {
+  const current = profileVersion(configuration, "usage-control") === "0.2";
   for (const r of terms.policy.permissions ?? []) {
     const purposes = (r.constraints ?? []).filter((c) => c.leftOperand === "purpose");
     if (
@@ -227,7 +261,13 @@ export function acceptsOfferedTerms(terms: ItemTerms, allowedPurposes: readonly 
         return (
           ["eq", "isAnyOf"].includes(c.operator) &&
           values.length > 0 &&
-          values.every((p) => allowedPurposes.includes(String(p)))
+          values.every((p) =>
+            allowedPurposes.some((allowed) =>
+              current && configuration
+                ? agreementAllowsPurpose(configuration, String(p), allowed)
+                : allowed === String(p),
+            ),
+          )
         );
       })
     )
@@ -235,7 +275,9 @@ export function acceptsOfferedTerms(terms: ItemTerms, allowedPurposes: readonly 
   }
   return (
     !terms.inherited ||
-    terms.inherited.every((i) => !!i.terms && acceptsOfferedTerms(i.terms, allowedPurposes))
+    terms.inherited.every(
+      (i) => !!i.terms && acceptsOfferedTerms(i.terms, allowedPurposes, configuration),
+    )
   );
 }
 
@@ -271,42 +313,600 @@ export function termsSummary(terms: ItemTerms | undefined, name?: Namer): string
     .join("; ");
 }
 
-/**
- * Can the holder keep these terms for what it needs: use (or share) for `purpose`, keeping
- * the data `retentionDays`? Terms are decided by the policy engine; the deletion duty is
- * compared with the retention needed.
- */
-export function evaluateItemTerms(
+/** UC-4a applies across the whole tree, even when an earlier input already stops use. */
+function combineTerms(
   terms: ItemTerms | undefined,
-  need: {
-    readonly name?: Namer;
-    readonly agent: Iri;
-    readonly action: (typeof PILOT_ODRL_SUBSET.actions)[number];
-    readonly target: Iri;
-    readonly purpose?: Iri;
-    readonly recipient?: Iri;
-    readonly retentionDays?: number;
-    readonly minimumGroup?: number;
-    readonly at: string;
-    /** End-exclusive period for an ongoing release authorized by these terms. */
-    readonly until?: string;
-    readonly reader?: { actor: Iri; party: Iri };
-    readonly recipientAllowed?: (task: string) => boolean;
-  },
-  engine: PolicyEngine = solidOdrlEngine,
+  target: Iri,
+  check: (terms: ItemTerms | undefined, target: Iri) => TermsVerdict,
 ): TermsVerdict {
-  if (terms && !termsShape.safeParse(terms).success)
+  const local = check(terms, target);
+  if (
+    !Array.isArray(terms?.inherited) ||
+    terms.inherited.length > 128 ||
+    local.reason === "prohibited" ||
+    local.prohibited
+  )
+    return local;
+  let result = local;
+  for (const input of terms.inherited) {
+    if (!validInput(input)) continue;
+    const inherited = combineTerms(input.terms ?? undefined, input.target, check);
+    result = decisiveTerms([result, inherited]);
+    if (result.reason === "prohibited" || result.prohibited) break;
+  }
+  return result;
+}
+
+function decisiveTerms(results: readonly TermsVerdict[], current = false): TermsVerdict {
+  const rank = (result: TermsVerdict) => {
+    if (result.prohibited || result.reason === "prohibited") return 3;
+    if (result.verdict === "pass") return 0;
+    if (current) return result.verdict === "fail" ? 2 : 1;
+    return result.verdict === "indeterminate" ? 2 : 1;
+  };
+  let decisive = results[0] ?? { verdict: "pass", text: "The inherited terms permit this use." };
+  for (const result of results.slice(1)) {
+    if (
+      rank(result) > rank(decisive) ||
+      (rank(result) === rank(decisive) &&
+        termsVerdictPriority(result) > termsVerdictPriority(decisive))
+    )
+      decisive = result;
+  }
+  return decisive;
+}
+
+function validInput(input: NonNullable<ItemTerms["inherited"]>[number]): boolean {
+  return (
+    !!input &&
+    typeof input.target === "string" &&
+    (input.terms === null || (!!input.terms && typeof input.terms === "object"))
+  );
+}
+
+const unsupported: TermsVerdict = {
+  verdict: "indeterminate",
+  reason: "unsupported-term",
+  text: "An attached term, prohibition or duty has no supported rule.",
+};
+
+/** Check only the readable prohibitions. Unknown limits on one rule must not
+ * turn it into a broader ban or hide a separate confirmed match. */
+function checkProhibitions(
+  terms: ItemTerms,
+  request: EngineRequest,
+  engine: PolicyEngine,
+): TermsVerdict {
+  const policy = terms.policy;
+  const unsupportedPolicy = !termsShape.safeParse(terms).success || unsupportedTerms(terms);
+  const restrictions = {
+    id: policy.id,
+    assignee: policy.assignee,
+    prohibitions: policy.prohibitions?.filter(
+      (rule) =>
+        ruleShape.safeParse(rule).success &&
+        !unsupportedTerms({ policy: { id: policy.id, prohibitions: [rule] } }),
+    ),
+  };
+  const verdict = restrictions.prohibitions?.length
+    ? engine.evaluate(restrictions, request)
+    : undefined;
+  if (verdict?.effect === "prohibited")
+    return {
+      verdict: "fail",
+      reason: "prohibited",
+      text: `Its terms forbid this (${termsSummary(terms)}).`,
+    };
+  if (unsupportedPolicy) return unsupported;
+  if (verdict?.effect === "indeterminate") {
+    const reason = policyReason(verdict.reason);
     return {
       verdict: "indeterminate",
-      reason: "indeterminate-policy",
-      text: "The attached terms are not understood.",
+      reason,
+      text:
+        reason === "missing-context"
+          ? "A prohibition needs context the request does not supply."
+          : "A prohibition cannot be decided.",
     };
-  if (terms && unsupportedTerms(terms))
+  }
+  return { verdict: "pass", text: "" };
+}
+
+export function textProhibition(
+  terms: ItemTerms | undefined,
+  request: EngineRequest & Pick<TermsNeed, "admittedAt" | "party" | "knownParty">,
+  engine: PolicyEngine,
+  configuration?: Configuration,
+): "prohibited" | "indeterminate-policy" | "unsupported-term" | "missing-context" | undefined {
+  const result = combineTerms(terms, request.target, (item, target) => {
+    if (!item?.policy?.prohibitions) return { verdict: "pass", text: "" };
+    if (!Array.isArray(item.policy.prohibitions)) return unsupported;
+    if (!item.policy.prohibitions.length) return { verdict: "pass", text: "" };
+    if (configuration && profileVersion(configuration, "usage-control") === "0.2") {
+      const decision = evaluateTerms(
+        item.policy,
+        { ...request, target, admittedAt: request.admittedAt ?? "" },
+        vocabularyFor(configuration),
+        true,
+      );
+      if (
+        decision.result !== "prohibited" &&
+        (!termsShape.safeParse(item).success || unknownTermsField(item))
+      )
+        return unsupported;
+      return termsVerdict(decision);
+    }
+    return checkProhibitions(item, { ...request, target }, engine);
+  });
+  if (result.prohibited) return "prohibited";
+  if (
+    result.reason === "prohibited" ||
+    result.reason === "unsupported-term" ||
+    result.reason === "missing-context" ||
+    result.reason === "indeterminate-policy"
+  )
+    return result.reason;
+  return undefined;
+}
+
+/**
+ * Can the holder keep these terms for what it needs: use (or share) for `purpose`, keeping
+ * the data `retentionDays`? The admission clock belongs to the item and can precede the check.
+ */
+interface TermsNeed {
+  readonly name?: Namer;
+  readonly agent: Iri;
+  readonly party?: Iri;
+  readonly knownParty?: (iri: string) => boolean;
+  readonly aggregateCount?: number;
+  readonly action:
+    | (typeof PILOT_ODRL_SUBSET.actions)[number]
+    | "derive"
+    | "aggregate"
+    | "archive"
+    | "store"
+    | "share";
+  readonly target: Iri;
+  readonly purpose?: Iri;
+  readonly recipient?: Iri;
+  readonly retentionDays?: number;
+  readonly minimumGroup?: number;
+  readonly at: string;
+  /** End-exclusive period for an ongoing release authorized by these terms. */
+  readonly until?: string;
+  readonly reader?: { actor: Iri; party: Iri };
+  readonly recipientAllowed?: (task: string) => boolean;
+  readonly admittedAt?: string;
+  /** The outgoing evidence contains the source's original signed bytes. */
+  readonly forwarding?: boolean;
+  readonly copyDeleteBy?: string;
+  readonly count?: number;
+  readonly recipientKinds?: readonly string[];
+}
+
+const vocabularies = new Map<string, TermsVocabulary>();
+function vocabularyFor(configuration: Configuration): TermsVocabulary {
+  const versions = configuration.vocabularies ?? [];
+  const key = JSON.stringify(versions);
+  const cached = vocabularies.get(key);
+  if (cached) return cached;
+  const vocabulary = loadTermsVocabulary(versions);
+  vocabularies.set(key, vocabulary);
+  return vocabulary;
+}
+
+export function agreementAllowsPurpose(
+  configuration: Configuration,
+  purpose: string,
+  agreed: unknown,
+) {
+  return (
+    typeof agreed === "string" &&
+    (purpose === agreed || isNarrowerPurpose(vocabularyFor(configuration), purpose, agreed))
+  );
+}
+
+/** The signed bytes stay intact. A missing source policy means the interaction default. */
+export function withHolderTerms(
+  target: string,
+  signed: ItemTerms | undefined,
+  holder: ItemTerms,
+): ItemTerms {
+  return {
+    policy: {
+      id: `urn:holder-terms:${digestOf({ target, signed: signed ?? null, holder }).slice(8)}`,
+    },
+    inherited: [
+      { target, terms: signed ?? null },
+      { target, terms: holder },
+    ],
+  };
+}
+
+/** A copy deadline only represents a maximum storage period or a delete duty. */
+export function copyCoversLimits(terms: ItemTerms, admittedAt: string, deleteBy: string): boolean {
+  const rewritten = termsForForwarding(terms, admittedAt);
+  if (
+    terms.inherited?.some(
+      ({ terms: input }) => input && !copyCoversLimits(input, admittedAt, deleteBy),
+    )
+  )
+    return false;
+  const elapsed = (rule: { constraints?: readonly { leftOperand: string }[] }) =>
+    rule.constraints?.some((c) => c.leftOperand === "elapsedTime");
+  if (terms.policy.prohibitions?.some(elapsed)) return false;
+  for (const rule of terms.policy.permissions ?? []) {
+    if (elapsed(rule) && rule.action !== "archive") return false;
+  }
+  const limits = [
+    ...(rewritten.policy.permissions ?? []).filter((r) => r.action === "archive"),
+    ...(rewritten.policy.obligations ?? []),
+    ...(rewritten.policy.permissions ?? []).flatMap((r) => r.duties ?? []),
+  ];
+  for (const rule of limits) {
+    for (const c of rule.constraints ?? []) {
+      if (c.leftOperand !== "dateTime" || !["lt", "lteq"].includes(c.operator)) continue;
+      const end = instantNanoseconds(String(c.rightOperand));
+      const copy = instantNanoseconds(deleteBy);
+      if (
+        end === undefined ||
+        copy === undefined ||
+        copy > end ||
+        (copy === end && c.operator === "lt")
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+export function copyTerms(target: string, signed: ItemTerms, deleteBy: string): ItemTerms {
+  return withHolderTerms(target, signed, {
+    policy: {
+      id: `urn:copy-terms:${digestOf({ target, deleteBy }).slice(8)}`,
+      permissions: [
+        { type: "permission", action: "use" },
+        { type: "permission", action: "distribute" },
+      ],
+      obligations: [
+        {
+          action: "delete",
+          constraints: [
+            {
+              leftOperand: "dateTime",
+              operator: "lteq",
+              rightOperand: deleteBy,
+              datatype: "http://www.w3.org/2001/XMLSchema#dateTime",
+            },
+          ],
+        },
+      ],
+    },
+  });
+}
+
+/** A signed agreement must remain available in full for its entire life. */
+export function carriesDeletableItem(message: AnyMessage, configuration?: Configuration) {
+  if (
+    (message.kind !== "propose" && message.kind !== "accept") ||
+    profileVersion(configuration, "usage-control") !== "0.2"
+  )
+    return false;
+  function deletes(value: unknown, target: string): boolean {
+    if (!termsShape.safeParse(value).success) return false;
+    const terms = value as ItemTerms;
+    const { policy } = terms;
+    return (
+      terms.deleteWithinDays !== undefined ||
+      [
+        ...(policy.obligations ?? []),
+        ...(policy.permissions?.flatMap((rule) => rule.duties ?? []) ?? []),
+      ].some((duty) => duty.action === "delete" && (!duty.target || duty.target === target)) ||
+      !!terms.inherited?.some((input) => input && deletes(input.terms, input.target))
+    );
+  }
+  return message.evidence?.some((item) => {
+    if (!isClaimEvidence(item)) return false;
+    try {
+      const claim = unverifiedEvidenceClaim(item);
+      const target = String(claim.id ?? digestOf(claim));
+      return deletes(claim.terms, target) || deletes(item.terms, target);
+    } catch {
+      return false; // The evidence check handles unreadable statements.
+    }
+  });
+}
+
+/** Inherited terms address their original target but bind the resulting item too. */
+export function* deletionDuties(
+  terms: ItemTerms,
+  target: string,
+  admittedAt: string,
+): Generator<{ source: string; due: string }> {
+  if (terms.deleteWithinDays !== undefined) {
+    const due = instantOf(Date.parse(admittedAt) + terms.deleteWithinDays * DAY);
+    if (due) yield { source: terms.policy.id, due };
+  }
+  for (const duty of listDuties(terms.policy, admittedAt)) {
+    if (duty.action === "delete" && duty.dueAt && (!duty.target || duty.target === target))
+      yield { source: duty.id ?? terms.policy.id, due: duty.dueAt };
+  }
+  for (const input of terms.inherited ?? [])
+    if (input.terms) yield* deletionDuties(input.terms, input.target, admittedAt);
+}
+
+/** A signed item cannot be changed in place. A new statement can carry these terms. */
+export function termsForForwarding(terms: ItemTerms, admittedAt: string): ItemTerms {
+  const { deleteWithinDays, ...rest } = terms;
+  const policy =
+    deleteWithinDays === undefined
+      ? terms.policy
+      : {
+          ...terms.policy,
+          obligations: [
+            ...(terms.policy.obligations ?? []),
+            {
+              action: "delete" as const,
+              constraints: [
+                {
+                  leftOperand: "elapsedTime" as const,
+                  operator: "lteq" as const,
+                  rightOperand: `P${deleteWithinDays}D`,
+                  datatype: "http://www.w3.org/2001/XMLSchema#duration",
+                },
+              ],
+            },
+          ],
+        };
+  return {
+    ...rest,
+    policy: rewriteTimeLimits(policy, admittedAt),
+    ...(terms.inherited && {
+      inherited: terms.inherited.map(({ target, terms: input }) => ({
+        target,
+        terms: input && termsForForwarding(input, admittedAt),
+      })),
+    }),
+  };
+}
+
+function termsVerdict(decision: TermsDecision): TermsVerdict {
+  const { rule, term } = decision;
+  const subject = [term, rule].filter(Boolean).join(" ");
+  switch (decision.result) {
+    case "permitted":
+      return { verdict: "pass", rule, text: `The terms permit this use (${subject}).` };
+    case "prohibited":
+      return {
+        verdict: "fail",
+        rule,
+        reason: "terms-not-acceptable",
+        ...(term !== "inform" && { prohibited: true }),
+        text:
+          term === "inform"
+            ? "The agent cannot yet inform the assigner on sharing."
+            : `The terms prohibit this use (${subject}).`,
+      };
+    case "not-decided":
+      return {
+        verdict: "indeterminate",
+        rule,
+        reason: decision.reason,
+        text: `The terms cannot be decided (${subject}): ${decision.reason}.`,
+      };
+  }
+}
+
+function defaultTerms(need: TermsNeed): TermsVerdict {
+  if (
+    ["distribute", "share", "store", "archive"].includes(need.action) ||
+    (need.retentionDays ?? 0) > 0 ||
+    need.until
+  )
+    return {
+      verdict: "fail",
+      reason: "terms-not-acceptable",
+      text: "Default terms permit only this interaction and prohibit onward sharing and storage.",
+    };
+  return {
+    verdict: "pass",
+    text: "No terms came with it, so the default applies: use for this interaction only, no onward sharing, delete when it ends.",
+  };
+}
+
+function decideRules(terms: ItemTerms, need: TermsNeed, vocabulary: TermsVocabulary): TermsVerdict {
+  const use = {
+    ...need,
+    admittedAt: need.admittedAt ?? "",
+    count: need.count,
+    ...(!("aggregateCount" in need) &&
+      need.minimumGroup !== undefined && { aggregateCount: need.minimumGroup }),
+  };
+  const { policy, inherited } = terms;
+  const decision = evaluateTerms(policy, use, vocabulary);
+  const local = termsVerdict(decision);
+  if (local.prohibited) return local;
+  const inputs: TermsVerdict[] = [];
+  if (inherited !== undefined) {
+    if (!Array.isArray(inherited) || inherited.length === 0 || inherited.length > 128)
+      return termsVerdict({ result: "not-decided", reason: "unsupported-term", term: "inherited" });
+    for (const input of inherited) {
+      const result = validInput(input)
+        ? input.terms
+          ? decideRules(input.terms, { ...need, target: input.target }, vocabulary)
+          : defaultTerms(need)
+        : unsupported;
+      if (result.prohibited) return result;
+      inputs.push(result);
+    }
+  }
+  if (!termsShape.safeParse(terms).success || unknownTermsField(terms))
+    return termsVerdict({ result: "not-decided", reason: "unsupported-term", term: "terms" });
+  const inheritedOnly =
+    inherited &&
+    !policy.permissions?.length &&
+    !policy.prohibitions?.length &&
+    !policy.obligations?.length;
+  const results: TermsVerdict[] = [];
+  if (
+    !inheritedOnly ||
+    decision.result !== "not-decided" ||
+    decision.reason !== "indeterminate-policy"
+  )
+    results.push(local);
+  results.push(...inputs);
+  if (
+    ["distribute", "share"].includes(need.action) &&
+    terms.minimumGroup !== undefined &&
+    (need.minimumGroup ?? 0) < terms.minimumGroup
+  )
+    results.push({
+      verdict: "fail",
+      reason: "terms-not-acceptable",
+      text: "The minimum group size is not met.",
+    });
+  if (
+    ["distribute", "share"].includes(need.action) &&
+    terms.recipientMustBe &&
+    !need.recipientAllowed?.(terms.recipientMustBe.task)
+  )
+    results.push({
+      verdict: "fail",
+      reason: "terms-not-acceptable",
+      text: "The recipient's required registration is missing.",
+      failedRecipientRole: terms.recipientMustBe.task,
+    });
+  if (inheritedOnly || decision.result === "permitted" || (!need.until && !need.retentionDays)) {
+    const until = Math.max(
+      Date.parse(need.at) + (need.retentionDays ?? 0) * DAY,
+      Date.parse(need.until ?? need.at),
+    );
+    const end =
+      need.until && Date.parse(need.until) === until
+        ? need.until
+        : until === Date.parse(need.at)
+          ? need.at
+          : instantOf(until);
+    if (!end || until < Date.parse(need.at))
+      return { verdict: "fail", reason: "terms-not-acceptable", text: "Invalid retention period." };
+    if (!Number.isFinite(instantClockTick(end)) || !Number.isFinite(instantClockTick(need.at)))
+      return termsVerdict({ result: "not-decided", reason: "missing-context", term: "dateTime" });
+    const storing = (need.retentionDays ?? 0) > 0 || need.until !== undefined;
+    // A wrapper delegates storage permission to its inputs, but its own deadline still binds.
+    const retention = checkRetention(policy, use, end, vocabulary, storing && !inheritedOnly);
+    if (!retention.keeps) {
+      if ("decision" in retention) results.push(termsVerdict(retention.decision));
+      else
+        results.push({
+          verdict: "fail",
+          rule: retention.rule,
+          reason: "terms-not-acceptable",
+          text: `The duty to delete ${retention.rule ?? ""} by ${retention.dueAt} cannot be kept until ${end}.`,
+        });
+    }
+    if (terms.deleteWithinDays !== undefined && !Number.isFinite(Date.parse(use.admittedAt)))
+      results.push(
+        termsVerdict({ result: "not-decided", reason: "missing-context", term: "elapsedTime" }),
+      );
+    if (
+      terms.deleteWithinDays !== undefined &&
+      until > Date.parse(use.admittedAt) + terms.deleteWithinDays * DAY
+    )
+      results.push({
+        verdict: "fail",
+        reason: "terms-not-acceptable",
+        text: "The deletion deadline precedes the end of retention.",
+      });
+  }
+  return decisiveTerms(results, true);
+}
+
+/** A group size or a row count cannot establish how many people contributed. */
+export function distinctSubjects(subjects: readonly (string | undefined)[]) {
+  if (subjects.some((subject) => !subject || subject === "unknown")) return undefined;
+  return new Set(subjects).size;
+}
+
+/** DER-22 checks the actions on each input before checking onward distribution. */
+export function evaluateDerivationTerms(
+  terms: ItemTerms | undefined,
+  need: TermsNeed,
+  inputs: number,
+  configuration?: Configuration,
+): TermsVerdict {
+  if (profileVersion(configuration, "usage-control") !== "0.2")
+    return evaluateItemTerms(terms, need, undefined, configuration);
+  const derive = evaluateItemTerms(terms, { ...need, action: "derive" }, undefined, configuration);
+  if (inputs <= 1 || derive.verdict === "fail") return derive;
+  const aggregate = evaluateItemTerms(
+    terms,
+    { aggregateCount: inputs, ...need, action: "aggregate" },
+    undefined,
+    configuration,
+  );
+  if (aggregate.verdict === "fail") return aggregate;
+  if (derive.verdict === "pass") return derive;
+  if (aggregate.verdict === "pass") return aggregate;
+  return decisiveTerms([derive, aggregate], true);
+}
+
+export function evaluateItemTerms(
+  terms: ItemTerms | undefined,
+  need: TermsNeed,
+  engine: PolicyEngine = solidOdrlEngine,
+  configuration?: Configuration,
+): TermsVerdict {
+  const version = profileVersion(configuration, "usage-control");
+  if (
+    version !== "0.1" &&
+    (version !== "0.2" || configuration?.layers["usage-control"] !== "odrl-rules")
+  )
     return {
       verdict: "indeterminate",
       reason: "unsupported-term",
-      text: "An attached term, prohibition or duty has no supported rule.",
+      text: "This usage control version is unavailable.",
     };
+  if (version === "0.2" && configuration) {
+    if (terms !== undefined) {
+      if (!terms || typeof terms !== "object")
+        return termsVerdict({ result: "not-decided", reason: "unsupported-term", term: "terms" });
+      const result = decideRules(terms, need, vocabularyFor(configuration));
+      if (!need.forwarding || result.verdict === "fail" || result.reason === "unsupported-term")
+        return result;
+      // For data without an evidence item only the pointer can carry a copy deadline.
+      try {
+        if (
+          need.copyDeleteBy
+            ? copyCoversLimits(terms, need.admittedAt ?? "", need.copyDeleteBy)
+            : digestOf(termsForForwarding(terms, need.admittedAt ?? "")) === digestOf(terms)
+        )
+          return result;
+      } catch {
+        // The time constraints cannot be expressed as a single absolute deadline.
+      }
+      return {
+        verdict: "fail",
+        reason: "terms-not-acceptable",
+        text: "The signed statement cannot carry the required absolute deadline.",
+      };
+    }
+    return defaultTerms(need);
+  }
+  return combineTerms(terms, need.target, (item, target) =>
+    evaluateLocalTerms(item, { ...need, target }, engine),
+  );
+}
+
+function evaluateLocalTerms(
+  terms: ItemTerms | undefined,
+  need: Parameters<typeof evaluateItemTerms>[1],
+  engine: PolicyEngine,
+): TermsVerdict {
+  if (terms && !termsShape.safeParse(terms).success)
+    return typeof terms.policy?.id === "string" && Array.isArray(terms.policy.prohibitions)
+      ? checkProhibitions(terms, need, engine)
+      : unsupported;
+  if (terms && unsupportedTerms(terms)) return checkProhibitions(terms, need, engine);
   if (!terms && OUTSIDE_EFFECT_ACTIONS.includes(need.action))
     return {
       verdict: "fail",
@@ -328,6 +928,30 @@ export function evaluateItemTerms(
       reason: "prohibited",
       text: "The source permits only an aggregate meeting its minimum group size.",
     };
+  if (terms.inherited) {
+    if (
+      !Array.isArray(terms.inherited) ||
+      terms.inherited.length === 0 ||
+      terms.inherited.length > 128 ||
+      !terms.inherited.every(validInput)
+    )
+      return { verdict: "fail", reason: "indeterminate-policy", text: "Invalid inherited terms." };
+  }
+  // The rules decide whether this use is allowed; the duties (deletion) are what the receiver
+  // takes on, checked below against how long it would keep the data (CORE-IN-10).
+  const { obligations: _duties, ...rules } = terms.policy;
+  const request = {
+    agent: need.agent,
+    action: need.action as (typeof PILOT_ODRL_SUBSET.actions)[number],
+    target: need.target,
+    ...(need.purpose ? { purpose: need.purpose } : {}),
+    ...(need.recipient ? { recipient: need.recipient } : {}),
+    at: need.at,
+  };
+  const v = engine.evaluate(rules, request);
+  const summary = termsSummary(terms, need.name);
+  if (v.effect === "prohibited")
+    return { verdict: "fail", reason: "prohibited", text: `Its terms forbid this (${summary}).` };
   if (
     need.action === "distribute" &&
     terms.recipientMustBe &&
@@ -338,54 +962,12 @@ export function evaluateItemTerms(
       reason: "not-authorised",
       text: "The recipient does not satisfy the source's registration requirement.",
     };
-  if (terms.inherited) {
-    if (
-      !Array.isArray(terms.inherited) ||
-      terms.inherited.length === 0 ||
-      terms.inherited.length > 128
-    )
-      return { verdict: "fail", reason: "indeterminate-policy", text: "Invalid inherited terms." };
-    for (const input of terms.inherited) {
-      if (
-        !input ||
-        typeof input !== "object" ||
-        typeof input.target !== "string" ||
-        !(input.terms === null || (input.terms && typeof input.terms === "object"))
-      )
-        return {
-          verdict: "fail",
-          reason: "indeterminate-policy",
-          text: "Invalid inherited terms.",
-        };
-      const result = evaluateItemTerms(
-        input.terms ?? undefined,
-        { ...need, target: input.target },
-        engine,
-      );
-      if (result.verdict !== "pass") return result;
-    }
-  }
-  // The rules decide whether this use is allowed; the duties (deletion) are what the receiver
-  // takes on, checked below against how long it would keep the data (CORE-IN-10).
-  const { obligations: _duties, ...rules } = terms.policy;
-  const request = {
-    agent: need.agent,
-    action: need.action,
-    target: need.target,
-    ...(need.purpose ? { purpose: need.purpose } : {}),
-    ...(need.recipient ? { recipient: need.recipient } : {}),
-    at: need.at,
-  };
-  const v = engine.evaluate(rules, request);
-  const summary = termsSummary(terms, need.name);
   if (v.effect === "indeterminate")
     return {
       verdict: "indeterminate",
-      reason: "indeterminate-policy",
+      reason: policyReason(v.reason),
       text: `Its terms cannot be decided (${summary}).`,
     };
-  if (v.effect === "prohibited")
-    return { verdict: "fail", reason: "prohibited", text: `Its terms forbid this (${summary}).` };
   if (v.effect !== "permit" && !(terms.inherited && !terms.policy.permissions?.length)) {
     const generalUseOnly =
       OUTSIDE_EFFECT_ACTIONS.includes(need.action) &&
@@ -401,8 +983,8 @@ export function evaluateItemTerms(
   let keep = deletionDays(terms);
   let retentionDays = need.retentionDays;
   if (need.until !== undefined) {
-    const start = Date.parse(need.at);
-    const end = Date.parse(need.until);
+    const start = policyInstantMilliseconds(need.at);
+    const end = policyInstantMilliseconds(need.until);
     if (!(end > start))
       return { verdict: "fail", reason: "terms-not-acceptable", text: "Invalid release period." };
     retentionDays = Math.max(retentionDays ?? 0, (end - start) / DAY);

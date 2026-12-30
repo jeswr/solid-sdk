@@ -33,6 +33,7 @@ import { expect, test } from "vitest";
 import { Adapter, trackCheckpoint } from "../src/adapter.js";
 import { loadGateKey } from "../src/approvals.js";
 import { loadPrincipalKey } from "../src/approve.js";
+import { adapterCli } from "../src/cli.js";
 import {
   denyAll,
   gateKeyPath,
@@ -90,11 +91,16 @@ test.each([
       expect(() => create()).toThrow(/record mirror/);
       for (const directory of ["proposals", "admissions", "presented", "answers"])
         expect(existsSync(join(root, directory))).toBe(false);
-      expect(reads).toEqual(["hasRecordMirror"]);
+      expect(reads).toEqual(["assertHostAgreementSupport", "hasRecordMirror"]);
     } else {
       expect(create()).toBeInstanceOf(Adapter);
       // Startup also reconciles the ledger tail with the saved head (recoverRecord).
-      expect(reads).toEqual(["hasRecordMirror", "recoverRecord", "pendingApprovals"]);
+      expect(reads).toEqual([
+        "assertHostAgreementSupport",
+        "hasRecordMirror",
+        "recoverRecord",
+        "pendingApprovals",
+      ]);
     }
     expect(runtime).toHaveProperty("hasRecordMirror", configured);
   } finally {
@@ -109,7 +115,6 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
   const ownerDir = join(root, "owner");
   const actor = "https://applicant.example/#gate";
   const owner = "https://applicant.example/#principal";
-  const clock = () => new Date();
   let checkpoint: { state: Buffer; head: { seq: number; hash: string } } | undefined;
   try {
     await expect(init(directory, join(directory, "nested"), actor, owner)).rejects.toThrow(
@@ -131,13 +136,14 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
     });
     const principal = await loadPrincipalKey(keyPath);
 
+    const now = () => new Date("2026-10-19T08:00:00Z");
     const peer = await provisionAgent({
       identity: {
         name: "lender",
         actor: "https://lender.example/#gate",
         party: "https://lender.example/#org",
       },
-      now: clock(),
+      now: now(),
       mandate: denyAll,
       representationOperations: [PREQUAL_OP.id],
     });
@@ -147,9 +153,27 @@ test("provisions separate key files, checks both pin thumbprints and verifies th
     await expect(pin(directory, cardPath, "wrong", card.actorKey.kid)).rejects.toThrow(
       /thumbprints/,
     );
-    await pin(directory, cardPath, card.partyKey.kid, card.actorKey.kid);
+    const args = [
+      "--dir",
+      directory,
+      "pin",
+      cardPath,
+      "--party-thumbprint",
+      card.partyKey.kid,
+      "--actor-thumbprint",
+      card.actorKey.kid,
+    ];
+    await expect(adapterCli(args)).rejects.toThrow(/--default-lifetime-days/);
+    await expect(adapterCli([...args, "--default-lifetime-days", "0"])).rejects.toThrow(
+      /positive whole number/,
+    );
+    await pin(directory, cardPath, card.partyKey.kid, card.actorKey.kid, {
+      now,
+      defaultLifetimeDays: 365,
+    });
     const pinned = await storedGate(directory);
     const trust = await TrustStore.load(pinned.trust);
+    expect(trust.data.keys.at(-1)?.validUntil).toBe("2027-10-19T08:00:00.000Z");
     expect(trust.actorEndpoints(card.actor)).toEqual(card.endpoints);
 
     const mandate = denyAll({

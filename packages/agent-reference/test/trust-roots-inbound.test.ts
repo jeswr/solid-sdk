@@ -3517,6 +3517,7 @@ describe("inbound trust roots", () => {
       "emailDescriptionAddress",
       "policyModule",
       "approvalPrompt",
+      "assertHostAgreementSupport",
     ] as const;
     const unsupported = [
       "reloadMandate",
@@ -3592,6 +3593,17 @@ describe("inbound trust roots", () => {
       "refuseApproval",
       "submitApproval",
       "mintIdentifier",
+      "submitMandateWithdrawal",
+      "recordClaimClosed",
+      "closeConversation",
+      "agreementsHoldingRecord",
+      "recordAgreementEnded",
+      "holdWitnessReceipt",
+      "workHoldingRecord",
+      "concludeEffectUncertain",
+      "removeExpiredRecord",
+      "checkedOutbound",
+      "mayRepeatReply",
     ] as const;
     expect(runtime.conversations()).toEqual([]);
     expect(runtime.pendingApprovals()).toEqual([]);

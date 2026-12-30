@@ -1,6 +1,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (sst-ans.277/.278 fix round 2)
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.2 Sol (Brief 60-10-b)
+// AUTHORED-BY Claude Opus 5.6
 /**
  * Helpers shared by the extension scenarios: provision parties/agents with bounded
  * mandates, perform the reviewed introductions, pin issuers and source rules, start
@@ -111,17 +112,33 @@ export class Cast {
 
   /** The reviewed introduction, both directions. */
   introduce(a: string, b: string): void {
-    this.trust.set(a, introduce(this.trust.get(a) as TrustStoreData, this.get(b).card));
-    this.trust.set(b, introduce(this.trust.get(b) as TrustStoreData, this.get(a).card));
+    this.pin(a, b);
+    this.pin(b, a);
+  }
+
+  // The synthetic cast chooses a year for its introductions and issuer pins.
+  private pinOptions() {
+    return { now: this.now, defaultLifetimeDays: 365 };
   }
 
   /** One-directional: `who` pins `whom` (e.g. a public client pinning a published service key). */
   pin(who: string, whom: string): void {
-    this.trust.set(who, introduce(this.trust.get(who) as TrustStoreData, this.get(whom).card));
+    this.trust.set(
+      who,
+      introduce(
+        this.trust.get(who) as TrustStoreData,
+        this.get(whom).card,
+        undefined,
+        this.pinOptions(),
+      ),
+    );
   }
 
   pinIssuer(who: string, issuer: Iri, key: SigningKey, note?: string): void {
-    this.trust.set(who, pinIssuer(this.trust.get(who) as TrustStoreData, issuer, key, note));
+    this.trust.set(
+      who,
+      pinIssuer(this.trust.get(who) as TrustStoreData, issuer, key, note, this.pinOptions()),
+    );
   }
 
   rule(who: string, rule: SourceAuthorityRule): void {
@@ -161,11 +178,13 @@ export class Cast {
       | "settlement"
       | "settlementReceiptSource"
       | "emailChallengeNonce"
+      | "recordPolicy"
     > &
-      Partial<Pick<AgentRuntimeOptions, "store">> = {},
+      Partial<Pick<AgentRuntimeOptions, "store">> & { readonly segmentMaxEntries?: number } = {},
   ): Promise<{ runtime: AgentRuntime; ledger: MemoryLedger }> {
     const p = this.get(name);
-    const ledger = new MemoryLedger();
+    const { segmentMaxEntries, ...options } = extra;
+    const ledger = new MemoryLedger(segmentMaxEntries === undefined ? {} : { segmentMaxEntries });
     const trust = await TrustStore.load(this.trust.get(name));
     const runtime = await AgentRuntime.create({
       identity: {
@@ -185,8 +204,8 @@ export class Cast {
       now: this.now,
       ...(scenarioPolicyEngine() ? { policyEngine: scenarioPolicyEngine() } : {}),
       ...(this.options.ids ? { newId: this.options.ids(name) } : {}),
-      ...extra,
-      gates: { resolver: this.ownListResolver(name, trust), ...extra.gates },
+      ...options,
+      gates: { resolver: this.ownListResolver(name, trust), ...options.gates },
     });
     return { runtime, ledger };
   }
