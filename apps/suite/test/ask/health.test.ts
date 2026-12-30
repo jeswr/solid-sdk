@@ -158,6 +158,12 @@ describe("records that the demo has none of", () => {
     expect(item.schedule?.[0]?.at).toBe("2026-12-25T08:00:00.000Z");
     const sparse = await saved("medications", { frequency: "weeks", interval: 6 });
     expect(sparse.schedule?.[0]?.at).toBe("2027-01-12T08:00:00.000Z");
+    const ended = await saved("medications", {
+      frequency: "weeks",
+      interval: 6,
+      endDate: "2027-01-01",
+    });
+    expect(ended.schedule ?? []).toEqual([]);
   });
   it("names the day of a weekly medicine, and says as needed", async () => {
     // 1 December 2026 is a Tuesday.

@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 import { expect, test } from "@playwright/test";
 import { seedDemoSession } from "../demo-session";
+import { historySettled } from "../history";
 import { accessible, ready, resetHealthDemo } from "./helpers";
 
 test.use({ locale: "en-GB", timezoneId: "Europe/London" });
@@ -48,6 +49,7 @@ test("an active allergy appears on Medicines and the appointment sheet with a se
   await expect(sheet).toContainText("matches your active allergy");
   await sheet.getByRole("button", { name: "Save record" }).press("Enter");
   await expect(sheet).toBeHidden();
+  await historySettled(page);
   await ready(page, "/health/export", "Export");
   const visit = page.getByRole("region", { name: /^Health summary/ });
   await expect(visit.getByRole("heading", { level: 3 }).first()).toHaveText(
@@ -55,6 +57,42 @@ test("an active allergy appears on Medicines and the appointment sheet with a se
   );
   await expect(visit).toContainText("Itchy rash");
   await expect(visit).not.toContainText("Private note");
+  const notes = page.getByRole("checkbox", { name: "My allergy notes" });
+  await notes.check();
+  await expect(visit).toContainText("Private note");
   await page.getByRole("checkbox", { name: "Allergies and intolerances" }).uncheck();
+  await expect(notes).not.toBeChecked();
+  await expect(visit).not.toContainText("Private note");
   await expect(visit).not.toContainText("Itchy rash");
+});
+
+test("a refused allergy save keeps every field and lets the person retry", async ({ page }) => {
+  await page.evaluate(() => {
+    const pod = (window as Window & { __suiteDemoPod?: { fetch: typeof fetch } }).__suiteDemoPod;
+    if (!pod) throw new Error("Demo not ready");
+    const send = pod.fetch;
+    let refuse = true;
+    pod.fetch = async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (refuse && url.includes("/health/records/allergy-") && init?.method === "PUT") {
+        refuse = false;
+        return new Response(null, { status: 403 });
+      }
+      return send(input, init);
+    };
+  });
+  await page.getByRole("button", { name: "Add allergy" }).press("Enter");
+  const sheet = page.getByRole("dialog");
+  await sheet.getByLabel("Allergy or intolerance to").fill("Sample");
+  await sheet.getByLabel("Notes").fill("My own words");
+  const save = sheet.getByRole("button", { name: "Save allergy" });
+  await save.press("Enter");
+  await expect(sheet.getByRole("alert")).toContainText("Your entries are still here");
+  await expect(sheet.getByLabel("Notes")).toHaveValue("My own words");
+  await expect(sheet.getByLabel("Allergy or intolerance to")).toHaveValue("Sample");
+  await save.press("Enter");
+  await expect(sheet).toBeHidden();
+  await expect(page.getByRole("button", { name: /Sample · kind not sure/ })).toContainText(
+    "My own words",
+  );
 });
