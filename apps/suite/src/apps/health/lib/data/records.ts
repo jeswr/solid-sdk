@@ -17,9 +17,9 @@ import {
   TermWrapper,
 } from "@rdfjs/wrapper";
 import { DataFactory } from "n3";
-import { shift } from "../diary-time";
 import { generateDueDoses, MAX_DOSES, type MedicationSchedule } from "../medication";
 import { type CalendarRule, readRule, ruleLabel, ruleText } from "../medication/calendar-rule";
+import { DoseConversions, wallAt } from "../medication/schedule";
 import {
   addRecord,
   Condition,
@@ -125,7 +125,7 @@ export function schedule(
   if (ruleText(record)) return `${ruleLabel(record)} at ${at}`;
   if (record.frequency === "daily") return `Daily at ${at}`;
   if (record.frequency === "weekly") return `Weekly at ${at}`;
-  if (record.frequency === "other" && record.repeat === "Text only")
+  if (record.frequency === "other" && (!record.repeat || record.repeat === "Text only"))
     return "Schedule in words only";
   if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;
   return "As needed";
@@ -463,7 +463,7 @@ export async function saveRecord(
     const rule = ruleText(input);
     // Preserve each earlier calendar version once, even after several edits on the same day.
     const prior = clinicalRecord(iri, document, kind);
-    const until = shift(now, 0);
+
     if (
       !("create" in condition) &&
       (rule || ruleText(prior) || prior.past) &&
@@ -475,23 +475,25 @@ export async function saveRecord(
       prior.date &&
       followsSchedule(prior) &&
       prior.frequency !== "other" &&
-      prior.frequency !== "none" &&
-      !prior.past?.some((p) => +p.until === +until)
+      prior.timeZone
     ) {
-      prior.times.forEach((time, index) => {
-        const part = DataFactory.namedNode(`${iri}-past-${+until}-${index}`);
-        const model = new HealthSchedule(part, document, DataFactory).mark();
-        Object.assign(model, {
-          time,
-          timeZone: prior.timeZone,
-          repeat: legacyRepeat(prior),
-          doseRule: ruleText(prior) || undefined,
-          firstDay: new Date(prior.date),
-          lastDay: prior.endDate ? new Date(prior.endDate) : undefined,
-          supersededAt: until,
+      const day = wallAt(Math.floor(+now / 1000) * 1000, prior.timeZone).slice(0, 10);
+      const until = new Date(new DoseConversions(prior.timeZone).dueAt(day, "00:00"));
+      if (!prior.past?.some((p) => +p.until === +until))
+        prior.times.forEach((time, index) => {
+          const part = DataFactory.namedNode(`${iri}-past-${+until}-${index}`);
+          const model = new HealthSchedule(part, document, DataFactory).mark();
+          Object.assign(model, {
+            time,
+            timeZone: prior.timeZone,
+            repeat: legacyRepeat(prior),
+            doseRule: ruleText(prior) || undefined,
+            firstDay: new Date(prior.date),
+            lastDay: prior.endDate ? new Date(prior.endDate) : undefined,
+            supersededAt: until,
+          });
+          fields.parts.add(part);
         });
-        fields.parts.add(part);
-      });
     }
     const due = rule || input.times.length > 1 ? input.times : [];
     const own = due.map((_, index) => scheduleIri(iri, index));

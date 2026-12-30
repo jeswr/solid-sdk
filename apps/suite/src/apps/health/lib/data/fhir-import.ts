@@ -187,6 +187,12 @@ function medicine(resource: MedicationStatementResource, draft: RecordDraft): bo
       return false;
     }
   }
+  if (text.endsWith(", Schedule in words only")) {
+    draft.frequency = "other";
+    draft.dose = text.slice(0, -", Schedule in words only".length);
+    draft.endDate = resource.effectivePeriod.end;
+    return true;
+  }
   const match = /(?:^|, )(?:As needed|(Daily|Weekly) at ([\d:, and]+) \(([^()]+)\))$/.exec(text);
   if (!match) return false;
   const [, repeat, times, zone] = match;

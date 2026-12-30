@@ -614,4 +614,7 @@ it("uses structured timing bounds and keeps unsupported timing words across a do
   const [record] = await loadRecords(store, "medications");
   if (!record) throw Error("No text-only medicine");
   expect(schedule(record)).toBe("Schedule in words only");
+  expect(
+    previewHealthFile(file(toFhirRecords([], [record], []).records)).records[0]?.draft,
+  ).toMatchObject({ frequency: "other", dose: "After food" });
 });

@@ -1290,3 +1290,41 @@ it("retains past versions, even with several edits per day, and finds long inter
     scheduledDoses(result, [], new Date("2026-11-14"), new Date("2026-11-20"), NOW),
   ).toHaveLength(2);
 });
+
+it("cuts over at the prescription's midnight and preserves a break without scheduled doses", async () => {
+  const { store } = setup();
+  const read = async () => (await loadRecords(store, "medications"))[0] as ClinicalRecord;
+  const start = new Date("2026-11-01T00:00Z");
+  const original = {
+    ...draft,
+    date: "2026-11-01",
+    times: ["23:00"],
+    timeZone: "America/New_York",
+    frequency: "days" as const,
+    interval: 2,
+  };
+  await saveRecord(store, OWNER, "medications", "pill", original, { create: true }, start);
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    { ...original, frequency: "none" },
+    { etag: (await read()).etag as string },
+    new Date("2026-11-02T12:00Z"),
+  );
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    original,
+    { etag: (await read()).etag as string },
+    new Date("2026-11-06T12:00Z"),
+  );
+  expect(
+    scheduledDoses(await read(), [], start, new Date("2026-11-09"), NOW).map((row) =>
+      row.scheduledAt.toISOString(),
+    ),
+  ).toEqual(["2026-11-02T04:00:00.000Z", "2026-11-08T04:00:00.000Z"]);
+});
