@@ -9,7 +9,6 @@ clause. The terms are in [`terms.ttl`](terms.ttl), and the drawings are in [`dra
 |---|---|
 | [`approval`](drawn/approval.md) | An approval covers one exact action |
 | [`request-with-evidence`](drawn/request-with-evidence.md) | A request brings its evidence |
-| [`offer-and-acceptance`](drawn/offer-and-acceptance.md) | An offer becomes an agreement |
 | [`withdrawal`](drawn/withdrawal.md) | An offer is withdrawn before it is accepted |
 | [`asking-for-more`](drawn/asking-for-more.md) | A challenge says what would be enough |
 | [`mortgage-application`](drawn/mortgage-application.md) | How one signed mortgage application fits together |
