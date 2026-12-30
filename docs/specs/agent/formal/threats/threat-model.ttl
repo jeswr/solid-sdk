@@ -204,7 +204,7 @@ assumption:ASM-14 a ans:Assumption;
 assumption:ASM-15 a ans:Assumption;
     ans:id "ASM-15";
     rdfs:label "Names and keys";
-    ans:statement "The key that the identity profile gives for a party is that party's, and only that party can use it until it is blocked. Where keys are resolved from the web, this covers domain names, certificates and web servers";
+    ans:statement "Each key that the identity profile gives for a party is that party's, and only that party can use it until it is blocked. Where keys are resolved from the web, this covers domain names, certificates and web servers. Where a mandate names the agent and not its key (AU-3), it covers every key the agent has, from when a message that can still be accepted could have been signed, and whoever may change those keys";
     ans:waysToHold "Pinned keys (`pinned-key`). Checking a new key by another route before accepting it. A way to block a key (ID-4)".
 
 assumption:ASM-16 a ans:Assumption;
@@ -330,7 +330,7 @@ choice:authority a ans:LayerChoice;
     ans:ofLayer layer:authority;
     ans:position 3;
     ans:choiceDecides "What a stolen key allows, how a withdrawal is learned, and how much of the mandate, and so of the principal's limits, a receiver sees";
-    ans:profilesDiffer "`mandate-signed` rests on the principal's own key and shows the whole mandate; its version 0.2 can name a separate key for status. `mandate-credential` adds a status list, and can show less with a selective disclosure profile. `authorization-server` moves trust to the server".
+    ans:profilesDiffer "`mandate-signed` rests on the principal's own key and shows the whole mandate; its version 0.2 names the agent and not its key, and can name a separate key for status. `mandate-credential` adds a status list, and can show less with a selective disclosure profile. `authorization-server` moves trust to the server".
 
 choice:authenticity a ans:LayerChoice;
     rdfs:label "Authenticity";
@@ -585,7 +585,7 @@ threat:TH-4 a ans:Threat;
     ans:variesWith choice:identity, choice:trust, choice:domain-profile;
     ans:reliesOnClause c:CORE-IN-1, c:ID-2, c:ID-3, c:ID-4, c:TF-5;
     ans:printedOrder (c:CORE-IN-1 c:ID-2 c:ID-3 c:ID-4 c:TF-5);
-    ans:remains "A lapsed domain or a mis-issued certificate ([21 Trust roots](21-trust-roots.md), question 6). A person who accepts an impostor's key when a domain profile lets them decide (CORE-IN-19)";
+    ans:remains "A lapsed domain or a mis-issued certificate ([21 Trust roots](21-trust-roots.md), question 6). A person who accepts an impostor's key when a domain profile lets them decide (CORE-IN-19). Where a mandate names the agent by its identifier, taking over that identifier also gives the use of the mandate, if the identity profile then accepts a key of the person who took it over";
     ans:remainsSee c:CORE-IN-19;
     ans:listedAs <https://answerableagents.org/ns/threat-list/stride/spoofing>, <https://answerableagents.org/ns/threat-list/owasp-agentic-2026/ASI03>.
 
@@ -629,7 +629,7 @@ threat:TH-7 a ans:Threat;
     ans:variesWith choice:identity, choice:authority, choice:trust, choice:reliance, choice:domain-profile;
     ans:reliesOnClause c:CORE-S-1, c:CORE-S-2, c:AU-7a, c:RL-3;
     ans:printedOrder (c:CORE-S-1 c:CORE-S-2 c:AU-7a c:RL-3);
-    ans:remains "The time a profile lets an answer be reused. No worst case is set for keys resolved from the web ([21 Trust roots](21-trust-roots.md), question 7)".
+    ans:remains "The time a profile lets an answer be reused. Until a receiver learns that an agent's key has ended, an older answer lets that key go on using a mandate that names the agent. No worst case is set for keys resolved from the web ([21 Trust roots](21-trust-roots.md), question 7)".
 
 threat:TH-8 a ans:Threat;
     ans:id "TH-8";
@@ -1116,7 +1116,7 @@ threat:TH-38 a ans:Threat;
     ans:variesWith choice:identity, choice:authority, choice:deployment;
     ans:reliesOnClause c:AU-3, c:ID-4, c:CORE-S-1;
     ans:printedOrder (c:AU-3 c:ID-4 c:CORE-S-1);
-    ans:remains "The thief can do what receivers accept under the mandate, until the key is blocked or, at receivers that check status, the mandate is withdrawn. Limits that only the agent's own gate counts no longer hold";
+    ans:remains "A receiver can still accept a message signed with the stolen key while the key passes integrity and the mandate passes its checks, even after a withdrawal that the receiver has yet to verify. Once the receiver learns of the key's end, it excludes that key for messages first received at or after the end. If the thief can establish another accepted key for the old identifier, a receiver can still accept it under an otherwise valid mandate whose withdrawal it has yet to verify. Where the mandate names the agent and not its key, a mandate signed after the theft for the same identifier could be open to the thief too, so it names a new identifier. Limits that only the agent's own gate counts no longer hold";
     ans:listedAs <https://answerableagents.org/ns/threat-list/stride/spoofing>, <https://answerableagents.org/ns/threat-list/owasp-agentic-2026/ASI03>.
 
 threat:TH-39 a ans:Threat;
