@@ -1108,6 +1108,15 @@ const KEEPS_QUESTION: ReadonlySet<string> = new Set([
   "capacity",
 ]);
 
+/** Why the same message can never come in, whatever is looked up or answered later. */
+const DEPENDS_ON_THE_MESSAGE: ReadonlySet<string> = new Set([
+  "representation-missing",
+  "representation-invalid",
+  "representation-expired",
+  "evidence-invalid",
+  "unsupported-configuration",
+]);
+
 interface SenderAnswer {
   readonly requestId: string;
   readonly approval: OwnerApproval;
@@ -6708,9 +6717,14 @@ export class AgentRuntime {
   }
 
   private refusalRecorded(id: string): boolean {
+    // A row after the head was written by a save that failed, and is taken back.
+    const { seq } = this.ledger.head();
     return this.ledger
       .entries()
-      .some(({ record }) => record.type === "approval-refused" && record.id === id);
+      .some(
+        (entry) =>
+          entry.seq <= seq && entry.record.type === "approval-refused" && entry.record.id === id,
+      );
   }
 
   /**
@@ -11780,7 +11794,7 @@ export class AgentRuntime {
           this.recordUnusedAnswer(result.reason);
           for (const hold of closed) this.dropRootQuestion(hold, result.reason);
         });
-      if (retryable) this.canRetry = true;
+      if (retryable && !DEPENDS_ON_THE_MESSAGE.has(result.reason)) this.canRetry = true;
       return this.result("rejected", {
         reason: result.reason,
         detail: result.detail,
@@ -11998,8 +12012,8 @@ export class AgentRuntime {
     if (!result.ok)
       return refuse(
         result,
-        !!answer &&
-          ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason),
+        result.reason === "lookup-failed" ||
+          (!!answer && ["approval-denied", "stopped-by-principal"].includes(result.reason)),
       );
     const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
       (error) => {

@@ -2816,7 +2816,10 @@ describe("inbound trust roots", () => {
     expect(state.conversations).toEqual({});
     expect(state.domain["_purpose:" + f.message().conversation]).toBeUndefined();
     expect(state.recordMessages).toEqual({});
-    expect(Object.keys(state.seen)).toEqual([JSON.stringify([WEB.robin, f.message().id])]);
+    // Another try can find what this lookup could not.
+    expect(Object.keys(state.seen)).toEqual(
+      blocked ? [JSON.stringify([WEB.robin, f.message().id])] : [],
+    );
     expect(f.ledger.entries().some((e) => e.record.type === "message-in")).toBe(false);
     for (const events of [f.events(), f.ledger.entries().map((e) => e.record)]) {
       const checks = events.filter((e) => e.check);
