@@ -245,7 +245,7 @@ ans:namesKey a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names key"
     rdfs:domain ans:Document ;
     rdfs:range ans:Key .
 ans:namesAction a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Names action" ;
-    rdfs:comment "The exact action that an approval is for (CORE-E-7)." ;
+    rdfs:comment "The exact action that an approval is for (CORE-E-7). The approval holds a description of the action, and not the digest of the message that carries the approval. For an acceptance, the description has the digest of the terms." ;
     rdfs:subPropertyOf ans:refersTo ;
     rdfs:domain ans:Document ;
     rdfs:range ans:Step .
