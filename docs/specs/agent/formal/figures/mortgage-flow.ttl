@@ -41,7 +41,9 @@
 :lender-register a ans:Entity ; rdfs:label "NMLS" ; ans:role ans:Register .
 :bank-register a ans:Entity ; rdfs:label "FDIC" ; ans:role ans:Register .
 :lei-root a ans:Entity ; rdfs:label "GLEIF" ; ans:role ans:Register ; ans:qualifies :lei-issuer ;
-    ans:citesNumberIn :bank-register .
+    ans:citesNumberIn :bank-register ;
+    rdfs:comment "Copies of the LEI record of the bank name the register of the FDIC (RA000744) with number 628. Read on 30 December 2026 at the two addresses given. GLEIF's own record was not opened." ;
+    rdfs:seeAlso <https://lei.bloomberg.com/leis/view/7H6GLXDRUGQFU57RNE97>, <https://www.lei-lookup.com/record/7H6GLXDRUGQFU57RNE97/> .
 :lei-issuer a ans:Entity ; rdfs:label "Provenant" ; ans:role ans:Source ; ans:key :issuers-key .
 
 :sams-key a ans:Key ; rdfs:label "Sam's key" .
