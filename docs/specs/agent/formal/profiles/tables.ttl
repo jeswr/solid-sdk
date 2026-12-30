@@ -256,3 +256,13 @@ table:profiles-17 a ans:SpecTable; rdfs:label "Profiles of 17-usage-control";
         <https://answerableagents.org/ns/profile/usage-control/human-approval>
         <https://answerableagents.org/ns/profile/usage-control/solid-access-control>
     ).
+
+table:profiles-19 a ans:SpecTable; rdfs:label "Profiles of 19-accountability";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/accountability/0.6>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/accountability/local-ledger>
+        <https://answerableagents.org/ns/profile/accountability/pod-mirror>
+        <https://answerableagents.org/ns/profile/accountability/regulator-claim>
+        <https://answerableagents.org/ns/profile/accountability/vendor-fault>
+        <https://answerableagents.org/ns/profile/accountability/reputation-post>
+    ).
