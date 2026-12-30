@@ -41,7 +41,7 @@ import { CONFIG_ED25519, CONFIG_QUERY } from "../src/profile/configurations.js";
 import { PILOT_PROFILE } from "../src/profile/vocabulary.js";
 import { AgentRuntime, type OutboundMessage } from "../src/runtime/agent.js";
 import type { HandlerContext, OperationHandler } from "../src/runtime/operations.js";
-import { wireDigest } from "../src/runtime/transmission.js";
+import { respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger, type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
@@ -1448,6 +1448,20 @@ it("repeats an acceptance and its answer after they were sent, and no other mess
   expect(sent).toEqual([receipt.wire, receipt.wire]);
   // The final answer ends the repeats of the acceptance.
   expect(f.b.mayRepeatReply(change.id)).toBe(true);
+  expect(await f.b.revokeMandate()).toMatchObject({ revoked: true });
+  const write = vi.fn();
+  const reply = carriageBytes(change.wire).bytes;
+  expect(
+    await respondWithReplies(
+      {
+        transmit: (request, { idempotentResend: _resend, ...io }) => f.b.transmit(request, io),
+        mayRepeatReply: f.b.mayRepeatReply.bind(f.b),
+      },
+      [{ request: transmitRequest(change), reply, providerRef: "test" }],
+      write,
+    ),
+  ).toMatchObject([{ status: "duplicate" }]);
+  expect(write).toHaveBeenCalledExactlyOnceWith([reply]);
   await f.b.receive(receipt.wire);
   expect(f.b.mayRepeatReply(change.id)).toBe(false);
   expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "duplicate" });
