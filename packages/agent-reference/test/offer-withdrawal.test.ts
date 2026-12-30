@@ -1182,7 +1182,10 @@ it("keeps a step due when a lookup finds it absent and the principal has stopped
   b.close();
 });
 
-it("a binding can carry the provisional answer to a step that comes too early", async () => {
+it.each([
+  "test",
+  "direct-http/0.1",
+])("a binding can carry the provisional answer to a step that comes too early (%s)", async (binding) => {
   const f = await pair();
   const change = await f.change();
   const receipt = required((await f.a.receive(change.wire)).outbound[0]);
@@ -1194,13 +1197,14 @@ it("a binding can carry the provisional answer to a step that comes too early", 
   const step = required(early.outbound[0]);
   const answer = required((await f.b.receive(step.wire)).outbound[0]);
   expect(answer.kind).toBe("indeterminate");
+  const request = { ...transmitRequest(answer), binding };
   const rows = Object.keys(f.b["state"].transmissions).length;
   const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
-  expect(await f.b.transmit(transmitRequest(answer), { send })).toMatchObject({ status: "sent" });
+  expect(await f.b.transmit(request, { send })).toMatchObject({ status: "sent" });
   expect(send).toHaveBeenCalledTimes(1);
   // It leaves no saved delivery, and the step is still open to a later decision.
   expect(Object.keys(f.b["state"].transmissions)).toHaveLength(rows);
-  expect(await f.b.transmit(transmitRequest(answer), { send })).toMatchObject({
+  expect(await f.b.transmit(request, { send })).toMatchObject({
     status: "refused",
     reason: "unknown-message",
   });
@@ -1289,7 +1293,9 @@ it("repeats an acceptance and its answer after they were sent, and no other mess
   expect(await f.a.transmit(transmitRequest(again), io)).toMatchObject({ status: "sent" });
   expect(sent).toEqual([receipt.wire, receipt.wire]);
   // The final answer ends the repeats of the acceptance.
+  expect(f.b.mayRepeatReply(change.id)).toBe(true);
   await f.b.receive(receipt.wire);
+  expect(f.b.mayRepeatReply(change.id)).toBe(false);
   expect(await f.b.transmit(transmitRequest(change), io)).toMatchObject({ status: "duplicate" });
   f.a.close();
   f.b.close();
@@ -1522,6 +1528,64 @@ it("keeps a step due when a call for another binding comes while it is in flight
   expect(kept).toBeDefined();
   expect(send).toHaveBeenCalledTimes(1);
   expect(due()).toBeUndefined();
+  f.a.close();
+  f.b.close();
+});
+
+it("keeps a cut-off step due when a call for another binding comes first after a restart", async () => {
+  const f = await pair();
+  const cut = required((await f.step(f.conversation)).outbound[0]);
+  const send = vi.fn(async () => ({ outcome: "accepted" as const, providerRef: "ref" }));
+  const engine = f.b as unknown as { sendOutside(...args: unknown[]): Promise<unknown> };
+  vi.spyOn(engine, "sendOutside").mockImplementationOnce(async () => {
+    f.b.close();
+    return { status: "uncertain" };
+  });
+  await f.b.transmit(transmitRequest(cut), { send });
+  const b = await f.open(offeree);
+  expect(await b.transmit({ ...transmitRequest(cut), binding: "other" }, { send })).toMatchObject({
+    status: "refused",
+    reason: "wire-mismatch",
+  });
+  expect(listed(b)).toEqual([{ id: cut.id, state: "due" }]);
+  const io = { send, idempotentResend: true as const };
+  expect(await b.transmit(transmitRequest(cut), io)).toMatchObject({ status: "sent" });
+  expect(send).toHaveBeenCalledTimes(1);
+  f.a.close();
+  b.close();
+});
+
+it("keeps a step due when its send times out and the last check then refuses it", async () => {
+  const f = await pair();
+  const step = required((await f.step(f.conversation)).outbound[0]);
+  const engine = f.b as unknown as { options: { effectTimeoutMs?: number }; stopped: boolean };
+  engine.options = { ...engine.options, effectTimeoutMs: 20 };
+  const dispatch = vi.fn();
+  let prepared = () => {};
+  const ready = new Promise<void>((resolve) => {
+    prepared = resolve;
+  });
+  const send = async (_: OutboundMessage, lastCheck: () => void) => {
+    await ready;
+    lastCheck();
+    dispatch();
+    return { outcome: "accepted" as const, providerRef: "ref" };
+  };
+  expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({
+    status: "uncertain",
+  });
+  expect(listed(f.b)).toEqual([]);
+  const stopped = vi.spyOn(engine, "stopped", "get").mockReturnValue(true);
+  prepared();
+  await vi.waitFor(() =>
+    expect(f.b.transmissions()).toContainEqual(
+      expect.objectContaining({ messageId: step.id, status: "not-sent" }),
+    ),
+  );
+  stopped.mockRestore();
+  expect(dispatch).not.toHaveBeenCalled();
+  expect(listed(f.b)).toEqual([{ id: step.id, state: "due" }]);
+  expect(await f.b.transmit(transmitRequest(step), { send })).toMatchObject({ status: "sent" });
   f.a.close();
   f.b.close();
 });

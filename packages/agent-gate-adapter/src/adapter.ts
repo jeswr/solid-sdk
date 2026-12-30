@@ -282,6 +282,10 @@ class ApprovalNotices {
   }
 }
 
+/** A refused reply answers nothing. One that waits for a person here has arrived. */
+const hasArrived = ({ admitted, disposition }: StepResult) =>
+  admitted === true || disposition === "pending-approval";
+
 export class Adapter {
   readonly ready: Promise<void>;
   private queue: Promise<unknown> = Promise.resolve();
@@ -857,13 +861,16 @@ export class Adapter {
           continue;
         }
         const answered = new Set<string>();
+        let arrived = replies.length === 0;
         for (const reply of replies) {
           const step = await this.accept(reply);
           queue.push(...step.outbound);
+          arrived ||= hasArrived(step);
           const parent = this.answers(step);
           if (parent) answered.add(parent);
         }
-        if (!this.owed(message.id)) this.closeExchange(message.id, opened);
+        if (!arrived) delivery = "unresolved";
+        else if (!this.owed(message.id)) this.closeExchange(message.id, opened);
         // An exchange that was open before ends with the answer to its own message, whichever
         // message that answer came back for.
         for (const parent of answered) this.closeAnswered(parent);
@@ -877,10 +884,9 @@ export class Adapter {
   }
 
   /** The message of a proposal that this admitted message answers. */
-  private answers({ messageId, admitted, disposition }: StepResult): string | undefined {
-    // A refused reply answers nothing. One that waits for a person here has arrived.
-    if (admitted !== true && disposition !== "pending-approval") return;
-    if (!messageId || this.owners.size === 0) return;
+  private answers(step: StepResult): string | undefined {
+    const { messageId } = step;
+    if (!hasArrived(step) || !messageId || this.owners.size === 0) return;
     const parent = this.options.runtime.answeredMessage(messageId);
     return parent !== undefined && this.owners.has(parent) ? parent : undefined;
   }
@@ -1804,17 +1810,17 @@ export class Adapter {
     // Read before anything is sent, so that nothing a reply leads to is counted.
     const questions = runtime.pendingApprovals().filter((next) => !before.has(next.actionDigest));
     const waits = waitsForAgreement(result);
+    const released = waits || evidence.kind === "released";
     // When the approval let nothing through, a message that comes up now is another caller's.
-    const made =
-      waits || evidence.kind === "released"
-        ? [
-            ...(waits ? [result.messageId] : []),
-            ...this.keptMessages().filter((message) => !keptBefore.has(message)),
-            ...questions.flatMap(({ message }) => (message ? [message] : [])),
-            ...(evidence.kind === "released" ? result.outbound.map(({ id }) => id) : []),
-          ]
-        : [];
-    const unnamed = questions.some(({ message }) => !message);
+    const made = released
+      ? [
+          ...(waits ? [result.messageId] : []),
+          ...this.keptMessages().filter((message) => !keptBefore.has(message)),
+          ...questions.flatMap(({ message }) => (message ? [message] : [])),
+          ...(evidence.kind === "released" ? result.outbound.map(({ id }) => id) : []),
+        ]
+      : [];
+    const unnamed = released && questions.some(({ message }) => !message);
     const settle = (handoff: Handoff) => {
       const held = this.held(before, result);
       for (const id of ids) {

@@ -1027,6 +1027,60 @@ test("a refused reply does not complete the step that it names", async () => {
   expect(open()).toEqual([]);
 });
 
+test.each([
+  "0.1",
+  "0.2",
+])("a reply that is refused on its way back leaves the delivery unresolved (version %s)", async (version) => {
+  const f = await fixture({ version });
+  f.pin({
+    custom: (runtime) =>
+      version === "0.2"
+        ? request(runtime, f.first.conversation)
+        : runtime.startNegotiation({
+            peer: supplier,
+            operation,
+            terms: quote,
+            models: [],
+            discover: false,
+            configuration: CONFIG_TRANSPORT_A2A,
+          }),
+  });
+  vi.spyOn(f.runtime, "receive").mockResolvedValueOnce({
+    decisions: [],
+    disposition: "rejected",
+    messageId: "urn:uuid:refused-reply",
+    reason: "not-authorised",
+    outbound: [],
+  });
+  expect(await f.adapter.propose("custom", {})).toMatchObject({
+    outcome: "go",
+    receipt: { delivery: "unresolved" },
+  });
+});
+
+test("another caller's question that names no message does not make an approval unknown", async () => {
+  const f = await fixture({ ask: true });
+  const asked = await f.adapter.propose("step", { conversation: f.first.conversation });
+  if (asked.outcome !== "ask-principal") throw new Error(JSON.stringify(asked));
+  const file = join(f.directory, "proposals", asked.id);
+  const { members: _, ...unnamed } = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, JSON.stringify(unnamed));
+  await f.answer(asked.requestId);
+  let submitted = false;
+  const [hold] = f.runtime.pendingApprovals();
+  const { message: _message, ...question } = required(hold);
+  vi.spyOn(f.runtime, "pendingApprovals").mockImplementation(() => [
+    submitted ? { ...question, actionDigest: digestOf("another caller") } : question,
+  ]);
+  vi.spyOn(f.runtime, "submitApproval").mockImplementation(async () => {
+    submitted = true;
+    const adapter = f.adapter as unknown as { evidence(): unknown };
+    vi.spyOn(adapter, "evidence").mockReturnValue({ kind: "unreleased" });
+    return { decisions: [], disposition: "rejected", reason: "not-authorised", outbound: [] };
+  });
+  expect(await f.adapter.status(asked.id)).toMatchObject({ outcome: "stop" });
+});
+
 test("a proposal with an acceptance is completed only with the final answer", async () => {
   const f = await fixture();
   const change = await f.offer({ ...quote, replaces: [f.digest] });

@@ -16718,10 +16718,7 @@ export class AgentRuntime {
         : undefined;
     if (provisional && response) provisionalReplies.delete(response);
     // Only the response that a direct HTTP answer belongs to carries it.
-    const unrecorded =
-      response || req.binding === "direct-http/0.1"
-        ? undefined
-        : this.provisionalAnswers.get(req.messageId);
+    const unrecorded = response ? undefined : this.provisionalAnswers.get(req.messageId);
     if (unrecorded) return this.transmitUnrecorded(unrecorded, req, io);
     let step = await this.exclusive(async () => {
       const s = await this.transmitStart(req, io, provisional);
@@ -17042,8 +17039,11 @@ export class AgentRuntime {
       return { status: "waiting", reason, detail };
     }
     // A stop ends with a resume, and a failed lookup can pass. A call for another binding says
-    // nothing about the request that is in flight. Any other refusal is final.
-    const other = reason === "wire-mismatch" && this.inFlight.has(req.messageId);
+    // nothing about a request that has started. Any other refusal is final.
+    const other =
+      reason === "wire-mismatch" &&
+      (this.inFlight.has(req.messageId) ||
+        this.state.transmissions[req.messageId]?.status === "attempting");
     if (reason !== "stopped-by-principal" && reason !== "lookup-failed" && !other)
       delete this.state.domain[due];
     this.record({
@@ -17316,6 +17316,7 @@ export class AgentRuntime {
     status?: ReturnType<MandateStatusGate["beginSending"]>,
     provisional?: ProvisionalReply,
   ): Promise<TransmitResult> {
+    const due = this.state.domain[`_agreementDue:${req.messageId}`];
     const entry = provisional?.entry ?? this.state.outbox[req.messageId];
     const message = entry && this.outboundFromEntry(entry).message;
     const namedRequest = entry?.namedApproval;
@@ -17354,12 +17355,7 @@ export class AgentRuntime {
         sendRefusal = ["unknown-message", "The provisional transmission is no longer available."];
       else if (!entry || (!provisional && this.state.outbox[req.messageId] !== entry) || !message)
         sendRefusal = ["unknown-message", "The outbox entry is no longer available."];
-      const answered =
-        !sendRefusal &&
-        resend &&
-        message?.kind === "accept" &&
-        this.commitmentsVersion02(message.configuration) &&
-        !this.repeatedCommitment(message);
+      const answered = !sendRefusal && resend && !!message && this.answeredAcceptance(message);
       // The final answer came in meanwhile, so the acceptance does not go again.
       if (answered) sendRefusal = ["no-agreement", "the acceptance no longer waits for its answer"];
       const release =
@@ -17389,6 +17385,7 @@ export class AgentRuntime {
         req,
         { number: attempt, resend },
         reason === "stopped-by-principal" ? "Stopped before calling the provider." : detail,
+        due,
       );
       if (checked.answered) {
         delete this.state.domain[`_agreementDue:${req.messageId}`];
@@ -17571,6 +17568,8 @@ export class AgentRuntime {
     req: TransmitRequest,
     attempt: { number: number; resend: boolean },
     detail: string,
+    /** The due mark when the attempt began. A timeout has removed it since. */
+    began?: RuntimeState["domain"][string],
   ): void {
     const prior = this.state.transmissions[req.messageId];
     if (
@@ -17580,7 +17579,7 @@ export class AgentRuntime {
     )
       return;
     this.inFlight.delete(req.messageId);
-    const due = this.state.domain[`_agreementDue:${req.messageId}`];
+    const due = this.state.domain[`_agreementDue:${req.messageId}`] ?? began;
     this.noteTransmission(req, attempt.resend ? "uncertain" : "not-sent", { detail });
     // This attempt sent nothing. The reason for the refusal decides whether the message stays due.
     if (due) this.state.domain[`_agreementDue:${req.messageId}`] = due;
@@ -17750,6 +17749,7 @@ export class AgentRuntime {
     if (!entry) return false;
     const { message } = this.outboundFromEntry(entry);
     return (
+      !this.answeredAcceptance(message) &&
       (instantBefore(this.now(), messageDeadline(message)) || this.repeatedCommitment(message)) &&
       !this.messageAgreementRefusal(message) &&
       this.disclosureHold(messageId).holds
@@ -22390,6 +22390,15 @@ export class AgentRuntime {
           ? "expired"
           : "no-agreement";
     return { reason, detail: `Agreement ${name} is ${status ?? "unknown"}.` } as const;
+  }
+
+  /** Whether an acceptance under version 0.2 no longer waits for its final answer. */
+  private answeredAcceptance(message: AnyMessage) {
+    return (
+      message.kind === "accept" &&
+      this.commitmentsVersion02(message.configuration) &&
+      !this.repeatedCommitment(message)
+    );
   }
 
   private repeatedCommitment(message: AnyMessage) {

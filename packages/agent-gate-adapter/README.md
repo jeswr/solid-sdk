@@ -301,13 +301,15 @@ engine no longer lists them.
 One case is not covered: when the process stops after an offer is saved and before it is sent,
 the offer is not sent after the restart. No agreement depends on it yet, so make it again.
 
-In a few rare cases the status says less than it could, and never that something is done when it is
-not. A proposal with several messages can stay `unresolved` after a restart, or when an approval
+In a few rare cases the status is less exact than it could be. A proposal with several messages can stay `unresolved` after a restart, or when an approval
 leads to a second question that names no message. A message that another caller of the same
 runtime parks while an approval is submitted can be counted to that approval's proposal. An
 exchange stays `unresolved` when the process stops between the answer and its note here, when a
 final refusal names the acceptance only in its body, or when it comes just before a repeat. An
-HTTP error status ends a batch like a network failure.
+HTTP error status ends a batch like a network failure. A step whose send is cut off by a stop of
+the principal and then by a restart can stay `unresolved` without another try. When an agreement
+ends by its own terms while its acceptance is being sent, `completed` means that the peer
+answered, and not that the final answer is there.
 
 If a message cannot be sent yet, for example because a status lookup failed, the adapter
 tries again when it checks for answers. Each message has its own pause, which grows from 30
