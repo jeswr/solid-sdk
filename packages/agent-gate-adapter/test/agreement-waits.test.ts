@@ -1081,21 +1081,25 @@ test.each([
   expect(await receive.mock.results[0]?.value).toMatchObject({ reason: "no-structured-content" });
 });
 
-test("an error in place of a result leaves the delivery unresolved under version 0.1 too", async () => {
+const internalError = { code: -32603, message: "Internal error" };
+test.each([
+  ["an error in place of a result", { error: internalError }, "unresolved"],
+  ["an error beside a result", { error: internalError, result: {} }, "unresolved"],
+  ["a null error beside a result", { error: null, result: {} }, "completed"],
+])("under version 0.1, %s gives the right delivery", async (_name, answer, delivery) => {
   const f = await fixture({ version: "0.1" });
   const { options } = f.adapter as unknown as Internals;
   options.carry = peerCarriage(
     { kind: "a2a", actor: supplier.actor, endpoint },
     async (_url, frame) => {
       const { id } = JSON.parse(Buffer.from(frame.body).toString());
-      const error = { code: -32603, message: "Internal error" };
-      return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, error }) };
+      return { ...frame, body: envelopeBytes({ jsonrpc: "2.0", id, ...answer }) };
     },
   );
   f.pin({ custom: (runtime) => ordinary(runtime, "0.1", f.first.conversation) });
   expect(await f.adapter.propose("custom", {})).toMatchObject({
     outcome: "go",
-    receipt: { delivery: "unresolved" },
+    receipt: { delivery },
   });
   // The engine's record is as before.
   expect(f.runtime.transmissions().at(-1)).toMatchObject({ status: "sent" });

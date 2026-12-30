@@ -309,6 +309,7 @@ process stops between the answer and its note here, when a final refusal names t
 only in its body, or when it comes just before a repeat. An HTTP error status ends a batch like
 a network failure. An answer that another caller of the runtime took in first can leave the
 delivery `unresolved`, and so can an answer that comes after a refused one under version 0.1.
+A proposal can also stay `unresolved` when its signed reply only comes in a later exchange.
 When an agreement ends by its own terms while its acceptance is being sent, `completed` means
 that the peer answered, and not that the final answer is there.
 
