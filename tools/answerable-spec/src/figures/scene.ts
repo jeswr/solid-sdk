@@ -450,5 +450,3 @@ export function layoutScene(
     problems,
   };
 }
-
-export const describePoint = ({ x, y }: Point) => `${n(x)} ${n(y)}`;

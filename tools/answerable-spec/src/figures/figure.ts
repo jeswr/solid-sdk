@@ -247,7 +247,10 @@ function messageScene(
         name: part.label.replace(" and proof", "").replace(" and quality", ""),
         text: one.parts.get(id) ?? "",
       })),
-      signature: { id: signatureId(one.of), text: `Signed by ${sender?.label ?? "nobody"}` },
+      signature: {
+        id: signatureId(one.of),
+        text: `Signed by ${(sender?.label ?? "nobody").replace(/^The /, "the ")}`,
+      },
     };
   }
 
@@ -269,7 +272,10 @@ function messageScene(
     const sentence = `${words.get(fact.from)} ${fact.verb} ${words.get(fact.to)}`;
     const same = (one: { property: string; from: string; to: string }) =>
       one.property === fact.property && one.from === fact.from && one.to === fact.to;
-    const left = figure.leavesOut.filter(same);
+    // One omission can name a whole message. It then covers each part that the document goes into.
+    const left = figure.leavesOut.filter((one) =>
+      same({ ...one, to: fact.to.startsWith(`${one.to} `) ? fact.to : one.to }),
+    );
     for (const one of left) usedOmissions.add(one);
     // A key that is not shown signs as the party that holds it.
     const holder = (id: string) =>

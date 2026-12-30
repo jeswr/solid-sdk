@@ -114,6 +114,8 @@ export interface Step extends Named {
   readonly signingKey?: string;
   readonly parts: readonly Part[];
   readonly forAction?: string;
+  /** Who would carry out that action, also when it is described and is no step of the flow. */
+  readonly actionBy?: string;
   readonly approved: boolean;
   readonly produces: readonly string[];
   readonly presents: readonly string[];
@@ -225,6 +227,7 @@ function readStep(step: Thing): Step {
     Action: ["agent", ""],
   };
   const [from, to] = type ? ends[type] : ["", ""];
+  const [action] = step.things("forAction");
   return {
     id: step.value,
     label: step.label,
@@ -235,7 +238,8 @@ function readStep(step: Thing): Step {
     ...optional("inReplyTo", step.id("inReplyTo")),
     ...optional("names", step.id("names")),
     ...optional("signingKey", step.id("signingKey")),
-    ...optional("forAction", step.id("forAction")),
+    ...optional("forAction", action?.value),
+    ...optional("actionBy", action?.id("sender") ?? action?.id("agent")),
     ...optional("completes", step.id("completes")),
     parts: step.things("part").map((part) => ({
       part: part.id("messagePart") ?? "",

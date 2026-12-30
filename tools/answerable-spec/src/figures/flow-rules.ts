@@ -135,9 +135,11 @@ export function flowFaults(flow: Flow, rules: Rules): Fault[] {
     for (const id of step.about)
       if (!known(id)) fault(`${about} is about ${localName(id)}, which is not in the flow`);
     relies(step, step.reliesOn);
-    if (step.forAction && !steps.has(step.forAction))
+    // An action that is asked about may never happen, as when an offer is withdrawn.
+    const asks = step.type === "Approval" ? step.to : step.from;
+    if (step.forAction && !steps.has(step.forAction) && step.actionBy !== asks)
       fault(`${about} is about an action that is not in the flow`, "CORE-E-7");
-    else if (step.forAction && (steps.get(step.forAction)?.index ?? 0) <= step.index)
+    else if (step.forAction && (steps.get(step.forAction)?.index ?? Infinity) <= step.index)
       fault(`${about} comes after the action that it is about`, "CORE-E-7");
     if (step.type === "Approval") {
       const asked = flow.steps

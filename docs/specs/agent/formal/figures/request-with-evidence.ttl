@@ -1,0 +1,39 @@
+# AUTHORED-BY Claude Opus 5.6
+# A request that brings its evidence, on the flow that a trace recorded.
+@prefix ans: <https://answerableagents.org/ns#> .
+@prefix c: <https://answerableagents.org/ns/clause/> .
+@prefix part: <https://answerableagents.org/ns/message-part/> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix f: <https://answerableagents.org/ns/flow/request-with-evidence/> .
+
+<https://answerableagents.org/ns/figure/request-with-evidence> a ans:Figure ;
+    rdfs:label "A request brings its evidence" ;
+    ans:caption "A person claims a benefit. Their agent sends the claim with a statement from each source that the office needs. The office can check each statement against the key of whoever signed it." ;
+    ans:drawsFlow <https://answerableagents.org/ns/flow/request-with-evidence> ; ans:drawsMessage f:claim ;
+    ans:demonstrates c:CORE-M-5, c:CORE-M-6, c:CORE-E-9 ;
+    ans:height 560 ;
+    ans:depicts (
+        [ a ans:Depiction ; ans:depictionOf f:claimant ; ans:atX 110 ; ans:atY 40 ; ans:icon "user-round" ; ans:color "blue" ]
+        [ a ans:Depiction ; ans:depictionOf f:mandate ; ans:atX 110 ; ans:atY 190 ; ans:boxWidth 184 ; rdfs:label "Mandate" ; ans:words "Claim this benefit, and\nsend these statements\nfor it." ]
+        [ a ans:Depiction ; ans:depictionOf f:claimants-agent ; ans:atX 110 ; ans:atY 350 ; ans:color "purple" ]
+        [ a ans:Depiction ; ans:depictionOf f:claim ; ans:atX 380 ; ans:atY 250 ; ans:boxWidth 268 ; rdfs:label "Benefit claim" ;
+            ans:partText [ ans:messagePart part:header ; ans:words "From the claimant's agent" ],
+                [ ans:messagePart part:authority ; ans:words "The claimant's mandate" ],
+                [ ans:messagePart part:content ; ans:words "Claim this benefit" ],
+                [ ans:messagePart part:evidence ; ans:words "Three signed statements" ],
+                [ ans:messagePart part:terms ; ans:words "For this claim only" ],
+                [ ans:messagePart part:provenance ; ans:words "Who said what, and when" ] ]
+        [ a ans:Depiction ; ans:depictionOf f:offices-agent ; ans:atX 380 ; ans:atY 490 ; ans:color "teal" ]
+        [ a ans:Depiction ; ans:depictionOf f:income ; ans:atX 610 ; ans:atY 90 ; ans:boxWidth 136 ; rdfs:label "Income" ; ans:words "What the\nclaimant earns" ]
+        [ a ans:Depiction ; ans:depictionOf f:rent ; ans:atX 610 ; ans:atY 250 ; ans:boxWidth 136 ; rdfs:label "Rent" ; ans:words "What the\nhome costs" ]
+        [ a ans:Depiction ; ans:depictionOf f:household ; ans:atX 610 ; ans:atY 410 ; ans:boxWidth 136 ; rdfs:label "Household" ; ans:words "Who lives in\nthe home" ]
+        [ a ans:Depiction ; ans:depictionOf f:employer ; ans:atX 745 ; ans:atY 76 ; ans:icon "building-2" ; ans:color "orange" ; rdfs:label "Employer" ]
+        [ a ans:Depiction ; ans:depictionOf f:landlord ; ans:atX 745 ; ans:atY 236 ; ans:icon "key-round" ; ans:color "green" ; rdfs:label "Landlord" ]
+        [ a ans:Depiction ; ans:depictionOf f:household-register ; ans:atX 745 ; ans:atY 396 ; ans:icon "library-big" ; ans:color "magenta" ; rdfs:label "Register" ]
+    ) ;
+    ans:leavesOut [ a ans:Omission ; ans:ofFact ans:refersTo ; ans:arrowFrom f:income ; ans:arrowTo f:claimant ],
+        [ a ans:Omission ; ans:ofFact ans:drawnFrom ; ans:arrowFrom f:income ; ans:arrowTo f:claim ],
+        [ a ans:Omission ; ans:ofFact ans:refersTo ; ans:arrowFrom f:rent ; ans:arrowTo f:claimant ],
+        [ a ans:Omission ; ans:ofFact ans:drawnFrom ; ans:arrowFrom f:rent ; ans:arrowTo f:claim ],
+        [ a ans:Omission ; ans:ofFact ans:refersTo ; ans:arrowFrom f:household ; ans:arrowTo f:claimant ],
+        [ a ans:Omission ; ans:ofFact ans:drawnFrom ; ans:arrowFrom f:household ; ans:arrowTo f:claim ] .

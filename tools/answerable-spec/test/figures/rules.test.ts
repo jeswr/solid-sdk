@@ -30,6 +30,31 @@ async function faultsWith(path: string, before: string, now: string) {
 const part_ = (name: string, rest = "") =>
   `[ a ans:StepPart ; ans:messagePart part:${name}${rest} ]`;
 
+describe("the order of a flow", () => {
+  it("refuses a figure whose steps could not happen in this order", async () => {
+    const findings = await faultsWith(
+      `${FORMAL}/flows/asking-for-more.ttl`,
+      "( :request :challenge ",
+      "( :challenge :request ",
+    );
+    const said = findings.filter(({ where }) => where.endsWith("/figure/asking-for-more"));
+    expect(said.map(({ what }) => what).join("\n")).toContain(
+      'cannot have sent this challenge in state "open"',
+    );
+  });
+
+  it("allows a question about an action that never happens, only from who would do it", async () => {
+    const findings = await faultsWith(
+      `${FORMAL}/flows/withdrawal.ttl`,
+      'rdfs:label "I accept these terms" ;\n    ans:sender :sams-agent',
+      'rdfs:label "I accept these terms" ;\n    ans:sender :lenders-agent',
+    );
+    expect(findings.map(({ what }) => what).join("\n")).toContain(
+      "is about an action that is not in the flow",
+    );
+  });
+});
+
 describe("a flow is refused", () => {
   it.each<[string, string, string, string, string]>([
     [
@@ -37,14 +62,14 @@ describe("a flow is refused", () => {
       `        ${part_("terms", " ; ans:drawnFrom :mandate")},\n`,
       "",
       'lacks the part "Terms"',
-      "invoke",
+      "propose",
     ],
     [
       "when a part does not belong to the kind",
       `${part_("content")},\n        ${part_("evidence", " ; ans:carries :balance")}`,
       `${part_("content")},\n        ${part_("carriage")}, ${part_("evidence", " ; ans:carries :balance")}`,
       'has the part "Carriage"',
-      "invoke",
+      "propose",
     ],
     [
       "when a document travels in the wrong part",
@@ -55,8 +80,8 @@ describe("a flow is refused", () => {
     ],
     [
       "when a message is signed with a key of someone else",
-      "ans:kind kind:invoke ;\n    ans:signingKey :agents-key",
-      "ans:kind kind:invoke ;\n    ans:signingKey :lenders-key",
+      "ans:kind kind:propose ;\n    ans:signingKey :agents-key",
+      "ans:kind kind:propose ;\n    ans:signingKey :lenders-key",
       "is signed with a key that is not one of Sam's agent",
       "CORE-M-1",
     ],
@@ -174,22 +199,22 @@ describe("a flow is refused", () => {
     ],
     [
       "when the kind of a message is unknown",
-      "ans:kind kind:invoke",
+      "ans:recipient :lenders-agent ; ans:kind kind:propose",
       "ans:kind kind:shout",
       "has no known kind of message",
       "CORE-M-7",
     ],
     [
       "when a message has no recipient in the flow",
-      "ans:recipient :lenders-agent ; ans:kind kind:invoke",
-      "ans:recipient :nobody ; ans:kind kind:invoke",
+      "ans:recipient :lenders-agent ; ans:kind kind:propose",
+      "ans:recipient :nobody ; ans:kind kind:propose",
       "is addressed to someone who is not in the flow",
       "CORE-M-2",
     ],
     [
       "when a message goes to its own sender",
-      "ans:recipient :lenders-agent ; ans:kind kind:invoke",
-      "ans:recipient :sams-agent ; ans:kind kind:invoke",
+      "ans:recipient :lenders-agent ; ans:kind kind:propose",
+      "ans:recipient :sams-agent ; ans:kind kind:propose",
       "is sent to its own sender",
       "CORE-M-2",
     ],

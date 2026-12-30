@@ -80,7 +80,7 @@
 :look-up-lender a ans:LookupStep ; rdfs:label "looks up the lender" ;
     ans:asker :sams-agent ; ans:register :lender-register ; ans:about :lender .
 :apply a ans:MessageStep ; rdfs:label "Mortgage application" ;
-    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:invoke ;
+    ans:sender :sams-agent ; ans:recipient :lenders-agent ; ans:kind kind:propose ;
     ans:signingKey :agents-key ;
     ans:part [ a ans:StepPart ; ans:messagePart part:header ],
         [ a ans:StepPart ; ans:messagePart part:authority ; ans:carries :mandate ],
@@ -94,7 +94,7 @@
     ans:asker :lenders-agent ; ans:register :lei-root ; ans:about :bank ; ans:produces :credential .
 :offer a ans:MessageStep ; rdfs:label "Mortgage offer" ;
     ans:sender :lenders-agent ; ans:recipient :sams-agent ; ans:kind kind:propose ;
-    ans:signingKey :lenders-key ;
+    ans:inReplyTo :apply ; ans:names :apply ; ans:signingKey :lenders-key ;
     ans:part [ a ans:StepPart ; ans:messagePart part:header ],
         [ a ans:StepPart ; ans:messagePart part:authority ; ans:carries :lenders-mandate ],
         [ a ans:StepPart ; ans:messagePart part:content ; ans:carries :offered ],
