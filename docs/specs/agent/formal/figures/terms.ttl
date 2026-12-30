@@ -25,17 +25,17 @@ ans:Vocabulary a owl:Class ; vs:term_status "unstable" ; rdfs:label "Vocabulary"
     rdfs:comment "A published ontology whose words a message uses." .
 ans:Agreement a owl:Class ; vs:term_status "unstable" ; rdfs:label "Agreement" ;
     rdfs:comment "What an accepted offer makes. It binds both parties (CM-6)." .
-ans:Proposal a owl:Class ; vs:term_status "unstable" ; rdfs:label "Proposal" ;
-    rdfs:comment "A change to a published rule that waits for a decision." .
+ans:LaterRule a owl:Class ; vs:term_status "unstable" ; rdfs:label "Later rule" ;
+    rdfs:comment "An accepted rule of a later version of a profile, which the registry does not describe yet." .
 
 ans:invented a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Invented" ;
     rdfs:comment "Said of a flow whose scenario is made up: a sentence for the caption." ;
     rdfs:domain ans:Flow ;
     rdfs:range xsd:string .
-ans:assumesProposal a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Assumes proposal" ;
-    rdfs:comment "A proposal that the flow follows in place of the published rule." ;
+ans:followsLaterRule a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Follows later rule" ;
+    rdfs:comment "A rule of a later version that the flow follows in place of the registered one." ;
     rdfs:domain ans:Flow ;
-    rdfs:range ans:Proposal .
+    rdfs:range ans:LaterRule .
 ans:usesWordsOf a rdf:Property ; vs:term_status "unstable" ; rdfs:label "Uses words of" ;
     rdfs:comment "A vocabulary that the messages of the flow use." ;
     rdfs:domain ans:Flow ;
@@ -185,6 +185,6 @@ ans:Credential a ans:DocumentType ; rdfs:label "Credential" ;
     ans:signedByRole ans:Source ; ans:mayTravelIn part:evidence ;
     ans:statedBy c:TF-4, c:TF-5 .
 
-<https://answerableagents.org/ns/proposal/mandate-names-agent> a ans:Proposal ;
+<https://answerableagents.org/ns/later-rule/mandate-names-agent> a ans:LaterRule ;
     rdfs:label "The mandate names the agent by its identifier" ;
-    rdfs:comment "Proposed on 30 December 2026 and not published. The published rule (AU-3, mandate-signed) binds the mandate to the thumbprint of the agent's key." .
+    rdfs:comment "The rule of version 0.2 of mandate-signed and mandate-credential (AU-3). The maintainer accepted it on 30 December 2026, and the registry does not describe it yet. Version 0.1 binds the mandate to the thumbprint of the agent's key." .

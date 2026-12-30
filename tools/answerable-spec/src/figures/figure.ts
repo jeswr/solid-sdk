@@ -402,8 +402,8 @@ function captionOf(figure: Figure, flow: Flow, picture: Picture): string {
     picture.optional &&
       "The dashed arrows show a second possible issuer of the mandate: an identity provider checks the person and issues it with its own key, on their instruction (profile mandate-credential).",
     figure.unsettled.length && "A dotted arrow asks what the specifications do not settle yet.",
-    flow.proposals.includes(MANDATE_NAMES_AGENT) &&
-      "That the mandate names the agent by its identifier is proposed. The published rule names its key.",
+    flow.laterRules.includes(MANDATE_NAMES_AGENT) &&
+      "The mandate names the agent by its identifier, as in version 0.2 of the profile, which is accepted and not yet in the registry. Version 0.1 names its key.",
     flow.invented && `The scenario is invented. ${flow.invented}`,
   ]
     .filter(Boolean)

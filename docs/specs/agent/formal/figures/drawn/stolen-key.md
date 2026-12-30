@@ -3,19 +3,19 @@
 
 ![When somebody else has a key](stolen-key.svg)
 
-**Caption.** A key gets into the wrong hands, and the principal withdraws the mandate. Under the published rule a new mandate names the new key, so the thief cannot use it. Under the proposed rule a new mandate for the old identifier lets the thief in again, at a receiver that may still use an older answer about the keys. So the new mandate names a new identifier for the agent. The last case shows another cost of the proposed rule: whoever can change what the receiver is told about the keys of the agent can use its mandate. The proposed rule waits for a decision and is not published. Magenta marks a message that is accepted and does not come from the agent.
+**Caption.** A key gets into the wrong hands, and the principal withdraws the mandate. Under version 0.1 a new mandate names the new key, so the thief cannot use it. Under version 0.2 a new mandate for the old identifier lets the thief in again, at a receiver that may still use an older answer about the keys. So the new mandate names a new identifier for the agent. The last case shows another cost of version 0.2: whoever can change what the receiver is told about the keys of the agent can use its mandate. Version 0.2 of the rule was accepted on 30 December 2026, and the registry does not describe it yet. Magenta marks a message that is accepted and does not come from the agent.
 
 **Clauses.** AU-3, ID-2, ID-4, ID-5
 
 ## The figure in words
 
-- Stolen: A thief uses the agent's key, and nobody has noticed. It is signed with the old key. Published rule: accepted. Proposed rule: accepted.
-- Stolen, mandate withdrawn: The same, after the principal withdrew the mandate. It is signed with the old key. Published rule: refused with mandate-withdrawn. Proposed rule: refused with mandate-withdrawn.
+- Stolen: A thief uses the agent's key, and nobody has noticed. It is signed with the old key. Version 0.1: accepted. Version 0.2: accepted.
+- Stolen, mandate withdrawn: The same, after the principal withdrew the mandate. It is signed with the old key. Version 0.1: refused with mandate-withdrawn. Version 0.2: refused with mandate-withdrawn.
 - The agent gets a new key and identifier: 1 June, 12:20.
-- Stolen, new mandate for the old name: The first mandate was withdrawn, and a second one names the same identifier. The thief shows it to a receiver that may still use an answer from before. It is signed with the old key. Published rule: refused with representation-invalid. Proposed rule: accepted.
-- Stolen, new mandate for a new name: The second mandate names a new identifier. The thief shows it to the same receiver, under the old identifier. It is signed with the old key. Published rule: refused with representation-invalid. Proposed rule: refused with representation-invalid.
-- After a theft, the agent goes on: The agent sends a message under its new identifier, with the mandate that names it. It is signed with the new key. Published rule: accepted. Proposed rule: accepted.
-- A wrong key: An intruder shows a copy, and the identity source told the receiver that the intruder's key is the agent's. It is signed with the other key. Published rule: refused with representation-invalid. Proposed rule: accepted.
+- Stolen, new mandate for the old name: The first mandate was withdrawn, and a second one names the same identifier. The thief shows it to a receiver that may still use an answer from before. It is signed with the old key. Version 0.1: refused with representation-invalid. Version 0.2: accepted.
+- Stolen, new mandate for a new name: The second mandate names a new identifier. The thief shows it to the same receiver, under the old identifier. It is signed with the old key. Version 0.1: refused with representation-invalid. Version 0.2: refused with representation-invalid.
+- After a theft, the agent goes on: The agent sends a message under its new identifier, with the mandate that names it. It is signed with the new key. Version 0.1: accepted. Version 0.2: accepted.
+- A wrong key: An intruder shows a copy, and the identity source told the receiver that the intruder's key is the agent's. It is signed with the other key. Version 0.1: refused with representation-invalid. Version 0.2: accepted.
 
 ## What the figure leaves out
 
