@@ -141,15 +141,18 @@ export class WorkbookCollaboration {
   private instanceId: string | undefined;
   private openedSheets = new Set<string>();
   private recordedSheets = new Set<string>();
+  private recoveredTabs: Set<string> | undefined;
   private readonly addedHere = new Set<string>();
 
   /** Older checkpoints used the axes as their only record of removed tabs. */
   savedLayout(snapshot: Snapshot) {
     if (snapshot.id !== this.instanceId) return;
+    this.layout = snapshot;
+    this.openedSheets = new Set((snapshot as unknown as IWorkbookData).sheetOrder);
     const saved = snapshot.collaboration as { layoutSheets?: unknown; sheets?: object } | undefined;
     const tabs = saved?.layoutSheets;
     this.recordedSheets = new Set([
-      ...(snapshot as unknown as IWorkbookData).sheetOrder,
+      ...this.openedSheets,
       ...(Array.isArray(tabs) ? tabs : []),
       ...(tabs === undefined ? Object.keys(saved?.sheets ?? {}) : []),
     ]);
@@ -187,6 +190,7 @@ export class WorkbookCollaboration {
   /** The part of this instance that a copy can acknowledge, before its upload starts. */
   copiedEdits() {
     const changes = this.changes;
+    const layout = this.layout;
     const rowsOnDevice = this.differences();
     const recoveryId = this.device?.id;
     const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
@@ -197,6 +201,7 @@ export class WorkbookCollaboration {
       included: (snapshot?: Snapshot) => {
         if (
           this.changes !== changes ||
+          this.layout !== layout ||
           this.doc.store.pendingStructs ||
           this.doc.store.pendingDs ||
           this.skippedUpdates
@@ -214,6 +219,9 @@ export class WorkbookCollaboration {
             return false;
         }
         for (const [id, state] of sheetStates(this.doc)) {
+          // A sheet's cells stay in the log for undo, even after a saved
+          // deletion. Unplaced imports have never had a saved tab.
+          if (this.recordedSheets.has(id) && !this.openedSheets.has(id)) continue;
           // A direct acknowledgement without a separate workbook can only
           // refer to the layout that was actually opened.
           if (!copy) {
@@ -648,8 +656,6 @@ export class WorkbookCollaboration {
   async open(snapshot: Snapshot) {
     this.requireOpen();
     if (typeof snapshot.id === "string") this.instanceId = snapshot.id;
-    this.openedSheets = new Set((snapshot as unknown as IWorkbookData).sheetOrder);
-    this.layout = snapshot;
     this.savedLayout(snapshot);
     // Sign-out can happen before the initial read or Web Lock resolves. Register
     // now so it can stop the open and wait for any local transactions to settle.
@@ -852,22 +858,31 @@ export class WorkbookCollaboration {
       }
       localDoc.destroy();
     }
-    // Only offer tabs present on this device and absent from the saved layout.
+    this.recoveredTabs = local.missing;
+    const displayed = this.viewLayout(snapshot);
+    if (displayed !== snapshot) this.recoveredSnapshot = displayed;
+  }
+
+  /** Keep unplaced imports on screen as new layouts arrive. Never add them to the file. */
+  viewLayout(snapshot: Snapshot): Snapshot {
+    this.savedLayout(snapshot);
+    if (!this.recoveredTabs) return snapshot;
     const book = snapshot as unknown as IWorkbookData;
     const sheets = { ...book.sheets };
     const sheetOrder = [...book.sheetOrder];
     const names = new Set(Object.values(sheets).map((sheet) => sheet.name?.toLowerCase()));
     let number = 1;
     for (const [id, state] of sheetStates(this.doc)) {
-      if (!local.missing.has(id) || id in sheets) continue;
+      if (!this.recoveredTabs.has(id) || this.recordedSheets.has(id) || id in sheets) continue;
       const { rowIds, colIds } = axes(state);
       let name = `Recovered sheet ${number++}`;
       while (names.has(name.toLowerCase())) name = `Recovered sheet ${number++}`;
       sheetOrder.push(id);
       sheets[id] = { id, name, rowCount: rowIds.length, columnCount: colIds.length, cellData: {} };
     }
-    if (sheetOrder.length > book.sheetOrder.length)
-      this.recoveredSnapshot = { ...snapshot, sheets, sheetOrder } as unknown as Snapshot;
+    return sheetOrder.length > book.sheetOrder.length
+      ? ({ ...snapshot, sheets, sheetOrder } as unknown as Snapshot)
+      : snapshot;
   }
 
   private async openMirror(snapshot: Snapshot) {

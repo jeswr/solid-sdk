@@ -769,6 +769,59 @@ it("keeps a tab removed under an older checkpoint out of a viewer's recovered sh
   }
 });
 
+it("keeps a local import beside each revision until the owner gives its tab a place", async () => {
+  const { here, imported } = await strandedSheet();
+  const { service, opened } = await here.visit();
+  const viewer = await service.collaborate?.(opened.container, opened.snapshot, true, true);
+  if (!viewer) throw new Error("Expected a viewer");
+  try {
+    const renamed = structuredClone(opened.snapshot);
+    const data = (renamed.sheets as Record<string, Snapshot>).data as Snapshot;
+    data.name = "Recovered sheet 1";
+    const shown = viewer.viewLayout(renamed);
+    expect(shown.sheetOrder).toEqual(["data", "other"]);
+    expect(shown.sheets).toMatchObject({ other: { name: "Recovered sheet 2" } });
+    expect(renamed.sheetOrder).toEqual(["data"]);
+    const placed = { ...imported, id: opened.snapshot.id as string };
+    expect(viewer.viewLayout(placed)).toBe(placed);
+    const removed = { ...renamed, collaboration: { layoutSheets: ["data", "other"] } };
+    expect(viewer.viewLayout(removed)).toBe(removed);
+  } finally {
+    await viewer.destroy();
+  }
+});
+
+it("keeps the words from a removed tab without requiring that tab in a new copy", async () => {
+  const here = await shared((book) => ({ ...snapshot(undefined, true), id: book.id as string }));
+  await strand(here);
+  const { service, opened } = await here.visit();
+  const viewer = await service.collaborate?.(opened.container, opened.snapshot, true, true);
+  if (!viewer) throw new Error("Expected a viewer");
+  try {
+    const oldCopy = viewer.snapshotForCopy(opened.snapshot);
+    const oldProof = viewer.copiedEdits();
+    expect(oldProof.included(oldCopy)).toBe(true);
+    const other = (opened.snapshot.sheets as Record<string, Snapshot>).other as Snapshot;
+    const removed = {
+      ...opened.snapshot,
+      sheets: { other },
+      sheetOrder: ["other"],
+      collaboration: { layoutSheets: ["data", "other"] },
+    };
+    const displayed = viewer.viewLayout(removed);
+    const copy = viewer.snapshotForCopy(displayed);
+    expect(copy.sheetOrder).toEqual([expect.any(String), "other"]);
+    expect(JSON.stringify(copy)).toContain("Bob's last words");
+    expect(oldProof.included(oldCopy)).toBe(false);
+    expect(viewer.copiedEdits().included(removed)).toBe(false);
+    expect(viewer.copiedEdits().included(copy)).toBe(true);
+    const saving = service.create({ title: "Private", snapshot: copy, copy: true });
+    expect(await service.dropUnsent?.(opened.container, saving)).toBe(true);
+  } finally {
+    await viewer.destroy();
+  }
+});
+
 it("chooses a distinct recovery name and checks the same revision the copy started with", async () => {
   const { here, imported } = await strandedSheet((book) => {
     const data = (book.sheets as Record<string, Snapshot>).data as Snapshot;

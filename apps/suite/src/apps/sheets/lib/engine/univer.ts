@@ -1519,6 +1519,7 @@ export const mountUniver: MountEngine = async (container, options) => {
       const id = workbook.getActiveSheet().getSheetId();
       const range = workbook.getActiveSheet().getActiveRange()?.getA1Notation();
       const scroll = workbook.getScrollStateBySheetId(id);
+      if (readOnly) data = options.collaboration?.viewLayout?.(data) ?? data;
       // Which rows this person hides is their own choice, not the other person's.
       const filters = (resources: Snapshot[string] | undefined, own: boolean) =>
         (Array.isArray(resources) ? resources : []).filter(
