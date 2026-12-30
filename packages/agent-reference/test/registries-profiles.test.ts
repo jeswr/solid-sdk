@@ -1087,7 +1087,7 @@ describe("profiles and configurations in RDF", () => {
   const Publishing = [
     "bb5b3766e003942b028640c4c4b5c66c4033e3ce",
     "1ad04db61a438067feb01de0bc73560748071479",
-    "653b88c050d21483f44ec40491bac8f1fccc0e41",
+    "0c4732b8b5bb3467073b8718d1a8cf3fe02d8760",
   ];
   /**
    * The commit that published each version, where it is not the first publishing commit.
@@ -1096,8 +1096,8 @@ describe("profiles and configurations in RDF", () => {
    */
   const PublishedAt: Record<string, string> = {
     [`${NS}profile/settlement/x402-onchain/0.1`]: "1ad04db61a438067feb01de0bc73560748071479",
-    [`${NS}vocab/reason-codes/0.2`]: "653b88c050d21483f44ec40491bac8f1fccc0e41",
-    [`${NS}vocab/checks/0.2`]: "653b88c050d21483f44ec40491bac8f1fccc0e41",
+    [`${NS}vocab/reason-codes/0.2`]: "0c4732b8b5bb3467073b8718d1a8cf3fe02d8760",
+    [`${NS}vocab/checks/0.2`]: "0c4732b8b5bb3467073b8718d1a8cf3fe02d8760",
   };
   const Docs = "docs/specs/agent/";
   const Vocab = "packages/agent-reference/vocab/";

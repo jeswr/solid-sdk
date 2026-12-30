@@ -1605,7 +1605,7 @@ ans:accepts a rdf:Property ;
 
 <https://answerableagents.org/ns/vocab/reason-codes/0.2> a ans:VocabularyVersion ;
     rdfs:label "Answerable Core reason codes, version 0.2" ;
-    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/653b88c050d21483f44ec40491bac8f1fccc0e41/packages/agent-reference/vocab/answerable-registries.ttl> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/0c4732b8b5bb3467073b8718d1a8cf3fe02d8760/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.2" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/reason-codes> .
 
@@ -1647,7 +1647,7 @@ ans:accepts a rdf:Property ;
 
 <https://answerableagents.org/ns/vocab/checks/0.2> a ans:VocabularyVersion ;
     rdfs:label "Checks of the standard engine, version 0.2" ;
-    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/653b88c050d21483f44ec40491bac8f1fccc0e41/packages/agent-reference/vocab/answerable-registries.ttl> ;
+    ans:definedAt <https://github.com/jeswr/solid-sdk/blob/0c4732b8b5bb3467073b8718d1a8cf3fe02d8760/packages/agent-reference/vocab/answerable-registries.ttl> ;
     owl:versionInfo "0.2" ;
     dcterms:isVersionOf <https://answerableagents.org/ns/checks> .
 
