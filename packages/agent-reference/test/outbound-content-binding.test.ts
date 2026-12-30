@@ -37,6 +37,7 @@ import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/comm
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import { SnapshotNotSyncedError } from "../src/store/state.js";
 import { recordWait } from "../src/trace/types.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import * as authenticity from "../src/wire/authenticity.js";
@@ -829,8 +830,31 @@ async function fetchedFor(granted: string) {
   const jws = await f.statement(id, { resourceGrant: reference.grant });
   const reader = { read: async () => ({ ok: true as const, jws, grant }) };
   expect(await f.runtime.readReference(reference, reader, granted, id)).toMatchObject({ ok: true });
-  return { ...f, evidence: f.credential(jws) };
+  return { ...f, evidence: f.credential(jws), reference, reader, id };
 }
+
+it("does not read a statement after a state save that was not synced", async () => {
+  const f = await fetchedFor(purpose);
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const engine = f.runtime as unknown as {
+    store: { save(state: unknown): void };
+    saveState(): void;
+    outbound: { stopBoundary(ref: string): unknown };
+  };
+  const read = vi.spyOn(f.reader, "read");
+  vi.spyOn(engine.store, "save").mockImplementationOnce(() => {
+    throw failure;
+  });
+  // The second check comes after the signature, right before the request.
+  vi.spyOn(engine.outbound, "stopBoundary")
+    .mockReturnValueOnce(undefined)
+    .mockImplementationOnce(() => {
+      expect(() => engine.saveState()).toThrow(failure);
+      return undefined;
+    });
+  await expect(f.runtime.readReference(f.reference, f.reader, purpose, f.id)).rejects.toBe(failure);
+  expect(read).not.toHaveBeenCalled();
+});
 
 it("releases a statement the agent fetched for the release purpose (control)", async () => {
   const f = await fetchedFor(purpose);
