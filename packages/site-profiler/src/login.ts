@@ -172,10 +172,15 @@ export async function performLogin(
               (el as HTMLButtonElement).form === node &&
               ["submit", "image"].includes((el as HTMLButtonElement).type),
           );
-          const enabled = buttons.filter((el) => !el.matches(":disabled"));
-          return buttons.length
-            ? (enabled.find((el) => el.type === "submit") ?? enabled[0])
-            : "none";
+          if (!buttons.length) return "none";
+          // Nobody can click another one, and an image sends coordinates that nothing here checks.
+          return buttons.find(
+            (el) =>
+              el.type === "submit" &&
+              !el.matches(":disabled") &&
+              el.getClientRects().length > 0 &&
+              getComputedStyle(el).visibility === "visible",
+          );
         },
         element,
         { timeout: 1_000 },
@@ -184,7 +189,7 @@ export async function performLogin(
     if (!chosen)
       return {
         ...changedForm,
-        error: "the sign-in form's button stays disabled when it is filled in",
+        error: "the sign-in form has no visible, enabled button to send it with",
       };
     const button = chosen.asElement();
     const { fixed, absent, shown } = await element.evaluate((node, clicked) => {

@@ -230,9 +230,18 @@ export function sampleGetUrl(form: FormInfo, word: string): string | undefined {
   return url.toString();
 }
 
-/** A word that says that a field's address is where to go after signing in. */
+/** The words of a name that says that its address is where to go after signing in. */
 const WAY_BACK =
   /^(?:(?:return|redirect|back|next|continue|success)(?:to|ur[il]|path)?|redir|goto|dest|destination|referer|referrer|came)$/;
+const WAY_BACK_FILLER = /^(?:to|from|ur[il]|path|page|link|wp|http)$/;
+/** Every word counts: `nextAction` says what the form does. */
+const namesWayBack = (name: string): boolean => {
+  const words = nameWords(name);
+  return (
+    words.some((word) => WAY_BACK.test(word)) &&
+    words.every((word) => WAY_BACK.test(word) || WAY_BACK_FILLER.test(word))
+  );
+};
 
 /**
  * The signature of a sign-in form. A hidden field counts with its value, such as `op=login`. Only a
@@ -243,8 +252,7 @@ export function signInSignature(form: FormInfo): SignInForm {
   const fields = form.fields.flatMap((f) => {
     const value = f.value ?? "";
     if (!f.hidden || isCsrfFieldName(f.name)) return [[f.name]];
-    const wayBack =
-      /^(?:\/|https?:)/i.test(value) && nameWords(f.name).some((w) => WAY_BACK.test(w));
+    const wayBack = /^(?:\/|https?:)/i.test(value) && namesWayBack(f.name);
     return !value || wayBack ? [] : [[f.name, value]];
   });
   const names = [...new Set(fields.map((field) => JSON.stringify(field)))].sort();

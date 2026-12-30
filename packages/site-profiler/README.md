@@ -62,9 +62,8 @@ The profiler's browser stays on the origin of the start URL (`site-guard.ts`). R
 redirects to another origin are stopped; `warnings` names those origins, and the site's own answer
 with the redirect stays in the trace, unless two requests on their way could be the one it answers.
 Every WebSocket of a page is closed before it connects, also to the site itself, because nothing
-tells which frame opened it. A site that shows nothing without one can't be profiled. Two channels
-are not covered: a WebSocket that a worker opens, and WebRTC. Each redirect within the site is
-checked like a first request, so it can't repeat a POST or lead to a link that changes state outside
+tells which frame opened it. A site that shows nothing without one can't be profiled.
+Each redirect within the site is checked like a first request, so it can't repeat a POST or lead to a link that changes state outside
 a demonstration.
 
 The redirect check reads response headers over the Chrome DevTools Protocol, so recording needs
@@ -90,7 +89,9 @@ What is still open then counts as broken off, and `warnings` says that the recor
 Signing in may send one POST: the password form's, from its own frame to its own action. It must
 carry the username, the password and the form's hidden fields and button as the form has them, and
 nothing of the form's other buttons. A form token may differ, because the page's own script may renew
-it. No request may have the password in its address, and a form whose buttons all stay disabled is not sent. It may also be JSON in which one object, outside every list,
+it. No other request may have the password in its address, however it is encoded; the form's own action
+may. The profiler clicks the form's first button that is visible and enabled. It clicks no image
+button, so a form with buttons but no such one is not sent, and the error says so. It may also be JSON in which one object, outside every list,
 holds both credentials under names that say so and every hidden field. None of these names may occur
 twice, and the form's own names may hold no other value anywhere. The profiler waits up to three
 seconds for a form that a script adds, and stops when the form's target changes while it is filled in. A site that hashes the password in the page, or redirects
@@ -99,8 +100,8 @@ submission was not sent on. A cookie counts as a sign-in only if the site's answ
 arrived and did not break off. For an event stream, which never ends, the headers are the answer, and
 so they are when the page moves on without reading the rest. After a sign-in, the request keeps a signature of the form (`signInForm`): the
 profiler tests a possible sign-in page with the session only if that page shows the same form. The
-values of hidden fields count, except form tokens, empty ones and addresses under a name such as
-`next` or `return_url`, so a form with another
+values of hidden fields count, except form tokens, empty ones and addresses under a name that says only that it
+is the way back, such as `next` or `return_url`, so a form with another
 value that is new on every load is never recognised again.
 Links that change state stay blocked while signing in, whatever asks for them.
 
@@ -133,6 +134,8 @@ way. `:scope` selects the item element itself (for `data-*` attributes on the ca
 - Nested arrays in JSON (reviews of a product) are expressed as one field rule per index (up to
   five) because `FieldRule.path` is a single pointer.
 - HTML prices without a numeric attribute are extracted as text.
+- A script that is too large to receive (8 MiB) is left out without being counted as skipped.
+- A sign-in form that gets its target from a script after its fields is reported as missing.
 - Path variables are only inferred for id-like segments; slugs need an id seen in a response.
 
 ## JSON list applications
@@ -573,13 +576,9 @@ browser context's cookies minus those with positive login evidence (round 21: th
 passes its login evidence, and `isLoginCredentialCookie` drops only cookies the sign-in set or
 changed; the redaction classifier `isSessionCredentialCookie` is not used, so HttpOnly or
 credential-named gate cookies are kept), and no session headers. When no context cookie has
-login evidence the control is not sent, so no liveness read is learned (Uncertain). Residual
-(accepted, round 22): login evidence is every cookie whose value differs between the sign-in
-page before the submit and the post-login landing page after it loads, so it includes the
-session cookie itself and cookies the landing page or its sub-requests set, not only cookies
-the login response sets. A gate kept in such a cookie is dropped from the control with it, and
-gate state stored inside a credential cookie (an age or cookie-check flag in a server-side
-session that survives an idle sign-out) cannot be separated from the credential. Verification's plain cookieless replays are never liveness evidence, so a
+login evidence the control is not sent, so no liveness read is learned (Uncertain). Login
+evidence is every cookie whose value differs between the sign-in page before the submit and the
+post-login landing page after it loads. Verification's plain cookieless replays are never liveness evidence, so a
 site gating on a consent, age or cookie-check cookie cannot pass its gate off as an
 authentication refusal. Every control replay of the exact URL must give one refusal kind and,
 for a redirect or login envelope, one login route; both are pinned in the policy
@@ -610,7 +609,9 @@ no learned refusal, and its writes stay Uncertain. A hop's login page must post 
 answered a login document at the target or hopped to a learned login route, and
 `isDangerousLink` also reads the decoded query names and values for session-ending words
 (`?route=account/logout`, `?action=logout`, `?logout=1`, `?signout`), so such a target is never
-probed, signed in or not; a search for "delete" stays a search. The signed-in fetch must redirect or
+probed, signed in or not; a search for "delete" stays a search. It also reads the words that
+change something in a field that names an action (`?action=delete&id=4`, `?do=reset`) and in a name
+without a value (`?delete`). The signed-in fetch must redirect or
 answer a login document, and no signed-in GET of that route in the trace (after the sign-in POST) may
 have answered an ordinary page.
 Round-20 regressions are in `test/review-r20.test.ts`; round 21 in `test/review-r21.test.ts`.

@@ -137,7 +137,7 @@ export function discoverCredentialSources(
       if (
         isHtmlInputType(el, "password") ||
         // A control that no request has sent yet, whatever hides it.
-        (["input", "button"].includes(el.name) && isCredentialParam(name))
+        (["input", "select", "textarea", "button"].includes(el.name) && isCredentialParam(name))
       )
         registerSecret(secrets, value);
       if (!credentialName(name)) continue;
