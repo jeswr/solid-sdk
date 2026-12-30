@@ -81,7 +81,7 @@ c:AU-7 a ans:Clause;
     ans:text "Status. How a mandate is suspended or withdrawn, how a receiver checks, and how\n  fresh the answer must be (CORE-S-1).";
     dcterms:references c:CORE-S-1;
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:mandate-status, awp:MandateStatusAnswerRecordShape;
+    ans:formalisedBy rule:mandate-status, rule:mandate-status-unusable, rule:mandate-status-withdrawn, awp:MandateStatusAnswerRecordShape;
     ans:proseOnlyBecause "The linked rule and shape cover status freshness, verdicts and recorded answer fields. The signed profile's fetch and signing-key rules, its refusal when the status key is the agent's key, and its choice of which mandate governs a later message remain in the profile prose.".
 
 c:AU-7a a ans:Clause;

@@ -64,7 +64,7 @@ c:CM-5 a ans:Clause;
     dcterms:references c:CORE-OUT-7;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:approval, rule:limits;
-    ans:proseOnlyBecause "The rule binds an approval to the exact action by digest. Which commitments need one, and whose, is in the mandate and the profile.".
+    ans:proseOnlyBecause "The linked rules cover exact-action approval and limits. The commitments profile defines approval of the terms digest, and the mandate identifies when approval is required and who may give it.".
 
 c:CM-6 a ans:Clause;
     ans:clauseId "CM-6";
@@ -73,8 +73,8 @@ c:CM-6 a ans:Clause;
     ans:level level:informative;
     ans:text "When it takes effect. The moment from which both are bound, and what each side\n  must hold at that moment.";
     ans:formalisation ans:PartlyFormalised;
-    ans:formalisedBy rule:accept-final-answer, rule:matching-accept-final-answer-fits, rule:settled-offer-other-accept;
-    ans:proseOnlyBecause "Each profile fills this in, and the rules cover the final answer to an accept under version 0.2 of signed-offer-acceptance only. The moment both sides are bound depends on what each holds, which no single trace shows.".
+    ans:formalisedBy rule:accept-final-answer, rule:matching-accept-final-answer-fits, rule:offer-deadline, rule:settled-offer-other-accept;
+    ans:proseOnlyBecause "The linked rules cover final answers under signed-offer-acceptance 0.2. The profile prose states when both parties become bound and what signed messages each holds.".
 
 c:CM-7 a ans:Clause;
     ans:clauseId "CM-7";
@@ -114,7 +114,7 @@ c:CM-10 a ans:Clause;
     dcterms:references reason:expired, reason:no-agreement;
     ans:formalisation ans:PartlyFormalised;
     ans:formalisedBy rule:payment-agreement, awp:PayActionShape;
-    ans:proseOnlyBecause "The rule gives the reasons and the shape requires an agreement in the order. That both proofs are verified and the agreement is in effect needs the agreement.".
+    ans:proseOnlyBecause "The shape requires a settlement reference in the order. The rule requires a held agreement with both proofs verified and checks its state and time.".
 
 c:CM-11 a ans:Clause;
     ans:clauseId "CM-11";
