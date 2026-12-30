@@ -925,3 +925,344 @@ describe.each(models)("%s helper rights", (model) => {
     await ended(pod, idA);
   }, 30000);
 });
+
+describe.each(models)("%s guest rights", (model) => {
+  it("stages Read before direct Append, keeps replies private and removes only the selected guest in reverse order", async () => {
+    const pod = await draft(model);
+    const { access, paths, guard, suffix } = pod;
+    const before = await access.guestRights();
+    expect(before.guests).toEqual([]);
+    expect(before.invitation).toMatchObject({
+      url: paths.eventUrl,
+      control: paths.eventUrl + suffix,
+      model,
+    });
+    expect(before.replies).toMatchObject({
+      url: paths.replies,
+      control: paths.replies + suffix,
+      model,
+    });
+    const add = await access.setGuestRights(guest, "commenter", structuredClone(before), guard);
+    expect(pod.steps).toEqual([
+      {
+        method: "PUT",
+        target: paths.eventUrl,
+        url: before.invitation.control,
+        ifMatch: before.invitation.policyEtag,
+        grant: "viewer",
+      },
+      {
+        method: "PUT",
+        target: paths.replies,
+        url: before.replies.control,
+        ifMatch: before.replies.policyEtag,
+        grant: "commenter",
+      },
+    ]);
+    expect(add.guests).toEqual([{ webId: guest, role: "commenter" }]);
+    expect((await observed(pod, paths.eventUrl)).resource).toEqual([
+      manager,
+      roleRow(guest, "read"),
+    ]);
+    expect(await observed(pod, paths.replies)).toMatchObject({
+      resource: [manager, roleRow(guest, "append")],
+      members: [manager],
+    });
+    const { reply } = privateUrls(pod);
+    pod.put(reply);
+    expect(await access.checkPrivate(reply)).toBe(pod.get(reply).etag);
+    await expect(access.checkPrivate(paths.replies)).rejects.toThrow();
+    await expect(access.checkPrivate(paths.eventUrl)).rejects.toThrow();
+    await pod.policy(reply, rights(guest, ["read"]));
+    await expect(access.checkPrivate(reply)).rejects.toThrow();
+    pod.files.delete(reply + suffix);
+    expect((await observed(pod, reply)).resource).toEqual([manager]);
+    const fresh = await access.guestRights();
+    const next = await access.setGuestRights(stranger, "viewer", fresh, guard);
+    expect(next.guests).toEqual([
+      { webId: guest, role: "commenter" },
+      { webId: stranger, role: "viewer" },
+    ]);
+    const both = await access.setGuestRights(stranger, "commenter", next, guard);
+    expect(both.guests).toEqual([
+      { webId: guest, role: "commenter" },
+      { webId: stranger, role: "commenter" },
+    ]);
+    assertSteps(pod);
+    pod.reset();
+    const remaining = await access.setGuestRights(guest, null, both, guard);
+    expect(pod.steps.map(({ target, grant }) => [target, grant])).toEqual([
+      [paths.replies, undefined],
+      [paths.eventUrl, undefined],
+    ]);
+    expect(remaining.guests).toEqual([{ webId: stranger, role: "commenter" }]);
+    expect((await observed(pod, paths.replies)).resource).toEqual([
+      manager,
+      roleRow(stranger, "append"),
+    ]);
+    expect((await observed(pod, paths.eventUrl)).resource).toEqual([
+      manager,
+      roleRow(stranger, "read"),
+    ]);
+    const cancelled = await access.setGuestRights(stranger, "viewer", remaining, guard);
+    expect(cancelled.guests).toEqual([{ webId: stranger, role: "viewer" }]);
+    expect((await observed(pod, paths.replies)).resource).toEqual([manager]);
+    expect((await observed(pod, paths.eventUrl)).resource).toEqual([
+      manager,
+      roleRow(stranger, "read"),
+    ]);
+    expect(await access.setGuestRights(stranger, "viewer", cancelled, guard)).toEqual(cancelled);
+    expect(await access.setGuestRights(guest, null, cancelled, guard)).toEqual(cancelled);
+    const withdrawn = await access.setGuestRights(stranger, null, cancelled, guard);
+    expect(withdrawn.guests).toEqual([]);
+    expect(withdrawn.invitation.etag).toBe(before.invitation.etag);
+    expect(pod.writes.length).toBe(4);
+    assertSteps(pod);
+  }, 30000);
+
+  it("blocks stale files, changed controls, different guest lists and unapproved WebIDs before starting", async () => {
+    const pod = await draft(model);
+    const { access, paths, guard, suffix } = pod;
+    const before = await access.setGuestRights(
+      guest,
+      "commenter",
+      await access.guestRights(),
+      guard,
+    );
+    pod.reset();
+    const start = structuredClone(pod.files);
+    for (const file of [
+      paths.eventUrl,
+      paths.eventUrl + suffix,
+      paths.replies,
+      paths.replies + suffix,
+    ]) {
+      pod.restore(start);
+      pod.touch(file);
+      await expect(access.setGuestRights(stranger, "commenter", before, guard)).rejects.toThrow();
+      pod.get(file).etag = 'W/"weak"';
+      await expect(access.guestRights()).rejects.toThrow();
+    }
+    pod.restore(start);
+    for (const webId of [
+      host,
+      "",
+      "public",
+      "authenticated",
+      "https://www.w3.org/ns/solid/acp#PublicAgent",
+      "https://xmlns.com/foaf/0.1/Agent",
+      "http://example.org/me",
+      "https://bad.example./#me",
+      "https://user@bad.example/me",
+    ]) {
+      await expect(access.setGuestRights(webId, "viewer", before, guard)).rejects.toThrow();
+    }
+    await expect(
+      access.setGuestRights(stranger, "manager" as "viewer", before, guard),
+    ).rejects.toThrow();
+    for (const replaced of [
+      { ...before, guests: [] },
+      { ...before, guests: [...before.guests, ...before.guests] },
+      { ...before, guests: [{ webId: guest, role: "viewer" as const }] },
+      { ...before, guests: [{ webId: stranger, role: "commenter" as const }] },
+      { ...before, invitation: { ...before.invitation, control: before.replies.control } },
+      {
+        ...before,
+        replies: { ...before.replies, model: (model === "wac" ? "acp" : "wac") as "wac" | "acp" },
+      },
+    ])
+      await expect(access.setGuestRights(stranger, "commenter", replaced, guard)).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+  }, 30000);
+
+  it("refuses orphan Append, control, privacy leaks, inherited or partial policy and every broader direct mode", async () => {
+    const pod = await draft(model);
+    const { access, paths, policy, suffix } = pod;
+    const snapshot = structuredClone(pod.files);
+    for (const file of [paths.eventUrl, paths.replies]) {
+      pod.restore(snapshot);
+      pod.files.delete(file + suffix);
+      await expect(access.guestRights()).rejects.toThrow();
+      for (const agent of ["public", "authenticated", helperOne, helperTwo, guest, stranger]) {
+        pod.restore(snapshot);
+        for (const mode of ["control", "write", "read", "append"] as const) {
+          if (
+            file === paths.eventUrl &&
+            mode === "read" &&
+            !["public", "authenticated"].includes(agent)
+          )
+            continue;
+          await policy(file, rights(agent, [mode]));
+          await expect(access.guestRights(), `${file} ${agent} ${mode}`).rejects.toThrow();
+        }
+      }
+    }
+    for (const target of privateFolders(pod)) {
+      pod.restore(snapshot);
+      await policy(target, rights(guest, ["read"], "members"));
+      await expect(access.guestRights(), target).rejects.toThrow();
+    }
+    expect(pod.writes).toHaveLength(0);
+  }, 30000);
+
+  it("verifies the selection after the first change before offering any second grant", async () => {
+    for (const reason of [
+      "extra",
+      "weak",
+      "unchanged",
+      "replacement",
+      "inherited",
+      "dropped",
+      "guard",
+      "changed control",
+    ]) {
+      const pod = await draft(model);
+      const { access, paths, guard, suffix } = pod;
+      const before = await access.guestRights();
+      pod.hooks.after = async ({ method, url }) => {
+        if (method !== "PUT" || url !== paths.eventUrl + suffix) return;
+        if (reason === "extra")
+          await pod.policy(paths.eventUrl, rights(guest, ["read"]), rights(stranger, ["read"]));
+        if (reason === "weak") pod.get(url).etag = 'W/"weak"';
+        if (reason === "unchanged") pod.get(url).etag = before.invitation.policyEtag;
+        if (reason === "replacement") pod.touch(paths.eventUrl);
+        if (reason === "inherited")
+          await pod.policy(paths.folder, rights(stranger, ["write"], "members"));
+        if (reason === "dropped") await pod.policy(paths.eventUrl);
+        if (reason === "changed control") pod.touch(paths.replies + suffix);
+      };
+      await expect(
+        access.setGuestRights(guest, "commenter", before, (step) => {
+          if (reason === "guard" && step.grant === "commenter") throw new Error("Closing");
+          guard(step);
+        }),
+        reason,
+      ).rejects.toThrow();
+      expect(pod.writes.map((w) => w.url)).toEqual([paths.eventUrl + suffix]);
+    }
+  }, 30000);
+
+  it("reports a lost response at each grant and each withdrawal and finishes by narrowing only", async () => {
+    for (const lost of [1, 2, 3, 4]) {
+      const pod = await draft(model);
+      const { access, guard } = pod;
+      const prior = await access.setGuestRights(
+        stranger,
+        "commenter",
+        await access.guestRights(),
+        guard,
+      );
+      pod.reset();
+      pod.hooks.after = ({ method }) => {
+        if (method === "PUT" && pod.writes.length === lost) throw new Error("Lost");
+      };
+      const original = async () => {
+        const approved = await access.setGuestRights(guest, "commenter", prior, guard);
+        return access.setGuestRights(guest, null, approved, guard);
+      };
+      await expect(original()).rejects.toThrow();
+      pod.hooks.after = undefined;
+      const pending = pod.steps.slice();
+      pod.reset();
+      const another = createHostingAccess(pod.config, pod.paths.eventUrl);
+      const after = await another.setGuestRights(
+        guest,
+        null,
+        await another.guestRights(),
+        guard,
+        pending,
+      );
+      expect(after.guests).toEqual(prior.guests);
+      expect(pod.steps.every((step) => !step.grant)).toBe(true);
+      for (const step of pending.filter((step) => step.grant))
+        expect(pod.get(step.url).etag).not.toBe(step.ifMatch);
+      assertSteps(pod);
+    }
+  }, 30000);
+
+  it("invalidates a late Read or Append on its own policy before withdrawal, even when the grant is absent", async () => {
+    for (const which of ["viewer", "commenter"]) {
+      const pod = await draft(model);
+      const { access, guard, paths, suffix } = pod;
+      const before = await access.setGuestRights(
+        stranger,
+        "commenter",
+        await access.guestRights(),
+        guard,
+      );
+      pod.reset();
+      const target = which === "viewer" ? paths.eventUrl : paths.replies;
+      const url = target + suffix;
+      const paused = pause(),
+        release = pause();
+      let status: number | undefined;
+      pod.hooks.before = async (call) => {
+        if (call.method === "PUT" && call.url === url) {
+          pod.hooks.before = undefined;
+          paused.resolve();
+          await release.promise;
+        }
+        return undefined;
+      };
+      const granting = access.setGuestRights(guest, "commenter", before, guard);
+      const failed = expect(granting).rejects.toThrow();
+      await Promise.race([paused.promise, granting]);
+      const pending = pod.steps.slice();
+      try {
+        const other = createHostingAccess(pod.config, paths.eventUrl);
+        const after = await other.setGuestRights(
+          guest,
+          null,
+          await other.guestRights(),
+          guard,
+          pending,
+        );
+        expect(after.guests).toEqual(before.guests);
+        expect(pod.get(url).etag).not.toEqual(pending.at(-1)?.ifMatch);
+        expect(pod.steps.slice(pending.length).map((s) => s.target)).toEqual(
+          which === "viewer" ? [paths.eventUrl] : [paths.replies, paths.eventUrl],
+        );
+        expect((await observed(pod, target)).sealed).toBe(false);
+        pod.hooks.after = (call, response) => {
+          if (call.method === "PUT" && call.url === url) status = response?.status;
+        };
+      } finally {
+        release.resolve();
+        await failed;
+      }
+      expect(status).toBe(412);
+      expect((await access.guestRights()).guests).toEqual(before.guests);
+    }
+  }, 30000);
+
+  it("refuses a live, weak or unscoped late-grant validator, and never widens using a rollback plan", async () => {
+    const pod = await draft(model);
+    const { access, guard, paths, suffix } = pod;
+    const initial = await access.guestRights();
+    const pending = {
+      target: paths.eventUrl,
+      url: paths.eventUrl + suffix,
+      method: "PUT" as const,
+      grant: "viewer" as const,
+      ifMatch: initial.invitation.policyEtag,
+    };
+    for (const bad of [
+      { ...pending, ifMatch: null },
+      { ...pending, ifMatch: 'W/"weak"' },
+      { ...pending, target: paths.log },
+      { ...pending, url: paths.log + suffix },
+      { ...pending, method: "DELETE" as const },
+    ])
+      await expect(access.setGuestRights(guest, null, initial, guard, [bad])).rejects.toThrow();
+    await expect(
+      access.setGuestRights(guest, "viewer", initial, guard, [pending]),
+    ).rejects.toThrow();
+    expect(pod.writes).toEqual([]);
+    pod.hooks.after = ({ method, url }) => {
+      if (method === "PUT") pod.get(url).etag = pending.ifMatch;
+    };
+    await expect(access.setGuestRights(guest, null, initial, guard, [pending])).rejects.toThrow();
+    expect(pod.writes).toHaveLength(1);
+    expect(pod.steps[0]?.grant).toBeUndefined();
+  });
+});
