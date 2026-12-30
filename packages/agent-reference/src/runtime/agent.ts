@@ -1119,6 +1119,7 @@ const DEPENDS_ON_THE_MESSAGE: ReadonlySet<string> = new Set([
   "representation-missing",
   "representation-invalid",
   "representation-expired",
+  "representation-out-of-scope",
   "evidence-invalid",
   "unsupported-configuration",
 ]);
@@ -6661,15 +6662,13 @@ export class AgentRuntime {
     };
     const { result } = sender;
     // TA-7: the answer may not rest on what was looked up before the question.
-    if (result.reused)
-      refuse("lookup-failed", "The sender could not be looked up again.", sender);
+    if (result.reused) refuse("lookup-failed", "The sender could not be looked up again.", sender);
     // Something signed explains the key by now, or it is another change: a question of its own.
     const hold = this.state.trustHolds[answer.requestId];
     if (
       result.verdict !== "ask-principal" ||
       !hold ||
-      answer.approval.actionDigest !==
-        this.senderReviewDigest(answer.requestId, sender, hold, wire)
+      answer.approval.actionDigest !== this.senderReviewDigest(answer.requestId, sender, hold, wire)
     )
       return sender;
     const approved = this.inbound.roots!.approveChange(sender);
@@ -10775,43 +10774,43 @@ export class AgentRuntime {
       );
     const receive = () =>
       receiveCarriage(
-      wire,
-      meta,
-      this.inbound,
-      this.options.gates?.name ?? ((id) => id ?? "the represented party"),
-      (recovered, checked) =>
-        this.receiveGuarded(recovered, meta, () => checked ?? check(recovered)),
-      {
-        // An unparsed wrapper cannot establish a sender or an unsigned payload.
-        oversized: (frame, digest) =>
-          this.refuseOversized(
-            frame,
-            this.inbound,
-            meta.binding,
-            "unattributed",
-            "too-large",
-            digest,
-          ),
-        preflight: (recovered, frameDigest) => {
-          const digest = this.seenByWireDigest.size
-            ? this.inbound.replayDigest(recovered)
-            : undefined;
-          const id = digest ? this.seenByWireDigest.get(digest) : undefined;
-          const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
-          replayId = replay ? id : undefined;
-          return this.preflightSender(recovered, this.inbound, meta.binding, {
-            replay,
-            digest,
-            frameDigest,
-          });
+        wire,
+        meta,
+        this.inbound,
+        this.options.gates?.name ?? ((id) => id ?? "the represented party"),
+        (recovered, checked) =>
+          this.receiveGuarded(recovered, meta, () => checked ?? check(recovered)),
+        {
+          // An unparsed wrapper cannot establish a sender or an unsigned payload.
+          oversized: (frame, digest) =>
+            this.refuseOversized(
+              frame,
+              this.inbound,
+              meta.binding,
+              "unattributed",
+              "too-large",
+              digest,
+            ),
+          preflight: (recovered, frameDigest) => {
+            const digest = this.seenByWireDigest.size
+              ? this.inbound.replayDigest(recovered)
+              : undefined;
+            const id = digest ? this.seenByWireDigest.get(digest) : undefined;
+            const replay = id ? this.liveReplay(id, this.clock().getTime()) : undefined;
+            replayId = replay ? id : undefined;
+            return this.preflightSender(recovered, this.inbound, meta.binding, {
+              replay,
+              digest,
+              frameDigest,
+            });
+          },
+          check,
+          refuse: (recovered) => this.refuseSenderRate(this.inbound.replayDigest(recovered)),
+          carriageRefused: () => {
+            this.inboundCheckpointPending = true;
+          },
         },
-        check,
-        refuse: (recovered) => this.refuseSenderRate(this.inbound.replayDigest(recovered)),
-        carriageRefused: () => {
-          this.inboundCheckpointPending = true;
-        },
-      },
-    );
+      );
     if (!this.inbound.roots) return receive();
     this.expireRootHolds();
     return this.rootStep(receive);
@@ -12020,8 +12019,8 @@ export class AgentRuntime {
     if (!result.ok)
       return refuse(
         result,
-        result.reason === "lookup-failed" ||
-          (!!answer && ["approval-denied", "stopped-by-principal"].includes(result.reason)),
+        !!answer &&
+          ["approval-denied", "stopped-by-principal", "lookup-failed"].includes(result.reason),
       );
     const outbound = await this.invokeHandler(conv, msg, handler, admission.representation).catch(
       (error) => {

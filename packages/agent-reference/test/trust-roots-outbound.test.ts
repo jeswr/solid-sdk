@@ -1244,6 +1244,7 @@ describe("outbound trust roots", () => {
       gates: Parameters<Fixture["make"]>[1] = {},
       handler: Partial<OperationHandler> = {},
       withMandate = true,
+      mandated: string = operation.id,
     ) {
       const f = await fixture();
       const publish = (key: "bankAgent" | "new") =>
@@ -1269,7 +1270,7 @@ describe("outbound trust roots", () => {
           party: peer.party,
           actor: peer.actor,
           actorKid: f.world.key("new").kid,
-          operations: [operation.id],
+          operations: [mandated],
           issuedAt: START,
           validFrom: START,
           validUntil: later(START, 3600),
@@ -1724,16 +1725,19 @@ describe("outbound trust roots", () => {
       }
     });
 
-    it("closes the question after a yes when its message can never come in", async () => {
-      const f = await held(bank, {}, {}, false);
+    it.each([
+      ["representation-missing", false],
+      ["representation-out-of-scope", true],
+    ])("closes the question after a yes when the reason is %s", async (reason, withMandate) => {
+      const f = await held(bank, {}, {}, withMandate, "urn:operation:other");
       const yes = await f.answer("approve");
       expect(await f.agent.submitTrustDecision(f.id, yes)).toMatchObject({
         disposition: "rejected",
-        reason: "representation-missing",
+        reason,
       });
       expect(f.store.load().trustHolds).toEqual({});
       expect(Object.values(f.store.load().seen)).toMatchObject([{ disposition: "rejected" }]);
-      expect(f.rows("question-dropped")).toMatchObject([{ reason: "representation-missing" }]);
+      expect(f.rows("question-dropped")).toMatchObject([{ reason }]);
       expect(await f.agent.receive(f.wire)).toMatchObject({ disposition: "duplicate" });
     });
 
