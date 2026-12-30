@@ -12,7 +12,8 @@ import {
   doseHistory,
   dosesToday,
   isCurrent,
-  stopDay,
+  stopChoice,
+  trackingStart,
 } from "../lib/data/doses";
 import { type ClinicalRecord, followsSchedule } from "../lib/data/records";
 import { diaryDay, localZone, shift } from "../lib/diary-time";
@@ -91,14 +92,12 @@ export function MedicationDetail({
     .reverse();
   const extra = asNeededDoses(record, logged);
   // Days before anything was logged aren't gaps, so the list starts at the first logged dose.
-  const first = logged
-    .filter(({ statement }) => statement === record.iri)
-    .map(({ scheduledAt, at }) => diaryDay(scheduledAt ?? at))
-    .sort()[0];
+  const tracking = trackingStart(record, logged, clock);
+  const first = tracking && diaryDay(tracking.began);
   const today = diaryDay(clock);
   const shown = history.filter(({ scheduledAt }) => {
     const day = diaryDay(scheduledAt);
-    return day === today || (first !== undefined && day >= first);
+    return day === today || (first && day >= first);
   });
   // With more than one dose a day, each needs its time to be told from the others.
   const several =
@@ -112,7 +111,8 @@ export function MedicationDetail({
   // Only an end this page set can be taken back here: any other was somebody's plan, for Edit.
   const stop = stopped.get(record.iri);
   const taken = stop !== undefined && stop.end === record.endDate;
-  const last = isCurrent(record, clock) ? stopDay(record, clock) : null;
+  const choice = isCurrent(record, clock) ? stopChoice(record, clock) : null;
+  const last = choice?.day ?? null;
   const stoppable = last !== null && (!record.endDate || record.endDate > last);
   // Until the saved version is read back, another change would be refused as out of date.
   const busy = saving > 0 || !record.etag || recordEdits.some(({ iri }) => iri === record.iri);
@@ -324,7 +324,11 @@ export function MedicationDetail({
               setEnd(end);
             }}
           >
-            {taken ? "Keep taking it" : "Stop after today"}
+            {taken
+              ? "Keep taking it"
+              : choice?.lastDose
+                ? `Stop after ${momentLabel(choice.lastDose, clock)}`
+                : "Stop after today"}
           </Button>
         )}
         <Button variant="outline" disabled={!record.etag} onClick={onEdit}>

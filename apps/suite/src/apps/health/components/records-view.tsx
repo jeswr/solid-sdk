@@ -172,7 +172,7 @@ function Records({
         lines: [record.note].filter(Boolean),
       };
     const current = isCurrent(record, clock);
-    const next = current ? nextDose(record, clock) : null;
+    const next = current && doses?.doses ? nextDose(record, clock, doses.doses) : null;
     // Before the next one: a dose that is waiting. Only once it is known what was taken.
     const due = doses?.doses
       ? dosesToday([record], doses.doses, clock).find(({ state }) => state === "due")

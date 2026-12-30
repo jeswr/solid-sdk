@@ -6,7 +6,7 @@ import { CircleAlert } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { allergyWarnings } from "../lib/data/allergies";
-import { isCurrent, summaryDoses } from "../lib/data/doses";
+import { doseWindow, isCurrent, summaryDoses } from "../lib/data/doses";
 import { followsSchedule, nextDose } from "../lib/data/records";
 import { shift } from "../lib/diary-time";
 import { momentLabel } from "../lib/format";
@@ -17,7 +17,7 @@ import { AsNeededRow, active, asNeeded } from "./as-needed";
 import { DoseReview, DoseRow } from "./dose-row";
 import { scheduleText, UNKNOWN_TIME } from "./medication-detail";
 
-function summary(states: readonly string[]) {
+function summary(states: readonly string[], incomplete: boolean) {
   const missed = states.filter((state) => state === "missed").length;
   const due = states.filter((state) => state === "due").length;
   const later = states.filter((state) => state === "later").length;
@@ -29,7 +29,9 @@ function summary(states: readonly string[]) {
         ? `${later} later today`
         : missed
           ? ""
-          : "All done for today",
+          : incomplete
+            ? "Check the medicines without a schedule below."
+            : "All done for today",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -49,6 +51,18 @@ export function MedicationToday() {
     failed || loading
       ? []
       : records.data.filter((record) => asNeeded(record) && active(record, clock));
+  // An as-needed or removed time can still have been logged today. Keep the
+  // answer and Undo visible after a schedule edit without crediting a new time.
+  const additional =
+    failed || loading
+      ? []
+      : records.data.flatMap((record) =>
+          optional.includes(record)
+            ? []
+            : doseWindow(record, doses.doses ?? [], midnight, shift(clock, 1), clock).extra.map(
+                (dose) => ({ record, dose }),
+              ),
+        );
   // Never "nothing to take" for a medication whose due time nobody could work out.
   const untimed =
     failed || loading
@@ -62,13 +76,7 @@ export function MedicationToday() {
       ? undefined
       : records.data
           .flatMap((record) => {
-            if (
-              today.some(
-                (entry) => entry.record.iri === record.iri && entry.scheduledAt >= midnight,
-              )
-            )
-              return [];
-            const at = nextDose(record, clock);
+            const at = nextDose(record, clock, doses.doses ?? []);
             return at ? [{ at, name: record.name }] : [];
           })
           .sort((a, b) => +a.at - +b.at)[0];
@@ -100,7 +108,12 @@ export function MedicationToday() {
         <LoadingSkeleton count={1} label="Loading medicines" />
       ) : today.length ? (
         <>
-          <p className="hlt-muted">{summary(today.map(({ state }) => state))}</p>
+          <p className="hlt-muted">
+            {summary(
+              today.map(({ state }) => state),
+              untimed.length > 0,
+            )}
+          </p>
           <ul className="hlt-doses">
             {today.map((entry) => (
               <DoseRow
@@ -127,6 +140,7 @@ export function MedicationToday() {
         </>
       ) : (
         !untimed.length &&
+        !additional.length &&
         !optional.length && (
           <p className="hlt-muted">
             {records.status === "empty"
@@ -134,6 +148,24 @@ export function MedicationToday() {
               : "Nothing to take today."}
           </p>
         )
+      )}
+      {additional.length > 0 && (
+        <ul aria-label="Other doses logged today" className="hlt-doses">
+          {additional.map(({ record, dose }) => (
+            <DoseRow
+              key={dose.iri}
+              entry={{
+                record,
+                dose,
+                scheduledAt: dose.scheduledAt ?? dose.at,
+                state: dose.outcome,
+              }}
+              doses={doses}
+              now={clock}
+              several
+            />
+          ))}
+        </ul>
       )}
       {next && (
         <p className="hlt-info-note">

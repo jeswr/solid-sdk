@@ -133,13 +133,15 @@ export interface ClinicalRecord extends CalendarRule {
 }
 export function schedule(
   record: CalendarRule & Pick<ClinicalRecord, "times" | "timeZone" | "repeat">,
+  weekday?: string,
 ) {
   const zone = record.timeZone.trim();
   const times = new Intl.ListFormat("en-GB").format(record.times);
   const at = zone ? `${times} (${zone})` : times;
   if (ruleText(record)) return `${ruleLabel(record)} at ${at}`;
   if (record.frequency === "daily") return `Daily at ${at}`;
-  if (record.frequency === "weekly") return `Weekly at ${at}`;
+  if (record.frequency === "weekly")
+    return weekday ? `Every ${weekday} at ${at}` : `Weekly at ${at}`;
   if (record.frequency === "other" && (!record.repeat || record.repeat === "Text only"))
     return "Schedule in words only";
   if (record.frequency === "other") return `Repeats as recorded elsewhere (${record.repeat})`;

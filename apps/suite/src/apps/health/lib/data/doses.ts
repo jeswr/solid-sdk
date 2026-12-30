@@ -403,14 +403,18 @@ export function scheduleDay(record: ClinicalRecord, at: Date): string {
 }
 export const isCurrent = (record: ClinicalRecord, now: Date) =>
   !record.endDate || record.endDate >= scheduleDay(record, now);
-/**
- * The end date that stops a medication after the reader's today: the schedule's day of the last
- * dose due today. Null when it can't be saved with one, because it hasn't begun, or because
- * another app stored it without a start date or with one that can't be followed.
- */
-export function stopDay(record: ClinicalRecord, now: Date): string | null {
+/** An end date includes the whole prescription day. If a dose on that
+ * date falls tomorrow here, the action must name its actual final time. */
+export function stopChoice(record: ClinicalRecord, now: Date) {
   if (!isRecordDate(record.date) || !followsSchedule(record)) return null;
   const today = shift(now, 0);
-  const day = scheduleDay(record, dueTimes(record, +today, +shift(now, 1)).at(-1) ?? today);
-  return day >= record.date ? day : null;
+  const tomorrow = shift(now, 1);
+  const day = scheduleDay(record, dueTimes(record, +today, +tomorrow).at(-1) ?? today);
+  if (day < record.date) return null;
+  const lastDose = dueTimes({ ...record, endDate: day }, +tomorrow, +shift(now, 3)).at(-1);
+  return { day, lastDose };
+}
+export function stopDay(record: ClinicalRecord, now: Date): string | null {
+  const choice = stopChoice(record, now);
+  return choice && !choice.lastDose ? choice.day : null;
 }

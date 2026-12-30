@@ -58,6 +58,10 @@ export const recordSchema = (kind: ClinicalKind, kept?: string) =>
       endDate: z
         .string()
         .refine((date) => !date || isRecordDate(date), "Choose a valid date")
+        .refine(
+          (date) => kind !== "medications" || !date || /^20\d{2}-/.test(date),
+          "Choose an end date between 2000 and 2099",
+        )
         .optional(),
       frequency: z.enum([
         "daily",
@@ -135,7 +139,7 @@ export function RecordSheet({
 }) {
   const { save, removeRecord, store } = useHealth();
   // One identity for every retry of this form, so a lost response never makes a second record.
-  const [operation] = useState(() => ({ id: crypto.randomUUID(), at: new Date() }));
+  const operation = useRef<{ id: string; at: Date } | null>(null);
   const finish = useFinish(onClose);
   const [error, setError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -176,6 +180,24 @@ export function RecordSheet({
     note: "",
   };
   const dates = timed ? upcoming(preview, new Date()) : [];
+  const weekday =
+    frequency === "weekly" && isRecordDate(date)
+      ? new Date(date).toLocaleDateString("en-GB", { weekday: "long", timeZone: "UTC" })
+      : undefined;
+  const readable =
+    timed &&
+    isRecordDate(date) &&
+    times.every((time) => CLOCK.test(time)) &&
+    (frequency !== "weekdays" || !!weekdays.length) &&
+    (!(frequency === "days" || frequency === "weeks") ||
+      (Number.isInteger(interval) && interval > 0 && interval <= 99999));
+  const calendarDate = (value: string) =>
+    new Date(value).toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
   const setTimes = (next: string[]) =>
     form.setValue("times", next, {
       shouldDirty: true,
@@ -198,8 +220,9 @@ export function RecordSheet({
   const place = elsewhere ? ` (${zoneName(timeZone)})` : "";
   const timeId = (index: number) => (index ? `hlt-time-${index + 1}` : "hlt-time");
   // The form gives focus to the first field that is wrong, but doesn't know the times' own fields.
-  const showTime = ({ name, dose, times: wrong }: FieldErrors<RecordDraft>) => {
-    if (!name && !dose && Array.isArray(wrong))
+  const showTime = ({ name, dose, weekdays, times: wrong }: FieldErrors<RecordDraft>) => {
+    if (!name && !dose && weekdays) document.getElementById("hlt-weekday-1")?.focus();
+    else if (!name && !dose && Array.isArray(wrong))
       document.getElementById(timeId(wrong.findIndex(Boolean)))?.focus();
   };
   return (
@@ -224,7 +247,8 @@ export function RecordSheet({
                 setWriting(false);
                 return;
               }
-              await save(kind, values, record, operation);
+              operation.current ??= { id: crypto.randomUUID(), at: new Date() };
+              await save(kind, values, record, operation.current);
               finish();
             } catch (cause) {
               setWriting(false);
@@ -292,6 +316,8 @@ export function RecordSheet({
                         type="checkbox"
                         id={`hlt-weekday-${i + 1}`}
                         checked={weekdays.includes(i + 1)}
+                        aria-invalid={!!fieldError("weekdays")}
+                        aria-describedby="hlt-weekdays-error"
                         onChange={(event) =>
                           form.setValue(
                             "weekdays",
@@ -328,7 +354,6 @@ export function RecordSheet({
                   </p>
                 </>
               )}
-              {frequency === "monthly" && <p>Months without that date are skipped.</p>}
               {timed && (
                 <>
                   <p className="hlt-muted hlt-small" id="hlt-dose-note">
@@ -425,19 +450,20 @@ export function RecordSheet({
               {frequency === "monthly" && (
                 <p className="hlt-muted hlt-small">Months without this date are skipped.</p>
               )}
-              {frequency === "weekly" && (
-                <p className="hlt-muted hlt-small">Repeats every seven days from this date.</p>
-              )}
               <label htmlFor="hlt-record-end">End date (optional)</label>
               <Input id="hlt-record-end" type="date" {...described("endDate", "hlt-record-end")} />
               <p id="hlt-record-end-error" role="alert">
                 {fieldError("endDate")}
               </p>
-              {timed && (
+              {readable && (
                 <div role="status" className="hlt-info-note">
+                  <strong>{schedule({ ...preview, times: timesOf(preview) }, weekday)}</strong>
+                  <br />
+                  From {calendarDate(date)}
+                  {endDate && isRecordDate(endDate) ? ` through ${calendarDate(endDate)}` : ""}.
+                  <br />
                   {dates.length ? (
                     <>
-                      {schedule({ ...preview, times: timesOf(preview) })}.<br />
                       Next dates ·{" "}
                       {dates
                         .map((d) =>
@@ -452,7 +478,7 @@ export function RecordSheet({
                         .join(" · ")}
                     </>
                   ) : (
-                    "No upcoming dates. Check the schedule and dates."
+                    "No future doses in these dates."
                   )}
                 </div>
               )}

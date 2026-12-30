@@ -1038,6 +1038,7 @@ it("previews chosen weekdays and checks before logging an extra dose", async () 
   });
   await submit();
   await eventually(() => expect(document.body.textContent).toContain("Choose at least one day"));
+  expect(document.activeElement?.id).toBe("hlt-weekday-1");
   const day = (NOW.getDay() + 1) % 7 || 7;
   await click(document.querySelector(`#hlt-weekday-${day}`) as HTMLInputElement);
   await eventually(() => expect(document.body.textContent).toContain("Next dates"));
@@ -1251,3 +1252,203 @@ it("makes a failed check explicit before a save and a retry preserves the name",
   await submit();
   await eventually(() => expect(sheet()).toBeNull());
 });
+
+const atClock = (when: string, test: () => Promise<void>) => async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(when) });
+  try {
+    await test();
+  } finally {
+    vi.useRealTimers();
+  }
+};
+const repeatPill = {
+  frequency: "days" as const,
+  interval: 2,
+  date: "2026-11-01",
+  times: ["08:00"],
+};
+const openMedicines = (session: PodSession) =>
+  mount(h(HealthProvider, { session, children: h(RecordsView, { kind: "medications" }) }));
+const openMedicineSummary = (session: PodSession) =>
+  mount(h(HealthProvider, { session, children: h(MedicationToday) }));
+const currentSheet = () => document.querySelector('[role="dialog"]') as HTMLElement;
+const openPill = async (session: PodSession) => {
+  const list = await openMedicines(session);
+  await eventually(() => button("Example pill", list.host));
+  await click(button("Example pill", list.host));
+  await eventually(() => button("Edit medicine"));
+  return list;
+};
+it(
+  "selects the earliest next medicine after taking a dose without forgetting today's rows",
+  atClock("2026-11-01T08:00:30Z", async () => {
+    const { session, add, store } = await setup();
+    await add("medications", "pill", repeatPill);
+    await add("medications", "second", {
+      ...repeatPill,
+      name: "Another",
+      frequency: "monthly",
+      date: "2026-10-20",
+    });
+    const home = await openMedicineSummary(session);
+    await eventually(() => button("Taken Example pill"));
+    await click(button("Taken Example pill"));
+    await eventually(() => button("Undo Example pill"));
+    await eventually(async () =>
+      expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1),
+    );
+    expect(home.host.textContent).toContain("Next · Example pill");
+  }),
+);
+it(
+  "does not advertise a dose taken early as the next one on its card",
+  atClock("2026-11-01T07:15Z", async () => {
+    const { session, add, store } = await setup();
+    await add("medications", "pill", repeatPill);
+    const home = await openMedicineSummary(session);
+    await eventually(() => button("Taken Example pill"));
+    await click(button("Taken Example pill"));
+    await eventually(async () =>
+      expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(1),
+    );
+    await home.unmount();
+    const list = await openMedicines(session);
+    await eventually(() => expect(list.host.textContent).toContain("1 of 1 dose taken"));
+    expect(list.host.textContent).not.toContain("Next: Today");
+    expect(list.host.textContent).toMatch(/Next: .*3 Nov|Next: .*Nov 3/);
+  }),
+);
+it(
+  "keeps Undo in history after a dose moves back across reader midnight",
+  atClock("2026-11-03T00:30Z", async () => {
+    const { session, add, store } = await setup();
+    const statement = await add("medications", "pill", {
+      ...repeatPill,
+      date: "2026-11-02",
+      timeZone: "America/Los_Angeles",
+      times: ["16:30"],
+    });
+    await logDoses(store, OWNER, [
+      { statement, id: "first", at: new Date(), scheduledAt: new Date(), outcome: "taken" },
+    ]);
+    const [before] = await loadRecords(store, "medications");
+    await saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      draft({ ...before, times: ["15:30"] }),
+      { etag: before?.etag as string },
+      new Date("2026-11-03T00:45Z"),
+    );
+    await openPill(session);
+    await eventually(() => expect(currentSheet().textContent).toContain("1 of 1 dose taken"));
+    expect(currentSheet().textContent).toContain("Undo");
+  }),
+);
+it(
+  "dates the schedule change from saving when an editor stays open overnight",
+  atClock("2026-11-01T23:58Z", async () => {
+    const { session, add, store } = await setup();
+    await add("medications", "pill", repeatPill);
+    await openPill(session);
+    await click(button("Edit medicine"));
+    await eventually(() => expect(document.querySelector("#hlt-time")).toBeTruthy());
+    vi.setSystemTime(new Date("2026-11-02T00:03Z"));
+    await fill("#hlt-time", "17:00");
+    await submit();
+    await eventually(() => expect(currentSheet()).toBeNull());
+    const [r] = await loadRecords(store, "medications");
+    expect(r?.past?.[0]?.until).toEqual(new Date("2026-11-02"));
+  }),
+);
+it(
+  "retains a logged as-needed dose and its Undo on summary after a schedule is added",
+  atClock("2026-11-01T09:15Z", async () => {
+    const { session, add, store } = await setup();
+    const statement = await add("medications", "pill", { ...repeatPill, frequency: "none" });
+    await logDoses(store, OWNER, [
+      { id: "extra", statement, at: new Date(), scheduledAt: null, outcome: "taken" },
+    ]);
+    const [r] = await loadRecords(store, "medications");
+    await saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      draft({ ...repeatPill, times: ["18:00"] }),
+      { etag: r?.etag as string },
+      new Date(),
+    );
+    const home = await openMedicineSummary(session);
+    await eventually(() => button("Taken Example pill", home.host));
+    expect(home.host.textContent).toMatch(/Taken at .*9:15/);
+    const undo = home.host.querySelector<HTMLButtonElement>('[aria-label^="Undo"]');
+    expect(undo).not.toBeNull();
+    await click(undo as HTMLButtonElement);
+    await eventually(async () =>
+      expect(await loadDoses(store, doseRange(new Date()))).toHaveLength(0),
+    );
+  }),
+);
+it(
+  "does not claim the whole day is done with an unsupported repeat",
+  atClock("2026-11-01T08:05Z", async () => {
+    const { session, add, store } = await setup();
+    const statement = await add("medications", "pill", repeatPill);
+    await logDoses(store, OWNER, [
+      {
+        statement,
+        id: "first",
+        at: new Date(),
+        scheduledAt: new Date("2026-11-01T08:00Z"),
+        outcome: "taken",
+      },
+    ]);
+    await add("medications", "unknown", { ...repeatPill, name: "Other", frequency: "other" });
+    const home = await openMedicineSummary(session);
+    await eventually(() => button("Undo Example pill"));
+    expect(home.host.textContent).toContain("Schedule not supported here");
+    expect(home.host.textContent).not.toContain("All done for today");
+  }),
+);
+it(
+  "names the actual final dose when the prescription day straddles reader midnight",
+  atClock("2026-11-02T17:00Z", async () => {
+    const { session, add, store } = await setup();
+    await add("medications", "pill", {
+      ...repeatPill,
+      frequency: "weekdays",
+      weekdays: [1, 3, 5],
+      timeZone: "America/Los_Angeles",
+      times: ["08:00", "20:00"],
+    });
+    await openPill(session);
+    expect(currentSheet().textContent).not.toContain("Stop after today");
+    const stop = [...currentSheet().querySelectorAll("button")].find((b) =>
+      /Stop after Tomorrow, .*4:00/.test(b.textContent ?? ""),
+    );
+    expect(stop).toBeDefined();
+    await click(stop as HTMLButtonElement);
+    await eventually(async () =>
+      expect((await loadRecords(store, "medications"))[0]?.endDate).toBe("2026-11-02"),
+    );
+    await eventually(() => button("Keep taking it"));
+  }),
+);
+
+it(
+  "reads back an ended weekly course and refuses a last day beyond the scheduler",
+  atClock("2026-11-14T13:05Z", async () => {
+    const { session, add } = await setup();
+    await add("medications", "pill", { ...repeatPill, frequency: "weekly", endDate: "2026-11-14" });
+    await openPill(session);
+    await click(button("Edit medicine"));
+    await eventually(() => expect(document.querySelector("#hlt-time")).toBeTruthy());
+    const preview = () => currentSheet().querySelector(".hlt-info-note[role=status]")?.textContent;
+    expect.soft(preview()).toMatch(/Sunday.*08:00.*14 Nov/);
+    await fill("#hlt-record-end", "2100-01-01");
+    await submit();
+    expect(document.querySelector("#hlt-record-end-error")?.textContent).toContain("2099");
+  }),
+);

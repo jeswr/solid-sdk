@@ -122,3 +122,46 @@ test("a first medicine list shows the right days, warns about penicillin and kee
   );
   await accessible(page);
 });
+
+async function createTablet(page: Page) {
+  const sheet = page.getByRole("dialog");
+  await button(page, "Add medicine").first().press("Enter");
+  await sheet.getByLabel("Name", { exact: true }).fill("Alternate tablet");
+  await sheet.getByLabel("Schedule", { exact: true }).selectOption("days");
+  await sheet.getByLabel("Dose", { exact: true }).fill("1 tablet");
+  await button(page, "Save record").press("Enter");
+  await expect(sheet).toBeHidden();
+  await historySettled(page);
+}
+
+test("the next unanswered time and yesterday's recorded time survive a midnight edit", async ({
+  page,
+}) => {
+  await createTablet(page);
+  await ready(page, "/health", "Summary");
+  const panel = page.getByRole("region", { name: "Medicines", exact: true });
+  await button(page, "Taken Alternate tablet").press("Enter");
+  await expect(button(page, "Undo Alternate tablet")).toBeFocused();
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await expect(panel).toContainText(/Next · Alternate tablet · Tue,? 3 Nov.*8:00/);
+  await page.clock.setFixedTime(new Date("2026-11-01T23:57Z"));
+  await ready(page, "/health/medications", "Medicines");
+  await button(page, "Alternate tablet").press("Enter");
+  await button(page, "Edit medicine").press("Enter");
+  const sheet = page.getByRole("dialog");
+  await page.clock.setFixedTime(new Date("2026-11-02T00:03Z"));
+  await sheet.getByLabel("Dose time", { exact: true }).fill("17:00");
+  await button(page, "Save record").press("Enter");
+  await expect(sheet).toBeHidden();
+  await historySettled(page);
+  await ready(page, "/health/medications", "Medicines");
+  await button(page, "Alternate tablet").press("Enter");
+  await expect(sheet).toContainText("1 of 1 dose taken");
+  await sheet.getByRole("button", { name: /^Undo / }).press("Enter");
+  await expect(page.getByText("Saving to your pod…")).toHaveCount(0);
+  await expect(sheet).toBeVisible();
+  await ready(page, "/health", "Summary");
+  await expect(button(page, "Taken Alternate tablet, Yesterday, 8:00")).toBeVisible();
+  await expect(panel).toContainText(/Next · Alternate tablet · Tomorrow, 17:00/);
+  await accessible(page);
+});

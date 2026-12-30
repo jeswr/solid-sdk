@@ -21,6 +21,7 @@ import {
   loadDoses,
   logDoses,
   scheduledDoses,
+  stopDay,
   summaryDoses,
 } from "../src/apps/health/lib/data/doses";
 import { toFhirRecords } from "../src/apps/health/lib/data/export";
@@ -561,4 +562,14 @@ describe("tracking for widely spaced doses", () => {
       expected: 1,
     });
   });
+});
+
+it("never treats an inclusive day with a dose after the reader's midnight as stop after today", async () => {
+  const p = await medicine({
+    ...selected,
+    weekdays: [1, 3, 5],
+    times: ["08:00", "20:00"],
+    timeZone: "America/Los_Angeles",
+  });
+  expect(stopDay(await p.read(), new Date("2026-11-02T17:00Z"))).toBeNull();
 });
