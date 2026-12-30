@@ -19,12 +19,12 @@ under:reliance a ans:Applicability; rdfs:label "Reliance, every version";
     ans:coversVersion <https://answerableagents.org/ns/profile/reliance/precedence-rules/0.1>, <https://answerableagents.org/ns/profile/reliance/stated-confidence/0.1>, <https://answerableagents.org/ns/profile/reliance/corroboration/0.1>, <https://answerableagents.org/ns/profile/reliance/quality-certificate/0.1>;
     rdfs:comment "Every configuration that selects a reliance profile version. The pinned text of the versions 0.1 has RL-8 and RL-9 in the same words as the current text.".
 
-rule:reliance-by-choice a ans:CheckRule; ans:appliesUnder under:reliance; vs:term_status "testing";
+rule:reliance-by-choice a ans:CheckRule; ans:appliesUnder under:reliance; vs:term_status "unstable";
     ans:atCheck check:limits-approval;
     ans:givesVerdict v:ask-principal;
     ans:verdictReason r:method-not-accepted;
     rdfs:comment "An action depends on a claim that is not admitted, a statement of it arrived, the domain profile names its kind as one a person may choose to rely on, the mandate names someone who decides, no approval that CORE-OUT-7 accepts covers this exact action and names the statement, and this question has not been refused or left unanswered (RL-8, CORE-OUT-15). After a no, or no answer, the action is stopped. With an approval the approved branch of rule:support applies and nobody is asked again. The statement is not admitted and never reaches the core. The approver sees the statement, who made it and that nobody vouches for it. A yes covers that action only.".
-rule:method-accepted-exactly a ans:CheckRule; ans:appliesUnder under:reliance; vs:term_status "testing";
+rule:method-accepted-exactly a ans:CheckRule; ans:appliesUnder under:reliance; vs:term_status "unstable";
     ans:atCheck check:fitness;
     ans:givesVerdict v:fail;
     ans:verdictReason r:method-not-accepted;

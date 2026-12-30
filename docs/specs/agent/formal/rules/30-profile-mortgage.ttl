@@ -25,7 +25,7 @@ rule:mortgage-purpose-unlisted a ans:CheckRule; ans:appliesUnder under:mortgage-
     ans:givesVerdict v:indeterminate;
     ans:verdictReason r:unsupported-term;
     rdfs:comment "A receiver under baseline/0.1 meets a mortgage purpose: the check that meets it gives this verdict (MG-5).".
-rule:mortgage-rate-limit a ans:CheckRule; ans:appliesUnder under:mortgage-out-of-limit; vs:term_status "testing";
+rule:mortgage-rate-limit a ans:CheckRule; ans:appliesUnder under:mortgage-out-of-limit; vs:term_status "unstable";
     ans:atCheck check:limits-approval;
     ans:givesVerdict v:fail;
     ans:verdictReason r:limit-exceeded;
