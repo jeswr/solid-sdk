@@ -247,3 +247,12 @@ table:profiles-16b a ans:SpecTable; rdfs:label "Profiles of 16b-reliance";
         <https://answerableagents.org/ns/profile/reliance/corroboration>
         <https://answerableagents.org/ns/profile/reliance/quality-certificate>
     ).
+
+table:profiles-17 a ans:SpecTable; rdfs:label "Profiles of 17-usage-control";
+    dcterms:isPartOf <https://answerableagents.org/ns/spec/layer/usage-control/0.5>;
+    ans:rows (
+        <https://answerableagents.org/ns/profile/usage-control/odrl-rules>
+        <https://answerableagents.org/ns/profile/usage-control/odrl-model-tighten>
+        <https://answerableagents.org/ns/profile/usage-control/human-approval>
+        <https://answerableagents.org/ns/profile/usage-control/solid-access-control>
+    ).
