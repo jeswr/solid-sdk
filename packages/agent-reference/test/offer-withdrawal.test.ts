@@ -23,6 +23,7 @@ import { type ConversationState, challengeState, transition } from "../src/core/
 import { DEFAULT_LIMITS } from "../src/core/limits.js";
 import type {
   ActionIntent,
+  Agreement,
   AuthorisationDecision,
   EvidenceItem,
   JsonObject,
@@ -46,7 +47,13 @@ import { respondWithReplies, wireDigest } from "../src/runtime/transmission.js";
 import { Cast, craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/common.js";
 import { reissue } from "../src/setup.js";
 import { FileLedger, type LedgerEntry, MemoryLedger } from "../src/store/ledger.js";
-import { domainValue, MemoryStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
+import {
+  domainValue,
+  FileStateStore,
+  MemoryStateStore,
+  SnapshotNotSyncedError,
+  type StateStore,
+} from "../src/store/state.js";
 import { BASELINE, baselineRegistry } from "../src/suites/baseline.js";
 import { profileVersion } from "../src/suites/registry.js";
 import { type OwnListEntry, TrustResolver } from "../src/trust/resolver.js";
@@ -113,6 +120,7 @@ async function fixture(
     reconcile?: import("../src/runtime/operations.js").EffectAdapter["reconcile"];
     coreVersion?: string;
     fileLedger?: (name: string) => FileLedger;
+    stateStore?: (name: string) => StateStore;
   } = {},
 ) {
   const { delivery } = options;
@@ -314,6 +322,11 @@ async function fixture(
             "terms.nothingFurtherDue": { type: "code", values: ["Q-17"] },
           }),
         ...(changes ? { "terms.end": { type: "date" } } : {}),
+        ...(terms.duties && {
+          "terms.duties.*.kind": { type: "code", values: ["delete"] },
+          "terms.duties.*.items.*": { type: "code", values: ["urn:test:item"] },
+          "terms.duties.*.by": { type: "date" },
+        }),
         ...(relay || (changes && terms.purpose) ? { "terms.purpose": { type: "identifier" } } : {}),
       },
     },
@@ -372,7 +385,7 @@ async function fixture(
       observed: {},
     }),
   );
-  const stores = new Map<string, { store: MemoryStateStore; ledger: MemoryLedger | FileLedger }>();
+  const stores = new Map<string, { store: StateStore; ledger: MemoryLedger | FileLedger }>();
   const offerorList: OwnListEntry[] = [{ party: offeree.party, tasks: [operation.id] }];
   if (options.mixed) offerorList.push({ party: other.party, tasks: [operation.id] });
   const current = {
@@ -382,7 +395,7 @@ async function fixture(
   };
   const open = async (who: typeof offeror, discoveryKey?: PinnedKey) => {
     const saved = stores.get(who.name) ?? {
-      store: new MemoryStateStore(),
+      store: options.stateStore?.(who.name) ?? new MemoryStateStore(),
       ledger:
         options.fileLedger?.(who.name) ??
         new MemoryLedger({ segmentMaxEntries: options.segmentMaxEntries }),
@@ -658,7 +671,7 @@ it("renders the other party's terms in words or on separate lines", async () => 
   }
 });
 
-it("shows a purpose that only the payment document has", async () => {
+it("refuses an offer with a purpose that only the payment document has", async () => {
   const terms = {
     service: "Translation",
     validFrom: "2026-11-13T09:00:00Z",
@@ -678,9 +691,11 @@ it("shows a purpose that only the payment document has", async () => {
     conversation,
     body: { ...message.body, terms: changed, termsDigest: digestOf(changed) },
   });
-  expect(await f.b.receive(wire)).toMatchObject({ disposition: "pending-approval" });
-  const held = f.b.pendingApprovals().find((next) => next.conversation === conversation);
-  expect(f.b.approvalPrompt(required(held).actionDigest)).toContain("urn:purpose:hidden");
+  const { outbound } = await f.b.receive(wire);
+  expect(outbound[0]?.message).toMatchObject({
+    kind: "refuse",
+    body: { reason: "protocol-violation" },
+  });
   f.a.close();
   f.b.close();
 });
@@ -1859,6 +1874,22 @@ it("refuses dispatch when a state checkpoint fails before the last check", async
   }
 });
 
+it("does not repeat a saved reply after a snapshot sync failure", async () => {
+  const f = await pair();
+  const { store } = required(f.stores.get(offeror.name));
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  expect(f.a.mayRepeatReply(f.receipt.id)).toBe(true);
+  const save = store.save.bind(store);
+  using _saving = vi.spyOn(store, "save").mockImplementationOnce((state) => {
+    save(state);
+    throw failure;
+  });
+  await expect(f.a.checkpoint()).rejects.toBe(failure);
+  expect(f.a.mayRepeatReply(f.receipt.id)).toBe(false);
+  f.a.close();
+  f.b.close();
+});
+
 it("finds a cut-off step again after a second restart when the last check held it back", async () => {
   const f = await pair();
   const cut = required((await f.step(f.conversation)).outbound[0]);
@@ -2073,11 +2104,89 @@ it("rolls back a ledger write ahead of the outbox checkpoint on restart", async 
   b.close();
 });
 
+it.each([
+  "first",
+  "replacement",
+] as const)("retries an approved %s acceptance after its joint save fails", async (kind) => {
+  const f = await fixture(
+    {
+      ...quote,
+      duties: [{ kind: "delete", items: ["urn:test:item"], by: "2026-11-14T09:00:00Z" }],
+    },
+    undefined,
+    false,
+    true,
+    true,
+    { onAgreement: () => ({ requiredOutcomes: ["self"] }) },
+  );
+  let { conversation } = f;
+  if (kind === "replacement") {
+    const initial = await f.approveAccept();
+    await f.b.receive(required((await f.a.receive(initial.wire)).outbound[0]).wire);
+    const offer = required(
+      (await offerFrom(f.a, offeree, { ...quote, replaces: [f.offerDigest] })).outbound[0],
+    );
+    expect(await f.b.receive(offer.wire)).toMatchObject({ disposition: "pending-approval" });
+    conversation = offer.conversation;
+  }
+  holdReleaseOnce(f.b, "accept");
+  const held = await f.b.submitApproval(await f.approval(conversation));
+  const pending = required(held.pendingApproval);
+  const { store, ledger } = required(f.stores.get(offeree.name));
+  const before = store.load();
+  const failure = new Error("Save failed before replacement");
+  const save = store.save.bind(store);
+  let failed: Agreement | undefined;
+  using _saving = vi.spyOn(store, "save").mockImplementation((state) => {
+    const formed = Object.values(state.agreements).find((a) => a.conversation === conversation);
+    if (!failed && formed) {
+      failed = formed;
+      throw failure;
+    }
+    save(state);
+  });
+  const approval = await f.cast.approval(offeree.name, pending.actionDigest, conversation);
+  const result = await f.b.submitApproval(approval).catch((error: unknown) => error);
+  const { id, acceptance } = required(failed);
+  const wait = `_agreementWait:${acceptance}`;
+  const after = `_agreementAfter:${acceptance}`;
+  const rows = () =>
+    ledger
+      .entries()
+      .map(({ record }) => record)
+      .filter((row) => row.id === id || row.agreement === id || row.source === id);
+  const checkRollback = (state: typeof before) => {
+    expect(state.agreements).toEqual(before.agreements);
+    expect(state.duties).toEqual(before.duties);
+    expect(state.domain[after]).toBeUndefined();
+    expect(state.domain[wait]).toBeDefined();
+    expect(state.outbox[acceptance]).toBeUndefined();
+    expect(state.pending).toEqual({});
+    expect(rows()).toEqual([]);
+  };
+  checkRollback(f.b["state"]);
+  expect(result).toBe(failure);
+  await f.b.checkpoint();
+  checkRollback(store.load());
+  expect((await f.b.recover()).outbound).toContainEqual(
+    expect.objectContaining({ id: acceptance }),
+  );
+  await f.b.recover();
+  expect(store.load().agreements[id]).toBeDefined();
+  expect(store.load().domain[wait]).toBeUndefined();
+  expect(rows().map((row) => row.type)).toEqual([
+    "agreement",
+    kind === "first" ? "duty-created" : "agreement-pending",
+  ]);
+  f.a.close();
+  f.b.close();
+});
+
 function savedPrefixes({
   store,
   ledger,
 }: {
-  store: MemoryStateStore;
+  store: StateStore;
   ledger: MemoryLedger | FileLedger;
 }) {
   const checkpoints: ReturnType<typeof store.load>[] = [];
@@ -3323,6 +3432,67 @@ it("releases both parts once for an offer with compensation", async () => {
   }
 });
 
+/** The JSON-LD without each property that has this IRI as its value. */
+function withoutValue(value: unknown, iri: string): unknown {
+  if (Array.isArray(value)) return value.map((item) => withoutValue(item, iri));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([, item]) => item !== iri && (item as { "@id"?: string } | null)?.["@id"] !== iri)
+      .map(([key, item]) => [key, withoutValue(item, iri)]),
+  );
+}
+
+it.each([
+  "no purpose or payer",
+  "different purpose",
+  "different payer",
+  "different payer, addressed to the actor only",
+] as const)("checks a signed payment offer with %s in the RDF document", async (difference) => {
+  const f = await fixture();
+  const base = {
+    service: "Translation",
+    validFrom: "2026-11-13T09:00:00Z",
+    validUntil: "2026-11-14T09:00:00Z",
+    compensation: { payee: offeror.party, amount: "5", currency: "GBP" },
+  };
+  const { payment } = await withPaymentOffer(
+    difference === "different purpose" ? { ...base, purpose: "urn:purpose:other" } : base,
+    difference.startsWith("different payer") ? offeror.party : offeree.party,
+  );
+  const mismatched = {
+    ...base,
+    ...(difference === "no purpose or payer" || difference === "different purpose"
+      ? { purpose: "urn:purpose:translation" }
+      : {}),
+    payment: required(payment),
+  };
+  const allowed = difference === "no purpose or payer";
+  if (allowed) {
+    const text = JSON.stringify(mismatched.payment);
+    expect(text).toContain(offeree.party);
+    mismatched.payment = withoutValue(mismatched.payment, String(offeree.party)) as JsonObject;
+    expect(JSON.stringify(mismatched.payment)).not.toContain(offeree.party);
+  }
+  const offer = f.offer.message as Message<"propose">;
+  const wire = await craftSigned(f.cast.get(offeror.name), {
+    ...offer,
+    ...(difference.endsWith("only") && { to: { actor: offer.to!.actor } }),
+    id: "urn:test:mismatched-offer",
+    conversation: "urn:test:mismatched-negotiation",
+    body: { ...offer.body, terms: mismatched, termsDigest: digestOf(mismatched) },
+  });
+  const result = await f.b.receive(wire);
+  if (allowed) expect(result).toMatchObject({ disposition: "pending-approval" });
+  else
+    expect(result.outbound[0]?.message, result.reason ?? result.disposition).toMatchObject({
+      kind: "refuse",
+      body: { reason: "protocol-violation" },
+    });
+  f.a.close();
+  f.b.close();
+});
+
 it("records the stopped acceptance locally when the principal declines", async () => {
   const f = await fixture();
   const pending = required(f.b.pendingApprovals()[0]);
@@ -4476,6 +4646,82 @@ it.each([
   expect((await f.b.recover()).outbound).toEqual([]);
 });
 
+it("reports the final receipt save failure even when its release ending needs a retry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "final-receipt-"));
+  const store = new FileStateStore(join(dir, "offeror"));
+  try {
+    const f = await fixture(quote, undefined, false, true, true, {
+      stateStore: (name) => (name === offeror.name ? store : new MemoryStateStore()),
+    });
+    try {
+      const accept = await f.approveAccept();
+      const { ledger } = required(f.stores.get(offeror.name));
+      const saveError = new Error("receipt snapshot could not be replaced");
+      const append = vi.spyOn(ledger, "append");
+      const save = store.save.bind(store);
+      let endingIndex: number | undefined;
+      vi.spyOn(store, "save").mockImplementation((state) => {
+        if (endingIndex !== undefined || !state.recordMessages[f.offer.id]?.answer) {
+          save(state);
+          return;
+        }
+        expect(f.a["writtenTogether"]).toBeDefined();
+        const decision = store.load().recordMessages[f.offer.id];
+        expect(decision).toMatchObject({
+          settledAccept: accept.id,
+          settledDigest: digestOf(accept.message),
+        });
+        expect(decision?.answer).toBeUndefined();
+        const rename = vi.spyOn(fs, "renameSync").mockImplementationOnce(() => {
+          endingIndex = append.mock.calls.length;
+          append.mockImplementationOnce(() => {
+            throw new Error("release ending could not be appended");
+          });
+          throw saveError;
+        });
+        syncBuiltinESMExports();
+        try {
+          save(state);
+        } finally {
+          rename.mockRestore();
+          syncBuiltinESMExports();
+        }
+      });
+
+      await expect(f.a.receive(accept.wire)).rejects.toBe(saveError);
+      const index = required(endingIndex);
+      const ending = append.mock.calls[index]?.[0];
+      expect(ending).toMatchObject({
+        type: "message-release-aborted",
+        reason: "record-unavailable",
+      });
+      expect(append.mock.calls[index + 1]?.[0]).toEqual(ending);
+      expect(records(ledger, "message-release-aborted").map(({ record }) => record)).toEqual([
+        ending,
+      ]);
+      expect(store.load().recordMessages[f.offer.id]?.answer).toBeUndefined();
+
+      const { outbound } = await f.a.recover();
+      expect(outbound).toHaveLength(1);
+      const receipt = required(outbound[0]);
+      expect(receipt.message).toMatchObject({
+        kind: "receipt",
+        body: { ref: digestOf(accept.message), outcome: "completed" },
+      });
+      expect(store.load().recordMessages[f.offer.id]?.answer).toBe(receipt.id);
+      expect(f.a.outboxMessages(f.conversation).filter((o) => o.kind === "receipt")).toHaveLength(
+        1,
+      );
+    } finally {
+      f.a.close();
+      f.b.close();
+    }
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 it("makes a waiting answer once its recipient is no longer blocked, and only once", async () => {
   const f = await fixture(quote, undefined, false, true);
   const accept = await f.approveAccept();
@@ -5050,6 +5296,105 @@ it("saves the end of an expired performance question, although no answer waits",
   expect(save.mock.lastCall?.[0].ledgerAuditHead).toEqual(f.a["ledger"].head());
   await f.a.releaseAnswers();
   expect(save).toHaveBeenCalledOnce();
+  f.a.close();
+  f.b.close();
+});
+
+it("keeps the conversation and a held step open after a receipt that names other terms", async () => {
+  const f = await fixture(quote, undefined, false, true, false, {
+    askStep: true,
+    onAgreement: (ctx, agreement, side) => {
+      const plan = planWithApproval()(ctx, agreement, side);
+      if (side !== "offeror" || plan instanceof Promise) return { requiredOutcomes: ["self"] };
+      const [asks, allowed] = plan.messages ?? [];
+      return {
+        requiredOutcomes: ["peer"],
+        messages: [required(allowed), required(asks)],
+        effects: [],
+      };
+    },
+  });
+  const accept = await f.approveAccept();
+  const accepted = await f.a.receive(accept.wire);
+  const invoke = required(accepted.outbound.find(({ kind }) => kind === "invoke"));
+  const report = (id: string, ref: string) =>
+    craftSigned(f.cast.get(offeree.name), {
+      ...accept.message,
+      id,
+      kind: "receipt",
+      inReplyTo: invoke.id,
+      body: { ref, activity: "urn:test:activity", outcome: "completed", final: true },
+    } as Message<"receipt">);
+  const wrong = await f.a.receive(await report("urn:test:wrong", digestOf("other terms")));
+  expect(wrong).toMatchObject({ disposition: "rejected", reason: "receipt-mismatch" });
+  expect(f.a.conversation(f.conversation)?.phase).toBe("agreed");
+  expect(f.a.pendingApprovals()).toHaveLength(1);
+  // The same report about the agreed terms completes it, and ends the held step.
+  expect((await f.a.receive(await report("urn:test:right", f.offerDigest))).disposition).toBe(
+    "accepted",
+  );
+  expect(f.a.conversation(f.conversation)?.phase).toBe("completed");
+  expect(f.a.pendingApprovals()).toEqual([]);
+  f.a.close();
+  f.b.close();
+});
+
+it.each([
+  "approve",
+  "deny",
+] as const)("acts on the answer (%s) to an effect at once, although its plan closed the exchange", async (decision) => {
+  const f = await fixture(quote, undefined, false, true, true, {
+    askStep: true,
+    onAgreement: (ctx, agreement, side) => {
+      if (side !== "offeror") return { requiredOutcomes: ["self"] };
+      return {
+        requiredOutcomes: ["self"],
+        messages: [
+          {
+            kind: "receipt",
+            body: {
+              activity: required(ctx.message).id,
+              ref: agreement.termsDigest,
+              outcome: "completed",
+              final: true,
+            },
+          },
+        ],
+        effects: [1, 2].map((i) => ({
+          adapter: "urn:test:adapter",
+          key: `urn:test:effect:${i}`,
+          activityType: "use",
+          params: { i },
+          intent: {
+            action: "use",
+            operation: operation.id,
+            target: "urn:step:ask",
+            recipient: offeree.party,
+            conversation: ctx.conversation.id,
+            parameters: { i },
+          },
+        })),
+      };
+    },
+  });
+  const accept = await f.approveAccept();
+  await f.a.receive(accept.wire);
+  expect(f.a.conversation(f.conversation)?.phase).toBe("completed");
+  expect(f.a.pendingApprovals()).toHaveLength(2);
+  for (const done of [1, 2]) {
+    f.advance(1000);
+    const { actionDigest } = required(f.a.pendingApprovals()[0]);
+    const answered = await f.a.submitApproval(
+      await f.cast.approval(offeror.name, actionDigest, f.conversation, decision),
+    );
+    expect(answered.disposition, answered.detail).toBe("accepted");
+    expect(f.a.effectStates().filter(({ status }) => status === "concluded")).toHaveLength(done);
+    expect(f.execute).toHaveBeenCalledTimes(decision === "approve" ? done : 0);
+  }
+  // A later recovery has nothing left to do or to ask.
+  await f.a.recover();
+  expect(f.execute).toHaveBeenCalledTimes(decision === "approve" ? 2 : 0);
+  expect(f.a.pendingApprovals()).toEqual([]);
   f.a.close();
   f.b.close();
 });
