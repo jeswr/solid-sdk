@@ -134,6 +134,7 @@ import {
 } from "../mechanisms/policy-engine.js";
 import { OWN_STATUS_KEY } from "../mechanisms/status-key.js";
 import type { TrustStore } from "../mechanisms/trust.js";
+import { configurationById } from "../profile/configurations.js";
 import {
   CORE_CONTENT_VOCABULARY,
   type ContentProfile,
@@ -146,7 +147,6 @@ import {
   type KnownContent,
   releaseClaims,
 } from "../profile/content.js";
-import { configurationDefinition } from "../profile/local-configurations.js";
 import type { WireMessage } from "../store/state.js";
 import { packetView } from "../trace/packet.js";
 import type { TraceObservation, TraceSink } from "../trace/recorder.js";
@@ -1991,9 +1991,9 @@ export class OutboundGate {
   private unsignedAllowed(message: AnyMessage): boolean {
     const envelope =
       message instanceof MessageNode ? message : MessageEnvelopeNode.fromMessage(message);
-    return (
-      configurationDefinition(envelope.configurationId, this.deps.gate)?.unsignedRequestKinds ?? []
-    ).includes(envelope.messageKind);
+    return (configurationById(envelope.configurationId)?.unsignedRequestKinds ?? []).includes(
+      envelope.messageKind,
+    );
   }
 
   /** The principal's signed mandate, as loaded and verified: the rules every check reads. */
@@ -5774,8 +5774,7 @@ export class OutboundGate {
     }
     const anonymous =
       !envelope.participant.actor &&
-      configurationDefinition(envelope.configurationId, this.deps.gate)?.requesterAuthentication ===
-        "not-applicable";
+      configurationById(envelope.configurationId)?.requesterAuthentication === "not-applicable";
     if (
       this.recipientKeyMissing(message, purpose) ||
       (["pay", "distribute"].includes(opts.intent?.action ?? "") &&

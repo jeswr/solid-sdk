@@ -14,8 +14,7 @@
 import { z } from "zod";
 import type { Iri, JsonObject } from "../core/types.js";
 import type { RecordPolicy } from "../mechanisms/record-policy.js";
-import { CONFIG_ED25519 } from "./configurations.js";
-import { configurationDefinition, type LocalConfigurations } from "./local-configurations.js";
+import { CONFIG_ED25519, configurationById, isExecutable } from "./configurations.js";
 import { AWP, PILOT_PROFILE, PILOT_PROFILE_VERSION, TERM_REGISTER } from "./vocabulary.js";
 
 export interface OperationDescription {
@@ -344,12 +343,8 @@ export function selectConfiguration(input: {
   peer: PeerDescription;
   operation: { id: Iri; version: string };
   acceptedModels: readonly { id: string; version: string }[];
-  /** The configurations that this host registered under ids of its own. */
-  local?: LocalConfigurations;
 }): SelectionResult {
   const { peer } = input;
-  const executable = (id: string) =>
-    configurationDefinition(id, input.local)?.status === "executable";
   if (peer.profile.id !== PILOT_PROFILE || !versionAccepted("0.1.x", peer.profile.version)) {
     return {
       ok: false,
@@ -358,7 +353,7 @@ export function selectConfiguration(input: {
     };
   }
   const configuration = input.localAccepted.find(
-    (id) => executable(id) && peer.configurations.accepted.includes(id),
+    (id) => isExecutable(id) && peer.configurations.accepted.includes(id),
   );
   if (!configuration) {
     return {
@@ -390,7 +385,7 @@ export function selectConfiguration(input: {
       detail: `no common domain model version for ${operation.id}`,
     };
   }
-  if (!executable(configuration)) {
+  if (configurationById(configuration)?.status !== "executable") {
     return { ok: false, reason: "unsupported-configuration", detail: "not executable" };
   }
   return { ok: true, configuration, operation, model };
