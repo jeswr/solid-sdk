@@ -262,7 +262,9 @@ and `process` and `approve` write it to `released/` in their output folder. An a
 written again after a growing pause (30 seconds at first, one hour at most) until its final answer
 comes. Carry it again: the receiver drops a second copy. `get_status` lists the messages that
 still wait under `waitingForAgreement`. Work is left out of every output until the receipt that
-it follows has gone, because a peer without that receipt refuses it. The Gmail sender (§8) refuses
+it follows has gone, because a peer without that receipt refuses it. A written file
+counts as gone, so carry the folders in the order in which they were written, and the files of a
+folder in the order of their numbers. The Gmail sender (§8) refuses
 an agent with this version, because it never sends a message twice. And `list_outbound` keeps an acceptance until its final
 answer, also after `ack_outbound`.
 

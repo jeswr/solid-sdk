@@ -1565,6 +1565,16 @@ test("a receipt that is owed goes also when other messages cannot be released", 
   expect(f.arrived.slice(before)).toEqual(["receipt"]);
 });
 
+test("a poll reports why its release failed, also when what is owed cannot go", async () => {
+  const { f, runtime } = await unreachable();
+  f.advance(3_600_000);
+  vi.spyOn(runtime, "releaseAnswers").mockRejectedValueOnce(new Error("release failed"));
+  vi.spyOn(runtime, "owedCommitments").mockImplementation(() => {
+    throw new Error("a second fault");
+  });
+  await expect(f.adapter.pollApprovals()).rejects.toThrow("release failed");
+});
+
 test("work whose receipt never gets through ends at its own expiry", async () => {
   const { f, runtime, conversation, tries } = await unreachable();
   const before = f.arrived.length;
