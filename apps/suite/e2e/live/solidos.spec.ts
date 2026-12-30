@@ -1,6 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra (OpenAI Codex)
 // One pod, two separate sign-ins. Reopen in the other app so neither can pass on cached data.
 import { Contact, parseAddressBook } from "@jeswr/solid-task-model/contacts";
+import { Tracker } from "@jeswr/solid-task-model/tracker";
 import { NS } from "@jeswr/suite-vocab";
 import { type Browser, test as base, type Locator, type Page } from "@playwright/test";
 import type { Quad } from "@rdfjs/types";
@@ -12,12 +13,14 @@ import {
   readGroupsIndex,
   readPeopleIndex,
 } from "../../src/apps/contacts/lib/model/data";
+import { decodeRef } from "../../src/lib/refs";
 import {
   createPerson,
   expect,
   newContext,
   type Person,
   pageErrors,
+  quickAdd,
   settled,
   signIn,
 } from "./people";
@@ -55,6 +58,19 @@ const button = (inView: Page | Locator, name: string) =>
   inView.getByRole("button", { name, exact: true });
 const box = (inView: Page | Locator, name: string) =>
   inView.getByRole("textbox", { name, exact: true });
+
+// SolidOS links the label to the predicate. Some labels sit outside the accessibility tree.
+const fieldFor = (pane: Locator, predicate: string) =>
+  pane.locator(`.formFieldName:has(a[href="${predicate}"]) + .formFieldValue input`);
+
+async function editField(os: Page, field: Locator, address: string, value: string) {
+  await field.fill(value);
+  const saved = os.waitForResponse(
+    (r) => r.url() === documentUrl(address) && r.request().method() === "PATCH",
+  );
+  await field.press("Tab");
+  expect((await saved).ok()).toBe(true);
+}
 
 /** A plain fetch from the other origin has no session. Check inherited access too. */
 async function stillPrivate(os: Page, urls: string[]) {
@@ -190,8 +206,7 @@ async function organisation(os: Page, address: string, name: string) {
   const person = people.getByRole("listitem", { name });
   await expect(person, `SolidOS lists ${name} in the registered book`).toBeVisible();
   await person.click();
-  // SolidOS labels this input with a link to the predicate, outside the accessibility tree.
-  return pane.locator('.formFieldName:has(a[href$="#organization-name"]) + .formFieldValue input');
+  return fieldFor(pane, `${NS.VCARD}organization-name`);
 }
 
 async function makeSuiteBook(suite: Page, person: Person) {
@@ -218,12 +233,7 @@ test("A Suite contact can be edited in SolidOS without losing the email or label
   const card = await makeSuiteBook(suite, person);
   const book = await savedBook(os, "Hazel Fenn");
   const field = await organisation(os, book.address, "Hazel Fenn");
-  await field.fill("Garden Club");
-  const saved = os.waitForResponse(
-    (r) => r.url() === documentUrl(book.card) && r.request().method() === "PATCH",
-  );
-  await field.press("Tab");
-  expect((await saved).ok()).toBe(true);
+  await editField(os, field, book.card, "Garden Club");
   await book.check();
   await suite.reload();
   await expect(card).toContainText("Garden Club");
@@ -285,4 +295,125 @@ test("A SolidOS contact in a Suite book can be edited in Contacts", async ({
   await expect(button(pane, "Allotment")).toBeVisible();
   await addInSolidOS(os, pane);
   await editInContacts(os, suite, address);
+});
+
+const trackerClass = `${NS.WF}Tracker`;
+const task = (suite: Page, name: string) =>
+  suite.getByRole("main").getByRole("link", { name, exact: true });
+
+async function href(link: Locator) {
+  const url = await link.getAttribute("href");
+  if (!url) throw new Error("Expected a link to the saved item");
+  return url;
+}
+
+/** Both a tracker in the index and a project in a registered folder are discoverable. */
+async function listedProject(os: Page, location: string) {
+  if (!location.endsWith("/")) return location;
+  const folder = await openInSolidOS(os, location);
+  await folder.getByRole("option", { name: "orchard.ttl", exact: true }).dblclick();
+  return href(folder.getByRole("link", { name: "Orchard", exact: true }));
+}
+
+/** Check the link out to the state store and the links back from the task. */
+async function listedTask(os: Page, address: string, index: string, title: string) {
+  const pane = await openInSolidOS(os, address);
+  const link = pane.getByRole("link", { name: title, exact: true });
+  await expect(link, "The SolidOS tracker table lists the saved task").toBeVisible();
+  const id = await href(link);
+  const tracker = new Tracker(address, await readTriples(os, address), DataFactory);
+  const store = tracker.stateStore;
+  if (!store) throw new Error("The tracker has no state store");
+  expect(store.endsWith("/") ? new URL("./", id).href : documentUrl(id)).toBe(store);
+  const urls = [index, address, id];
+  await stillPrivate(os, urls);
+  const check = await preserve(os, urls, {
+    subject: id,
+    fields: [`${NS.DC}title`, `${NS.DCT}title`, `${NS.DCT}modified`],
+  });
+  return {
+    id,
+    pane,
+    link,
+    check: async () => {
+      await check();
+      await stillPrivate(os, urls);
+    },
+  };
+}
+
+test("A task in a Suite project can be renamed in SolidOS and reopened in Tasks", async ({
+  os,
+  suite,
+  person,
+}) => {
+  await signIn(suite, person);
+  await suite.goto("/tasks/inbox");
+  await expect(suite.getByText("Your Inbox is empty")).toBeVisible({ timeout: 60_000 });
+  await button(suite, "New project").click();
+  const project = suite.getByLabel("New project name", { exact: true });
+  await project.fill("Orchard");
+  await project.press("Enter");
+  await expect(suite.getByRole("heading", { level: 1, name: "Orchard" })).toBeVisible();
+  await quickAdd(suite);
+  const input = box(suite, "Task title");
+  await input.fill("Pick apples");
+  await input.press("Enter");
+  await expect(input).toHaveValue("");
+  await input.press("Escape");
+  const ref = new URL(await href(task(suite, "Pick apples")), suite.url()).searchParams.get("task");
+  if (!ref) throw new Error("Expected a saved task link");
+  await settled(suite);
+
+  const { address, index } = await privateLink(os, trackerClass);
+  const tracker = await listedProject(os, address);
+  const issue = await listedTask(os, tracker, index, "Pick apples");
+  expect(documentUrl(issue.id)).toBe(documentUrl(decodeRef(ref)));
+  await issue.link.click();
+  const title = fieldFor(issue.pane, `${NS.DC}title`);
+  await expect(title).toHaveValue("Pick apples");
+  await editField(os, title, issue.id, "Pick pears");
+  await issue.check();
+  await suite.reload();
+  await expect(task(suite, "Pick pears")).toBeVisible();
+});
+
+test("A tracker and task made in SolidOS can be found and edited in Tasks", async ({
+  os,
+  suite,
+  person,
+}) => {
+  const { address, pane } = await makeInSolidOS(os, person.storage, "Tracker", "Nursery");
+  await button(pane, "Settings").click();
+  await editField(os, fieldFor(pane, `${NS.DCT}title`), address, "Nursery");
+  await registerPrivately(os);
+  await button(pane, "New task").click();
+  const input = pane.locator(".trackerNewIssueTitleField");
+  await input.fill("Plant herbs");
+  await input.press("Enter");
+  await expect(fieldFor(pane, `${NS.DC}title`)).toHaveValue("Plant herbs");
+  const registered = await privateLink(os, trackerClass);
+  expect(registered.address).toBe(address);
+  const issue = await listedTask(os, address, registered.index, "Plant herbs");
+
+  await signIn(suite, person);
+  await suite.goto("/tasks/inbox");
+  const project = suite.getByRole("link", { name: /^Nursery\b/ });
+  await expect(project, "Tasks lists the privately registered tracker").toBeVisible({
+    timeout: 60_000,
+  });
+  await project.click();
+  await task(suite, "Plant herbs").click();
+  const title = box(suite.locator(".tsk-detail"), "Task title");
+  await expect(title).toHaveValue("Plant herbs");
+  await title.fill("Plant mint");
+  await title.press("Enter");
+  await expect(task(suite, "Plant mint")).toBeVisible();
+  await settled(suite);
+  await issue.check();
+  const reopened = await openInSolidOS(os, address);
+  await expect(reopened.getByRole("link", { name: "Plant mint", exact: true })).toHaveAttribute(
+    "href",
+    issue.id,
+  );
 });
