@@ -41,7 +41,12 @@ import {
   MemoryLedger,
   verifyLedgerAtHead,
 } from "../src/store/ledger.js";
-import { FileStateStore, MemoryStateStore, normaliseState } from "../src/store/state.js";
+import {
+  FileStateStore,
+  MemoryStateStore,
+  normaliseState,
+  SnapshotNotSyncedError,
+} from "../src/store/state.js";
 import { BASELINE } from "../src/suites/baseline.js";
 import { TraceRecorder } from "../src/trace/recorder.js";
 import { outlineOf } from "../src/trace/types.js";
@@ -446,6 +451,31 @@ describe("retained issuer answers", () => {
     expect(ledger.head()).toMatchObject({ seq: saved.seq, hash: saved.hash });
     resume.resolve();
     await expect(pending).rejects.toThrow("runtime is closed");
+  });
+
+  it("takes back the unsaved rows on opening when the last save was not synced", async () => {
+    const f = await setup();
+    const ledger = new MemoryLedger();
+    const store = new MemoryStateStore();
+    const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+    const runtime = await f.make({ store, ledger });
+    f.onInvoke.mockImplementationOnce(async (ctx) => {
+      ctx.record({ type: "duplicate", message: "urn:late", interrupted: false, at: START });
+      vi.spyOn(store, "save").mockImplementationOnce(() => {
+        throw failure;
+      });
+      return { type: "none" };
+    });
+    await expect(runtime.receive(await f.signed())).rejects.toBe(failure);
+    const saved = required(store.load().ledgerAuditHead);
+    runtime.close();
+    // The closed runtime cannot tell which state is the current one, so it leaves the rows.
+    const late = () => ledger.entries().some(({ record }) => record.message === "urn:late");
+    expect(late()).toBe(true);
+    const next = await f.make({ store, ledger });
+    expect(late()).toBe(false);
+    expect(ledger.entries().find(({ seq }) => seq === saved.seq)?.hash).toBe(saved.hash);
+    next.close();
   });
 
   it("takes a ledger file back to its saved head after a handler wrote more", async () => {

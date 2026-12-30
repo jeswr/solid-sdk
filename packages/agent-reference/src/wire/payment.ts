@@ -110,6 +110,7 @@ import { PaymentAgreementNode, PaymentOfferNode } from "../model/payment.js";
 import { alternativeWireId } from "../profile/configurations.js";
 import { type AgreementCredentialProtocol, agreementMessageNode } from "./agreement-credential.js";
 import { verifyCompact } from "./jws-compact.js";
+import type { LocalConfigurations } from "./message-packet.js";
 import { verifyRecordedMessage } from "./recorded-message.js";
 /** Independently check both carried message proofs and the acceptance's mandate/approval. */
 export async function verifyPaymentProofs(
@@ -119,12 +120,13 @@ export async function verifyPaymentProofs(
   credentialProtocol?: AgreementCredentialProtocol,
   requireCredential = false,
   schema: typeof mandateSchema | typeof statusMandateSchema = mandateSchema,
+  local?: LocalConfigurations,
 ): Promise<boolean> {
   const agreement = facts.heldAgreement;
   if (!agreement?.offerProof || !agreement.acceptanceProof) return false;
   const [offered, accepted] = await Promise.all(
     [agreement.offerProof, agreement.acceptanceProof].map((proof) =>
-      verifyRecordedMessage(proof, trust, now),
+      verifyRecordedMessage(proof, trust, now, undefined, local),
     ),
   );
   if (

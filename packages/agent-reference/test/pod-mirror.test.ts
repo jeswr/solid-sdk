@@ -3,7 +3,9 @@
 
 import { readContainerMembers } from "@jeswr/ldp-container";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
-import { mkdtempSync, rmSync } from "fs";
+import fs, { fstatSync, mkdtempSync, rmSync } from "fs";
+// biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
+import { syncBuiltinESMExports } from "module";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
 import { tmpdir } from "os";
 // biome-ignore lint/style/useNodejsImportProtocol: agent layer requires bare specifiers
@@ -15,6 +17,7 @@ import { gateRunProblems } from "../src/engine/gate-runs.js";
 import { loadCase } from "../src/engine/load.js";
 import { runScenario } from "../src/engine/run.js";
 import { verifyCompact } from "../src/mechanisms/jws.js";
+import { copyData } from "../src/model/copy.js";
 import { testKey } from "../src/reference/keys.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
@@ -24,7 +27,7 @@ import {
   type LedgerRecord,
   MemoryLedger,
 } from "../src/store/ledger.js";
-import { FileStateStore } from "../src/store/state.js";
+import { FileStateStore, SnapshotNotSyncedError } from "../src/store/state.js";
 import { recordWait } from "../src/trace/types.js";
 import { controlsFixture, operation, required, sender } from "./helpers/runtime-controls.js";
 
@@ -128,6 +131,100 @@ it("serializes simultaneous flushes so each ledger entry advances the cursor exa
   });
   expect(checked.outcome).toBe("valid");
   if (checked.outcome === "valid") expect(checked.payload).toEqual(ledger.entries()[2]);
+});
+
+it("rolls back the staged message before a retry and restart", async () => {
+  const f = await controlsFixture();
+  let fail = true;
+  const gates = {
+    recordMirror: {
+      flush: async () => {
+        if (
+          fail &&
+          f.ledger.entries().some(({ record }) => record.type === "message-release-intended")
+        ) {
+          fail = false;
+          return false;
+        }
+        return true;
+      },
+    },
+  };
+  const options = {
+    gates,
+    handlers: [{ ...f.handler, onInvoke: () => ({ type: "none" as const }) }],
+  };
+  const runtime = await f.make(options);
+  const { id: ref, conversation } = f.message(1);
+  expect(await runtime.receive(await f.signed(1))).toMatchObject({ admitted: true });
+  const before = required(f.store.load().conversations[conversation]);
+  const send = () =>
+    runtime.sendMessage(conversation, {
+      kind: "deliver",
+      body: { ref, operation, output: {}, basis: { kind: "invocation", invocation: ref } },
+    });
+  expect(await send()).toMatchObject({ reason: "record-unavailable", outbound: [] });
+  expect(copyData(runtime.conversation(conversation))).toEqual(before);
+  expect(f.store.load().conversations[conversation]).toEqual(before);
+  expect(f.store.load().outbox).toEqual({});
+  const sent = required((await send()).outbound[0]);
+  const live = copyData(runtime.conversation(sent.conversation));
+  expect(live?.requests?.[ref]?.delivered).toBe(true);
+  runtime.close();
+  const reopened = await f.make(options);
+  expect(reopened.conversation(sent.conversation)).toEqual(live);
+  expect(Object.keys(f.store.load().outbox)).toEqual([sent.id]);
+  reopened.close();
+});
+
+it("stops appending rows when the mirror checkpoint cannot be synced", async () => {
+  const f = await controlsFixture();
+  const dir = mkdtempSync(join(tmpdir(), "record-mirror-checkpoint-"));
+  const store = new FileStateStore(join(dir, "state"));
+  const ledger = new FileLedger(join(dir, "ledger"));
+  const flush = vi.fn(async () => true);
+  const recover = vi.fn(async () => {});
+  const runtime = await f.make({
+    store,
+    ledger,
+    gates: { recordMirror: { flush, recover, maxWaitMs: 5000 } },
+  });
+  const cause = new Error("Directory sync failed");
+  const fsync = fs.fsyncSync;
+  let failure: unknown;
+  try {
+    const save = store.save.bind(store);
+    using saving = vi.spyOn(store, "save").mockImplementationOnce((state) => {
+      const sync = vi.spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+        if (fstatSync(fd).isDirectory()) throw cause;
+        fsync(fd);
+      });
+      syncBuiltinESMExports();
+      try {
+        save(state);
+      } catch (error) {
+        failure = error;
+        throw error;
+      } finally {
+        sync.mockRestore();
+        syncBuiltinESMExports();
+      }
+    });
+    const result = await f.start(runtime).catch((error: unknown) => error);
+    const head = store.load().ledgerAuditHead;
+    expect(failure).toBeInstanceOf(SnapshotNotSyncedError);
+    expect.soft(result).toBe(failure);
+    expect.soft(ledger.head()).toEqual(head);
+    expect.soft(flush).not.toHaveBeenCalled();
+    expect.soft(recover).not.toHaveBeenCalled();
+    expect
+      .soft(() => runtime.recordBindingEvent({ type: "observation", binding: "test" }))
+      .toThrow(SnapshotNotSyncedError);
+    expect.soft(ledger.head()).toEqual(head);
+  } finally {
+    runtime.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 it.each([

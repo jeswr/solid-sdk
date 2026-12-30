@@ -378,6 +378,8 @@ export interface RuntimeState {
   generatedConversations: Record<Iri, true>;
   /** Single-use approvals remain remembered after their permitted release. */
   usedApprovals: Record<Iri, true>;
+  /** Late answers that were refused, each with its end. Nothing left on them. */
+  refusedApprovals?: Record<Iri, string>;
   notificationDuties: Record<
     string,
     {
@@ -630,6 +632,24 @@ export class StateLockedError extends Error {
   }
 }
 
+export class SnapshotNotSyncedError extends Error {
+  constructor(cause: unknown) {
+    super("State snapshot was replaced but could not be synced. Reopen the runtime.", { cause });
+    this.name = "SnapshotNotSyncedError";
+  }
+
+  static find(error: unknown): SnapshotNotSyncedError | undefined {
+    const seen = new Set<object>();
+    while (error && typeof error === "object" && !seen.has(error)) {
+      if (error instanceof SnapshotNotSyncedError) return error;
+      if (!("cause" in error)) break;
+      seen.add(error);
+      error = error.cause;
+    }
+    return undefined;
+  }
+}
+
 export interface LockRecord {
   readonly pid: number;
   readonly host: string;
@@ -720,6 +740,7 @@ export class FileStateStore implements StateStore {
   private memo?: SnapshotMemo;
   private reader?: SnapshotReader;
   private token: string | undefined;
+  private snapshotNotSynced = false;
 
   constructor(private readonly path: string) {
     this.lockPath = `${path}.lock`;
@@ -819,6 +840,7 @@ export class FileStateStore implements StateStore {
   }
 
   save(state: RuntimeState): void {
+    if (this.snapshotNotSynced) throw new Error("Reopen the runtime before saving state again.");
     if (!this.token) throw new Error("state store is closed");
     const tmp = `${this.path}.tmp-${this.token}`;
     let bytes: string;
@@ -835,9 +857,15 @@ export class FileStateStore implements StateStore {
     try {
       writeFileDurable(tmp, bytes, "w");
       renameSync(tmp, this.path);
-      fsyncDir(dirname(this.path));
-    } finally {
+    } catch (error) {
       rmSync(tmp, { force: true });
+      throw error;
+    }
+    try {
+      fsyncDir(dirname(this.path));
+    } catch (cause) {
+      this.snapshotNotSynced = true;
+      throw new SnapshotNotSyncedError(cause);
     }
   }
 

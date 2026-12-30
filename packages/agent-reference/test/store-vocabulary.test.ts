@@ -119,6 +119,7 @@ it.each([
   "context/store-v1.jsonld",
   "context/store-v1.1.jsonld",
   "context/store-v1.2.jsonld",
+  "context/store-v1.3.jsonld",
 ])("defines each term of %s once", (file) => {
   const keys = topLevelContextKeys(read(file));
   expect(keys.length).toBeGreaterThan(0);
@@ -151,6 +152,9 @@ it("keeps store/v1 byte-identical for views written before store/v1.1", async ()
 
 it("pins the rejection extension to store/v1.1 and the typed store vocabulary", async () => {
   const bytes = read("context/store-v1.2.jsonld");
+  expect(digestBytes(bytes)).toBe(
+    "sha-256:35d6777b0d9576bf507e588aa0e3c5fdcd52a6a6e0ed1aeb1b62f704d1657fc1",
+  );
   expect(digestBytes(bytes)).toBe("sha-256:" + REJECTION_CONTEXT_SHA256);
   expect(await storeDocumentLoader.load(REJECTION_CONTEXT)).toEqual(JSON.parse(bytes));
   const [base, terms] = JSON.parse(bytes)["@context"];

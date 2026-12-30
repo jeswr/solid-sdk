@@ -37,6 +37,7 @@ import { craftSigned, mandateOf, permit, signClaim } from "../src/scenarios/comm
 import { EvidencePod } from "../src/standins/pod-access.js";
 import { PodRecordMirror } from "../src/standins/pod-mirror.js";
 import { FictionalSolidStorage } from "../src/standins/storage.js";
+import { SnapshotNotSyncedError } from "../src/store/state.js";
 import { recordWait } from "../src/trace/types.js";
 import type { AgreementCredentialProtocol } from "../src/wire/agreement-credential.js";
 import * as authenticity from "../src/wire/authenticity.js";
@@ -101,6 +102,9 @@ async function fixture({
   orderValidFor = undefined as number | undefined,
   withPersonApproval = false,
   autonomousUse = true,
+  /** The permission to use ends at the next tick, and another one starts. Neither has an id.
+   * With a payment, the rule that it is charged to changes at the next tick. */
+  nextRule = false,
   textApproval = false,
   intentParameters = {} as JsonObject,
   onInvoke = undefined as OperationHandler["onInvoke"] | undefined,
@@ -111,7 +115,8 @@ async function fixture({
   const at = f.now().toISOString();
   const nextTick = new Date(f.now().getTime() + 1000).toISOString();
   const until = "2026-12-01T00:00:00Z";
-  const issuerKey = f.peer.ownerKey;
+  // The publisher has its own key. Pinning the sender's key for it would end the sender's own.
+  const issuerKey = await testKey("outbound-content-binding/publisher");
   const registrarKey = f.receiver.ownerKey;
   f.cast.pinIssuer(principal.name, source, issuerKey);
   // A key the receiver trusts, but only for another issuer.
@@ -163,18 +168,30 @@ async function fixture({
     mandateOf(
       "catalogue-release",
       [
-        ...(autonomousUse ? [permit("use", operation.id, [purpose], [sender.party])] : []),
+        ...(autonomousUse && (payment || !nextRule)
+          ? [permit("use", operation.id, [purpose], [sender.party])]
+          : []),
+        ...(nextRule && !payment
+          ? (["lt", "gteq"] as const).map((operator) => {
+              const { id: _id, ...rule } = permit("use", operation.id, [purpose], [sender.party]);
+              const when = { leftOperand: "dateTime" as const, operator, rightOperand: nextTick };
+              return { ...rule, constraints: [...(rule.constraints ?? []), when] };
+            })
+          : []),
         permit("distribute", operation.id, [purpose], [sender.party]),
         ...(payment
-          ? [
-              permit(
+          ? (nextRule ? (["lt", "gteq"] as const) : [undefined]).map((operator) => {
+              const rule = permit(
                 "pay" as OdrlRule["action"],
                 operation.id,
                 [purpose],
                 [sender.party],
-                paymentRule,
-              ),
-            ]
+                operator === "gteq" ? `${paymentRule}-next` : paymentRule,
+              );
+              if (!operator) return rule;
+              const when = { leftOperand: "dateTime" as const, operator, rightOperand: nextTick };
+              return { ...rule, constraints: [...(rule.constraints ?? []), when] };
+            })
           : []),
       ],
       [
@@ -477,6 +494,7 @@ async function fixture({
     setStatus,
     at,
     nextTick,
+    issuerKey,
     otherKey,
     paymentParameters: () => paymentParameters,
   };
@@ -807,13 +825,36 @@ async function fetchedFor(granted: string) {
   const reference = {
     ref,
     claimTypes: [claimType],
-    grant: await signStatement(f.peer.ownerKey, "awp-resource-grant+jws", grant),
+    grant: await signStatement(f.issuerKey, "awp-resource-grant+jws", grant),
   };
   const jws = await f.statement(id, { resourceGrant: reference.grant });
   const reader = { read: async () => ({ ok: true as const, jws, grant }) };
   expect(await f.runtime.readReference(reference, reader, granted, id)).toMatchObject({ ok: true });
-  return { ...f, evidence: f.credential(jws) };
+  return { ...f, evidence: f.credential(jws), reference, reader, id };
 }
+
+it("does not read a statement after a state save that was not synced", async () => {
+  const f = await fetchedFor(purpose);
+  const failure = new SnapshotNotSyncedError(new Error("Directory sync failed"));
+  const engine = f.runtime as unknown as {
+    store: { save(state: unknown): void };
+    saveState(): void;
+    outbound: { stopBoundary(ref: string): unknown };
+  };
+  const read = vi.spyOn(f.reader, "read");
+  vi.spyOn(engine.store, "save").mockImplementationOnce(() => {
+    throw failure;
+  });
+  // The second check comes after the signature, right before the request.
+  vi.spyOn(engine.outbound, "stopBoundary")
+    .mockReturnValueOnce(undefined)
+    .mockImplementationOnce(() => {
+      expect(() => engine.saveState()).toThrow(failure);
+      return undefined;
+    });
+  await expect(f.runtime.readReference(f.reference, f.reader, purpose, f.id)).rejects.toBe(failure);
+  expect(read).not.toHaveBeenCalled();
+});
 
 it("releases a statement the agent fetched for the release purpose (control)", async () => {
   const f = await fetchedFor(purpose);
@@ -1046,6 +1087,112 @@ it("refuses a statement that expires while the record mirror flushes the staged 
     expect.objectContaining({ type: "message-release-aborted", reason: "stale-data" }),
   );
   expect(f.store.load().outbox).toEqual({});
+});
+
+it("names the rule in force when the delivery row of a relayed message is written", async () => {
+  let flushes = 0;
+  let advanceOn: number | undefined;
+  const f = await fixture({
+    nextRule: true,
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          if (++flushes === advanceOn) controls.advance(1000);
+          return true;
+        },
+      },
+    }),
+  });
+  const admitted = await f.admit("urn:statement:catalogue");
+  // The flush right before the delivery row, after the last older check of the rule.
+  advanceOn = flushes + 3;
+  released(await f.send(admitted), admitted);
+  const entries = f.ledger.entries();
+  const out = required(entries.find(({ record }) => record.type === "message-out")).record;
+  const decisions = entries.filter(
+    ({ record }) =>
+      record.type === "authorisation-decision" && record.actionDigest === out.actionDigest,
+  );
+  const [first, last] = [decisions[0], decisions.at(-1)].map((entry) => required(entry));
+  expect(last?.seq).toBe(out.releaseDecision);
+  expect(first?.record.matchedRule).toMatch(/^sha-256:/);
+  expect(last?.record.matchedRule).toMatch(/^sha-256:/);
+  expect(last?.record.matchedRule).not.toBe(first?.record.matchedRule);
+  expect(await f.runtime.auditRecord()).toMatchObject({ judged: 1, inside: 1, outside: [] });
+});
+
+it.each([
+  ["relayed", false],
+  ["not relayed", true],
+])("keeps a payment under the rule that reserved it when that rule ends in the flush (%s)", async (_, bare) => {
+  let advance = false;
+  const f = await fixture({
+    nextRule: true,
+    payment: true,
+    gates: (controls) => ({
+      recordMirror: {
+        flush: async () => {
+          const reserved = controls.ledger
+            .entries()
+            .some(({ record }) => record.type === "payment-reserved");
+          if (reserved && !advance) {
+            advance = true;
+            controls.advance(1000);
+          }
+          return true;
+        },
+      },
+    }),
+  });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  refused(await f.send(evidence, { bare }), "approval-mismatch");
+  expect(advance).toBe(true);
+  const after = f.store.load();
+  for (const section of ["outbox", "paymentTotals", "paymentReservations"] as const)
+    expect(after[section], section).toEqual(before[section]);
+  const types = ledgerTypes(f);
+  expect(types.filter((type) => type === "payment-reservation-released")).toHaveLength(1);
+});
+
+it.each([
+  ["ends", false],
+  ["gives way to another one only", true],
+])("stops a payment whose rule %s between its delivery row and its reservation", async (_, returns) => {
+  const f = await fixture({ nextRule: true, payment: true });
+  const evidence = await f.admit("urn:statement:catalogue", { subject });
+  const before = f.store.load();
+  const gate = f.runtime["outbound"];
+  const ensure = gate.ensureRecord.bind(gate);
+  let advanced = false;
+  // Without a mirror, the delivery row comes first. This is the last wait before the payment.
+  const rowWritten = () =>
+    records(f).some((r) => r.type === "message-out" && r.conversation === releaseConversation);
+  const wait = vi.spyOn(gate, "ensureRecord").mockImplementation((...args) => {
+    if (!advanced && rowWritten()) {
+      expect(ledgerTypes(f)).not.toContain("payment-reserved");
+      advanced = true;
+      f.advance(1000);
+    }
+    return ensure(...args);
+  });
+  // The first rule applies again right after the payment is charged to the other one.
+  const seal = gate.seal.bind(gate);
+  const reserve = vi.spyOn(gate, "seal").mockImplementation((...args) => {
+    const sealed = seal(...args);
+    if (returns && advanced && sealed.payment) f.advance(-1000);
+    return sealed;
+  });
+  refused(await f.send(evidence), "approval-mismatch");
+  wait.mockRestore();
+  reserve.mockRestore();
+  expect(advanced).toBe(true);
+  const after = f.store.load();
+  for (const section of ["outbox", "paymentTotals", "paymentReservations"] as const)
+    expect(after[section], section).toEqual(before[section]);
+  const types = ledgerTypes(f);
+  expect(types).toContain("message-release-aborted");
+  expect(types.filter((type) => type === "payment-reservation-released")).toHaveLength(1);
 });
 
 it("keeps every admission scope instead of the last one written", async () => {
@@ -2416,7 +2563,30 @@ it.each([
     expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(transfer.seq);
     expect(delivered.seq).toBeGreaterThan(transfer.seq);
     expect(required(carriage[0]).mirrored).toBeGreaterThanOrEqual(delivered.seq);
-    expect(delivered.record).toEqual({ ...writeAhead.record, type: "message-out" });
+    // Sealing the payment decides once more. The delivery row names that last decision.
+    const decision = required(
+      entries.findLast(
+        ({ seq, record }) => seq < delivered.seq && record.type === "authorisation-decision",
+      ),
+    );
+    expect(decision.seq).toBeGreaterThan(writeAhead.seq);
+    expect(decision.record).toMatchObject({
+      outcome: "permit",
+      actionDigest: delivered.record.actionDigest,
+    });
+    expect(delivered.record).toEqual({
+      ...writeAhead.record,
+      type: "message-out",
+      releaseDecision: decision.seq,
+    });
+    expect(
+      entries.find(({ record }) => record.type === "activity" && record.id === id)?.record,
+    ).toMatchObject({
+      messageId: id,
+      messageDigest: delivered.record.digest,
+      actionId: delivered.record.actionId,
+      actionDigest: delivered.record.actionDigest,
+    });
     expect(queuedAtDelivery).toEqual([false]);
     expect(await pod.flush()).toBe(true);
     // The accountability check passes with the decision, after the last write it depends on.

@@ -494,14 +494,14 @@ it("concludes an unreconcilable conversation effect under a stop and sends its r
 const undeliverable = (f: Awaited<ReturnType<typeof controlsFixture>>) =>
   f.ledger.entries().filter(({ record }) => record.type === "receipt-undeliverable");
 
-it("records once an owed receipt whose failed release closed its conversation", async () => {
+it("undoes the failed release of an owed receipt, and recovery sends that receipt once", async () => {
   const f = await controlsFixture();
   const id = "urn:test:flush-failure-effect";
   const conversation = await owedReceipt(f, id);
   const reconcile = vi.fn(async () => ({ conclusion: "not-executed" as const, reason: "fixture" }));
   const runtime = await f.make({ effects: [{ id, execute: vi.fn(), reconcile }] });
   // The second record-mirror flush of the receipt fails, after the final not-executed receipt
-  // has moved the conversation to `failed` (re-review 2, High).
+  // has moved the conversation on. The release is undone, so the conversation stays open.
   const outbound = (
     runtime as unknown as { outbound: { ensureRecord(key: string): Promise<boolean> } }
   ).outbound;
@@ -519,25 +519,17 @@ it("records once an owed receipt whose failed release closed its conversation", 
   });
   flush.mockRestore();
   const saved = f.store.load();
-  expect(saved.conversations[conversation]?.phase).toBe("failed");
+  expect(saved.conversations[conversation]?.phase).toBe("agreed");
   expect(saved.effects[id]).toMatchObject({
     status: "concluded",
     conclusion: "not-executed",
     receiptSent: false,
   });
-  // The receipt can no longer be sent; recovery records that instead of dropping it.
-  expect((await runtime.reconcile()).outbound).toEqual([]);
-  expect(undeliverable(f)).toHaveLength(1);
-  expect(required(undeliverable(f)[0]).record).toMatchObject({
-    effect: id,
-    conversation,
-    phase: "failed",
-    outcome: "not-executed",
-  });
-  expect(f.store.load().effects[id]).toMatchObject({
-    receiptSent: false,
-    receiptDisposition: "conversation-closed",
-  });
+  // The receipt is still owed and can still be sent, so recovery sends it, once.
+  expect((await runtime.reconcile()).outbound).toMatchObject([{ kind: "receipt", conversation }]);
+  expect(undeliverable(f)).toEqual([]);
+  expect(f.store.load().effects[id]).toMatchObject({ receiptSent: true });
+  expect(f.store.load().conversations[conversation]?.phase).toBe("failed");
   const recorded = f.ledger.entries().length;
   expect((await runtime.reconcile()).outbound).toEqual([]);
   expect(f.ledger.entries()).toHaveLength(recorded);

@@ -27,6 +27,7 @@ export type Part =
   | "record";
 
 export const INBOUND_CHECKS = ["integrity", "source", "authority", "terms", "fitness"] as const;
+export const CONVERSATION_CHECK = "conversation";
 export const OUTBOUND_CHECKS = [
   "mandate",
   "recipient",
@@ -44,7 +45,7 @@ export const OUTBOUND_CHECKS = [
   "P8",
   "receipt",
 ] as const;
-export type InboundCheck = (typeof INBOUND_CHECKS)[number];
+export type InboundCheck = (typeof INBOUND_CHECKS)[number] | typeof CONVERSATION_CHECK;
 export type OutboundCheck = (typeof OUTBOUND_CHECKS)[number];
 export type Check = InboundCheck | OutboundCheck;
 
@@ -161,6 +162,11 @@ export interface TraceEvent {
     readonly recipient?: string;
     readonly purpose?: string;
     readonly evidence: readonly string[];
+    /**
+     * The other terms of the action. It leaves out the parameters `acceptance`, `delivery` and
+     * `output`: each part of a two-part approval names them, and an earlier proposal that was
+     * stopped does not, so a comparison would take every later action for a different one.
+     */
     readonly otherParametersDigest?: string;
   };
   readonly effectRelease?: boolean;

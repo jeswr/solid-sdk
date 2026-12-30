@@ -1,5 +1,6 @@
 // AUTHORED-BY Codex GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.5
+import { closesWaitingQuestion } from "../gates/ruled-out.ts";
 import { recordWait } from "../trace/record-wait.ts";
 import type { OutlineEntry } from "../trace/types.js";
 import type { Conditions, DecisionRule, Direction, Gate, ProseClause, Semantics } from "./load.js";
@@ -233,8 +234,11 @@ export function checkOutline(outline: Outline, model: Semantics): Violation[] {
       : Math.max(-1, ...run.ordered.map((item) => gate.order.indexOf(item))) + 1;
     const missing = gate.order.slice(0, last).filter((item) => !run.ordered.includes(item));
     if (missing.length && run.checks.length) report("missing-check", missing.join(", "));
-    // CORE-C-7: after a no, or no answer, a new gate run holds that one decision.
-    if (!run.checks.length && reason !== "approval-denied")
+    // CORE-C-7: a hold ends in a decision of its own when denied or closed.
+    if (
+      !run.checks.length &&
+      !closesWaitingQuestion(entries.slice(0, index), { ...event, outcome }, true)
+    )
       report("no-checks", "decision without checks");
     if (!outcome) {
       report("unprojected-outcome", verdict ?? "no decision verdict");

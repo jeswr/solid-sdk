@@ -72,7 +72,7 @@ it.each([
     ledger.entries().find(({ record }) => record.type === "message-release-intended"),
   );
   const aborted = ledger.entries().find(({ record }) => record.type === "message-release-aborted");
-  expect(!!aborted).toBe(wait);
+  expect(aborted?.record).toMatchObject({ id: intended.record.id });
   expect(aborted?.record.conversation).toBeUndefined();
   f.advance(1000);
   const runtime = await f.make({ ledger, recordPolicy, earlierClaims: [] });
@@ -225,10 +225,15 @@ it.each(["close", "expire", "stop"])("ends a named role question on %s", async (
   await runtime.removeExpiredRecord();
   expect(runtime.workHoldingRecord()).toEqual([]);
   const rows = f.ledger.entries().map(({ record }) => record);
-  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual([
-    how === "expire" ? "timeout" : "deny",
+  expect(rows.filter((r) => r.type === "approval").map((r) => r.decision)).toEqual(
+    how === "stop" ? [] : [how === "expire" ? "timeout" : "deny"],
+  );
+  expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "refuse")).toEqual([
+    expect.objectContaining({
+      reason: how === "stop" ? "stopped-by-principal" : "approval-denied",
+      checks: [],
+    }),
   ]);
-  expect(rows.filter((r) => r.type === "gate-decision" && r.outcome === "refuse")).toHaveLength(1);
   expect(verifyCoreRecord(f.ledger.entries(), f.ledger.head()).findings).toEqual([]);
 });
 

@@ -73,9 +73,9 @@
     }
   ],
   "generated": {
-    "commit": "1dceaf42ea6c261a4aeeb878634a7eb47d13542c",
+    "commit": "4f290ea1b0c11f8f6d59e7654b30fa6e5870099e",
     "core": "scripted",
-    "statement": "sha-256:60ac94f8163f22732f499ebc9aa0047d1c452f015b205b32c2b3765395e84a4f"
+    "statement": "sha-256:41a427fa2e62b0b0382b6f2154bbe9ec6c77d0b4121661fe28a204b819c7da49"
   },
   "standIns": [
     {
@@ -245,7 +245,7 @@
       "caption": "The device maker's activity weekly total statement is admitted.",
       "gateRun": 1,
       "linked": [
-        "sha-256:bf56e1d6a08e8086dd45c619c57ffe217901dfb9847ddde2ef89cb89ad7fe13f"
+        "sha-256:d4fb088c160b747496bbf88b2d3fc8dfc5d071470d3ba28484bb657a83a5728e"
       ]
     },
     {
@@ -574,7 +574,7 @@
       "caption": "The invoke message goes to The person’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:713913d33514f3ab9ce96b6fc167e9fb07379a71fa550e7c76cd858386d00db4"
+        "sha-256:a1025d810fdf87d6b4bb1531a7ef2b1752a227d895ba3bbfa7d9bdae95989fd9"
       ]
     },
     {
@@ -1037,7 +1037,7 @@
       "caption": "The message is refused (terms-not-acceptable: no agreement covers this exchange); the core never sees it.",
       "gateRun": 2,
       "linked": [
-        "sha-256:060f23f8499974ccf5b92a66ee346f82fe612a90cd6f0f229f012f40340f7112"
+        "sha-256:0e142d0bfb6f26dd4563eb39ba247e9e70fe0dc8f3c81db0079e0a0d7c4df54a"
       ]
     },
     {
@@ -1249,7 +1249,7 @@
       "caption": "The refuse message goes to The insurer’s agent.",
       "gateRun": 1,
       "linked": [
-        "sha-256:5914fe0845015a67076586acc54302cb286fdde8e0cd791e462fa257463e2ea4"
+        "sha-256:180e250d38df33a9b10926e3949fb9db84ffab45520c6b15338b31f80a179bdc"
       ]
     },
     {

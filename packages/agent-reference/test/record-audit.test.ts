@@ -3,7 +3,7 @@
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
 // Brief 32 test 5: the record audit on synthetic ledgers.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { digestOf } from "../src/core/canonical.js";
 import type { ActionIntent, AuthorisationDecision } from "../src/core/types.js";
 import { actionDigest } from "../src/mechanisms/mandate.js";
@@ -361,7 +361,7 @@ describe("record audit", () => {
     "other action",
     "other document",
     "expired",
-  ] as const)("review 6: audits a legacy binding given again: %s", async (kind) => {
+  ] as const)("review 6: audits a binding given again, in the sent row or before it: %s", async (kind) => {
     const approval = {
       type: "approval",
       id: "urn:test:legacy-approval",
@@ -382,30 +382,33 @@ describe("record audit", () => {
       messageDigest: binding.messageDigest,
     };
     const other = { ...intent("pay"), parameters: { amount: 1 } };
-    const entries = ledger(
-      approval,
-      approved,
-      check,
-      { ...message, approvalBinding: binding },
-      released,
-      kind === "other action"
-        ? { ...approved, action: other, actionDigest: actionDigest(other) }
-        : approved,
-      check,
-      kind === "other document" ? { ...released, messageDigest: "sha-256:other" } : released,
-    );
-    let verified = 0;
-    const report = await auditReleases(entries, evaluate, {
-      head: entries.at(-1),
-      verifyApproval: async (_, release) => {
-        verified++;
-        return release.digest === approval.actionDigest && (kind !== "expired" || verified === 1);
-      },
-    });
-    expect(report.judged.map(({ verdict }) => verdict)).toEqual([
-      "inside",
-      kind === "same" ? "inside" : "outside",
-    ]);
+    const own = { ...message, type: "approval-message-binding", approvalBinding: binding };
+    for (const rows of [[{ ...message, approvalBinding: binding }], [own, message]]) {
+      const entries = ledger(
+        approval,
+        approved,
+        check,
+        ...rows,
+        released,
+        kind === "other action"
+          ? { ...approved, action: other, actionDigest: actionDigest(other) }
+          : approved,
+        check,
+        kind === "other document" ? { ...released, messageDigest: "sha-256:other" } : released,
+      );
+      let verified = 0;
+      const report = await auditReleases(entries, evaluate, {
+        head: entries.at(-1),
+        verifyApproval: async (_, release) => {
+          verified++;
+          return release.digest === approval.actionDigest && (kind !== "expired" || verified === 1);
+        },
+      });
+      expect(report.judged.map(({ verdict }) => verdict)).toEqual([
+        "inside",
+        kind === "same" ? "inside" : "outside",
+      ]);
+    }
   });
 
   it.each([
@@ -455,6 +458,104 @@ describe("record audit", () => {
     const inside = kind === "old" || kind === "current";
     expect(report.judged[0]?.verdict).toBe(inside ? "inside" : "outside");
     expect(verified).toBe(inside ? 1 : 0);
+  });
+
+  it.each([
+    ["satisfy the rule", true, ["urn:test:first", "urn:test:second"], "inside"],
+    ["do not satisfy the rule", true, [], "outside"],
+    ["are more than the rule counts", true, ["urn:test:first"], "outside"],
+    ["cannot be verified now", true, undefined, "indeterminate"],
+    ["are named by a release whose rule names nobody", false, ["urn:test:first"], "outside"],
+  ] as const)("judges answers of named approvers that %s", async (_, named, verdict, expected) => {
+    const digest = actionDigest(intent("use"));
+    const actionId = `urn:awp:action:${digest}`;
+    const answers = ["urn:test:first", "urn:test:second", "urn:test:unused"].map((id) => ({
+      type: "organisation-approval",
+      id,
+      decision: "approve",
+      actionDigest: digest,
+    }));
+    const used = answers.slice(0, 2).map(({ id }) => id);
+    const links = used.map((id) => ({
+      id,
+      decision: "approve",
+      actionId,
+      actionDigest: digest,
+      intent: intent("use"),
+    }));
+    const approvalBinding = {
+      approval: used[0],
+      message: message.id,
+      messageDigest: "sha-256:document",
+      links,
+    };
+    const entries = ledger(
+      ...answers,
+      decision("use"),
+      check,
+      { ...message, type: "approval-message-binding", approvalBinding },
+      { ...message, actionId, actionDigest: digest, releaseDecision: 4 },
+      {
+        ...go,
+        messageId: message.id,
+        digestBasis: "document",
+        messageDigest: approvalBinding.messageDigest,
+      },
+    );
+    const people = ["urn:test:a", "urn:test:b"];
+    const approvals = { count: 2, people, distinctFromRequester: true };
+    const asked: unknown[] = [];
+    const report = await auditReleases(
+      entries,
+      (...args) => {
+        const result = evaluate(...args);
+        return result && { ...result, ...(named && { approvals }) };
+      },
+      {
+        head: entries.at(-1),
+        verifyApproval: async () => true,
+        verifyDesignated: async (rows, { rule }) => {
+          asked.push([rows.map(({ record }) => record.id), rule]);
+          return verdict;
+        },
+      },
+    );
+    expect(report.judged.map((release) => release.verdict)).toEqual([expected]);
+    expect(asked).toEqual(named ? [[used, approvals]] : []);
+  });
+
+  it.each([
+    ["no list", undefined],
+    ["an empty list", []],
+  ])("does not judge a message whose rule names approvers when it has %s of answers", async (_, links) => {
+    const digest = actionDigest(intent("use"));
+    const entries = ledger(
+      { type: "organisation-approval", id: "urn:test:first", actionDigest: digest },
+      decision("use"),
+      check,
+      {
+        ...message,
+        ...(links && {
+          actionId: `urn:awp:action:${digest}`,
+          actionDigest: digest,
+          releaseDecision: 2,
+          approvalBinding: { message: message.id, links },
+        }),
+      },
+      { ...go, messageId: message.id },
+    );
+    const approvals = { count: 1, people: ["urn:test:a"], distinctFromRequester: true };
+    const verifyDesignated = vi.fn(async () => ["urn:test:first"]);
+    const report = await auditReleases(
+      entries,
+      (...args) => {
+        const result = evaluate(...args);
+        return result && { ...result, approvals };
+      },
+      { head: entries.at(-1), verifyDesignated },
+    );
+    expect(report.judged).toMatchObject([{ verdict: "indeterminate" }]);
+    expect(verifyDesignated).not.toHaveBeenCalled();
   });
 
   it("finds a release outside the mandate from the record alone, recorded as permit, without any marker", async () => {
@@ -573,5 +674,196 @@ describe("record audit", () => {
     const report = await audit(entries, evaluate);
     expect(report.chain).toBe("broken");
     expect(report.judged).toEqual([]);
+  });
+});
+
+it.each([
+  "valid",
+  "changed document",
+  "missing action approval",
+  "wrong action identifier",
+  "unlinked",
+])("checks linked approvals on release and repeat (%s)", async (mode) => {
+  const action = intent("pay");
+  const document = { ...intent("distribute"), parameters: { messageDigest: "sha-256:document" } };
+  const links = [action, document].map((intent, index) => ({
+    id: `urn:test:approval:${index}`,
+    decision: "approve",
+    actionId: `urn:awp:action:${actionDigest(intent)}`,
+    actionDigest: actionDigest(intent),
+    intent,
+  }));
+  const auth = decision("pay", { approval: links[0]!.id, basis: "owner-approval" });
+  const release = {
+    ...go,
+    messageId: message.id,
+    messageDigest: document.parameters.messageDigest,
+    digestBasis: "document",
+  };
+  const entries = ledger(
+    ...links.map(({ id, decision, actionDigest }) => ({
+      type: "approval",
+      id,
+      decision,
+      actionDigest,
+    })),
+    auth,
+    decision("distribute"),
+    check,
+    {
+      ...message,
+      actionId: `urn:awp:action:${actionDigest(action)}`,
+      actionDigest: actionDigest(action),
+      releaseDecision: 3,
+      approvalBinding: {
+        approval: mode === "unlinked" ? links[0]?.id : links[1]?.id,
+        intentDigest: actionDigest(action),
+        message: message.id,
+        messageDigest: release.messageDigest,
+        links:
+          mode === "unlinked"
+            ? undefined
+            : mode === "missing action approval"
+              ? links.slice(1)
+              : links.map((link, index) =>
+                  mode === "wrong action identifier" && index === 1
+                    ? { ...link, actionId: links[0]?.actionId }
+                    : link,
+                ),
+      },
+    },
+    release,
+    ...links.map(({ id }) => ({ type: "approval-consumed", id })),
+    auth,
+    check,
+    {
+      ...release,
+      messageDigest: mode === "changed document" ? "sha-256:other" : release.messageDigest,
+    },
+  );
+  const verified: string[] = [];
+  const result = await auditReleases(entries, evaluate, {
+    head: entries.at(-1),
+    verifyApproval: async (entry, release) => {
+      verified.push(String(entry.record.id));
+      return release.digest === entry.record.actionDigest;
+    },
+  });
+  if (mode === "unlinked") {
+    expect(result.judged[0]?.verdict).toBe("inside");
+    expect(verified).toContain(links[0]?.id);
+  } else if (mode === "valid" || mode === "changed document") {
+    expect(result.judged.map((r) => r.verdict)).toEqual([
+      "inside",
+      mode === "valid" ? "inside" : "outside",
+    ]);
+    expect(verified).toEqual(expect.arrayContaining(links.map(({ id }) => id)));
+  } else {
+    expect(result.judged[0]?.verdict).toBe("outside");
+  }
+});
+
+describe("a named answer that is not in the record", () => {
+  const use = intent("use");
+  const digest = actionDigest(use);
+  const document: ActionIntent = {
+    ...use,
+    action: "distribute",
+    parameters: { messageDigest: "sha-256:document" },
+  };
+  const linkOf = (id: string, action: ActionIntent) => ({
+    id,
+    decision: "approve",
+    actionId: `urn:awp:action:${actionDigest(action)}`,
+    actionDigest: actionDigest(action),
+    intent: action,
+  });
+  /** The record of one release, whole or without its first row. */
+  const recorded = (pruned: boolean, links: object[], extra: object, ...rows: object[]) => {
+    const entries = new MemoryLedger();
+    const first = entries.append({ type: "earlier" }, at);
+    const count = rows.length;
+    for (const row of [
+      ...rows,
+      decision("use"),
+      check,
+      {
+        ...message,
+        actionId: `urn:awp:action:${digest}`,
+        actionDigest: digest,
+        releaseDecision: count + 2,
+        approvalBinding: {
+          message: message.id,
+          messageDigest: "sha-256:document",
+          links,
+          ...extra,
+        },
+      },
+      { ...go, messageId: message.id, digestBasis: "document", messageDigest: "sha-256:document" },
+    ])
+      entries.append(row as { type: string }, at);
+    if (pruned)
+      entries.append(
+        {
+          type: "ledger-checkpoint",
+          lastPrunedSeq: first.seq,
+          lastPrunedHash: first.hash,
+          prunedSegments: ["segment-1"],
+        },
+        at,
+      );
+    return { entries: entries.entries().slice(pruned ? 1 : 0), head: entries.head() };
+  };
+
+  it.each([
+    ["approval of the document", false, "outside"],
+    ["approval of the document", true, "indeterminate"],
+    ["answer of a named approver", false, "outside"],
+    ["answer of a named approver", true, "indeterminate"],
+  ] as const)("judges a missing %s (rows removed: %s) as %s", async (which, pruned, expected) => {
+    const named = which === "answer of a named approver";
+    const approvals = { count: 1, people: ["urn:test:a"], distinctFromRequester: true };
+    const answer = { type: "organisation-approval", decision: "approve", actionDigest: digest };
+    const { entries, head } = recorded(
+      pruned,
+      named
+        ? [linkOf("urn:test:kept", use), linkOf("urn:test:missing", use)]
+        : [linkOf("urn:test:missing", document)],
+      { approval: named ? "urn:test:kept" : "urn:test:missing" },
+      ...(named ? [{ ...answer, id: "urn:test:kept" }] : []),
+    );
+    const report = await auditReleases(
+      entries,
+      (...args) => {
+        const result = evaluate(...args);
+        return result && { ...result, ...(named && { approvals }) };
+      },
+      {
+        head,
+        verifyApproval: async () => true,
+        verifyDesignated: async (rows) => rows.map(({ record }) => String(record.id)),
+      },
+    );
+    expect(report.judged.map(({ verdict }) => verdict)).toEqual([expected]);
+  });
+
+  it.each([
+    ["the purpose of the request", "urn:test:asked", "urn:test:asked", "inside"],
+    ["another purpose", "urn:test:other", "urn:test:asked", "outside"],
+    ["the purpose of the action, not of the request", use.purpose, "urn:test:asked", "outside"],
+  ] as const)("judges a separate approval of a reply for %s", async (_, purpose, asked, expected) => {
+    const held = { ...document, purpose } as ActionIntent;
+    const id = "urn:test:document-approval";
+    const { entries, head } = recorded(
+      false,
+      [linkOf(id, held)],
+      { approval: id, replyContext: { request: "urn:test:request", requestPurpose: asked } },
+      { type: "approval", id, decision: "approve", actionDigest: actionDigest(held) },
+    );
+    const report = await auditReleases(entries, evaluate, {
+      head,
+      verifyApproval: async () => true,
+    });
+    expect(report.judged.map(({ verdict }) => verdict)).toEqual([expected]);
   });
 });

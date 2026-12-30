@@ -24,6 +24,8 @@ export type ContentVocabulary = Readonly<Record<string, ContentType>>;
 
 /** Trusted domain configuration, installed with a handler rather than supplied by a proposal. */
 export interface ContentProfile {
+  /** Require a fresh decision for delivery after accepting an offer. */
+  readonly separateAcceptanceApproval?: boolean;
   readonly vocabulary: ContentVocabulary;
   /** Permits a prose answer of up to this many UTF-8 bytes. */
   readonly proseReply?: { readonly maxBytes: number };

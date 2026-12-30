@@ -388,14 +388,14 @@ describe("finding 4 — interrupted completion and reply recovery", () => {
   });
 
   // The conclusion is saved before the receipt is released (sst-ans.98), so there are two
-  // crash points: after the conclusion alone (recovery then releases the receipt, and a replay
-  // of the proposal returns only the accept), and after the receipt joined the reply.
+  // crash points: after the conclusion alone (recovery then releases the receipt), and after the
+  // receipt joined the reply. A replay of the proposal returns the accept and the receipt.
   for (const [name, point, recovered, replayed] of [
     [
       "crash after the conclusion snapshot, before the receipt was released: recover() sends it",
       (s: RuntimeState) => effectState(s, "concluded"),
       ["receipt"],
-      ["accept"],
+      ["accept", "receipt"],
     ],
     [
       "crash after the receipt was released, before the reply was handed off",

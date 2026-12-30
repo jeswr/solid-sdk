@@ -26,6 +26,7 @@
 // AUTHORED-BY Codex GPT-6.2 Sol (PR #762 fix round 2)
 
 // AUTHORED-BY GPT-6.3-Astra (OpenAI Codex)
+import { isSafeAbsoluteIri } from "@jeswr/model-runtime";
 import { minorUnits } from "../core/money.js";
 import {
   accessRequests,
@@ -70,6 +71,7 @@ import {
   subjectIs,
 } from "../trace/gate-subject.js";
 import { termsLinks } from "../trace/linked.js";
+import { approvalPart } from "../wire/approval-release.js";
 import { inspectEvidenceEnvelope, inspectEvidenceJws } from "../wire/evidence-jws.js";
 import { decodeJws } from "../wire/inspect.js";
 import { documentConfiguration, isMessagePacket, packetProofInfo } from "../wire/message-packet.js";
@@ -289,6 +291,8 @@ export type ReleaseRefusal = RefusalDetails &
   );
 /** Money reserved for one release. It is held in memory until the runtime next saves its state. */
 export interface PaymentHold {
+  /** The decision whose rule the payment is charged to. */
+  readonly decision: AuthorisationDecision;
   /** Put back the totals and the order. Safe to repeat. */
   undo(): void;
   /** Undo, then record why the money was given back. */
@@ -362,12 +366,14 @@ export interface OutboundDeps {
     at: string,
     releaseId?: string,
   ) => number;
-  readonly consumeApproval?: (intent: ActionIntent, always?: boolean) => void;
+  readonly consumeApproval?: (intent: ActionIntent, always?: boolean, kind?: string) => void;
   readonly reservePayment?: (intent: ActionIntent, releaseId: string) => PaymentHold | undefined;
   readonly organisationApprovals?: (
     intent: ActionIntent,
     rule: ApprovalsRule,
     at: string,
+    /** The mandate rule that asks for them, as the verdicts name it. */
+    ruleId: string,
   ) => ApprovalState;
   readonly requestNamedApproval?: (intent: ActionIntent, people: readonly Iri[]) => void;
   /**
@@ -517,6 +523,10 @@ const prohibitionDetails = {
   "indeterminate-policy": "A prohibition has an unreadable time.",
 };
 
+function quotedText(text: string): string {
+  return `\n\nProposed text:\n> ${text.split(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/u).join("\n> ")}\n\n`;
+}
+
 function article(word: string): string {
   return /^[aeiou]/.test(word) ? "an" : "a";
 }
@@ -601,7 +611,15 @@ export class OutboundGate {
 
   private setAction(intent: ActionIntent): void {
     const { action, target, operation, conversation, recipient, purpose, parameters } = intent;
-    const { evidence, ...otherParameters } = parameters;
+    // What an action answers and what it hands over are no terms of it: each part of a two-part
+    // approval has a scope of its own.
+    const {
+      evidence,
+      acceptance: _acceptance,
+      delivery: _delivery,
+      output: _output,
+      ...otherParameters
+    } = parameters;
     const digest = actionDigest(intent);
     if (this.activeAction.actionDigest !== digest) this.askingRule = undefined;
     this.activeAction = {
@@ -1580,6 +1598,29 @@ export class OutboundGate {
   }
 
   /** The request the principal sees, built from the rule and the facts of the action. */
+  private disclosureLabels(intent: ActionIntent, evidence: readonly EvidenceItem[]): string[] {
+    const items = new Map<string, string | undefined>();
+    for (const item of evidence) {
+      if (!isClaimEvidence(item)) continue;
+      try {
+        const claim = unverifiedEvidenceClaim(item);
+        if (typeof claim.id === "string" && typeof claim.claimType === "string")
+          items.set(claim.id, claim.claimType);
+      } catch {
+        // Unreadable credentials are handled by the evidence check.
+      }
+    }
+    if (Array.isArray(intent.parameters.evidence))
+      for (const id of intent.parameters.evidence.map(String))
+        if (!items.has(id)) items.set(id, undefined);
+    return [...items].map(([id, kind]) => {
+      const fact = this.disclosedFact(intent, id);
+      const label = fact?.label ?? idWords(id, this.name);
+      const claimType = fact?.claimType ?? kind;
+      return claimType ? `${label} (${claimType})` : label;
+    });
+  }
+
   approvalRequest(
     intent: ActionIntent,
     limitText: string | undefined,
@@ -1588,38 +1629,63 @@ export class OutboundGate {
     const scope = IntentScopeNode.fromIntent(intent);
     const p = intent.parameters;
     const who = this.name(scope.recipient);
-    if (typeof p.termsDigest === "string") {
-      const terms = this.deps.offerTerms(p.termsDigest);
-      const due = terms?.compensation;
-      if (due && typeof due === "object" && !Array.isArray(due)) {
-        const rule = this.deps
-          .mandate()
-          ?.withApproval.permissions?.find((r) => r.target === scope.target) as
-          | (OdrlRule & { limit?: PaymentLimit })
-          | undefined;
-        return `May I accept ${String(terms?.service ?? "the service")} from ${this.paymentPayeeLabel(String(due.payee))} for ${String(due.amount)} ${String(due.currency)}?${rule?.limit ? ` Your payment limit is ${rule.limit.perAction} ${rule.limit.currency}.` : ""}`;
-      }
+    if (intent.operation === "urn:op:email" && typeof p.text === "string")
+      return `May I send this email to ${who} for ${this.name(scope.purpose)}?${quotedText(p.text)}`;
+    if (p.acceptance) {
+      const acceptance = p.acceptance as JsonObject;
+      const terms = this.deps.offerTerms(String(acceptance.termsDigest));
+      const delivery = approvalPart(intent, "deliver");
+      const rule = this.deps
+        .mandate()
+        ?.withApproval.permissions?.find(
+          (r) => r.action === scope.action && r.target === scope.target,
+        );
+      const reason =
+        limitText ??
+        (rule
+          ? ruleText(rule, { owner: this.owner, name: this.name, withApproval: true })
+          : "The gate requires your approval.");
+      const words = (value: unknown): string => {
+        if (Array.isArray(value)) return value.length ? listWords(value.map(words)) : "none";
+        if (value && typeof value === "object")
+          return listWords(
+            Object.entries(value).map(([key, item]) => {
+              const label = key.replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+              if (key === "retentionDays") return `kept at most ${words(item)} days`;
+              if (key === "compensation" && item && typeof item === "object") {
+                const { amount, currency, ...rest } = item as JsonObject;
+                if (amount !== undefined && currency !== undefined)
+                  return `compensation (${words({ amount: `${amount} ${currency}`, ...rest })})`;
+              }
+              if (key === "onward") return `passed on only to ${words(item)}`;
+              if (key === "prohibitedPurposes") return `never for ${words(item)}`;
+              return `${label} ${words(item)}`;
+            }),
+          );
+        if (typeof value === "string" && isSafeAbsoluteIri(value)) {
+          const label = this.name(value);
+          return label === defaultName("urn:unknown") ? value : label;
+        }
+        return String(value);
+      };
+      // The RDF payment document mirrors the service and compensation fields.
+      const { payment: _payment, ...details } = terms ?? {};
+      const shown = terms?.compensation ? details : terms;
+      const offer = `May I accept the offer from ${who}? ${shown && Object.keys(shown).length ? `Terms are ${words(shown)}.` : "No terms accompany the offer."}`;
+      const limit = (rule as (OdrlRule & { limit?: PaymentLimit }) | undefined)?.limit;
+      const paymentLimit =
+        limit && terms?.compensation
+          ? ` Your payment limit is ${limit.perAction} ${limit.currency}.`
+          : "";
+      const choice = acceptance.selection === null ? "" : ` Choice ${words(acceptance.selection)}.`;
+      const items = delivery ? this.disclosureLabels(delivery, []) : [];
+      const send = delivery
+        ? ` I would then deliver ${items.length ? listWords(items) : idWords(delivery.target, this.name)} to ${this.name(delivery.recipient)} for ${delivery.purpose ? this.name(delivery.purpose) : "the agreed purpose"}. Structured values are ${JSON.stringify(delivery.parameters.output)}.${this.referenceApproval(delivery)}`
+        : "";
+      return `${offer}${choice}${send}${paymentLimit} ${reason}`;
     }
     if (scope.action === "distribute") {
-      const items = new Map<string, string | undefined>();
-      for (const item of evidence) {
-        if (!isClaimEvidence(item)) continue;
-        try {
-          const claim = unverifiedEvidenceClaim(item);
-          if (typeof claim.id === "string" && typeof claim.claimType === "string")
-            items.set(claim.id, claim.claimType);
-        } catch {
-          // Unreadable credentials are handled by the evidence check.
-        }
-      }
-      if (Array.isArray(p.evidence))
-        for (const id of p.evidence.map(String)) if (!items.has(id)) items.set(id, undefined);
-      const labels = [...items].map(([id, kind]) => {
-        const fact = this.disclosedFact(intent, id);
-        const label = fact?.label ?? idWords(id, this.name);
-        const claimType = fact?.claimType ?? kind;
-        return claimType ? `${label} (${claimType})` : label;
-      });
+      const labels = this.disclosureLabels(intent, evidence);
       const uses = [
         scope.purpose ? `use them for ${idWords(scope.purpose, this.name)}` : "",
         typeof p.retentionDays === "number" ? `keep them for ${p.retentionDays} days` : "",
@@ -1629,11 +1695,11 @@ export class OutboundGate {
       ].filter(Boolean);
       return `${who} asks for ${labels.length === 1 ? "one" : labels.length === 2 ? "two" : labels.length} of your statements: ${listWords(labels)}. They would ${listWords(uses)}.${
         limitText ? ` ${limitText}` : ""
-      }${this.referenceApproval(intent)} May I share them?`;
+      }${p.output === undefined ? "" : ` Structured values are ${JSON.stringify(p.output)}.`}${this.referenceApproval(intent)} May I share them?`;
     }
     return `${who} asks me to ${this.describeAction(intent)}${
       scope.purpose ? ` for ${idWords(scope.purpose, this.name)}` : ""
-    }.${limitText ? ` ${limitText}` : ""} May I go ahead?`;
+    }.${p.output === undefined ? "" : ` Structured values are ${JSON.stringify(p.output)}.`}${limitText ? ` ${limitText}` : ""} May I go ahead?`;
   }
 
   /**
@@ -3037,7 +3103,12 @@ export class OutboundGate {
     const relianceDigest = digestOf(reliance.map((h) => h.digest).sort());
     const relianceApproved = this.deps.personApproved?.(intent, at) === true;
     const approvalState = approvals
-      ? (this.deps.organisationApprovals?.(intent, approvals, decision.at) ?? "missing")
+      ? (this.deps.organisationApprovals?.(
+          intent,
+          approvals,
+          decision.at,
+          approvalMatch?.rule.id ?? subject,
+        ) ?? "missing")
       : "pass";
     const mayAskOverBudget =
       !!budgetExceeded && mayAskBudget && this.budgetApprovalAllowed(intent, verifiedPayee);
@@ -5252,7 +5323,25 @@ export class OutboundGate {
         .filter(Boolean)
         .join(" ");
     };
-    const asked = () => [...new Set([...byRule, ...undecided.values()])];
+    const attached = (message.evidence ?? []).flatMap((item) => {
+      const ids = this.statementIds(item);
+      return ids.length
+        ? ids.map((id) => {
+            const label = this.deps.memory.facts.get(id)?.label;
+            return label ? `${label} (${id})` : id;
+          })
+        : [`${item.role} (${item.format}, ${digestOf(item.value)})`];
+    });
+    const parts = (message.content ?? []).map((part) => `${part.mediaType} (${part.id})`);
+    const attachedIds = new Set((message.evidence ?? []).flatMap((e) => this.statementIds(e)));
+    // An attached statement is already named, so an undecided use of it does not name it again.
+    const asked = () => [
+      ...new Set([
+        ...attached,
+        ...parts,
+        ...[...undecided].flatMap(([id, label]) => (attachedIds.has(id) ? [] : [label])),
+      ]),
+    ];
     /** One verdict for each statement that needs approval, under the rule that says so. */
     const approvalVerdicts = (check: OutboundCheck, verdict: Verdict, reason?: string) => {
       if (opts.yesNeeded)
@@ -6466,7 +6555,7 @@ export class OutboundGate {
     const over = stopOverBudget();
     if (over) return over;
     const asksByRule = hasApprovalRule && !opts.approved;
-    if (askAboutText || (opts.yesNeeded && asksByRule && free.length > 0)) {
+    if (askAboutText || ((asksByRule || undecided.size > 0) && free.length > 0)) {
       if (!opts.intent) askByRule();
       this.setAction(intent);
       this.bindMessage(message, digest, digestBasis);
@@ -6478,6 +6567,14 @@ export class OutboundGate {
         askReason ?? "approval-required",
       );
       const proposedText = free.map((f) => f.text).join("\n");
+      const quote = quotedText(proposedText);
+      const items = asked();
+      const reasons = [
+        whyAsked(),
+        askAboutText && "The task context is not clear for this text, recipient and purpose.",
+      ]
+        .filter(Boolean)
+        .join(" ");
       this.emit({
         part: "principal",
         kind: "ask-principal",
@@ -6492,15 +6589,7 @@ export class OutboundGate {
             : (opts.yesNeeded?.rule ?? undecidedUse),
         chat: {
           who: "agent",
-          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?${opts.yesNeeded ? `\n\nProposed text:\n> ${proposedText.split(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/u).join("\n> ")}\n` : `\n${proposedText}`}${
-            opts.yesNeeded
-              ? `\n${asked().length > 0 ? `It goes with ${listWords(asked())}. ` : ""}${whyAsked()}${askAboutText ? " The task context is not clear for this text, recipient and purpose." : ""}`
-              : ruled.length > 0
-                ? `\nIt goes with ${listWords(asked())}. ${whyAsked()}`
-                : undecided.size > 0
-                  ? `\nIt goes with ${listWords([...undecided.values()])}. No rule in your mandate decides that use.`
-                  : ""
-          }`,
+          text: `May I send this exact text to ${this.name(intent.recipient)} for ${purpose ? this.name(purpose) : "an undeclared purpose"}?${quote}${items.length ? `It goes with ${listWords(items)}. ` : ""}${reasons}`,
         },
         caption: `The text is held before release; approval binds message digest ${digest}.`,
       });
@@ -6790,6 +6879,7 @@ export class OutboundGate {
     wire: WireMessage,
     opts: {
       intent?: ActionIntent;
+      approvalIntent?: ActionIntent;
       operation?: Iri;
       vocabulary?: ContentVocabulary;
       known?: KnownContent;
@@ -6853,7 +6943,8 @@ export class OutboundGate {
           { messageId: envelope.id, messageDigest: digestOf(message) },
           opts.intent && this.releaseObservation(opts.intent, opts.intent.parameters),
         );
-        if (opts.intent) this.deps.consumeApproval?.(opts.intent);
+        const approved = opts.approvalIntent ?? opts.intent;
+        if (approved) this.deps.consumeApproval?.(approved, !!opts.approvalIntent, message.kind);
         if (opts.held) this.deps.consumeApproval?.(opts.held, true);
         commit?.();
       });
