@@ -586,3 +586,32 @@ describe("FHIR dose dates", () => {
     ]);
   });
 });
+
+it("uses structured timing bounds and keeps unsupported timing words across a download", async () => {
+  const { schedule } = await import("../src/apps/health/lib/data/records");
+  const data = JSON.parse(file({ medications: [medicine] }));
+  const dosage = data.entry[0].resource.dosage[0];
+  const plan = (fields: object, words = "After food") => {
+    dosage.text = words;
+    dosage.timing = { repeat: { timeOfDay: ["09:00:00"], period: 1, periodUnit: "wk", ...fields } };
+    return previewHealthFile(JSON.stringify(data)).records[0]?.draft;
+  };
+  expect(plan({ frequency: 1 })).toMatchObject({
+    dose: "After food",
+    date: medicine.start,
+    endDate: medicine.end,
+    frequency: "weekly",
+  });
+  expect(
+    plan({ dayOfWeek: ["mon"], boundsPeriod: { end: medicine.end } }, "After food (morning)"),
+  ).toMatchObject({ frequency: "weekdays", weekdays: [1], dose: "After food (morning)" });
+  expect(plan({ boundsPeriod: { start: "2026-01-11" } })).toMatchObject({ date: "2026-01-11" });
+  expect(plan({ boundsPeriod: { start: "2025-01-10" } })).toMatchObject({ frequency: "other" });
+  expect(plan({ boundsPeriod: { start: "2026-02-11" } })).toMatchObject({ frequency: "other" });
+  expect(plan({ frequency: 3 })).toMatchObject({ frequency: "other" });
+  const store = storeFor();
+  await importFile(store, JSON.stringify(data));
+  const [record] = await loadRecords(store, "medications");
+  if (!record) throw Error("No text-only medicine");
+  expect(schedule(record)).toBe("Schedule in words only");
+});

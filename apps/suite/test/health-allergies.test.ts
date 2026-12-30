@@ -89,3 +89,69 @@ it("puts allergy details in the appointment and restores a FHIR file once, exclu
     expect(previewHealthFile(JSON.stringify(file)).allergies ?? []).toEqual([]);
   }
 });
+
+it("validates allergy addresses and works with optional details", async () => {
+  const { allergyText, allergyIn, blankAllergy } = await import(
+    "../src/apps/health/lib/data/allergies"
+  );
+  const { emptyHealthDocument, Details } = await import("../src/apps/health/lib/model");
+  const { DataFactory } = await import("n3");
+  const { HealthAllergy } = await import("@jeswr/solid-health");
+  const store = setup();
+  await expect(saveAllergy(store, "../other", sample)).rejects.toThrow();
+  await expect(saveAllergy(store, "blank", blankAllergy)).rejects.toThrow();
+  await expect(saveAllergy(store, "bad", { ...sample, date: "2025-02-29" })).rejects.toThrow();
+  await saveAllergy(store, "a", { ...blankAllergy, name: "A" });
+  await saveAllergy(store, "b", { ...sample, name: "B", kind: "allergy", date: "" });
+  const list = await loadAllergies(store);
+  expect(list.map((x) => allergyText(x))).toEqual([
+    "A · kind not sure · active",
+    "B · allergy · active · Nausea · moderate · Confirmed by Clinic",
+  ]);
+  expect(allergyText(sample, true)).toContain("Original");
+  const doc = emptyHealthDocument();
+  const url = `${root}records/allergy-record.ttl`;
+  expect(allergyIn(url, doc)).toBeUndefined();
+  const entity = new HealthAllergy.Wrapper(`${url}#it`, doc, DataFactory).mark();
+  expect(allergyIn(url, doc)).toBeUndefined();
+  new Details(`${url}#it`, doc, DataFactory).name = "Example";
+  entity.verificationStatus = "refuted";
+  expect(allergyIn(url, doc)).toBeUndefined();
+  entity.verificationStatus = "presumed";
+  expect(allergyIn(url, doc)).toMatchObject({
+    name: "Example",
+    status: "unknown",
+    note: "",
+    reaction: "",
+    severity: "",
+    confirmedBy: "",
+  });
+});
+
+it("keeps dates, unknowns and partial allergy details distinct in exchange files", async () => {
+  const { allergyDraft, allergyFile } = await import("../src/apps/health/lib/data/allergy-file");
+  const { blankAllergy, noneName } = await import("../src/apps/health/lib/data/allergies");
+  const { allergyResource } = await import("../src/apps/health/lib/fhir/allergy");
+  const patient = { display: "Patient not supplied" as const };
+  for (const item of [
+    { ...blankAllergy, kind: "none" as const, name: noneName, date: "2026-01-01" },
+    { ...blankAllergy, name: "Food", status: "unknown" },
+    { ...blankAllergy, name: "Drug", kind: "allergy" as const, severity: "mild" },
+    { ...blankAllergy, name: "Dust", reaction: "Sneezes" },
+  ]) {
+    const resource = allergyResource(allergyFile(item, 0), patient);
+    expect(allergyDraft(resource)).toEqual(item);
+    if (item.kind === "none") {
+      delete resource.recordedDate;
+      expect(allergyDraft(resource)).toBeUndefined();
+    }
+  }
+  expect(
+    allergyDraft({
+      patient,
+      id: "one",
+      resourceType: "AllergyIntolerance",
+      code: { text: "Dust" },
+    }),
+  ).toMatchObject({ verification: "unconfirmed", status: "unknown" });
+});

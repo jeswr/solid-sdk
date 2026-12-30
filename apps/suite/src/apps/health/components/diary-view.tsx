@@ -1,3 +1,4 @@
+// AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Codex GPT-6
 // AUTHORED-BY Codex GPT-6.1-Sol
 // AUTHORED-BY Claude Opus 5.5
@@ -19,11 +20,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { encodeRef } from "@/lib/refs";
 import { type DiaryDraft, type DiaryEntry, diaryLabel } from "../lib/data/diary";
 import { commonMeals, repeatMeal } from "../lib/data/diary-insights";
+import { scheduledDoses } from "../lib/data/doses";
 import { diaryDay, diaryWeek, shift } from "../lib/diary-time";
 import { capital, dayLabel, durationText, shortDay, spanLabel, timeLabel } from "../lib/format";
 import { useAskedEntry, useDiary } from "../state/diary-context";
 import { useDiaryMode } from "../state/diary-mode-context";
-import { useHealth } from "../state/health-context";
+import { useHealth, useRecords } from "../state/health-context";
 import { DiaryModeSettings } from "./diary-mode-settings";
 import { DiaryReadNote } from "./diary-read-note";
 import { DiarySheet } from "./diary-sheet";
@@ -122,6 +124,32 @@ function DiaryRow({
     </article>
   );
 }
+/** A calendar of prescribed times, separate from diary observations and actual dose logs. */
+function DiaryMedicines({ start, end }: { start: Date; end: Date }) {
+  const records = useRecords("medications");
+  const { clock } = useHealth();
+  if (records.status !== "ready") return null;
+  const slots = records.data
+    .flatMap((record) => scheduledDoses(record, [], start, end, clock))
+    .sort((a, b) => +a.scheduledAt - +b.scheduledAt);
+  if (!slots.length) return null;
+  return (
+    <details className="hlt-panel">
+      <summary>Medicine schedule this week</summary>
+      <p>
+        Planned times. <Link href="/health/medications">See the doses you logged</Link>
+      </p>
+      <ul aria-label="Medicine schedule">
+        {slots.map(({ record, scheduledAt }) => (
+          <li key={`${record.iri} ${+scheduledAt}`}>
+            {dayLabel(scheduledAt, clock)}, {timeLabel(scheduledAt)} · {record.name}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function DiaryView() {
   const { clock } = useHealth();
   const query = useSearchParams();
@@ -293,6 +321,7 @@ export function DiaryView() {
           </Button>
         </div>
       )}
+      <DiaryMedicines start={start} end={end} />
       <DiaryReadNote count={failures.length} />
       {state.status === "loading" || answer?.status === "loading" ? (
         <LoadingSkeleton preset="list" label="Loading diary" />

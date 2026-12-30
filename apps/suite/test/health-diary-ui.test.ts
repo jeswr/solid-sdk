@@ -1046,3 +1046,43 @@ it("tries again when the entry an address asks for can't be read", async () => {
   expect(view.host.textContent).not.toContain("Couldn't open that entry.");
   await view.unmount();
 });
+
+// AUTHORED-BY GPT-6.3 Astra
+it("lists only the scheduled dates of the diary week and finds allergy reactions", async () => {
+  const { session, pod } = await setup();
+  const { saveRecord } = await import("../src/apps/health/lib/data/records");
+  const { saveAllergy, blankAllergy } = await import("../src/apps/health/lib/data/allergies");
+  const store = createHealthDataStore(pod.fetch, ROOT, OWNER);
+  const today = new Date();
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    {
+      name: "Calendar pill",
+      dose: "one",
+      note: "",
+      frequency: "days",
+      interval: 2,
+      times: ["08:00"],
+      date: diaryDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 7)),
+      timeZone: "Europe/London",
+    },
+    { create: true },
+    today,
+  );
+  await saveAllergy(store, "milk", { ...blankAllergy, name: "Milk", reaction: "Wheezing" });
+  const view = await mount(h(HealthProvider, { session, children: h(DiaryView) }));
+  await eventually(() =>
+    expect(view.host.querySelectorAll('[aria-label="Medicine schedule"] li')).toHaveLength(3),
+  );
+  const search = await mount(
+    h(HealthProvider, { session, children: h(SearchView, { query: "Wheezing" }) }),
+  );
+  await eventually(() =>
+    expect(
+      search.host.querySelector('a[href="/health/medications#allergies"]')?.textContent,
+    ).toContain("Milk"),
+  );
+});

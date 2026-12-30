@@ -1236,3 +1236,57 @@ describe("calendar rules on medicine records", () => {
     expect(adherence(fresh, logged, NOW)).toMatchObject({ taken: 3, expected: 4 });
   });
 });
+
+it("retains past versions, even with several edits per day, and finds long intervals", async () => {
+  const { readRule, ruleLabel } = await import("../src/apps/health/lib/medication/calendar-rule");
+  const { upcoming } = await import("../src/apps/health/lib/data/records");
+  expect(readRule("FREQ=WEEKLY;BYDAY=MO,MO").frequency).toBe("other");
+  expect(readRule("FREQ=WEEKLY;BYDAY=BAD").frequency).toBe("other");
+  expect(readRule("FREQ=WEEKLY;COUNT=1").frequency).toBe("other");
+  expect(ruleLabel({ frequency: "days", interval: 1 })).toBe("Every 1 day");
+  expect(() => scheduleFor("a", { ...draft, frequency: "days", interval: 1.5 })).toThrow();
+  expect(() => scheduleFor("a", { ...draft, frequency: "weeks", interval: 100000 })).toThrow();
+  const long = { ...draft, frequency: "weeks" as const, interval: 60 };
+  expect(upcoming(long, new Date("2026-10-02")).map((d) => d.toISOString().slice(0, 10))).toEqual([
+    "2027-11-25",
+    "2029-01-18",
+    "2030-03-14",
+  ]);
+  const { store } = setup();
+  const get = async () => (await loadRecords(store, "medications"))[0] as ClinicalRecord;
+  const update = async (change: Partial<RecordDraft>, date: string) => {
+    const old = await get();
+    await saveRecord(
+      store,
+      OWNER,
+      "medications",
+      "pill",
+      { ...old, ...change },
+      { etag: old.etag as string },
+      new Date(date),
+    );
+  };
+  await saveRecord(
+    store,
+    OWNER,
+    "medications",
+    "pill",
+    { ...draft, endDate: "2026-12-05" },
+    { create: true },
+    NOW,
+  );
+  await update({ frequency: "days", interval: 2 }, "2026-11-12");
+  await update({ interval: 3 }, "2026-11-12");
+  await update({ times: ["12:00"] }, "2026-11-14");
+  await update({ note: "Morning" }, "2026-11-15");
+  await update({ endDate: undefined }, "2026-11-16");
+  await update({ timeZone: "Europe/London" }, "2026-11-18");
+  const result = await get();
+  expect(result.past?.map((p) => p.frequency)).toEqual(["daily", "days", "days", "days"]);
+  expect(
+    scheduledDoses(result, [], new Date("2026-11-09"), new Date("2026-11-11"), NOW),
+  ).toHaveLength(2);
+  expect(
+    scheduledDoses(result, [], new Date("2026-11-14"), new Date("2026-11-20"), NOW),
+  ).toHaveLength(2);
+});
