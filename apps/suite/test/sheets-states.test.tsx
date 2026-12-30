@@ -131,7 +131,10 @@ it.each([
 
 // AUTHORED-BY Claude Opus 5.6
 it("says why a shared spreadsheet can't be edited, and what to do about it", () => {
-  const notice = (reason: "viewer" | "maybe-editor" | "unsent" | "lost", offline = false) => (
+  const notice = (
+    reason: "viewer" | "maybe-editor" | "unsent" | "lost" | "returning",
+    offline = false,
+  ) => (
     <SheetsAccessNotice offline={offline} readOnly reason={reason}>
       <button type="button">Do it</button>
     </SheetsAccessNotice>
@@ -146,6 +149,8 @@ it("says why a shared spreadsheet can't be edited, and what to do about it", () 
   expect(view.getByRole("alert").textContent).toContain("never received");
   view.rerender(notice("lost"));
   expect(screen.getByRole("alert").textContent).toContain("your latest changes aren't saved");
+  view.rerender(notice("returning"));
+  expect(screen.getByRole("alert").textContent).toContain("Your earlier changes won't be sent");
 });
 
 it("says whose spreadsheet it is, with the host beside a name the pod chose", () => {

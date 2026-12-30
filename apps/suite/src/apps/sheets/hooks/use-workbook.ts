@@ -69,9 +69,13 @@ export function useWorkbook(container: string) {
         const pending = pendingSaves.get(container, webId);
         // Pause before rebinding a writer. Resume only through the session which
         // actually obtained the new Write grant, never through an earlier sign-in.
-        if (opened.readOnly) pending?.setReadOnly(true);
+        // A new grant covers new edits. Opening the shared file must not
+        // resubmit an earlier refused save, even from the very same account.
+        const keep = !own && pending?.dirty && (pending.workbook.readOnly || opened.readOnly);
+        if (keep) pending.setReadOnly(true, opened);
+        else if (opened.readOnly) pending?.setReadOnly(true);
         const entry = pendingSaves.acquire(service, pending?.workbook ?? opened);
-        if (!opened.readOnly) pending?.setReadOnly(false);
+        if (!keep && !opened.readOnly) pending?.setReadOnly(false);
         if (own && webId) {
           // Keep what the pod holds, then each acknowledged save, for opening offline.
           void saveOfflineCopy(webId, opened);

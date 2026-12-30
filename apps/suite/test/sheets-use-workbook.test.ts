@@ -676,6 +676,44 @@ it("asks its writer to take someone else's save, and to show it", async () => {
   await editor.unmount();
 });
 
+it.each([
+  true,
+  false,
+])("reopens the shared revision separately from a refused save with Write %s", async (write) => {
+  const { book, options } = await setup();
+  const reader = createWorkbookService({ ...options, podRoot: "https://pod.example/reader/" });
+  context.service = reader;
+  const held = pendingSaves.acquire(reader, { ...book, account: true });
+  const local = { ...book.snapshot, charts: { local: "Not for sharing" } };
+  held.schedule(() => local);
+  held.setReadOnly(true);
+  const latest: OpenedWorkbook = {
+    ...book,
+    account: true,
+    readOnly: !write,
+    snapshot: { ...book.snapshot, charts: { current: "Published" } },
+    version: { ...book.version, snapshotEtag: '"new"' },
+  };
+  vi.spyOn(reader, "openShared").mockResolvedValue(latest);
+  const send = vi.spyOn(reader, "save");
+  const editor = await mount(h(Editor, { container: book.container }));
+  try {
+    expect(state.readOnly).toBe(true);
+    expect(state.sharedView).toEqual(latest);
+    expect(state.workbook?.snapshot).toEqual(local);
+    await act(async () => {
+      window.dispatchEvent(new Event("online"));
+      await state.retry();
+      await state.flush();
+    });
+    expect(send).not.toHaveBeenCalled();
+    expect(state.isUnsaved()).toBe(true);
+  } finally {
+    await editor.unmount();
+    pendingSaves.drop(book.container, reader.webId);
+  }
+});
+
 it("follows the public file without attaching this account's waiting edits", async () => {
   const { book, options } = await setup();
   const reader = createWorkbookService({

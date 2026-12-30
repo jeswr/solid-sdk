@@ -12,6 +12,7 @@ import {
   hasUnconfirmedLocalState,
   type IndexeddbPersistence,
   LocalMirrorError,
+  openLocalMirror,
   openLocalMirrorWithState,
   prepareLocalMirror,
   retireLocalMirror,
@@ -191,6 +192,7 @@ export class WorkbookCollaboration {
     const positions = new Map([...sheetStates(this.doc)].map(([id, state]) => [id, axes(state)]));
     return {
       id: this.instanceId,
+      holdsMirror: !!this.mirror,
       state: this.device?.state ?? Y.encodeStateAsUpdate(this.doc),
       included: (snapshot?: Snapshot) => {
         if (
@@ -286,6 +288,8 @@ export class WorkbookCollaboration {
   localMirrorUnavailable = false;
   /** A view-only workbook shows edits made here earlier that never reached its owner's pod. */
   unsent = false;
+  /** The grant covers new work, once this device's earlier edits are safe. */
+  canEditAfterCopy = false;
   /** Log members that could not be read or decoded and were skipped. Non-blocking. */
   skippedUpdates = 0;
   private skipCause: Error | undefined;
@@ -407,6 +411,10 @@ export class WorkbookCollaboration {
     this.doc.on("update", (update: Uint8Array, origin: unknown) => {
       this.changes++;
       if (!this.opening && origin === this.provider) this.countReceived(update);
+      // Shared editors write to their mirror in one direction only. A fold
+      // of its IndexedDB rows may read another tab's still-private changes.
+      if (this.mirror && this.mirror.doc !== this.doc && !this.writeRefusal)
+        this.mirror._storeUpdate(update, origin);
       // A half-typed value is put in the grid just after the refusal.
       if (this.writeRefusal && this.device && origin !== this.provider) {
         this.device.state = Y.mergeUpdates([this.device.state, update]);
@@ -823,12 +831,18 @@ export class WorkbookCollaboration {
       this.skippedUpdates ? undefined : confirmed,
       (copy) => this.missingTabs(copy),
     );
-    if (!local) return;
+    if (local) this.recover(snapshot, local);
+  }
+
+  private recover(
+    snapshot: Snapshot,
+    local: { state: Uint8Array; missing?: Set<string> | undefined },
+  ) {
     this.unsent = true;
     this.device = { id: crypto.randomUUID(), state: local.state, layout: snapshot };
     if (!local.missing?.size) return;
     // A sheet with no place in the file still needs its own cells for recovery.
-    if (this.instance.separate && this.instance.foreign) {
+    if (this.instance?.separate && this.instance.foreign) {
       const localDoc = new Y.Doc();
       Y.applyUpdate(localDoc, local.state);
       for (const id of local.missing) {
@@ -892,6 +906,30 @@ export class WorkbookCollaboration {
       this.requireOpen();
       await prepareLocalMirror(namespace, name, workbookInstances(this.webId, workbook));
       this.requireOpen();
+      if (this.instance?.foreign && this.instance.separate) {
+        // Inspect the local rows *before* writing anything from the log to
+        // them. Never attach this database to the document that can publish.
+        // Even a later compaction in another tab cannot replay an edit here.
+        const mirror = await openLocalMirror(name, new Y.Doc());
+        this.mirror = mirror;
+        this.followRemoval(mirror, await mirror._db);
+        this.requireOpen();
+        const state = Y.encodeStateAsUpdate(this.doc);
+        const missing = this.missingTabs(mirror.doc);
+        if (missing.size || (await hasUnconfirmedLocalState(mirror, async () => state, state))) {
+          this.readOnly = true;
+          this.canEditAfterCopy = true;
+          this.recover(snapshot, { state: Y.encodeStateAsUpdate(mirror.doc), missing });
+          this.mirror = undefined;
+          await mirror.destroy();
+          release();
+          return;
+        }
+        // Store the common base. The update listener records later deltas.
+        Y.applyUpdate(mirror.doc, state, this.provider);
+        await this.mark(mirror, state, changes);
+        return;
+      }
       // A shared pod may only reveal the loss of Write on the first append.
       // Attaching the owner's log would already write its winning cells into
       // the local mirror. Keep that mirror separate until the retry succeeds.

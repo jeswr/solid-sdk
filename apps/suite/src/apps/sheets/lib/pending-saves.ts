@@ -402,9 +402,10 @@ export function createPendingSaves() {
           snapshotCurrent = false;
         }
       },
-      setReadOnly(readOnly = true) {
+      setReadOnly(readOnly = true, shared?: OpenedWorkbook) {
         if (!readOnly && !opened.readOnly) return;
         if (readOnly && !opened.readOnly && queue.dirty) keepLocal();
+        if (shared) viewing = shared;
         opened = { ...opened, readOnly };
         if (!readOnly) {
           edit = Symbol();

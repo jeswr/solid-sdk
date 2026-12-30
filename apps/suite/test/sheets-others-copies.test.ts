@@ -1,7 +1,7 @@
 // AUTHORED-BY GPT-6.3 Astra
 // AUTHORED-BY Claude Opus 5.6
 import { createRequire } from "node:module";
-import { openLocalMirror, prepareLocalMirror } from "@jeswr/y-solid/local";
+import { openLocalMirror, prepareLocalMirror, storeState } from "@jeswr/y-solid/local";
 import type { IWorkbookData } from "@univerjs/core";
 import type { ReactNode } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -850,6 +850,105 @@ it("keeps a refused cell out of the shared grid and available in a copy", async 
     expect(saved?.readOnly).toBe(true);
     expect(viewer.readOnly).toBe(true);
   } finally {
+    await editor.unmount();
+  }
+});
+
+it("keeps listening while a second tab holds a copy and never replays changes from that tab", async () => {
+  const here = await shared();
+  const { service, opened } = await here.visit();
+  const open = async () => {
+    const { service, opened } = await here.visit();
+    const log = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+    if (!log) throw new Error("Expected an edit log");
+    return log;
+  };
+  const first = await open();
+  const second = await open();
+  here.access.writes = false;
+  write(first, "Private change");
+  await expect(first.flush()).rejects.toMatchObject({ status: 403 });
+  await first.destroy().catch(() => {});
+  here.access.writes = true;
+  here.writes.length = 0;
+  // The browser folds the shared database while the other tab is still editable.
+  const { mirror } = second as unknown as { mirror: Awaited<ReturnType<typeof openLocalMirror>> };
+  await storeState(mirror, true);
+  await second.flush();
+  expect(shown(second)).not.toContain("Private change");
+  expect(here.writes).toEqual([]);
+  const watching = await service.collaborate?.(opened.container, opened.snapshot, false, true);
+  if (!watching) throw new Error("Expected a viewer");
+  expect(watching.unsent).toBe(true);
+  const copy = watching.snapshotForCopy(opened.snapshot);
+  expect(watching.copiedEdits().included(copy)).toBe(true);
+  const saving = service.create({ title: "Private", snapshot: copy, copy: true });
+  expect(await service.dropUnsent?.(opened.container, saving)).toBe(false);
+  const owner = await here.collaborate(here.alice.service, here.book.snapshot);
+  write(owner, "Visible change");
+  await owner.flush();
+  await watching.sync();
+  expect(shown(watching)).toContain("Visible change");
+  expect(JSON.stringify(watching.snapshotForCopy(opened.snapshot))).toContain("Private change");
+  await owner.destroy();
+  await second.destroy();
+  await watching.destroy();
+});
+
+it.each([
+  "on opening",
+  "while reading",
+])("keeps a private copy before resuming shared editing after a fresh grant %s", async (when) => {
+  const here = await shared();
+  await strand(here);
+  here.access.writes = when === "on opening";
+  here.writes.length = 0;
+  const editor = await openEditor(here);
+  const saveCopy = vi.spyOn(mocks.service as WorkbookService, "create");
+  try {
+    const viewer = mocks.mount.mock.calls[0]?.[1].collaboration as WorkbookCollaboration;
+    expect(viewer.readOnly).toBe(true);
+    expect(viewer.unsent).toBe(true);
+    expect(shown(viewer)).not.toContain("Bob's last words");
+    await viewer.sync();
+    expect(here.writes).toEqual([]);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("won't be sent");
+    if (when === "while reading") {
+      here.access.writes = true;
+      await click(labelled("Check access") as HTMLButtonElement);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(labelled("Keep a copy and edit here")).toBeTruthy();
+      });
+    }
+    const mounts = mocks.mount.mock.calls.length;
+    const keep = labelled("Keep a copy and edit here") as HTMLButtonElement;
+    await act(() => vi.waitFor(() => expect(keep.disabled).toBe(false)));
+    await click(keep);
+    await vi.waitFor(
+      async () => {
+        await act(async () => {});
+        expect(mocks.mount).toHaveBeenCalledTimes(mounts + 1);
+      },
+      { timeout: 5000 },
+    );
+    const copy = await saveCopy.mock.results[0]?.value;
+    expect(copy.container.startsWith(BOB.storageUrl)).toBe(true);
+    expect(JSON.stringify(copy.snapshot)).toContain("Bob's last words");
+    const editorLog = mocks.mount.mock.calls[mounts]?.[1].collaboration as WorkbookCollaboration;
+    expect(editorLog.readOnly).toBe(false);
+    expect(editorLog.unsent).toBe(false);
+    expect(shown(editorLog)).not.toContain("Bob's last words");
+    expect(mocks.push).not.toHaveBeenCalled();
+    expect(here.writes).toEqual([]);
+    write(editorLog, "New edit");
+    await editorLog.flush();
+    expect(here.writes.filter((write) => write.startsWith("PUT collab/"))).toHaveLength(1);
+    const owner = await here.collaborate(here.alice.service, here.book.snapshot, true);
+    expect(shown(owner)).toContain("New edit");
+    await owner.destroy();
+  } finally {
+    saveCopy.mockRestore();
     await editor.unmount();
   }
 });

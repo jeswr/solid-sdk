@@ -85,14 +85,16 @@ export function SheetNotFound() {
 }
 
 /** Why a spreadsheet can't be edited here, when the plain "view only" would not say enough. */
-export type ViewOnlyReason = "own" | "viewer" | "maybe-editor" | "unsent" | "lost";
+export type ViewOnlyReason = "own" | "viewer" | "maybe-editor" | "unsent" | "lost" | "returning";
 const VIEW_ONLY: Record<ViewOnlyReason, string> = {
   own: "View only. Your account can read this spreadsheet but not change it.",
   viewer: "View only. You can read, copy and download it. Ask its owner if you need to edit.",
   "maybe-editor": "View only. If its owner made you an editor, open it with your account to edit.",
   unsent:
-    "This device has changes of yours that its owner's storage never received. They're shown here: open it with your account to send them, or keep them in a copy of your own.",
-  lost: "You can't edit this spreadsheet any more, so your latest changes aren't saved. They're still here: keep them in a copy of your own, or download them.",
+    "This device has changes of yours that its owner's storage never received. They won't be sent. You can keep them in a copy of your own.",
+  lost: "You can't edit this spreadsheet any more, so your latest changes aren't saved. They won't be sent. Keep them in a copy or download them.",
+  returning:
+    "You can edit again. Keep a copy first. Your earlier changes won't be sent to the shared spreadsheet.",
 };
 
 export function SheetsAccessNotice({
@@ -117,7 +119,7 @@ export function SheetsAccessNotice({
   return (
     <div
       className="sht-access-notice"
-      role={reason === "lost" || reason === "unsent" ? "alert" : "status"}
+      role={reason === "lost" || reason === "unsent" || reason === "returning" ? "alert" : "status"}
     >
       {offlineCopy ? (
         <p>

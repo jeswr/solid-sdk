@@ -345,6 +345,11 @@ function Grid({
       const unlogged = collaborative && !viewer && !stored.current && !collaboration;
       if (live) {
         builtReadOnly.current = collaboration ? viewer || collaboration.readOnly : undefined;
+        if (!viewer && collaboration?.readOnly) {
+          // The mount may finish before React commits the access change.
+          access.current = true;
+          viewOnly.current = true;
+        }
         onAccess({
           refused: !viewer && collaboration?.readOnly === true,
           unsent: collaboration?.unsent === true,
@@ -893,7 +898,7 @@ export function SheetEditor({ container }: { container: string }) {
         </SheetsLoadError>
       </AppFrame>
     );
-  const saveCopy = (name: string, leaving = false) =>
+  const saveCopy = (name: string, leaving = false, resume = false) =>
     action(async () => {
       if (!engine.current) return;
       const current = engine.current;
@@ -918,7 +923,10 @@ export function SheetEditor({ container }: { container: string }) {
         toast.success("Copy saved. Further changes are still here.");
         return;
       }
-      router.push(workbookHref(copy.container));
+      if (resume) {
+        toast.success(`Saved as ${name} in your spreadsheets.`);
+        state.retryOpen();
+      } else router.push(workbookHref(copy.container));
     });
   const locked = state.readOnly || commentsLoading;
   const file: MenuEntry[] = [
@@ -1022,6 +1030,9 @@ export function SheetEditor({ container }: { container: string }) {
           ? "maybe-editor"
           : "viewer";
   const keeping = viewOnly === "lost" || viewOnly === "unsent";
+  const resumeAfterCopy =
+    keeping &&
+    (collaboration?.canEditAfterCopy || (state.sharedView && !state.sharedView.readOnly));
   const shareDisabled =
     !state.workbook || state.readOnly || state.shared || sharingConnection.disabled;
   const saved =
@@ -1273,7 +1284,7 @@ export function SheetEditor({ container }: { container: string }) {
         <SheetsAccessNotice
           offline={offline}
           readOnly={state.readOnly}
-          reason={viewOnly}
+          reason={resumeAfterCopy ? "returning" : viewOnly}
           offlineCopy={state.offlineCopy}
           from={
             state.shared && state.workbook ? { host: new URL(container).host, owner } : undefined
@@ -1284,6 +1295,19 @@ export function SheetEditor({ container }: { container: string }) {
               {(viewOnly === "maybe-editor" || viewOnly === "unsent") && (
                 <Button size="sm" onClick={() => setDialog("account")}>
                   Open with your account
+                </Button>
+              )}
+              {state.shared && state.workbook?.account && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={offline || busy || !chartEngine}
+                  onClick={() => {
+                    if (resumeAfterCopy) void saveCopy(`${title} (my copy)`, true, true);
+                    else state.retryOpen();
+                  }}
+                >
+                  {resumeAfterCopy ? "Keep a copy and edit here" : "Check access"}
                 </Button>
               )}
               <Button

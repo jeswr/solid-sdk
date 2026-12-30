@@ -786,7 +786,7 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
       container = isOwn(container) ? checked(container) : sharedLink(container);
       const active = collaborations.get(container);
       if (!active?.readOnly) return;
-      const { id, state, included } = active.copiedEdits();
+      const { id, state, included, holdsMirror } = active.copiedEdits();
       const copy = await copied;
       if (
         !id ||
@@ -795,9 +795,13 @@ export function createWorkbookService(options: WorkbookServiceOptions): Workbook
         !included(copy?.container === container ? undefined : copy?.snapshot)
       )
         return false;
-      await active.destroy();
+      // A reader has no write lock to release. Keep following the shared
+      // workbook if a newer edit or a second tab prevents cleanup.
+      if (holdsMirror) await active.destroy();
       const { clearCopiedEdits } = await import("../collaboration/device-copies");
-      return clearCopiedEdits(options.webId, container, id, state);
+      const cleared = await clearCopiedEdits(options.webId, container, id, state);
+      if (cleared && !holdsMirror) await active.destroy();
+      return cleared;
     },
   };
   return service;
