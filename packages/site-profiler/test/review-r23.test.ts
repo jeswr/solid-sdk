@@ -584,7 +584,46 @@ describe("the sign-in submission", () => {
     );
     const { context, recorder } = await recording();
     const login = await performLogin(context, recorder, `${origin}/`, credentials);
-    expect(login).toMatchObject({ success: false, error: expect.stringMatching(/disabled/) });
+    expect(login).toMatchObject({ success: false, error: expect.stringMatching(/enabled button/) });
+    expect(hits.filter((hit) => hit.method === "POST")).toEqual([]);
+  });
+
+  it("clicks only a button that a visitor can see", async () => {
+    pages.set(
+      "/",
+      html(`<button form="f" style="display:none">Old</button><button form="f" style="visibility:hidden">Old</button>
+        <form id="f" method="post" action="/dispatch"><input type="hidden" name="action" value="login">
+        <input name="user"><input type="password" name="pw"><button>Sign in</button></form>`),
+    );
+    pages.set("/dispatch", dispatch);
+    pages.set("/home", html("<h1>Welcome</h1>"));
+    const { context, recorder } = await recording();
+    expect((await performLogin(context, recorder, `${origin}/`, credentials)).success).toBe(true);
+  });
+
+  it.each([
+    "/a?p=one+two%2Bthree",
+    "/a?next=%2Fb%3Fp%3Done%2Btwo%252Bthree",
+    "/a?next=%252Fb%253Fp%253Done%252Btwo%25252Bthree",
+    "/a?next=%2Fb%3Fp%3Done%20two%2Bthree",
+  ])("knows the password in %s", async (path) => {
+    const { recorder } = await recording();
+    recorder.signingIn = { password: "one two+three", action: `${origin}/dispatch` };
+    expect(recorder.refuses({ method: "GET", url: origin + path })).toBe(true);
+    expect(recorder.refuses({ method: "GET", url: `${origin}/a?p=one+two` })).toBe(false);
+  });
+
+  it("does not send a form that has only an image for a button", async () => {
+    pages.set(
+      "/",
+      html(`<form method="post" action="/dispatch"><input type="hidden" name="action" value="login">
+        <input name="user"><input type="password" name="pw">
+        <input type="image" name="go" alt="Go" width="20" height="20"></form>`),
+    );
+    pages.set("/dispatch", dispatch);
+    const { context, recorder } = await recording();
+    const login = await performLogin(context, recorder, `${origin}/`, credentials);
+    expect(login).toMatchObject({ success: false, error: expect.stringMatching(/enabled button/) });
     expect(hits.filter((hit) => hit.method === "POST")).toEqual([]);
   });
 
@@ -1120,8 +1159,10 @@ it("recognises only the form that signed in", () => {
   expect(form(hidden("csrf", "one"))).not.toEqual(known);
   // An address counts unless its name says that it is the way back.
   expect(form(hidden("op", "/account/login"))).not.toEqual(form(hidden("op", "/account/reset")));
-  for (const name of ["return_url", "redirectTo", "RETURNURL", "_wp_http_referer"])
+  for (const name of ["return_url", "redirectTo", "RETURNURL", "_wp_http_referer", "came_from"])
     expect(form(hidden(name, "/items")), name).toEqual(form(hidden(name, "/other")));
+  for (const name of ["nextAction", "return_handler"])
+    expect(form(hidden(name, "/items")), name).not.toEqual(form(hidden(name, "/other")));
   // A value that is new on every load can't be told from one that says what the form does.
   const built = (id: string) => form(hidden("build", id));
   expect(built("form-e5f6a7b8")).not.toEqual(built("form-a1b2c3d4"));
@@ -1305,6 +1346,24 @@ describe("credentials in addresses", () => {
       `<h1>Items</h1><!-- ?sid=${key}-1 --><script>load(); // "?token=${key}-2"</script>`,
     ])
       expect(linkedCredentials(body, `${origin}/`).sort()).toEqual([`${key}-1`, `${key}-2`]);
+    for (const body of [`// see ?api%5Fkey=${key}-1`, `/* (#api%5Fkey=${key}-1). */`])
+      expect(linkedCredentials(body, `${origin}/`)).toEqual([`${key}-1`]);
+  });
+
+  it("reads a script that could be read later", () => {
+    const answer = (bodySample: string) =>
+      ({ resourceType: "script", url: `${origin}/a.js`, bodySample }) as RecordedRequest;
+    const broken = answer(`load(\`\${open}\`; const =`);
+    const good = answer('fetch("/items");');
+    for (const requests of [
+      [broken, good],
+      [good, broken],
+      [broken, good, good],
+    ]) {
+      const { calls, skipped } = analyseScripts(requests);
+      expect([calls.length, skipped]).toEqual([1, 0]);
+    }
+    expect(analyseScripts([broken, broken]).skipped).toBe(1);
   });
 
   it("leaves a script out where it stands, and counts it", async () => {
@@ -1336,12 +1395,13 @@ describe("credentials in addresses", () => {
         {
           url: `${origin}/items`,
           html: `<textarea name="secret">fixture-a-1234</textarea><textarea name="note">fixture-n-1234</textarea>
-            <select name="token"><option value="fixture-b-1234">One</option><option>fixture-c-1234</option></select>`,
+            <textarea name="secret" value="fixture-d-1234"></textarea><select name="token" value="fixture-e-1234"><option value="fixture-b-1234">One</option><option>fixture-c-1234</option></select>`,
         },
       ],
       [],
     );
-    for (const value of ["a", "b", "c"]) expect(secrets.has(`fixture-${value}-1234`)).toBe(true);
+    for (const value of ["a", "b", "c", "d", "e"])
+      expect(secrets.has(`fixture-${value}-1234`)).toBe(true);
     expect(secrets.has("fixture-n-1234")).toBe(false);
   });
 

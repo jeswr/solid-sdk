@@ -337,8 +337,11 @@ interface Dispatch {
   fresh?: boolean;
   /** Send no request, also none from a redirect, in another session than this one. */
   session?: SessionContext;
-  /** Called after all preparation, immediately before the operation's own request. */
-  beforeSend?: () => void;
+  /**
+   * Called with the session after all preparation, and again with the headers and cookies that the
+   * operation's own request is about to carry.
+   */
+  beforeSend?: (session: SessionContext) => void;
 }
 
 type VerificationRead = {
@@ -370,6 +373,8 @@ interface Response0 {
   /** The cookies this request was sent with. */
   cookies: readonly Cookie[];
   session: SessionContext;
+  /** An earlier hop was sent in another session. */
+  mixedSessions: boolean;
   status: number;
   contentType?: string;
   url: URL;
@@ -454,6 +459,10 @@ interface ObservationRecord {
   session?: SessionContext;
   /** Another address than the one asked for gave the answer. */
   redirected?: boolean;
+  /** The hops of a redirect were sent in different sessions. */
+  mixedSessions?: boolean;
+  /** The next page, which was to prove that this one is complete, went out in another session. */
+  nextPageMoved?: boolean;
   inputs?: Record<string, string>;
   compiled?: CompiledRequest;
   selectionComplete?: boolean;
@@ -763,7 +772,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
     committed?: () => void,
     loginResponse = false,
     verification?: VerificationRead,
-    { fresh = false, session: expected }: Dispatch = {},
+    { fresh = false, session: expected, beforeSend }: Dispatch = {},
   ): Promise<Response0> {
     let url = guardUrl(startUrl.href, origin);
     let currentMethod = method;
@@ -771,6 +780,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
     const currentHeaders = { ...headers };
     const redirects: RedirectAnswer[] = [];
     let stale = false;
+    let first: SessionContext | undefined;
+    let mixedSessions = false;
     for (;;) {
       checkDeadline(ctx);
       if (verification && !(await verification.authorize(url)))
@@ -800,6 +811,10 @@ export function createExecutor(options: ExecutorOptions): Executor {
       const session = sessionContext(ctx, url, cookies);
       if (expected && !sameSession(expected, session))
         throw new MoneyRefusal("the session changed after the site's price was read");
+      // A cookie can expire between the preparation and here.
+      if (!first) beforeSend?.(session);
+      first ??= session;
+      mixedSessions ||= !sameSession(first, session);
       // Fetch's Headers object is authoritative for trimming and header names.
       // Capture session values after the final header decoration on every hop.
       for (const name of anonymous ? [] : Object.keys(ctx.headers)) {
@@ -835,7 +850,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
           ctx,
           res,
           url,
-          loginResponse && currentMethod !== "GET" && currentMethod !== "HEAD",
+          // Also what the page after the sign-in sets.
+          loginResponse && method !== "GET" && method !== "HEAD",
         );
       const challenge =
         res.headers.has("www-authenticate") || res.headers.has("proxy-authenticate");
@@ -901,6 +917,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         stale,
         cookies,
         session,
+        mixedSessions,
         contentType: res.headers.get("content-type") ?? undefined,
         url,
         body:
@@ -921,6 +938,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
     rule: NonNullable<Operation["csrf"]>[number],
     values: Record<string, string>,
     verification?: VerificationRead,
+    fresh = false,
   ): Promise<string> {
     const { source } = rule;
     let token: string | undefined;
@@ -948,7 +966,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
         undefined,
         false,
         verification ? { ...verification, preparation: true } : undefined,
+        { fresh },
       );
+      if (fresh && res.stale) throw new CsrfError("the token page came from a cache");
       if (verification && (res.stale || responsePageError(res.body, res.contentType, false)))
         throw new CsrfError("verification token source is not verified");
       if (res.status >= 400)
@@ -1012,6 +1032,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
     values: Record<string, string>,
     payment = false,
     verification?: VerificationRead,
+    fresh = payment,
   ): Promise<void> {
     for (const rule of compiled.csrf) {
       // A token must never replace an already approved effectful value.
@@ -1034,7 +1055,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
         if (payment) throw new MoneyRefusal("CSRF target would overwrite an approved input");
         throw new BindingError("CSRF target would overwrite an approved input");
       }
-      applyCsrfToken(compiled, rule, await csrfToken(ctx, compiled, rule, values, verification));
+      const token = await csrfToken(ctx, compiled, rule, values, verification, fresh);
+      applyCsrfToken(compiled, rule, token);
       // The compiled inventory already reflects multipart CRLF/USVString,
       // form/query Unicode conversion, JSON values and Fetch header trimming.
       // Register each decoration immediately, even if a later token fails.
@@ -1463,7 +1485,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
     verification?: VerificationRead,
     dispatch: Dispatch = {},
   ): Promise<{ observation: ObservationRecord; items: ExtractedItem[]; responseBody: string }> {
-    if (!csrfPrepared) await prepareCsrf(ctx, compiled, values, false, verification);
+    if (!csrfPrepared)
+      await prepareCsrf(ctx, compiled, values, false, verification, dispatch.fresh);
     const accept =
       operation.extraction?.format === "json"
         ? "application/json"
@@ -1475,7 +1498,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
       ? await prepareEffectRead(ctx, operation, values, compiled)
       : undefined;
     if (ctx.baselineUnverified) throw new HttpError("baseline is not verified; write was not sent");
-    dispatch.beforeSend?.();
+    dispatch.beforeSend?.(sessionContext(ctx, compiled.url));
     if (operation.effect !== "read" && operation.session === "signed-in" && !signsIn(operation))
       if (!carriesSignIn(ctx, compiled.url)) {
         const { credentialCookieNames = [], loginCookieNames = [], model } = controlContext(ctx);
@@ -1549,10 +1572,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         res.redirects.some(({ from, to }) => leadsToSignIn(operation, to, from))
       )
         throw new HttpError("the site says that the session ended; outcome is uncertain");
-      if (
-        hops.some((hop) => hop.failed) ||
-        (verifiesEffect && responsePageError(res.body, res.contentType, false))
-      )
+      if (hops.some((hop) => hop.failed) || (verifiesEffect && last.failed))
         throw new HttpError("the site says that the write failed; outcome is uncertain");
     }
     const redirectedWrite = operation.effect !== "read" && res.redirectLocations.length > 0;
@@ -1564,10 +1584,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
       operation.effect !== "read" &&
       !verifiesEffect &&
       !redirectedWrite &&
-      (res.status < 200 ||
-        res.status >= 300 ||
-        last.goesOn ||
-        responsePageError(res.body, res.contentType, false))
+      (res.status < 200 || res.status >= 300 || last.goesOn || last.failed)
     )
       throw new HttpError("write response does not confirm success; outcome is uncertain");
     const createdLocation =
@@ -1744,6 +1761,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
           status: res.status,
           session: res.session,
           ...(res.redirectLocations.length ? { redirected: true } : {}),
+          ...(res.mixedSessions ? { mixedSessions: true } : {}),
           url: res.url.href,
           ...(res.stale ? { stale: true } : {}),
           ...(safeIdentity ? { createdLocation } : {}),
@@ -1779,6 +1797,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
         status: res.status,
         session: res.session,
         ...(res.redirectLocations.length ? { redirected: true } : {}),
+        ...(res.mixedSessions ? { mixedSessions: true } : {}),
         url: res.url.href,
         ...(res.stale ? { stale: true } : {}),
         ...(safeIdentity ? { createdLocation } : {}),
@@ -2152,7 +2171,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
       if (!signedIn && steps.some((op) => op.session === "signed-in"))
         throw new SessionError(`not signed in to ${new URL(origin).host}`);
       const sessionTarget = target;
-      const sessionFingerprint = () =>
+      /** `sent` are the cookies that go along, which can change while the jar stays as it is. */
+      const sessionFingerprint = (sent: SessionContext["sent"] = []) =>
         approvalDigest({
           site: origin,
           modelVersion: model.version,
@@ -2161,8 +2181,9 @@ export function createExecutor(options: ExecutorOptions): Executor {
           inputs: {},
           binding: {
             cookies: ctx.jar,
-            headers: ctx.headers,
+            headers: [...sessionHeaders(ctx)],
             revision: ctx.revision,
+            sent,
           },
         });
       // An approval holds for the stored session it was given in. The reads of this run may
@@ -2231,12 +2252,19 @@ export function createExecutor(options: ExecutorOptions): Executor {
         } catch {
           throw new SelectionRefusal("selection completeness unknown: next-page probe failed");
         }
+        const page = Object.keys(next).find((name) => next[name] !== values[name]) ?? "";
+        const turn = {
+          from: values[page] ?? read.inputs.find((p) => p.name === page)?.default,
+          to: next[page],
+        };
+        record.nextPageMoved =
+          !record.session ||
+          !probe.observation.session ||
+          !sameSession(record.session, probe.observation.session);
         record.selectionComplete =
-          !!record.session &&
-          !!probe.observation.session &&
-          sameSession(record.session, probe.observation.session) &&
+          !record.nextPageMoved &&
           // Only the page differs between the two requests; a redirect could change more.
-          differsOnlyInPage(record.compiled, probe.observation.compiled) &&
+          differsOnlyInPage(record.compiled, probe.observation.compiled, turn) &&
           !record.redirected &&
           !probe.observation.redirected &&
           probe.observation.status >= 200 &&
@@ -2316,7 +2344,11 @@ export function createExecutor(options: ExecutorOptions): Executor {
                   target: sessionTarget,
                   effect: "read",
                   inputs: {},
-                  binding: { cookies: ctx.jar, headers: ctx.headers, revision: ctx.revision },
+                  binding: {
+                    cookies: ctx.jar,
+                    headers: [...sessionHeaders(ctx)],
+                    revision: ctx.revision,
+                  },
                 }),
               },
             }),
@@ -2367,6 +2399,16 @@ export function createExecutor(options: ExecutorOptions): Executor {
             const result = await readAgain(outdated, false);
             if (result) return result;
             outdated = undefined;
+          }
+          // A site may start a session with the first page, so that the next page carries it.
+          const moved = flow
+            ? selectionSources(flow, i, steps)
+                .map(({ step }) => step)
+                .filter((step) => progress.observations[step]?.nextPageMoved)
+            : [];
+          if (moved.length && !pending && !haveReadAgain) {
+            haveReadAgain = true;
+            throw new ReadsOutdated(moved);
           }
           const selection = flow
             ? resolveSelection(
@@ -2523,6 +2565,8 @@ export function createExecutor(options: ExecutorOptions): Executor {
                 const record = progress.observations[n];
                 return !(
                   record?.session &&
+                  // The next reading must send every hop in the one session.
+                  !record.mixedSessions &&
                   stillReadAs(record) &&
                   sameSession(record.session, sessionContext(ctx, compiled.url))
                 );
@@ -2538,7 +2582,10 @@ export function createExecutor(options: ExecutorOptions): Executor {
               payment &&
               evidence?.revalidate.some((n) => {
                 const record = progress.observations[n];
-                return record?.redirected && record.compiled?.pathTokens;
+                return (
+                  record?.redirected &&
+                  record.compiled?.csrf.some((rule) => rule.target.kind === "query")
+                );
               })
             )
               throw new MoneyRefusal("the site's price is behind a redirect with a token in it");
@@ -2599,7 +2646,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
               !ctx.persistRejected &&
               sameSession(pending.session.context, approved)
                 ? pending.session.binding
-                : sessionFingerprint(),
+                : sessionFingerprint(approved.sent),
           };
           const digest = approvalDigest({
             site: origin,
@@ -2761,6 +2808,7 @@ export function createExecutor(options: ExecutorOptions): Executor {
               errorKind: "gate",
             });
           if (claimed !== undefined) consumed.add(claimed);
+          const wasAsked = claimed !== undefined;
           claimed = undefined;
           pending = undefined;
           if (normaliseEffect(op.effect) !== "read")
@@ -2795,15 +2843,19 @@ export function createExecutor(options: ExecutorOptions): Executor {
               fresh,
               ...(fingerprint && !signsIn(op)
                 ? {
-                    beforeSend: () => {
+                    beforeSend: (now) => {
                       // At the final address: a token in it can bring other cookies.
-                      const now = sessionContext(ctx, compiled.url);
                       if (
                         payment || selection
                           ? sameSession(approved, now)
                           : staysInSession(approved, now, op)
                       )
                         return;
+                      // What was shown belongs to the session that it was read in.
+                      if (wasAsked && payment)
+                        throw new MoneyRefusal("the session changed after the approval");
+                      if (wasAsked && selection)
+                        throw new SelectionRefusal("the session changed after the approval");
                       // The token pages replaced the session: prepare and ask again, once.
                       if (changed)
                         throw new SessionError("the session keeps changing before the write");

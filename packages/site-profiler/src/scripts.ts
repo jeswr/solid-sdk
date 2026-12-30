@@ -750,20 +750,23 @@ export function analyseScript(source: string, scriptUrl: string): ScriptAnalysis
 export function analyseScripts(
   requests: readonly RecordedRequest[],
 ): ScriptAnalysis & { skipped: number } {
-  const seen = new Set<string>();
+  const read = new Set<string>();
+  const omitted = new Set<string>();
   const calls: ScriptCall[] = [];
-  let skipped = 0;
   for (const request of requests) {
-    if (request.resourceType !== "script" || seen.has(request.url)) continue;
+    if (request.resourceType !== "script" || read.has(request.url)) continue;
     if (!request.bodySample && !request.bodyTruncated) continue;
-    seen.add(request.url);
-    if (request.bodyTruncated || !request.bodySample) {
-      skipped++;
-      continue;
+    const result =
+      request.bodySample && !request.bodyTruncated
+        ? analyseScript(request.bodySample, request.url)
+        : undefined;
+    // A later answer from the same address may be a script that can be read.
+    if (!result || result.error) omitted.add(request.url);
+    else {
+      read.add(request.url);
+      calls.push(...result.calls);
     }
-    const result = analyseScript(request.bodySample, request.url);
-    if (result.error) skipped++;
-    calls.push(...result.calls);
   }
+  const skipped = [...omitted].filter((url) => !read.has(url)).length;
   return { calls, skipped };
 }

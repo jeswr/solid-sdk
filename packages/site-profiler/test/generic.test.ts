@@ -141,10 +141,22 @@ describe("generic application discovery", () => {
     "/account?do=signOut",
     "/account?next=%2Fuser%2Fsign-out",
     "/mail?unsubscribe=1",
-  ])("round 22: avoids a query-routed session-ending link %s", (path) =>
+    "/posts?action=delete&id=4",
+    "/posts?id=4;do=delete_post",
+    "/posts?form.cmd=deletePost",
+    "/posts?mode=save",
+    "/posts?delete",
+    "/posts?remove=4",
+    "/posts/delete_post",
+  ])("round 22: avoids a link whose query changes something: %s", (path) =>
     expect(isDangerousLink(origin + path)).toBe(true));
   it("round 22: reads only session-ending words in the query string", () => {
-    for (const path of ["/search?q=delete", "/list?sort=updated_at", "/list?mode=save", "/a?x=%E0"])
+    for (const path of [
+      "/search?q=delete",
+      "/list?sort=updated_at",
+      "/list?mode=table",
+      "/a?x=%E0",
+    ])
       expect(isDangerousLink(origin + path)).toBe(false);
     // Templates that do not parse as URLs are still classified.
     expect(isDangerousLink("/index.php{?route}&route=account/logout")).toBe(true);

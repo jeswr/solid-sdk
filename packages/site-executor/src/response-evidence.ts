@@ -355,13 +355,10 @@ export function judgeAnswer(
     } catch {
       /* no JSON, no instruction */
     }
-  const markup = /html/i.test(contentType ?? "") || /^\s*</.test(body);
   return {
     signedOut:
       reportsSessionEnd(answer) || instructions.some((to) => namesSignIn(to, url) || known(to)),
-    failed: json
-      ? !!body.trim() && responsePageError(body, contentType, false)
-      : markup && renderedElements(FAILURE_SELECTOR, parseHtml(body)).length > 0,
+    failed: !!body.trim() && responsePageError(body, contentType, false),
     goesOn: instructions.length > 0,
   };
 }
