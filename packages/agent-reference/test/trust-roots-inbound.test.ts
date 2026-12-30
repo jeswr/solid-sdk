@@ -3679,7 +3679,7 @@ describe("inbound trust roots", () => {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
-      "commitmentKind",
+      "commitment",
       "conversationsWithoutReceipt",
     ] as const;
     const unsupported = [
@@ -3824,7 +3824,7 @@ describe("inbound trust roots", () => {
     expect(runtime.owedCommitments()).toEqual([]);
     expect(runtime.waitingAnswers()).toEqual([]);
     expect(runtime.conversationsWithoutReceipt()).toEqual([]);
-    expect(runtime.commitmentKind(f.message().id)).toBeUndefined();
+    expect(runtime.commitment(f.message().id)).toBeUndefined();
     expect(runtime.answeredMessage(f.message().id)).toBeUndefined();
     expect(runtime.messageProgress(f.message().id)).toEqual({ state: "absent" });
   });

@@ -109,6 +109,8 @@ export interface ProcessReport {
   readonly input?: {
     readonly format: InputFormat;
     readonly digest: string;
+    /** Digest of the envelope in this input. Its sender computes the same from its own message. */
+    readonly wireDigest?: string;
     readonly binding: string;
     /** Transport that carried an email-format input (e.g. the local MCP interface). */
     readonly carrier?: string;
@@ -386,6 +388,7 @@ export async function processInput(
   const inputSummary = {
     format: input.format,
     digest,
+    ...(wire ? { wireDigest: wireDigest(wire) } : {}),
     binding,
     ...(input.carrier && input.carrier !== binding ? { carrier: input.carrier } : {}),
     bindingOutcome,

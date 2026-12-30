@@ -172,7 +172,10 @@ export class AgentHost {
       return;
     }
     const before = this.#offered;
-    this.#offered = new Set(retries.sendable(this.undelivered()).map(({ id }) => id));
+    // Work behind an open receipt is announced once that receipt has arrived.
+    const waits = waitsForReceipt(rt);
+    const ready = retries.sendable(this.undelivered()).filter((message) => !waits(message));
+    this.#offered = new Set(ready.map(({ id }) => id));
     // Each message is announced once per try, so a poll does not repeat the carriers' other work.
     if ([...this.#offered].some((id) => !before.has(id))) this.#notify();
   }
@@ -514,14 +517,13 @@ export class AgentHost {
     const { rt, retries } = this.agent;
     const pending = new Map(this.undelivered().map((m) => [m.id, m]));
     const waits = waitsForReceipt(rt);
-    const owed = new Set(delivered ? [] : rt.owedCommitments().map(({ id }) => id));
     const known: string[] = [];
     const waiting: string[] = [];
     for (const id of ids) {
       const message = pending.get(id);
       if (!message) continue;
       if (waits(message)) waiting.push(id);
-      else if (owed.has(id) && rt.commitmentKind(id) === "receipt") {
+      else if (!delivered && rt.commitment(id)?.kind === "receipt") {
         waiting.push(id);
         retries.attempted(id);
         this.#offered.delete(id);

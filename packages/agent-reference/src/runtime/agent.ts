@@ -9962,7 +9962,7 @@ export class AgentRuntime {
       "messageProgress",
       "owedCommitments",
       "waitingAnswers",
-      "commitmentKind",
+      "commitment",
       "conversationsWithoutReceipt",
     ] satisfies (keyof AgentRuntime)[]);
     // These entry points already report refusals as step results.
@@ -10840,12 +10840,18 @@ export class AgentRuntime {
         });
     }
     if (checked.ok && this.repeatedAnswer(msg)) {
+      const { answerKid, answerDocument } = this.state.recordMessages[msg.id] ?? {};
+      // Another signed document can decode to the same message, and that one was not admitted.
+      const same =
+        !!answerKid &&
+        answerKid === signedBy?.kid &&
+        answerDocument === (admittedDocumentDigest ?? receivedWireDigest);
       this.admission = undefined;
       this.record({ type: "duplicate", message: msg.id, interrupted: false, at });
       this.persist();
       return this.result("duplicate", {
         messageId: msg.id,
-        repeatsAdmittedAnswer: true,
+        ...(same && { repeatsAdmittedAnswer: true }),
         kind: msg.kind,
         conversation: msg.conversation,
         outbound: [],
@@ -18850,15 +18856,13 @@ export class AgentRuntime {
   }
 
   /**
-   * Which commitment this message to send is, if the protocol asks for it again: an acceptance
-   * without its final answer, or such an answer, also when it went before.
+   * This message to send, if the protocol asks for it again: an acceptance without its final
+   * answer, or such an answer, also when it went before.
    */
-  commitmentKind(id: Iri): "accept" | "receipt" | "refuse" | undefined {
+  commitment(id: Iri): OutboundMessage | undefined {
     const entry = this.state.outbox[id];
-    const message = entry && this.outboundFromEntry(entry).message;
-    if (message?.kind !== "accept" && message?.kind !== "receipt" && message?.kind !== "refuse")
-      return;
-    return this.repeatedCommitment(message) ? message.kind : undefined;
+    const out = entry && this.outboundFromEntry(entry);
+    return out && this.repeatedCommitment(out.message) ? out : undefined;
   }
 
   /**
@@ -26161,7 +26165,14 @@ export class AgentRuntime {
 
   private rememberAnswer(id: Iri) {
     const record = this.state.recordMessages[id];
-    if (record) this.state.recordMessages[id] = { ...record, acceptanceReceipt: true };
+    if (!record) return;
+    const { senderKid, documentDigest, wireDigest } = this.state.seen[id] ?? {};
+    const document = documentDigest ?? wireDigest;
+    this.state.recordMessages[id] = {
+      ...record,
+      acceptanceReceipt: true,
+      ...(senderKid && document && { answerKid: senderKid, answerDocument: document }),
+    };
   }
 
   private repeatedAnswer(message: AnyMessage): boolean {

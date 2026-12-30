@@ -161,7 +161,7 @@ Operation (writes reviewed outbound files to --out; sends nothing):
   reconcile --name N --out DIR                (alias: recover) settle uncertain effects,
                                               re-emit outbound items not yet handed off
   confirm-delivered --name N --file FILE --out DIR
-                                              the peer accepted the receipt of this .review.json;
+                                              FILE is the peer's report that it accepted a receipt;
                                               writes the work that waited for it (agreement
                                               rules 0.2)
   revoke-mandate --name N                     persisted; survives restart
@@ -517,8 +517,7 @@ function writeOutbound(outDir: string, items: readonly ProcessedOutbound[]): str
       `${String(i + 1).padStart(2, "0")}-${item.kind}-${safeName(item.id)}`,
     );
     // A protected disclosure whose basis does not hold now is not written (review file only).
-    const written = !item.withheld;
-    if (written) {
+    if (!item.withheld) {
       writeFileSync(`${stem}.envelope.json`, JSON.stringify(item.envelope, null, 2));
       files.push(`${stem}.envelope.json`);
     }
@@ -537,8 +536,6 @@ function writeOutbound(outDir: string, items: readonly ProcessedOutbound[]): str
           to: item.email?.to,
           status: item.status,
           ...(item.withheld ? { withheld: item.withheld } : {}),
-          // Only with this can the file confirm that a receipt was delivered.
-          ...(written ? { envelopeDigest: wireDigest(item.envelope) } : {}),
           checks: item.checks,
         },
         null,
@@ -564,7 +561,7 @@ async function writeAndHandOff(
   // The work after a receipt needs that receipt first, and a written file does not show that it
   // arrived. So such a receipt stays open until the supervisor confirms it.
   const written = items.filter(
-    (i) => i.status !== "blocked" && a.rt.commitmentKind(i.id) !== "receipt",
+    (i) => i.status !== "blocked" && a.rt.commitment(i.id)?.kind !== "receipt",
   );
   await a.rt.markHandedOff(written.map((i) => i.id));
   // What stays open is written again after a pause: an acceptance until its final answer comes,
@@ -608,51 +605,58 @@ function readRegularFile(path: string, limit: number): string {
 }
 
 /**
- * The peer accepted the receipt that this review file is about, so the work after it can go. The
- * file has to be the one written beside the envelope: one that was never written or was withheld
- * has no digest that matches.
+ * The receipt that this report of the peer is about. The report has to say that the peer admitted
+ * the very envelope that is in the outbox here.
  */
-export async function confirmDelivered(a: OpenAgent, path: string): Promise<string> {
-  const review = JSON.parse(readRegularFile(path, MAX_CONFIRMATION_BYTES)) as {
-    id?: unknown;
-    envelopeDigest?: unknown;
+function admittedReceipt(a: OpenAgent, path: string): string {
+  const report = JSON.parse(readRegularFile(path, MAX_CONFIRMATION_BYTES)) as {
+    input?: { wireDigest?: unknown };
+    step?: { messageId?: unknown; disposition?: unknown; repeatsAdmittedAnswer?: unknown };
   } | null;
-  const { id, envelopeDigest } = review ?? {};
-  if (typeof id !== "string" || typeof envelopeDigest !== "string")
-    throw new Error("this is not the review file of a written message");
-  if (a.rt.commitmentKind(id) !== "receipt")
-    throw new Error("no receipt with this id waits for delivery");
-  const owed = a.rt.owedCommitments().find((message) => message.id === id);
-  // Without an entry it was confirmed before.
-  if (owed) {
-    if (wireDigest(owed.wire) !== envelopeDigest)
-      throw new Error("the review file is about another envelope");
-    await a.rt.markHandedOff([id]);
-    a.retries.prune();
-  }
+  const { messageId: id, disposition, repeatsAdmittedAnswer } = report?.step ?? {};
+  if (typeof id !== "string") throw new Error("this is not the peer's report about a message");
+  if (disposition !== "accepted" && repeatsAdmittedAnswer !== true)
+    throw new Error("the peer did not accept this message");
+  const receipt = a.rt.commitment(id);
+  if (receipt?.kind !== "receipt") throw new Error("this agent has no such receipt");
+  if (wireDigest(receipt.wire) !== report?.input?.wireDigest)
+    throw new Error("the report is about another envelope");
   return id;
 }
 
-/** Take the review files that the supervisor moved to `delivered/`, one for each receipt. */
+/** The work after this receipt can go. */
+async function receiptArrived(a: OpenAgent, id: string): Promise<void> {
+  await a.rt.markHandedOff([id]);
+  a.retries.prune();
+}
+
+/** Take the peer's report as the proof that a receipt arrived. */
+export async function confirmDelivered(a: OpenAgent, path: string): Promise<string> {
+  const id = admittedReceipt(a, path);
+  await receiptArrived(a, id);
+  return id;
+}
+
+/** Take the peer's reports that the supervisor put in `delivered/`, one for each receipt. */
 async function takeConfirmations(
   a: OpenAgent,
   spool: string,
   problem: (file: string, error: unknown) => void,
 ): Promise<void> {
   const from = join(spool, "delivered");
-  const files = readdirSync(from).filter((file) => file.endsWith(".review.json"));
+  const files = readdirSync(from).filter((file) => file.endsWith(".json"));
   for (const file of files.sort()) {
-    let to = "rejected";
+    let id: string | undefined;
     try {
-      await confirmDelivered(a, join(from, file));
-      to = "done";
+      id = admittedReceipt(a, join(from, file));
     } catch (error) {
       problem(file, error);
     }
     try {
-      renameSync(join(from, file), join(spool, to, file));
+      if (id !== undefined) await receiptArrived(a, id);
+      renameSync(join(from, file), join(spool, id === undefined ? "rejected" : "done", file));
     } catch (error) {
-      // It is looked at again in the next round. The other files still count.
+      // The file stays and is looked at again in the next round. The other files still count.
       problem(file, error);
     }
   }
@@ -665,6 +669,7 @@ export async function releaseRound(
   now: () => Date,
   print: (line: Record<string, unknown>) => void,
 ): Promise<void> {
+  if (!a.rt.holdsForAgreement) return;
   try {
     await takeConfirmations(a, spool, (file, error) =>
       print({ file, error: (error as Error).message }),
@@ -1745,7 +1750,7 @@ async function serve(
   io: { stdout: (s: string) => void },
   strictParity: boolean,
 ): Promise<number> {
-  for (const sub of ["in", "out", "delivered", "done", "rejected"])
+  for (const sub of ["in", "out", "done", "rejected"])
     mkdirSync(join(spool, sub), { recursive: true });
   const a = await openAgent(root, name, now);
   let stopping = false;
@@ -1757,6 +1762,7 @@ async function serve(
   process.once("SIGINT", stop);
   process.once("SIGTERM", stop);
   try {
+    if (a.rt.holdsForAgreement) mkdirSync(join(spool, "delivered"), { recursive: true });
     const recovered = await flushPending(a, join(spool, "out", `recovered-${Date.now()}`), now);
     // Readiness line for supervised startup (one JSON object per line).
     io.stdout(

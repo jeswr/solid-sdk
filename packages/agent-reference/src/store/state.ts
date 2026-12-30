@@ -344,6 +344,9 @@ export interface RuntimeState {
       /** A verified answer to an acceptance, even after the conversation is compacted. */
       answer?: Iri;
       acceptanceReceipt?: boolean;
+      /** The key and the signed document of this answer, as they were admitted. */
+      answerKid?: string;
+      answerDocument?: string;
     }
   >;
   precedenceHolds: Record<string, import("../gates/common.js").AdmittedFact>;

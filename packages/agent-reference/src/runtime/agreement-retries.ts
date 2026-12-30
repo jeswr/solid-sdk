@@ -21,7 +21,7 @@ type Runtime = Pick<
   | "owedCommitments"
   | "waitingAnswers"
   | "conversationsWithoutReceipt"
-  | "commitmentKind"
+  | "commitment"
   | "holdsForAgreementUnder"
   | "conversation"
   | "releaseAnswers"
@@ -62,7 +62,7 @@ type HoldRuntime = Pick<
   | "holdsForAgreementUnder"
   | "agreementMessages"
   | "owedCommitments"
-  | "commitmentKind"
+  | "commitment"
   | "conversation"
   | "conversationsWithoutReceipt"
 >;
@@ -93,7 +93,7 @@ export function afterReceipts<M extends Listed>(
   const expired = ({ id, message }: M) =>
     Date.parse(message.expiresAt) <= now.getTime() &&
     runtime.holdsForAgreementUnder(message.configuration) &&
-    !runtime.commitmentKind(id);
+    !runtime.commitment(id);
   return messages.filter((message) => !waits(message) && !expired(message));
 }
 

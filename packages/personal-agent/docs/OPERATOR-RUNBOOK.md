@@ -263,17 +263,23 @@ written again after a growing pause (30 seconds at first, one hour at most) unti
 comes. Carry it again: the receiver drops a second copy. `get_status` lists the messages that
 still wait under `waitingForAgreement`. Work is left out of every output until the receipt that
 it follows has arrived, because a peer without that receipt refuses it. A written file does not show
-that. When the peer has accepted such a receipt, move its `.review.json` file to the `delivered/` folder of
-the spool, or run `awp confirm-delivered --name N --file FILE --out DIR` with that file when no
-service runs. The proof is the peer's own word: its `report.json` for the receipt says
-`"disposition": "accepted"`, or `"repeatsAdmittedAnswer": true` for a second copy. A copy in the
-peer's `in/` or `done/` folder isn't enough. With `ack_outbound`, set `delivered` in the same case.
+that. The proof is the peer's own report about the receipt, which says `"disposition": "accepted"`,
+or `"repeatsAdmittedAnswer": true` for a second copy. A copy in the peer's `in/` or `done/` folder
+isn't enough. The peer's `serve` writes the report to `out/<input file>/report.json` in its own spool,
+its `process` prints it, and its `deliver_inbound` returns it. Carry it back unchanged, the same way
+as you carry the envelopes. With `serve`, put it in the `delivered/` folder of this agent's spool,
+under a name of its own that ends in `.json`, because every report has the same name at first. Write
+it under a name with another ending, and rename it on the same file system once it is complete, so
+that half a file is never read. A report that doesn't fit goes to `rejected/`. Without a running service, use `awp confirm-delivered --name N --file FILE --out DIR`. With `ack_outbound`, set
+`delivered` once the peer's report says the same. This agent checks that the report is about the very
+envelope that it wrote. The report isn't signed, so whoever carries it is trusted to bring the right one.
 Until then the receipt is written again after the same pauses, and by each `process` and `recover`,
 and the work after it can expire. `get_status` and `awp status` show each such receipt under
-`openReceipts`, with the number of tries since the program started, the work that waits for it and
-when that expires. Both sides need a version of this program that has these rules. Carry the files of a folder in the order of their numbers. The
-Gmail sender (§8) refuses an agent with this version, because it never sends a message twice. And `list_outbound` keeps an acceptance until its final
-answer, also after `ack_outbound`.
+`openReceipts`, with the work that waits for it and when that expires. `tries` there counts from the
+start of the program, and starts again when the peer repeats its acceptance. Both sides need a
+version of this program that has these rules. Carry the files of a folder in the order of their
+numbers. The Gmail sender (§8) refuses an agent with this version, because it never sends a message
+twice. And `list_outbound` keeps an acceptance until its final answer, also after `ack_outbound`.
 
 ## 7a. Durable SYNTHETIC mortgage actors (consumer, lender intake, underwriter)
 

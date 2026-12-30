@@ -883,7 +883,7 @@ export class A2aDispatcher {
     });
     const rt = this.host.agent.rt;
     // The receipt that settles an agreement goes before the work, also when it was made later.
-    const settling = (m: { id: string }) => rt.commitmentKind(m.id) === "receipt";
+    const settling = (m: { id: string }) => rt.commitment(m.id)?.kind === "receipt";
     queue.sort((a, b) => Number(settling(b)) - Number(settling(a)));
     const delivered: Json[] = [];
     const failed: Json[] = [];
@@ -898,7 +898,7 @@ export class A2aDispatcher {
       let outcome: SendOutcome | undefined;
       let result: TransmitResult;
       // A receipt that the peer did not admit has not settled the agreement there.
-      const settles = rt.commitmentKind(m.id) === "receipt";
+      const settles = rt.commitment(m.id)?.kind === "receipt";
       try {
         result = await rt.transmit(
           {
