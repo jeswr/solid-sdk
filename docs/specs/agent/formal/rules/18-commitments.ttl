@@ -11,24 +11,29 @@
 @prefix r: <https://w3id.org/jeswr/awp#reason/>.
 @prefix ok: <https://w3id.org/jeswr/awp#result/>.
 @prefix kind: <https://w3id.org/jeswr/awp#kind/>.
+@prefix under: <https://answerableagents.org/ns/applicability/>.
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#>.
 
-rule:payment-agreement a ans:CheckRule; ans:givesVerdict v:fail;
-    ans:reasonOrder ( r:no-agreement r:expired );
-    rdfs:comment "The order to pay names no agreement the agent holds with both proofs verified and in effect (no-agreement), or the agreement is past its time (expired) (CM-10).".
-rule:payment-amount a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:amount-differs;
+under:commitments a ans:Applicability; rdfs:label "Payments under an agreement";
+    rdfs:comment "A configuration whose commitments profile is described by the current text. A configuration that selects an earlier version keeps the text that the registry entry of that version pins (CORE-L-15). A receipt in two parts exists only under a settlement profile whose text defines it.".
+
+rule:payment-agreement a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail;
+    ans:checkVerdict [ ans:givesVerdict v:fail; ans:verdictReason r:no-agreement; rdfs:comment "The order names no agreement that the agent holds with both proofs verified and in effect." ],
+        [ ans:givesVerdict v:fail; ans:verdictReason r:expired; rdfs:comment "The agreement is past its time." ];
+    rdfs:comment "The order to pay does not name an agreement that the agent holds, with both proofs verified, in effect and not past its time (CM-10). The clause gives no order between the two codes.".
+rule:payment-amount a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:amount-differs;
     rdfs:comment "The amount or the currency is not what the agreement says is due (CM-11).".
-rule:payment-payee a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:payee-differs;
+rule:payment-payee a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:payee-differs;
     rdfs:comment "The payee is not the party the agreement names (CM-11).".
-rule:payment-account a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative;
+rule:payment-account a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative;
     rdfs:comment "The account or address paid is not bound to the payee by a source the agent accepts for that. An account taken from an invoice, an email or a web page is never enough (CM-11).".
-rule:payment-mandate a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:not-authorised;
+rule:payment-mandate a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:not-authorised;
     rdfs:comment "The mandate does not permit paying for this purpose (CM-12).".
-rule:payment-limit a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:limit-exceeded;
+rule:payment-limit a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:limit-exceeded;
     rdfs:comment "The payment is above the mandate's limit for one payment or for a period (CM-12).".
-rule:payment-once a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:replay-conflict;
-    rdfs:comment "An order carries a key that an earlier order carried. The key is derived from the terms digest and the instalment (CM-13).".
-rule:payment-receipt a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:receipt-mismatch;
-    rdfs:comment "The provider's confirmation, or either part of a receipt in two parts, does not agree with the order on the agreement, the payee, the amount and the currency, or the two parts do not agree with each other (CM-15).".
-rule:payment-transfer-source a ans:CheckRule; ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative;
+rule:payment-once a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:replay-conflict;
+    rdfs:comment "An order carries a key that an earlier order carried. The key is derived from the terms digest and the instalment (CM-13). CM-15 says when a payment with a receipt in two parts may be ordered again.".
+rule:payment-receipt a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:receipt-mismatch;
+    rdfs:comment "The provider's confirmation, or either part of a receipt in two parts where the settlement profile defines one, does not agree with the order on the agreement, the payee, the amount and the currency, or the two parts do not agree with each other (CM-15).".
+rule:payment-transfer-source a ans:CheckRule; ans:appliesUnder under:commitments; ans:givesVerdict v:fail; ans:verdictReason r:source-not-authoritative;
     rdfs:comment "The evidence of the transfer comes from a source the payer's agent does not accept for the system that carried it out, or from the payee's statement (CM-15).".
