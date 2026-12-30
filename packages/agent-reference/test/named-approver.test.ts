@@ -1223,6 +1223,14 @@ it("shows the terms and the choice again while a second approval is missing", as
     },
     2,
   );
+  // The approval binds the offer that Bob's agent held, also when another one is open now.
+  const { conversation } = runtime.pendingApprovals()[0]!;
+  const state = runtime["state"].conversations[conversation]!;
+  runtime["setDomain"]("_offer:urn:test:later", { title: "another" }, conversation);
+  runtime["state"].conversations[conversation] = {
+    ...state,
+    openProposal: { ...state.openProposal!, id: "urn:test:later" },
+  };
   expect((await approve()).disposition).toBe("pending-approval");
   expect(asked).toHaveLength(2);
   for (const text of asked) {

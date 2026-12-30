@@ -655,6 +655,21 @@ it("renders the other party's terms in words or on separate lines", async () => 
   }
 });
 
+it("shows a price once when the handler has no words for the terms", async () => {
+  const terms = {
+    service: "Translation",
+    validFrom: "2026-11-13T09:00:00Z",
+    validUntil: "2026-11-14T09:00:00Z",
+    compensation: { payee: "urn:payee:alice", amount: "5", currency: "GBP" },
+  };
+  const f = await fixture(terms, undefined, false, true, true, { delivery: "both" });
+  const prompt = f.b.approvalPrompt(required(f.b.pendingApprovals()[0]).actionDigest);
+  expect(prompt).toContain("compensation = ");
+  expect(prompt).not.toContain("payment = ");
+  f.a.close();
+  f.b.close();
+});
+
 it.each([
   -1000, 500, 2000,
 ])("bounds a verified change receipt with clock offset %s", async (offset) => {

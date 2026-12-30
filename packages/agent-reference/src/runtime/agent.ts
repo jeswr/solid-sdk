@@ -14072,7 +14072,7 @@ export class AgentRuntime {
     }
     if (intent) {
       if (this.statusAnswers) await this.statusAnswers.readAction(intent, conv.id);
-      this.answeredOffer = this.offerQuestion(conv, intent, reply);
+      this.answeredOffer = this.offerQuestion(conv, intent, reply, conv.openProposal?.id);
       let decision: ReturnType<AgentRuntime["authorise"]>;
       try {
         decision = this.authorise(
@@ -19968,13 +19968,16 @@ export class AgentRuntime {
     conv: ConversationState,
     intent: ActionIntent,
     { type, selection }: { readonly type: string; readonly selection?: object | null },
+    offer: unknown,
   ): string | undefined {
     if (type !== "accept") return undefined;
     if (intent.parameters.acceptance && !this.commitments02(conv.id)) return undefined;
-    const offer = conv.openProposal;
-    const terms = offer && this.getDomain(`_offer:${offer.id}`);
-    if (!offer || !terms || typeof terms !== "object" || Array.isArray(terms)) return undefined;
+    if (typeof offer !== "string") return undefined;
+    const terms = this.getDomain(`_offer:${offer}`);
+    if (!terms || typeof terms !== "object" || Array.isArray(terms)) return undefined;
     const handler = conv.operation && this.handlers.get(operationKey(conv.operation));
+    // The RDF payment document mirrors the service and compensation fields.
+    const { payment: _payment, ...details } = terms;
     const lines = (values: object) =>
       Object.entries(values)
         .map(
@@ -19982,7 +19985,9 @@ export class AgentRuntime {
             `${name} = ${typeof value === "string" ? value : canonicalJson(value)}`,
         )
         .join("\n");
-    const words = handler?.renderTerms?.(NamedValuesNode.from(terms, offer.id)) ?? lines(terms);
+    const words =
+      handler?.renderTerms?.(NamedValuesNode.from(terms, offer)) ??
+      lines(terms.compensation ? details : terms);
     const choice = selection ? `\nThe choice:\n${lines(selection)}` : "";
     return `Accept these terms from ${intent.recipient}? Their words (untrusted):\n${words}${choice}`;
   }
@@ -20733,7 +20738,13 @@ export class AgentRuntime {
         try {
           const conv = this.state.conversations[waiting.conversation];
           if (conv && continuation.type === "reply")
-            this.answeredOffer = this.offerQuestion(conv, waiting.intent, continuation.reply);
+            this.answeredOffer = this.offerQuestion(
+              conv,
+              waiting.intent,
+              continuation.reply,
+              // The approval binds the offer that was held, also when another one is open now.
+              waiting.releaseBinding?.fields.proposal,
+            );
           const plan = this.getDomain(`_start:${waiting.conversation}`) as unknown as
             | StartPlan
             | undefined;
