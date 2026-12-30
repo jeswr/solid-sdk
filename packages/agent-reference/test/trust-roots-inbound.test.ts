@@ -1086,7 +1086,7 @@ describe("retained issuer answers", () => {
   it.each([
     "withdrawal",
     "conflict",
-  ])("ends the saved path on a later %s during its outage", async (kind) => {
+  ])("judges the saved path on a later %s during its outage", async (kind) => {
     const f = await setup();
     const { world } = f;
     world.accept(acceptedRoot({ actions: [operation.id] }), acceptedRoot({ root: WEB.body }));
@@ -1107,10 +1107,15 @@ describe("retained issuer answers", () => {
     expect
       .soft(result.reason)
       .toBe(kind === "withdrawal" ? "source-not-authoritative" : "indeterminate-policy");
-    expect(roots.current(saved).ended).toBe("route-changed");
+    const { ended, verdict } = roots.current(saved);
+    expect(verdict).toBe("indeterminate");
+    expect(ended).toBe(kind === "withdrawal" ? "route-changed" : undefined);
+    world.web.outage(WEB.root, undefined);
+    await roots.issuer({ ...saved.question, askAgain: true }, WEB.bank);
+    expect(roots.current(saved).verdict).toBe(kind === "withdrawal" ? "indeterminate" : "pass");
   });
 
-  it("ends a later saved path on an earlier conflict and keeps the conflict during outage", async () => {
+  it("holds a later saved path on an earlier conflict and keeps the conflict during outage", async () => {
     const { world, ask, question, roots, saved } = await laterPath();
     await world.web.reply(
       WEB.bank,
@@ -1119,7 +1124,8 @@ describe("retained issuer answers", () => {
     );
     const conflict = { verdict: "indeterminate", reason: "indeterminate-policy" };
     expect(await ask({ ...question, askAgain: true })).toMatchObject(conflict);
-    expect.soft(roots.current(saved).ended).toBe("route-changed");
+    const held = { verdict: "indeterminate", reason: "lookup-failed", ended: undefined };
+    expect.soft({ ended: undefined, ...roots.current(saved) }).toMatchObject(held);
     world.web.outage(WEB.body, "down");
     expect(await ask()).toMatchObject(conflict);
   });
@@ -1266,10 +1272,21 @@ describe("retained issuer answers", () => {
       .find(({ id }) => id === "urn:claim:one");
     expect(fact?.issuerPathEnded).toBe(true);
     expect(rootEvidence?.waiting).toBeUndefined();
-    const paths = [saved] as Parameters<typeof roots.waiting>[0];
-    expect(roots.waiting(paths)).toHaveLength(1);
-    world.pass(86_400);
-    expect(roots.waiting(paths)).toEqual([]);
+    expect(roots.waits(saved)).toBe(false);
+  });
+
+  it.each(["path", "proof"])("stops waiting when the %s expires", async (what) => {
+    const { world, ask, question, roots, saved } = await laterPath();
+    world.web.outage(WEB.body, "down");
+    expect((await ask({ ...question, askAgain: true })).reason).toBe("lookup-failed");
+    const kept = [{ paths: [saved], ...(what === "proof" && { until: later(world.at, 60) }) }];
+    expect(roots.waiting(kept)).toHaveLength(1);
+    world.pass(what === "proof" ? 60 : 86_400);
+    // Another statement can still rest on the same path.
+    const other = [...kept, { paths: [saved] }];
+    if (what === "proof") expect(roots.waiting(other)).toHaveLength(1);
+    expect(roots.waiting(kept)).toEqual([]);
+    expect(roots.waits(saved)).toBe(false);
   });
 
   it("bounds the saved path on load", async () => {
@@ -2153,8 +2170,7 @@ describe("trust roots for mandates", () => {
     world.web.outage(WEB.body, undefined);
     const send = async (sequence: number) =>
       f.runtime.receive(await f.signed({ ...f.invocation([], sequence), conversation }));
-    const reply = (more = {}) =>
-      world.web.reply(WEB.robin, world.reply("body", "robin", more));
+    const reply = (more = {}) => world.web.reply(WEB.robin, world.reply("body", "robin", more));
     await reply();
     // Only the conversation has no place for a second request.
     expect(await send(2)).toMatchObject({ reason: "protocol-violation" });

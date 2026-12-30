@@ -63,7 +63,12 @@ export class AskedAgain {
     const { retained, ...rest } = path;
     const support = path.support?.map((extra) => this.standIn(extra));
     const asked = this.#answers.get(digestOf(path.question));
-    const used = asked && (asked.result.verdict !== "pass" || this.roots.waits(path));
+    // A path that has ended stays ended. Only a refusal says more about it.
+    const used =
+      asked &&
+      (this.roots.pathEnded(path)
+        ? asked.result.verdict === "fail"
+        : asked.result.verdict !== "pass" || this.roots.waits(path));
     return {
       ...rest,
       ...(used ? { question: asked.question, result: asked.result } : retained && { retained }),

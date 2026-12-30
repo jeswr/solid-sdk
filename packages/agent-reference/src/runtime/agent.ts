@@ -12229,10 +12229,12 @@ export class AgentRuntime {
   private keepWaitingPaths(state: RuntimeState, facts: readonly AdmittedFact[]): void {
     const names = this.inbound.roots!.waiting([
       ...Object.values(state.rootEvidence?.mandates ?? {}).flatMap((mandate) =>
-        mandate.ended ? [] : mandatePaths(mandate),
+        mandate.ended ? [] : { ...mandate, paths: mandatePaths(mandate) },
       ),
       ...facts.flatMap(({ issuerAnswer, issuerPathEnded }) =>
-        issuerAnswer && !issuerPathEnded ? [issuerAnswer, ...(issuerAnswer.support ?? [])] : [],
+        issuerAnswer && !issuerPathEnded
+          ? { ...issuerAnswer, paths: [issuerAnswer, ...(issuerAnswer.support ?? [])] }
+          : [],
       ),
     ]);
     if (!names.length && !state.rootEvidence?.waiting) return;

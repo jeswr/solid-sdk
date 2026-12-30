@@ -253,7 +253,12 @@ export class RootResolver {
     );
     if (refuses(authority.reason)) this.#cache.forget("authority", names);
     if (refuses(identity?.reason)) this.#cache.forget("identity", names);
-    this.#cache.put(names, found, at, profile);
+    // What ended while the lookup ran counts for its own answer too, before anything uses it.
+    const live =
+      found.resolution.verdict === "pass" || found.resolution.verdict === "ask-principal"
+        ? this.#displaced(found.resolution, found.entry, authority, pending, settings, now)
+        : undefined;
+    if (live !== "ended" && live !== "suspended") this.#cache.put(names, found, at, profile);
 
     const changed = this.#vetoed(
       { ...question, kid: found.resolution.identity?.method?.kid ?? question.kid },
@@ -389,6 +394,7 @@ export class RootResolver {
   }
 
   #end(result: RootResolution, path: RetainedPath, how: PathEnd) {
+    this.#wait(result, path, false);
     this.#ended.set(path, how);
     this.#unsavedEnds.set(digestOf([result, path]), how);
   }
@@ -408,18 +414,27 @@ export class RootResolver {
   }
 
   /** Which of these saved paths wait. They wait after a restart too. */
-  waiting(paths: Iterable<{ result: RootResolution; retained: RetainedPath }>): Digest[] {
+  waiting(
+    paths: Iterable<{ result: RootResolution; retained: RetainedPath; expired?: boolean }>,
+  ): Digest[] {
     if (!this.#waiting.size) return [];
     const at = this.options.now();
     const names = new Set<Digest>();
-    for (const { result, retained } of paths)
+    const over = new Set<Digest>();
+    for (const { result, retained, expired } of paths) {
+      const name = digestOf([result, retained]);
+      if (!this.#waiting.has(name)) continue;
       if (
-        this.waits(result, retained) &&
+        !expired &&
         [result.reuseUntil, result.expires, retained.root.expiresAt].every(
           (end) => !!end && instantBefore(at, end),
         )
       )
-        names.add(digestOf([result, retained]));
+        names.add(name);
+      else over.add(name);
+    }
+    // Nothing can rest on an expired path again, so it waits for nothing either.
+    for (const name of over) if (!names.has(name)) this.#waiting.delete(name);
     return [...names];
   }
 
@@ -448,7 +463,8 @@ export class RootResolver {
    * Whether an earlier answer would not pass now, by the walk of a live lookup over what this one
    * saw of the routes to the same party (TA-7, TA-8, TA-10). A route it did not see is taken to
    * say what it said when the answer was made: nothing before the answer's own route, and yes there.
-   * It is suspended while an earlier route is known to be down. It stands again only when a lookup
+   * It ends only when signed evidence denies or replaces it. It is suspended while an earlier route
+   * is known to be down, or another route gives no clear answer. It stands again only when a lookup
    * came to the answer's own route, which accepted, and no route before it had an entry. A fetch
    * limit does not stop the use of a method already held (TA-19).
    */
@@ -465,6 +481,7 @@ export class RootResolver {
     const own = routeIndex(routes, entry);
     if (own < 0) return;
     let waiting: RouteWord | undefined;
+    let unclear = false;
     let earlier = false;
     // Whether every route before the answer's own was asked and has no entry.
     let unopposed = true;
@@ -477,16 +494,21 @@ export class RootResolver {
       if (word === "down" && index < own)
         earlier ||= !(decision && "limited" in decision && decision.limited);
       if (next === "waits") waiting = word;
+      // Its own route no longer says yes, so nothing can bring it back.
+      if (word === "conflict" && index === own) return "ended";
+      unclear ||= word === "conflict";
       if (next !== "decides") continue;
+      if (word === "conflict" || word === "invalid") return "suspended";
       if (word !== "accepted") return "ended";
       const reply = decision?.found === "accepted" ? decision.reply : undefined;
       if (!this.#givesKey(identity, index === own, root, reply, seen, at)) return "ended";
       return unopposed && index === own && decision?.found === "accepted" ? "stands" : undefined;
     }
-    // An outage alone is no news. No route at all, or a conflict during the outage, is.
-    if (waiting !== "down") return "ended";
-    // TA-10: while a route is down, no answer of a route after it may be used.
-    return earlier ? "suspended" : undefined;
+    // An outage alone is no news. No route at all is.
+    if (!waiting) return "ended";
+    // TA-8, TA-10: while a route is down, no answer of a route after it may be used, and none at
+    // all while another route contradicts itself. Neither shows that the answer was wrong.
+    return earlier || unclear ? "suspended" : undefined;
   }
 
   /** Whether the route that decides now still gives the key of the earlier answer. A document that

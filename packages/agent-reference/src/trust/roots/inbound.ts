@@ -493,8 +493,18 @@ export class InboundRootResolver {
   }
 
   /** Which of these saved paths wait because an earlier route was down, for the next checkpoint. */
-  waiting(paths: Iterable<IssuerAnswer>) {
-    return this.resolver.waiting(paths);
+  waiting(
+    kept: Iterable<Pick<Answer, "until" | "freshThrough"> & { paths: readonly IssuerAnswer[] }>,
+  ) {
+    const at = this.now();
+    return this.resolver.waiting(
+      [...kept].flatMap(({ paths, ...proof }) =>
+        paths.map((path) => ({
+          ...path,
+          expired: proofExpired(at, proof) || proofExpired(at, path),
+        })),
+      ),
+    );
   }
 
   restoreWaiting(names: readonly string[]) {
@@ -504,6 +514,10 @@ export class InboundRootResolver {
   /** Whether this path itself has to be asked about again before anything rests on it (TA-10). */
   waits({ result, retained }: Answer): boolean {
     return !!retained && this.resolver.waits(result, retained);
+  }
+
+  pathEnded({ retained }: Answer): boolean {
+    return !!retained && !!this.resolver.endReason(retained);
   }
 
   get hasUnsavedEnds() {

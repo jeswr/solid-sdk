@@ -1739,11 +1739,12 @@ describe("what one lookup does to the answers before it", () => {
     result: RootResolution,
     path: RetainedPath,
   ) => {
-    const saved = resolver.current(question, result, path).verdict === "pass";
+    const now = resolver.current(question, result, path);
+    const saved = now.verdict === "pass";
     const asked = w.web.requests.length;
     const cached = await resolver.resolve(question);
     const reused = cached.verdict === "pass" && w.web.requests.length === asked;
-    return { saved, reused };
+    return { saved, reused, ended: now.ended !== undefined };
   };
   const warm = async (w: TrustWorld, question: RootQuestion) => {
     const paths: { result: RootResolution; retained: RetainedPath }[] = [];
@@ -1756,15 +1757,16 @@ describe("what one lookup does to the answers before it", () => {
     expect(await kept(w, resolver, question, result, retained)).toEqual({
       saved: true,
       reused: true,
+      ended: false,
     });
     return { resolver, still: () => kept(w, resolver, question, result, retained) };
   };
-  const gone = { saved: false, reused: false };
-  const both = { saved: true, reused: true };
+  const gone = { saved: false, reused: false, ended: true };
+  const both = { saved: true, reused: true, ended: false };
   /** The kept path stands, and a new use has to ask again. */
-  const asks = { saved: true, reused: false };
+  const asks = { saved: true, reused: false, ended: false };
   /** Neither can be used until every earlier route has answered again. */
-  const waits = { saved: false, reused: false };
+  const waits = { saved: false, reused: false, ended: false };
 
   it("ends an answer when a refresh finds another acceptance and not the actor", async () => {
     const w = await world(sector(), acceptedRoot());
@@ -1843,7 +1845,7 @@ describe("what one lookup does to the answers before it", () => {
     expect(await still()).toEqual(gone);
   });
 
-  it("ends an answer of a later route when an earlier one shows bad evidence", async () => {
+  it("holds an answer of a later route while an earlier one shows bad evidence", async () => {
     const w = await world(sector(), acceptedRoot());
     const question = w.ask("bank");
     const { resolver, still } = await warm(w, question);
@@ -1851,7 +1853,10 @@ describe("what one lookup does to the answers before it", () => {
     expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe(
       "fail evidence-invalid",
     );
-    expect(await still()).toEqual(gone);
+    expect(await still()).toEqual(waits);
+    w.web.present(WEB.body, WEB.bank, []);
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe("pass");
+    expect(await still()).toEqual(both);
   });
 
   it("ends an answer about another subject when an earlier route lists another key", async () => {
@@ -2308,6 +2313,59 @@ describe("what one lookup does to the answers before it", () => {
     passWhile(w, "replies", WEB.root, 60);
     await resolver.resolve(w.ask("bank", { subject: WEB.robin }));
     expect(await still()).toEqual(waits);
+  });
+
+  it.each([
+    ["the delegation", "reply"],
+    ["the delegate's signing key", "key"],
+  ] as const)("holds a path on a later conflict when %s of an earlier route ends during the lookup", async (_, what) => {
+    const purposes = [PURPOSE, savings];
+    const w = await world(
+      sector({ purposes }),
+      acceptedRoot(),
+      acceptedRoot({
+        root: WEB.fourth,
+        kind: "register",
+        approval: "urn:approval:third",
+        purposes,
+      }),
+    );
+    await w.says("body", "register", {
+      purposes,
+      ...(what === "reply" ? { expiresAt: later(START, 30) } : { keysUntil: later(START, 30) }),
+    });
+    w.web.present(WEB.register, WEB.bank, []);
+    await w.says("root", "bank");
+    const question = w.ask("bank");
+    const { resolver, still } = await warm(w, question);
+    const fourth = [
+      w.reply("fourth", "bank", { purposes }),
+      w.reply("fourth", "bank", { purposes, keys: [w.key("new")] }),
+    ];
+    await w.web.reply(WEB.bank, ...fourth);
+    if (what === "key") await w.says("register", "bank", { purposes: [savings] });
+    passWhile(w, "replies", what === "key" ? WEB.register : WEB.fourth, 60);
+    await resolver.resolve(w.ask("bank", { purpose: savings }));
+    expect(w.at).toBe(later(START, 60));
+    expect(await still()).toEqual(waits);
+    w.web.present(WEB.body, WEB.bank, []);
+    w.web.present(WEB.body, WEB.register, []);
+    expect(brief(await resolver.resolve({ ...question, askAgain: true }))).toBe("pass");
+    expect(await still()).toEqual(both);
+  });
+
+  it("does not give a live answer when an earlier route could no longer be asked at the end", async () => {
+    const w = await world(sector(), acceptedRoot());
+    await w.web.publish(WEB.body, [
+      { key: w.key("body"), for: "assertionMethod", expiresAt: later(START, 30) },
+    ]);
+    passWhile(w, "replies", WEB.register, 60);
+    const question = w.ask("bank");
+    const resolver = w.resolver();
+    expect(brief(await resolver.resolve(question))).toBe("indeterminate lookup-failed");
+    expect(w.at).toBe(later(START, 60));
+    await w.web.publish(WEB.body, [{ key: w.key("body"), for: "assertionMethod" }]);
+    expect(brief(await resolver.resolve(question))).toBe("pass");
   });
 
   it("does not take an expired reply about another purpose for an outage", async () => {
